@@ -1,0 +1,5 @@
+Captured from live smoke qualify-adr-2gb-guest-smoke-20261128T183632Z.
+git ls-tree -r HEAD apps/khitmee_ops executable count: 0
+/srv/khitmee-perf/apps/khitmee_ops/khitmee_ops/counter_assets.py mode after copy from /mnt/c materialization: 0o777
+/srv/khitmee-perf/apps/khitmee_ops/khitmee_ops/hooks.py mode after copy from /mnt/c materialization: 0o777
+The mounted tree contents matched, but every file was executable because the tar materialization was extracted onto a /mnt/c filesystem that cannot preserve Linux mode bits.

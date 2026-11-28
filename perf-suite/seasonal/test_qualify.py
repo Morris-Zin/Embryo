@@ -620,6 +620,15 @@ class QualifyEntryPointTests(unittest.TestCase):
         spec.loader.exec_module(module)
         return module
 
+    def test_windows_mount_materialization_uses_linux_modes_regresses_real_hash_mismatch(self):
+        evidence = (ROOT / "fixtures" / "real" / "candidate-materialized-mode.txt").read_text(encoding="utf-8")
+        self.assertIn("executable count: 0", evidence)
+        self.assertIn("0o777", evidence)
+        source = (ROOT / "qualify_2gb.sh").read_text(encoding="utf-8")
+        self.assertIn('if [[ "$REPO_ROOT" == /mnt/* ]]; then', source)
+        self.assertIn('mktemp -d /tmp/khitmee-seasonal-app-tree.XXXXXX', source)
+        self.assertLess(source.index('APP_TREE_MATERIALIZED_PARENT'), source.index('app_tree.py'))
+
     def test_candidate_source_mount_is_readonly_regresses_real_pycache_hash_mutation(self):
         pre = (ROOT / "fixtures" / "real" / "candidate-tree-hash-pre-pycache.log").read_text(encoding="utf-8")
         post = (ROOT / "fixtures" / "real" / "candidate-tree-hash-post-pycache.log").read_text(encoding="utf-8")

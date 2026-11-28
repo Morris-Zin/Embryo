@@ -149,6 +149,13 @@ echo "Artifacts: $ARTIFACT_DIR"
 
 APP_TREE_METADATA="$ARTIFACT_DIR/app-tree.json"
 APP_TREE_MATERIALIZED="$ARTIFACT_DIR/app-tree-materialized"
+if [[ "$REPO_ROOT" == /mnt/* ]]; then
+  # Windows-mounted filesystems report every extracted regular file as executable.
+  # Materialize the git archive on a Linux filesystem instead; deploy_candidate copies
+  # those mode bits onto the ext4-backed /srv bind source before hashing the mount.
+  APP_TREE_MATERIALIZED_PARENT="$(mktemp -d /tmp/khitmee-seasonal-app-tree.XXXXXX)"
+  APP_TREE_MATERIALIZED="$APP_TREE_MATERIALIZED_PARENT/tree"
+fi
 APP_REF_ARGS=()
 if [[ -n "$APP_REF" ]]; then
   APP_REF_ARGS=(--ref "$APP_REF")
