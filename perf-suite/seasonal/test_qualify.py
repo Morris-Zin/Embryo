@@ -620,6 +620,13 @@ class QualifyEntryPointTests(unittest.TestCase):
         spec.loader.exec_module(module)
         return module
 
+    def test_candidate_frappe_scripts_use_bench_workdir_regresses_real_logger_failure(self):
+        real_failure = (ROOT / "fixtures" / "real" / "candidate-apps-state-error.log").read_text(encoding="utf-8")
+        self.assertIn("FileNotFoundError: [Errno 2] No such file or directory: '/home/frappe/logs/database.log'", real_failure)
+        deploy = (ROOT / "deploy_candidate.py").read_text(encoding="utf-8")
+        self.assertIn('"exec", "-T", "-w", "/home/frappe/frappe-bench/sites", "backend",', deploy)
+        self.assertIn('"docker", "exec", "-w", "/home/frappe/frappe-bench/sites", backend,', deploy)
+
     def test_candidate_deploy_regenerates_apps_txt_before_migration_and_gates_it(self):
         deploy = (ROOT / "deploy_candidate.py").read_text(encoding="utf-8")
         service_pos = deploy.index('candidate application service deployment')

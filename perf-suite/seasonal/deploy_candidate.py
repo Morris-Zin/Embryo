@@ -192,7 +192,7 @@ def main():
         require_ok(apps_rewrite, "regenerate apps.txt with the candidate tree mounted")
         apps_state_result = run(
             compose + [
-                "exec", "-T", "backend",
+                "exec", "-T", "-w", "/home/frappe/frappe-bench/sites", "backend",
                 "/home/frappe/frappe-bench/env/bin/python", "-", args.site,
             ],
             input_text=APPS_STATE_SCRIPT,
@@ -334,7 +334,7 @@ def main():
         backend = f"{args.compose_project}-backend-1"
         require_ok(run(["docker", "cp", str(role_script_path), f"{backend}:/tmp/grant-manager-roles.py"]), "copy role grant script")
         roles = run([
-            "docker", "exec", backend,
+            "docker", "exec", "-w", "/home/frappe/frappe-bench/sites", backend,
             "/home/frappe/frappe-bench/env/bin/python", "/tmp/grant-manager-roles.py",
             args.site, json.dumps(sorted(set(manager_users))),
         ], timeout=180)
