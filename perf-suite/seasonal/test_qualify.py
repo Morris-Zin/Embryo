@@ -620,6 +620,29 @@ class QualifyEntryPointTests(unittest.TestCase):
         spec.loader.exec_module(module)
         return module
 
+    def test_candidate_source_mount_is_readonly_regresses_real_pycache_hash_mutation(self):
+        pre = (ROOT / "fixtures" / "real" / "candidate-tree-hash-pre-pycache.log").read_text(encoding="utf-8")
+        post = (ROOT / "fixtures" / "real" / "candidate-tree-hash-post-pycache.log").read_text(encoding="utf-8")
+        self.assertIn('TREE_HASH_EVIDENCE', pre)
+        self.assertIn('TREE_HASH_EVIDENCE', post)
+        self.assertNotEqual(pre.rsplit('TREE_HASH_EVIDENCE ', 1)[-1], post.rsplit('TREE_HASH_EVIDENCE ', 1)[-1])
+        compose = (ROOT / "compose-observability.yaml").read_text(encoding="utf-8")
+        readonly = '/srv/khitmee-perf/apps/khitmee_ops:/home/frappe/frappe-bench/apps/khitmee_ops:ro'
+        compose_lines = compose.splitlines()
+        def service_body(service):
+            start = compose_lines.index("  " + service + ":")
+            end = len(compose_lines)
+            for index in range(start + 1, len(compose_lines)):
+                line = compose_lines[index]
+                if line.startswith("  ") and not line.startswith("   ") and line.strip():
+                    end = index
+                    break
+            return chr(10).join(compose_lines[start:end])
+        for service in ("backend", "cashier", "queue", "scheduler", "websocket"):
+            self.assertIn(readonly, service_body(service), service)
+        for service in ("backend", "cashier", "queue", "scheduler"):
+            self.assertIn('PYTHONDONTWRITEBYTECODE: "1"', service_body(service), service)
+
     def test_candidate_frappe_scripts_use_bench_workdir_regresses_real_logger_failure(self):
         real_failure = (ROOT / "fixtures" / "real" / "candidate-apps-state-error.log").read_text(encoding="utf-8")
         self.assertIn("FileNotFoundError: [Errno 2] No such file or directory: '/home/frappe/logs/database.log'", real_failure)

@@ -1,5 +1,9 @@
 services:
   backend:
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - /srv/khitmee-perf/apps/khitmee_ops:/home/frappe/frappe-bench/apps/khitmee_ops:ro
     command:
       - /home/frappe/frappe-bench/env/bin/gunicorn
       - --chdir=/home/frappe/frappe-bench/sites
@@ -17,6 +21,10 @@ services:
       - frappe.app:application
 
   cashier:
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - /srv/khitmee-perf/apps/khitmee_ops:/home/frappe/frappe-bench/apps/khitmee_ops:ro
     command:
       - /home/frappe/frappe-bench/env/bin/gunicorn
       - --chdir=/home/frappe/frappe-bench/sites
@@ -37,3 +45,19 @@ services:
   frontend:
     volumes:
       - ../seasonal/nginx-attribution.conf.template:/templates/nginx/frappe.conf.template:ro
+
+  queue:
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - /srv/khitmee-perf/apps/khitmee_ops:/home/frappe/frappe-bench/apps/khitmee_ops:ro
+
+  scheduler:
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - /srv/khitmee-perf/apps/khitmee_ops:/home/frappe/frappe-bench/apps/khitmee_ops:ro
+
+  websocket:
+    volumes:
+      - /srv/khitmee-perf/apps/khitmee_ops:/home/frappe/frappe-bench/apps/khitmee_ops:ro
