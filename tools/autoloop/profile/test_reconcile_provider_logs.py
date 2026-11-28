@@ -170,6 +170,71 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual([record.record_id for record in scan.records], ["codex-response:resp-1"])
         self.assertEqual(sum(record.measured_tokens() or 0 for record in scan.records), 19)
 
+    def test_identical_codex_provider_updates_assign_one_to_one(self) -> None:
+        detailed = UsageRecord(
+            provider="codex",
+            source="codex_rollout",
+            record_id="codex-response:resp-1",
+            granularity="request",
+            observed_at="2026-11-28T01:00:00Z",
+            native_session_id="session-1",
+            native_turn_id="turn-1",
+            output=12,
+        )
+        providers = [
+            UsageRecord(
+                provider="codex",
+                source="t3_provider_log",
+                record_id=f"provider-{index}",
+                granularity="request",
+                observed_at=f"2026-11-28T01:00:0{index}Z",
+                native_session_id="session-1",
+                native_turn_id="turn-1",
+                output=12,
+            )
+            for index in (1, 2)
+        ]
+        scan = ScanResult(records=[detailed, *providers])
+        reconcile_scan(scan)
+
+        self.assertEqual(len(scan.records), 2)
+        self.assertEqual(sum(record.measured_tokens() or 0 for record in scan.records), 24)
+        self.assertEqual(sum(1 for record in scan.records if record.source == "t3_provider_log"), 1)
+
+    def test_two_detailed_records_can_suppress_two_provider_updates(self) -> None:
+        detailed = [
+            UsageRecord(
+                provider="codex",
+                source="codex_rollout",
+                record_id=f"codex-response:resp-{index}",
+                granularity="request",
+                observed_at=f"2026-11-28T01:00:0{index}Z",
+                native_session_id="session-1",
+                native_turn_id="turn-1",
+                output=12,
+            )
+            for index in (1, 2)
+        ]
+        providers = [
+            UsageRecord(
+                provider="codex",
+                source="t3_provider_log",
+                record_id=f"provider-{index}",
+                granularity="request",
+                observed_at=f"2026-11-28T01:01:0{index}Z",
+                native_session_id="session-1",
+                native_turn_id="turn-1",
+                output=12,
+            )
+            for index in (1, 2)
+        ]
+        scan = ScanResult(records=[*detailed, *providers])
+        reconcile_scan(scan)
+
+        self.assertEqual(len(scan.records), 2)
+        self.assertEqual({record.source for record in scan.records}, {"codex_rollout"})
+        self.assertEqual(sum(record.measured_tokens() or 0 for record in scan.records), 24)
+
 
 class ProviderLogAdapterTest(unittest.TestCase):
     def test_claude_result_fixture_and_acp_blind_spot(self) -> None:
