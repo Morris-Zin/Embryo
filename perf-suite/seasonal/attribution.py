@@ -170,10 +170,13 @@ def parse_gunicorn_log(path):
         # Docker log lines may have a timestamp prefix before the pipe-delimited access record.
         if "|" not in line:
             continue
-        match = re.search(r"([^|\s]+)\|([^|\s]+)\|([^|\s]+)\|([^|\s]+)\|([^|]*)\|([^|\s]+)\|([^|\s]+)\|([^|\s]+)", line)
-        if not match:
+        parts = line.strip().split("|")
+        if len(parts) < 8:
             continue
-        request_id, endpoint_class, method, path_part, query, status, duration_usec, pid = match.groups()
+        # Pipe is the access-format delimiter and is percent-encoded inside URLs.
+        # Resource paths may contain literal spaces, so do not use whitespace-free
+        # regex atoms here; keep the final eight fields as the access record.
+        request_id, endpoint_class, method, path_part, query, status, duration_usec, pid = parts[-8:]
         if request_id in ("-", ""):
             continue
         try:

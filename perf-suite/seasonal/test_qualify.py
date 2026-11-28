@@ -450,6 +450,17 @@ class QualifyEntryPointTests(unittest.TestCase):
         self.assertEqual(summary["collection_problems"], [])
         self.assertTrue(summary["collection_passed"])
 
+    def test_real_gunicorn_spaced_resource_path_is_joined(self):
+        spec = importlib.util.spec_from_file_location("attribution", ROOT / "attribution.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        rows = module.parse_gunicorn_log(ROOT / "fixtures" / "real" / "gunicorn-spaced-path.log")
+        row = rows.get("qualify-adr-2gb-guest-smoke-20261128T184013Z-vu10-lr1b6wi5-13")
+        self.assertIsNotNone(row)
+        self.assertEqual(row["path"], "/api/resource/Purchase Receipt")
+        self.assertEqual(row["endpoint_class"], "cashier_submit")
+        self.assertEqual(row["service_ms"], 401.73)
+
     def test_real_k6_summary_direct_counter_shape_is_attribution_denominator(self):
         spec = importlib.util.spec_from_file_location("attribution", ROOT / "attribution.py")
         module = importlib.util.module_from_spec(spec)
