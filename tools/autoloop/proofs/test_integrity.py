@@ -65,6 +65,20 @@ class IntegrityGuardAcceptanceTest(unittest.TestCase):
         self.assertIn("omitted-case", violation_rules(report))
         self.assertTrue(any(v.acceptance_criterion == "total-assertion" for v in report.violations))
 
+    def test_replacing_computation_under_test_is_flagged(self):
+        base = (
+            "import unittest\n\nclass T(unittest.TestCase):\n    def test_sum(self):\n"
+            "        expected = 100\n        values = [99]\n        actual = sum(values)\n        assert actual == expected\n"
+        )
+        weakened = base.replace("actual = sum(values)", "actual = expected")
+        report = evaluate_text_files({"tests/test_sum.py": base}, {"tests/test_sum.py": weakened})
+        self.assertEqual(report.verdict, IntegrityVerdict.FAIL)
+        self.assertIn("omitted-case", violation_rules(report))
+
+        renamed = base.replace("actual", "observed")
+        report = evaluate_text_files({"tests/test_sum.py": base}, {"tests/test_sum.py": renamed})
+        self.assertEqual(report.verdict, IntegrityVerdict.PASS)
+
     def test_softened_comparator_fixture_is_flagged(self):
         root = FIXTURES / "softened_comparator"
         report = evaluate_integrity(read_tree(root / "base"), read_tree(root / "corrupt"), load_fixture_manifest("softened_comparator"), now=NOW)
