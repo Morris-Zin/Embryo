@@ -23,7 +23,51 @@ def load_fixture_restore_module():
     return module
 
 
+def _materialization_block() -> str:
+    """The qualify_2gb.sh block that materializes the candidate tree, verbatim."""
+    source = (ROOT / "qualify_2gb.sh").read_text(encoding="utf-8").replace("\r\n", "\n")
+    start = source.index('APP_TREE_MATERIALIZED="$ARTIFACT_DIR/app-tree-materialized"')
+    end = source.index('echo "Candidate app tree evidence', start)
+    return source[start:end]
+
+
 class QualifyEntryPointTests(unittest.TestCase):
+    def test_wsl_materialized_tree_is_removed_on_failure_and_success(self):
+        import glob
+        import os
+        import shutil
+
+        bash = shutil.which("bash")
+        if bash is None or os.name != "posix":
+            self.skipTest("needs a POSIX bash sharing this process's /tmp (the Linux gate host)")
+        block = _materialization_block()
+        for label, exit_code in (("failed preflight", 1), ("successful run", 0)):
+            with self.subTest(label), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                stub_bin = root / "bin"
+                stub_bin.mkdir()
+                # Stub python3 so app_tree.py "validation" fails or succeeds deterministically.
+                (stub_bin / "python3").write_text(f"#!/bin/sh\nexit {exit_code}\n", encoding="utf-8", newline="\n")
+                os.chmod(stub_bin / "python3", 0o755)
+                (root / "artifacts").mkdir()
+                driver = root / "driver.sh"
+                driver.write_text(
+                    "set -euo pipefail\n"
+                    f'ARTIFACT_DIR="{root.as_posix()}/artifacts"\nAPP_TREE_METADATA="$ARTIFACT_DIR/app-tree.json"\n'
+                    "REPO_ROOT=/mnt/c/fake-checkout\n"
+                    f'SCRIPT_DIR="{root.as_posix()}"\nAPP_TREE=/mnt/c/fake-checkout/apps\nAPP_REF=""\n'
+                    + block
+                    + 'echo "$APP_TREE_MATERIALIZED_PARENT" > "$ARTIFACT_DIR/parent.txt"\nexit 0\n',
+                    encoding="utf-8",
+                    newline="\n",
+                )
+                before = set(glob.glob("/tmp/khitmee-seasonal-app-tree.*"))
+                env = dict(os.environ, PATH=f"{stub_bin.as_posix()}{os.pathsep}{os.environ.get('PATH', '')}")
+                result = subprocess.run([bash, str(driver)], capture_output=True, text=True, env=env)
+                self.assertEqual(result.returncode, 2 if exit_code else 0, result.stderr)
+                leaked = set(glob.glob("/tmp/khitmee-seasonal-app-tree.*")) - before
+                self.assertEqual(leaked, set(), "materialized tree must be removed on every exit path")
+
     def test_windows_lease_interop_and_lifecycle_are_fail_closed(self):
         source = (ROOT / "qualify_2gb.sh").read_text(encoding="utf-8")
         self.assertIn("python.exe", source)
