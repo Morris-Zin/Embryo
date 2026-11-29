@@ -739,8 +739,9 @@ class QualifyEntryPointTests(unittest.TestCase):
             "at": "2026-11-29T15:45:00Z",
         }
         scheduled = {"event": "scheduled_load_start", "at": "2026-11-29T15:00:00Z"}
+        measured_start = {"event": "measured_window_start", "at": "2026-11-29T14:59:55Z"}
         measured_end = {"event": "measured_window_end", "at": "2026-11-29T16:00:30Z"}
-        events = [scheduled, start, complete, measured_end]
+        events = [measured_start, scheduled, start, complete, measured_end]
         receipt = {
             "schema_version": "original-export-csv-verification-v1",
             "passed": True, "header_exact": True, "row_count_exact": True,
@@ -760,16 +761,24 @@ class QualifyEntryPointTests(unittest.TestCase):
             {"export_cycle": "warm"}, {"cold_enqueue": False}, {"body_bytes": 1233}, {"row_count": 49},
             {"at": "2026-11-29T16:00:01Z"},
         ):
-            self.assertFalse(module.cold_export_parity_ok(receipt, [scheduled, start, {**complete, **overrides}, measured_end])[0])
+            self.assertFalse(module.cold_export_parity_ok(receipt, [measured_start, scheduled, start, {**complete, **overrides}, measured_end])[0])
         early = {**start, "at": "2026-11-29T14:59:59Z"}
-        self.assertFalse(module.cold_export_parity_ok(receipt, [scheduled, early, complete, measured_end])[0])
-        self.assertFalse(module.cold_export_parity_ok(receipt, [start, complete, measured_end])[0])
+        self.assertFalse(module.cold_export_parity_ok(receipt, [measured_start, scheduled, early, complete, measured_end])[0])
+        self.assertFalse(module.cold_export_parity_ok(receipt, [measured_start, start, complete, measured_end])[0])
         for short_or_invalid_date in ("2026-11-25", "2026-11-31"):
             matching_receipt = {**receipt, "filters": {**receipt["filters"], "to_date": short_or_invalid_date}}
             matching_complete = {**complete, "window_to_date": short_or_invalid_date}
             self.assertFalse(
-                module.cold_export_parity_ok(matching_receipt, [scheduled, start, matching_complete, measured_end])[0]
+                module.cold_export_parity_ok(matching_receipt, [measured_start, scheduled, start, matching_complete, measured_end])[0]
             )
+        self.assertEqual(
+            module.cold_export_parity_ok(receipt, [*events[:-1], {**measured_end, "at": "2026-11-29T15:59:59Z"}]),
+            (False, "the measured window does not cover the scheduled hour"),
+        )
+        self.assertEqual(
+            module.cold_export_parity_ok(receipt, [{**measured_start, "at": "2026-11-29T15:00:01Z"}, *events[1:]]),
+            (False, "the measured window does not cover the scheduled hour"),
+        )
 
     def test_requested_steady_rate_cannot_be_qualified_by_legacy_workload_evidence(self):
         module = self.decision_module()

@@ -116,13 +116,17 @@ def cold_export_parity_ok(receipt, events):
     if complete.get('cold_enqueue') is not True:
         return False, 'the measured export did not enqueue a new job'
     try:
+        measured_start = event_time(events, 'measured_window_start')
         scheduled = event_time(events, 'scheduled_load_start')
         started = event_time(events, 'export_start')
         completed = event_time(events, 'export_complete')
         measured_end = event_time(events, 'measured_window_end')
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         return False, f'cannot place the cold export in the measured hour: {exc}'
-    if not scheduled <= started <= completed <= min(scheduled + 3600, measured_end):
+    scheduled_end = scheduled + 3600
+    if measured_start > scheduled or measured_end < scheduled_end:
+        return False, 'the measured window does not cover the scheduled hour'
+    if not scheduled <= started <= completed <= scheduled_end:
         return False, 'the cold export started or completed outside the scheduled hour'
     if receipt.get('schema_version') != 'original-export-csv-verification-v1' or not all(
         receipt.get(key) is True for key in ('passed', 'header_exact', 'row_count_exact')
