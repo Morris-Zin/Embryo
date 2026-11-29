@@ -6,6 +6,7 @@ Frappe is imported lazily only inside the perf backend container.
 """
 import argparse
 import calendar
+import csv
 import gc
 import hashlib
 import importlib
@@ -21,6 +22,7 @@ from contextlib import ExitStack
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from perf_gp_result import GrossProfitResult, UnavailableGrossProfit, build_report_runner_source, classify_gross_profit_result
 
@@ -1684,6 +1686,103 @@ def format_section_timings(section_timings, total_seconds):
     }
 
 
+def verify_hidden_legacy_return_attribution(frappe):
+    from khitmee_ops.khitmee_ops.report.fast_gross_profit.fast_gross_profit import FastGrossProfitGenerator
+
+    generator = FastGrossProfitGenerator.__new__(FastGrossProfitGenerator)
+    generator.filters = frappe._dict(group_by="Warehouse")
+    generator.currency_precision = 3
+    generator.si_list = [
+        frappe._dict(parent="SI-TEST", item_row=detail, item_code="ITEM", warehouse=warehouse,
+                     qty=10, base_amount=250, buying_amount=100, buying_rate=10)
+        for detail, warehouse in (("LINE-1", "W1"), ("LINE-2", "W2"))
+    ]
+    generator._linked_return_match_conditions = "test predicate"
+    generator._read_restricted_linked_returns = lambda *_: [
+        frappe._dict(name="RET-TEST", return_against="SI-TEST", item_code="ITEM",
+                     qty=-1, base_amount=-25, hidden_return=True)
+    ]
+    generator.get_returned_invoice_items()
+    generator.allocate_legacy_return_items()
+    for row in reversed(generator.si_list):
+        generator._fold_linked_returns(row, row.item_row)
+    flags = [row.warehouse for row in generator.si_list if row.restricted_adjustment]
+    values = [(row.qty, row.base_amount, row.buying_amount) for row in generator.si_list]
+    if flags != ["W2"] or values != [(10, 250, 100), (10, 250, 100)]:
+        raise ParityFailure("hidden legacy return should withhold only the warehouse selected by stock")
+    emit("PARITY_GP_HIDDEN_LEGACY_RETURN", {"affected_warehouse": "W2", "unaffected_warehouse": "W1"})
+    return 1
+
+
+def verify_linked_return_report_output(frappe):
+    from erpnext.accounts.report.gross_profit.gross_profit import execute as stock_execute
+    from khitmee_ops.khitmee_ops.report.fast_gross_profit.fast_gross_profit import run_detail_gross_profit
+    from khitmee_ops.profit_summary.eligibility import restricted_sales_invoice_match_conditions
+    from khitmee_ops.profit_summary.export_service import (
+        _column_fieldnames,
+        _column_headers,
+        _row_values,
+        write_profit_csv,
+    )
+
+    fixtures = frappe.db.sql("""
+        SELECT sale.name, sale.company, sale.posting_date AS from_date, ret.posting_date AS to_date
+        FROM `tabSales Invoice` ret
+        JOIN `tabSales Invoice` sale ON sale.name = ret.return_against
+        JOIN `tabSales Invoice Item` item ON item.parent = ret.name
+        JOIN `tabSales Invoice Item` source ON source.name = item.sales_invoice_item AND source.parent = sale.name
+        WHERE ret.docstatus = 1 AND ret.is_return = 1 AND sale.docstatus = 1
+            AND sale.is_return = 0 AND sale.company = ret.company
+            AND DATEDIFF(ret.posting_date, sale.posting_date) BETWEEN 0 AND 30
+            AND item.stock_qty < 0 AND item.sales_invoice_item IS NOT NULL
+        ORDER BY ret.posting_date DESC, ret.name
+        LIMIT 1
+    """, as_dict=True)
+    if not fixtures:
+        raise ParityFailure("linked-return Gross Profit fixture is missing")
+    fixture = fixtures[0]
+
+    cases = 0
+    frappe.db.sql("SAVEPOINT gp_linked_return_actor")
+    try:
+        unrestricted_user, _ = restricted_parity_user(frappe, roles=("Accounts Manager", "Sales Manager"))
+        for actor in ("Administrator", unrestricted_user):
+            frappe.set_user(actor)
+            if restricted_sales_invoice_match_conditions(fixture.company):
+                raise ParityFailure("linked-return fixture actor has a restricted Sales Invoice predicate")
+            for mode in ("Invoice", "Item Code", "Warehouse", "Monthly"):
+                label = f"linked-return-output:{'Administrator' if actor == 'Administrator' else 'unrestricted'}:{mode}"
+                filters = frappe._dict(
+                    company=fixture.company,
+                    from_date=str(fixture.from_date),
+                    to_date=str(fixture.to_date),
+                    sales_invoice=fixture.name,
+                    group_by=mode,
+                    include_returned_invoices=1,
+                )
+                stock_columns, stock_rows = stock_execute(frappe._dict(filters))
+                columns, rows = run_detail_gross_profit(filters)
+                if not stock_rows or (columns, rows) != (stock_columns, stock_rows):
+                    raise ParityFailure(f"{label}: rendered columns or rows (including Total) differ from stock")
+                with TemporaryDirectory() as directory:
+                    expected = Path(directory) / "stock.csv"
+                    actual = Path(directory) / "fast.csv"
+                    with expected.open("w", newline="", encoding="utf-8") as stream:
+                        writer = csv.writer(stream)
+                        writer.writerow(_column_headers(stock_columns))
+                        fieldnames = _column_fieldnames(stock_columns)
+                        writer.writerows(_row_values(row, fieldnames) for row in stock_rows)
+                    write_profit_csv(filters, actual, invoice_ids=[fixture.name])
+                    if actual.read_bytes() != expected.read_bytes():
+                        raise ParityFailure(f"{label}: CSV differs from the stock-rendered data")
+                emit("PARITY_GP_LINKED_RETURN_OUTPUT", {"case": label, "rows_including_total": len(rows)})
+                cases += 1
+    finally:
+        frappe.set_user("Administrator")
+        frappe.db.sql("ROLLBACK TO SAVEPOINT gp_linked_return_actor")
+    return cases
+
+
 def run_gp_parity(frappe, args):
     mismatches = []
     explain_offenses = []
@@ -1740,6 +1839,9 @@ def run_gp_parity(frappe, args):
     }))
 
     executed_cases = 0
+    if getattr(args, "require_db", False):
+        executed_cases += verify_hidden_legacy_return_attribution(frappe)
+        executed_cases += verify_linked_return_report_output(frappe)
     failed_cases = 0
     fixture_not_ready_cases = 0
     gated_cases = 0
@@ -2058,16 +2160,16 @@ def discover_search_terms(frappe):
     return output
 
 
-def restricted_parity_user(frappe):
+def restricted_parity_user(frappe, roles=("Stock User", "Sales User")):
     local_part = "parity.stock.user"
     email = local_part + "@example.com"
     suffix = 0
     while frappe.db.exists("User", email):
         suffix += 1
         email = f"{local_part}+{suffix}@example.com"
-    roles = [role for role in ("Stock User", "Sales User") if frappe.db.exists("Role", role)]
+    roles = [role for role in roles if frappe.db.exists("Role", role)]
     if not roles:
-        raise ParityFailure("no Stock User or Sales User role exists for restricted search parity")
+        raise ParityFailure("no fixture roles exist for the parity user")
     doc = frappe.get_doc({
         "doctype": "User",
         "email": email,
