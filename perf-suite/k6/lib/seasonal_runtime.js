@@ -996,7 +996,7 @@ function logVoucherBuild(event, work, extra = {}) {
   }, extra));
 }
 
-function finishVoucher(built, outcome) {
+function finishVoucher(built, outcome, submitResponse) {
   const work = built.work;
   const tags = metricTags(work);
   const retried = outcome.retried === undefined ? outcome.attempts > 1 : Boolean(outcome.retried);
@@ -1035,6 +1035,7 @@ function finishVoucher(built, outcome) {
     scheduled_to_confirmation_ms: Number.isFinite(work.scheduledAtMs) ? Math.max(0, Date.now() - work.scheduledAtMs) : undefined,
     server_duration_ms: outcome.serverDurationMs,
     request_id: outcome.requestId,
+    http_submit_request_id: submitResponse?.request?.headers?.['X-K6-Request-Id']?.[0],
     accepted_at: outcome.acceptedAt,
     acceptance_observed: outcome.acceptanceObserved,
     acceptance_latency_ms: outcome.acceptanceLatencyMs,
@@ -1216,7 +1217,7 @@ function resolvePurchaseVoucher(session, settings, built, firstAttempt, uxStart,
         lostAck,
         durationMs: Math.max(0, Date.now() - uxStart),
         serverDurationMs,
-      });
+      }, lastResponse);
     }
     // The observer uses the first response only as benchmark evidence. Recovery
     // below receives no server-assigned voucher name and must rediscover the
@@ -1235,7 +1236,7 @@ function resolvePurchaseVoucher(session, settings, built, firstAttempt, uxStart,
       firstCommittedVoucher,
       durationMs: Math.max(0, Date.now() - uxStart),
       serverDurationMs,
-    });
+    }, lastResponse);
   }
 
   const recovery = recoverPurchaseDocument(session, settings, built, firstRecoveryListResponse);
@@ -1257,7 +1258,7 @@ function resolvePurchaseVoucher(session, settings, built, firstAttempt, uxStart,
       firstCommittedVoucher,
       durationMs: Math.max(0, Date.now() - uxStart),
       serverDurationMs,
-    });
+    }, lastResponse);
   }
   if (recovery.ok) {
     return finishVoucher(built, {
@@ -1274,7 +1275,7 @@ function resolvePurchaseVoucher(session, settings, built, firstAttempt, uxStart,
       firstCommittedVoucher,
       durationMs: Math.max(0, Date.now() - uxStart),
       serverDurationMs,
-    });
+    }, lastResponse);
   }
   return finishVoucher(built, {
     ok: false,
@@ -1291,7 +1292,7 @@ function resolvePurchaseVoucher(session, settings, built, firstAttempt, uxStart,
     firstCommittedVoucher,
     durationMs: Math.max(0, Date.now() - uxStart),
     serverDurationMs,
-  });
+  }, lastResponse);
 }
 
 function resolvePurchaseVoucherInFlight(session, settings, built, uxStart) {
@@ -1369,7 +1370,7 @@ function resolveDirectVoucherInFlight(session, settings, built, uxStart) {
     firstCommittedVoucher,
     durationMs: Math.max(0, Date.now() - uxStart),
     serverDurationMs,
-  });
+  }, lastResponse);
 }
 
 function resolveVoucherAttempts(session, settings, built, firstAttempt, uxStart) {
@@ -1436,7 +1437,7 @@ function resolveVoucherAttempts(session, settings, built, firstAttempt, uxStart)
     firstCommittedVoucher,
     durationMs: Math.max(0, Date.now() - uxStart),
     serverDurationMs,
-  });
+  }, lastResponse);
 }
 
 function purchaseChildWork(work, type) {
