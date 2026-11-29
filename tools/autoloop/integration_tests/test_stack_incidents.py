@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import io
+import json
 import sys
 import tempfile
 import unittest
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from unittest.mock import patch
 from pathlib import Path
 
 TOOLS_DIR = Path(__file__).resolve().parents[2]
@@ -23,9 +27,11 @@ from autoloop.integration_tests.stack_fixtures import (
     A_RUN,
     B_RUN,
     Incident1719Fixture,
+    Incident21Fixture,
     build_incident_17_19,
     build_incident_21,
 )
+from autoloop.cli import main as cli_main
 from autoloop.leases import atomic_write_json
 from autoloop.stack_model import Dependency, StackContract
 from autoloop.stack_proof import ParentLanding
@@ -63,6 +69,115 @@ def _verify_preflight(fixture: Incident1719Fixture, head_sha: str) -> None:
         github_client=_contract_client(fixture),
         mode="preflight",
     )
+
+
+
+
+class RecordedStackGitHubClient(FakeGitHubClient):
+    """Recorded-shape GitHub responses for the stacked lifecycle fixture."""
+
+    api_url = "https://api.github.com"
+    repo_slug = REPOSITORY
+
+    def __init__(self, fixture: Incident21Fixture, contract_comment: str) -> None:
+        super().__init__(
+            comments_by_number={
+                22: [{"author": OWNER, "body": contract_comment, "lastEditedAt": None}],
+            }
+        )
+        self.pr22_head_sha = fixture.b_head_sha
+        self.pr22_base_ref = fixture.a_branch
+        self.pr22_base_sha = fixture.a_head_sha
+        self.parent_open = True
+        self.fixture = fixture
+        self.labels = ["autoloop"]
+        self.events: list[dict] = []
+        self.pushed_at = "2026-01-01T00:00:00"
+        self.reviews: list[dict] = []
+        self.requests: list[str] = []
+
+    def _request_json(self, url, *, method="GET", payload=None):
+        del payload
+        text = str(url)
+        self.requests.append(f"{method} {text}")
+        path = text.split(f"/repos/{self.repo_slug}/", 1)[-1].split("?", 1)[0]
+        if path == "pulls/22":
+            return {
+                "number": 22,
+                "state": "open",
+                "merged": False,
+                "head": {"sha": self.pr22_head_sha},
+                "base": {"ref": self.pr22_base_ref, "sha": self.pr22_base_sha},
+                "labels": [{"name": label} for label in self.labels],
+            }
+        if path == "pulls/22/files":
+            return []
+        if path == "pulls/21":
+            if self.parent_open:
+                return {
+                    "number": 21,
+                    "state": "open",
+                    "merged": False,
+                    "head": {"sha": self.fixture.a_head_sha},
+                    "base": {"ref": "main"},
+                }
+            return {
+                "number": 21,
+                "state": "closed",
+                "merged": True,
+                "merged_at": "2026-01-01T00:00:30Z",
+                "merge_commit_sha": self.fixture.landing_sha,
+                "head": {"sha": self.fixture.a_head_sha},
+                "base": {"ref": "main"},
+            }
+        if path.startswith("rules/branches/"):
+            return []
+        raise GuardError(f"unexpected GitHub API request: {method} {url}")
+
+    def get_pr_events(self, pr_number: int) -> list[dict]:
+        return list(self.events)
+
+    def get_head_push_time(self, pr_number: int, head_sha: str) -> str | None:
+        return self.pushed_at
+
+    def get_pr_reviews(self, pr_number: int) -> list[dict]:
+        return list(self.reviews)
+
+    def retarget_pr22(self, head_sha: str, base_sha: str) -> None:
+        self.pr22_head_sha = head_sha
+        self.pr22_base_ref = "main"
+        self.pr22_base_sha = base_sha
+
+    def apply_fresh_owner_label(self) -> None:
+        self.labels = sorted(set(self.labels) | {"owner-approved"})
+        self.events.append(
+            {
+                "event": "labeled",
+                "label": "owner-approved",
+                "actor": OWNER,
+                "created_at": "2026-01-01T00:01:00",
+            }
+        )
+
+    def replace_contract_comment(self, body: str) -> None:
+        self._comments[22] = [{"author": OWNER, "body": body, "lastEditedAt": None}]
+
+
+def _run_cli(repo: Path, *args: str, client: FakeGitHubClient | None = None) -> dict:
+    stdout, stderr = io.StringIO(), io.StringIO()
+    patching = patch("autoloop.cli.GitHubAPIClient", return_value=client) if client is not None else nullcontext()
+    with patching, redirect_stdout(stdout), redirect_stderr(stderr):
+        status = cli_main(["--repo", str(repo), *args])
+    if status != 0:
+        raise AssertionError(f"autoloop {' '.join(args)} failed with {status}: {stderr.getvalue()}")
+    text = stdout.getvalue()
+    return json.loads(text) if text.strip() else {}
+
+
+def _commit_checkpoint(repo: Path, path: str, message: str) -> str:
+    _git(repo, "add", path)
+    _git(repo, "commit", "-m", message)
+    return _git(repo, "rev-parse", "HEAD")
 
 
 def _probe_stack_contract() -> StackContract:
@@ -228,6 +343,260 @@ class StackAcceptanceTests(unittest.TestCase):
                 self.assertTrue(published_inventory.ok)
                 for path in (fixture.a_checkpoint_path, fixture.b_checkpoint_path):
                     _git(fixture.repo, "cat-file", "-e", f"{refreshed_head}:{path}")
+
+
+    def test_stacked_lifecycle_finalizes_end_to_end(self):
+        for strategy in ("merge", "squash", "rebase"):
+            with self.subTest(strategy=strategy):
+                fixture = build_incident_21(
+                    self.root / f"lifecycle-{strategy}",
+                    strategy=strategy,
+                    b_reviews_enabled=True,
+                )
+                repo = fixture.repo
+
+                _run_cli(
+                    repo,
+                    "request-contract-change",
+                    "--run-id", B_RUN,
+                    "--reason", "declare the authenticated stacked parent",
+                    "--stack-parent-pr", "21",
+                    "--stack-parent-sha", fixture.a_head_sha,
+                    "--stack-parent-run", A_RUN,
+                    "--stack-final-target", "refs/heads/main",
+                )
+                _run_cli(repo, "resolve-contract-change", "--run-id", B_RUN, "--decision", "approve")
+                published = _run_cli(repo, "publish-contract", "--run-id", B_RUN)
+                client = RecordedStackGitHubClient(fixture, published["comment_markdown"])
+                client.pr22_head_sha = _commit_checkpoint(
+                    repo, fixture.b_checkpoint_path, "publish B stack contract checkpoint"
+                )
+
+                _run_cli(repo, "start-shard", "--run-id", B_RUN, "--shard", "b")
+                checked = _run_cli(
+                    repo,
+                    "check",
+                    "--run-id", B_RUN,
+                    "--shard", "b",
+                    "--skip-fast-check",
+                )
+                self.assertEqual(checked["status"], "gate_passed")
+                self.assertEqual(checked["tooling"]["tree_hash_algorithm"], "stack-v1")
+                inventory_evidence = checked["tooling"]["checkpoint_inventory"]
+                self.assertEqual(inventory_evidence["active_path"], fixture.b_checkpoint_path)
+                self.assertIn(fixture.a_checkpoint_path, inventory_evidence["inherited"])
+                client.pr22_head_sha = _commit_checkpoint(
+                    repo, fixture.b_checkpoint_path, "record passing shard evidence"
+                )
+
+                submitted = _run_cli(repo, "submit-for-review", "--run-id", B_RUN, client=client)
+                self.assertEqual(submitted["status"], "awaiting_cloud_review")
+                code_hash = load_run(repo, B_RUN)["shards"]["b"]["passed_code_tree_sha256"]
+                _run_cli(
+                    repo, "record-review", "--run-id", B_RUN, "--stage", "cloud",
+                    "--verdict", "reject", "--reviewer", "cloud-bot", "--code-tree-sha256", code_hash,
+                    "--findings-json", '[{"finding_id":"F1","summary":"missing regression proof"}]',
+                )
+                self.assertEqual(load_run(repo, B_RUN)["status"], "in_progress")
+                client.pr22_head_sha = _commit_checkpoint(
+                    repo, fixture.b_checkpoint_path, "record cloud review finding"
+                )
+                _run_cli(
+                    repo, "resolve-finding", "--run-id", B_RUN, "--finding-id", "F1",
+                    "--fix-summary", "add the missing regression proof",
+                )
+                client.pr22_head_sha = _commit_checkpoint(
+                    repo, fixture.b_checkpoint_path, "resolve cloud review finding"
+                )
+                rechecked = _run_cli(
+                    repo, "check", "--run-id", B_RUN, "--shard", "b", "--skip-fast-check"
+                )
+                self.assertEqual(rechecked["code_tree_sha256"], code_hash)
+                client.pr22_head_sha = _commit_checkpoint(
+                    repo, fixture.b_checkpoint_path, "record shard evidence after finding fix"
+                )
+                resubmitted = _run_cli(repo, "submit-for-review", "--run-id", B_RUN, client=client)
+                self.assertEqual(resubmitted["status"], "awaiting_cloud_review")
+                _run_cli(
+                    repo, "record-review", "--run-id", B_RUN, "--stage", "cloud",
+                    "--verdict", "pass", "--reviewer", "cloud-bot", "--code-tree-sha256", code_hash,
+                )
+                client.pr22_head_sha = _commit_checkpoint(
+                    repo, fixture.b_checkpoint_path, "record passing cloud review"
+                )
+                _run_cli(
+                    repo, "record-review", "--run-id", B_RUN, "--stage", "deep",
+                    "--verdict", "pass", "--reviewer", "deep-bot", "--code-tree-sha256", code_hash,
+                )
+                client.pr22_head_sha = _commit_checkpoint(
+                    repo, fixture.b_checkpoint_path, "record passing deep review"
+                )
+                self.assertEqual(load_run(repo, B_RUN)["status"], "safeguard_pending")
+                _run_cli(
+                    repo, "record-safeguard", "--run-id", B_RUN, "--finding-id", "F1",
+                    "--layer", "layer_4_runtime_test", "--artifact", "src/test_b21.py",
+                    "--summary", "runtime regression covers the reviewed finding",
+                    "--why-not-static", "the regression depends on runtime control flow",
+                )
+                client.pr22_head_sha = _commit_checkpoint(
+                    repo, fixture.b_checkpoint_path, "record initial safeguard"
+                )
+                self.assertEqual(load_run(repo, B_RUN)["status"], "ready_to_merge")
+                pre_refresh_head = client.pr22_head_sha
+
+                client.parent_open = False
+                _git(repo, "switch", "main")
+                (repo / "docs" / f"post-landing-{strategy}.md").write_text(
+                    f"unrelated post-landing main advance for {strategy}\n", encoding="utf-8", newline="\n"
+                )
+                _git(repo, "add", f"docs/post-landing-{strategy}.md")
+                _git(repo, "commit", "-m", "unrelated main advance after parent landing")
+                final_main = _git(repo, "rev-parse", "main")
+                self.assertNotEqual(final_main, fixture.final_main_sha)
+                _git(repo, "switch", fixture.b_branch)
+
+                updated = _run_cli(
+                    repo,
+                    "refresh-base",
+                    "--run-id", B_RUN,
+                    "--stack",
+                    "--new-base-sha", final_main,
+                    "--new-base-branch", "main",
+                    client=client,
+                )
+                refreshed_head = updated["head_sha"]
+                self.assertNotEqual(refreshed_head, pre_refresh_head)
+                self.assertEqual(_git(repo, "rev-parse", fixture.b_branch), refreshed_head)
+                self.assertEqual(_git(repo, "rev-parse", "HEAD"), refreshed_head)
+                client.retarget_pr22(refreshed_head, final_main)
+
+                for path in (fixture.a_checkpoint_path, fixture.b_checkpoint_path):
+                    _git(repo, "cat-file", "-e", f"{refreshed_head}:{path}")
+                self.assertEqual(
+                    _git(repo, "rev-parse", f"{refreshed_head}:{fixture.a_checkpoint_path}"),
+                    _git(repo, "rev-parse", f"{final_main}:{fixture.a_checkpoint_path}"),
+                )
+                refreshed_state = load_run(repo, B_RUN)
+                self.assertEqual(refreshed_state["base_sha"], final_main)
+                self.assertEqual(refreshed_state["base_branch"], "main")
+                self.assertEqual(refreshed_state["status"], "safeguard_pending")
+                self.assertEqual(refreshed_state["findings"]["F1"]["status"], "closed_needs_safeguard")
+                self.assertTrue(refreshed_state["final_integrity_recheck_required"])
+                self.assertTrue(refreshed_state["external_check_runs_recollect_required"])
+                self.assertTrue(refreshed_state["sha_attestations_reacquire_required"])
+                self.assertTrue(refreshed_state["owner_labels_recheck_required"])
+                refresh_entry = refreshed_state["history"][-1]
+                self.assertEqual(refresh_entry["event"], "stack_refresh")
+                self.assertIn("code-review:cloud", refresh_entry["preserved"])
+                self.assertIn("code-review:deep", refresh_entry["preserved"])
+                self.assertFalse(any(key.startswith("code-review:") for key in refresh_entry["invalidated"]))
+                for key in (
+                    "attestations:sha-specific",
+                    "check-runs:external",
+                    "integrity:final",
+                    "labels:owner",
+                    "safeguards:base-dependent",
+                ):
+                    self.assertIn(key, refresh_entry["invalidated"])
+
+                def verify(mode: str, head_sha: str = refreshed_head, **kwargs):
+                    return verify_pr_integrity(
+                        repo,
+                        base_sha=final_main,
+                        head_sha=head_sha,
+                        pr_number=22,
+                        pr_author=OWNER,
+                        pr_labels=list(client.labels),
+                        base_branch="main",
+                        github_client=client,
+                        mode=mode,
+                        **kwargs,
+                    )
+
+                preflight = verify("preflight")
+                self.assertEqual(preflight["verdict"], "enrolled-preflight")
+                self.assertEqual(preflight["tree_hash_algorithm"], "stack-v1")
+                self.assertEqual(preflight["code_tree_sha256"], code_hash)
+
+                with self.assertRaisesRegex(GuardError, "trusted_shard_results"):
+                    verify("finalize")
+                fresh_attestation = {"b": preflight["code_tree_sha256"]}
+                with self.assertRaisesRegex(GuardError, "run status must be 'ready_to_merge'"):
+                    verify(
+                        "finalize",
+                        trusted_shard_results=fresh_attestation,
+                        candidate_checks_result="success",
+                    )
+                _run_cli(
+                    repo, "record-safeguard", "--run-id", B_RUN, "--finding-id", "F1",
+                    "--layer", "layer_4_runtime_test", "--artifact", "src/test_b21.py",
+                    "--summary", "fresh runtime regression covers the refreshed finding",
+                    "--why-not-static", "the regression depends on runtime control flow",
+                )
+                final_candidate_head = _commit_checkpoint(
+                    repo, fixture.b_checkpoint_path, "record fresh safeguard after refresh"
+                )
+                client.retarget_pr22(final_candidate_head, final_main)
+                refreshed_preflight = verify("preflight", head_sha=final_candidate_head)
+                self.assertEqual(refreshed_preflight["code_tree_sha256"], preflight["code_tree_sha256"])
+                self.assertEqual(load_run(repo, B_RUN)["status"], "ready_to_merge")
+                with self.assertRaisesRegex(GuardError, "autoloop-candidate-checks"):
+                    verify(
+                        "finalize",
+                        head_sha=final_candidate_head,
+                        trusted_shard_results=fresh_attestation,
+                        candidate_checks_result="failure",
+                    )
+                with self.assertRaisesRegex(GuardError, "owner-approved"):
+                    verify(
+                        "finalize",
+                        head_sha=final_candidate_head,
+                        trusted_shard_results=fresh_attestation,
+                        candidate_checks_result="success",
+                    )
+                client.apply_fresh_owner_label()
+                finalized = verify(
+                    "finalize",
+                    head_sha=final_candidate_head,
+                    trusted_shard_results=fresh_attestation,
+                    candidate_checks_result="success",
+                )
+                self.assertEqual(finalized["verdict"], "enrolled-pass")
+                self.assertEqual(finalized["code_tree_sha256"], preflight["code_tree_sha256"])
+
+                (repo / "src" / f"evil-{strategy}.py").write_text(
+                    "def evil():\n    return 'outside scope'\n", encoding="utf-8", newline="\n"
+                )
+                _git(repo, "add", f"src/evil-{strategy}.py")
+                _git(repo, "commit", "-m", "out-of-scope edit after refresh")
+                out_of_scope_head = _git(repo, "rev-parse", "HEAD")
+                with self.assertRaisesRegex(GuardError, "outside FrozenContractV1 allowed_paths"):
+                    verify("preflight", head_sha=out_of_scope_head)
+
+                _git(repo, "reset", "--hard", refreshed_head)
+                (repo / fixture.a_checkpoint_path).write_text(
+                    '{"run_id":"A","tampered":true}\n', encoding="utf-8", newline="\n"
+                )
+                _git(repo, "add", fixture.a_checkpoint_path)
+                _git(repo, "commit", "-m", "tamper inherited parent checkpoint")
+                tampered_head = _git(repo, "rev-parse", "HEAD")
+                with self.assertRaisesRegex(GuardError, r"checkpoint\.inventory"):
+                    verify("preflight", head_sha=tampered_head)
+
+                _git(repo, "reset", "--hard", pre_refresh_head)
+                legacy_contract = json.loads(Path(published["trusted_contract_path"]).read_text(encoding="utf-8"))
+                legacy_contract.pop("stack", None)
+                legacy_digest = contract_sha256(legacy_contract)
+                atomic_write_json(Path(published["trusted_contract_path"]), legacy_contract)
+                legacy_state = load_run(repo, B_RUN)
+                legacy_state["contract_sha256"] = legacy_digest
+                atomic_write_json(repo / fixture.b_checkpoint_path, legacy_state)
+                _git(repo, "add", fixture.b_checkpoint_path)
+                _git(repo, "commit", "-m", "legacy contract without stack binding")
+                legacy_head = _git(repo, "rev-parse", "HEAD")
+                client.replace_contract_comment(format_contract_comment(legacy_contract))
+                with self.assertRaisesRegex(GuardError, r"exactly one active run checkpoint|base_sha moved or retargeted"):
+                    verify("preflight", head_sha=legacy_head)
 
     def test_verify_pr_integrity_collects_declared_parent_landing_from_client(self):
         fixture = build_incident_21(self.root / "verify-parent-wiring", strategy="merge")

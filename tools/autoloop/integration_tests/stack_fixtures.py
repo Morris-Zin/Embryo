@@ -80,15 +80,23 @@ def _trusted_contract(repo: Path, run_id: str) -> dict:
     return json.loads((repo / ".autoloop/trusted-contracts" / f"{run_id}.json").read_text(encoding="utf-8"))
 
 
-def _locked_run(repo: Path, run_id: str, *, pr_number: int, base_sha: str, shards: dict[str, list[str]]) -> dict:
+def _locked_run(
+    repo: Path,
+    run_id: str,
+    *,
+    pr_number: int,
+    base_sha: str,
+    shards: dict[str, list[str]],
+    reviews_enabled: bool = False,
+) -> dict:
     init_run(
         repo,
         run_id,
         f"fixture run {run_id}",
         pr_number=pr_number,
         base_sha=base_sha,
-        cloud_review=False,
-        deep_review=False,
+        cloud_review=reviews_enabled,
+        deep_review=reviews_enabled,
     )
     complete_grill(repo, run_id, summary=f"fixture {run_id}", shards=shards)
     lock_run(repo, run_id)
@@ -201,7 +209,12 @@ def _land_a_on_main(repo: Path, *, a_branch: str, strategy: Literal["merge", "sq
     return advanced_main, landing, _git(repo, "rev-parse", "main")
 
 
-def build_incident_21(parent: Path, *, strategy: Literal["merge", "squash", "rebase"]) -> Incident21Fixture:
+def build_incident_21(
+    parent: Path,
+    *,
+    strategy: Literal["merge", "squash", "rebase"],
+    b_reviews_enabled: bool = False,
+) -> Incident21Fixture:
     """Build the #21 topology for one parent-landing strategy."""
 
     if strategy not in ("merge", "squash", "rebase"):
@@ -218,14 +231,21 @@ def build_incident_21(parent: Path, *, strategy: Literal["merge", "squash", "reb
 
     _git(repo, "switch", "-c", b_branch, a_head)
     _write_lf(repo / "src/b21.py", f"def b21_{strategy}():\n    return 21\n")
-    _git(repo, "add", "src/b21.py")
+    b_allowed = ["src/b21.py"]
+    added_paths = ["src/b21.py"]
+    if b_reviews_enabled:
+        _write_lf(repo / "src/test_b21.py", "def test_b21():\n    assert True\n")
+        b_allowed.append("src/test_b21.py")
+        added_paths.append("src/test_b21.py")
+    _git(repo, "add", *added_paths)
     _git(repo, "commit", "-m", "B child change")
     b_contract = _locked_run(
         repo,
         B_RUN,
         pr_number=22,
         base_sha=a_head,
-        shards={"b": ["src/b21.py"]},
+        shards={"b": b_allowed},
+        reviews_enabled=b_reviews_enabled,
     )
     _git(repo, "add", B_CHECKPOINT)
     _git(repo, "commit", "-m", "B records its checkpoint while targeting A")

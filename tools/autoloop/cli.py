@@ -445,6 +445,11 @@ def _stack_opt_in_payload(repo: Path, run_id: str, args: argparse.Namespace) -> 
         )
     pr_number = getattr(args, "pr", None)
     if pr_number is None:
+        try:
+            pr_number = load_run(repo, run_id).get("pr_number")
+        except IllegalTransitionError:
+            pr_number = None
+    if pr_number is None:
         raise IllegalTransitionError("stack contract opt-in requires the run to be bound to a PR with --pr")
     parent = None
     if parent_pr is not None:
@@ -485,15 +490,15 @@ def _dirty_paths_except_checkpoint(repo: Path, checkpoint_path: str) -> list[str
     return dirty
 
 
-def _update_local_branch(repo: Path, branch: str, new_head_sha: str, expected_old_head_sha: str) -> None:
-    checkpoint_path = None
+def _update_local_branch(
+    repo: Path, branch: str, new_head_sha: str, expected_old_head_sha: str, checkpoint_path: str
+) -> None:
     ref = branch if branch.startswith("refs/") else f"refs/heads/{branch}"
     current = _run_git(repo, ["rev-parse", "--verify", ref])
     if current != expected_old_head_sha:
         raise GuardError(f"local branch lease mismatch for {ref}: expected {expected_old_head_sha}, observed {current}")
     if git_current_branch(repo) == branch.removeprefix("refs/heads/"):
-        checkpoint_path = ".autoloop/runs"
-        dirty = [path for path in _dirty_paths_except_checkpoint(repo, checkpoint_path) if not path.startswith(checkpoint_path + "/")]
+        dirty = _dirty_paths_except_checkpoint(repo, checkpoint_path)
         if dirty:
             raise GuardError("refusing stacked refresh branch update with a dirty worktree: " + ", ".join(sorted(dirty)))
     _run_git(repo, ["update-ref", ref, new_head_sha, expected_old_head_sha])
@@ -550,7 +555,9 @@ def _refresh_base_stack(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
         expected_head_sha=old_head,
         expected_contract_digest=digest,
         push=_push_branch_with_lease(repo) if getattr(args, "push", False) else None,
-        update_branch=lambda branch, new_head, expected: _update_local_branch(repo, branch, new_head, expected),
+        update_branch=lambda branch, new_head, expected: _update_local_branch(
+            repo, branch, new_head, expected, f".autoloop/runs/{args.run_id}.json"
+        ),
     )
 
 
@@ -840,6 +847,39 @@ def _run_legacy_check(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
                 lint_base_sha=run["base_sha"],
             )
             head = verified["head_sha"]
+            stack_contract = decode_stack_contract(contract.get("stack"))
+            if stack_contract is not None:
+                from autoloop.stack_proof import (
+                    compute_scoped_changes,
+                    compute_stack_code_tree_sha256,
+                    inventory_checkpoints,
+                )
+
+                inventory = inventory_checkpoints(
+                    worktree,
+                    head,
+                    run_id=args.run_id,
+                    trusted_target_sha=run["base_sha"],
+                    pinned_parent_sha=stack_contract.parent.reviewed_head_sha if stack_contract.parent else None,
+                )
+                if not inventory.ok:
+                    raise GuardError("checkpoint.inventory is not clean; refusing to record stack check evidence")
+                scope_anchor_sha = (
+                    stack_contract.parent.reviewed_head_sha if stack_contract.parent else run["base_sha"]
+                )
+                scoped_changes = compute_scoped_changes(
+                    worktree,
+                    scope_anchor_sha,
+                    head,
+                    run_id=args.run_id,
+                    parent_head_sha=stack_contract.parent.reviewed_head_sha if stack_contract.parent else None,
+                )
+                verified["code_tree_sha256"] = compute_stack_code_tree_sha256(
+                    worktree, head, run_id=args.run_id, inventory=inventory, scoped_changes=scoped_changes
+                )
+                verified["tree_hash_algorithm"] = "stack-v1"
+                tooling["tree_hash_algorithm"] = "stack-v1"
+                tooling["checkpoint_inventory"] = asdict(inventory)
             tooling["static_lint"] = verified["static_lint"]
             stage = "check"
             if args.check_cache:
@@ -1194,6 +1234,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_hash.add_argument("--rev", required=True)
     p_hash.add_argument("--trusted-target-sha", default=None)
     p_hash.add_argument("--pinned-parent-sha", default=None)
+    p_hash.add_argument("--scope-anchor-sha", default=None)
 
     # lease
     p_lease = sub.add_parser("lease", help="Acquire, renew, or release a cross-platform resource lease")
@@ -1627,6 +1668,8 @@ def main(argv: list[str] | None = None) -> int:
                     handle.write(f"code_tree_sha256={result.get('code_tree_sha256') or ''}\n")
                     handle.write(f"tree_hash_algorithm={result.get('tree_hash_algorithm') or 'legacy'}\n")
                     handle.write(f"pinned_parent_sha={result.get('pinned_parent_sha') or ''}\n")
+                    if "scope_anchor_sha" in result:
+                        handle.write(f"scope_anchor_sha={result.get('scope_anchor_sha') or ''}\n")
                     handle.write(f"shard_checks_b64={shard_b64}\n")
                     handle.write(f"shard_checks_sha256={shard_sha256}\n")
                     handle.write(f"shard_matrix_json={matrix_json}\n")
@@ -1635,7 +1678,11 @@ def main(argv: list[str] | None = None) -> int:
             if args.algorithm == "legacy":
                 digest = compute_code_tree_sha256(repo, args.rev, run_id=args.run_id)
             else:
-                from autoloop.stack_proof import compute_stack_code_tree_sha256, inventory_checkpoints
+                from autoloop.stack_proof import (
+                    compute_scoped_changes,
+                    compute_stack_code_tree_sha256,
+                    inventory_checkpoints,
+                )
 
                 if not args.trusted_target_sha:
                     raise GuardError("code-hash --algorithm stack-v1 requires --trusted-target-sha")
@@ -1648,11 +1695,19 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 if not inventory.ok:
                     raise GuardError("code-hash stack-v1 checkpoint inventory is not clean")
+                scoped_changes = compute_scoped_changes(
+                    repo,
+                    args.scope_anchor_sha or args.trusted_target_sha,
+                    args.rev,
+                    run_id=args.run_id,
+                    parent_head_sha=args.pinned_parent_sha or None,
+                )
                 digest = compute_stack_code_tree_sha256(
                     repo,
                     args.rev,
                     run_id=args.run_id,
                     inventory=inventory,
+                    scoped_changes=scoped_changes,
                 )
             _emit(
                 {

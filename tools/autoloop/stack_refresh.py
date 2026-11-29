@@ -20,7 +20,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from autoloop.guard import _GIT_BIN, GuardError, git_current_branch, git_rev_parse, matches_any_glob
+from autoloop.guard import (
+    _GIT_BIN,
+    GuardError,
+    git_current_branch,
+    git_diff_tree_entries,
+    git_is_ancestor,
+    git_rev_parse,
+    matches_any_glob,
+)
 from autoloop.leases import acquire_mutex
 from autoloop.stack_model import ReviewIdentity, ScopedChange, StackModelError
 from autoloop.stack_proof import ParentLanding, StackProof, StackProofError, inventory_checkpoints
@@ -405,16 +413,24 @@ def plan_refresh(
         )
     assert replay_tree is not None
 
-    checkpoint_path = f".autoloop/runs/{proof.contract.run_id}.json"
     old_entries = _tree_entries(repo, old_head_sha)
     replay_entries = _tree_entries(repo, replay_tree)
-    # The scoped proof deliberately excludes this run's mutable checkpoint.  The
-    # review identity therefore compares the replayable code/config tree with
-    # that one authenticated-evidence file removed on both sides; inherited
-    # checkpoints remain part of the comparison.
-    old_entries.pop(checkpoint_path, None)
-    replay_entries.pop(checkpoint_path, None)
-    equivalent_tree = replay_entries == old_entries
+
+    def scoped_postimage_matches(entries: dict[str, tuple[str, str, str]]) -> bool:
+        return all(
+            _side_matches(entries.get(change.path), change.new_mode, change.new_oid)
+            for change in proof.scoped_changes
+        )
+
+    net_zero_scoped_touch = any(
+        change.old_mode == change.new_mode and change.old_oid == change.new_oid
+        for change in proof.scoped_changes
+    )
+    equivalent_tree = (
+        scoped_postimage_matches(old_entries)
+        and scoped_postimage_matches(replay_entries)
+        and not net_zero_scoped_touch
+    )
     action: RefreshAction = "retarget" if needs_retarget and equivalent_tree else "replay"
 
     recorded_identity = _last_recorded_review_identity(run_state)
@@ -433,7 +449,7 @@ def plan_refresh(
             evidence_rev = shard.get("last_green_sha") if isinstance(shard.get("last_green_sha"), str) else old_head_sha
             before = _shard_inputs(repo, evidence_rev, allowed_paths)
             after = _shard_inputs(repo, replay_tree, allowed_paths)
-            (preserved if before == after else invalidated).add(key)
+            (preserved if before == after and not net_zero_scoped_touch else invalidated).add(key)
 
     return RefreshPlan(
         action=action,
@@ -478,21 +494,33 @@ def _state_matches_plan(repo: Path, state: Mapping[str, Any], plan: RefreshPlan,
     if _contract_digest(state) != contract_digest:
         return False
     head = _recorded_head_sha(state)
-    if head is None:
+    candidate_heads = [head] if head is not None else []
+    branch = _candidate_branch(repo, state)
+    for rev in ((branch,) if branch else ()) + ("HEAD",):
+        try:
+            observed = git_rev_parse(repo, rev)
+        except GuardError:
+            continue
+        if observed not in candidate_heads:
+            candidate_heads.append(observed)
+    if not candidate_heads:
         return False
     if plan.replay_tree_sha is None:
-        return head == plan.old_head_sha
+        return any(candidate == plan.old_head_sha for candidate in candidate_heads)
     checkpoint_path = f".autoloop/runs/{plan.run_id}.json"
-    try:
-        inventory = inventory_checkpoints(
-            repo,
-            head,
-            run_id=plan.run_id,
-            trusted_target_sha=plan.new_base_sha,
-        )
-        return inventory.ok and _publication_tree_matches_replay(repo, head, plan.replay_tree_sha, checkpoint_path)
-    except (GuardError, StackProofError, StackRefreshError):
-        return False
+    for candidate in candidate_heads:
+        try:
+            inventory = inventory_checkpoints(
+                repo,
+                candidate,
+                run_id=plan.run_id,
+                trusted_target_sha=plan.new_base_sha,
+            )
+            if inventory.ok and _publication_tree_matches_replay(repo, candidate, plan.replay_tree_sha, checkpoint_path):
+                return True
+        except (GuardError, StackProofError, StackRefreshError):
+            continue
+    return False
 
 
 def _marker_matches(
@@ -514,6 +542,29 @@ def _marker_matches(
         and marker.get("contract_digest") == expected_contract_digest
         and marker.get("replay_tree_sha") == plan.replay_tree_sha
     )
+
+
+def _recorded_head_matches_candidate(repo: Path, recorded_head: str | None, candidate_head: str, run_id: str) -> bool:
+    """Accept checkpoint-only publication commits after the last green head.
+
+    Checkpoint state is itself committed on the candidate branch, so a checkpoint
+    update necessarily moves HEAD without changing the reviewed code tree.  The
+    exact observed branch head remains protected by the leased update-ref; this
+    check only prevents hidden non-checkpoint changes from slipping into that
+    compare-and-swap input.
+    """
+    if recorded_head is None:
+        return False
+    if recorded_head == candidate_head:
+        return True
+    if not git_is_ancestor(repo, recorded_head, candidate_head):
+        return False
+    checkpoint_path = f".autoloop/runs/{run_id}.json"
+    try:
+        entries = git_diff_tree_entries(repo, recorded_head, candidate_head)
+    except GuardError:
+        return False
+    return bool(entries) and all(entry.path == checkpoint_path for entry in entries)
 
 
 def _candidate_branch(repo: Path, state: Mapping[str, Any]) -> str | None:
@@ -649,7 +700,7 @@ def _record_refresh_transition(
         state["status"] = derive_run_status(state)
     elif review_evidence_invalidated and state.get("status") in ("safeguard_pending", "ready_to_merge"):
         state["status"] = "gate_passed"
-    elif state.get("status") == "ready_to_merge" or safeguards_invalidated:
+    elif safeguards_invalidated:
         state["status"] = "safeguard_pending"
 
     if plan.invalidated_evidence:
@@ -745,7 +796,7 @@ def apply_refresh(
         head = _recorded_head_sha(state)
         if (
             state.get("base_sha") != expected_old_base_sha
-            or head != expected_head_sha
+            or not _recorded_head_matches_candidate(repo, head, expected_head_sha, run_id)
             or digest != expected_contract_digest
         ):
             raise StackRefreshError(

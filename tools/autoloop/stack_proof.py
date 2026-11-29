@@ -60,6 +60,7 @@ CHECK_REVIEW_IDENTITY = "review.identity"
 
 _RUNS_DIR = ".autoloop/runs"
 _ZERO_MODES = {"000000", "00000", ""}
+_ZERO_OID = "0" * 40
 
 
 @dataclass(frozen=True)
@@ -468,7 +469,7 @@ def compute_scoped_changes(
 
     changes: list[ScopedChange] = []
     for entry in guard.git_diff_tree_entries(repo, anchor, head):
-        if entry.path == own_checkpoint:
+        if entry.path == own_checkpoint or entry.path.startswith(".autoloop/runs/"):
             continue
         if reference_state is not None and head_state.get(entry.path) == reference_state.get(entry.path):
             if first_parent_touched is None:
@@ -488,6 +489,27 @@ def compute_scoped_changes(
                 new_oid=new_oid,
             )
         )
+    if parent_head is not None and anchor != head:
+        if first_parent_touched is None:
+            first_parent_touched = _first_parent_touched_paths(repo, anchor, head)
+        changed_paths = {change.path for change in changes}
+        anchor_state = _full_tree_state(repo, anchor)
+        for path in sorted(first_parent_touched - changed_paths):
+            if path == own_checkpoint or path.startswith(".autoloop/runs/"):
+                continue
+            identity = head_state.get(path)
+            if identity is None or anchor_state.get(path) != identity:
+                continue
+            mode, oid, _obj_type = identity
+            changes.append(
+                ScopedChange(
+                    path=path,
+                    old_mode=mode,
+                    new_mode=mode,
+                    old_oid=oid,
+                    new_oid=oid,
+                )
+            )
     changes.sort(key=lambda change: change.path)
     return tuple(changes)
 
@@ -498,10 +520,14 @@ def compute_stack_code_tree_sha256(
     *,
     run_id: str,
     inventory: CheckpointInventory,
+    scoped_changes: tuple[ScopedChange, ...],
 ) -> str:
-    """Versioned code hash. Excludes the runs directory only when ``inventory.ok``.
+    """Hash the run's independently attributed post-image, bound to a clean inventory.
 
-    Raises ``StackProofError`` if the inventory is not clean.
+    The trusted base SHA is verified separately, so base-only changes must not
+    change this hash; otherwise every unrelated target advance would invalidate
+    an unchanged stacked delta.  Deletions and net-zero touches remain explicit
+    scoped entries.  Raises ``StackProofError`` if the inventory is not clean.
     """
 
     expected_path = expected_checkpoint_path(run_id)
@@ -518,21 +544,29 @@ def compute_stack_code_tree_sha256(
     for entry in entries:
         if _is_noncanonical_raw_path(entry.path_bytes):
             raise StackProofError(f"noncanonical path in stacked run tree: {entry.path!r}")
-    entries.sort(key=lambda entry: entry.path_bytes)
+
     inventory_paths = {
         _raw_path_bytes(path)
         for path in (inventory.active_path, *inventory.inherited)
         if path is not None
     }
-    runs_prefix = _RUNS_DIR.encode("ascii") + b"/"
+    seen: set[str] = set()
     hasher = hashlib.sha256()
-    hasher.update(b"stack-v1\0")
-    for entry in entries:
-        if entry.path_bytes.startswith(runs_prefix) and entry.path_bytes in inventory_paths:
-            continue
+    hasher.update(b"stack-v1-scoped-postimage\0")
+    for change in sorted(scoped_changes, key=lambda item: item.path):
+        if change.path in seen:
+            raise StackProofError(f"duplicate scoped path in stack code tree hash: {change.path!r}")
+        seen.add(change.path)
+        path_bytes = change.path.encode("utf-8", errors="surrogateescape")
+        if _is_noncanonical_raw_path(path_bytes):
+            raise StackProofError(f"noncanonical path in stacked scoped delta: {change.path!r}")
+        if path_bytes in inventory_paths:
+            raise StackProofError(f"checkpoint path may not participate in the stack code hash: {change.path!r}")
+        new_mode = change.new_mode or "0"
+        new_oid = change.new_oid or _ZERO_OID
         record = (
-            f"{entry.mode} {entry.obj_type} {entry.sha}\t".encode("ascii")
-            + entry.path_bytes
+            f"{new_mode} {new_oid}\t".encode("ascii")
+            + path_bytes
             + b"\0"
         )
         hasher.update(record)
@@ -606,6 +640,7 @@ def build_stack_proof(
             resolved_head,
             run_id=contract.run_id,
             inventory=inventory,
+            scoped_changes=scoped_changes,
         )
     else:
         # Keep the proof inspectable so doctor can report the concrete checkpoint

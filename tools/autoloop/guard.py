@@ -2352,6 +2352,7 @@ def verify_pr_integrity(
         inventory_checkpoints,
         predicate_base,
         predicate_checkpoint,
+        scope_anchor_for_base,
     )
 
     try:
@@ -2463,12 +2464,17 @@ def verify_pr_integrity(
     # the historical mb_target..head diff byte-for-byte.
     scope_diff_entries: list[Any] | tuple[Any, ...] = target_diff
     if stack_contract is not None:
-        if stack_contract.parent is not None:
-            scope_anchor_sha = stack_contract.parent.reviewed_head_sha
-            parent_head_sha = stack_contract.parent.reviewed_head_sha
-        else:
-            scope_anchor_sha = mb_target
-            parent_head_sha = None
+        live_base_ref = base_branch or str(contract.get("base_branch") or "")
+        scope_anchor_sha = scope_anchor_for_base(
+            stack_contract,
+            base_ref=live_base_ref,
+            base_sha=resolved_base,
+            head_sha=resolved_head,
+            parent=parent_landing,
+        )
+        parent_head_sha = (
+            stack_contract.parent.reviewed_head_sha if stack_contract.parent is not None else None
+        )
         try:
             scope_diff_entries = compute_scoped_changes(
                 repo,
@@ -2504,6 +2510,7 @@ def verify_pr_integrity(
                 resolved_head,
                 run_id=run_id,
                 inventory=stack_inventory,
+                scoped_changes=tuple(scope_diff_entries),
             )
         except StackProofError as exc:
             raise GuardError(f"review.identity: unable to compute stack code tree hash: {exc}") from exc
@@ -2534,6 +2541,8 @@ def verify_pr_integrity(
             "merge_tree_oid": merge_tree_oid,
             "shard_checks": shard_checks_payload,
         }
+        if stack_contract is not None:
+            result["scope_anchor_sha"] = scope_anchor_sha
         if shadow_verification:
             def shadow_decision(target: str) -> dict[str, Any]:
                 auto_merge_approved = None

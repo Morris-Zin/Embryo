@@ -441,6 +441,49 @@ class StackRefreshTests(unittest.TestCase):
         self.assertIn("finding:F1", plan.preserved_evidence)
         self.assertIn("shard:b", plan.preserved_evidence)
 
+    def test_checkpoint_only_difference_does_not_invalidate_review_identity(self) -> None:
+        fixture = self.make_stack()
+        checkpoint = self.repo / ".autoloop" / "runs" / f"{RUN_ID}.json"
+        _write(checkpoint, '{"run_id":"run-b","status":"ready_to_merge"}\n')
+        self.git("add", ".autoloop/runs/run-b.json")
+        self.git("commit", "-m", "commit child checkpoint")
+        child_head = self.git("rev-parse", "HEAD")
+        fixture["child_head"] = child_head
+        landing_sha, target_sha = self.land_parent("merge")
+        fixture.update(
+            landing=self.make_landing(str(fixture["parent_head"]), landing_sha),
+            landing_sha=landing_sha,
+            target_sha=target_sha,
+        )
+        proof = self.make_proof(
+            fixture,
+            live_base_ref="refs/heads/feat/parent",
+            live_base_sha=str(fixture["parent_head"]),
+            landing=fixture["landing"],
+        )
+        state = self.make_state(
+            head_sha=child_head,
+            base_sha=str(fixture["parent_head"]),
+            base_branch="feat/parent",
+            identity=proof.review_identity,
+        )
+        plan = plan_refresh(
+            self.repo,
+            state,
+            proof,
+            landing=fixture["landing"],
+            current_target_ref="refs/heads/main",
+            current_target_sha=str(fixture["target_sha"]),
+        )
+        self.assertEqual(plan.action, "retarget")
+        self.assertIsNotNone(plan.replay_tree_sha)
+        assert plan.replay_tree_sha is not None
+        self.assertNotEqual(plan.replay_tree_sha, self.tree_sha(child_head))
+        self.assertIsNone(self.ls_tree_entry(plan.replay_tree_sha, ".autoloop/runs/run-b.json"))
+        self.assertTrue(plan.review_identity_unchanged)
+        self.assertIn("code-review:cloud", plan.preserved_evidence)
+        self.assertIn("finding:F1", plan.preserved_evidence)
+
     def test_replay_clean_after_merge_landing(self) -> None:
         fixture = self.merged_fixture("merge")
         child_head = str(fixture["child_head"])
@@ -561,9 +604,10 @@ class StackRefreshTests(unittest.TestCase):
         self.assertEqual(self.git("show", f"{plan.replay_tree_sha}:b.txt"), "child b")
         self.assertEqual(self.git("show", f"{plan.replay_tree_sha}:parent.txt"), "parent change")
         self.assertEqual(self.git("show", f"{plan.replay_tree_sha}:unrelated.txt"), "main advance")
-        self.assertFalse(plan.review_identity_unchanged)
+        self.assertTrue(plan.review_identity_unchanged)
         self.assertIn("shard:b", plan.preserved_evidence)
-        self.assertIn("code-review:deep", plan.invalidated_evidence)
+        self.assertIn("code-review:deep", plan.preserved_evidence)
+        self.assertNotIn("code-review:deep", plan.invalidated_evidence)
 
     def test_conflict_when_main_edited_same_lines_b_edited(self) -> None:
         fixture = self.make_stack()
@@ -783,9 +827,9 @@ class StackRefreshTests(unittest.TestCase):
         self.assertTrue(resumed["final_integrity_recheck_required"])
         self.assertTrue(resumed["external_check_runs_recollect_required"])
         self.assertTrue(resumed["sha_attestations_reacquire_required"])
-        self.assertEqual(resumed["findings"]["F1"]["status"], "fixed_pending_review")
+        self.assertEqual(resumed["findings"]["F1"]["status"], "closed_needs_safeguard")
         self.assertNotIn("safeguard", resumed["findings"]["F1"])
-        self.assertEqual(resumed["status"], "gate_passed")
+        self.assertEqual(resumed["status"], "safeguard_pending")
         self.assertEqual(len(resumed["safeguards"]), 1)
 
         duplicate = apply_refresh(

@@ -340,7 +340,7 @@ class StackGitShapeTests(unittest.TestCase):
         collisions = [delta for delta in inventory.deltas if delta.kind == "collision"]
         self.assertTrue(any(alias_path in delta.path for delta in collisions))
         with self.assertRaises(StackProofError):
-            compute_stack_code_tree_sha256(self.repo, head, run_id="run-b", inventory=inventory)
+            compute_stack_code_tree_sha256(self.repo, head, run_id="run-b", inventory=inventory, scoped_changes=())
 
     def test_backslash_path_outside_runs_is_rejected(self) -> None:
         blob = _git(self.repo, "hash-object", "-w", "--stdin", input_text="backslash\n")
@@ -355,7 +355,7 @@ class StackGitShapeTests(unittest.TestCase):
         collisions = [delta for delta in inventory.deltas if delta.kind == "collision"]
         self.assertTrue(any(alias_path in delta.path for delta in collisions))
         with self.assertRaises(StackProofError):
-            compute_stack_code_tree_sha256(self.repo, head, run_id="run-b", inventory=inventory)
+            compute_stack_code_tree_sha256(self.repo, head, run_id="run-b", inventory=inventory, scoped_changes=())
 
     def test_scoped_changes_exclude_parent_only_and_include_same_path_b_edit(self) -> None:
         scoped = compute_scoped_changes(
@@ -390,7 +390,7 @@ class StackGitShapeTests(unittest.TestCase):
         head = self._commit_worktree("B restores shared file to the integrated parent value")
         scoped = compute_scoped_changes(
             self.repo,
-            self.a_anchor,
+            self.a_tip,
             head,
             run_id="run-b",
             parent_head_sha=self.a_tip,
@@ -417,8 +417,19 @@ class StackGitShapeTests(unittest.TestCase):
 
     def test_stack_hash_is_stable_and_distinct_from_legacy_hash(self) -> None:
         inventory = self._inventory()
-        stack_hash = compute_stack_code_tree_sha256(self.repo, self.head_b, run_id="run-b", inventory=inventory)
-        repeated = compute_stack_code_tree_sha256(self.repo, self.head_b, run_id="run-b", inventory=inventory)
+        scoped = compute_scoped_changes(
+            self.repo,
+            self.a_anchor,
+            self.head_b,
+            run_id="run-b",
+            parent_head_sha=self.a_tip,
+        )
+        stack_hash = compute_stack_code_tree_sha256(
+            self.repo, self.head_b, run_id="run-b", inventory=inventory, scoped_changes=scoped
+        )
+        repeated = compute_stack_code_tree_sha256(
+            self.repo, self.head_b, run_id="run-b", inventory=inventory, scoped_changes=scoped
+        )
         legacy_hash = compute_code_tree_sha256(self.repo, self.head_b, run_id="run-b")
         self.assertEqual(stack_hash, repeated)
         self.assertNotEqual(stack_hash, legacy_hash)
@@ -429,7 +440,7 @@ class StackGitShapeTests(unittest.TestCase):
         head = self._commit_worktree("fabricate checkpoint")
         inventory = self._inventory(head)
         with self.assertRaises(StackProofError):
-            compute_stack_code_tree_sha256(self.repo, head, run_id="run-b", inventory=inventory)
+            compute_stack_code_tree_sha256(self.repo, head, run_id="run-b", inventory=inventory, scoped_changes=())
 
     def _stack_contract(self) -> StackContract:
         return StackContract(
@@ -702,7 +713,7 @@ class GuardIntegrationTests(unittest.TestCase):
         values.update(kwargs)
         return verify_pr_integrity(self.repo, **values)
 
-    def _code_hash_cli(self, algorithm: str, run_id: str, rev: str, *, target_sha: str | None = None, parent_sha: str | None = None) -> dict:
+    def _code_hash_cli(self, algorithm: str, run_id: str, rev: str, *, target_sha: str | None = None, parent_sha: str | None = None, scope_anchor_sha: str | None = None) -> dict:
         cmd = [
             sys.executable,
             str(REPO_ROOT / "tools/autoloop/cli.py"),
@@ -720,6 +731,8 @@ class GuardIntegrationTests(unittest.TestCase):
             cmd.extend(["--trusted-target-sha", target_sha])
         if parent_sha is not None:
             cmd.extend(["--pinned-parent-sha", parent_sha])
+        if scope_anchor_sha is not None:
+            cmd.extend(["--scope-anchor-sha", scope_anchor_sha])
         proc = subprocess.run(cmd, capture_output=True, check=False, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
         return json.loads(proc.stdout)
@@ -842,6 +855,7 @@ class GuardIntegrationTests(unittest.TestCase):
             head,
             target_sha=self.main_sha,
             parent_sha=a_tip,
+            scope_anchor_sha=result["scope_anchor_sha"],
         )
         self.assertEqual(stacked["sha256"], result["code_tree_sha256"])
         self.assertEqual(stacked["algorithm"], "stack-v1")
@@ -851,10 +865,18 @@ class GuardIntegrationTests(unittest.TestCase):
         self.assertIn("tree_hash_algorithm: ${{ steps.gate.outputs.tree_hash_algorithm }}", workflow)
         self.assertIn("TREE_HASH_ALGORITHM: ${{ needs.autoloop-preflight.outputs.tree_hash_algorithm }}", workflow)
         self.assertIn("PINNED_PARENT_SHA: ${{ needs.autoloop-preflight.outputs.pinned_parent_sha }}", workflow)
+        self.assertIn("scope_anchor_sha: ${{ steps.gate.outputs.scope_anchor_sha }}", workflow)
+        self.assertIn("SCOPE_ANCHOR_SHA: ${{ needs.autoloop-preflight.outputs.scope_anchor_sha }}", workflow)
         self.assertIn("path: trusted-tools", workflow)
         self.assertIn("trusted-tools/tools/autoloop/cli.py", workflow)
         self.assertIn('"code-hash",', workflow)
         self.assertIn('"--pinned-parent-sha", pinned_parent_sha', workflow)
+        self.assertIn('"--scope-anchor-sha", scope_anchor_sha', workflow)
+        self.assertIn("legacy_rollout_fallback = not algorithm", workflow)
+        self.assertIn('algorithm = "legacy"', workflow)
+        self.assertIn('if legacy_rollout_fallback:', workflow)
+        self.assertIn("compute_code_tree_sha256(Path(\"candidate-repo\"), head_sha, run_id=run_id)", workflow)
+        self.assertIn('print(f"ERROR: unsupported tree hash algorithm {algorithm!r}"', workflow)
         self.assertNotIn("def is_meta(p: str) -> bool:", workflow)
 
 
