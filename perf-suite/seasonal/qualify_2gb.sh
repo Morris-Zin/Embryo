@@ -109,7 +109,13 @@ while (($#)); do
   esac
 done
 
-case "$RUNTIME_PROFILE" in adr-2gb-guest|adr0009-control|adr0009-write-admission) ;; *) echo "invalid runtime profile" >&2; exit 2 ;; esac
+case "$RUNTIME_PROFILE" in
+  adr-2gb-guest|adr0009-control|adr0009-write-admission) ;;
+  gunicorn-1x12|gunicorn-2x1)
+    echo "Gunicorn profiles are legacy topology overrides; select an ADR 0004/0009 guest profile" >&2
+    exit 2 ;;
+  *) echo "invalid runtime profile: $RUNTIME_PROFILE" >&2; exit 2 ;;
+esac
 case "$WRITE_CAP" in
   2) ;;
   3) [[ "$RUNTIME_PROFILE" == "adr0009-write-admission" ]] || { echo "write cap 3 requires ADR 0009 write admission" >&2; exit 2; } ;;
