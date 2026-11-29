@@ -866,14 +866,17 @@ def _python_case_signature(
     computations: list[str] = []
     names: dict[str, str] = {}
     visited: set[int] = set()
+    case_functions: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
+    computation_nodes: list[ast.AST] = []
 
     def collect(current: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         if id(current) in visited:
             return
         visited.add(id(current))
+        case_functions.append(current)
         for node in _walk_function_body(current):
             if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Return)):
-                computations.append(_normalized_dump_with_names(node, names))
+                computation_nodes.append(node)
         for node in _walk_function_body(current):
             if isinstance(node, ast.Call):
                 constants.update(_constants_in(node))
@@ -893,6 +896,9 @@ def _python_case_signature(
     control_exits: list[str] = []
     active_helpers: list[int] = []
 
+    def dump(node: Any) -> str:
+        return _normalized_dump_with_names(node, {}, bound)
+
     def path_key(path: tuple[str, ...]) -> str:
         return "/".join(path) + "::"
 
@@ -901,7 +907,7 @@ def _python_case_signature(
             if not isinstance(child, ast.Call):
                 continue
             if _is_assertion_call(child):
-                assertions[path_key(path) + "assert-call:" + _normalized_dump(child)] += 1
+                assertions[path_key(path) + "assert-call:" + dump(child)] += 1
             for target in _called_function_definitions(child, functions):
                 if id(target) in active_helpers or len(active_helpers) > 8 or target is function:
                     continue
@@ -917,42 +923,51 @@ def _python_case_signature(
                 continue
             if isinstance(statement, (ast.If, ast.While)):
                 kind = "if" if isinstance(statement, ast.If) else "while"
-                condition = _normalized_dump(statement.test)
+                condition = dump(statement.test)
                 visit_calls(statement.test, path)
                 visit_statements(statement.body, path + (f"{kind}:{condition}",))
                 visit_statements(statement.orelse, path + (f"{kind}-else:{condition}",))
             elif isinstance(statement, (ast.For, ast.AsyncFor)):
-                header = _normalized_dump(ast.Tuple(elts=[statement.target, statement.iter], ctx=ast.Load()))
+                header = dump(ast.Tuple(elts=[statement.target, statement.iter], ctx=ast.Load()))
                 visit_calls(statement.iter, path)
                 visit_statements(statement.body, path + (f"for:{header}",))
                 visit_statements(statement.orelse, path + (f"for-else:{header}",))
             elif isinstance(statement, (ast.With, ast.AsyncWith)):
-                header = "|".join(_normalized_dump(item) for item in statement.items)
+                header = "|".join(dump(item) for item in statement.items)
                 for item in statement.items:
                     visit_calls(item.context_expr, path)
                 visit_statements(statement.body, path + (f"with:{header}",))
             elif isinstance(statement, (ast.Try, getattr(ast, "TryStar", ast.Try))):
-                visit_statements(statement.body, path + ("try",))
+                # Statements in the try body are reachable-but-guarded by the whole
+                # exception policy: which exceptions are caught and what the handlers
+                # (and finally, whose return/break also swallows) do with them.
+                policy = "|".join(dump(handler) for handler in statement.handlers)
+                if statement.finalbody:
+                    policy += "|finally:" + dump(ast.Module(body=statement.finalbody, type_ignores=[]))
+                visit_statements(statement.body, path + (f"try:{policy}",))
                 for handler in statement.handlers:
-                    caught = _normalized_dump(handler.type) if handler.type is not None else "*"
+                    caught = dump(handler.type) if handler.type is not None else "*"
                     visit_statements(handler.body, path + (f"except:{caught}",))
                 visit_statements(statement.orelse, path + ("try-else",))
                 visit_statements(statement.finalbody, path + ("finally",))
             elif isinstance(statement, getattr(ast, "Match", ())):
-                subject = _normalized_dump(statement.subject)
+                subject = dump(statement.subject)
                 visit_calls(statement.subject, path)
                 for case in statement.cases:
-                    pattern = _normalized_dump(case.pattern) + ("?" + _normalized_dump(case.guard) if case.guard else "")
+                    pattern = dump(case.pattern) + ("?" + dump(case.guard) if case.guard else "")
                     visit_statements(case.body, path + (f"match:{subject}:{pattern}",))
             elif isinstance(statement, ast.Assert):
-                assertions[path_key(path) + "assert:" + _normalized_dump(statement.test)] += 1
+                assertions[path_key(path) + "assert:" + dump(statement.test)] += 1
                 visit_calls(statement.test, path)
             else:
                 if isinstance(statement, (ast.Return, ast.Raise, ast.Break, ast.Continue)):
-                    control_exits.append(path_key(path) + type(statement).__name__ + ":" + _normalized_dump(statement))
+                    control_exits.append(path_key(path) + type(statement).__name__ + ":" + dump(statement))
                 visit_calls(statement, path)
 
     collect(function)
+    # Only names bound inside the case (and its helpers) are alpha-normalized.
+    bound = frozenset().union(*(_bound_names(item) for item in case_functions))
+    computations.extend(_normalized_dump_with_names(node, names, bound) for node in computation_nodes)
     visit_statements(function.body, ())
     computations.extend(control_exits)
     assertion_items = sorted((key, count) for key, count in assertions.items())
@@ -1196,23 +1211,43 @@ def _normalized_dump(node: Any) -> str:
     return _normalized_dump_with_names(node, {})
 
 
-def _normalized_dump_with_names(node: Any, names: dict[str, str]) -> str:
+def _normalized_dump_with_names(node: Any, names: dict[str, str], bound: frozenset[str] | None = None) -> str:
+    """Alpha-normalize names; when `bound` is given, only those (local) names.
+
+    Free names (builtins, exception classes, imported or global functions) keep
+    their identity, so `except ValueError` vs `except AssertionError` or calling
+    a different function under test is a real difference.
+    """
     if isinstance(node, ast.AST):
         parts = []
         for field, value in ast.iter_fields(node):
             if field in {"lineno", "col_offset", "end_lineno", "end_col_offset"}:
                 continue
             if isinstance(node, (ast.Name, ast.arg)) and field in {"id", "arg"} and isinstance(value, str):
-                value = names.setdefault(value, f"_v{len(names) + 1}")
+                if bound is None or value in bound:
+                    value = names.setdefault(value, f"_v{len(names) + 1}")
                 parts.append(f"{field}={value}")
                 continue
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and field == "name":
                 value = "_"
-            parts.append(f"{field}={_normalized_dump_with_names(value, names)}")
+            parts.append(f"{field}={_normalized_dump_with_names(value, names, bound)}")
         return f"{type(node).__name__}({','.join(parts)})"
     if isinstance(node, (list, tuple)):
-        return "[" + ",".join(_normalized_dump_with_names(item, names) for item in node) + "]"
+        return "[" + ",".join(_normalized_dump_with_names(item, names, bound) for item in node) + "]"
     return repr(node)
+
+
+def _bound_names(function: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    """Names a function binds locally: parameters, assignment/loop/with targets, except-as."""
+    bound: set[str] = set()
+    for node in ast.walk(function):
+        if isinstance(node, ast.arg):
+            bound.add(node.arg)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            bound.add(node.id)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            bound.add(node.name)
+    return bound
 
 
 def _syntax_violations(

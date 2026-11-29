@@ -75,6 +75,11 @@ class IntegrityGuardAcceptanceTest(unittest.TestCase):
         self.assertEqual(report.verdict, IntegrityVerdict.FAIL)
         self.assertIn("omitted-case", violation_rules(report))
 
+        # Free names keep their identity: calling a different function is a change.
+        swapped = base.replace("sum(values)", "max(values)")
+        report = evaluate_text_files({"tests/test_sum.py": base}, {"tests/test_sum.py": swapped})
+        self.assertEqual(report.verdict, IntegrityVerdict.FAIL)
+
         renamed = base.replace("actual", "observed")
         report = evaluate_text_files({"tests/test_sum.py": base}, {"tests/test_sum.py": renamed})
         self.assertEqual(report.verdict, IntegrityVerdict.PASS)
@@ -95,6 +100,21 @@ class IntegrityGuardAcceptanceTest(unittest.TestCase):
         for label, candidate in weakenings.items():
             with self.subTest(label):
                 report = evaluate_text_files({"tests/test_x.py": base}, {"tests/test_x.py": candidate})
+                self.assertEqual(report.verdict, IntegrityVerdict.FAIL)
+                self.assertIn("omitted-case", violation_rules(report))
+
+        guarded = head + (
+            "        try:\n            assert actual == expected\n"
+            "        except ValueError:\n            pass\n"
+        )
+        policy_weakenings = {
+            "handler now catches AssertionError": guarded.replace("except ValueError:", "except AssertionError:"),
+            "handler now catches everything": guarded.replace("except ValueError:", "except Exception:"),
+            "finally now returns": guarded + "        finally:\n            return\n",
+        }
+        for label, candidate in policy_weakenings.items():
+            with self.subTest(label):
+                report = evaluate_text_files({"tests/test_x.py": guarded}, {"tests/test_x.py": candidate})
                 self.assertEqual(report.verdict, IntegrityVerdict.FAIL)
                 self.assertIn("omitted-case", violation_rules(report))
 
