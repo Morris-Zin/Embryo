@@ -66,6 +66,7 @@ class ClaudeTranscriptAdapterTest(unittest.TestCase):
         self.assertEqual(len(scan.activities), 1)
         activity = scan.activities[0]
         self.assertEqual(activity.tool_name, "Read")
+        self.assertEqual(activity.native_call_id, "tool-1")
         self.assertEqual(activity.output_bytes, 6)
         self.assertEqual(len(activity.read_path_hashes), 1)
         self.assertTrue(any("duplicate streamed usage rows collapsed" in notice.message for notice in scan.notices))

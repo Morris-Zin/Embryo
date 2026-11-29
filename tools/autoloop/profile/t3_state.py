@@ -207,17 +207,19 @@ def read_t3_state(db_path: object, since: str, project_filter: str | None = None
                 continue
             if not is_since(activity_time, since_dt):
                 continue
+            native_item_ref = payload.get("nativeItemRef") if isinstance(payload.get("nativeItemRef"), dict) else {}
             activity = ToolActivity(
                 provider=provider,
                 source="t3_state",
                 activity_id="t3-state-item:" + str(row["turn_item_id"]),
+                native_call_id=str(native_item_ref.get("nativeId") or "") or None,
                 observed_at=activity_time,
                 native_session_id=str(provider_thread.get("native_id")) if provider_thread.get("native_id") else None,
                 thread_id=thread_id,
                 run=str(row["run_id"] or "") or None,
                 role=infer_role(thread_id, thread_meta.get("title")),
                 turn=safe_int(payload.get("ordinal")),
-                tool_name=item_type,
+                tool_name=str(payload.get("toolName") or item_type),
                 input_bytes=payload_bytes(tool_input),
                 output_bytes=payload_bytes(output_value),
                 read_path_hashes=tool_read_hashes(tool_input),

@@ -78,6 +78,7 @@ def read_claude_transcripts(project_dir: object, since: str, project_filter: str
                             provider=provider,
                             source="claude_transcript",
                             activity_id=f"claude-tool:{session_id}:{tool_id or line_number}",
+                            native_call_id=tool_id or None,
                             observed_at=activity_time,
                             native_session_id=str(obj.get("sessionId") or session_id),
                             turn=activity_turn,

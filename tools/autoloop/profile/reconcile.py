@@ -60,8 +60,11 @@ def classify_provider_overlap(record: UsageRecord, detailed_records: list[UsageR
             return "unmatched"
         return "unresolved"
 
-    if any(token_shape(detail) == shape and same_timestamp(record.observed_at, detail.observed_at) for detail in detailed_records):
+    same_time = [detail for detail in detailed_records if same_timestamp(record.observed_at, detail.observed_at)]
+    if any(token_shape(detail) == shape for detail in same_time):
         return "overlap"
+    if same_time:
+        return "unmatched"
     return "unresolved"
 
 
@@ -102,21 +105,84 @@ def activity_time_delta(left: ToolActivity, right: ToolActivity) -> float | None
     return abs((left_time - right_time).total_seconds())
 
 
-def classify_activity_pair(t3_activity: ToolActivity, detailed: ToolActivity) -> str:
-    delta = activity_time_delta(t3_activity, detailed)
-    shared_reads = bool(set(t3_activity.read_path_hashes) & set(detailed.read_path_hashes))
-    exact_shape = (
-        t3_activity.input_bytes == detailed.input_bytes
-        and t3_activity.output_bytes == detailed.output_bytes
-        and t3_activity.read_path_hashes == detailed.read_path_hashes
+def canonical_activity_tool_name(tool_name: str | None) -> str | None:
+    if tool_name is None:
+        return None
+    normalized = tool_name.strip().lower()
+    aliases = {
+        "bash": "exec",
+        "shell": "exec",
+        "command_execution": "exec",
+    }
+    return aliases.get(normalized, normalized)
+
+
+def activity_identity_matches(t3_activity: ToolActivity, detailed: ToolActivity) -> bool:
+    if t3_activity.native_call_id and detailed.native_call_id and t3_activity.native_call_id == detailed.native_call_id:
+        return True
+    return bool(t3_activity.activity_id and t3_activity.activity_id == detailed.activity_id)
+
+
+def activity_size_evidence_matches(t3_activity: ToolActivity, detailed: ToolActivity) -> bool:
+    if t3_activity.output_bytes is not None or detailed.output_bytes is not None:
+        return (
+            t3_activity.output_bytes is not None
+            and detailed.output_bytes is not None
+            and t3_activity.output_bytes == detailed.output_bytes
+        )
+    return (
+        t3_activity.input_bytes is not None
+        and detailed.input_bytes is not None
+        and t3_activity.input_bytes == detailed.input_bytes
     )
-    if exact_shape and delta is not None and delta <= 5.0:
+
+
+def activity_content_differs(t3_activity: ToolActivity, detailed: ToolActivity) -> bool:
+    t3_tool = canonical_activity_tool_name(t3_activity.tool_name)
+    detailed_tool = canonical_activity_tool_name(detailed.tool_name)
+    if t3_tool and detailed_tool and t3_tool != detailed_tool:
+        return True
+    t3_reads = set(t3_activity.read_path_hashes)
+    detailed_reads = set(detailed.read_path_hashes)
+    if t3_reads and detailed_reads and t3_reads != detailed_reads:
+        return True
+    if t3_activity.output_bytes is not None and detailed.output_bytes is not None:
+        return t3_activity.output_bytes != detailed.output_bytes
+    if t3_activity.output_bytes is None and detailed.output_bytes is None:
+        return (
+            t3_activity.input_bytes is not None
+            and detailed.input_bytes is not None
+            and t3_activity.input_bytes != detailed.input_bytes
+        )
+    return False
+
+
+def activity_content_corroborates(t3_activity: ToolActivity, detailed: ToolActivity) -> bool:
+    t3_tool = canonical_activity_tool_name(t3_activity.tool_name)
+    detailed_tool = canonical_activity_tool_name(detailed.tool_name)
+    return bool(
+        t3_tool
+        and detailed_tool
+        and t3_tool == detailed_tool
+        and set(t3_activity.read_path_hashes) == set(detailed.read_path_hashes)
+        and activity_size_evidence_matches(t3_activity, detailed)
+    )
+
+
+def classify_activity_pair(t3_activity: ToolActivity, detailed: ToolActivity) -> str:
+    if activity_identity_matches(t3_activity, detailed):
         return "overlap"
-    if shared_reads and delta is not None and delta <= 5.0:
-        return "overlap"
-    if delta is not None and delta <= 0.01:
-        return "overlap"
-    if delta is None and (shared_reads or t3_activity.input_bytes == detailed.input_bytes or t3_activity.output_bytes == detailed.output_bytes):
+
+    delta = activity_time_delta(t3_activity, detailed)
+    if activity_content_differs(t3_activity, detailed):
+        return "unmatched"
+    if activity_content_corroborates(t3_activity, detailed):
+        if delta is not None and delta <= 5.0:
+            return "overlap"
+        if delta is None:
+            return "unresolved"
+        return "unmatched"
+    if delta is None or delta <= 5.0:
         return "unresolved"
     return "unmatched"
 
