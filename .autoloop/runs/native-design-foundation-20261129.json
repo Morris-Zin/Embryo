@@ -13,6 +13,13 @@
       "outcome": "Installed the exact pinned dev dependency group and warmed knip 6.46.1; no contract or implementation rollback needed.",
       "shard": "native_foundation",
       "signature": "fast_check::UNKNOWN::hash_8c4fad80060a"
+    },
+    {
+      "at": "2026-11-29T05:02:39Z",
+      "hypothesis": "Geometry/control-only verification plus renderer-level screenshot similarity is insufficient evidence of visual fidelity; it omits table-row visibility, inner input typography/placeholders, affordance details, and focus restoration after destructive actions.",
+      "outcome": "Rejected as a sufficient verification model. Fix native rendering/focus behavior and extend deterministic verification with semantic table-row visibility, input text/placeholder fidelity, shortcut-after-clear coverage, and explicit empty-search popup behavior before requalifying.",
+      "shard": "native_foundation",
+      "signature": "independent-ui-review::UNKNOWN::hash_c8206b1d1aff"
     }
   ],
   "findings": {},
@@ -74,6 +81,20 @@
       "event": "bind-pr",
       "pr_number": 24,
       "status": "ready_to_merge"
+    },
+    {
+      "at": "2026-11-29T05:02:36Z",
+      "event": "retry-shard",
+      "reason": "strike 1/3",
+      "shard": "native_foundation",
+      "signature": "independent-ui-review::UNKNOWN::hash_c8206b1d1aff",
+      "status": "retrying"
+    },
+    {
+      "at": "2026-11-29T05:02:39Z",
+      "event": "log-dead-end",
+      "shard": "native_foundation",
+      "signature": "independent-ui-review::UNKNOWN::hash_c8206b1d1aff"
     }
   ],
   "issue_number": 23,
@@ -105,22 +126,22 @@
       "allowed_paths": [
         "desktop-frontend/**"
       ],
-      "attempts": 1,
+      "attempts": 2,
       "checks": [
         "python desktop-frontend/tools/test_verify.py && python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && cargo test --locked"
       ],
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "7e2f095474f0c1ed87ad23130a99af5536c2c37b",
-      "passed_code_tree_sha256": "c57465d8d657948c458867fdd6147bc25aff0e40ae67fdd1040775ab82aa06ee",
+      "passed_code_tree_sha256": null,
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
-      "worker_strikes": 0,
+      "status": "in_progress",
+      "worker_strikes": 1,
       "worktree_path": "/home/ubuntu/repos/Embryo"
     }
   },
-  "status": "ready_to_merge",
-  "total_attempts": 1,
-  "updated_at": "2026-11-29T04:44:13Z"
+  "status": "in_progress",
+  "total_attempts": 2,
+  "updated_at": "2026-11-29T05:02:39Z"
 }
