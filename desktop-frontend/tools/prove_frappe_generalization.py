@@ -192,6 +192,61 @@ def declarative_list_definition(meta: dict) -> list[tuple[str, str]]:
     return selected
 
 
+def python_depends_visible(expression: str | None, doc: dict) -> bool:
+    text = (expression or "").strip()
+    if not text:
+        return True
+    text = text.removeprefix("eval:").strip()
+    def atom_value(part: str) -> bool:
+        part = part.strip().strip("()")
+        if part.startswith("!doc."):
+            return not bool(doc.get(part[5:].strip()))
+        for op in ["==", "!=", ">=", "<=", ">", "<"]:
+            if op in part:
+                left, right = part.split(op, 1)
+                left = left.strip().removeprefix("doc.").strip("() ")
+                right = right.strip().strip("'\"").strip("() ")
+                actual = "" if doc.get(left) is None else str(doc.get(left))
+                if op == "==": return actual == right
+                if op == "!=": return actual != right
+                try:
+                    a, b = float(actual or 0), float(right or 0)
+                except Exception:
+                    return False
+                return {">": a > b, "<": a < b, ">=": a >= b, "<=": a <= b}[op]
+        field = part.removeprefix("doc.").strip("() ")
+        if field == "true": return True
+        if field == "false": return False
+        return bool(doc.get(field))
+    return any(all(atom_value(atom) for atom in group.split("&&")) for group in text.split("||"))
+
+
+def tab_expectations(meta: dict, doc: dict) -> list[dict]:
+    fields = meta.get("fields", [])
+    visible = [f for f in fields if not f.get("hidden") and python_depends_visible(f.get("depends_on"), doc)]
+    explicit_tabs = [f for f in visible if f.get("fieldtype") == "Tab Break"]
+    if not explicit_tabs:
+        return []
+    labels = []
+    if not visible or visible[0].get("fieldtype") != "Tab Break":
+        labels.append("Details")
+    labels.extend((f.get("label") or "Details") for f in explicit_tabs)
+    grouped: list[dict] = []
+    tab_index = 0
+    for field in fields:
+        if field.get("fieldtype") == "Tab Break":
+            label = field.get("label") or "Details"
+            tab_index = labels.index(label) if label in labels else tab_index + 1
+            continue
+        if len(grouped) <= tab_index:
+            grouped.extend({} for _ in range(tab_index + 1 - len(grouped)))
+        if field.get("hidden") or not python_depends_visible(field.get("depends_on"), doc):
+            continue
+        if field.get("fieldtype") in SUPPORTED_FIELD_TYPES and field.get("label") and not grouped[tab_index].get("label"):
+            grouped[tab_index] = {"label": field.get("label"), "fieldname": field.get("fieldname")}
+    return [{"tab": label, **grouped[index]} for index, label in enumerate(labels) if index < len(grouped) and grouped[index].get("label")]
+
+
 def capture_reference(base: str, username: str, password: str, routes: list[str], out: Path) -> bool:
     cmd = [
         "node", str(ROOT / "tools/capture_reference.mjs"), "--base-url", base,
@@ -424,6 +479,24 @@ def main() -> int:
             formtext = (formout / "element-tree.json").read_text() if (formout / "element-tree.json").exists() else ""
             case["checks"]["openRecordCapture"] = result.returncode == 0
             case["checks"]["rowOpenedCorrectDocument"] = docname in formtext
+
+            document_payload = session.get(
+                base + "/api/resource/" + urllib.parse.quote(doctype, safe="") + "/" + urllib.parse.quote(docname, safe=""),
+                timeout=10,
+            ).json().get("data", {})
+            expectations = tab_expectations(root_meta(docs, doctype), document_payload)
+            case["tabExpectations"] = expectations
+            if len(expectations) > 1:
+                second = expectations[1]
+                tabout = case_out / "form-second-tab"
+                actions = [{"type": "wait", "ms": 900}, {"type": "click", "label": second["tab"]}, {"type": "wait", "ms": 1100}]
+                result = capture_native(port, base_cmd_screen, "second-tab", tabout, actions)
+                tabtext = (tabout / "element-tree.json").read_text() if (tabout / "element-tree.json").exists() else ""
+                case["checks"]["secondTabCapture"] = result.returncode == 0
+                case["checks"]["secondTabRendersExpectedField"] = second["label"] in tabtext
+            else:
+                case["checks"]["secondTabCapture"] = True
+                case["checks"]["secondTabRendersExpectedField"] = True
 
             filterout = case_out / "filter"
             filter_actions = [{"type": "wait", "ms": 1800}, {"type": "fill", "label": "ID", "value": docname, "settleMs": 1000}]
