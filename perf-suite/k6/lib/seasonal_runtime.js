@@ -998,7 +998,7 @@ function logVoucherBuild(event, work, extra = {}) {
 
 function finishVoucher(built, outcome, submitResponse) {
   const work = built.work;
-  const confirmedAtMs = Date.now();
+  const confirmedAtMs = outcome.confirmedAtMs ?? Date.now();
   const tags = metricTags(work);
   const retried = outcome.retried === undefined ? outcome.attempts > 1 : Boolean(outcome.retried);
   const resubmitted = outcome.resubmitted === undefined ? outcome.attempts > 1 : Boolean(outcome.resubmitted);
@@ -1062,6 +1062,7 @@ function finishVoucher(built, outcome, submitResponse) {
     }
     logSeasonalEvent(Object.assign(common, {
       event: 'voucher_complete',
+      at: new Date(confirmedAtMs).toISOString(),
       voucher_no: outcome.voucherNo,
       response_doctype: EXPECTED_DOCTYPES[work.type],
       retry_confirmed: outcome.retryConfirmed === undefined ? retried : Boolean(outcome.retryConfirmed),
@@ -1402,6 +1403,7 @@ function resolveVoucherAttempts(session, settings, built, firstAttempt, uxStart)
   let lastResponse = null;
   let firstCommittedVoucher = '';
   let firstSubmitAtMs;
+  let confirmedAtMs;
   let validation = { ok: false, reason: 'not attempted' };
   while (attempts < settings.maxRetries) {
     const attempt = attempts === 0 && firstAttempt ? firstAttempt : sendVoucherAttempt(session, built);
@@ -1429,6 +1431,7 @@ function resolveVoucherAttempts(session, settings, built, firstAttempt, uxStart)
       break;
     }
     if (validation.ok) {
+      confirmedAtMs = attempt.responseReceivedAtMs ?? Date.now();
       break;
     }
     if (attempts >= settings.maxRetries || !retryableResponse(built.work.type, lastResponse)) {
@@ -1447,7 +1450,8 @@ function resolveVoucherAttempts(session, settings, built, firstAttempt, uxStart)
     lostAck,
     firstCommittedVoucher,
     firstSubmitAtMs,
-    durationMs: Math.max(0, Date.now() - uxStart),
+    confirmedAtMs,
+    durationMs: Math.max(0, (confirmedAtMs ?? Date.now()) - uxStart),
     serverDurationMs,
   }, lastResponse);
 }
@@ -1524,7 +1528,7 @@ export function submitSeasonalVoucher(session, plan, work) {
   return resolveVoucherAttempts(session, plan.settings, built, null, Date.now());
 }
 
-export function performContentionBurst(session, plan, work) {
+export async function performContentionBurst(session, plan, work) {
   const settings = plan.settings;
   const warehouses = plan.warehouses.all;
   const distribution = plan.warehouses.distribution;
@@ -1591,22 +1595,24 @@ export function performContentionBurst(session, plan, work) {
 
   const uxStart = Date.now();
   sleepForSimulatedRtt(1);
-  const batchStart = Date.now();
-  const responses = http.batch(requests.map((entry) => ({
-    method: entry.request.method,
-    url: entry.request.url,
-    body: entry.request.body,
-    params: entry.request.params,
-  })));
-  return responses.map((response, index) => resolveVoucherAttempts(
+  // The contention workload needs all seven requests in flight. k6's default
+  // per-host batch cap delays the transfer, and batch return delays fast responses.
+  const attempts = await Promise.all(requests.map(async ({ request }) => {
+    const startedAtMs = Date.now();
+    const response = await http.asyncRequest(request.method, request.url, request.body, request.params);
+    const responseReceivedAtMs = Date.now();
+    return {
+      response,
+      startedAtMs,
+      responseReceivedAtMs,
+      serverDurationMs: responseDurationMs(response, responseReceivedAtMs - startedAtMs),
+    };
+  }));
+  return attempts.map((attempt, index) => resolveVoucherAttempts(
     session,
     settings,
     requests[index].built,
-    {
-      response,
-      startedAtMs: batchStart,
-      serverDurationMs: response && response.timings && Number.isFinite(response.timings.duration) ? response.timings.duration : 0,
-    },
+    attempt,
     uxStart
   ));
 }
