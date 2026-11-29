@@ -792,15 +792,15 @@ def prepare_save_probe(session: requests.Session, base: str, seed: int) -> dict:
                 continue
             autoname = meta.get("autoname") or ""
             autoname_target = autoname[6:] if autoname.startswith("field:") else ""
-            editable = next((
+            editables = [
                 f for f in visible
                 if f.get("fieldtype") in {"Data", "Small Text", "Text"}
                 and not f.get("reqd") and not f.get("read_only") and not f.get("set_only_once") and not f.get("is_virtual")
                 and not f.get("depends_on") and not f.get("mandatory_depends_on") and not f.get("read_only_depends_on")
                 and f.get("fieldname") not in {"naming_series", "amended_from", autoname_target}
                 and f.get("label")
-            ), None)
-            if not editable:
+            ]
+            if not editables:
                 continue
             required = [f for f in visible if f.get("reqd")]
             if any(f.get("fieldtype") in {"Link", "Dynamic Link", "Attach", "Attach Image"} for f in required):
@@ -812,6 +812,14 @@ def prepare_save_probe(session: requests.Session, base: str, seed: int) -> dict:
                 continue
             data = response.json().get("data", {})
             created_name = data.get("name")
+            # Real typing appends at the cursor position, so the probe must target a
+            # field the created document leaves empty; server-side autofill logic
+            # (for example Studio App route deriving from app_title) otherwise
+            # corrupts the typed value and produces a false negative.
+            editable = next((f for f in editables if data.get(f.get("fieldname")) in (None, "", 0)), None)
+            if not editable:
+                errors.append({"doctype": doctype, "error": "all editable text fields are server-autofilled on creation"})
+                continue
             verify = session.get(
                 base + "/api/resource/" + urllib.parse.quote(doctype, safe="") + "/" + urllib.parse.quote(str(created_name), safe=""),
                 timeout=10,
