@@ -426,6 +426,15 @@ class ProfileBudgetTest(unittest.TestCase):
         self.assertIn("--threads=${CASHIER_GUNICORN_THREADS:-3}", cashier_command)
         self.assertIn("--preload", cashier_command)
 
+    def test_optional_sale_posting_worker_has_guest_limits_and_dedicated_queue(self):
+        contents = (DOCKER_DIR / "khitmee-sale-posting-guest.yaml").read_text(encoding="utf8")
+        self.assertIn("profiles: [sale-posting]", contents)
+        self.assertIn("cgroup_parent: khitmeeperf.slice", contents)
+        self.assertIn("command: [bench, worker, --queue, sale-posting]", contents)
+        self.assertIn("mem_limit: 256m", contents)
+        self.assertEqual(1984, sum(GUEST_MEMORY_MIB.values()) - GUEST_MEMORY_MIB["configurator"] + 256)
+        self.assertNotIn("ports:", contents)
+
     def test_guest_nginx_implements_adr0004_classes_routes_and_observability(self):
         template = (DOCKER_DIR / "nginx-frappe-guest.conf.template").read_text(encoding="utf-8")
         main_conf = (DOCKER_DIR / "nginx-guest.conf").read_text(encoding="utf-8")
@@ -444,6 +453,12 @@ class ProfileBudgetTest(unittest.TestCase):
 
         self.assertIn(r"^/api/method/khitmee_ops\.api\.vouchers\.[A-Za-z0-9_]+$", template)
         self.assertIn("location = /api/method/khitmee_ops.api.search.search_items", template)
+        status = template.split("location = /api/method/khitmee_ops.api.vouchers.get_sale_status {", 1)[1]
+        status = status.split("\n\t}", 1)[0]
+        self.assertIn("limit_except GET HEAD", status)
+        self.assertIn("limit_conn adr8_posting_status 1;", status)
+        self.assertNotIn("khitmee-voucher-write-limit.inc", status)
+
         self.assertIn("location = /api/method/frappe.desk.form.save.savedocs", template)
         self.assertIn("^/api/resource/Purchase(?:%20| )(Receipt|Invoice)", template)
         self.assertIn("location = /api/method/login", template)
