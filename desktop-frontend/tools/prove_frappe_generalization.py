@@ -668,12 +668,20 @@ def first_mutable_scalar(meta: dict, doc: dict | None = None) -> dict | None:
     autoname = meta.get("autoname") or ""
     autoname_target = autoname[6:] if autoname.startswith("field:") else ""
     js_hidden = form_js_hidden_fields(meta, doc or {})
+    candidates = []
     for field in sorted(meta.get("fields", []), key=lambda item: item.get("idx") or 0):
         if field.get("fieldname") == autoname_target or field.get("fieldname") in js_hidden or field.get("read_only_depends_on"):
             continue
         if field.get("fieldtype") in SUPPORTED_FIELD_TYPES and field.get("fieldtype") != "Check" and not field.get("hidden") and not field.get("read_only") and field.get("label"):
-            return field
-    return None
+            candidates.append(field)
+    # The renderer generically hides empty read-only fields, matching Frappe's
+    # hide_empty_read_only_fields behavior. A mutation probe targeting such a
+    # field cannot observe the label, so prefer fields the document populates.
+    if doc:
+        populated = [field for field in candidates if doc.get(field.get("fieldname")) not in (None, "", 0)]
+        if populated:
+            return populated[0]
+    return candidates[0] if candidates else None
 
 
 def free_port() -> int:
@@ -769,7 +777,7 @@ def prepare_save_probe(session: requests.Session, base: str, seed: int) -> dict:
     boot = desk_boot(session, base)
     can_write = set((boot.get("user") or {}).get("can_write") or [])
     candidates = [doctype for doctype in candidates if doctype in can_write]
-    probe = f"Native Save Probe {seed}"
+    probe = f"NSP{seed % 100000}"
     errors = []
     for doctype in candidates[:260]:
         try:
