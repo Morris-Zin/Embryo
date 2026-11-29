@@ -1,0 +1,119 @@
+{
+  "allow_policy_paths": [],
+  "allowed_paths": [],
+  "base_branch": "main",
+  "base_sha": "c7b1e0c592b7a4f97e1c6463de48e7cf839871b2",
+  "contract_revision": 1,
+  "contract_sha256": "010929540f79e1209623a006975fbafcdcb4dc216dea119efadc13dd584f7c83",
+  "created_at": "2026-11-29T04:01:03Z",
+  "dead_ends": [
+    {
+      "at": "2026-11-29T04:42:51Z",
+      "hypothesis": "Gate failure was VM bootstrap state, not implementation code: pyenv Python lacked pinned dev tools and pnpm lacked the offline knip cache.",
+      "outcome": "Installed the exact pinned dev dependency group and warmed knip 6.46.1; no contract or implementation rollback needed.",
+      "shard": "native_foundation",
+      "signature": "fast_check::UNKNOWN::hash_8c4fad80060a"
+    }
+  ],
+  "findings": {},
+  "goal": "Prove/strengthen migration verification, extract ERPNext design tokens, build the reusable native design-system foundation, and close sales-voucher evidence gaps without weakening oracle parity",
+  "grill_summary": "Owner confirmed first contract: prove/strengthen verification, extract ERPNext design tokens, build reusable design-system foundation, and close sales-voucher evidence gaps. ERPNext is the oracle; web frontend and ERP core remain untouched. Human merge; cloud/deep reviewers disabled. Non-goals: mass migration, unavailable production hardware qualification, arbitrary redesign, or weakened gates.",
+  "history": [
+    {
+      "at": "2026-11-29T04:01:03Z",
+      "event": "init",
+      "status": "draft"
+    },
+    {
+      "at": "2026-11-29T04:01:14Z",
+      "event": "complete-grill",
+      "status": "grilled"
+    },
+    {
+      "at": "2026-11-29T04:01:18Z",
+      "contract_revision": 1,
+      "contract_sha256": "010929540f79e1209623a006975fbafcdcb4dc216dea119efadc13dd584f7c83",
+      "event": "lock",
+      "status": "locked"
+    },
+    {
+      "at": "2026-11-29T04:01:33Z",
+      "event": "start-shard",
+      "shard": "native_foundation",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-11-29T04:42:51Z",
+      "event": "retry-shard",
+      "reason": "strike 1/3",
+      "shard": "native_foundation",
+      "signature": "fast_check::UNKNOWN::hash_8c4fad80060a",
+      "status": "retrying"
+    },
+    {
+      "at": "2026-11-29T04:42:51Z",
+      "event": "log-dead-end",
+      "shard": "native_foundation",
+      "signature": "fast_check::UNKNOWN::hash_8c4fad80060a"
+    },
+    {
+      "at": "2026-11-29T04:43:00Z",
+      "code_tree_sha256": "c57465d8d657948c458867fdd6147bc25aff0e40ae67fdd1040775ab82aa06ee",
+      "event": "shard-passed",
+      "shard": "native_foundation",
+      "status": "gate_passed"
+    },
+    {
+      "at": "2026-11-29T04:43:09Z",
+      "event": "submit-for-review",
+      "status": "ready_to_merge"
+    }
+  ],
+  "issue_number": 23,
+  "last_integrated_branch": null,
+  "last_integrated_detached": null,
+  "last_integrated_sha": null,
+  "last_integrated_worktree": null,
+  "limits": {
+    "max_replan_count": 1,
+    "max_safeguard_prose_lines": 15,
+    "max_total_attempts": 8,
+    "max_worker_strikes": 3
+  },
+  "merge_mode": "human",
+  "models": {},
+  "pending_contract_amendments": [],
+  "pr_number": null,
+  "replan_count": 0,
+  "reviewers": {
+    "cloud": false,
+    "deep": false
+  },
+  "reviews": [],
+  "run_id": "native-design-foundation-20261129",
+  "safeguards": [],
+  "schema_version": 1,
+  "shards": {
+    "native_foundation": {
+      "allowed_paths": [
+        "desktop-frontend/**"
+      ],
+      "attempts": 1,
+      "checks": [
+        "python desktop-frontend/tools/test_verify.py && python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && cargo test --locked"
+      ],
+      "goal": "",
+      "has_passed_individually": true,
+      "last_green_sha": "7e2f095474f0c1ed87ad23130a99af5536c2c37b",
+      "passed_code_tree_sha256": "c57465d8d657948c458867fdd6147bc25aff0e40ae67fdd1040775ab82aa06ee",
+      "pending_dead_end_sig": null,
+      "retry_scope": null,
+      "status": "passed",
+      "worker_strikes": 0,
+      "worktree_path": "/home/ubuntu/repos/Embryo"
+    }
+  },
+  "status": "ready_to_merge",
+  "total_attempts": 1,
+  "updated_at": "2026-11-29T04:43:09Z"
+}
