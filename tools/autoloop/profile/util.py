@@ -156,18 +156,70 @@ def _segment_operands(words: list[str], value_options: frozenset[str]) -> tuple[
     return operands, inputs
 
 
-def extract_read_paths(command: object) -> tuple[str, ...]:
-    if not isinstance(command, str) or not command.strip():
+_ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_COMMAND_WRAPPERS = frozenset({"sudo", "env", "command", "nohup", "time", "exec", "builtin"})
+_POSIX_SHELLS = frozenset({"bash", "sh", "zsh", "dash", "bash.exe", "sh.exe"})
+_POWERSHELLS = frozenset({"pwsh", "pwsh.exe", "powershell", "powershell.exe"})
+
+
+def _command_positions(words: list[str]) -> list[int]:
+    """Indexes of words in shell command position (not arguments).
+
+    A command starts each segment; leading VAR=value assignments and simple
+    wrappers (sudo, env, time, ...) together with their dash options are skipped.
+    """
+    positions: list[int] = []
+    expecting = True
+    after_wrapper = False
+    for index, word in enumerate(words):
+        if word in _SEGMENT_SEPARATORS:
+            expecting, after_wrapper = True, False
+            continue
+        if not expecting:
+            continue
+        if _ENV_ASSIGNMENT.match(word) or (after_wrapper and word.startswith("-")):
+            continue
+        if _command_base(word) in _COMMAND_WRAPPERS:
+            after_wrapper = True
+            continue
+        positions.append(index)
+        expecting, after_wrapper = False, False
+    return positions
+
+
+def _nested_shell_body(base: str, rest: list[str]) -> str | None:
+    """The command string passed to `bash -c`, `pwsh -Command`, or `cmd /c`."""
+    for position, candidate in enumerate(rest):
+        if candidate in _SEGMENT_SEPARATORS:
+            return None
+        lowered = candidate.lower()
+        if base in _POSIX_SHELLS and re.fullmatch(r"-[a-z]*c[a-z]*", lowered):
+            return rest[position + 1] if position + 1 < len(rest) else None
+        if base in _POWERSHELLS and lowered in {"-command", "-c"}:
+            return rest[position + 1] if position + 1 < len(rest) else None
+        if base in {"cmd", "cmd.exe"} and lowered in {"/c", "/k"}:
+            tail = rest[position + 1 :]
+            end = next((i for i, word in enumerate(tail) if word in _SEGMENT_SEPARATORS), len(tail))
+            return " ".join(tail[:end]) or None
+    return None
+
+
+def extract_read_paths(command: object, _depth: int = 0) -> tuple[str, ...]:
+    if not isinstance(command, str) or not command.strip() or _depth > 3:
         return ()
     paths: list[str] = []
     words = _split_shell_words(command)
     if not words:
         return ()
     read_commands = {"cat", "head", "tail", "less", "more", "type"}
-    for index, word in enumerate(words):
-        base = _command_base(word)
+    for index in _command_positions(words):
+        base = _command_base(words[index])
         rest = words[index + 1 :]
         if not rest:
+            continue
+        nested = _nested_shell_body(base, rest)
+        if nested is not None:
+            paths.extend(extract_read_paths(nested, _depth + 1))
             continue
         if base in read_commands:
             value_options = _HEAD_TAIL_VALUE_OPTIONS if base in {"head", "tail"} else frozenset()

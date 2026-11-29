@@ -30,6 +30,16 @@ class ExtractReadPathsTest(unittest.TestCase):
             "Get-Content -Path b.py -Tail 3": ("b.py",),
             "gc a.py": ("a.py",),
             "cd x && head -n 3 a.py && tail -c 10 b.py": ("a.py", "b.py"),
+            # Readers count only in command position.
+            "echo cat src/a.py": (),
+            "grep -r head src | wc -l": (),
+            "printf '%s' tail && cat a.py": ("a.py",),
+            "LC_ALL=C sudo -E cat a.py": ("a.py",),
+            "time head -n 1 a.py": ("a.py",),
+            # Nested shell bodies are parsed as commands.
+            'bash -lc "cat a.py | head -n 2"': ("a.py",),
+            'pwsh -Command "Get-Content -Tail 5 b.py"': ("b.py",),
+            'bash -lc "echo cat a.py"': (),
         }
         for command, expected in cases.items():
             with self.subTest(command=command):
@@ -51,6 +61,25 @@ class ExtractReadPathsTest(unittest.TestCase):
             for index, name in enumerate(("a", "b"))
         ]
         self.assertNotEqual(activities[0].read_path_hashes, activities[1].read_path_hashes)
+        repeated = [row for row in build_sinks([], activities) if row["kind"] == "repeated_file_read"]
+        self.assertEqual(repeated, [])
+
+    def test_echoed_reader_names_are_not_repeated_reads(self) -> None:
+        activities = [
+            ToolActivity(
+                provider="codex",
+                source="codex_rollout",
+                activity_id=f"codex-tool:s:echo{index}",
+                native_call_id=f"echo{index}",
+                observed_at=f"2026-11-28T01:00:0{index}Z",
+                native_session_id="s",
+                tool_name="exec",
+                output_bytes=10,
+                read_path_hashes=tool_read_hashes({"command": "echo cat src/a.py"}, "exec"),
+            )
+            for index in (1, 2)
+        ]
+        self.assertEqual(activities[0].read_path_hashes, ())
         repeated = [row for row in build_sinks([], activities) if row["kind"] == "repeated_file_read"]
         self.assertEqual(repeated, [])
 
