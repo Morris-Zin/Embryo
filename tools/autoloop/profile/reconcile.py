@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Optional
 
-from .model import ScanNotice, ScanResult, UsageRecord
+from .model import ScanNotice, ScanResult, ToolActivity, UsageRecord
 from .util import parse_time
 
 TOKEN_FIELDS = ("cached_input", "cache_write", "uncached_input", "output", "reasoning")
@@ -89,6 +89,38 @@ def select_codex_detail_match(record: UsageRecord, candidates: list[UsageRecord]
     return None
 
 
+def activity_chronological_key(activity: ToolActivity, sequence: int) -> tuple[bool, float, int]:
+    parsed = parse_time(activity.observed_at)
+    return (parsed is None, parsed.timestamp() if parsed is not None else 0.0, sequence)
+
+
+def activity_time_delta(left: ToolActivity, right: ToolActivity) -> float | None:
+    left_time = parse_time(left.observed_at)
+    right_time = parse_time(right.observed_at)
+    if left_time is None or right_time is None:
+        return None
+    return abs((left_time - right_time).total_seconds())
+
+
+def classify_activity_pair(t3_activity: ToolActivity, detailed: ToolActivity) -> str:
+    delta = activity_time_delta(t3_activity, detailed)
+    shared_reads = bool(set(t3_activity.read_path_hashes) & set(detailed.read_path_hashes))
+    exact_shape = (
+        t3_activity.input_bytes == detailed.input_bytes
+        and t3_activity.output_bytes == detailed.output_bytes
+        and t3_activity.read_path_hashes == detailed.read_path_hashes
+    )
+    if exact_shape and delta is not None and delta <= 5.0:
+        return "overlap"
+    if shared_reads and delta is not None and delta <= 5.0:
+        return "overlap"
+    if delta is not None and delta <= 0.01:
+        return "overlap"
+    if delta is None and (shared_reads or t3_activity.input_bytes == detailed.input_bytes or t3_activity.output_bytes == detailed.output_bytes):
+        return "unresolved"
+    return "unmatched"
+
+
 def reconcile_scan(scan: ScanResult) -> ScanResult:
     metadata: dict[tuple[str, str], dict[str, object]] = {}
     for record in scan.records:
@@ -147,22 +179,49 @@ def reconcile_scan(scan: ScanResult) -> ScanResult:
             activity.run = next(iter(run_values))
         activity.project_hit = activity.project_hit or bool(entry.get("project_hit"))
 
-    detailed_activity_keys = {
-        (activity.provider, activity.native_session_id)
-        for activity in scan.activities
-        if activity.native_session_id and activity.source in {"claude_transcript", "codex_rollout"}
-    }
-    before_activities = len(scan.activities)
-    scan.activities = [
-        activity
-        for activity in scan.activities
-        if not (
-            activity.source == "t3_state"
-            and activity.native_session_id
-            and (activity.provider, activity.native_session_id) in detailed_activity_keys
-        )
-    ]
-    shadowed_activities = before_activities - len(scan.activities)
+    detailed_activities_by_session: dict[tuple[str, str], list[ToolActivity]] = {}
+    for detailed_activity in scan.activities:
+        if detailed_activity.native_session_id and detailed_activity.source in DETAILED_SOURCES:
+            key = (detailed_activity.provider, detailed_activity.native_session_id)
+            detailed_activities_by_session.setdefault(key, []).append(detailed_activity)
+
+    activity_sequences = {id(activity): index for index, activity in enumerate(scan.activities)}
+    activity_decisions: dict[int, str] = {}
+    assigned_detailed_activity_ids: set[int] = set()
+    t3_activity_items = [(index, activity) for index, activity in enumerate(scan.activities) if activity.source == "t3_state"]
+    for _index, t3_activity in sorted(t3_activity_items, key=lambda item: activity_chronological_key(item[1], item[0])):
+        if not t3_activity.native_session_id:
+            continue
+        key = (t3_activity.provider, t3_activity.native_session_id)
+        detailed_candidates = detailed_activities_by_session.get(key, [])
+        remaining = [activity for activity in detailed_candidates if id(activity) not in assigned_detailed_activity_ids]
+        if not remaining:
+            activity_decisions[id(t3_activity)] = "unmatched"
+            continue
+        pair_statuses = [(activity, classify_activity_pair(t3_activity, activity)) for activity in remaining]
+        overlaps = [activity for activity, status in pair_statuses if status == "overlap"]
+        if overlaps:
+            match = sorted(overlaps, key=lambda activity: activity_chronological_key(activity, activity_sequences.get(id(activity), 0)))[0]
+            assigned_detailed_activity_ids.add(id(match))
+            activity_decisions[id(t3_activity)] = "overlap"
+        elif any(status == "unresolved" for _activity, status in pair_statuses):
+            activity_decisions[id(t3_activity)] = "unresolved"
+        else:
+            activity_decisions[id(t3_activity)] = "unmatched"
+
+    kept_activities: list[ToolActivity] = []
+    shadowed_activities = 0
+    unresolved_activities = 0
+    for activity in scan.activities:
+        decision = activity_decisions.get(id(activity))
+        if activity.source == "t3_state" and decision == "overlap":
+            shadowed_activities += 1
+            continue
+        if activity.source == "t3_state" and decision == "unresolved":
+            activity.coverage = "unresolved_overlap"
+            unresolved_activities += 1
+        kept_activities.append(activity)
+    scan.activities = kept_activities
 
     detailed_by_session: dict[tuple[str, str], list[UsageRecord]] = {}
     for detailed in scan.records:
@@ -239,6 +298,10 @@ def reconcile_scan(scan: ScanResult) -> ScanResult:
     scan.records = kept
     if shadowed_activities:
         scan.notices.append(ScanNotice("all", "reconcile", f"{shadowed_activities} T3 tool activities suppressed: detailed_transcript_or_rollout_activity_preferred"))
+    if unresolved_activities:
+        scan.notices.append(
+            ScanNotice("all", "reconcile", f"{unresolved_activities} T3 tool activities have unresolved coverage against detailed activity", "warning")
+        )
     for reason, count in sorted(dropped.items()):
         scan.notices.append(ScanNotice("all", "reconcile", f"{count} records suppressed: {reason}"))
     if cost_only:

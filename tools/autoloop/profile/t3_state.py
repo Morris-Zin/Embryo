@@ -108,14 +108,13 @@ def read_t3_state(db_path: object, since: str, project_filter: str | None = None
         for time_row in con.execute("select provider_turn_id, coalesce(started_at, completed_at, '') as observed from orchestration_v2_projection_provider_turns"):
             if time_row["provider_turn_id"] and time_row["observed"]:
                 provider_turn_times[str(time_row["provider_turn_id"])] = time_row["observed"]
-        for row in con.execute(
-            "select * from orchestration_v2_projection_provider_turns where coalesce(started_at, completed_at, '') >= ?",
-            (since_text,),
-        ):
+        for row in con.execute("select * from orchestration_v2_projection_provider_turns"):
             observed = row["started_at"] or row["completed_at"]
-            if not is_since(observed, since_dt):
-                continue
             payload = loads_object(row["payload_json"])
+            usage = payload.get("tokenUsage") if isinstance(payload.get("tokenUsage"), dict) else {}
+            effective_observed = usage.get("updatedAt") or observed
+            if not is_since(effective_observed, since_dt):
+                continue
             provider_thread = provider_threads.get(str(row["provider_thread_id"]), {})
             attempt = attempts.get(str(row["run_attempt_id"]), {})
             run = runs.get(str(attempt.get("run_id") or ""), {})
@@ -124,7 +123,6 @@ def read_t3_state(db_path: object, since: str, project_filter: str | None = None
             title = thread_meta.get("title")
             provider = canonical_provider(attempt.get("provider") or run.get("provider") or provider_thread.get("provider"))
             result.providers.add(provider)
-            usage = payload.get("tokenUsage") if isinstance(payload.get("tokenUsage"), dict) else {}
             input_total = safe_int(usage.get("inputTokens"))
             cached = safe_int(usage.get("cachedInputTokens"))
             output = safe_int(usage.get("outputTokens"))
@@ -141,7 +139,7 @@ def read_t3_state(db_path: object, since: str, project_filter: str | None = None
                 source="t3_state",
                 record_id="t3-state:" + str(row["provider_turn_id"]),
                 granularity="turn_snapshot",
-                observed_at=usage.get("updatedAt") or observed,
+                observed_at=effective_observed,
                 native_session_id=str(native_id) if native_id else None,
                 thread_id=thread_id,
                 run=str(attempt.get("run_id") or "") or None,

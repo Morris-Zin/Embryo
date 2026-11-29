@@ -35,7 +35,7 @@ class T3StateAdapterTest(unittest.TestCase):
             usage = {"tokenUsage": {"inputTokens": 100, "cachedInputTokens": 70, "outputTokens": 30, "reasoningOutputTokens": 5, "usedTokens": 130, "updatedAt": "2026-11-28T01:00:01Z"}}
             con.execute(
                 "insert into orchestration_v2_projection_provider_turns values (?,?,?,?,?,?,?,?)",
-                ("turn-1", "thread-1", "provider-thread-1", "attempt-1", 4, "2026-11-28T01:00:00Z", "2026-11-28T01:00:02Z", json.dumps(usage)),
+                ("turn-1", "thread-1", "provider-thread-1", "attempt-1", 4, "2026-11-27T23:59:00Z", "2026-11-27T23:59:30Z", json.dumps(usage)),
             )
             item_payload = {"input": "cat src/a.py", "output": "abcdef", "ordinal": 7}
             con.execute(
@@ -61,6 +61,7 @@ class T3StateAdapterTest(unittest.TestCase):
         self.assertEqual(record.reasoning, 5)
         self.assertIsNone(record.cache_write)
         self.assertEqual(record.measured_tokens(), 130)
+        self.assertEqual(record.observed_at, "2026-11-28T01:00:01Z")
         self.assertTrue(record.project_hit)
         self.assertEqual(len(scan.activities), 1)
         self.assertEqual(scan.activities[0].output_bytes, 6)
