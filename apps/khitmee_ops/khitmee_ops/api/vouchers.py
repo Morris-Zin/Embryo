@@ -33,6 +33,7 @@ from khitmee_ops.api.stock_locks import (
 	transfer_bin_pairs,
 )
 from khitmee_ops.api.voucher_fastpath import (
+	LegacyItemLinkSeed,
 	cache_locked_item_links,
 	proven_empty_future_sle_fastpath,
 	voucher_transaction_read_cache,
@@ -510,6 +511,15 @@ def _prepare_sale_metadata(warehouse, customer, price_list, payment_mode, cleane
 		if stock_lock_protocol() == "adr0003"
 		else None
 	)
+	# App discovery can read the database. Do it in advisory preflight so
+	# the normal rollback still precedes the posting transaction's locks.
+	capture_item_links = (
+		plan is None
+		and getattr(frappe.db, "db_type", None) == "mariadb"
+		and cint((getattr(frappe, "conf", None) or {}).get("khitmee_legacy_item_link_cache"))
+		# Extra apps can extend the child-level validation walk with writes.
+		and set(frappe.get_installed_apps()) <= {"frappe", "erpnext", "khitmee_ops"}
+	)
 	return {
 		"company": warehouse_row.company,
 		"company_currency": frappe.get_cached_value("Company", warehouse_row.company, "default_currency"),
@@ -517,6 +527,7 @@ def _prepare_sale_metadata(warehouse, customer, price_list, payment_mode, cleane
 		"price_list_currency": frappe.get_cached_value("Price List", price_list, "currency"),
 		"stock_pairs": pairs,
 		"stock_plan": plan,
+		"capture_item_links": capture_item_links,
 	}
 
 
@@ -554,10 +565,13 @@ def _create_sales_invoice(
 		invoice_items.append(item)
 
 	plan = meta.get("stock_plan")
-	lock_result = (
-		acquire_stock_plan(plan, fresh_snapshot=fresh_snapshot)
-		if plan is not None else lock_stock_coordinates(meta["stock_pairs"])
-	)
+	if plan is not None:
+		lock_result = acquire_stock_plan(plan, fresh_snapshot=fresh_snapshot)
+	elif fresh_snapshot and meta.get("capture_item_links"):
+		lock_result = lock_stock_coordinates(meta["stock_pairs"], capture_item_links=True)
+	else:
+		lock_result = lock_stock_coordinates(meta["stock_pairs"])
+	legacy_item_links = LegacyItemLinkSeed.capture(lock_result.get("legacy_item_link_rows"))
 	posting_date = nowdate()
 	posting_time = nowtime()
 
@@ -597,6 +611,7 @@ def _create_sales_invoice(
 			locked_pairs=lock_result["pairs"] if plan is None else (),
 			locked_bins=lock_result["bins"],
 			fresh_snapshot=fresh_snapshot,
+			legacy_item_links=legacy_item_links,
 		),
 		# Cancellation and repost can write SLEs before taking a Bin lock
 		# in either protocol. Leave the absence proof off until qualified.
