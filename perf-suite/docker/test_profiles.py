@@ -178,7 +178,7 @@ def merge_service(base: dict, override: dict) -> dict:
     return merged
 
 
-def load_profile(profile_name: str, *overlays: str) -> dict[str, dict]:
+def load_profile(profile_name: str) -> dict[str, dict]:
     paths = [
         DOCKER_DIR / "compose.base.yaml",
         DOCKER_DIR / f"profile-{profile_name}.yaml",
@@ -189,7 +189,6 @@ def load_profile(profile_name: str, *overlays: str) -> dict[str, dict]:
     guest_ops_overlay = DOCKER_DIR / "khitmee-ops-guest.yaml"
     if profile_name == "2gb-guest" and guest_ops_overlay.is_file():
         paths.append(guest_ops_overlay)
-    paths.extend(DOCKER_DIR / overlay for overlay in overlays)
     services: dict[str, dict] = {}
     for path in paths:
         for name, service in parse_compose_services(path).items():
@@ -437,9 +436,14 @@ class ProfileBudgetTest(unittest.TestCase):
         self.assertNotIn("ports:", contents)
 
     def test_write_admission_overlay_keeps_guest_ceiling_and_control_is_opt_in(self):
-        posting = "khitmee-sale-posting-guest.yaml"
-        control = load_profile("2gb-guest", posting)
-        candidate = load_profile("2gb-guest", posting, "khitmee-write-admission-guest.yaml")
+        control = load_profile("2gb-guest")
+        posting = parse_compose_services(DOCKER_DIR / "khitmee-sale-posting-guest.yaml")
+        for service, settings in posting.items():
+            control[service] = merge_service(control.get(service, {}), settings)
+        candidate = dict(control)
+        admission = parse_compose_services(DOCKER_DIR / "khitmee-write-admission-guest.yaml")
+        for service, settings in admission.items():
+            candidate[service] = merge_service(candidate.get(service, {}), settings)
         self.assertNotIn("counter-read", control)
         self.assertNotIn("KHITMEE_WRITE_ADMISSION_EXPERIMENT", control["frontend"]["environment"])
         self.assertEqual("1", candidate["frontend"]["environment"]["KHITMEE_WRITE_ADMISSION_EXPERIMENT"])
@@ -495,6 +499,7 @@ class ProfileBudgetTest(unittest.TestCase):
         self.assertIn("limit_req zone=adr9_export_poll burst=4 nodelay;", server)
         self.assertNotIn("khitmee-voucher-write-limit.inc", server)
         export_backend = template.split("location @export_backend {", 1)[1].split("\n\t}", 1)[0]
+        self.assertIn("proxy_buffering off;", export_backend)
         self.assertIn("proxy_pass http://backend-server;", export_backend)
         self.assertNotIn("adr4_general", export_backend)
 
@@ -605,7 +610,7 @@ class ProfileBudgetTest(unittest.TestCase):
         self.assertEqual("384m", migration["backend"].get("mem_limit"))
         routes = (DOCKER_DIR.parent / "scripts" / "check_guest_routes.sh").read_text(encoding="utf-8")
         self.assertIn("upstream_name=general", routes)
-        self.assertIn("expected_search_pool=cashier", routes)
+        self.assertIn("upstream_name=cashier", routes)
         down = (DOCKER_DIR.parent / "scripts" / "down.sh").read_text(encoding="utf-8")
         self.assertIn("profile-2gb-guest.yaml", down)
         self.assertIn("cashier:", overlay)
