@@ -394,7 +394,7 @@ export component FrappeListView inherits Rectangle {
         dock-items: root.dock-items;
         nav-selected(index) => { root.nav-selected(index); }
 
-        add-action := FrappeButton { visible: root.show-add; x: parent.width - 25px - root.add-action-width; y: 10px; width: root.add-action-width; text: "+ " + root.add-label; primary: true; }
+        add-action := FrappeButton { visible: root.show-add; x: parent.width - 25px - root.add-action-width; y: 10px; width: root.add-action-width; text: "+ " + root.add-label; primary: true; accessible-name: root.add-label; }
         more-action := FrappeButton { x: root.show-add ? add-action.x - 38px : parent.width - 53px; y: 10px; width: 28px; text: "⋯"; }
         refresh-action := FrappeButton { x: more-action.x - 38px; y: 10px; width: 28px; text: "↻"; }
         list-action := FrappeButton { x: refresh-action.x - 136px; y: 10px; width: 126px; text: "☰  List View  ⌄"; }
@@ -515,7 +515,7 @@ export component FrappeTreeView inherits Rectangle {
         dock-items: root.dock-items;
         nav-selected(index) => { root.nav-selected(index); }
 
-        add-action := FrappeButton { x: parent.width - 25px - root.add-action-width; y: 10px; width: root.add-action-width; text: "+ " + root.add-label; primary: true; }
+        add-action := FrappeButton { x: parent.width - 25px - root.add-action-width; y: 10px; width: root.add-action-width; text: "+ " + root.add-label; primary: true; accessible-name: root.add-label; }
         more-action := FrappeButton { x: add-action.x - 38px; y: 10px; width: 28px; text: "⋯"; }
         refresh-action := FrappeButton { x: more-action.x - 38px; y: 10px; width: 28px; text: "↻"; }
         view-action := FrappeButton { x: refresh-action.x - 76px; y: 10px; width: 68px; text: "View  ⌄"; }
@@ -690,6 +690,7 @@ export component FrappeFormView inherits Rectangle {
                     text: field.value;
                     accessible-name: field.label;
                     read-only: field.read-only;
+                    filled: true;
                     edited(value) => { root.field-edited(field.key, value); }
                 }
                 if field.description != "": Text {

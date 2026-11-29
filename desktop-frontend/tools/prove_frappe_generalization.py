@@ -831,7 +831,7 @@ def main() -> int:
                 oracle_form_text = json.loads((reference_form.parent / "dom.json").read_text()).get("bodyText", "")
             except Exception:
                 oracle_form_text = ""
-            list_required = ([doctype, f"+ Add {doctype}", docname] + [label for _, label in list_definition]) if not tree_case else [doctype, f"+ Add {doctype}", "Tree View", "Expand/Collapse"]
+            list_required = ([doctype, f"Add {doctype}", docname] + [label for _, label in list_definition]) if not tree_case else [doctype, f"Add {doctype}", "Tree View", "Expand/Collapse"]
             form_required = [text for text in [docname, "Comments", "Activity"] if text in oracle_form_text]
             if expectations and expectations[0]["label"] in oracle_form_text:
                 form_required.append(expectations[0]["label"])

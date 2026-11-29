@@ -52,6 +52,7 @@ struct PilotState {
     frappe_boot: Option<serde_json::Value>,
     frappe_icon_sprites: HashMap<String, String>,
     frappe_icon_cache: HashMap<String, slint::Image>,
+    frappe_currency_symbols: HashMap<String, String>,
     frappe_nav_targets: Vec<Option<String>>,
     frappe_filter: String,
     frappe_filters: HashMap<String, String>,
@@ -2377,6 +2378,47 @@ fn frappe_grouped_number(number: f64, precision: usize) -> String {
 }
 
 
+
+fn frappe_currency_symbol_for_field(
+    state: &mut PilotState,
+    client: &ErpClient,
+    boot: Option<&serde_json::Value>,
+    document: &serde_json::Value,
+    meta: &serde_json::Value,
+    fieldname: &str,
+) -> String {
+    let default_code = boot
+        .and_then(|boot| boot.get("sysdefaults"))
+        .and_then(|defaults| defaults.get("currency"))
+        .and_then(|value| value.as_str())
+        .unwrap_or("USD")
+        .to_owned();
+    let field_options = frappe_fields(meta)
+        .iter()
+        .find(|field| field.get("fieldname").and_then(|value| value.as_str()) == Some(fieldname))
+        .and_then(|field| field.get("options"))
+        .and_then(|value| value.as_str())
+        .unwrap_or_default();
+    let code = if !field_options.contains(':') && document.get(field_options).and_then(|value| value.as_str()).is_some() {
+        document.get(field_options).and_then(|value| value.as_str()).unwrap_or(&default_code).to_owned()
+    } else if field_options.len() == 3 && field_options.chars().all(|character| character.is_ascii_uppercase()) {
+        field_options.to_owned()
+    } else {
+        default_code
+    };
+    if let Some(symbol) = state.frappe_currency_symbols.get(&code) {
+        return symbol.clone();
+    }
+    let symbol = client
+        .get_document("Currency", &code)
+        .ok()
+        .and_then(|currency| currency.get("symbol").and_then(|value| value.as_str()).map(str::to_owned))
+        .filter(|symbol| !symbol.is_empty())
+        .unwrap_or_else(|| code.clone());
+    state.frappe_currency_symbols.insert(code, symbol.clone());
+    symbol
+}
+
 fn frappe_user_datetime_text(value: Option<&serde_json::Value>, user_time_zone: &str) -> Option<String> {
     let raw = value?.as_str()?;
     let naive = chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S").ok()?;
@@ -2389,6 +2431,7 @@ fn frappe_scalar_text_with_type(
     value: Option<&serde_json::Value>,
     fieldtype: &str,
     precision: usize,
+    currency_symbol: &str,
 ) -> String {
     let Some(value) = value else {
         return String::new();
@@ -2400,7 +2443,7 @@ fn frappe_scalar_text_with_type(
         let normalized = if number == 0.0 { 0.0 } else { number };
         return match fieldtype {
             "Int" | "Long Int" => frappe_grouped_number(normalized, 0),
-            "Currency" => format!("$ {}", frappe_grouped_number(normalized, precision.max(2))),
+            "Currency" => format!("{} {}", currency_symbol, frappe_grouped_number(normalized, precision.max(2))),
             "Float" | "Duration" => {
                 let effective_precision = if normalized.fract().abs() < f64::EPSILON {
                     0
@@ -2910,6 +2953,8 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
             width: *width,
         })
         .collect::<Vec<_>>();
+    let boot = frappe_boot_for(state, &client);
+    let empty_document = serde_json::json!({});
     let mut rows = Vec::new();
     let mut cells = Vec::new();
     for (row_index, row_values) in values.iter().enumerate() {
@@ -2992,7 +3037,16 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                 } else {
                     {
                         let (typed_fieldtype, precision) = frappe_field_type_and_precision(&meta, fieldname);
-                        frappe_scalar_text_with_type(value, &typed_fieldtype, precision).into()
+                        let currency_symbol = if typed_fieldtype == "Currency" {
+                            frappe_currency_symbol_for_field(state, &client, boot.as_ref(), &empty_document, &meta, fieldname)
+                        } else {
+                            String::new()
+                        };
+                        if typed_fieldtype == "Check" && !frappe_boolish(value) {
+                            "".into()
+                        } else {
+                            frappe_scalar_text_with_type(value, &typed_fieldtype, precision, &currency_symbol).into()
+                        }
                     }
                 },
                 numeric: *numeric,
@@ -3008,7 +3062,6 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         .get("module")
         .and_then(|value| value.as_str())
         .unwrap_or("Desk");
-    let boot = frappe_boot_for(state, &client);
     let module = frappe_shell_for_doctype(boot.as_ref(), &doctype, metadata_module);
     app.set_frappe_module_title(frappe_sidebar_title(boot.as_ref(), &module).into());
     app.set_frappe_doctype_title(doctype.clone().into());
@@ -3350,7 +3403,7 @@ fn frappe_relative_time(value: Option<&serde_json::Value>) -> String {
         "1 day ago".to_owned()
     } else if days < 7 {
         format!("{days} days ago")
-    } else if days < 30 {
+    } else if days < 35 {
         format!("{} weeks ago", (days / 7).max(1))
     } else if days < 365 {
         format!("{} months ago", (days / 30).max(1))
@@ -3458,7 +3511,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
         }
     }
 
-    let active_tab = if tabs.is_empty() { 0 } else { state.frappe_active_tab.min(tabs.len() - 1) };
+    let mut active_tab = if tabs.is_empty() { 0 } else { state.frappe_active_tab.min(tabs.len() - 1) };
     for (index, tab) in tabs.iter_mut().enumerate() {
         tab.active = index == active_tab;
     }
@@ -3485,12 +3538,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
         current_table: &mut Option<serde_json::Value>,
     ) {
         let has_content = current_columns.iter().any(|column| !column.is_empty()) || current_table.is_some();
-        let has_label = current_section
-            .as_ref()
-            .and_then(|section| section.get("label"))
-            .and_then(|value| value.as_str())
-            .is_some_and(|label| !label.trim().is_empty());
-        if has_content || has_label {
+        if has_content {
             layout_sections.push((current_section.take(), std::mem::take(current_columns), current_table.take()));
         } else {
             *current_section = None;
@@ -3536,7 +3584,12 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
             continue;
         }
         if matches!(fieldtype, "Table" | "Table MultiSelect") {
-            current_table = Some(field.clone());
+            let table_section_hidden = current_section
+                .as_ref()
+                .is_some_and(|section| frappe_boolish(section.get("hidden")) || !frappe_depends_visible(section, &document));
+            if !table_section_hidden && !frappe_boolish(field.get("hidden")) && frappe_depends_visible(&field, &document) {
+                current_table = Some(field.clone());
+            }
             continue;
         }
         let section_hidden = current_section
@@ -3595,6 +3648,33 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
     if !layout_sections.is_empty() {
         tab_layouts[current_tab_index].append(&mut layout_sections);
     }
+    if !tabs.is_empty() {
+        let previous_active_tab = active_tab;
+        let mut visible_tabs = Vec::new();
+        let mut visible_layouts = Vec::new();
+        let mut active_before_filter = None;
+        for (index, (tab, layout)) in tabs.into_iter().zip(tab_layouts.into_iter()).enumerate() {
+            if !layout.is_empty() {
+                if index == previous_active_tab {
+                    active_before_filter = Some(visible_tabs.len());
+                }
+                visible_tabs.push(tab);
+                visible_layouts.push(layout);
+            }
+        }
+        tabs = visible_tabs;
+        tab_layouts = visible_layouts;
+        if tabs.is_empty() {
+            tabs.push(FrappeFormTab { width: 58.0, x: 296.0, active: true, label: "Details".into() });
+            tab_layouts.push(Vec::new());
+            active_tab = 0;
+        } else {
+            active_tab = active_before_filter.unwrap_or(0).min(tabs.len() - 1);
+        }
+        for (index, tab) in tabs.iter_mut().enumerate() {
+            tab.active = index == active_tab;
+        }
+    }
     let layout_sections = std::mem::take(&mut tab_layouts[active_tab]);
 
     let mut sections = Vec::new();
@@ -3650,7 +3730,9 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                     .and_then(|value| value.as_str())
                     .unwrap_or_default();
                 let timezone_description = matches!(fieldtype, "Time" | "Datetime") && !user_time_zone.is_empty();
-                let description = if metadata_description.trim().is_empty() && timezone_description {
+                let description = if fieldtype == "Check" {
+                    ""
+                } else if metadata_description.trim().is_empty() && timezone_description {
                     user_time_zone
                 } else {
                     metadata_description
@@ -3668,8 +3750,16 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                                 frappe_scalar_text(document.get(fieldname), false).into()
                             }
                         } else {
-                            let precision = field.get("precision").and_then(|value| value.as_i64()).unwrap_or(2).max(0) as usize;
-                            frappe_scalar_text_with_type(document.get(fieldname), fieldtype, precision).into()
+                            let precision = field
+                                .get("precision")
+                                .and_then(|value| value.as_str().and_then(|text| text.parse::<usize>().ok()).or_else(|| value.as_u64().map(|number| number as usize)))
+                                .unwrap_or(2);
+                            let currency_symbol = if fieldtype == "Currency" {
+                                frappe_currency_symbol_for_field(state, &client, boot.as_ref(), &document, &meta, fieldname)
+                            } else {
+                                String::new()
+                            };
+                            frappe_scalar_text_with_type(document.get(fieldname), fieldtype, precision, &currency_symbol).into()
                         }
                     },
                     fieldtype: fieldtype.into(),
@@ -3973,6 +4063,7 @@ fn main() -> Result<(), slint::PlatformError> {
         frappe_boot: None,
         frappe_icon_sprites: HashMap::new(),
         frappe_icon_cache: HashMap::new(),
+        frappe_currency_symbols: HashMap::new(),
         frappe_nav_targets: Vec::new(),
         frappe_filter: String::new(),
         frappe_filters: HashMap::new(),

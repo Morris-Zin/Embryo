@@ -112,7 +112,8 @@ def lint_frappe_generic_architecture() -> list[str]:
             errors.append(f"frappe.slint missing shared Frappe list flex geometry primitive {required}")
     main_rs = ROOT / "crates" / "khitmee-desktop" / "src" / "main.rs"
     main_text = main_rs.read_text(encoding="utf-8") if main_rs.exists() else ""
-    for required in ("doctype_metadata", "document_list", "get_document", "frappe_list_definition", "frappe_depends_visible", "frappe_meta_is_tree", "append_frappe_tree_nodes", "is_root", "frappe_metadata_width", "frappe_boot_user_can", "hide_empty_read_only_fields", "set_frappe_show_add"):
+    for required in ("doctype_metadata", "document_list", "get_document", "frappe_list_definition", "frappe_depends_visible", "frappe_meta_is_tree", "append_frappe_tree_nodes", "is_root", "frappe_metadata_width", "frappe_boot_user_can",
+        "frappe_currency_symbol_for_field", "hide_empty_read_only_fields", "set_frappe_show_add"):
         if required not in main_text:
             errors.append(f"main.rs missing metadata-driven architecture hook {required}")
     if re_search := __import__("re").search(r"frappe_(?:form|list)_(?:sales_invoice|stock_entry)", main_text):
