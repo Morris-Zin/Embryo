@@ -4362,6 +4362,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
     let mut cursor_y = (if tabs.is_empty() { 61.0 } else { 112.0 }) + form_banner_offset;
     let mut child_y = cursor_y;
     let mut rendered_section_count = 0usize;
+    let mut table_section_label = String::new();
     for (section_meta, columns, table) in layout_sections {
         let hidden = section_meta
             .as_ref()
@@ -4373,12 +4374,12 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
             cursor_y += 12.0;
         }
         rendered_section_count += 1;
-        if let Some(label) = section_meta
+        let section_label = section_meta
             .as_ref()
             .and_then(|section| section.get("label"))
             .and_then(|value| value.as_str())
-            .filter(|label| !label.trim().is_empty())
-        {
+            .filter(|label| !label.trim().is_empty());
+        if let Some(label) = section_label {
             cursor_y += 18.0;
             sections.push(FrappeSection {
                 label: label.into(),
@@ -4409,15 +4410,25 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                     .and_then(|value| value.as_str())
                     .unwrap_or_default();
                 let timezone_description = matches!(fieldtype, "Time" | "Datetime") && !user_time_zone.is_empty();
-                let description = if fieldtype == "Check" {
-                    ""
-                } else if metadata_description.trim().is_empty() && timezone_description {
+                let description = if metadata_description.trim().is_empty() && timezone_description {
                     user_time_zone
                 } else {
                     metadata_description
                 };
                 let checked = matches!(document.get(fieldname), Some(serde_json::Value::Number(number)) if number.as_i64().unwrap_or(0) != 0)
                     || document.get(fieldname).and_then(|value| value.as_bool()) == Some(true);
+                let effective_description_width = if column_count == 1 && !matches!(fieldtype, "Small Text" | "Text" | "Long Text" | "Text Editor" | "Markdown Editor" | "HTML Editor" | "Code" | "JSON") {
+                    column_width / 2.0 - 15.0
+                } else {
+                    column_width
+                };
+                let chars_per_line = (effective_description_width / 6.5).max(12.0) as usize;
+                let description_lines = if description.trim().is_empty() {
+                    0.0
+                } else {
+                    (description.chars().count() as f32 / chars_per_line as f32).ceil()
+                };
+                let desc_height = description_lines * 18.0;
                 fields.push(FrappeField {
                     key: fieldname.into(),
                     label: label.into(),
@@ -4454,15 +4465,10 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                     required: frappe_boolish(field.get("reqd")),
                     checked,
                     read_only: form_read_only || frappe_boolish(field.get("read_only")) || fieldtype == "Read Only",
-                    input_max_width: column_count == 1 && !matches!(fieldtype, "Small Text" | "Text" | "Long Text" | "Text Editor" | "Markdown Editor" | "HTML Editor" | "Code" | "JSON" | "Check"),
+                    input_max_width: column_count == 1 && !matches!(fieldtype, "Small Text" | "Text" | "Long Text" | "Text Editor" | "Markdown Editor" | "HTML Editor" | "Code" | "JSON"),
                     description: description.into(),
+                    desc_height,
                 });
-                let chars_per_line = (column_width / 6.5).max(12.0) as usize;
-                let description_lines = if description.trim().is_empty() {
-                    0.0
-                } else {
-                    (description.chars().count() as f32 / chars_per_line as f32).ceil().min(4.0)
-                };
                 let control_height = match fieldtype {
                     "Small Text" => 150.0,
                     "Text" | "Long Text" | "Text Editor" | "Markdown Editor" | "HTML Editor" => 300.0,
@@ -4470,11 +4476,12 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                     _ => 28.0,
                 };
                 let base_height = if fieldtype == "Check" { 40.5 } else { control_height + 43.0 };
-                column_y[column_index] += base_height + description_lines * 25.0;
+                column_y[column_index] += base_height + description_lines * 18.0;
             }
         }
         cursor_y = column_y.iter().copied().fold(cursor_y, f32::max);
         if table.is_some() && table_field.is_none() {
+            table_section_label = section_label.unwrap_or_default().to_owned();
             table_field = table;
             child_y = cursor_y + 22.0;
         }
@@ -4499,6 +4506,9 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
             .and_then(|value| value.as_str())
             .unwrap_or_default();
         child_title = table.get("label").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
+        if child_title == table_section_label {
+            child_title.clear();
+        }
         if let Some(child_meta) = frappe_meta_docs(&metadata_payload)
             .iter()
             .find(|doc| doc.get("name").and_then(|value| value.as_str()) == Some(options))

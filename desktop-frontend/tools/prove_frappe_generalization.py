@@ -491,6 +491,15 @@ def select_holdouts(session: requests.Session, base: str, seed: int, size: int) 
     response.raise_for_status()
     all_types = response.json()["data"]
     candidates = [d for d in all_types if not d.get("istable") and not d.get("issingle")]
+    module_response = session.get(
+        base + "/api/resource/Module Def",
+        params={"fields": json.dumps(["name", "app_name"]), "limit_page_length": 0},
+        timeout=30,
+    )
+    module_apps = {
+        row.get("name"): row.get("app_name")
+        for row in module_response.json().get("data", [])
+    } if module_response.ok else {}
     random.Random(seed).shuffle(candidates)
     selected = []
     skipped = []
@@ -503,6 +512,11 @@ def select_holdouts(session: requests.Session, base: str, seed: int, size: int) 
             continue
         docs = metadata_docs(session, base, candidate["name"])
         analysis = analyze_metadata(docs, candidate["name"])
+        root = root_meta(docs, candidate["name"])
+        module_app = module_apps.get(root.get("module") or candidate.get("module"))
+        if module_app not in {"frappe", "erpnext"}:
+            skipped.append({"doctype": candidate["name"], "reason": "outside core Frappe/ERPNext rendering boundary"})
+            continue
         if not analysis.get("metadataDeclarativelySupported") or analysis.get("exactBehaviorBlockedByImperativeJs"):
             skipped.append({"doctype": candidate["name"], "reason": "outside declarative metadata-supported holdout boundary"})
             continue

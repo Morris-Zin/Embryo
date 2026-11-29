@@ -107,6 +107,10 @@ def lint_frappe_generic_architecture() -> list[str]:
     for required in ("FrappeListView", "FrappeTreeView", "FrappeTreeNode", "FrappeFormView", "FrappeNavItem", "FrappeField", "FrappeChildColumn"):
         if required not in text:
             errors.append(f"frappe.slint missing reusable primitive {required}")
+    if 'import "fonts/InterVariable.ttf";' not in text or not (frappe_ui.parent / "fonts" / "InterVariable.ttf").exists():
+        errors.append("frappe.slint must embed the original Frappe Inter variable font; system fallback fonts invalidate visual parity")
+    if "desc-height" not in text:
+        errors.append("frappe.slint missing description-height geometry propagation for metadata descriptions")
     for required in ("function column-x", "level-left-width", "right-rail-width", "row-inset", "row-index * 41px", "cell.row-index * 41px", "width-at", "natural-row-width", "right-rail-x"):
         if required not in text:
             errors.append(f"frappe.slint missing shared Frappe list flex geometry primitive {required}")

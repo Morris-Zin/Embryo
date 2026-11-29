@@ -1,3 +1,4 @@
+import "fonts/InterVariable.ttf";
 import { Design } from "theme.slint";
 
 // Generic original-Frappe desk/list/form primitives. Doctype identity, labels,
@@ -130,6 +131,7 @@ export struct FrappeField {
     read-only: bool,
     input-max-width: bool,
     description: string,
+    desc-height: length,
 }
 
 export struct FrappeChildColumn {
@@ -706,7 +708,7 @@ export component FrappeFormView inherits Rectangle {
                 vertical-alignment: center;
             }
             for field in root.fields: Rectangle {
-                x: field.x - 296px; y: field.y - root.content-top; width: field.width; height: field.height + 22px;
+                x: field.x - 296px; y: field.y - root.content-top; width: field.width; height: field.height + 22px + field.desc-height;
                 if field.fieldtype != "Check": Text { x: 0px; y: 0px; width: parent.width; height: 18px; text: field.label + (field.required ? " *" : ""); color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; font-weight: 420; overflow: elide; }
                 if field.fieldtype == "Check": Text { x: 24px; y: 0px; width: parent.width - 24px; height: 18px; text: field.label + (field.required ? " *" : ""); color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 13px; font-weight: 500; overflow: elide; }
                 if field.fieldtype == "Check": Rectangle {
@@ -733,7 +735,8 @@ export component FrappeFormView inherits Rectangle {
                 if field.description != "": Text {
                     x: 0px;
                     y: field.fieldtype == "Check" ? 22px : field.height + 26px;
-                    width: parent.width;
+                    width: field.input-max-width ? parent.width / 2 - 15px : parent.width;
+                    height: field.desc-height;
                     text: field.description;
                     color: FrappeTokens.text;
                     font-family: "Inter";
