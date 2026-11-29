@@ -705,6 +705,7 @@ class QualifyEntryPointTests(unittest.TestCase):
         start = {"event": "export_start", "export_cycle": "cold-1"}
         complete = {
             "event": "export_complete", "export_cycle": "cold-1", "sha256": digest,
+            "cold_enqueue": True,
             "window_scope": "full_year", "window_from_date": "2025-11-27", "window_to_date": "2026-11-26",
         }
         receipt = {
@@ -723,6 +724,7 @@ class QualifyEntryPointTests(unittest.TestCase):
             self.assertFalse(module.cold_export_parity_ok(bad_receipt, [start, complete])[0])
         self.assertFalse(module.cold_export_parity_ok(receipt, [start, complete, start])[0])
         self.assertFalse(module.cold_export_parity_ok(receipt, [start, {**complete, "export_cycle": "warm"}])[0])
+        self.assertFalse(module.cold_export_parity_ok(receipt, [start, {**complete, "cold_enqueue": False}])[0])
 
     def test_windows_mount_materialization_uses_linux_modes_regresses_real_hash_mismatch(self):
         evidence = (ROOT / "fixtures" / "real" / "candidate-materialized-mode.txt").read_text(encoding="utf-8")
