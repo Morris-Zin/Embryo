@@ -173,6 +173,8 @@ def acceptance_config_ok(k6_config):
             problems.append('steady acceptance schedule must contain exactly 6000 or 7500 vouchers')
         if k6_config.get('export_enabled') is not True:
             problems.append('steady acceptance requires a cold full-year export')
+        if k6_config.get('background_sale_min_lines') != 0:
+            problems.append('steady acceptance requires synchronous voucher posting')
     return not problems, problems
 
 
