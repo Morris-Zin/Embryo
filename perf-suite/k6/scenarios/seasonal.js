@@ -161,7 +161,10 @@ function phaseThresholds() {
   const thresholds = {};
   ['baseline', 'margin', 'recovery'].forEach((phase) => {
     thresholds[`search_duration{phase:${phase}}`] = ['p(95)<300'];
-    thresholds[`submit_duration{phase:${phase},voucher_type:sale}`] = ['p(95)<1500'];
+    // The scorecard checks the two confirmation clocks for each basket size
+    // when ADR 0006 applies. A pooled sale threshold would mix those budgets.
+    thresholds[`submit_duration{phase:${phase},voucher_type:sale}`] = settings.adr0006LargeSaleAmendment
+      ? ['count>=0'] : ['p(95)<1500'];
     thresholds[`submit_duration{phase:${phase},voucher_type:transfer}`] = ['p(95)<1500'];
     thresholds[`submit_duration{phase:${phase},voucher_type:purchase_receipt}`] = ['p(95)<1500'];
     thresholds[`submit_duration{phase:${phase},voucher_type:purchase_invoice}`] = ['p(95)<1500'];

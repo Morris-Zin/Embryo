@@ -879,7 +879,7 @@ function sendVoucherAttempt(session, built) {
   } else {
     response = postMethod(session, endpointFor(built.work.type), built.payload, { timeout: '120s', tags });
   }
-  return { response, serverDurationMs: Math.max(0, Date.now() - serverStart) };
+  return { response, startedAtMs: serverStart, serverDurationMs: Math.max(0, Date.now() - serverStart) };
 }
 
 function voucherRequest(session, built) {
@@ -998,6 +998,7 @@ function logVoucherBuild(event, work, extra = {}) {
 
 function finishVoucher(built, outcome, submitResponse) {
   const work = built.work;
+  const confirmedAtMs = Date.now();
   const tags = metricTags(work);
   const retried = outcome.retried === undefined ? outcome.attempts > 1 : Boolean(outcome.retried);
   const resubmitted = outcome.resubmitted === undefined ? outcome.attempts > 1 : Boolean(outcome.resubmitted);
@@ -1032,7 +1033,9 @@ function finishVoucher(built, outcome, submitResponse) {
     retry_overlap_mode: outcome.retryOverlapMode || (built.retryOverlapEvidence || {}).mode || '',
     concurrent_attempts: outcome.concurrentAttempts || (built.retryOverlapEvidence || {}).concurrentAttempts || 0,
     duration_ms: outcome.durationMs,
-    scheduled_to_confirmation_ms: Number.isFinite(work.scheduledAtMs) ? Math.max(0, Date.now() - work.scheduledAtMs) : undefined,
+    scheduled_to_confirmation_ms: Number.isFinite(work.scheduledAtMs) ? Math.max(0, confirmedAtMs - work.scheduledAtMs) : undefined,
+    http_submit_to_confirmation_ms: Number.isFinite(outcome.firstSubmitAtMs)
+      ? confirmedAtMs - outcome.firstSubmitAtMs : undefined,
     server_duration_ms: outcome.serverDurationMs,
     request_id: outcome.requestId,
     http_submit_request_id: submitResponse?.request?.headers?.['X-K6-Request-Id']?.[0],
@@ -1392,9 +1395,11 @@ function resolveVoucherAttempts(session, settings, built, firstAttempt, uxStart)
   let lostAck = false;
   let lastResponse = null;
   let firstCommittedVoucher = '';
+  let firstSubmitAtMs;
   let validation = { ok: false, reason: 'not attempted' };
   while (attempts < settings.maxRetries) {
     const attempt = attempts === 0 && firstAttempt ? firstAttempt : sendVoucherAttempt(session, built);
+    if (attempts === 0) firstSubmitAtMs = attempt.startedAtMs;
     attempts += 1;
     serverDurationMs += attempt.serverDurationMs;
     lastResponse = attempt.response;
@@ -1435,6 +1440,7 @@ function resolveVoucherAttempts(session, settings, built, firstAttempt, uxStart)
     resubmitted: attempts > 1,
     lostAck,
     firstCommittedVoucher,
+    firstSubmitAtMs,
     durationMs: Math.max(0, Date.now() - uxStart),
     serverDurationMs,
   }, lastResponse);

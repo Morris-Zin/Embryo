@@ -31,6 +31,7 @@ ORACLE_COMMAND=""
 CGROUP_PARENT="/sys/fs/cgroup/khitmeeperf.slice"
 ENVIRONMENT_ATTESTATION=""
 STEADY_RATE=""
+ADR0006_LARGE_SALE_AMENDMENT=0
 WRITE_CAP=2
 
 usage() {
@@ -42,6 +43,7 @@ One-command isolated 2 GiB seasonal qualification on the KhitmeeERPNext WSL stac
 Options:
   --seasonal-profile smoke|acceptance           Workload length (default smoke)
   --steady-rate 100|125                         One restored acceptance hour at this total voucher rate
+  --adr0006-large-sale-amendment                Apply the owner-approved ≤4 s p95 for 200-line sales on both clocks
   --runtime-profile adr-2gb-guest|adr0009-control|adr0009-write-admission
   --write-cap 2|3                               Write slots for ADR 0009 admission (default 2)
   --fixture PATH                                Pinned cold-volume fixture archive
@@ -84,6 +86,7 @@ while (($#)); do
     --seasonal-profile=*) SEASONAL_PROFILE_VALUE="${1#*=}"; shift ;;
     --steady-rate) STEADY_RATE="${2:?}"; shift 2 ;;
     --steady-rate=*) STEADY_RATE="${1#*=}"; shift ;;
+    --adr0006-large-sale-amendment) ADR0006_LARGE_SALE_AMENDMENT=1; shift ;;
     --write-cap) WRITE_CAP="${2:?}"; shift 2 ;;
     --write-cap=*) WRITE_CAP="${1#*=}"; shift ;;
     --fixture) FIXTURE="${2:?}"; shift 2 ;;
@@ -128,6 +131,11 @@ case "$WRITE_CAP" in
   3) [[ "$RUNTIME_PROFILE" == "adr0009-write-admission" ]] || { echo "write cap 3 requires ADR 0009 write admission" >&2; exit 2; } ;;
   *) echo "write cap must be 2 or 3" >&2; exit 2 ;;
 esac
+if [[ "$ADR0006_LARGE_SALE_AMENDMENT" == 1 && ( -z "$STEADY_RATE" || "$PREFLIGHT_ONLY" == 1 ) ]]; then
+  echo "ADR 0006 large-sale amendment requires a measured --steady-rate hour" >&2
+  exit 2
+fi
+export SEASONAL_ADR0006_LARGE_SALE_AMENDMENT="$ADR0006_LARGE_SALE_AMENDMENT"
 if [[ -n "$STEADY_RATE" ]]; then
   case "$STEADY_RATE" in
     100) SEASONAL_REGULAR_VOUCHERS_PER_MINUTE=88 ;;
@@ -553,6 +561,7 @@ fi
 DECISION_ARGS=()
 if [[ "$PREFLIGHT_ONLY" == "1" ]]; then DECISION_ARGS+=(--preflight); fi
 if [[ -n "$STEADY_RATE" ]]; then DECISION_ARGS+=(--steady-rate "$STEADY_RATE"); fi
+if [[ "$ADR0006_LARGE_SALE_AMENDMENT" == 1 ]]; then DECISION_ARGS+=(--adr0006-large-sale-amendment); fi
 python3 -B "$SCRIPT_DIR/qualification_decision.py" \
   --artifact-dir "$ARTIFACT_DIR" \
   --workload-exit "$WORKLOAD_STATUS" \

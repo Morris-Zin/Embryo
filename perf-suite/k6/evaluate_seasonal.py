@@ -25,6 +25,7 @@ import evaluate_run as base  # noqa: E402
 
 SEARCH_P95_MS = 300.0
 SUBMIT_P95_MS = 1500.0
+ADR0006_LARGE_SALE_P95_MS = 4000.0
 LARGE_ACCEPTANCE_P95_MS = 1500.0
 LARGE_CONFIRMATION_P95_MS = 10000.0
 LARGE_BASKET_MIN_LINES = 100
@@ -138,26 +139,30 @@ def latency_rows(events, kind, duration_field, phases=CORE_PHASES, group_field=N
     return rows
 
 
-def latency_gate(name, rows, threshold, missing_is_fail=True):
+def latency_gate(name, rows, threshold, missing_is_fail=True, *, threshold_label=None):
+    label = threshold_label or f"p95 < {threshold:.0f} ms"
     if not rows:
-        return Gate(name, "FAIL" if missing_is_fail else "NO DATA", "no data", f"p95 < {threshold:.0f} ms")
+        return Gate(name, "FAIL" if missing_is_fail else "NO DATA", "no data", label)
     failures = []
     parts = []
     for row in rows:
         parts.append(f"{row['phase']}/{row['group']}: {fmt_ms(row['p95'])} (n={row['count']})")
-        if row["p95"] is None or row["p95"] >= threshold or row["count"] < 1:
+        inclusive_limit = row.get("inclusive_limit")
+        p95 = row["p95"]
+        if p95 is None or row["count"] < 1 or (
+            p95 > inclusive_limit if inclusive_limit is not None else p95 >= threshold
+        ):
             failures.append(f"{row['phase']}/{row['group']}")
     status = "PASS" if not failures else "FAIL"
-    return Gate(name, status, "; ".join(parts), f"p95 < {threshold:.0f} ms", "failed groups: " + ", ".join(failures) if failures else "")
+    return Gate(name, status, "; ".join(parts), label, "failed groups: " + ", ".join(failures) if failures else "")
 
 
 def core_phases(events):
     return ("baseline",) if events["config"].get("steady_target_rate") else CORE_PHASES
 
 
-def voucher_latency_gate(events, scheduled=False):
+def voucher_latency_gate(events, scheduled=False, *, adr0006_large_sale_amendment=False):
     rows = []
-    duration_field = "scheduled_to_confirmation_ms" if scheduled else "duration_ms"
     completes = [event for event in events["events"] if event.get("event") == "voucher_complete"]
     for phase in core_phases(events):
         for voucher_type in VOUCHER_TYPES:
@@ -170,6 +175,10 @@ def voucher_latency_gate(events, scheduled=False):
             else:
                 shapes = [(50, voucher_type)]
             for line_count, group in shapes:
+                amended = adr0006_large_sale_amendment and voucher_type == "sale" and line_count == 200
+                duration_field = "scheduled_to_confirmation_ms" if scheduled else (
+                    "http_submit_to_confirmation_ms" if amended else "duration_ms"
+                )
                 durations = [
                     event.get(duration_field)
                     for event in completes
@@ -180,9 +189,14 @@ def voucher_latency_gate(events, scheduled=False):
                 rows.append({
                     "phase": phase, "group": group, "count": len(durations),
                     "p95": percentile(durations, 0.95),
+                    **({"inclusive_limit": ADR0006_LARGE_SALE_P95_MS} if amended else {}),
                 })
     name = "Cashier scheduled-to-confirmation p95" if scheduled else "Cashier submit-to-confirmation p95"
-    return latency_gate(name, rows, SUBMIT_P95_MS)
+    label = (
+        f"p95 < {SUBMIT_P95_MS:.0f} ms for other vouchers, "
+        f"p95 ≤ {ADR0006_LARGE_SALE_P95_MS:.0f} ms for 200-line sales (ADR 0006)"
+    ) if adr0006_large_sale_amendment else None
+    return latency_gate(name, rows, SUBMIT_P95_MS, threshold_label=label)
 
 
 def large_sale_group_key(phase, segment, line_count):
@@ -1421,7 +1435,7 @@ def overload_recovery_gates(events):
     return [overload_failure_gate(events), recovery_gate(events)]
 
 
-def steady_schedule_gates(events):
+def steady_schedule_gates(events, *, adr0006_large_sale_amendment=False):
     if not events["config"].get("steady_target_rate"):
         return []
     completed = events["completed"]
@@ -1450,7 +1464,7 @@ def steady_schedule_gates(events):
         if finished_at > deadline:
             overdue_at.append(deadline)
             overdue_finished.append(finished_at)
-    latency = voucher_latency_gate(events, scheduled=True)
+    latency = voucher_latency_gate(events, scheduled=True, adr0006_large_sale_amendment=adr0006_large_sale_amendment)
     name = "Steady backlog"
     threshold = "each scheduled voucher confirms; no sustained backlog growth"
     if not scheduled or missing:
@@ -1795,6 +1809,11 @@ def evaluate(args):
     attribution = load_json(args.attribution) if args.attribution else None
     memory = base.analyze_memory(args.stats_csv)
     config = events["config"]
+    amendment = getattr(args, "adr0006_large_sale_amendment", False)
+    if config.get("adr0006_large_sale_amendment", False) is not amendment or (
+        amendment and (config.get("steady_target_rate") not in (100, 125) or args.cashier_only)
+    ):
+        raise ValueError("ADR 0006 large-sale amendment must be explicitly selected for a steady hour with managers")
     managers_enabled = bool(config.get("managers_enabled", True)) and not args.cashier_only
     export_enabled = managers_enabled and bool(config.get("export_enabled", True))
 
@@ -1803,7 +1822,7 @@ def evaluate(args):
     gates.append(counts_gate)
     gates.append(per_minute_mix_gate(events))
     gates.append(approved_margin_rate_gate(events))
-    gates.append(voucher_latency_gate(events))
+    gates.append(voucher_latency_gate(events, adr0006_large_sale_amendment=amendment))
     gates.extend(background_evidence_gates(events, summary, verification=verification, require_ledger=True))
     gates.append(contention_gate(events))
     searches = successful_events(events, "search_complete")
@@ -1815,7 +1834,7 @@ def evaluate(args):
     gates.append(correctness_gate(verification))
     gates.append(retry_identity_gate(events))
     gates.append(workflow_completion_gate(events))
-    gates.extend(steady_schedule_gates(events))
+    gates.extend(steady_schedule_gates(events, adr0006_large_sale_amendment=amendment))
     gates.extend(overload_recovery_gates(events))
     gates.extend(memory_gates(memory))
     gates.append(summary_gate(events, managers_enabled))
@@ -1862,6 +1881,7 @@ def main(argv=None):
     parser.add_argument("--output", required=True)
     parser.add_argument("--run-label", default="seasonal")
     parser.add_argument("--cashier-only", action="store_true")
+    parser.add_argument("--adr0006-large-sale-amendment", action="store_true")
     args = parser.parse_args(argv)
     try:
         verdict, markdown = evaluate(args)

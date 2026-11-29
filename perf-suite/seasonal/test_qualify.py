@@ -752,6 +752,34 @@ class QualifyEntryPointTests(unittest.TestCase):
                         value != "0\n",
                     )
 
+    def test_adr0006_amendment_requires_matching_operator_and_workload_evidence(self):
+        module = self.decision_module()
+        problem = 'k6 ADR 0006 large-sale amendment does not match the requested steady run'
+        with tempfile.TemporaryDirectory() as root:
+            self.write_decision_artifact(root)
+            artifact = Path(root)
+            for requested, reported, rate, preflight, accepted in (
+                (False, None, 100, False, True),
+                (False, True, 100, False, False),
+                (True, None, 100, False, False),
+                (True, True, 100, False, True),
+                (True, True, 125, False, True),
+                (True, True, 125, True, False),
+                (True, True, None, False, False),
+            ):
+                with self.subTest(requested=requested, reported=reported, rate=rate, preflight=preflight):
+                    config = {"steady_target_rate": rate}
+                    if reported is not None:
+                        config["adr0006_large_sale_amendment"] = reported
+                    event = {"event": "config", "config": config}
+                    (artifact / "k6.log").write_text(f"KHITMEE_SEASONAL_EVENT {json.dumps(event)}\n")
+                    result = module.decide(
+                        artifact, 0, "run-1", "acceptance", preflight, steady_rate=rate,
+                        adr0006_large_sale_amendment=requested,
+                    )
+                    self.assertEqual(result["requested_adr0006_large_sale_amendment"], requested)
+                    self.assertEqual(problem not in result["qualification_evidence_problems"], accepted)
+
     def test_steady_export_comparison_must_cover_the_measured_csv_and_window(self):
         module = self.decision_module()
         digest = "a" * 64

@@ -172,6 +172,8 @@ export function seasonalSettings(env) {
     requireRetryEvidence: String(env.SEASONAL_REQUIRE_RETRY_EVIDENCE || '1').toLowerCase() !== '0',
     baselineOnly: String(env.SEASONAL_BASELINE_ONLY || '0').toLowerCase() === '1',
     steadyTargetRate,
+    adr0006LargeSaleAmendment: [100, 125].includes(steadyTargetRate)
+      && env.SEASONAL_ADR0006_LARGE_SALE_AMENDMENT === '1',
     preauthenticateActors: String(env.SEASONAL_PREAUTHENTICATE_ACTORS || '0').toLowerCase() === '1',
     regularVouchersPerMinute: envNumber(env, 'SEASONAL_REGULAR_VOUCHERS_PER_MINUTE', 88),
     backgroundSaleMinLines: steadyTargetRate ? 0 : Math.max(0, Math.floor(envNumber(env, 'SEASONAL_BACKGROUND_SALE_MIN_LINES', 0))),
@@ -775,6 +777,7 @@ export function publicPlanConfig(plan) {
     export_enabled: plan.settings.enableExport,
     regular_vouchers_per_minute: plan.settings.regularVouchersPerMinute,
     steady_target_rate: plan.settings.steadyTargetRate,
+    adr0006_large_sale_amendment: plan.settings.adr0006LargeSaleAmendment,
     preauthenticated_actors: plan.settings.preauthenticateActors,
     background_sale_min_lines: plan.settings.backgroundSaleMinLines,
     sale_status_poll_interval_ms: plan.settings.saleStatusPollIntervalMs,
