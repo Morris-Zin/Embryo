@@ -289,6 +289,20 @@ def reconcile_scan(scan: ScanResult) -> ScanResult:
         kept_activities.append(activity)
     scan.activities = kept_activities
 
+    # Deduplicate before building any matching pool: a duplicate observation of one
+    # request must not consume a one-to-one overlap match meant for another request.
+    dropped = Counter()
+    unique_records: list[UsageRecord] = []
+    seen: set[tuple[str, str]] = set()
+    for record in scan.records:
+        dedupe_key = (record.source, record.record_id)
+        if dedupe_key in seen:
+            dropped["duplicate_record_id"] += 1
+            continue
+        seen.add(dedupe_key)
+        unique_records.append(record)
+    scan.records = unique_records
+
     detailed_by_session: dict[tuple[str, str], list[UsageRecord]] = {}
     for detailed in scan.records:
         key = session_key(detailed)
@@ -346,11 +360,9 @@ def reconcile_scan(scan: ScanResult) -> ScanResult:
         t3_overlap_decisions[id(t3_record)] = decision
 
     kept: list[UsageRecord] = []
-    dropped = Counter()
     cost_only = 0
     unresolved_overlap = 0
     unresolved_tokens = 0
-    seen: set[tuple[str, str]] = set()
     for record in scan.records:
         key = session_key(record)
         if record.source == "t3_state" and key is not None:
@@ -381,11 +393,6 @@ def reconcile_scan(scan: ScanResult) -> ScanResult:
                 unresolved_tokens += record.raw_measured_tokens() or 0
                 record.coverage = "unresolved_overlap"
                 record.unknowns["overlap"] = "overlap_with_detailed_usage_could_not_be_decided"
-        dedupe_key = (record.source, record.record_id)
-        if dedupe_key in seen:
-            dropped["duplicate_record_id"] += 1
-            continue
-        seen.add(dedupe_key)
         kept.append(record)
 
     scan.records = kept
