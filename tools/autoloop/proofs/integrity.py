@@ -1220,6 +1220,10 @@ def _substitute_helper_call(call: ast.Call, helper: ast.FunctionDef | ast.AsyncF
     arguments = helper.args
     if arguments.vararg or arguments.kwarg or arguments.kwonlyargs or isinstance(helper, ast.AsyncFunctionDef):
         return None
+    # A decorator can change whether or how the body runs; inlining would drop it.
+    # Decorated helpers stay calls and are fingerprinted whole, decorators included.
+    if helper.decorator_list:
+        return None
     own_nodes = _walk_function_body(helper)
     if any(isinstance(node, (ast.Return, ast.Yield, ast.YieldFrom, ast.Global, ast.Nonlocal)) for node in own_nodes):
         return None

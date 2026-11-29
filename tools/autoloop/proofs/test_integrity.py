@@ -246,10 +246,18 @@ class IntegrityGuardAcceptanceTest(unittest.TestCase):
             "def test_oracle():\n    assert 99 == oracle()\n"
         )
         mixed_use = "def check(v, limit=100):\n    assert v == limit\n\ndef test_x():\n    check(99)\n    assert check(99) is None\n"
+        decorated_statement_helper = (
+            "def enabled(flag):\n    def wrap(fn):\n        return fn if flag else (lambda: None)\n    return wrap\n\n"
+            "@enabled(True)\ndef check():\n    assert 99 == 100\n\ndef test_x():\n    check()\n"
+        )
         helper_signatures = {
             "expression helper default changed": (helper_default, helper_default.replace("expected=100", "expected=99")),
             "expression helper decorator changed": (helper_decorated, helper_decorated.replace("maxsize=None", "maxsize=1")),
             "helper inlined once and called in an expression": (mixed_use, mixed_use.replace("limit=100", "limit=99")),
+            "decorator of a statement-called helper changed": (
+                decorated_statement_helper,
+                decorated_statement_helper.replace("@enabled(True)", "@enabled(False)"),
+            ),
         }
         for label, (base, candidate) in helper_signatures.items():
             with self.subTest(label):
