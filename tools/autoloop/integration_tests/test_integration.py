@@ -35,7 +35,7 @@ from autoloop.trusted_tooling import materialize_tooling
 RUN = "phase2-fixture"
 PR = 11
 IDENTITY = "github.com/morris-zin/phase2-fixture"
-ORACLE = "37313d9"
+ORACLE = "4c958ed"  # legacy CLI after the label-only approval change (PR #32)
 COMPILE = """python -I -S -B -c "compile(open('src/a.py','rb').read(),'src/a.py','exec')" """.rstrip()
 
 
@@ -219,7 +219,7 @@ class AddedTest(unittest.TestCase):
         repo, base, attestation = self.ready_pr_fixture("revoked", auto=True)
         args = self.ci_args(repo, base, mode="finalize", trusted_shard_results_b64=attestation)
         result = self.compare_oracle(repo, args, expect=EXIT_POLICY_OR_INTEGRITY)
-        self.assertIn("requires owner-applied 'allow-auto-merge'", result.stderr)
+        self.assertIn("owner-applied 'allow-auto-merge' label", result.stderr)
 
     def test_ci_reports_shadow_divergence_from_trusted_finalize_without_failing(self):
         for auto in (False, True):
