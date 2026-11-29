@@ -858,12 +858,22 @@ def _python_case_signature(
 ) -> tuple[_Occurrence, int]:
     assertions: Counter[str] = Counter()
     constants: Counter[str] = Counter()
+    # The dataflow feeding the assertions is protected too: keeping
+    # `assert actual == expected` while rewriting `actual = sum(values)` into
+    # `actual = expected` must change the case. Assignments and helper returns are
+    # alpha-normalized with one name map per case, so consistent renames and
+    # moving assertions into helpers stay benign.
+    computations: list[str] = []
+    names: dict[str, str] = {}
     visited: set[int] = set()
 
     def collect(current: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         if id(current) in visited:
             return
         visited.add(id(current))
+        for node in _walk_function_body(current):
+            if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Return)):
+                computations.append(_normalized_dump_with_names(node, names))
         for node in _walk_function_body(current):
             if isinstance(node, ast.Assert):
                 assertions["assert:" + _normalized_dump(node.test)] += 1
@@ -881,7 +891,7 @@ def _python_case_signature(
     collect(function)
     assertion_items = sorted((key, count) for key, count in assertions.items())
     constant_items = sorted((key, count) for key, count in constants.items())
-    signature = sha256_json({"assertions": assertion_items, "constants": constant_items})
+    signature = sha256_json({"assertions": assertion_items, "constants": constant_items, "computations": computations})
     text = "\n".join([key for key, _count in assertion_items] + [key for key, _count in constant_items])
     text += "\n" + (ast.get_source_segment(source, function) or "")
     return _Occurrence(signature, path, function.lineno, text), sum(assertions.values())
@@ -1258,7 +1268,7 @@ def _compare_cases(
                 IntegrityViolation(
                     "omitted-case",
                     occurrence.path,
-                    f"candidate omits {missing} semantic test case(s) present in the trusted base",
+                    f"candidate omits or changes {missing} semantic test case(s) present in the trusted base",
                     occurrence.line,
                 ),
                 occurrence.path,
