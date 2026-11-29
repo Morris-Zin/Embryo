@@ -917,10 +917,18 @@ def _python_case_signature(
     # Header first, with the same name map, so parameters bind consistently with the body.
     header = _normalized_dump_with_names([_case_decorators(function.decorator_list), function.args], names, bound)
     canonical = [header, _normalized_dump_with_names(ast.Module(body=canonical_body, type_ignores=[]), names, bound)]
+    # A helper is fully covered by inlining only if no call site is left: helpers
+    # still called inside an expression (here or from another helper) are dumped
+    # whole, including decorators and parameter defaults.
+    residual_calls: set[int] = set()
+    for scope in [ast.Module(body=canonical_body, type_ignores=[])] + [item for item in reachable if item is not function]:
+        for node in ast.walk(scope):
+            if isinstance(node, ast.Call):
+                residual_calls.update(id(target) for target in _called_function_definitions(node, functions))
     helper_dumps = sorted(
-        _normalized_dump_with_names(ast.Module(body=_without_docstring(helper.body), type_ignores=[]), {}, bound)
+        _function_dump(helper)
         for helper in reachable
-        if helper is not function and id(helper) not in inlined
+        if helper is not function and (id(helper) not in inlined or id(helper) in residual_calls)
     )
     signature = sha256_json(
         {

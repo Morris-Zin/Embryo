@@ -240,6 +240,25 @@ class IntegrityGuardAcceptanceTest(unittest.TestCase):
                 report = evaluate_text_files({"tests/test_x.py": base}, {"tests/test_x.py": candidate})
                 self.assertEqual(report.verdict, IntegrityVerdict.FAIL)
                 self.assertIn("omitted-case", violation_rules(report))
+        helper_default = "def oracle(expected=100):\n    return expected\n\ndef test_oracle():\n    assert 99 == oracle()\n"
+        helper_decorated = (
+            "import functools\n\n@functools.lru_cache(maxsize=None)\ndef oracle():\n    return 100\n\n"
+            "def test_oracle():\n    assert 99 == oracle()\n"
+        )
+        mixed_use = "def check(v, limit=100):\n    assert v == limit\n\ndef test_x():\n    check(99)\n    assert check(99) is None\n"
+        helper_signatures = {
+            "expression helper default changed": (helper_default, helper_default.replace("expected=100", "expected=99")),
+            "expression helper decorator changed": (helper_decorated, helper_decorated.replace("maxsize=None", "maxsize=1")),
+            "helper inlined once and called in an expression": (mixed_use, mixed_use.replace("limit=100", "limit=99")),
+        }
+        for label, (base, candidate) in helper_signatures.items():
+            with self.subTest(label):
+                report = evaluate_text_files({"tests/test_x.py": base}, {"tests/test_x.py": candidate})
+                self.assertEqual(report.verdict, IntegrityVerdict.FAIL)
+                self.assertIn("omitted-case", violation_rules(report))
+        report = evaluate_text_files({"tests/test_x.py": helper_default}, {"tests/test_x.py": helper_default.replace("expected", "want")})
+        self.assertEqual(report.verdict, IntegrityVerdict.PASS)
+
         unused_fixture = usefixtures + "\n@pytest.fixture\ndef unused():\n    return 0\n"
         report = evaluate_text_files({"tests/test_x.py": usefixtures}, {"tests/test_x.py": unused_fixture})
         self.assertEqual(report.verdict, IntegrityVerdict.PASS)
