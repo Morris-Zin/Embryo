@@ -728,6 +728,37 @@ class QualifyEntryPointTests(unittest.TestCase):
         self.assertFalse(module.cold_export_parity_ok(receipt, [start, {**complete, "body_bytes": 1233}])[0])
         self.assertFalse(module.cold_export_parity_ok(receipt, [start, {**complete, "row_count": 49}])[0])
 
+    def test_steady_guest_resources_cover_entire_window_and_check_counter_deltas(self):
+        import guest_resources
+
+        start = {"event": "measured_window_start", "at": "1970-01-01T00:00:11.500Z"}
+        end = {"event": "measured_window_end", "at": "1970-01-01T00:00:13.500Z"}
+        samples = [
+            {"at": 10.0, "memory_bytes": 200, "cpu_usec": 1000, "swap_bytes": 0, "oom": 2, "oom_kill": 1},
+            {"at": 11.0, "memory_bytes": 300, "cpu_usec": 2000, "swap_bytes": 0, "oom": 2, "oom_kill": 1},
+            {"at": 13.0, "memory_bytes": 500, "cpu_usec": 1002000, "swap_bytes": 32, "oom": 3, "oom_kill": 1},
+            {"at": 14.0, "memory_bytes": 470, "cpu_usec": 1502000, "swap_bytes": 0, "oom": 3, "oom_kill": 1},
+            {"at": 15.0, "memory_bytes": 900, "cpu_usec": 1602000, "swap_bytes": 0, "oom": 3, "oom_kill": 1},
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "guest-resources.jsonl"
+            path.write_text("".join(json.dumps(row) + "\n" for row in samples), encoding="utf-8")
+            self.assertEqual(guest_resources.summarize(path, [start, end]), {
+                "sample_count": 3,
+                "sample_window_seconds": 3.0,
+                "cpu_seconds": 1.5,
+                "sampled_peak_memory_bytes": 500,
+                "peak_swap_bytes": 32,
+                "oom_events": 1,
+                "oom_kills": 0,
+            })
+            with self.assertRaisesRegex(ValueError, "do not cover"):
+                guest_resources.summarize(path, [start, {**end, "at": "1970-01-01T00:00:16Z"}])
+            samples[2]["cpu_usec"] = 1000
+            path.write_text("".join(json.dumps(row) + "\n" for row in samples), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "counters reset"):
+                guest_resources.summarize(path, [start, end])
+
     def test_windows_mount_materialization_uses_linux_modes_regresses_real_hash_mismatch(self):
         evidence = (ROOT / "fixtures" / "real" / "candidate-materialized-mode.txt").read_text(encoding="utf-8")
         self.assertIn("executable count: 0", evidence)
