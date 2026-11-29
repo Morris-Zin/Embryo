@@ -418,6 +418,13 @@ def main() -> int:
             case["checks"]["listContainsDocument"] = docname in listtext
             case["checks"]["genericSidebarPresent"] = doctype in listtext and "Home" in listtext
 
+            formout = case_out / "form-opened-from-list"
+            actions = [{"type": "wait", "ms": 1500}, {"type": "click", "label": docname}, {"type": "wait", "ms": 1800}]
+            result = capture_native(port, base_cmd_screen, "open-record", formout, actions)
+            formtext = (formout / "element-tree.json").read_text() if (formout / "element-tree.json").exists() else ""
+            case["checks"]["openRecordCapture"] = result.returncode == 0
+            case["checks"]["rowOpenedCorrectDocument"] = docname in formtext
+
             filterout = case_out / "filter"
             filter_actions = [{"type": "wait", "ms": 1800}, {"type": "fill", "label": "ID", "value": docname, "settleMs": 1000}]
             result = capture_native(port, base_cmd_screen, "filtered", filterout, filter_actions)
@@ -429,7 +436,7 @@ def main() -> int:
             list_definition = declarative_list_definition(root_meta(docs, doctype))
             first_sort_field, first_sort_label = list_definition[0]
             sortout = case_out / "sorted"
-            sort_actions = [{"type": "wait", "ms": 1500}, {"type": "click", "label": doctype}, {"type": "wait", "ms": 1200}, {"type": "click", "label": first_sort_label}, {"type": "wait", "ms": 1300}]
+            sort_actions = [{"type": "wait", "ms": 1500}, {"type": "click", "label": first_sort_label}, {"type": "wait", "ms": 1300}]
             result = capture_native(port, base_cmd_screen, "sorted", sortout, sort_actions)
             sorttext = (sortout / "element-tree.json").read_text() if (sortout / "element-tree.json").exists() else ""
             expected_rows = rest_list(session, base, doctype, limit=5, order_by=f"{first_sort_field} asc")
@@ -442,13 +449,6 @@ def main() -> int:
             case["checks"]["sortCapture"] = result.returncode == 0
             case["checks"]["sortOrdersFirstColumn"] = bool(expected_rows and visible_names and visible_names[0] == expected_rows[0].get("name"))
             case["sortEvidence"] = {"field": first_sort_field, "label": first_sort_label, "expectedFirst": expected_rows[0].get("name") if expected_rows else None, "visibleFirst": visible_names[0] if visible_names else None}
-
-            formout = case_out / "form-opened-from-list"
-            actions = [{"type": "wait", "ms": 1500}, {"type": "click", "label": docname}, {"type": "wait", "ms": 1800}]
-            result = capture_native(port, base_cmd_screen, "open-record", formout, actions)
-            formtext = (formout / "element-tree.json").read_text() if (formout / "element-tree.json").exists() else ""
-            case["checks"]["openRecordCapture"] = result.returncode == 0
-            case["checks"]["rowOpenedCorrectDocument"] = docname in formtext
 
             reference_list = case_out / "oracle" / f"app-{slug}" / "reference.png"
             reference_form = case_out / "oracle" / f"app-{slug}-{encoded_doc}" / "reference.png"
