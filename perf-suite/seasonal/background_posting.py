@@ -81,6 +81,8 @@ def large_basket_metric_rows(summary, metric_name, min_lines=LARGE_BASKET_MIN_LI
             copied = dict(row)
             copied["line_count"] = line_count
             copied["phase"] = tags.get("phase", "")
+            copied["segment"] = tags.get("segment", "")
+            copied["basket_class"] = tags.get("basket_class", "")
             rows.append(copied)
     return sorted(rows, key=lambda row: (row["phase"], row["line_count"], row["key"]))
 

@@ -850,6 +850,31 @@ class SeasonalEvaluatorTests(unittest.TestCase):
         self.assertIn("Authorized exact distinct actor users", evaluate_seasonal.CASHIER_REQUIRED_GATE_NAMES)
 
 class SeasonalPlanNodeTests(unittest.TestCase):
+    def test_steady_hour_exact_rate_and_basket_mix(self):
+        node = shutil.which("node") or shutil.which("node.exe")
+        if not node:
+            self.skipTest("node is unavailable")
+        module = (ROOT / "lib/seasonal_plan.js").as_uri()
+        script = f"""
+import {{ buildSegments, buildVoucherTemplate, seasonalSettings, steadyVoucherSchedule }} from {json.dumps(module)};
+function schedule(target, regular) {{
+  const settings = seasonalSettings({{SEASONAL_PROFILE:'acceptance', SEASONAL_BASELINE_ONLY:'1',
+    SEASONAL_STEADY_TARGET_RATE:String(target), SEASONAL_REGULAR_VOUCHERS_PER_MINUTE:String(regular)}});
+  const [segment] = buildSegments(settings).segments;
+  return steadyVoucherSchedule(settings, segment, buildVoucherTemplate('fixed-seed', segment));
+}}
+let wrongRateRejected = false;
+try {{ schedule(125, 125); }} catch (_) {{ wrongRateRejected = true; }}
+console.log(JSON.stringify([schedule(100, 88), schedule(125, 110), wrongRateRejected]));
+"""
+        result = subprocess.run([node, "--input-type=module"], input=script, text=True, capture_output=True, check=True)
+        baseline, margin, wrong_rate_rejected = json.loads(result.stdout)
+        self.assertTrue(wrong_rate_rejected)
+        self.assertEqual((baseline["total"], baseline["regularIterations"], baseline["contentionIterations"]), (6000, 5280, 60))
+        self.assertEqual((margin["total"], margin["regularIterations"], margin["contentionIterations"]), (7500, 6600, 75))
+        self.assertEqual([baseline["counts"][key] for key in ("sale_small", "sale_medium", "sale_large")], [3600, 960, 240])
+        self.assertEqual([margin["counts"][key] for key in ("sale_small", "sale_medium", "sale_large")], [4500, 1200, 300])
+
     def context(self):
         distribution = ["Dist Hub 1", "Dist Hub 2"]
         retail = ["Shop 1", "Shop 2", "Shop 3", "Shop 4"]
@@ -1348,9 +1373,14 @@ console.log(JSON.stringify({
         self.assertIn("let lastPendingAge = finiteNumberOrNull(acceptanceMessage.pending_age_seconds);", runtime)
         self.assertIn("let lastPendingAgeObserved = lastPendingAge !== null;", runtime)
         self.assertIn("pending_age_observed", runtime)
-        self.assertIn("sale_terminal_failure{terminal_status:failed,error_code:", scenario)
-        self.assertIn("acceptance_latency{phase:${phase},voucher_type:sale,line_count:200}", scenario)
-        self.assertIn("confirmation_latency{phase:${phase},voucher_type:sale,line_count:200}", scenario)
+        self.assertIn("segment:${segment.name}", scenario)
+        self.assertIn("basket_class:large", scenario)
+        self.assertIn("sale_status_polls{${largeSaleTags}}", scenario)
+        self.assertIn("sale_status_unresolved{${largeSaleTags}}", scenario)
+        self.assertIn("sale_terminal_failure{${largeSaleTags},terminal_status:failed,error_code:${code}}", scenario)
+        self.assertIn("acceptance_latency{${largeSaleTags}}", scenario)
+        self.assertIn("confirmation_latency{${largeSaleTags}}", scenario)
+        self.assertIn("plan.segments.forEach((segment)", scenario)
 
         start = runtime.index("function moneyText")
         end = runtime.index("function responseHeader", start)
@@ -1520,7 +1550,7 @@ console.log(JSON.stringify(displayedTerms(lines)));
         self.assertIn("http_reqs{endpoint_class:${endpointClass}}", scenario)
         self.assertIn("'search'", scenario)
         self.assertIn("count>=0", scenario)
-        self.assertIn("Object.assign(endpointAttributionThresholds(), phaseThresholds())", scenario)
+        self.assertIn("Object.assign(endpointAttributionThresholds(), phaseThresholds(), largeSaleLatencyThresholds())", scenario)
         self.assertIn('--k6-summary "$K6_SUMMARY"', runner)
         self.assertIn('--k6-log "$K6_LOG"', runner)
 

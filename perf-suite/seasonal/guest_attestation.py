@@ -148,14 +148,12 @@ def service_membership(project, parent):
         infos = docker_json(["inspect", container_id])
         info = infos[0] if isinstance(infos, list) else infos
         service = (info.get("Config") or {}).get("Labels", {}).get("com.docker.compose.service")
-        if service not in SERVICES:
-            continue
         state = info.get("State") or {}
         path = container_cgroup(int(state.get("Pid") or 0)) if state.get("Running") else ""
         member = bool(path) and (path == parent or path.startswith(parent.rstrip("/") + "/"))
         rows.append({"service": service, "id": (info.get("Id") or "")[:12], "cgroup_path": path, "member": member})
         if not member:
-            problems.append(service + " is not inside the attested parent cgroup")
+            problems.append(str(service) + " is not inside the attested parent cgroup")
     missing = sorted(set(SERVICES) - {row["service"] for row in rows})
     for service in missing:
         problems.append("missing running service for membership attestation: " + service)

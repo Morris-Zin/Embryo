@@ -880,7 +880,7 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 		)
 
 	def test_invoice_csv_fetches_and_flushes_bounded_batches(self):
-		batch_size = invoice_batches.INVOICE_KEY_BATCH_SIZE
+		batch_size = invoice_batches.EXPORT_INVOICE_BATCH_SIZE
 		invoice_count = 3 * batch_size + 1
 		columns = [{"fieldname": "sales_invoice"}]
 		path = Path(self.tempdir) / "bounded.csv"
@@ -888,6 +888,7 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 		batch_sizes = []
 
 		def keys(*args, **kwargs):
+			self.assertEqual(kwargs["batch_size"], batch_size)
 			nonlocal keys_read
 			for index in range(invoice_count):
 				keys_read += 1
@@ -919,6 +920,84 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 			self.assertEqual(list(csv.reader(output)), [
 				["sales_invoice"], *([f"SI-{index:04d}"] for index in range(invoice_count)), ["Total"],
 			])
+
+	def test_wider_export_batches_match_legacy_csv_bytes_across_days_and_phases(self):
+		columns = [{"fieldname": field} for field in (
+			"sales_invoice", "parent_invoice", "warehouse", "selling_amount", "buying_amount", "gross_profit",
+		)]
+		filters = {"group_by": "Invoice", "currency": "MMK", "from_date": "2026-01-01", "to_date": "2026-01-02"}
+		invoices = [
+			(1, f"SI-{day}-{index:04}", (("PACK", "W1", 90.015, 50), ("COMPONENT", "W2", 0, 0),
+				("RETURN-ADJUSTED", "W2", 11.295, 3.125)))
+			for day in ("02", "01") for index in range(260)
+		]
+		invoices.append((0, "RET-01", (("ITEM", "W1", -11.295, -3.125),)))
+		fixture = {name: (phase, lines) for phase, name, lines in invoices}
+		groups = []
+
+		def fetch(filters, *, invoice_ids, invoice_phase, invoice_row_limit):
+			rows = []
+			for name in invoice_ids:
+				phase, lines = fixture[name]
+				self.assertEqual(phase, invoice_phase)
+				rows.append({"sales_invoice": name, "indent": 0})
+				for item, warehouse, selling, buying in lines:
+					rows.append({
+						"sales_invoice": item, "parent_invoice": name, "indent": 1,
+						"warehouse": warehouse, "selling_amount": selling, "buying_amount": buying,
+						"gross_profit": selling - buying,
+					})
+			if len(rows) > invoice_row_limit:
+				raise fast_gross_profit.InvoiceBatchTooLarge()
+			groups.append(tuple(invoice_ids))
+			return columns, [*rows, {"sales_invoice": "Total"}]
+
+		def keys(*args, **kwargs):
+			yield from ((phase, name, 0) for phase, name, _ in invoices)
+
+		legacy_path = Path(self.tempdir) / "legacy.csv"
+		wider_path = Path(self.tempdir) / "wider.csv"
+		with patch.object(invoice_batches, "_invoice_keys", side_effect=keys), patch.object(
+			fast_gross_profit, "run_detail_gross_profit", side_effect=fetch
+		), patch.object(fast_gross_profit, "validate_date_range"), patch.object(
+			fast_gross_profit, "invoice_total_row",
+			side_effect=lambda filters, selling, buying: {
+				"sales_invoice": "Total", "selling_amount": selling,
+				"buying_amount": buying, "gross_profit": selling - buying,
+			},
+		):
+			with patch.object(invoice_batches, "EXPORT_INVOICE_BATCH_SIZE", 128):
+				legacy_rows = export_service.write_profit_csv(filters, legacy_path)
+			self.assertEqual(len(groups), 6)
+			groups.clear()
+			self.assertEqual(export_service.write_profit_csv(filters, wider_path), legacy_rows)
+		self.assertEqual([len(group) for group in groups], [256, 256, 8, 1])
+		self.assertTrue(any("SI-02" in group[0] and "SI-01" in group[-1] for group in groups))
+		self.assertEqual(wider_path.read_bytes(), legacy_path.read_bytes())
+
+	def test_export_timing_counts_buffered_sql_and_stream_fetch_once(self):
+		class Database:
+			def sql(self):
+				return self._return_as_iterator()
+
+			def _return_as_iterator(self):
+				yield 1
+
+		db = Database()
+		timing = export_service._InvoiceExportTiming(db)
+		with timing.measure("1", "build", sql=True):
+			self.assertEqual(list(db.sql()), [1])
+		timing.phase = "1"
+		timing.record_batch(3, 8)
+		with timing.measure("1", "write"):
+			pass
+		with timing.measure("final", "publish"):
+			pass
+		self.assertEqual(timing.phases["1"]["sql_calls"], 1)
+		self.assertEqual(timing.phases["1"]["batches"], 1)
+		self.assertEqual(timing.phases["1"]["rows"], 8)
+		self.assertGreater(timing.phases["1"]["sql_seconds"], 0)
+		self.assertGreater(timing.phases["final"]["publish_seconds"], 0)
 
 	def test_invoice_sort_uses_ascending_invoice_tie_break(self):
 		rows = [
@@ -1116,7 +1195,7 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 
 		with patch.object(self.fake.db, "sql", side_effect=sql), patch.object(
 			invoice_batches, "_invoice_keys", side_effect=keys
-		), patch.object(invoice_batches, "INVOICE_KEY_BATCH_SIZE", 1), patch.object(
+		), patch.object(invoice_batches, "EXPORT_INVOICE_BATCH_SIZE", 1), patch.object(
 			fast_gross_profit, "run_detail_gross_profit", side_effect=fetch
 		), patch.object(fast_gross_profit, "validate_date_range"), patch.object(
 			fast_gross_profit, "invoice_total_row",

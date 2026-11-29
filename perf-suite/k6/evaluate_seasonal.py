@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import sys
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from fractions import Fraction
@@ -150,27 +151,35 @@ def latency_gate(name, rows, threshold, missing_is_fail=True):
     return Gate(name, status, "; ".join(parts), f"p95 < {threshold:.0f} ms", "failed groups: " + ", ".join(failures) if failures else "")
 
 
-def voucher_latency_gate(events):
+def core_phases(events):
+    return ("baseline",) if events["config"].get("steady_target_rate") else CORE_PHASES
+
+
+def voucher_latency_gate(events, scheduled=False):
     rows = []
+    duration_field = "scheduled_to_confirmation_ms" if scheduled else "duration_ms"
     completes = [event for event in events["events"] if event.get("event") == "voucher_complete"]
-    for phase in CORE_PHASES:
+    for phase in core_phases(events):
         for voucher_type in VOUCHER_TYPES:
             if voucher_type == "sale":
                 # Basket classes are independent acceptance populations. Pooling
                 # them lets the dominant 10-line class mask a slow 50-line class.
                 shapes = [(10, "sale/10-lines"), (50, "sale/50-lines")]
+                if events["config"].get("steady_target_rate"):
+                    shapes.append((200, "sale/200-lines"))
             else:
                 shapes = [(50, voucher_type)]
             for line_count, group in shapes:
                 durations = [
-                    event.get("duration_ms")
+                    event.get(duration_field)
                     for event in completes
                     if event.get("phase") == phase
                     and event.get("type") == voucher_type
                     and int(event.get("line_count") or 0) == line_count
                 ]
                 rows.append({"phase": phase, "group": group, "count": len(durations), "p95": percentile(durations, 0.95)})
-    return latency_gate("Cashier submit-to-confirmation p95", rows, SUBMIT_P95_MS)
+    name = "Cashier scheduled-to-confirmation p95" if scheduled else "Cashier submit-to-confirmation p95"
+    return latency_gate(name, rows, SUBMIT_P95_MS)
 
 
 def large_sale_group_key(phase, segment, line_count):
@@ -209,6 +218,17 @@ def scheduled_large_sale_groups(events, min_lines=LARGE_BASKET_MIN_LINES):
                 row = groups.setdefault(key, {"phase": key[0], "segment": key[1], "line_count": key[2], "scheduled": 0})
                 row["scheduled"] += 1
     return [groups[key] for key in sorted(groups)]
+
+
+def missing_large_metric_tags(row):
+    missing = []
+    if not row.get("phase"):
+        missing.append("phase")
+    if not row.get("segment"):
+        missing.append("segment")
+    if row.get("basket_class") != "large":
+        missing.append("basket_class")
+    return missing
 
 
 def large_basket_latency_gate(name, events, summary, metric_name, threshold_ms):
@@ -250,6 +270,10 @@ def large_basket_latency_gate(name, events, summary, metric_name, threshold_ms):
             failures.append(f"{row['phase']}/{row['group']}")
 
     coverage_failures = []
+    for metric_row in metric_rows:
+        missing_tags = missing_large_metric_tags(metric_row)
+        if missing_tags:
+            coverage_failures.append(f"{metric_row.get('key', metric_name)}: missing required tags {', '.join(missing_tags)}")
     metric_kind = "acceptance" if metric_name == "acceptance_latency" else "confirmation"
     empty_coverage = {"accepted": 0, "acceptance_valid": 0, "acceptance_missing": [], "posted": 0, "confirmation_valid": 0, "confirmation_missing": []}
     all_keys = sorted(set(coverage_by_key) | set(metric_by_key) | set(scheduled_by_key) | start_keys)
@@ -342,6 +366,10 @@ def background_queue_gate(events):
 
 
 def background_evidence_gates(events, summary, verification=None, require_ledger=False):
+    if events["config"].get("steady_target_rate"):
+        accepted = successful_events(events, "sale_accepted")
+        return [Gate("Synchronous voucher posting", "FAIL" if accepted else "PASS",
+                     f"{len(accepted)} asynchronous acceptances", "no background posting during steady qualification")]
     return [
         large_basket_latency_gate("Large-basket acceptance p95", events, summary, "acceptance_latency", LARGE_ACCEPTANCE_P95_MS),
         large_basket_latency_gate("Large-basket confirmation p95", events, summary, "confirmation_latency", LARGE_CONFIRMATION_P95_MS),
@@ -547,6 +575,13 @@ def match_integer_arrival_schedule(events, segment):
     config_failures = regular["failures"] + contention["failures"]
     observed, started_count, duplicates = observed_arrival_matrix(events, name)
     config_failures += validate_template_structure(segment)
+    steady_target = events["config"].get("steady_target_rate")
+    if steady_target:
+        schedule = segment.get("steady_schedule") or {}
+        regular["maximum"] = regular["minimum"]
+        contention["maximum"] = contention["minimum"]
+        if schedule.get("regularIterations") != regular["minimum"] or schedule.get("contentionIterations") != contention["minimum"]:
+            config_failures.append("steady schedule does not match the exact stream iteration counts")
     result = {
         "segment": name,
         "started": started_count,
@@ -574,6 +609,8 @@ def match_integer_arrival_schedule(events, segment):
 
     total_values = [sum(candidate[3].values()) for candidate in candidates]
     result["total_range"] = (min(total_values), max(total_values))
+    if steady_target and result["total_range"] != (steady_target * 60, steady_target * 60):
+        result["config_failures"].append("steady schedule does not match the requested voucher count")
     for voucher_shape in sorted(set(shape for candidate in candidates for shape in candidate[3])):
         values = [candidate[3].get(voucher_shape, 0) for candidate in candidates]
         result["type_range"][f"{voucher_shape[0]}x{voucher_shape[1]}"] = (min(values), max(values))
@@ -660,7 +697,7 @@ def contention_gate(events):
     starts = [event for event in events["events"] if event.get("event") == "voucher_start" and event.get("contention")]
     failures = []
     observed_parts = []
-    for phase in CORE_PHASES:
+    for phase in core_phases(events):
         phase_events = [event for event in starts if event.get("phase") == phase]
         by_minute = defaultdict(list)
         for event in phase_events:
@@ -823,7 +860,7 @@ def manager_core_reliability(events, endpoint_label, success_kind, reject_kind, 
     rows = []
     failures = []
     reasons = []
-    for phase in CORE_PHASES:
+    for phase in core_phases(events):
         successes = [
             event for event in events["events"]
             if event.get("event") == success_kind and event.get("phase") == phase
@@ -881,7 +918,7 @@ def summary_gate(events, enabled):
         return Gate("Manager warm summary p95", "SKIP", "managers disabled", "p95 < 500 ms")
     rows = []
     summaries = successful_events(events, "manager_summary")
-    for phase in CORE_PHASES:
+    for phase in core_phases(events):
         for group_by in ("Warehouse", "Monthly"):
             durations = [
                 event.get("duration_ms")
@@ -899,7 +936,7 @@ def detail_gate(events, enabled):
         return Gate("Issue #2 detail pagination", "SKIP", "managers disabled", "pages honored; first 50 p95 < 2000 ms")
     successes = successful_events(events, "manager_detail")
     rows = []
-    for phase in CORE_PHASES:
+    for phase in core_phases(events):
         durations = [
             event.get("first_50_duration_ms")
             for event in successes
@@ -1224,6 +1261,9 @@ CASHIER_REQUIRED_GATE_NAMES = frozenset({
     "Approved per-minute voucher mix",
     "Approved margin/recovery offered rates",
     "Cashier submit-to-confirmation p95",
+    "Cashier scheduled-to-confirmation p95",
+    "Steady backlog",
+    "Synchronous voucher posting",
     "Large-basket acceptance p95",
     "Large-basket confirmation p95",
     "Background posting terminal correlation",
@@ -1334,7 +1374,7 @@ def report_window_gate(events):
 
 def workflow_completion_gate(events):
     failures = []
-    for phase in CORE_PHASES:
+    for phase in core_phases(events):
         rejects = [
             event for event in events["events"]
             if event.get("phase") == phase and event.get("event") in {"voucher_reject", "search_reject"}
@@ -1363,6 +1403,48 @@ def workflow_completion_gate(events):
         "no core-phase rejection/unknown; every receipt workflow starts its linked invoice",
         "; ".join(failures[:8]),
     )
+
+
+def overload_recovery_gates(events):
+    if events["config"].get("steady_target_rate"):
+        return []
+    return [overload_failure_gate(events), recovery_gate(events)]
+
+
+def steady_schedule_gates(events):
+    if not events["config"].get("steady_target_rate"):
+        return []
+    completed = events["completed"]
+    starts = events["started"]
+    scheduled = []
+    finished = []
+    missing = 0
+    for client_id, start in starts.items():
+        stamp = start.get("scheduled_at_ms")
+        completion = completed.get(client_id) or {}
+        end = background_posting.event_time(completion)
+        delay = completion.get("scheduled_to_confirmation_ms")
+        if not isinstance(stamp, (int, float)) or end is None or not isinstance(delay, (int, float)):
+            missing += 1
+            continue
+        scheduled.append(stamp)
+        finished.append(end.timestamp() * 1000)
+    latency = voucher_latency_gate(events, scheduled=True)
+    name = "Steady backlog"
+    threshold = "each scheduled voucher confirms; no sustained backlog growth"
+    if not scheduled or missing:
+        return [latency, Gate(name, "FAIL", f"{missing} started voucher(s) missing schedule or confirmation timestamps", threshold)]
+    scheduled.sort()
+    finished.sort()
+    t0 = scheduled[0]
+    backlog = []
+    for minutes in range(5, 61, 5):
+        boundary = t0 + minutes * 60000
+        backlog.append(bisect_left(scheduled, boundary) - bisect_left(finished, boundary))
+    growing = all(later > earlier for earlier, later in zip(backlog[-4:], backlog[-3:]))
+    drain = max(0.0, (finished[-1] - t0 - 3600000) / 1000)
+    observed = f"backlog every five minutes: {backlog}; drain after the hour: {drain:.3f}s"
+    return [latency, Gate(name, "FAIL" if growing else "PASS", observed, threshold)]
 
 
 def collect_manager_outputs(events):
@@ -1494,7 +1576,7 @@ def evaluate_events(events, k6_summary, *, cashier_only=False):
     )
     searches = successful_events(indexed, "search_complete")
     search_rows = []
-    for phase in CORE_PHASES:
+    for phase in core_phases(indexed):
         durations = [event.get("duration_ms") for event in searches if event.get("phase") == phase]
         search_rows.append({"phase": phase, "group": "all", "count": len(durations), "p95": percentile(durations, 0.95)})
     gates.extend(
@@ -1502,8 +1584,8 @@ def evaluate_events(events, k6_summary, *, cashier_only=False):
             latency_gate("Cashier search p95", search_rows, SEARCH_P95_MS),
             retry_identity_gate(indexed),
             workflow_completion_gate(indexed),
-            overload_failure_gate(indexed),
-            recovery_gate(indexed),
+            *steady_schedule_gates(indexed),
+            *overload_recovery_gates(indexed),
             summary_gate(indexed, managers_enabled),
             detail_gate(indexed, managers_enabled),
             export_gate(indexed, export_enabled),
@@ -1694,15 +1776,15 @@ def evaluate(args):
     gates.append(contention_gate(events))
     searches = successful_events(events, "search_complete")
     search_rows = []
-    for phase in CORE_PHASES:
+    for phase in core_phases(events):
         durations = [event.get("duration_ms") for event in searches if event.get("phase") == phase]
         search_rows.append({"phase": phase, "group": "all", "count": len(durations), "p95": percentile(durations, 0.95)})
     gates.append(latency_gate("Cashier search p95", search_rows, SEARCH_P95_MS))
     gates.append(correctness_gate(verification))
     gates.append(retry_identity_gate(events))
     gates.append(workflow_completion_gate(events))
-    gates.append(overload_failure_gate(events))
-    gates.append(recovery_gate(events))
+    gates.extend(steady_schedule_gates(events))
+    gates.extend(overload_recovery_gates(events))
     gates.extend(memory_gates(memory))
     gates.append(summary_gate(events, managers_enabled))
     gates.append(detail_gate(events, managers_enabled))

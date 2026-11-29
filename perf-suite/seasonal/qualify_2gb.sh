@@ -16,7 +16,6 @@ DEFAULT_ACTORS="/srv/khitmee-lab/operator/year-actors/8f17a82b728ccb5b5720c805ac
 DEFAULT_MANIFEST="/srv/khitmee-lab/operator/year-actors/8f17a82b728ccb5b5720c805ac84f0e0986fd497b204652e782296ee2b81e20a/seed_manifest.json"
 
 RUNTIME_PROFILE="adr-2gb-guest"
-RUNTIME_PROFILE_EXPLICIT=0
 SEASONAL_PROFILE_VALUE="${SEASONAL_PROFILE:-smoke}"
 FIXTURE="$DEFAULT_FIXTURE"
 FIXTURE_SHA="$PINNED_FIXTURE_SHA"
@@ -30,6 +29,8 @@ PREFLIGHT_ONLY=0
 ORACLE_COMMAND=""
 CGROUP_PARENT="/sys/fs/cgroup/khitmeeperf.slice"
 ENVIRONMENT_ATTESTATION=""
+STEADY_RATE=""
+WRITE_CAP=2
 
 usage() {
   cat <<'EOF'
@@ -39,6 +40,9 @@ One-command isolated 2 GiB seasonal qualification on the KhitmeeERPNext WSL stac
 
 Options:
   --seasonal-profile smoke|acceptance           Workload length (default smoke)
+  --steady-rate 100|125                         One restored acceptance hour at this total voucher rate
+  --runtime-profile adr-2gb-guest|adr0009-control|adr0009-write-admission
+  --write-cap 2|3                               Write slots for ADR 0009 admission (default 2)
   --fixture PATH                                Pinned cold-volume fixture archive
   --fixture-sha SHA256                          Expected archive digest for diagnostic alternate fixtures; qualification remains pinned
   --fixture-manifest PATH                       Archive manifest (default companion beside --fixture)
@@ -67,10 +71,14 @@ EOF
 
 while (($#)); do
   case "$1" in
-    --runtime-profile) RUNTIME_PROFILE="${2:?}"; RUNTIME_PROFILE_EXPLICIT=1; shift 2 ;;
-    --runtime-profile=*) RUNTIME_PROFILE="${1#*=}"; RUNTIME_PROFILE_EXPLICIT=1; shift ;;
+    --runtime-profile) RUNTIME_PROFILE="${2:?}"; shift 2 ;;
+    --runtime-profile=*) RUNTIME_PROFILE="${1#*=}"; shift ;;
     --seasonal-profile) SEASONAL_PROFILE_VALUE="${2:?}"; shift 2 ;;
     --seasonal-profile=*) SEASONAL_PROFILE_VALUE="${1#*=}"; shift ;;
+    --steady-rate) STEADY_RATE="${2:?}"; shift 2 ;;
+    --steady-rate=*) STEADY_RATE="${1#*=}"; shift ;;
+    --write-cap) WRITE_CAP="${2:?}"; shift 2 ;;
+    --write-cap=*) WRITE_CAP="${1#*=}"; shift ;;
     --fixture) FIXTURE="${2:?}"; shift 2 ;;
     --fixture=*) FIXTURE="${1#*=}"; shift ;;
     --fixture-sha) FIXTURE_SHA="${2:?}"; shift 2 ;;
@@ -99,11 +107,24 @@ while (($#)); do
   esac
 done
 
-if [[ "$RUNTIME_PROFILE_EXPLICIT" == "1" && "$RUNTIME_PROFILE" != "adr-2gb-guest" ]]; then
-  echo "--runtime-profile values gunicorn-1x12/gunicorn-2x1 are legacy topology overrides; ADR 0004 qualification fixes the 2gb-guest topology" >&2
-  exit 2
+case "$RUNTIME_PROFILE" in adr-2gb-guest|adr0009-control|adr0009-write-admission) ;; *) echo "invalid runtime profile" >&2; exit 2 ;; esac
+case "$WRITE_CAP" in
+  2) ;;
+  3) [[ "$RUNTIME_PROFILE" == "adr0009-write-admission" ]] || { echo "write cap 3 requires ADR 0009 write admission" >&2; exit 2; } ;;
+  *) echo "write cap must be 2 or 3" >&2; exit 2 ;;
+esac
+if [[ -n "$STEADY_RATE" ]]; then
+  case "$STEADY_RATE" in
+    100) SEASONAL_REGULAR_VOUCHERS_PER_MINUTE=88 ;;
+    125) SEASONAL_REGULAR_VOUCHERS_PER_MINUTE=110 ;;
+    *) echo "steady rate must be 100 or 125 total vouchers/min" >&2; exit 2 ;;
+  esac
+  SEASONAL_PROFILE_VALUE=acceptance
+  export SEASONAL_REGULAR_VOUCHERS_PER_MINUTE SEASONAL_BASELINE_DURATION=60m SEASONAL_BASELINE_ONLY=1
+  export SEASONAL_STEADY_TARGET_RATE="$STEADY_RATE"
+  export SEASONAL_EXPORT_TIMEOUT_SECONDS=3500
 fi
-case "$RUNTIME_PROFILE" in adr-2gb-guest) ;; *) echo "invalid runtime profile" >&2; exit 2 ;; esac
+export KHITMEE_VOUCHER_WRITE_CAP="$WRITE_CAP"
 case "$SEASONAL_PROFILE_VALUE" in smoke|acceptance) ;; *) echo "invalid seasonal profile" >&2; exit 2 ;; esac
 [[ -f "$FIXTURE" ]] || { echo "pinned fixture missing: $FIXTURE" >&2; exit 2; }
 if [[ -z "$FIXTURE_MANIFEST" ]]; then
@@ -116,13 +137,16 @@ fi
 [[ -f "$FIXTURE_MANIFEST" ]] || { echo "pinned fixture manifest missing: $FIXTURE_MANIFEST" >&2; exit 2; }
 [[ -f "$ACTORS" ]] || { echo "actor environment missing: $ACTORS" >&2; exit 2; }
 [[ -f "$MANIFEST" ]] || { echo "seed manifest missing: $MANIFEST" >&2; exit 2; }
-[[ "${WSL_DISTRO_NAME:-}" == "KhitmeeERPNext" ]] || { echo "run inside WSL distro KhitmeeERPNext" >&2; exit 2; }
+if [[ -n "${WSL_DISTRO_NAME:-}" && "$WSL_DISTRO_NAME" != "KhitmeeERPNext" ]]; then
+  echo "run inside the dedicated Linux guest or WSL distro KhitmeeERPNext" >&2
+  exit 2
+fi
 command -v docker >/dev/null && docker info >/dev/null 2>&1 || { echo "Docker is unavailable" >&2; exit 2; }
 
 # Lease operations must share the Windows-side autoloop lock directory. WSL's
 # native /tmp lock directory is a different coordination domain and must not be
 # used for khitmee-perf when this checkout is on a /mnt/<drive> filesystem.
-if [[ "$REPO_ROOT" == /mnt/* ]]; then
+if [[ "${WSL_DISTRO_NAME:-}" == "KhitmeeERPNext" || "$REPO_ROOT" == /mnt/* ]]; then
   command -v wslpath >/dev/null 2>&1 || { echo "NO-GO: wslpath is unavailable; cannot use Windows lease interop" >&2; exit 2; }
   WINDOWS_PYTHON="$(command -v python.exe 2>/dev/null || true)"
   [[ -n "$WINDOWS_PYTHON" ]] || { echo "NO-GO: python.exe is unavailable in WSL; cannot use Windows lease interop" >&2; exit 2; }
@@ -139,7 +163,7 @@ lease_cli() {
 }
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-RUN_ID="qualify-${RUNTIME_PROFILE}-${SEASONAL_PROFILE_VALUE}-${STAMP}"
+RUN_ID="qualify-${RUNTIME_PROFILE}-cap${WRITE_CAP}-${STEADY_RATE:-$SEASONAL_PROFILE_VALUE}-${STAMP}"
 ARTIFACT_DIR="$PERF_ROOT/results/${RUN_ID}"
 mkdir -p "$ARTIFACT_DIR"
 exec > >(tee -a "$ARTIFACT_DIR/qualify.log") 2>&1
@@ -305,8 +329,18 @@ SEASONAL_COMPOSE_FILES=(
   "$DOCKER_DIR/profile-2gb-guest.yaml"
   "$DOCKER_DIR/khitmee-ops-2gb.yaml"
   "$DOCKER_DIR/khitmee-ops-guest.yaml"
-  "$SCRIPT_DIR/compose-observability.yaml"
 )
+DEPLOY_SERVICES=()
+if [[ "$RUNTIME_PROFILE" == adr0009-* ]]; then
+  SEASONAL_COMPOSE_FILES+=("$DOCKER_DIR/khitmee-sale-posting-guest.yaml")
+  DEPLOY_SERVICES+=(--extra-service sale-posting)
+fi
+if [[ "$RUNTIME_PROFILE" == "adr0009-write-admission" ]]; then
+  SEASONAL_COMPOSE_FILES+=("$DOCKER_DIR/khitmee-write-admission-guest.yaml")
+  DEPLOY_SERVICES+=(--extra-service counter-read)
+  export COUNTER_READ_GUNICORN_ARGS="--access-logfile=- --access-logformat='%({x-k6-request-id}i)s|%({x-k6-endpoint-class}i)s|%(m)s|%(U)s|%(q)s|%(s)s|%(D)s|%(p)s'"
+fi
+SEASONAL_COMPOSE_FILES+=("$SCRIPT_DIR/compose-observability.yaml")
 for compose_file in "${SEASONAL_COMPOSE_FILES[@]}"; do
   [[ -f "$compose_file" ]] || { echo "missing seasonal compose file $compose_file" >&2; exit 2; }
 done
@@ -333,7 +367,7 @@ python3 -B "$SCRIPT_DIR/deploy_candidate.py" \
   --artifact-dir "$ARTIFACT_DIR" \
   --site "$SITE_NAME_VALUE" \
   --compose-project "$PROJECT" \
-  "${DEPLOY_COMPOSE_ARGS[@]}" \
+  "${DEPLOY_COMPOSE_ARGS[@]}" "${DEPLOY_SERVICES[@]}" \
   >"$ARTIFACT_DIR/candidate-deployment.stdout" 2>"$ARTIFACT_DIR/candidate-deployment.stderr" || {
     cat "$ARTIFACT_DIR/candidate-deployment.stderr" >&2
     exit 2
@@ -348,7 +382,7 @@ done
 curl -fsS --max-time 10 -H "Host: $SITE_NAME_VALUE" http://127.0.0.1:18086/api/method/ping >/dev/null
 
 echo "Verifying effective container resource limits"
-python3 -B "$SCRIPT_DIR/resource_proof.py" --output "$ARTIFACT_DIR/resource-proof-before.json" || true
+python3 -B "$SCRIPT_DIR/resource_proof.py" --runtime-profile "$RUNTIME_PROFILE" --output "$ARTIFACT_DIR/resource-proof-before.json" || true
 RESOURCE_MEASUREMENT_OK="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("measurement_passed") is True)' "$ARTIFACT_DIR/resource-proof-before.json" 2>/dev/null || printf False)"
 if [[ "$RESOURCE_MEASUREMENT_OK" != "True" ]]; then
   echo "NO-GO: cannot prove effective container resource limits; refusing workload" >&2
@@ -419,7 +453,7 @@ WORKLOAD_STATUS=${PIPESTATUS[0]}
 set -e
 
 set +e
-python3 -B "$SCRIPT_DIR/resource_proof.py" --output "$ARTIFACT_DIR/resource-proof-after.json"
+python3 -B "$SCRIPT_DIR/resource_proof.py" --runtime-profile "$RUNTIME_PROFILE" --output "$ARTIFACT_DIR/resource-proof-after.json"
 RESOURCE_PROOF_AFTER_STATUS=$?
 set -e
 printf '%s\n' "$RESOURCE_PROOF_AFTER_STATUS" >"$ARTIFACT_DIR/resource-proof-after.exit"
