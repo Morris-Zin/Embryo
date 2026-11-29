@@ -699,6 +699,31 @@ class QualifyEntryPointTests(unittest.TestCase):
         spec.loader.exec_module(module)
         return module
 
+    def test_steady_export_comparison_must_cover_the_measured_csv_and_window(self):
+        module = self.decision_module()
+        digest = "a" * 64
+        start = {"event": "export_start", "export_cycle": "cold-1"}
+        complete = {
+            "event": "export_complete", "export_cycle": "cold-1", "sha256": digest,
+            "window_scope": "full_year", "window_from_date": "2025-11-27", "window_to_date": "2026-11-26",
+        }
+        receipt = {
+            "schema_version": "original-export-csv-verification-v1",
+            "passed": True, "header_exact": True, "row_count_exact": True,
+            "logical_comparison": {"passed": True}, "actual_csv": {"sha256": digest},
+            "filters": {"group_by": "Invoice", "from_date": "2025-11-27", "to_date": "2026-11-26"},
+        }
+        self.assertEqual(module.cold_export_parity_ok(receipt, [start, complete]), (True, ""))
+        for bad_receipt in (
+            {},
+            {**receipt, "logical_comparison": {"passed": False}},
+            {**receipt, "actual_csv": {"sha256": "b" * 64}},
+            {**receipt, "filters": {**receipt["filters"], "to_date": "2026-11-25"}},
+        ):
+            self.assertFalse(module.cold_export_parity_ok(bad_receipt, [start, complete])[0])
+        self.assertFalse(module.cold_export_parity_ok(receipt, [start, complete, start])[0])
+        self.assertFalse(module.cold_export_parity_ok(receipt, [start, {**complete, "export_cycle": "warm"}])[0])
+
     def test_windows_mount_materialization_uses_linux_modes_regresses_real_hash_mismatch(self):
         evidence = (ROOT / "fixtures" / "real" / "candidate-materialized-mode.txt").read_text(encoding="utf-8")
         self.assertIn("executable count: 0", evidence)
