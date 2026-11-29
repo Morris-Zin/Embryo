@@ -51,14 +51,9 @@ class Gate:
 
 
 def percentile(values, quantile):
-    if not values or any(type(value) not in (int, float) for value in values):
+    if not values or not all(background_posting.valid_nonnegative_number(value) for value in values):
         return None
-    try:
-        values = sorted(float(value) for value in values)
-    except OverflowError:
-        return None
-    if any(not math.isfinite(value) or value < 0 for value in values):
-        return None
+    values = sorted(values)
     index = max(0, min(len(values) - 1, math.ceil(len(values) * quantile) - 1))
     return values[index]
 
@@ -1442,9 +1437,9 @@ def steady_schedule_gates(events):
         end = background_posting.event_time(completion)
         delay = completion.get("scheduled_to_confirmation_ms")
         if (
-            type(stamp) not in (int, float) or not background_posting.valid_nonnegative_number(stamp)
+            not background_posting.valid_nonnegative_number(stamp)
             or end is None or end.timestamp() * 1000 < stamp
-            or type(delay) not in (int, float) or not background_posting.valid_nonnegative_number(delay)
+            or not background_posting.valid_nonnegative_number(delay)
         ):
             missing += 1
             continue

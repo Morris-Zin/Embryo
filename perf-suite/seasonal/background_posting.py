@@ -40,10 +40,7 @@ def numeric_metric_value(metric, *names):
     for name in names:
         value = values.get(name)
         if value is not None:
-            try:
-                return float(value)
-            except (TypeError, ValueError):
-                return None
+            return float(value) if valid_nonnegative_number(value) else None
     return None
 
 
@@ -98,11 +95,12 @@ def tagged_counter_total(summary, metric_name, **required_tags):
 
 
 def valid_nonnegative_number(value):
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
+    if type(value) not in (int, float):
         return False
-    return math.isfinite(number) and number >= 0
+    try:
+        return math.isfinite(value) and value >= 0
+    except OverflowError:
+        return False
 
 
 def large_sale_latency_coverage(events, min_lines=LARGE_BASKET_MIN_LINES):
