@@ -19,6 +19,18 @@ export global FrappeTokens {
     out property <color> status-cancelled-bg: #fde8e8;
     out property <color> status-submitted-text: #1673c2;
     out property <color> status-cancelled-text: #c21c1c;
+    out property <color> status-blue-bg: #e6f4ff;
+    out property <color> status-blue-border: #c7e2f9;
+    out property <color> status-blue-text: #0c7ad4;
+    out property <color> status-green-bg: #eaf8ef;
+    out property <color> status-green-border: #c9ecd4;
+    out property <color> status-green-text: #16834a;
+    out property <color> status-red-bg: #fde8e8;
+    out property <color> status-red-border: #f5c6c6;
+    out property <color> status-red-text: #c21c1c;
+    out property <color> status-amber-bg: #fff4d6;
+    out property <color> status-amber-border: #f4d488;
+    out property <color> status-amber-text: #a15c07;
     out property <color> disabled-border: #7c7c7c;
     out property <color> disabled-text: #d9d9d9;
     out property <color> info-banner-bg: #eaf5fe;
@@ -65,6 +77,7 @@ export struct FrappeListCell {
     numeric: bool,
     strong: bool,
     pill: bool,
+    pill-theme: string,
 }
 
 export struct FrappeFormTab {
@@ -319,13 +332,15 @@ export component FrappeListView inherits Rectangle {
                 width: cell.pill ? min(cell.width - 16px, 76px) : cell.width - 16px;
                 height: cell.pill ? 22px : 20px;
                 border-radius: cell.pill ? 5px : 0px;
-                background: cell.pill ? (cell.text == "Submitted" ? FrappeTokens.status-submitted-bg : cell.text == "Cancelled" ? FrappeTokens.status-cancelled-bg : FrappeTokens.subtle-line) : transparent;
+                border-width: cell.pill ? 1px : 0px;
+                border-color: cell.pill-theme == "blue" ? FrappeTokens.status-blue-border : cell.pill-theme == "green" ? FrappeTokens.status-green-border : cell.pill-theme == "red" ? FrappeTokens.status-red-border : cell.pill-theme == "amber" ? FrappeTokens.status-amber-border : transparent;
+                background: cell.pill ? (cell.pill-theme == "blue" ? FrappeTokens.status-blue-bg : cell.pill-theme == "green" ? FrappeTokens.status-green-bg : cell.pill-theme == "red" ? FrappeTokens.status-red-bg : cell.pill-theme == "amber" ? FrappeTokens.status-amber-bg : FrappeTokens.subtle-line) : transparent;
                 Text {
                     x: cell.pill ? 7px : 0px;
                     width: parent.width - (cell.pill ? 14px : 0px);
                     height: parent.height;
                     text: cell.text;
-                    color: cell.pill ? (cell.text == "Submitted" ? FrappeTokens.status-submitted-text : cell.text == "Cancelled" ? FrappeTokens.status-cancelled-text : FrappeTokens.text) : cell.strong ? FrappeTokens.text-strong : FrappeTokens.text;
+                    color: cell.pill ? (cell.pill-theme == "blue" ? FrappeTokens.status-blue-text : cell.pill-theme == "green" ? FrappeTokens.status-green-text : cell.pill-theme == "red" ? FrappeTokens.status-red-text : cell.pill-theme == "amber" ? FrappeTokens.status-amber-text : FrappeTokens.text) : cell.strong ? FrappeTokens.text-strong : FrappeTokens.text;
                     font-family: "Inter";
                     font-size: 13px;
                     font-weight: cell.strong ? 500 : 420;

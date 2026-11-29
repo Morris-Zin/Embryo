@@ -2482,7 +2482,7 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
             } else {
                 key_index(fieldname).and_then(|index| row_values.get(index))
             };
-            cells.push(FrappeListCell {
+            let mut cell = FrappeListCell {
                 row_index: row_index as i32,
                 x: *x,
                 width: *width,
@@ -2520,7 +2520,10 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                 numeric: *numeric,
                 strong: column_index == 0,
                 pill: fieldname == "_status",
-            });
+                pill_theme: "".into(),
+            };
+            cell.pill_theme = frappe_indicator_theme(cell.text.as_str()).into();
+            cells.push(cell);
         }
     }
     let metadata_module = meta
@@ -2753,6 +2756,29 @@ fn frappe_input_json_value(fieldtype: &str, text: &str) -> serde_json::Value {
             .map(serde_json::Value::from)
             .unwrap_or_else(|_| serde_json::Value::String(text.to_owned())),
         _ => serde_json::Value::String(text.to_owned()),
+    }
+}
+
+fn frappe_indicator_theme(text: &str) -> &'static str {
+    if matches!(text, "Draft" | "Cancelled") {
+        return "red";
+    }
+    if matches!(text, "Submitted" | "Enabled") {
+        return "blue";
+    }
+    if text == "Disabled" {
+        return "gray";
+    }
+    if ["Pending", "Review", "Medium", "Not Approved"].iter().any(|word| text.contains(word)) {
+        "amber"
+    } else if ["Open", "Urgent", "High", "Failed", "Rejected", "Error"].iter().any(|word| text.contains(word)) {
+        "red"
+    } else if ["Closed", "Finished", "Converted", "Completed", "Complete", "Confirmed", "Approved", "Yes", "Active", "Available", "Paid", "Success"].iter().any(|word| text.contains(word)) {
+        "green"
+    } else if text.contains("Submitted") {
+        "blue"
+    } else {
+        "gray"
     }
 }
 
