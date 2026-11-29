@@ -7,7 +7,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -370,6 +369,8 @@ class SeasonalVerifierTests(unittest.TestCase):
 
 class SeasonalEvaluatorTests(unittest.TestCase):
     def test_steady_backlog_flags_sustained_growth_before_the_final_samples(self):
+        from datetime import datetime, timezone
+
         def backlog_gate(backlog, wait_ms=1600):
             events = []
 
