@@ -158,15 +158,19 @@ function extractCsrfToken(html) {
   return '';
 }
 
-function fetchCsrfToken(baseUrl, timeout) {
+function fetchCsrfToken(baseUrl, timeout, sid) {
+  const bootstrapHeaders = baseHeaders(Object.assign({ Accept: 'text/html,application/xhtml+xml' }, observabilityHeaders({ endpointClass: 'login/bootstrap' })));
+  if (sid) {
+    bootstrapHeaders.Cookie = `sid=${sid}`;
+  }
   const response = http.get(`${baseUrl}/app`, {
-    headers: baseHeaders(Object.assign({ Accept: 'text/html,application/xhtml+xml' }, observabilityHeaders({ endpointClass: 'login/bootstrap' }))),
+    headers: bootstrapHeaders,
     redirects: 5,
     timeout: timeout || '30s',
     tags: tagsWithEndpointClass({ name: 'desk_boot', endpoint: 'desk_boot' }, { endpointClass: 'login/bootstrap' }),
   });
   if (response.status >= 200 && response.status < 400) {
-    return extractCsrfToken(response.body);
+    return cookieValue(response, 'csrf_token') || extractCsrfToken(response.body);
   }
   return '';
 }
@@ -212,7 +216,7 @@ export function login(baseUrl, user, password, options = {}) {
     body.csrf_token ||
     '';
   const bootstrapStart = Date.now();
-  const csrfToken = directCsrfToken || fetchCsrfToken(normalized, options.timeout);
+  const csrfToken = directCsrfToken || fetchCsrfToken(normalized, options.timeout, sid);
   traceAuthEvent({
     event: 'auth_login_end', actor_user: user,
     login_http_ms: loginHttpMs,

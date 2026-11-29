@@ -1379,6 +1379,16 @@ console.log(JSON.stringify({
         self.assertNotIn("start: page * 50", detail)
         self.assertNotIn("page_length: 50", detail)
 
+    def test_desk_bootstrap_uses_authenticated_sid_regresses_real_csrf_misses(self):
+        real_fixture = (ROOT.parent / "seasonal" / "fixtures" / "real" / "k6-csrf-bootstrap-missing.log").read_text(encoding="utf-8")
+        self.assertIn("detail-reader@seasonal.invalid", real_fixture)
+        self.assertIn("no CSRF token could be read", real_fixture)
+        auth = (ROOT / "lib/auth.js").read_text(encoding="utf-8")
+        self.assertIn("function fetchCsrfToken(baseUrl, timeout, sid)", auth)
+        self.assertIn("bootstrapHeaders.Cookie = `sid=${sid}`;", auth)
+        self.assertIn("fetchCsrfToken(normalized, options.timeout, sid)", auth)
+        self.assertIn("cookieValue(response, 'csrf_token') || extractCsrfToken(response.body)", auth)
+
     def test_request_observability_headers_and_endpoint_classes_are_emitted(self):
         auth = (ROOT / "lib/auth.js").read_text(encoding="utf-8")
         runtime = (ROOT / "lib/seasonal_runtime.js").read_text(encoding="utf-8")

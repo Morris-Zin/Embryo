@@ -1,0 +1,51 @@
+Traceback (most recent call last):
+  File "<stdin>", line 15, in <module>
+  File "/home/frappe/frappe-bench/apps/frappe/frappe/__init__.py", line 270, in connect
+    local.db = get_db(
+               ~~~~~~^
+    	socket=conf.db_socket,
+     ^^^^^^^^^^^^^^^^^^^^^^
+    ...<4 lines>...
+    	cur_db_name=db_name_,
+     ^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/home/frappe/frappe-bench/apps/frappe/frappe/database/__init__.py", line 81, in get_db
+    return frappe.database.mariadb.mysqlclient.MariaDBDatabase(
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+    	socket, host, user, password, port, cur_db_name
+     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/home/frappe/frappe-bench/apps/frappe/frappe/database/database.py", line 126, in __init__
+    self.logger = frappe.logger("database")
+                  ~~~~~~~~~~~~~^^^^^^^^^^^^
+  File "/home/frappe/frappe-bench/apps/frappe/frappe/__init__.py", line 1487, in logger
+    return get_logger(
+    	module=module,
+    ...<4 lines>...
+    	file_count=file_count,
+    )
+  File "/home/frappe/frappe-bench/apps/frappe/frappe/utils/logger.py", line 83, in get_logger
+    handlers = create_handler(module, site, max_size, file_count, stream_only)
+  File "/home/frappe/frappe-bench/apps/frappe/frappe/utils/logger.py", line 25, in create_handler
+    handler = RotatingFileHandler(log_filename, maxBytes=max_size, backupCount=file_count)
+  File "/usr/local/lib/python3.14/logging/handlers.py", line 161, in __init__
+    BaseRotatingHandler.__init__(self, filename, mode, encoding=encoding,
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                                 delay=delay, errors=errors)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.14/logging/handlers.py", line 64, in __init__
+    logging.FileHandler.__init__(self, filename, mode=mode,
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                                 encoding=encoding, delay=delay,
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                                 errors=errors)
+                                 ^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.14/logging/__init__.py", line 1219, in __init__
+    StreamHandler.__init__(self, self._open())
+                                 ~~~~~~~~~~^^
+  File "/usr/local/lib/python3.14/logging/__init__.py", line 1248, in _open
+    return open_func(self.baseFilename, self.mode,
+                     encoding=self.encoding, errors=self.errors)
+FileNotFoundError: [Errno 2] No such file or directory: '/home/frappe/logs/database.log'

@@ -1,0 +1,1 @@
+qualify-adr-2gb-guest-smoke-20261128T184013Z-vu10-lr1b6wi5-13|cashier_submit|GET|/api/resource/Purchase Receipt|fields=%5B%22name%22%5D&filters=%5B%5B%22Purchase%20Receipt%22%2C%22remarks%22%2C%22%3D%22%2C%22Khitmee%20seasonal%20client_voucher_id%3DK6S-67db3006a8-baseline-purchase_receipt-m0-s1%22%5D%5D&limit_page_length=2|200|401730|<11>

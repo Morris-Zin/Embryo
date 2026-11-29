@@ -450,6 +450,17 @@ class QualifyEntryPointTests(unittest.TestCase):
         self.assertEqual(summary["collection_problems"], [])
         self.assertTrue(summary["collection_passed"])
 
+    def test_real_gunicorn_spaced_resource_path_is_joined(self):
+        spec = importlib.util.spec_from_file_location("attribution", ROOT / "attribution.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        rows = module.parse_gunicorn_log(ROOT / "fixtures" / "real" / "gunicorn-spaced-path.log")
+        row = rows.get("qualify-adr-2gb-guest-smoke-20261128T184013Z-vu10-lr1b6wi5-13")
+        self.assertIsNotNone(row)
+        self.assertEqual(row["path"], "/api/resource/Purchase Receipt")
+        self.assertEqual(row["endpoint_class"], "cashier_submit")
+        self.assertEqual(row["service_ms"], 401.73)
+
     def test_real_k6_summary_direct_counter_shape_is_attribution_denominator(self):
         spec = importlib.util.spec_from_file_location("attribution", ROOT / "attribution.py")
         module = importlib.util.module_from_spec(spec)
@@ -619,6 +630,45 @@ class QualifyEntryPointTests(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
+
+    def test_windows_mount_materialization_uses_linux_modes_regresses_real_hash_mismatch(self):
+        evidence = (ROOT / "fixtures" / "real" / "candidate-materialized-mode.txt").read_text(encoding="utf-8")
+        self.assertIn("executable count: 0", evidence)
+        self.assertIn("0o777", evidence)
+        source = (ROOT / "qualify_2gb.sh").read_text(encoding="utf-8")
+        self.assertIn('if [[ "$REPO_ROOT" == /mnt/* ]]; then', source)
+        self.assertIn('mktemp -d /tmp/khitmee-seasonal-app-tree.XXXXXX', source)
+        self.assertLess(source.index('APP_TREE_MATERIALIZED_PARENT'), source.index('app_tree.py'))
+
+    def test_candidate_source_mount_is_readonly_regresses_real_pycache_hash_mutation(self):
+        pre = (ROOT / "fixtures" / "real" / "candidate-tree-hash-pre-pycache.log").read_text(encoding="utf-8")
+        post = (ROOT / "fixtures" / "real" / "candidate-tree-hash-post-pycache.log").read_text(encoding="utf-8")
+        self.assertIn('TREE_HASH_EVIDENCE', pre)
+        self.assertIn('TREE_HASH_EVIDENCE', post)
+        self.assertNotEqual(pre.rsplit('TREE_HASH_EVIDENCE ', 1)[-1], post.rsplit('TREE_HASH_EVIDENCE ', 1)[-1])
+        compose = (ROOT / "compose-observability.yaml").read_text(encoding="utf-8")
+        readonly = '/srv/khitmee-perf/apps/khitmee_ops:/home/frappe/frappe-bench/apps/khitmee_ops:ro'
+        compose_lines = compose.splitlines()
+        def service_body(service):
+            start = compose_lines.index("  " + service + ":")
+            end = len(compose_lines)
+            for index in range(start + 1, len(compose_lines)):
+                line = compose_lines[index]
+                if line.startswith("  ") and not line.startswith("   ") and line.strip():
+                    end = index
+                    break
+            return chr(10).join(compose_lines[start:end])
+        for service in ("backend", "cashier", "queue", "scheduler", "websocket"):
+            self.assertIn(readonly, service_body(service), service)
+        for service in ("backend", "cashier", "queue", "scheduler"):
+            self.assertIn('PYTHONDONTWRITEBYTECODE: "1"', service_body(service), service)
+
+    def test_candidate_frappe_scripts_use_bench_workdir_regresses_real_logger_failure(self):
+        real_failure = (ROOT / "fixtures" / "real" / "candidate-apps-state-error.log").read_text(encoding="utf-8")
+        self.assertIn("FileNotFoundError: [Errno 2] No such file or directory: '/home/frappe/logs/database.log'", real_failure)
+        deploy = (ROOT / "deploy_candidate.py").read_text(encoding="utf-8")
+        self.assertIn('"exec", "-T", "-w", "/home/frappe/frappe-bench/sites", "backend",', deploy)
+        self.assertIn('"docker", "exec", "-w", "/home/frappe/frappe-bench/sites", backend,', deploy)
 
     def test_candidate_deploy_regenerates_apps_txt_before_migration_and_gates_it(self):
         deploy = (ROOT / "deploy_candidate.py").read_text(encoding="utf-8")
