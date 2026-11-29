@@ -56,8 +56,8 @@ Options:
   --oracle-before-command CMD                   Capture the opening stock state after deployment and before load
   --oracle-command CMD                          Paired stock-oracle command; writes oracle-evidence.json in the artifact dir
                                                Steady receipts include app_commit_sha and fixture_sha256 from the oracle run
-                                               Compare the native CSV and measured download with csv_export_compare.py
-                                               to write csv-export-verification.json for steady runs
+                                               For steady runs, write the native export and its filters to
+                                               ORACLE_STOCK_CSV and ORACLE_STOCK_CSV_FILTERS for comparison
   --cgroup-parent PATH                          ADR parent cgroup to attest (default /sys/fs/cgroup/khitmeeperf.slice)
   --environment-attestation PATH                Owner-attested host environment JSON
 
@@ -471,6 +471,8 @@ run_oracle_command() {
   ORACLE_APP_COMMIT_SHA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("app_commit_sha", ""))' "$APP_TREE_METADATA" 2>/dev/null || true)" \
   ORACLE_FIXTURE_SHA256="$FIXTURE_SHA" \
   ORACLE_CANDIDATE_CSV="$candidate_csv" \
+  ORACLE_STOCK_CSV="$ARTIFACT_DIR/stock-export.csv" \
+  ORACLE_STOCK_CSV_FILTERS="$ARTIFACT_DIR/stock-export-filters.json" \
   bash -c "$command" >"$ARTIFACT_DIR/$artifact_prefix.log" 2>&1 || status=$?
   printf '%s\n' "$status" >"$ARTIFACT_DIR/$artifact_prefix.exit"
   return "$status"
@@ -534,7 +536,16 @@ fi
 
 if [[ -n "$ORACLE_COMMAND" ]]; then
   echo "Running paired stock-oracle evidence command"
-  run_oracle_command oracle-command "$ORACLE_COMMAND" "$MEASURED_EXPORT_CSV" || true
+  if run_oracle_command oracle-command "$ORACLE_COMMAND" "$MEASURED_EXPORT_CSV" &&
+    [[ -n "$MEASURED_EXPORT_CSV" ]]; then
+    CSV_COMPARISON_STATUS=0
+    python3 -B "$SCRIPT_DIR/csv_export_compare.py" \
+      --stock "$ARTIFACT_DIR/stock-export.csv" --candidate "$MEASURED_EXPORT_CSV" \
+      --stock-filters "$ARTIFACT_DIR/stock-export-filters.json" \
+      --output "$ARTIFACT_DIR/csv-export-verification.json" \
+      >"$ARTIFACT_DIR/csv-export-verification.log" 2>&1 || CSV_COMPARISON_STATUS=$?
+    printf '%s\n' "$CSV_COMPARISON_STATUS" >"$ARTIFACT_DIR/csv-export-verification.exit"
+  fi
 fi
 
 DECISION_ARGS=()
