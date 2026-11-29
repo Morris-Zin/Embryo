@@ -587,6 +587,7 @@ def cmd_bootstrap_repo(repo: Path, *, repo_slug: str | None = None, dry_run: boo
     labels = [
         ("autoloop", "0E8A16", "PR enrolled in the opt-in /autoloop autonomous workflow"),
         ("allow-rule-edit", "D93F0B", "Owner-authorized edit to critical autoloop policy paths"),
+        ("owner-approved", "0E8A16", "Trusted owner review approval after the latest push"),
         ("allow-auto-merge", "5319E7", "Owner-authorized auto-merge after required gates pass"),
     ]
     ruleset_payload = {

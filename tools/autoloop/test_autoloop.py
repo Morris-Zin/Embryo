@@ -139,6 +139,7 @@ class FakeGitHubClient:
         self,
         *,
         pr_events: list[dict] | None = None,
+        pushed_at: str | None = None,
         comments_by_number: dict[int, list[dict]] | None = None,
         pr_reviews: list[dict] | None = None,
         pr_commits: list[dict] | None = None,
@@ -149,6 +150,7 @@ class FakeGitHubClient:
         forbid_check_runs: bool = False,
     ) -> None:
         self._events = list(pr_events or [])
+        self._pushed_at = pushed_at
         self._comments = {k: list(v) for k, v in (comments_by_number or {}).items()}
         self._reviews = list(pr_reviews or [])
         self._commits = list(pr_commits or [])
@@ -157,6 +159,9 @@ class FakeGitHubClient:
         self._check_runs = dict(check_runs or {})
         self._contract_issue_numbers = list(contract_issue_numbers or [])
         self._forbid_check_runs = bool(forbid_check_runs)
+
+    def get_head_push_time(self, pr_number: int, head_sha: str) -> str | None:
+        return self._pushed_at
 
     def get_pr_events(self, pr_number: int) -> list[dict]:
         return list(self._events)
@@ -310,55 +315,34 @@ class TestScenario1OrdinaryDocsAndPolicyGuard(unittest.TestCase):
             )
         self.assertEqual(ctx.exception.exit_code, EXIT_POLICY_OR_INTEGRITY)
 
-        # Non-owner-edited approval comment must still be rejected!
-        tampered_client = FakeGitHubClient(
-            pr_events=[{"event": "labeled", "label": "allow-rule-edit", "actor": "Morris-Zin"}],
-            comments_by_number={
-                102: [
-                    {
-                        "author": "Morris-Zin",
-                        "editor": "attacker",
-                        "lastEditedAt": "2026-11-27T12:00:00Z",
-                        "body": f"<!-- autoloop-rule-edit-approval:v1 pr=102 head_sha={head_sha} -->",
-                    }
-                ]
-            },
-        )
-        with self.assertRaises(GuardError):
-            verify_pr_integrity(
-                self.repo,
-                base_sha=self.main_sha,
-                head_sha=head_sha,
-                pr_number=102,
-                pr_author="dependabot[bot]",
-                pr_labels=["allow-rule-edit"],
-                github_client=tampered_client,
-            )
+        def label_event(actor, time, event="labeled"):
+            return {
+                "event": event, "label": "allow-rule-edit", "actor": actor, "created_at": time,
+            }
 
-        # Authentic owner label event + unedited owner approval comment passes!
-        authentic_client = FakeGitHubClient(
-            pr_events=[{"event": "labeled", "label": "allow-rule-edit", "actor": "Morris-Zin"}],
-            comments_by_number={
-                102: [
-                    {
-                        "author": "Morris-Zin",
-                        "editor": None,
-                        "lastEditedAt": None,
-                        "body": f"<!-- autoloop-rule-edit-approval:v1 pr=102 head_sha={head_sha} -->",
-                    }
-                ]
-            },
-        )
-        res = verify_pr_integrity(
-            self.repo,
-            base_sha=self.main_sha,
-            head_sha=head_sha,
-            pr_number=102,
-            pr_author="dependabot[bot]",
-            pr_labels=["allow-rule-edit"],
-            github_client=authentic_client,
-        )
-        self.assertEqual(res["verdict"], "non-enrolled-pass")
+        old = label_event("Morris-Zin", "2026-11-29T11:00:00Z")
+        new = label_event("Morris-Zin", "2026-11-29T13:00:00Z")
+        removed = label_event("Morris-Zin", "2026-11-29T12:30:00Z", "unlabeled")
+        outsider = label_event("attacker", "2026-11-29T14:00:00Z")
+
+        for events, approved in (
+            ([new], True),
+            ([old], False),
+            ([outsider], False),
+            ([old, removed, new], True),
+            ([new, removed, outsider], False),
+        ):
+            with self.subTest(events=events):
+                kwargs = dict(
+                    base_sha=self.main_sha, head_sha=head_sha, pr_number=102,
+                    pr_author="dependabot[bot]", pr_labels=["allow-rule-edit"],
+                    github_client=FakeGitHubClient(pr_events=events, pushed_at="2026-11-29T12:00:00Z"),
+                )
+                if approved:
+                    self.assertEqual(verify_pr_integrity(self.repo, **kwargs)["verdict"], "non-enrolled-pass")
+                else:
+                    with self.assertRaisesRegex(GuardError, "critical policy paths"):
+                        verify_pr_integrity(self.repo, **kwargs)
 
 
 class TestScenario2MultiShardCodeTreeAndStickiness(unittest.TestCase):
@@ -379,6 +363,7 @@ class TestScenario2MultiShardCodeTreeAndStickiness(unittest.TestCase):
             self.repo,
             run_id,
             "Multi-shard feature",
+            merge_mode="auto",
             issue_number=10,
             pr_number=55,
             base_branch="main",
@@ -467,17 +452,17 @@ class TestScenario2MultiShardCodeTreeAndStickiness(unittest.TestCase):
         # Enrolled CI integrity verification fails without independent candidate check evidence, and passes with it
         _git(self.repo, "checkout", "main")
         gh_client = FakeGitHubClient(
-            pr_events=[{"event": "labeled", "label": "autoloop", "actor": "Morris-Zin"}],
+            pr_events=[
+                {"event": "labeled", "label": "autoloop", "actor": "Morris-Zin"},
+                *[
+                    {"event": "labeled", "label": label, "actor": "Morris-Zin",
+                     "created_at": "2026-11-29T13:00:00Z"}
+                    for label in ("owner-approved", "allow-auto-merge")
+                ],
+            ],
+            pushed_at="2026-11-29T12:00:00Z",
             comments_by_number={
                 10: [{"author": "Morris-Zin", "editor": None, "lastEditedAt": None, "body": pub["comment_markdown"]}],
-                55: [
-                    {
-                        "author": "Morris-Zin",
-                        "editor": None,
-                        "lastEditedAt": None,
-                        "body": f"<!-- autoloop-review:v1 pr=55 rev=1 base_sha={self.main_sha} code_tree_sha256={code_tree_hash} -->",
-                    }
-                ],
             },
             check_runs={
                 checkpoint_head: [
@@ -502,16 +487,21 @@ class TestScenario2MultiShardCodeTreeAndStickiness(unittest.TestCase):
                 github_client=gh_client,
                 candidate_checks_result="success",
             )
-        verdict = verify_pr_integrity(
-            self.repo,
+        verify_args = dict(
             base_sha=self.main_sha,
             head_sha=checkpoint_head,
             pr_number=55,
             pr_author="devin-worker",
-            pr_labels=["autoloop"],
             github_client=gh_client,
             candidate_checks_result="success",
             trusted_shard_results={"shard_a": code_tree_hash, "shard_b": code_tree_hash},
+        )
+        with self.assertRaisesRegex(GuardError, "review approval requires"):
+            verify_pr_integrity(self.repo, pr_labels=["autoloop"], **verify_args)
+        with self.assertRaisesRegex(GuardError, "auto-merge requires"):
+            verify_pr_integrity(self.repo, pr_labels=["autoloop", "owner-approved"], **verify_args)
+        verdict = verify_pr_integrity(
+            self.repo, pr_labels=["autoloop", "owner-approved", "allow-auto-merge"], **verify_args
         )
         self.assertEqual(verdict["verdict"], "enrolled-pass")
         self.assertTrue(verdict["enrolled"])
@@ -1779,8 +1769,8 @@ class TestScenario7ReviewFixRegressions(unittest.TestCase):
                 20: [{"author": "Morris-Zin", "editor": None, "lastEditedAt": None, "body": pub["comment_markdown"]}]
             },
             pr_reviews=[
-                {"id": 1, "user": "alice", "state": "APPROVED", "commit_id": pr_head},
-                {"id": 2, "user": "alice", "state": "CHANGES_REQUESTED", "commit_id": pr_head},
+                {"id": 1, "user": "Morris-Zin", "state": "APPROVED", "commit_id": pr_head},
+                {"id": 2, "user": "Morris-Zin", "state": "CHANGES_REQUESTED", "commit_id": pr_head},
             ],
         )
         with self.assertRaises(GuardError):
@@ -1796,7 +1786,7 @@ class TestScenario7ReviewFixRegressions(unittest.TestCase):
             comments_by_number={
                 20: [{"author": "Morris-Zin", "editor": None, "lastEditedAt": None, "body": pub["comment_markdown"]}]
             },
-            pr_reviews=[{"id": 3, "user": "alice", "state": "APPROVED", "commit_id": pr_head}],
+            pr_reviews=[{"id": 3, "user": "Morris-Zin", "state": "APPROVED", "commit_id": pr_head}],
             review_threads=[{"id": "PRRT_1", "isResolved": False, "comments": [{"author": "alice", "body": "Fix"}]}],
             forbid_check_runs=True,
         )
@@ -1813,7 +1803,7 @@ class TestScenario7ReviewFixRegressions(unittest.TestCase):
             comments_by_number={
                 20: [{"author": "Morris-Zin", "editor": None, "lastEditedAt": None, "body": pub["comment_markdown"]}]
             },
-            pr_reviews=[{"id": 3, "user": "alice", "state": "APPROVED", "commit_id": pr_head}],
+            pr_reviews=[{"id": 3, "user": "Morris-Zin", "state": "APPROVED", "commit_id": pr_head}],
             review_threads=[{"id": "PRRT_1", "isResolved": True, "comments": [{"author": "alice", "body": "Fix"}]}],
             forbid_check_runs=True,
         )
@@ -3497,7 +3487,7 @@ class TestWorkflowMetadata(unittest.TestCase):
         head = _git(self.repo, "rev-parse", "HEAD")
         client = FakeGitHubClient(
             comments_by_number={123: [{"author": "Morris-Zin", "body": pub["comment_markdown"]}]},
-            pr_reviews=[{"user": "reviewer", "state": "APPROVED", "commit_id": head}],
+            pr_reviews=[{"user": "Morris-Zin", "state": "APPROVED", "commit_id": head}],
         )
         code_hash = gated["code_tree_sha256"]
         def ci(head_sha: str):

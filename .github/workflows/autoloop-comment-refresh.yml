@@ -42,9 +42,6 @@ jobs:
 
           pr_markers = (
               "autoloop-contract:v1",
-              "autoloop-review:v1",
-              "autoloop-rule-edit-approval:v1",
-              "autoloop-auto-merge-approval:v1",
               "autoloop-findings:v1",
           )
           issue_markers = ("autoloop-contract:v1",)
