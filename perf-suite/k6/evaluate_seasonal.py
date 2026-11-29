@@ -173,12 +173,68 @@ def voucher_latency_gate(events):
     return latency_gate("Cashier submit-to-confirmation p95", rows, SUBMIT_P95_MS)
 
 
+def large_sale_group_key(phase, segment, line_count):
+    phase_text = str(phase or "")
+    return (phase_text, str(segment or phase_text), int(line_count or 0))
+
+
+def scheduled_large_sale_groups(events, min_lines=LARGE_BASKET_MIN_LINES):
+    config = events.get("config") if isinstance(events, dict) else {}
+    groups = {}
+    for segment in (config or {}).get("phases") or []:
+        phase = str(segment.get("phase") or segment.get("name") or "")
+        if phase not in CORE_PHASES:
+            continue
+        segment_name = str(segment.get("name") or phase)
+        template = segment.get("voucher_template") or []
+        if not template:
+            continue
+        bounds = ((segment.get("arrival_bounds") or {}).get("regular_iterations") or {})
+        try:
+            guaranteed_iterations = max(0, int(bounds.get("minimum", len(template))))
+        except (TypeError, ValueError):
+            guaranteed_iterations = len(template)
+        for iteration in range(guaranteed_iterations):
+            entry = template[iteration % len(template)]
+            if isinstance(entry, (list, tuple)) and len(entry) >= 2:
+                mix_key = entry[1]
+            elif isinstance(entry, dict):
+                mix_key = entry.get("mix_key") or entry.get("mixKey")
+            else:
+                continue
+            for voucher_type, line_count in REGULAR_TEMPLATE_SHAPES.get(str(mix_key), []):
+                if voucher_type != "sale" or int(line_count) < min_lines:
+                    continue
+                key = large_sale_group_key(phase, segment_name, line_count)
+                row = groups.setdefault(key, {"phase": key[0], "segment": key[1], "line_count": key[2], "scheduled": 0})
+                row["scheduled"] += 1
+    return [groups[key] for key in sorted(groups)]
+
+
 def large_basket_latency_gate(name, events, summary, metric_name, threshold_ms):
     starts = background_posting.large_sale_start_events(events, LARGE_BASKET_MIN_LINES)
     metric_rows = background_posting.large_basket_metric_rows(summary, metric_name, LARGE_BASKET_MIN_LINES)
-    line_counts = sorted({int(start.get("line_count") or 0) for start in starts.values()} | {row["line_count"] for row in metric_rows})
+    coverage_rows = background_posting.large_sale_latency_coverage(events, LARGE_BASKET_MIN_LINES)
+    scheduled_rows = scheduled_large_sale_groups(events, LARGE_BASKET_MIN_LINES)
+
+    def event_key(event):
+        return large_sale_group_key(event.get("phase"), event.get("segment") or event.get("phase"), event.get("line_count"))
+
+    def metric_key(row):
+        return large_sale_group_key(row.get("phase"), (row.get("tags") or {}).get("segment") or row.get("phase"), row.get("line_count"))
+
+    coverage_by_key = {large_sale_group_key(row["phase"], row.get("segment"), row["line_count"]): row for row in coverage_rows}
+    metric_by_key = {metric_key(row): row for row in metric_rows}
+    scheduled_by_key = {large_sale_group_key(row["phase"], row.get("segment"), row["line_count"]): row for row in scheduled_rows}
+    start_keys = {event_key(event) for event in starts.values()}
+
+    line_counts = sorted(
+        {int(start.get("line_count") or 0) for start in starts.values()}
+        | {row["line_count"] for row in metric_rows}
+        | {row["line_count"] for row in coverage_rows}
+        | {row["line_count"] for row in scheduled_rows}
+    )
     lookup = {(row["phase"], row["line_count"]): row for row in metric_rows}
-    coverage_lookup = {(row["phase"], row["tags"].get("segment", row["phase"]), row["line_count"]): row for row in metric_rows}
     rows = []
     for phase in CORE_PHASES:
         for line_count in line_counts:
@@ -195,10 +251,21 @@ def large_basket_latency_gate(name, events, summary, metric_name, threshold_ms):
 
     coverage_failures = []
     metric_kind = "acceptance" if metric_name == "acceptance_latency" else "confirmation"
-    for coverage in background_posting.large_sale_latency_coverage(events, LARGE_BASKET_MIN_LINES):
-        key = (coverage["phase"], coverage.get("segment", coverage["phase"]), coverage["line_count"])
-        metric_row = coverage_lookup.get(key, {"count": 0})
+    empty_coverage = {"accepted": 0, "acceptance_valid": 0, "acceptance_missing": [], "posted": 0, "confirmation_valid": 0, "confirmation_missing": []}
+    all_keys = sorted(set(coverage_by_key) | set(metric_by_key) | set(scheduled_by_key) | start_keys)
+    for key in all_keys:
+        phase, segment, line_count = key
+        coverage = coverage_by_key.get(key, empty_coverage)
+        metric_row = metric_by_key.get(key, {"count": 0})
         metric_count = int(metric_row.get("count") or 0)
+        event_present = key in coverage_by_key or key in start_keys
+        group = f"{phase}/{segment}/sale/{line_count}-lines"
+        if metric_count and not event_present:
+            coverage_failures.append(f"{group}: {metric_name} has {metric_count} samples without events")
+        if key in scheduled_by_key and not event_present:
+            coverage_failures.append(f"{group}: plan-expected large-sale group has no events")
+        if not event_present:
+            continue
         if metric_kind == "acceptance":
             expected = coverage["accepted"]
             valid = coverage["acceptance_valid"]
@@ -207,7 +274,6 @@ def large_basket_latency_gate(name, events, summary, metric_name, threshold_ms):
             expected = coverage["posted"]
             valid = coverage["confirmation_valid"]
             missing_ids = coverage["confirmation_missing"]
-        group = f"{coverage['phase']}/{coverage.get('segment', coverage['phase'])}/sale/{coverage['line_count']}-lines"
         if valid != expected:
             coverage_failures.append(
                 f"{group}: {expected - valid} of {expected} {metric_kind} events lack a measured latency"
@@ -224,7 +290,6 @@ def large_basket_latency_gate(name, events, summary, metric_name, threshold_ms):
         f"p95 <= {threshold_ms:.0f} ms for each large-basket class in baseline/margin/recovery; every accepted/posted sale must contribute exactly one sample",
         "failed groups: " + "; ".join(failures) if failures else "",
     )
-
 
 def background_terminal_correlation_gate(events, verification=None, require_ledger=False):
     result = background_posting.correlate_background_sales(events, verification=verification, require_ledger=require_ledger, min_lines=LARGE_BASKET_MIN_LINES)

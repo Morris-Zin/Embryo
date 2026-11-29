@@ -511,6 +511,12 @@ function terminalErrorFields(message) {
   };
 }
 
+function finiteNumberOrNull(value) {
+  if (value === undefined || value === null || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
 function saleStatusEnvelope(response, built) {
   if (!response) return { ok: false, reason: 'missing sale status response' };
   if (![200, 202].includes(response.status)) {
@@ -569,10 +575,12 @@ function emitSaleAccepted(built, message, latencyMs, observed) {
   });
 }
 
-function emitSaleTerminal(built, message, terminalLatencyMs, pollCount, pendingAgeSeconds) {
+function emitSaleTerminal(built, message, terminalLatencyMs, pollCount, pendingAgeSeconds, pendingAgeObserved) {
   const error = terminalErrorFields(message);
   const voucherNo = message.voucher_no || (message.receipt && message.receipt.voucher_no) || '';
-  salePostingCommon(built, {
+  const finitePendingAge = finiteNumberOrNull(pendingAgeSeconds);
+  const observed = pendingAgeObserved === true && finitePendingAge !== null;
+  const evidence = {
     event: 'sale_terminal',
     request_id: message.request_id || '',
     terminal_status: message.status,
@@ -583,10 +591,14 @@ function emitSaleTerminal(built, message, terminalLatencyMs, pollCount, pendingA
     terminal_latency_ms: terminalLatencyMs,
     confirmation_latency_ms: message.status === 'posted' ? terminalLatencyMs : null,
     poll_count: pollCount,
-    pending_age_seconds: pendingAgeSeconds,
+    pending_age_observed: observed,
     server_attempts: message.attempts,
     receipt_present: Boolean(message.receipt),
-  });
+  };
+  if (observed) {
+    evidence.pending_age_seconds = finitePendingAge;
+  }
+  salePostingCommon(built, evidence);
 }
 
 function pollBackgroundSale(session, settings, built, acceptanceMessage, uxStart) {
@@ -599,7 +611,8 @@ function pollBackgroundSale(session, settings, built, acceptanceMessage, uxStart
   const deadline = uxStart + settings.saleStatusTimeoutMs;
   let polls = 0;
   let pollServerDurationMs = 0;
-  let lastPendingAge = Number(acceptanceMessage.pending_age_seconds || 0);
+  let lastPendingAge = finiteNumberOrNull(acceptanceMessage.pending_age_seconds);
+  let lastPendingAgeObserved = lastPendingAge !== null;
   while (Date.now() < deadline) {
     const remainingMs = Math.max(0, deadline - Date.now());
     sleep(Math.min(settings.saleStatusPollIntervalMs, remainingMs) / 1000);
@@ -622,30 +635,36 @@ function pollBackgroundSale(session, settings, built, acceptanceMessage, uxStart
     pollServerDurationMs += responseDurationMs(response, Math.max(0, Date.now() - started));
     const envelope = saleStatusEnvelope(response, built);
     const envelopeMessage = envelope.ok ? envelope.message : {};
-    if (envelopeMessage.pending_age_seconds !== undefined && envelopeMessage.pending_age_seconds !== null) {
-      lastPendingAge = Number(envelopeMessage.pending_age_seconds);
+    const responsePendingAge = finiteNumberOrNull(envelopeMessage.pending_age_seconds);
+    if (responsePendingAge !== null) {
+      lastPendingAge = responsePendingAge;
+      lastPendingAgeObserved = true;
     }
-    salePostingCommon(built, {
+    const pollEvent = {
       event: 'sale_status_poll',
       request_id: envelopeMessage.request_id || acceptanceMessage.request_id || '',
       status: envelope.ok ? envelope.status : 'unreadable',
       http_status: response ? response.status : 0,
       poll_seq: polls,
-      pending_age_seconds: envelopeMessage.pending_age_seconds,
+      pending_age_observed: responsePendingAge !== null,
       server_attempts: envelopeMessage.attempts,
       elapsed_since_submit_ms: Math.max(0, Date.now() - uxStart),
       reason: envelope.ok ? '' : envelope.reason,
-    });
+    };
+    if (responsePendingAge !== null) {
+      pollEvent.pending_age_seconds = responsePendingAge;
+    }
+    salePostingCommon(built, pollEvent);
     if (!envelope.ok) {
       if (response && response.status === 429) {
         sleep(retryAfterSeconds(response));
         continue;
       }
       if (response && response.status >= 500) continue;
-      return { ok: false, reason: envelope.reason, polls, pollServerDurationMs, pendingAgeSeconds: lastPendingAge };
+      return { ok: false, reason: envelope.reason, polls, pollServerDurationMs, pendingAgeSeconds: lastPendingAge, pendingAgeObserved: lastPendingAgeObserved };
     }
     if (['posted', 'failed', 'needs_review'].includes(envelope.status)) {
-      return { ok: true, terminal: envelope, polls, pollServerDurationMs, pendingAgeSeconds: lastPendingAge };
+      return { ok: true, terminal: envelope, polls, pollServerDurationMs, pendingAgeSeconds: lastPendingAge, pendingAgeObserved: lastPendingAgeObserved };
     }
   }
   return {
@@ -655,6 +674,7 @@ function pollBackgroundSale(session, settings, built, acceptanceMessage, uxStart
     polls,
     pollServerDurationMs,
     pendingAgeSeconds: lastPendingAge,
+    pendingAgeObserved: lastPendingAgeObserved,
   };
 }
 
@@ -664,7 +684,7 @@ function finishBackgroundTerminal(session, settings, built, terminalEnvelope, ou
   const message = terminalEnvelope.message;
   const terminalLatencyMs = Math.max(0, Date.now() - outcomeFields.uxStart);
   const error = terminalErrorFields(message);
-  emitSaleTerminal(built, message, terminalLatencyMs, outcomeFields.pollCount || 0, outcomeFields.pendingAgeSeconds);
+  emitSaleTerminal(built, message, terminalLatencyMs, outcomeFields.pollCount || 0, outcomeFields.pendingAgeSeconds, outcomeFields.pendingAgeObserved);
   const baseOutcome = {
     attempts: outcomeFields.attempts,
     resubmitted: outcomeFields.attempts > 1,
@@ -681,6 +701,7 @@ function finishBackgroundTerminal(session, settings, built, terminalEnvelope, ou
     errorCode: error.code || (message.status === 'needs_review' ? 'needs_review' : ''),
     pollCount: outcomeFields.pollCount || 0,
     pendingAgeSeconds: outcomeFields.pendingAgeSeconds,
+    pendingAgeObserved: outcomeFields.pendingAgeObserved === true,
     receiptPresent: Boolean(message.receipt),
   };
   if (message.status === 'posted') {
@@ -786,7 +807,8 @@ function resolveBackgroundSale(session, settings, built, firstAttempt, uxStart) 
       acceptanceObserved: false,
       acceptanceLatencyMs: null,
       pollCount: 0,
-      pendingAgeSeconds: terminalEnvelope.message.pending_age_seconds,
+      pendingAgeSeconds: finiteNumberOrNull(terminalEnvelope.message.pending_age_seconds),
+      pendingAgeObserved: finiteNumberOrNull(terminalEnvelope.message.pending_age_seconds) !== null,
     });
   }
 
@@ -818,6 +840,7 @@ function resolveBackgroundSale(session, settings, built, firstAttempt, uxStart) 
       terminalStatus: 'unresolved',
       pollCount: polled.polls || 0,
       pendingAgeSeconds: polled.pendingAgeSeconds,
+      pendingAgeObserved: polled.pendingAgeObserved === true,
     });
   }
   return finishBackgroundTerminal(session, settings, built, polled.terminal, {
@@ -829,6 +852,7 @@ function resolveBackgroundSale(session, settings, built, firstAttempt, uxStart) 
     acceptanceLatencyMs,
     pollCount: polled.polls || 0,
     pendingAgeSeconds: polled.pendingAgeSeconds,
+    pendingAgeObserved: polled.pendingAgeObserved === true,
   });
 }
 
@@ -1018,7 +1042,8 @@ function finishVoucher(built, outcome) {
     terminal_status: outcome.terminalStatus,
     error_code: outcome.errorCode,
     poll_count: outcome.pollCount,
-    pending_age_seconds: outcome.pendingAgeSeconds,
+    pending_age_observed: outcome.pendingAgeObserved === true,
+    ...(outcome.pendingAgeObserved === true ? { pending_age_seconds: outcome.pendingAgeSeconds } : {}),
     receipt_present: outcome.receiptPresent,
   };
   if (outcome.ok) {
