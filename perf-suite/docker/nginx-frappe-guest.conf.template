@@ -93,10 +93,10 @@ server {
 	}
 
 	# Cashier writes: custom idempotent submit methods and stock savedocs used
-	# by purchase receipt/invoice confirmation. Two concurrent voucher writes.
+	# by purchase receipt/invoice confirmation. Shared site-wide write cap.
 	location ~ ^/api/method/khitmee_ops\.api\.vouchers\.[A-Za-z0-9_]+$ {
 		limit_except POST { deny all; }
-		limit_conn adr4_cashier_write 2;
+		include /tmp/khitmee-voucher-write-limit.inc;
 		set $upstream_pool cashier;
 		proxy_http_version 1.1;
 		proxy_set_header X-Forwarded-For $remote_addr;
@@ -116,7 +116,7 @@ server {
 
 	location = /api/method/frappe.desk.form.save.savedocs {
 		limit_except POST { deny all; }
-		limit_conn adr4_cashier_write 2;
+		include /tmp/khitmee-voucher-write-limit.inc;
 		set $upstream_pool cashier;
 		proxy_http_version 1.1;
 		proxy_set_header X-Forwarded-For $remote_addr;
