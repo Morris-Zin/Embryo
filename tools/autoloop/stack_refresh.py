@@ -169,16 +169,14 @@ def _coerce_review_identity(value: Any) -> ReviewIdentity | None:
 
 def _last_recorded_review_identity(run_state: Mapping[str, Any]) -> ReviewIdentity | None:
     for review in reversed(run_state.get("reviews") or []):
-        if not isinstance(review, Mapping):
+        if not isinstance(review, Mapping) or review.get("verdict") != "pass":
             continue
         identity = _coerce_review_identity(
             review.get("review_identity") or review.get("stack_review_identity")
         )
         if identity is not None:
             return identity
-    return _coerce_review_identity(
-        run_state.get("last_review_identity") or run_state.get("review_identity")
-    )
+    return None
 
 
 def _side_matches(
@@ -433,8 +431,15 @@ def plan_refresh(
     )
     action: RefreshAction = "retarget" if needs_retarget and equivalent_tree else "replay"
 
+    new_base_entries = _tree_entries(repo, current_target_sha)
+    replay_drops_scoped_edit = any(
+        _side_matches(new_base_entries.get(change.path), change.new_mode, change.new_oid)
+        for change in proof.scoped_changes
+    )
     recorded_identity = _last_recorded_review_identity(run_state)
-    review_identity_unchanged = equivalent_tree and recorded_identity == proof.review_identity
+    review_identity_unchanged = (
+        equivalent_tree and recorded_identity == proof.review_identity and not replay_drops_scoped_edit
+    )
 
     preserved: set[str] = set()
     invalidated: set[str] = set(ALWAYS_INVALIDATED_EVIDENCE)
@@ -449,7 +454,7 @@ def plan_refresh(
             evidence_rev = shard.get("last_green_sha") if isinstance(shard.get("last_green_sha"), str) else old_head_sha
             before = _shard_inputs(repo, evidence_rev, allowed_paths)
             after = _shard_inputs(repo, replay_tree, allowed_paths)
-            (preserved if before == after and not net_zero_scoped_touch else invalidated).add(key)
+            (preserved if before == after and not net_zero_scoped_touch and not replay_drops_scoped_edit else invalidated).add(key)
 
     return RefreshPlan(
         action=action,
@@ -749,6 +754,7 @@ def apply_refresh(
     expected_contract_digest: str,
     push: Callable[[str, str, str], None] | None = None,
     update_branch: Callable[[str, str, str], None] | None = None,
+    prepare_branch: Callable[[str, str, str], None] | None = None,
     now: str | None = None,
 ) -> dict[str, Any]:
     """Apply a plan under compare-and-swap on (base, head, contract digest).
@@ -781,10 +787,12 @@ def apply_refresh(
                 raise StackRefreshError("checkpoint has an unrelated refresh_in_progress marker")
             new_head_sha = str(marker["new_head_sha"])
             branch = str(marker["branch"])
+            lease_old_head_sha = str(marker.get("expected_old_head_sha") or expected_head_sha)
             if update_branch is not None:
-                update_branch(branch, new_head_sha, expected_head_sha)
+                update_branch(branch, new_head_sha, lease_old_head_sha)
+                _save_run_unlocked(repo, run_id, state)
             if push is not None and marker.get("push_required"):
-                push(branch, new_head_sha, expected_head_sha)
+                push(branch, new_head_sha, lease_old_head_sha)
             state.pop("refresh_in_progress", None)
             _save_run_unlocked(repo, run_id, state)
             return state
@@ -848,7 +856,13 @@ def apply_refresh(
             now=transition_at,
             push_required=push_required,
         )
-        if push_required:
+        if update_branch is not None:
+            if not branch:
+                raise StackRefreshError("cannot update a local refresh without a recorded or checked-out candidate branch")
+            if prepare_branch is not None:
+                prepare_branch(branch, new_head_sha, expected_head_sha)
+
+        if update_branch is not None or push_required:
             mutable["refresh_in_progress"] = {
                 "event": "stack_refresh",
                 "action": plan.action,
@@ -861,7 +875,7 @@ def apply_refresh(
                 "contract_digest": expected_contract_digest,
                 "replay_tree_sha": plan.replay_tree_sha,
                 "branch": branch,
-                "push_required": True,
+                "push_required": push_required,
                 "checkpoint_written_at": transition_at,
             }
 
@@ -870,12 +884,13 @@ def apply_refresh(
         # exact checkpoint state rather than repeating or forking the refresh.
         _save_run_unlocked(repo, run_id, mutable)
         if update_branch is not None:
-            if not branch:
-                raise StackRefreshError("cannot update a local refresh without a recorded or checked-out candidate branch")
+            assert branch is not None
             update_branch(branch, new_head_sha, expected_head_sha)
+            _save_run_unlocked(repo, run_id, mutable)
         if push_required:
             assert branch is not None
             push(branch, new_head_sha, expected_head_sha)
+        if "refresh_in_progress" in mutable:
             mutable.pop("refresh_in_progress", None)
             _save_run_unlocked(repo, run_id, mutable)
         return mutable

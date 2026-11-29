@@ -1148,19 +1148,36 @@ def _decode_review_identity(value: Any) -> ReviewIdentity | None:
 def _reviewed_identity(run_state: dict[str, Any] | None) -> ReviewIdentity | None:
     if not run_state:
         return None
-    for key in ("reviewed_identity", "review_identity"):
-        if key in run_state:
-            return _decode_review_identity(run_state.get(key))
+    reviewers = run_state.get("reviewers") or {}
+    if not isinstance(reviewers, Mapping):
+        reviewers = {}
+    required_stages = [
+        stage
+        for stage, enabled in (("cloud", reviewers.get("cloud", True)), ("deep", reviewers.get("deep", True)))
+        if enabled
+    ]
+    if not required_stages:
+        return None
     reviews = run_state.get("reviews")
-    if isinstance(reviews, list):
+    if not isinstance(reviews, list):
+        return None
+    passing: list[ReviewIdentity] = []
+    for stage in required_stages:
+        stage_identity = None
         for review in reversed(reviews):
             if (
                 isinstance(review, dict)
+                and review.get("stage") == stage
                 and review.get("verdict") == "pass"
                 and review.get("review_identity") is not None
             ):
-                return _decode_review_identity(review.get("review_identity"))
-    return None
+                stage_identity = _decode_review_identity(review.get("review_identity"))
+                break
+        if stage_identity is None:
+            return None
+        passing.append(stage_identity)
+    first = passing[0]
+    return first if all(identity == first for identity in passing) else None
 
 
 def evaluate(

@@ -580,6 +580,7 @@ def scope_anchor_for_base(
     base_sha: str,
     head_sha: str,
     parent: ParentLanding | None = None,
+    repo: Path | None = None,
 ) -> str:
     """Anchor scoped attribution at the pin until it lands on the final target.
 
@@ -587,11 +588,35 @@ def scope_anchor_for_base(
     use that base as the anchor.  This is what permits a refreshed publication to
     be a single-parent replay commit rather than an unattributed merge.
     """
+    if repo is not None:
+        base_sha = guard.git_rev_parse(repo, base_sha)
+        head_sha = guard.git_rev_parse(repo, head_sha)
     if contract.parent is None:
+        if repo is not None:
+            return guard.git_merge_base(repo, base_sha, head_sha)
         return base_sha
-    if parent is not None and parent.landed_on_target and _normalize_branch_ref(base_ref) == _normalize_branch_ref(contract.final_target_ref):
-        return base_sha
-    return contract.parent.reviewed_head_sha
+
+    pin = contract.parent.reviewed_head_sha
+    if _normalize_branch_ref(base_ref) != _normalize_branch_ref(contract.final_target_ref):
+        return pin
+    if parent is not None:
+        if not (parent.landed_on_target and parent.landing_sha):
+            return pin
+        if repo is None:
+            return base_sha
+        if (
+            guard.git_is_ancestor(repo, parent.landing_sha, base_sha)
+            and guard.git_is_ancestor(repo, base_sha, head_sha)
+        ):
+            return base_sha
+        return pin
+
+    if repo is not None and guard.git_is_ancestor(repo, base_sha, head_sha):
+        pin_in_head = guard.git_is_ancestor(repo, pin, head_sha)
+        pin_in_base = guard.git_is_ancestor(repo, pin, base_sha)
+        if not pin_in_head or pin_in_base:
+            return base_sha
+    return pin
 
 
 def build_stack_proof(
@@ -607,18 +632,15 @@ def build_stack_proof(
 ) -> StackProof:
     resolved_base = guard.git_rev_parse(repo, base_sha)
     resolved_head = guard.git_rev_parse(repo, head_sha)
-    if contract.parent is not None:
-        scope_anchor_sha = scope_anchor_for_base(
-            contract,
-            base_ref=base_ref,
-            base_sha=resolved_base,
-            head_sha=resolved_head,
-            parent=parent,
-        )
-        parent_head_sha = contract.parent.reviewed_head_sha
-    else:
-        scope_anchor_sha = guard.git_merge_base(repo, resolved_base, resolved_head)
-        parent_head_sha = None
+    scope_anchor_sha = scope_anchor_for_base(
+        contract,
+        base_ref=base_ref,
+        base_sha=resolved_base,
+        head_sha=resolved_head,
+        parent=parent,
+        repo=repo,
+    )
+    parent_head_sha = contract.parent.reviewed_head_sha if contract.parent is not None else None
 
     inventory = inventory_checkpoints(
         repo,
@@ -925,7 +947,7 @@ def predicate_review_identity(
         observed = None
     else:
         observed = reviewed.digest()
-        status = FindingStatus.PASS if observed == current_digest else FindingStatus.BLOCK
+        status = FindingStatus.PASS if observed == current_digest else FindingStatus.PENDING
     ok = status == FindingStatus.PASS
     return [
         Finding(

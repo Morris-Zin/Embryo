@@ -2471,6 +2471,7 @@ def verify_pr_integrity(
             base_sha=resolved_base,
             head_sha=resolved_head,
             parent=parent_landing,
+            repo=repo,
         )
         parent_head_sha = (
             stack_contract.parent.reviewed_head_sha if stack_contract.parent is not None else None

@@ -26,7 +26,7 @@ from autoloop.stack_model import (
     StackContract,
     scoped_change_digest,
 )
-from autoloop.stack_proof import CheckpointInventory, ParentLanding, StackProof
+from autoloop.stack_proof import CheckpointInventory, ParentLanding, StackProof, build_stack_proof
 from autoloop.stack_refresh import (
     ALWAYS_INVALIDATED_EVIDENCE,
     StackRefreshError,
@@ -634,6 +634,118 @@ class StackRefreshTests(unittest.TestCase):
         self.assertEqual(plan.action, "conflict")
         self.assertIsNone(plan.replay_tree_sha)
         self.assertIn("b.txt", plan.reason)
+
+    def test_child_already_targeting_main_keeps_pin_scope_anchor_for_replay(self) -> None:
+        self.git("checkout", "-b", "feat/parent", "main")
+        _write(self.repo / "shared.txt", "parent shared\n")
+        self.git("add", "shared.txt")
+        self.git("commit", "-m", "parent edits shared file")
+        parent_head = self.git("rev-parse", "HEAD")
+
+        self.git("checkout", "-b", "feat/child")
+        _write(self.repo / "shared.txt", "child shared\n")
+        self.git("add", "shared.txt")
+        self.git("commit", "-m", "child edits the same shared file")
+        child_head = self.git("rev-parse", "HEAD")
+
+        landing_sha, target_sha = self.land_parent("squash")
+        landing = self.make_landing(parent_head, landing_sha)
+        contract = StackContract(
+            version=STACK_CONTRACT_VERSION,
+            repository="owner/repo",
+            pr_number=21,
+            run_id=RUN_ID,
+            final_target_ref="refs/heads/main",
+            parent=Dependency(
+                repository="owner/repo",
+                pr_number=20,
+                reviewed_head_sha=parent_head,
+                run_id=PARENT_RUN_ID,
+            ),
+        )
+        proof = build_stack_proof(
+            self.repo,
+            contract=contract,
+            contract_digest=CONTRACT_DIGEST,
+            base_ref="refs/heads/main",
+            base_sha=self.main0,
+            head_sha=child_head,
+            parent=landing,
+        )
+
+        self.assertEqual(proof.scope_anchor.scope_anchor_sha, parent_head)
+        self.assertEqual(proof.scoped_changes, (self.change_between("shared.txt", parent_head, child_head),))
+        state = self.make_state(
+            head_sha=child_head,
+            base_sha=self.main0,
+            base_branch="main",
+            identity=proof.review_identity,
+            shard_paths=["shared.txt"],
+        )
+        plan = plan_refresh(
+            self.repo,
+            state,
+            proof,
+            landing=landing,
+            current_target_ref="refs/heads/main",
+            current_target_sha=target_sha,
+        )
+        self.assertEqual(plan.action, "replay")
+        self.assertNotIn("shared.txt", plan.reason)
+
+    def test_replayed_target_duplicate_edit_invalidates_tree_bound_evidence(self) -> None:
+        self.git("checkout", "-b", "feat/parent", "main")
+        _write(self.repo / "parent.txt", "parent change\n")
+        self.git("add", "parent.txt")
+        self.git("commit", "-m", "parent change")
+        parent_head = self.git("rev-parse", "HEAD")
+
+        self.git("checkout", "-b", "feat/child")
+        _write(self.repo / "b.txt", "child b\n")
+        _write(self.repo / "shard_extra.txt", "child shard extra\n")
+        self.git("add", "b.txt", "shard_extra.txt")
+        self.git("commit", "-m", "child edits two shard inputs")
+        child_head = self.git("rev-parse", "HEAD")
+        changes = (
+            self.change_between("b.txt", parent_head, child_head),
+            self.change_between("shard_extra.txt", parent_head, child_head),
+        )
+
+        self.git("checkout", "main")
+        _write(self.repo / "b.txt", "child b\n")
+        self.git("add", "b.txt")
+        self.git("commit", "-m", "target independently lands one child edit")
+        landing_sha, target_sha = self.land_parent("merge")
+        landing = self.make_landing(parent_head, landing_sha)
+        fixture = {
+            "parent_head": parent_head,
+            "scope_anchor": parent_head,
+            "child_head": child_head,
+            "changes": changes,
+            "landing": landing,
+            "target_sha": target_sha,
+        }
+        proof = self.make_proof(
+            fixture,
+            live_base_ref="refs/heads/main",
+            live_base_sha=self.main0,
+            landing=landing,
+        )
+        state = self.make_state(
+            head_sha=child_head,
+            base_sha=self.main0,
+            base_branch="main",
+            identity=proof.review_identity,
+            shard_paths=["b.txt", "shard_extra.txt"],
+        )
+
+        plan = self.plan_for(fixture, state, identity=proof.review_identity)
+        self.assertEqual(plan.action, "replay")
+        self.assertFalse(plan.review_identity_unchanged)
+        self.assertIn("code-review:cloud", plan.invalidated_evidence)
+        self.assertIn("code-review:deep", plan.invalidated_evidence)
+        self.assertIn("shard:b", plan.invalidated_evidence)
+        self.assertNotIn("shard:b", plan.preserved_evidence)
 
     def test_review_verdict_invalidated_when_recorded_identity_differs(self) -> None:
         fixture = self.merged_fixture("merge")

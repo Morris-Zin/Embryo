@@ -3748,6 +3748,15 @@ class StackContractLifecycleStateTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
+    def _cli_json(self, *args: str) -> dict:
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            status = cli_main(["--repo", str(self.repo), *args])
+        if status != 0:
+            raise AssertionError(f"autoloop {' '.join(args)} failed with {status}: {stderr.getvalue()}")
+        text = stdout.getvalue()
+        return json.loads(text) if text.strip() else {}
+
     def _stack(self, pin: str) -> dict:
         return StackContract(
             version=1,
@@ -3775,6 +3784,41 @@ class StackContractLifecycleStateTests(unittest.TestCase):
         self.assertEqual(_build_frozen_contract(resolved)["stack"], amended)
         self.assertEqual(resolved["contract_revision"], 2)
 
+    def test_cli_stack_pin_amendment_uses_bound_pr_and_rebinds_review_identity(self) -> None:
+        _git(self.repo, "remote", "add", "origin", "https://github.com/owner/repo.git")
+        first = self._stack("a" * 40)
+        locked = lock_run(self.repo, "run-b", pr_number=19, base_sha=self.base, stack=first)
+        old_identity = ReviewIdentity(
+            run_id="run-b",
+            contract_digest=locked["contract_sha256"],
+            tree_hash_algorithm="stack-v1",
+            candidate_code_hash="c" * 64,
+            scoped_change_digest="d" * 64,
+        )
+
+        requested = self._cli_json(
+            "request-contract-change",
+            "--run-id", "run-b",
+            "--reason", "repin the parent after review fixes",
+            "--stack-parent-pr", "17",
+            "--stack-parent-sha", "b" * 40,
+            "--stack-parent-run", "run-a",
+            "--stack-final-target", "refs/heads/main",
+        )
+        self.assertEqual(requested["pending_contract_amendments"][0]["kind"], "stack")
+        resolved = self._cli_json("resolve-contract-change", "--run-id", "run-b", "--decision", "approve")
+        amended = self._stack("b" * 40)
+        self.assertEqual(_build_frozen_contract(resolved)["stack"], amended)
+        self.assertNotEqual(resolved["contract_sha256"], locked["contract_sha256"])
+        new_identity = ReviewIdentity(
+            run_id="run-b",
+            contract_digest=resolved["contract_sha256"],
+            tree_hash_algorithm="stack-v1",
+            candidate_code_hash="c" * 64,
+            scoped_change_digest="d" * 64,
+        )
+        self.assertNotEqual(new_identity.digest(), old_identity.digest())
+
     def test_submit_binds_identity_and_record_review_persists_it(self) -> None:
         lock_run(self.repo, "run-b", pr_number=19, base_sha=self.base, stack=self._stack("a" * 40))
         path = self.repo / ".autoloop/runs/run-b.json"
@@ -3792,6 +3836,8 @@ class StackContractLifecycleStateTests(unittest.TestCase):
         ).to_canonical()
         submitted = submit_for_review(self.repo, "run-b", review_identity=identity)
         self.assertEqual(submitted["status"], "awaiting_cloud_review")
+        self.assertNotIn("review_identity", submitted)
+        self.assertEqual(submitted["pending_review_identity"], identity)
         reviewed = record_review(self.repo, "run-b", stage="cloud", verdict="pass", reviewer="cloud", code_tree_sha256="c" * 64)
         self.assertEqual(reviewed["reviews"][-1]["review_identity"], identity)
 

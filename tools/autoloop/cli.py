@@ -490,18 +490,27 @@ def _dirty_paths_except_checkpoint(repo: Path, checkpoint_path: str) -> list[str
     return dirty
 
 
-def _update_local_branch(
+def _check_local_branch_update(
     repo: Path, branch: str, new_head_sha: str, expected_old_head_sha: str, checkpoint_path: str
 ) -> None:
     ref = branch if branch.startswith("refs/") else f"refs/heads/{branch}"
     current = _run_git(repo, ["rev-parse", "--verify", ref])
-    if current != expected_old_head_sha:
+    if current not in (expected_old_head_sha, new_head_sha):
         raise GuardError(f"local branch lease mismatch for {ref}: expected {expected_old_head_sha}, observed {current}")
     if git_current_branch(repo) == branch.removeprefix("refs/heads/"):
         dirty = _dirty_paths_except_checkpoint(repo, checkpoint_path)
         if dirty:
             raise GuardError("refusing stacked refresh branch update with a dirty worktree: " + ", ".join(sorted(dirty)))
-    _run_git(repo, ["update-ref", ref, new_head_sha, expected_old_head_sha])
+
+
+def _update_local_branch(
+    repo: Path, branch: str, new_head_sha: str, expected_old_head_sha: str, checkpoint_path: str
+) -> None:
+    ref = branch if branch.startswith("refs/") else f"refs/heads/{branch}"
+    current = _run_git(repo, ["rev-parse", "--verify", ref])
+    _check_local_branch_update(repo, branch, new_head_sha, expected_old_head_sha, checkpoint_path)
+    if current != new_head_sha:
+        _run_git(repo, ["update-ref", ref, new_head_sha, expected_old_head_sha])
     if git_current_branch(repo) == branch.removeprefix("refs/heads/"):
         _run_git(repo, ["reset", "--hard", new_head_sha])
 
@@ -556,6 +565,9 @@ def _refresh_base_stack(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
         expected_contract_digest=digest,
         push=_push_branch_with_lease(repo) if getattr(args, "push", False) else None,
         update_branch=lambda branch, new_head, expected: _update_local_branch(
+            repo, branch, new_head, expected, f".autoloop/runs/{args.run_id}.json"
+        ),
+        prepare_branch=lambda branch, new_head, expected: _check_local_branch_update(
             repo, branch, new_head, expected, f".autoloop/runs/{args.run_id}.json"
         ),
     )
@@ -763,6 +775,47 @@ def _run_checks_with_cache(
               file=sys.stderr)
 
 
+def _default_review_code_tree_sha256(repo: Path, run_id: str) -> str:
+    loaded = _local_stack_contract(repo, run_id)
+    if loaded is None:
+        return compute_code_tree_sha256(repo, "HEAD", run_id=run_id)
+    run, _contract, stack_contract = loaded
+    from autoloop.stack_proof import (
+        compute_scoped_changes,
+        compute_stack_code_tree_sha256,
+        inventory_checkpoints,
+        scope_anchor_for_base,
+    )
+
+    head = git_rev_parse(repo, "HEAD")
+    inventory = inventory_checkpoints(
+        repo,
+        head,
+        run_id=run_id,
+        trusted_target_sha=run["base_sha"],
+        pinned_parent_sha=stack_contract.parent.reviewed_head_sha if stack_contract.parent else None,
+    )
+    if not inventory.ok:
+        raise GuardError("checkpoint.inventory is not clean; refusing to infer stacked review hash")
+    scope_anchor_sha = scope_anchor_for_base(
+        stack_contract,
+        base_ref=f"refs/heads/{run.get('base_branch') or 'main'}",
+        base_sha=run["base_sha"],
+        head_sha=head,
+        repo=repo,
+    )
+    scoped_changes = compute_scoped_changes(
+        repo,
+        scope_anchor_sha,
+        head,
+        run_id=run_id,
+        parent_head_sha=stack_contract.parent.reviewed_head_sha if stack_contract.parent else None,
+    )
+    return compute_stack_code_tree_sha256(
+        repo, head, run_id=run_id, inventory=inventory, scoped_changes=scoped_changes
+    )
+
+
 def _run_check(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
     try:
         return _run_legacy_check(repo, args)
@@ -853,6 +906,7 @@ def _run_legacy_check(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
                     compute_scoped_changes,
                     compute_stack_code_tree_sha256,
                     inventory_checkpoints,
+                    scope_anchor_for_base,
                 )
 
                 inventory = inventory_checkpoints(
@@ -864,8 +918,12 @@ def _run_legacy_check(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
                 )
                 if not inventory.ok:
                     raise GuardError("checkpoint.inventory is not clean; refusing to record stack check evidence")
-                scope_anchor_sha = (
-                    stack_contract.parent.reviewed_head_sha if stack_contract.parent else run["base_sha"]
+                scope_anchor_sha = scope_anchor_for_base(
+                    stack_contract,
+                    base_ref=f"refs/heads/{run.get('base_branch') or 'main'}",
+                    base_sha=run["base_sha"],
+                    head_sha=head,
+                    repo=worktree,
                 )
                 scoped_changes = compute_scoped_changes(
                     worktree,
@@ -1850,7 +1908,7 @@ def main(argv: list[str] | None = None) -> int:
         elif cmd == "resolve-finding":
             _emit(resolve_finding(repo, args.run_id, args.finding_id, fix_summary=args.fix_summary))
         elif cmd == "record-review":
-            code_hash = args.code_tree_sha256 or compute_code_tree_sha256(repo, "HEAD", run_id=args.run_id)
+            code_hash = args.code_tree_sha256 or _default_review_code_tree_sha256(repo, args.run_id)
             findings = json.loads(args.findings_json) if args.findings_json else None
             _emit(
                 record_review(

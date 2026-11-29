@@ -1570,7 +1570,8 @@ def submit_for_review(repo: Path, run_id: str, *, lock_dir: Path | None = None,
             from .stack_model import ReviewIdentity, StackModelError
 
             try:
-                state["review_identity"] = ReviewIdentity.from_canonical(review_identity).to_canonical()
+                state["pending_review_identity"] = ReviewIdentity.from_canonical(review_identity).to_canonical()
+                state.pop("review_identity", None)
             except (StackModelError, TypeError, ValueError) as exc:
                 raise IllegalTransitionError(f"invalid review identity binding: {exc}") from exc
         for fid, finding in (state.get("findings") or {}).items():
@@ -1757,6 +1758,21 @@ def record_review(
         ):
             raise IllegalTransitionError("oracle review requires a passing named reviewer and known mismatch IDs")
 
+        pending_identity = None
+        if isinstance(state.get("pending_review_identity"), dict):
+            from .stack_model import ReviewIdentity, StackModelError
+
+            try:
+                pending_identity = ReviewIdentity.from_canonical(state["pending_review_identity"])
+            except (StackModelError, TypeError, ValueError) as exc:
+                raise IllegalTransitionError(f"invalid pending review identity binding: {exc}") from exc
+            if pending_identity.run_id != run_id:
+                raise IllegalTransitionError("pending review identity run_id does not match the run")
+            if pending_identity.contract_digest != state.get("contract_sha256"):
+                raise IllegalTransitionError("pending review identity does not match the current contract digest")
+            if pending_identity.candidate_code_hash != code_tree_sha256:
+                raise IllegalTransitionError("pending review identity does not match the reviewed code tree hash")
+
         state["reviews"].append(
             {
                 "at": utc_now(),
@@ -1768,8 +1784,8 @@ def record_review(
                 "base_sha": state["base_sha"],
                 "oracle_mismatch_ids": mismatch_ids,
                 **(
-                    {"review_identity": deepcopy(state["review_identity"])}
-                    if isinstance(state.get("review_identity"), dict)
+                    {"review_identity": deepcopy(pending_identity.to_canonical())}
+                    if pending_identity is not None
                     else {}
                 ),
             }

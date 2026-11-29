@@ -18,6 +18,7 @@ if str(TOOLS_DIR) not in sys.path:
 import autoloop.cli as cli_mod
 import autoloop.doctor as doctor_mod
 from autoloop import stack_proof, stack_refresh
+from autoloop.stack_proof import predicate_review_identity as real_predicate_review_identity
 from autoloop.guard import GuardError, format_contract_comment
 from autoloop.stack_model import (
     Dependency,
@@ -25,6 +26,7 @@ from autoloop.stack_model import (
     FindingStage,
     FindingStatus,
     LabelEvent,
+    ReviewIdentity,
     Snapshot,
     StackContract,
 )
@@ -126,6 +128,18 @@ def owner_contract_payload(stack=None):
         "merge_mode": "human",
         "stack": stack if stack is not None else make_stack_contract().to_canonical(),
     }
+
+
+def make_review_identity(**overrides):
+    values = {
+        "run_id": "run-b",
+        "contract_digest": "a" * 64,
+        "tree_hash_algorithm": "stack-v1",
+        "candidate_code_hash": "b" * 64,
+        "scoped_change_digest": "c" * 64,
+    }
+    values.update(overrides)
+    return ReviewIdentity(**values)
 
 
 def pr_payload(head=SHA_B, base=SHA_A, labels=()):
@@ -485,6 +499,39 @@ jobs:
         self.scope_mock.assert_called_once()
         self.identity_mock.assert_called_once_with(proof.review_identity, None)
         self.assertEqual(self.base_mock.call_args.kwargs["parent"], proof.parent)
+
+    def test_submitted_identity_without_passing_review_is_not_reviewed(self):
+        identity = make_review_identity()
+        state = eval_state()
+        state["reviewers"] = {"cloud": True, "deep": True}
+        state["review_identity"] = identity.to_canonical()
+        state["pending_review_identity"] = identity.to_canonical()
+        state["reviews"] = []
+
+        self.assertIsNone(doctor_mod._reviewed_identity(state))
+        finding = real_predicate_review_identity(identity, None)[0]
+        self.assertEqual(finding.status, FindingStatus.PENDING)
+        self.assertFalse(finding.is_blocking_at(FindingStage.REVIEW))
+        self.assertTrue(finding.is_blocking_at(FindingStage.MERGE))
+
+    def test_reviewed_identity_requires_passing_verdicts_for_enabled_stages(self):
+        identity = make_review_identity()
+        review = {
+            "verdict": "pass",
+            "review_identity": identity.to_canonical(),
+        }
+        state = eval_state()
+        state["reviewers"] = {"cloud": True, "deep": True}
+        state["reviews"] = [{**review, "stage": "cloud"}]
+        self.assertIsNone(doctor_mod._reviewed_identity(state))
+
+        state["reviews"].append({**review, "stage": "deep"})
+        self.assertEqual(doctor_mod._reviewed_identity(state), identity)
+
+        state["reviewers"] = {"cloud": False, "deep": True}
+        self.assertEqual(doctor_mod._reviewed_identity(state), identity)
+        state["reviews"] = [{**review, "stage": "cloud"}]
+        self.assertIsNone(doctor_mod._reviewed_identity(state))
 
     def test_threads_and_pending_obligations_transition_by_stage(self):
         url = "https://github.test/pull/19#discussion_r1"

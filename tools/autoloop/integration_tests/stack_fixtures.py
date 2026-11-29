@@ -88,6 +88,7 @@ def _locked_run(
     base_sha: str,
     shards: dict[str, list[str]],
     reviews_enabled: bool = False,
+    shard_checks: dict[str, list[str]] | None = None,
 ) -> dict:
     init_run(
         repo,
@@ -98,7 +99,7 @@ def _locked_run(
         cloud_review=reviews_enabled,
         deep_review=reviews_enabled,
     )
-    complete_grill(repo, run_id, summary=f"fixture {run_id}", shards=shards)
+    complete_grill(repo, run_id, summary=f"fixture {run_id}", shards=shards, shard_checks=shard_checks)
     lock_run(repo, run_id)
     return _trusted_contract(repo, run_id)
 
@@ -246,6 +247,7 @@ def build_incident_21(
         base_sha=a_head,
         shards={"b": b_allowed},
         reviews_enabled=b_reviews_enabled,
+        shard_checks={"b": ["python -c \"print('frozen shard b')\""]},
     )
     _git(repo, "add", B_CHECKPOINT)
     _git(repo, "commit", "-m", "B records its checkpoint while targeting A")

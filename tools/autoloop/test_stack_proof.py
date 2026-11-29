@@ -52,6 +52,7 @@ from autoloop.stack_proof import (
     predicate_checkpoint,
     predicate_review_identity,
     predicate_scope,
+    scope_anchor_for_base,
 )
 
 SHA_ONE = "1" * 40
@@ -463,7 +464,7 @@ class StackGitShapeTests(unittest.TestCase):
             state="merged",
             live_head_sha=self.a_tip,
             merged_head_sha=self.a_tip,
-            landing_sha=SHA_ONE,
+            landing_sha=self.a_tip,
             base_ref="refs/heads/main",
             landed_on_target=True,
         )
@@ -478,12 +479,35 @@ class StackGitShapeTests(unittest.TestCase):
         )
         self.assertEqual(proof.live_base.target_ref, "refs/heads/main")
         self.assertEqual(proof.live_base.target_sha, self.main_sha)
-        self.assertEqual(proof.scope_anchor.scope_anchor_sha, self.main_sha)
+        self.assertEqual(proof.scope_anchor.scope_anchor_sha, self.a_tip)
         self.assertEqual(proof.inventory.active_path, ".autoloop/runs/run-b.json")
         self.assertEqual(proof.code_tree_sha256, proof.review_identity.candidate_code_hash)
         self.assertEqual(proof.review_identity.run_id, "run-b")
         self.assertEqual(proof.review_identity.contract_digest, DIGEST_ONE)
         self.assertIn("shared.py", {change.path for change in proof.scoped_changes})
+
+    def test_parentless_scope_anchor_uses_merge_base_when_target_advances(self) -> None:
+        feature_head = self.b_before_merge
+        _git(self.repo, "checkout", "main")
+        _write_lf(self.repo / "docs/release.md", "target-only release note\n")
+        target_tip = self._commit_worktree("advance target after feature split")
+        contract = StackContract(
+            version=STACK_CONTRACT_VERSION,
+            repository="owner/repo",
+            pr_number=19,
+            run_id="run-b",
+            final_target_ref="refs/heads/main",
+            parent=None,
+        )
+
+        anchor = scope_anchor_for_base(
+            contract,
+            base_ref="refs/heads/main",
+            base_sha=target_tip,
+            head_sha=feature_head,
+            repo=self.repo,
+        )
+        self.assertEqual(anchor, self.main_sha)
 
     def test_build_stack_proof_returns_sentinel_hash_for_dirty_inventory(self) -> None:
         _write_lf(self.repo / ".autoloop/runs/run-x.json", '{"run_id":"run-x"}\n')
@@ -680,7 +704,10 @@ class PredicateTests(unittest.TestCase):
         )
         finding = predicate_review_identity(current, stale)[0]
         self.assertEqual(finding.check_id, CHECK_REVIEW_IDENTITY)
-        self.assertEqual(finding.status, FindingStatus.BLOCK)
+        self.assertEqual(finding.status, FindingStatus.PENDING)
+        self.assertFalse(finding.is_blocking_at(FindingStage.REVIEW))
+        self.assertTrue(finding.is_blocking_at(FindingStage.MERGE))
+        self.assertIn("fresh review", finding.repair)
         self.assertIn(current.digest(), finding.repair)
 
 
