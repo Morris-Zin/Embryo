@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from autoloop import guard
 from autoloop.stack_model import (
@@ -120,53 +120,117 @@ def _in_runs_dir(path: str) -> bool:
     return path == _RUNS_DIR or path.startswith(f"{_RUNS_DIR}/")
 
 
-def _tree_entries(repo: Path, tree_ish: str) -> dict[str, guard.TreeEntry]:
+@dataclass(frozen=True)
+class _RawTreeEntry:
+    mode: str
+    obj_type: str
+    sha: str
+    path_bytes: bytes
+
+    @property
+    def path(self) -> str:
+        return self.path_bytes.decode("utf-8", errors="surrogateescape")
+
+
+def _raw_path_bytes(path: str) -> bytes:
+    return path.encode("utf-8", errors="surrogateescape")
+
+
+def _raw_in_runs_dir(path: bytes) -> bool:
+    return path == _RUNS_DIR.encode("ascii") or path.startswith(_RUNS_DIR.encode("ascii") + b"/")
+
+
+def _raw_ls_tree(repo: Path, tree_ish: str) -> list[_RawTreeEntry]:
+    proc = guard._run_git(repo, ["ls-tree", "-r", "-z", tree_ish])
+    entries: list[_RawTreeEntry] = []
+    for record in proc.stdout.split(b"\0"):
+        if not record:
+            continue
+        tab = record.find(b"\t")
+        if tab < 0:
+            raise StackProofError(f"malformed raw git ls-tree record for {tree_ish!r}")
+        parts = record[:tab].split(b" ")
+        if len(parts) < 3:
+            raise StackProofError(f"malformed raw git ls-tree header for {tree_ish!r}")
+        try:
+            mode = parts[0].decode("ascii")
+            obj_type = parts[1].decode("ascii")
+            sha = parts[2].decode("ascii")
+        except UnicodeDecodeError as exc:
+            raise StackProofError(f"non-ASCII raw git ls-tree header for {tree_ish!r}") from exc
+        entries.append(_RawTreeEntry(mode=mode, obj_type=obj_type, sha=sha, path_bytes=record[tab + 1 :]))
+    return entries
+
+
+def _normalized_raw_path(path: bytes) -> bytes:
+    text = path.decode("utf-8", errors="surrogateescape")
+    return guard._normalize_posix_path(text).encode("utf-8", errors="surrogateescape")
+
+
+def _is_noncanonical_raw_path(path: bytes) -> bool:
+    return b"\\" in path or _normalized_raw_path(path) != path
+
+
+def _tree_entries(repo: Path, tree_ish: str) -> dict[bytes, _RawTreeEntry]:
     return {
-        entry.path: entry
-        for entry in guard.git_ls_tree(repo, tree_ish, [_RUNS_DIR])
-        if _in_runs_dir(entry.path)
+        entry.path_bytes: entry
+        for entry in _raw_ls_tree(repo, tree_ish)
+        if _raw_in_runs_dir(entry.path_bytes)
     }
 
 
-def _entry_identity(entry: guard.TreeEntry) -> tuple[str, str, str]:
+def _entry_identity(entry: Any) -> tuple[str, str, str]:
     return (entry.mode, entry.sha, entry.obj_type)
 
 
-def _is_safe_run_entry(entry: guard.TreeEntry) -> bool:
+def _is_safe_run_entry(entry: _RawTreeEntry) -> bool:
     return entry.obj_type == "blob" and entry.mode not in guard.FORBIDDEN_GIT_MODES
 
 
 def _matching_source(
-    entry: guard.TreeEntry,
-    target: dict[str, guard.TreeEntry],
-    parent: dict[str, guard.TreeEntry],
+    entry: _RawTreeEntry,
+    target: dict[bytes, _RawTreeEntry],
+    parent: dict[bytes, _RawTreeEntry],
 ) -> TrustedSource | None:
-    target_entry = target.get(entry.path)
-    if target_entry is not None and _entry_identity(target_entry) == _entry_identity(entry):
-        return "target"
-    parent_entry = parent.get(entry.path)
+    target_entry = target.get(entry.path_bytes)
+    if target_entry is not None:
+        if _entry_identity(target_entry) == _entry_identity(entry):
+            return "target"
+        return None
+    parent_entry = parent.get(entry.path_bytes)
     if parent_entry is not None and _entry_identity(parent_entry) == _entry_identity(entry):
         return "parent"
     return None
 
 
 def _expected_source_entry(
-    path: str,
-    target: dict[str, guard.TreeEntry],
-    parent: dict[str, guard.TreeEntry],
-) -> tuple[guard.TreeEntry | None, TrustedSource | None]:
-    """Choose the most specific trusted expectation for a path.
-
-    A pinned parent is the later, more specific lineage in a stack, so it wins
-    when target and parent disagree. Matching either source is accepted
-    elsewhere; this choice only makes diagnostics deterministic.
-    """
-
-    if path in parent:
-        return parent[path], "parent"
+    path: bytes,
+    target: dict[bytes, _RawTreeEntry],
+    parent: dict[bytes, _RawTreeEntry],
+) -> tuple[_RawTreeEntry | None, TrustedSource | None]:
     if path in target:
         return target[path], "target"
+    if path in parent:
+        return parent[path], "parent"
     return None, None
+
+
+def _target_deleted_parent_paths(
+    repo: Path,
+    trusted_target_sha: str,
+    pinned_parent_sha: str | None,
+    target: dict[bytes, _RawTreeEntry],
+    parent: dict[bytes, _RawTreeEntry],
+) -> set[bytes]:
+    if pinned_parent_sha is None or not parent:
+        return set()
+    merge_base = guard.git_merge_base(repo, trusted_target_sha, pinned_parent_sha)
+    merge_base_entries = _tree_entries(repo, merge_base)
+    return {
+        path
+        for path in parent
+        if path not in target and path in merge_base_entries
+    }
 
 
 def inventory_checkpoints(
@@ -184,23 +248,35 @@ def inventory_checkpoints(
     """
 
     expected_path = expected_checkpoint_path(run_id)
-    head = _tree_entries(repo, head_sha)
+    expected_path_bytes = _raw_path_bytes(expected_path)
+    head_entries = _raw_ls_tree(repo, head_sha)
+    head = {
+        entry.path_bytes: entry
+        for entry in head_entries
+        if _raw_in_runs_dir(entry.path_bytes)
+    }
     target = _tree_entries(repo, trusted_target_sha)
     parent = _tree_entries(repo, pinned_parent_sha) if pinned_parent_sha is not None else {}
+    target_deleted = _target_deleted_parent_paths(repo, trusted_target_sha, pinned_parent_sha, target, parent)
 
     deltas: list[CheckpointDelta] = []
     inherited: set[str] = set()
-    active_path = expected_path if expected_path in head else None
+    active_path = expected_path if expected_path_bytes in head else None
 
     for path in sorted(head):
         entry = head[path]
-        expected_entry, expected_source = _expected_source_entry(path, target, parent)
+        deleted_on_target = path in target_deleted
+        if deleted_on_target:
+            expected_entry, expected_source = None, "target"
+        else:
+            expected_entry, expected_source = _expected_source_entry(path, target, parent)
         expected_oid = expected_entry.sha if expected_entry is not None else None
+        path_text = entry.path
 
         if not _is_safe_run_entry(entry):
             deltas.append(
                 CheckpointDelta(
-                    path=path,
+                    path=path_text,
                     kind="unsafe_type",
                     observed_oid=entry.sha,
                     expected_oid=expected_oid,
@@ -209,12 +285,12 @@ def inventory_checkpoints(
             )
             continue
 
-        if path == expected_path:
+        if path == expected_path_bytes:
             continue
 
-        source = _matching_source(entry, target, parent)
+        source = None if deleted_on_target else _matching_source(entry, target, parent)
         if source is not None:
-            inherited.add(path)
+            inherited.add(path_text)
             continue
 
         if expected_entry is None:
@@ -225,7 +301,7 @@ def inventory_checkpoints(
             kind = "modified"
         deltas.append(
             CheckpointDelta(
-                path=path,
+                path=path_text,
                 kind=kind,
                 observed_oid=entry.sha,
                 expected_oid=expected_oid,
@@ -234,12 +310,13 @@ def inventory_checkpoints(
         )
 
     for path in sorted(set(target) | set(parent)):
-        if path == expected_path or path in head:
+        if path == expected_path_bytes or path in head or path in target_deleted:
             continue
         expected_entry, expected_source = _expected_source_entry(path, target, parent)
+        path_text = path.decode("utf-8", errors="surrogateescape")
         deltas.append(
             CheckpointDelta(
-                path=path,
+                path=path_text,
                 kind="deleted",
                 observed_oid=None,
                 expected_oid=expected_entry.sha if expected_entry is not None else None,
@@ -247,7 +324,13 @@ def inventory_checkpoints(
             )
         )
 
-    for collision in guard.detect_case_collisions(head):
+    collision_paths: list[str] = []
+    for entry in head_entries:
+        if _is_noncanonical_raw_path(entry.path_bytes):
+            collision_paths.append(entry.path)
+    for collision in guard.detect_case_collisions(entry.path for entry in head.values()):
+        collision_paths.append(collision)
+    for collision in collision_paths:
         deltas.append(
             CheckpointDelta(
                 path=collision,
@@ -330,6 +413,22 @@ def _diff_side(mode: str, oid: str) -> tuple[str | None, str | None]:
     return mode, oid
 
 
+def _first_parent_touched_paths(repo: Path, anchor: str, head: str) -> set[str]:
+    if anchor != head and not guard.git_is_ancestor(repo, anchor, head):
+        raise StackProofError("ambiguous attribution: replay required")
+    text = _git_stdout(repo, ["rev-list", "--first-parent", "--reverse", f"{anchor}..{head}"])
+    touched: set[str] = set()
+    for commit_sha in [line.strip() for line in text.splitlines() if line.strip()]:
+        parents = _commit_parents(repo, commit_sha)
+        if len(parents) == 2:
+            continue
+        if len(parents) != 1:
+            raise StackProofError("ambiguous attribution: replay required")
+        for entry in guard.git_diff_tree_entries(repo, parents[0], commit_sha):
+            touched.add(entry.path)
+    return touched
+
+
 def compute_scoped_changes(
     repo: Path,
     scope_anchor_sha: str,
@@ -361,24 +460,21 @@ def compute_scoped_changes(
         if integrated:
             raise StackProofError("ambiguous attribution: replay required")
 
-    reference_tip = _single_integration_tip(repo, integrated)
-    if (
-        parent_head is not None
-        and parent_head != anchor
-        and guard.git_is_ancestor(repo, parent_head, head)
-    ):
-        reference_tip = parent_head
-
+    reference_tip = parent_head if parent_head is not None else _single_integration_tip(repo, integrated)
     reference_state = _full_tree_state(repo, reference_tip) if reference_tip is not None else None
     head_state = _full_tree_state(repo, head)
     own_checkpoint = expected_checkpoint_path(run_id)
+    first_parent_touched: set[str] | None = None
 
     changes: list[ScopedChange] = []
     for entry in guard.git_diff_tree_entries(repo, anchor, head):
         if entry.path == own_checkpoint:
             continue
         if reference_state is not None and head_state.get(entry.path) == reference_state.get(entry.path):
-            continue
+            if first_parent_touched is None:
+                first_parent_touched = _first_parent_touched_paths(repo, anchor, head)
+            if entry.path not in first_parent_touched:
+                continue
         old_mode, old_oid = _diff_side(entry.old_mode, entry.old_sha)
         new_mode, new_oid = _diff_side(entry.new_mode, entry.new_sha)
         if old_mode is None and new_mode is None:
@@ -418,14 +514,27 @@ def compute_stack_code_tree_sha256(
 
     import hashlib
 
-    entries = guard.git_ls_tree(repo, head_sha)
-    entries.sort(key=lambda entry: entry.path.encode("utf-8"))
+    entries = _raw_ls_tree(repo, head_sha)
+    for entry in entries:
+        if _is_noncanonical_raw_path(entry.path_bytes):
+            raise StackProofError(f"noncanonical path in stacked run tree: {entry.path!r}")
+    entries.sort(key=lambda entry: entry.path_bytes)
+    inventory_paths = {
+        _raw_path_bytes(path)
+        for path in (inventory.active_path, *inventory.inherited)
+        if path is not None
+    }
+    runs_prefix = _RUNS_DIR.encode("ascii") + b"/"
     hasher = hashlib.sha256()
     hasher.update(b"stack-v1\0")
     for entry in entries:
-        if _in_runs_dir(entry.path):
+        if entry.path_bytes.startswith(runs_prefix) and entry.path_bytes in inventory_paths:
             continue
-        record = f"{entry.mode} {entry.obj_type} {entry.sha}\t{entry.path}\0".encode()
+        record = (
+            f"{entry.mode} {entry.obj_type} {entry.sha}\t".encode("ascii")
+            + entry.path_bytes
+            + b"\0"
+        )
         hasher.update(record)
     return hasher.hexdigest()
 

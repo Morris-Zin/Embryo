@@ -10,6 +10,7 @@ keep using ``state.refresh_base`` unchanged.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import tempfile
@@ -19,10 +20,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from autoloop.guard import _GIT_BIN, git_current_branch, matches_any_glob
+from autoloop.guard import _GIT_BIN, GuardError, git_current_branch, matches_any_glob
 from autoloop.leases import acquire_mutex
 from autoloop.stack_model import ReviewIdentity, ScopedChange, StackModelError
-from autoloop.stack_proof import ParentLanding, StackProof
+from autoloop.stack_proof import ParentLanding, StackProof, StackProofError, inventory_checkpoints
 from autoloop.state import (
     IllegalTransitionError,
     _reset_shard_gate,
@@ -450,6 +451,16 @@ def _contract_digest(state: Mapping[str, Any]) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _publication_tree_matches_replay(repo: Path, head_sha: str, replay_tree_sha: str, checkpoint_path: str) -> bool:
+    head_entries = _tree_entries(repo, head_sha)
+    replay_entries = _tree_entries(repo, replay_tree_sha)
+    if checkpoint_path not in head_entries:
+        return False
+    head_entries.pop(checkpoint_path, None)
+    replay_entries.pop(checkpoint_path, None)
+    return head_entries == replay_entries
+
+
 def _state_matches_plan(repo: Path, state: Mapping[str, Any], plan: RefreshPlan, contract_digest: str) -> bool:
     if state.get("base_sha") != plan.new_base_sha:
         return False
@@ -462,9 +473,16 @@ def _state_matches_plan(repo: Path, state: Mapping[str, Any], plan: RefreshPlan,
         return False
     if plan.replay_tree_sha is None:
         return head == plan.old_head_sha
+    checkpoint_path = f".autoloop/runs/{plan.run_id}.json"
     try:
-        return _tree_sha(repo, head) == plan.replay_tree_sha
-    except StackRefreshError:
+        inventory = inventory_checkpoints(
+            repo,
+            head,
+            run_id=plan.run_id,
+            trusted_target_sha=plan.new_base_sha,
+        )
+        return inventory.ok and _publication_tree_matches_replay(repo, head, plan.replay_tree_sha, checkpoint_path)
+    except (GuardError, StackProofError, StackRefreshError):
         return False
 
 
@@ -497,14 +515,32 @@ def _candidate_branch(repo: Path, state: Mapping[str, Any]) -> str | None:
     return git_current_branch(repo)
 
 
-def _commit_replay_tree(repo: Path, plan: RefreshPlan) -> str:
-    assert plan.replay_tree_sha is not None
-    base_tree = _tree_sha(repo, plan.new_base_sha)
-    if plan.replay_tree_sha == base_tree:
-        return plan.new_base_sha
-    old_head_tree = _tree_sha(repo, plan.old_head_sha)
-    if plan.replay_tree_sha == old_head_tree:
-        return plan.old_head_sha
+def _checkpoint_bytes(state: Mapping[str, Any]) -> bytes:
+    return (json.dumps(state, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+
+def _tree_with_checkpoint(
+    repo: Path,
+    base_tree_sha: str,
+    checkpoint_path: str,
+    checkpoint_bytes: bytes,
+) -> str:
+    blob = _git(repo, ["hash-object", "-w", "--stdin"], input_bytes=checkpoint_bytes).stdout.decode("ascii").strip()
+    with tempfile.TemporaryDirectory(prefix="autoloop-publish-index-") as tmp:
+        index_path = Path(tmp) / "index"
+        env = {"GIT_INDEX_FILE": str(index_path)}
+        _git(repo, ["read-tree", base_tree_sha], env_extra=env)
+        record = f"100644 {blob}\t".encode("ascii") + checkpoint_path.encode("utf-8") + b"\0"
+        _git(
+            repo,
+            ["update-index", "-z", "--index-info"],
+            input_bytes=record,
+            env_extra=env,
+        )
+        return _git(repo, ["write-tree"], env_extra=env).stdout.decode("utf-8").strip()
+
+
+def _commit_publication_tree(repo: Path, plan: RefreshPlan, publication_tree_sha: str) -> str:
     message = (
         f"chore(autoloop): refresh stacked base for {plan.run_id}\n\n"
         f"Replay the independently attributed scoped delta from {plan.old_base_sha}\n"
@@ -514,7 +550,7 @@ def _commit_replay_tree(repo: Path, plan: RefreshPlan) -> str:
         repo,
         [
             "commit-tree",
-            plan.replay_tree_sha,
+            publication_tree_sha,
             "-p",
             plan.old_head_sha,
             "-p",
@@ -524,6 +560,18 @@ def _commit_replay_tree(repo: Path, plan: RefreshPlan) -> str:
         ],
     )
     return proc.stdout.decode("utf-8").strip()
+
+
+def _require_published_inventory(repo: Path, commit_sha: str, plan: RefreshPlan) -> None:
+    inventory = inventory_checkpoints(
+        repo,
+        commit_sha,
+        run_id=plan.run_id,
+        trusted_target_sha=plan.new_base_sha,
+    )
+    if not inventory.ok:
+        detail = ", ".join(f"{delta.path}:{delta.kind}" for delta in inventory.deltas) or "active checkpoint missing"
+        raise StackRefreshError(f"published refresh head failed checkpoint inventory: {detail}")
 
 
 def _clear_invalidated_shard_evidence(state: dict[str, Any], plan: RefreshPlan) -> bool:
@@ -704,16 +752,32 @@ def apply_refresh(
         if plan.replay_tree_sha is None:
             raise StackRefreshError("refresh plan is missing replay_tree_sha")
 
-        if plan.action == "retarget" or _tree_sha(repo, expected_head_sha) == plan.replay_tree_sha:
-            new_head_sha = expected_head_sha
-        else:
-            new_head_sha = _commit_replay_tree(repo, plan)
         branch = _candidate_branch(repo, state)
-        push_required = push is not None and new_head_sha != expected_head_sha
-        if push_required and not branch:
+        if push is not None and not branch:
             raise StackRefreshError("cannot push a refresh without a recorded or checked-out candidate branch")
 
         transition_at = now or utc_now()
+        pre_publication = deepcopy(state)
+        _record_refresh_transition(
+            pre_publication,
+            plan,
+            new_head_sha=expected_head_sha,
+            branch=branch,
+            now=transition_at,
+            push_required=push is not None,
+        )
+        pre_publication["updated_at"] = transition_at
+        checkpoint_path = f".autoloop/runs/{run_id}.json"
+        publication_tree = _tree_with_checkpoint(
+            repo,
+            plan.replay_tree_sha,
+            checkpoint_path,
+            _checkpoint_bytes(pre_publication),
+        )
+        new_head_sha = _commit_publication_tree(repo, plan, publication_tree)
+        _require_published_inventory(repo, new_head_sha, plan)
+        push_required = push is not None and new_head_sha != expected_head_sha
+
         mutable = deepcopy(state)
         _record_refresh_transition(
             mutable,

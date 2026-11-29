@@ -772,7 +772,8 @@ class StackRefreshTests(unittest.TestCase):
         self.assertEqual(calls[0], calls[1])
         new_head = calls[-1][1]
         self.assertEqual(resumed["head_sha"], new_head)
-        self.assertEqual(self.tree_sha(new_head), plan.replay_tree_sha)
+        self.assertNotEqual(self.tree_sha(new_head), plan.replay_tree_sha)
+        self.git("cat-file", "-e", f"{new_head}:.autoloop/runs/{RUN_ID}.json")
         self.assertEqual(self.git("rev-parse", f"{new_head}^1"), plan.old_head_sha)
         self.assertEqual(self.git("rev-parse", f"{new_head}^2"), plan.new_base_sha)
         self.assertTrue(resumed["owner_labels_reacquire_after_push"])

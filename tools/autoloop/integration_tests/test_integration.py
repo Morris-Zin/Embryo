@@ -637,4 +637,6 @@ class AddedTest(unittest.TestCase):
         result = json.loads(output)
         for target in ("integrated", "merge_eligibility"):
             self.assertIn("JSONDecodeError", result.pop(f"shadow_{target}")["shadow_error"])
+        self.assertEqual(result.pop("tree_hash_algorithm"), "legacy")
+        self.assertIsNone(result.pop("pinned_parent_sha"))
         self.assertEqual(result, json.loads(expected.stdout))

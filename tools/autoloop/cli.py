@@ -1093,6 +1093,14 @@ def _build_parser() -> argparse.ArgumentParser:
         p_vpi.add_argument(f"--legacy-{gate}-result", choices=("success", "failure", "skipped", "cancelled"),
                            help="Trusted CI step result for shadow comparison")
 
+    # code-hash
+    p_hash = sub.add_parser("code-hash", help="Compute a trusted legacy or ADR 0010 stack code-tree hash")
+    p_hash.add_argument("--algorithm", choices=("legacy", "stack-v1"), required=True)
+    p_hash.add_argument("--run-id", required=True)
+    p_hash.add_argument("--rev", required=True)
+    p_hash.add_argument("--trusted-target-sha", default=None)
+    p_hash.add_argument("--pinned-parent-sha", default=None)
+
     # lease
     p_lease = sub.add_parser("lease", help="Acquire, renew, or release a cross-platform resource lease")
     p_lease.add_argument("action", choices=("acquire", "renew", "release", "status"))
@@ -1473,6 +1481,10 @@ def main(argv: list[str] | None = None) -> int:
                 with Path(integrated_output).open("a", encoding="utf-8", newline="\n") as output:
                     output.write("legacy_integrated_result=success\n" if ok else "legacy_integrated_result=failure\n")
 
+            def collect_verify_parent_landing(stack_contract: Any, target_sha: str) -> Any:
+                assert client is not None
+                return _collect_parent_landing(client, repo, stack_contract, target_sha=target_sha)
+
             result = verify_pr_integrity(
                 repo,
                 base_sha=base_sha,
@@ -1492,6 +1504,7 @@ def main(argv: list[str] | None = None) -> int:
                 shadow_evidence_path=args.verification_evidence,
                 shadow_legacy_outcomes=legacy_outcomes,
                 report_legacy_integration=report_legacy_integration if integrated_output else None,
+                parent_landing_collector=collect_verify_parent_landing if client is not None else None,
             )
             if args.github_output is not None:
                 shard_checks_list = result.get("shard_checks") or []
@@ -1513,10 +1526,43 @@ def main(argv: list[str] | None = None) -> int:
                     handle.write("bootstrap=false\n")
                     handle.write(f"run_id={result.get('run_id') or ''}\n")
                     handle.write(f"code_tree_sha256={result.get('code_tree_sha256') or ''}\n")
+                    handle.write(f"tree_hash_algorithm={result.get('tree_hash_algorithm') or 'legacy'}\n")
+                    handle.write(f"pinned_parent_sha={result.get('pinned_parent_sha') or ''}\n")
                     handle.write(f"shard_checks_b64={shard_b64}\n")
                     handle.write(f"shard_checks_sha256={shard_sha256}\n")
                     handle.write(f"shard_matrix_json={matrix_json}\n")
             _emit(result)
+        elif cmd == "code-hash":
+            if args.algorithm == "legacy":
+                digest = compute_code_tree_sha256(repo, args.rev, run_id=args.run_id)
+            else:
+                from autoloop.stack_proof import compute_stack_code_tree_sha256, inventory_checkpoints
+
+                if not args.trusted_target_sha:
+                    raise GuardError("code-hash --algorithm stack-v1 requires --trusted-target-sha")
+                inventory = inventory_checkpoints(
+                    repo,
+                    args.rev,
+                    run_id=args.run_id,
+                    trusted_target_sha=args.trusted_target_sha,
+                    pinned_parent_sha=args.pinned_parent_sha or None,
+                )
+                if not inventory.ok:
+                    raise GuardError("code-hash stack-v1 checkpoint inventory is not clean")
+                digest = compute_stack_code_tree_sha256(
+                    repo,
+                    args.rev,
+                    run_id=args.run_id,
+                    inventory=inventory,
+                )
+            _emit(
+                {
+                    "algorithm": args.algorithm,
+                    "run_id": args.run_id,
+                    "rev": args.rev,
+                    "sha256": digest,
+                }
+            )
         elif cmd == "lease":
             lock_dir = resource_lock_dir()
             resource = args.resource

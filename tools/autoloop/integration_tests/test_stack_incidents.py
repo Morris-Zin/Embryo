@@ -12,6 +12,7 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 from autoloop import stack_proof
+from autoloop.doctor import _collect_parent_landing
 from autoloop.guard import (
     GuardError,
     contract_sha256,
@@ -218,32 +219,93 @@ class StackAcceptanceTests(unittest.TestCase):
                 self.assertEqual(updated.get("base_sha"), fixture.final_main_sha)
                 refreshed_head = str(updated.get("head_sha") or _git(fixture.repo, "rev-parse", "HEAD"))
 
-                # stack_refresh updates the checkpoint state in place; the trusted outer
-                # refresh command is responsible for committing that operational metadata.
-                checkpoint_blob = _git(fixture.repo, "hash-object", "-w", fixture.b_checkpoint_path)
-                with tempfile.TemporaryDirectory(prefix="autoloop-refresh-index-") as index_dir:
-                    index_env = {"GIT_INDEX_FILE": str(Path(index_dir) / "index")}
-                    _git(fixture.repo, "read-tree", refreshed_head, env_extra=index_env)
-                    _git(
-                        fixture.repo,
-                        "update-index",
-                        "--add",
-                        "--cacheinfo",
-                        f"100644,{checkpoint_blob},{fixture.b_checkpoint_path}",
-                        env_extra=index_env,
-                    )
-                    refreshed_tree = _git(fixture.repo, "write-tree", env_extra=index_env)
-                final_head = _git(
+                published_inventory = stack_proof.inventory_checkpoints(
                     fixture.repo,
-                    "commit-tree",
-                    refreshed_tree,
-                    "-p",
                     refreshed_head,
-                    "-m",
-                    "commit refreshed autoloop checkpoint",
+                    run_id=B_RUN,
+                    trusted_target_sha=fixture.final_main_sha,
                 )
+                self.assertTrue(published_inventory.ok)
                 for path in (fixture.a_checkpoint_path, fixture.b_checkpoint_path):
-                    _git(fixture.repo, "cat-file", "-e", f"{final_head}:{path}")
+                    _git(fixture.repo, "cat-file", "-e", f"{refreshed_head}:{path}")
+
+    def test_verify_pr_integrity_collects_declared_parent_landing_from_client(self):
+        fixture = build_incident_21(self.root / "verify-parent-wiring", strategy="merge")
+        contract_model = StackContract(
+            version=1,
+            repository=REPOSITORY,
+            pr_number=22,
+            run_id=B_RUN,
+            final_target_ref="refs/heads/main",
+            parent=Dependency(
+                repository=REPOSITORY,
+                pr_number=21,
+                reviewed_head_sha=fixture.a_head_sha,
+                run_id=A_RUN,
+            ),
+        )
+        contract = dict(fixture.contracts[B_RUN])
+        contract["stack"] = contract_model.to_canonical()
+        contract_digest = contract_sha256(contract)
+
+        run_state = load_run(fixture.repo, B_RUN)
+        run_state["contract_sha256"] = contract_digest
+        run_state["head_sha"] = fixture.b_head_sha
+        atomic_write_json(fixture.repo / fixture.b_checkpoint_path, run_state)
+        _git(fixture.repo, "add", fixture.b_checkpoint_path)
+        _git(fixture.repo, "commit", "-m", "bind B to its stack contract")
+        bound_head = _git(fixture.repo, "rev-parse", "HEAD")
+
+        parent_payload = {
+            "number": 21,
+            "state": "open",
+            "merged": False,
+            "head": {"sha": fixture.a_head_sha},
+            "base": {"ref": "main"},
+        }
+
+        class ParentAwareClient(FakeGitHubClient):
+            api_url = "https://api.github.com"
+            repo_slug = REPOSITORY
+
+            def _request_json(self, url, *, method="GET", payload=None):
+                if method == "GET" and str(url).endswith("/pulls/21"):
+                    return parent_payload
+                raise GuardError(f"unexpected GitHub API request: {method} {url}")
+
+        client = ParentAwareClient(
+            comments_by_number={
+                22: [
+                    {
+                        "author": OWNER,
+                        "body": format_contract_comment(contract),
+                        "lastEditedAt": None,
+                    }
+                ]
+            }
+        )
+        collector_calls = []
+
+        def collect_parent(contract_model, target_sha):
+            collector_calls.append((contract_model, target_sha))
+            return _collect_parent_landing(client, fixture.repo, contract_model, target_sha=target_sha)
+
+        result = verify_pr_integrity(
+            fixture.repo,
+            base_sha=fixture.b_base_sha,
+            head_sha=bound_head,
+            pr_number=22,
+            pr_author=OWNER,
+            pr_labels=["autoloop"],
+            base_branch=fixture.a_branch,
+            github_client=client,
+            mode="preflight",
+            parent_landing_collector=collect_parent,
+        )
+        self.assertEqual(result["verdict"], "enrolled-preflight")
+        self.assertEqual(result["run_id"], B_RUN)
+        self.assertEqual(len(collector_calls), 1)
+        self.assertEqual(collector_calls[0][1], fixture.b_base_sha)
 
 
 if __name__ == "__main__":

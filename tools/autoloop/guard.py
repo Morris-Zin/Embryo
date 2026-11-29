@@ -1991,6 +1991,7 @@ def verify_pr_integrity(
     shadow_legacy_outcomes: dict[str, bool] | None = None,
     report_legacy_integration: Callable[[bool], None] | None = None,
     parent_landing: Any = None,
+    parent_landing_collector: Callable[[Any, str], Any] | None = None,
 ) -> dict[str, Any]:
     """V3 trusted PR integrity verifier (read-only over Git blobs, zero candidate code execution)."""
     if mode not in ("preflight", "finalize"):
@@ -2358,6 +2359,27 @@ def verify_pr_integrity(
     except StackModelError as exc:
         raise GuardError(f"malformed stack contract for run {run_id!r}: {exc}") from exc
 
+    if (
+        parent_landing is None
+        and stack_contract is not None
+        and stack_contract.parent is not None
+        and github_client is not None
+    ):
+        try:
+            if parent_landing_collector is not None:
+                parent_landing = parent_landing_collector(stack_contract, resolved_base)
+            else:
+                from autoloop.doctor import _collect_parent_landing
+
+                parent_landing = _collect_parent_landing(
+                    github_client,
+                    repo,
+                    stack_contract,
+                    target_sha=resolved_base,
+                )
+        except GuardError as exc:
+            raise GuardError(f"dependency.pin: unable to collect declared parent landing facts: {exc}") from exc
+
     def _raise_blocking_stack_findings(findings: list[Any], at_stage: FindingStage) -> None:
         for finding in findings:
             if finding.is_blocking_at(at_stage):
@@ -2494,6 +2516,12 @@ def verify_pr_integrity(
             "base_sha": resolved_base,
             "head_sha": resolved_head,
             "code_tree_sha256": actual_code_hash,
+            "tree_hash_algorithm": "stack-v1" if stack_contract is not None else "legacy",
+            "pinned_parent_sha": (
+                stack_contract.parent.reviewed_head_sha
+                if stack_contract is not None and stack_contract.parent is not None
+                else None
+            ),
             "merge_tree_oid": merge_tree_oid,
             "shard_checks": shard_checks_payload,
         }

@@ -241,6 +241,122 @@ class StackGitShapeTests(unittest.TestCase):
         inventory = self._inventory(head)
         self.assertIn("collision", {delta.kind for delta in inventory.deltas})
 
+    def test_target_checkpoint_identity_wins_over_stale_parent_identity(self) -> None:
+        _git(self.repo, "checkout", "main")
+        _write_lf(
+            self.repo / ".autoloop/runs/run-a.json",
+            _json_text({"run_id": "run-a", "issue_number": 17, "target_version": 2}),
+        )
+        target_sha = self._commit_worktree("target advances inherited checkpoint")
+        _git(self.repo, "checkout", "branch-b")
+
+        inventory = inventory_checkpoints(
+            self.repo,
+            self.head_b,
+            run_id="run-b",
+            trusted_target_sha=target_sha,
+            pinned_parent_sha=self.a_tip,
+        )
+        self.assertFalse(inventory.ok)
+        delta = next(delta for delta in inventory.deltas if delta.path == ".autoloop/runs/run-a.json")
+        self.assertEqual(delta.kind, "modified")
+        self.assertEqual(delta.trusted_source, "target")
+
+    def test_parent_checkpoint_deleted_on_target_must_be_absent_at_head(self) -> None:
+        _git(self.repo, "checkout", "-b", "checkpoint-base", self.main_sha)
+        _write_lf(self.repo / ".autoloop/runs/run-c.json", _json_text({"run_id": "run-c"}))
+        base_with_checkpoint = self._commit_worktree("base has another run checkpoint")
+
+        _git(self.repo, "checkout", "-b", "parent-keeps-checkpoint", base_with_checkpoint)
+        _write_lf(self.repo / "parent-c.py", "parent keeps checkpoint\n")
+        parent_sha = self._commit_worktree("parent keeps existing checkpoint")
+
+        _git(self.repo, "checkout", "-b", "target-deletes-checkpoint", base_with_checkpoint)
+        _git(self.repo, "rm", ".autoloop/runs/run-c.json")
+        target_sha = self._commit_worktree("target deletes existing checkpoint")
+
+        _git(self.repo, "checkout", "-b", "candidate-restores-deleted-checkpoint", parent_sha)
+        _write_lf(self.repo / ".autoloop/runs/run-b.json", _json_text({"run_id": "run-b"}))
+        restored_head = self._commit_worktree("candidate carries parent checkpoint copy")
+        inventory = inventory_checkpoints(
+            self.repo,
+            restored_head,
+            run_id="run-b",
+            trusted_target_sha=target_sha,
+            pinned_parent_sha=parent_sha,
+        )
+        self.assertFalse(inventory.ok)
+        delta = next(delta for delta in inventory.deltas if delta.path == ".autoloop/runs/run-c.json")
+        self.assertEqual(delta.kind, "added")
+        self.assertEqual(delta.trusted_source, "target")
+
+        _git(self.repo, "rm", ".autoloop/runs/run-c.json")
+        absent_head = self._commit_worktree("candidate honors target checkpoint deletion")
+        inventory = inventory_checkpoints(
+            self.repo,
+            absent_head,
+            run_id="run-b",
+            trusted_target_sha=target_sha,
+            pinned_parent_sha=parent_sha,
+        )
+        self.assertTrue(inventory.ok)
+
+    def _mktree(self, records: list[str]) -> str:
+        ordered = sorted(records, key=lambda record: record.split("\t", 1)[1])
+        payload = ("\n".join(ordered) + "\n").encode("utf-8")
+        proc = subprocess.run(
+            [_GIT_BIN, "mktree"],
+            cwd=self.repo,
+            input=payload,
+            capture_output=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise AssertionError(f"git mktree failed: {proc.stderr.decode('utf-8', errors='replace')}")
+        return proc.stdout.decode("ascii").strip()
+
+    def _commit_tree(self, tree: str, parent: str, message: str) -> str:
+        return _git(self.repo, "commit-tree", tree, "-p", parent, "-m", message)
+
+    def test_backslash_checkpoint_alias_is_noncanonical_collision(self) -> None:
+        blob = _git(self.repo, "hash-object", "-w", "--stdin", input_text="{}\n")
+        alias_path = ".autoloop/runs\\extra.json"
+        root_records = _git(self.repo, "ls-tree", self.head_b).splitlines()
+        autoloop_record = next(record for record in root_records if record.endswith("\t.autoloop"))
+        autoloop_meta = autoloop_record.split("\t", 1)[0]
+        autoloop_mode, autoloop_type, autoloop_sha = autoloop_meta.split(" ")
+        autoloop_records = _git(self.repo, "ls-tree", autoloop_sha).splitlines()
+        autoloop_records.append(f"100644 blob {blob}\truns\\extra.json")
+        new_autoloop_tree = self._mktree(autoloop_records)
+        root_records = [
+            f"{autoloop_mode} {autoloop_type} {new_autoloop_tree}\t.autoloop" if record == autoloop_record else record
+            for record in root_records
+        ]
+        new_root_tree = self._mktree(root_records)
+        head = self._commit_tree(new_root_tree, self.head_b, "add backslash checkpoint alias")
+
+        inventory = self._inventory(head)
+        self.assertFalse(inventory.ok)
+        collisions = [delta for delta in inventory.deltas if delta.kind == "collision"]
+        self.assertTrue(any(alias_path in delta.path for delta in collisions))
+        with self.assertRaises(StackProofError):
+            compute_stack_code_tree_sha256(self.repo, head, run_id="run-b", inventory=inventory)
+
+    def test_backslash_path_outside_runs_is_rejected(self) -> None:
+        blob = _git(self.repo, "hash-object", "-w", "--stdin", input_text="backslash\n")
+        alias_path = "dir\\file"
+        root_records = _git(self.repo, "ls-tree", self.head_b).splitlines()
+        root_records.append(f"100644 blob {blob}\t{alias_path}")
+        new_root_tree = self._mktree(root_records)
+        head = self._commit_tree(new_root_tree, self.head_b, "add backslash path outside runs")
+
+        inventory = self._inventory(head)
+        self.assertFalse(inventory.ok)
+        collisions = [delta for delta in inventory.deltas if delta.kind == "collision"]
+        self.assertTrue(any(alias_path in delta.path for delta in collisions))
+        with self.assertRaises(StackProofError):
+            compute_stack_code_tree_sha256(self.repo, head, run_id="run-b", inventory=inventory)
+
     def test_scoped_changes_exclude_parent_only_and_include_same_path_b_edit(self) -> None:
         scoped = compute_scoped_changes(
             self.repo,
@@ -267,6 +383,20 @@ class StackGitShapeTests(unittest.TestCase):
         paths = {change.path for change in scoped}
         self.assertIn("b.py", paths)
         self.assertNotIn("shared.py", paths)
+        self.assertNotIn("a_later.py", paths)
+
+    def test_b_restore_to_integrated_parent_value_remains_scoped(self) -> None:
+        _write_lf(self.repo / "shared.py", "shared base\nparent edit\n")
+        head = self._commit_worktree("B restores shared file to the integrated parent value")
+        scoped = compute_scoped_changes(
+            self.repo,
+            self.a_anchor,
+            head,
+            run_id="run-b",
+            parent_head_sha=self.a_tip,
+        )
+        paths = {change.path for change in scoped}
+        self.assertIn("shared.py", paths)
         self.assertNotIn("a_later.py", paths)
 
     def test_forged_integration_merge_requires_replay(self) -> None:
@@ -550,6 +680,28 @@ class GuardIntegrationTests(unittest.TestCase):
         values.update(kwargs)
         return verify_pr_integrity(self.repo, **values)
 
+    def _code_hash_cli(self, algorithm: str, run_id: str, rev: str, *, target_sha: str | None = None, parent_sha: str | None = None) -> dict:
+        cmd = [
+            sys.executable,
+            str(REPO_ROOT / "tools/autoloop/cli.py"),
+            "--repo",
+            str(self.repo),
+            "code-hash",
+            "--algorithm",
+            algorithm,
+            "--run-id",
+            run_id,
+            "--rev",
+            rev,
+        ]
+        if target_sha is not None:
+            cmd.extend(["--trusted-target-sha", target_sha])
+        if parent_sha is not None:
+            cmd.extend(["--pinned-parent-sha", parent_sha])
+        proc = subprocess.run(cmd, capture_output=True, check=False, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+        return json.loads(proc.stdout)
+
     def test_legacy_contract_still_fails_on_two_checkpoint_number_19_shape(self) -> None:
         _git(self.repo, "checkout", "-b", "legacy-stack")
         _write_lf(self.repo / ".autoloop/runs/run-a.json", '{"run_id":"run-a"}\n')
@@ -655,7 +807,33 @@ class GuardIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(result["verdict"], "enrolled-preflight")
         self.assertEqual(result["run_id"], "run-b")
+        self.assertEqual(result["tree_hash_algorithm"], "stack-v1")
+        self.assertEqual(result["pinned_parent_sha"], a_tip)
         self.assertNotEqual(result["code_tree_sha256"], compute_code_tree_sha256(self.repo, head, run_id="run-b"))
+
+        legacy = self._code_hash_cli("legacy", "run-b", head)
+        self.assertEqual(legacy["sha256"], compute_code_tree_sha256(self.repo, head, run_id="run-b"))
+        self.assertEqual(legacy["algorithm"], "legacy")
+        stacked = self._code_hash_cli(
+            "stack-v1",
+            "run-b",
+            head,
+            target_sha=self.main_sha,
+            parent_sha=a_tip,
+        )
+        self.assertEqual(stacked["sha256"], result["code_tree_sha256"])
+        self.assertEqual(stacked["algorithm"], "stack-v1")
+
+    def test_shard_workflow_recomputes_with_preflight_algorithm_and_trusted_cli(self) -> None:
+        workflow = (REPO_ROOT / ".github/workflows/autoloop-gate.yml").read_text(encoding="utf-8")
+        self.assertIn("tree_hash_algorithm: ${{ steps.gate.outputs.tree_hash_algorithm }}", workflow)
+        self.assertIn("TREE_HASH_ALGORITHM: ${{ needs.autoloop-preflight.outputs.tree_hash_algorithm }}", workflow)
+        self.assertIn("PINNED_PARENT_SHA: ${{ needs.autoloop-preflight.outputs.pinned_parent_sha }}", workflow)
+        self.assertIn("path: trusted-tools", workflow)
+        self.assertIn("trusted-tools/tools/autoloop/cli.py", workflow)
+        self.assertIn('"code-hash",', workflow)
+        self.assertIn('"--pinned-parent-sha", pinned_parent_sha', workflow)
+        self.assertNotIn("def is_meta(p: str) -> bool:", workflow)
 
 
 if __name__ == "__main__":
