@@ -155,41 +155,54 @@ def _ordered_events(history: tuple[dict, ...]) -> tuple[dict, ...]:
 
 def _project_raw_findings(raw_findings: Mapping[str, Any], history: tuple[dict, ...]) -> dict[str, dict[str, Any]]:
     projected: dict[str, dict[str, Any]] = {}
+    reopen_events = {"reopen-finding", "reopened-finding", "reopen"}
     for event in history:
-        if event.get("event") != "record-finding":
+        event_type = event.get("event")
+        if event_type not in {"record-finding", "resolve-finding", *reopen_events}:
             continue
         fid = str(event.get("finding_id") or "")
         if not fid or fid not in raw_findings:
             continue
-        item = dict(raw_findings[fid] or {})
-        item["opened_at"] = event.get("at") or item.get("opened_at")
-        if event.get("fixed_by"):
-            item["status"] = "fixed_pending_review"
-            item["fixed_by"] = event.get("fixed_by")
-            item["resolved_at"] = event.get("at") or item.get("resolved_at")
-        else:
-            item["status"] = "open"
-            item.pop("fixed_by", None)
-            item.pop("fix_summary", None)
-            item.pop("resolved_at", None)
-        projected[fid] = item
 
-    for event in history:
-        if event.get("event") != "resolve-finding":
+        if event_type == "record-finding":
+            prior = projected.get(fid, {})
+            item = dict(raw_findings[fid] or {})
+            item["opened_at"] = prior.get("opened_at") or event.get("at") or item.get("opened_at")
+            if event.get("fixed_by"):
+                _mark_projected_fixed(item, event, raw_findings.get(fid) or {})
+            else:
+                _mark_projected_open(item)
+        elif fid not in projected:
             continue
-        fid = str(event.get("finding_id") or "")
-        if fid not in projected:
-            continue
-        item = dict(projected[fid])
-        item["status"] = "fixed_pending_review"
-        item["resolved_at"] = event.get("at") or item.get("resolved_at")
-        original = dict(raw_findings.get(fid) or {})
-        if original.get("fix_summary"):
-            item["fix_summary"] = original["fix_summary"]
-        if original.get("fixed_by"):
-            item["fixed_by"] = original["fixed_by"]
+        elif event_type == "resolve-finding":
+            item = dict(projected[fid])
+            _mark_projected_fixed(item, event, raw_findings.get(fid) or {})
+        else:
+            item = dict(projected[fid])
+            _mark_projected_open(item)
         projected[fid] = item
     return projected
+
+
+def _mark_projected_open(item: dict[str, Any]) -> None:
+    item["status"] = "open"
+    item["disposition"] = "open"
+    for key in ("fixed_by", "fix_summary", "resolved_at", "resolution"):
+        item.pop(key, None)
+
+
+def _mark_projected_fixed(item: dict[str, Any], event: Mapping[str, Any], original: Mapping[str, Any]) -> None:
+    item["status"] = "fixed_pending_review"
+    item["disposition"] = "fixed_pending_review"
+    item["resolved_at"] = event.get("at") or item.get("resolved_at")
+    if event.get("fixed_by"):
+        item["fixed_by"] = event.get("fixed_by")
+    elif original.get("fixed_by"):
+        item["fixed_by"] = original["fixed_by"]
+    if original.get("fix_summary"):
+        item["fix_summary"] = original["fix_summary"]
+    if original.get("resolution") is not None:
+        item["resolution"] = original["resolution"]
 
 
 def _tree_by_finding(history: tuple[dict, ...]) -> dict[str, str]:
