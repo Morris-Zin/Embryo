@@ -1499,6 +1499,7 @@ export component AppWindow inherits Window {
     callback frappe-open-row(string);
     callback frappe-load-more();
     callback frappe-back-to-list();
+    callback frappe-tab-selected(int);
 
     if current-screen == 0 || current-screen == 4: CounterScreen {
         width: parent.width; height: parent.height;
@@ -1628,6 +1629,7 @@ export component AppWindow inherits Window {
         show-submit-banner: root.frappe-show-submit-banner;
         primary-action-text: root.frappe-primary-action-text;
         nav-selected(index) => { root.frappe-nav-selected(index); }
+        tab-selected(index) => { root.frappe-tab-selected(index); }
         back-to-list => { root.frappe-back-to-list(); }
     }
 

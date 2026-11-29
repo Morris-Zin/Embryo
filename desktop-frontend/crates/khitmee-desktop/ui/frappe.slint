@@ -337,6 +337,7 @@ export component FrappeFormView inherits Rectangle {
     property <length> banner-offset: root.show-submit-banner ? 42px : 0px;
     property <length> content-top: (root.tabs.length > 0 ? 90px : 48px) + root.banner-offset;
     callback nav-selected(int);
+    callback tab-selected(int);
     callback back-to-list();
 
     FrappeShell {
@@ -358,6 +359,7 @@ export component FrappeFormView inherits Rectangle {
             border-width: tab.active ? 2px : 0px;
             accessible-role: AccessibleRole.tab;
             accessible-label: tab.label;
+            TouchArea { clicked => { root.tab-selected(index); } }
             Text { width: parent.width; height: 24px; text: tab.label; color: tab.active ? FrappeTokens.text-strong : FrappeTokens.text; font-family: "Inter"; font-size: 13px; font-weight: tab.active ? 500 : 420; horizontal-alignment: center; }
         }
         Rectangle { x: 897px; y: 48px; width: 283px; height: root.height - 48px; background: FrappeTokens.surface; border-color: FrappeTokens.border; border-width: 1px; }

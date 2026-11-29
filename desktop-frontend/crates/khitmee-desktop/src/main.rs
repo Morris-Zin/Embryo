@@ -56,6 +56,8 @@ struct PilotState {
     frappe_filter_signature: String,
     frappe_sort_field: String,
     frappe_sort_ascending: bool,
+    frappe_active_tab: usize,
+    frappe_current_document: String,
     frappe_list_fields: Vec<String>,
     frappe_limit: usize,
 }
@@ -2864,6 +2866,11 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
         }
     }
 
+    let active_tab = if tabs.is_empty() { 0 } else { state.frappe_active_tab.min(tabs.len() - 1) };
+    for (index, tab) in tabs.iter_mut().enumerate() {
+        tab.active = index == active_tab;
+    }
+
     let base_x = 310.0;
     let content_width = 548.0;
     let column_gap = 28.0;
@@ -2873,10 +2880,11 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
     // number of columns is therefore metadata-driven per section rather than a
     // renderer-wide constant.
     let mut layout_sections: Vec<(Option<serde_json::Value>, Vec<Vec<serde_json::Value>>, Option<serde_json::Value>)> = Vec::new();
+    let mut tab_layouts: Vec<Vec<(Option<serde_json::Value>, Vec<Vec<serde_json::Value>>, Option<serde_json::Value>)>> = vec![Vec::new(); tabs.len().max(1)];
+    let mut current_tab_index = 0usize;
     let mut current_section: Option<serde_json::Value> = None;
     let mut current_columns: Vec<Vec<serde_json::Value>> = vec![Vec::new()];
     let mut current_table: Option<serde_json::Value> = None;
-    let mut seen_content = false;
 
     fn finish_frappe_layout_section(
         layout_sections: &mut Vec<(Option<serde_json::Value>, Vec<Vec<serde_json::Value>>, Option<serde_json::Value>)>,
@@ -2905,8 +2913,18 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
             .and_then(|value| value.as_str())
             .unwrap_or_default();
         if fieldtype == "Tab Break" {
-            if seen_content {
-                break;
+            finish_frappe_layout_section(
+                &mut layout_sections,
+                &mut current_section,
+                &mut current_columns,
+                &mut current_table,
+            );
+            if !layout_sections.is_empty() {
+                tab_layouts[current_tab_index].append(&mut layout_sections);
+            }
+            let label = field.get("label").and_then(|value| value.as_str()).unwrap_or("Details");
+            if let Some(index) = tabs.iter().position(|tab| tab.label.as_str() == label) {
+                current_tab_index = index;
             }
             continue;
         }
@@ -2927,7 +2945,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
         }
         if matches!(fieldtype, "Table" | "Table MultiSelect") {
             current_table = Some(field.clone());
-            break;
+            continue;
         }
         let section_hidden = current_section
             .as_ref()
@@ -2964,7 +2982,6 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
         }
         let column_index = current_columns.len() - 1;
         current_columns[column_index].push(field.clone());
-        seen_content = true;
     }
     finish_frappe_layout_section(
         &mut layout_sections,
@@ -2972,6 +2989,10 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
         &mut current_columns,
         &mut current_table,
     );
+    if !layout_sections.is_empty() {
+        tab_layouts[current_tab_index].append(&mut layout_sections);
+    }
+    let layout_sections = std::mem::take(&mut tab_layouts[active_tab]);
 
     let mut sections = Vec::new();
     let mut fields = Vec::new();
@@ -3322,6 +3343,8 @@ fn main() -> Result<(), slint::PlatformError> {
         frappe_filter_signature: String::new(),
         frappe_sort_field: String::new(),
         frappe_sort_ascending: false,
+        frappe_active_tab: 0,
+        frappe_current_document: String::new(),
         frappe_list_fields: Vec::new(),
         frappe_limit: 20,
     }));
@@ -4037,12 +4060,28 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    app.on_frappe_tab_selected({
+        let app = app.as_weak();
+        let state = state.clone();
+        move |index| {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            state.frappe_active_tab = index as usize;
+            let document = state.frappe_current_document.clone();
+            if !document.is_empty() {
+                refresh_frappe_form(&app, &mut state, &document);
+            }
+        }
+    });
+
     app.on_frappe_open_row({
         let app = app.as_weak();
         let state = state.clone();
         move |name| {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
+            state.frappe_active_tab = 0;
+            state.frappe_current_document = name.to_string();
             refresh_frappe_form(&app, &mut state, name.as_str());
             app.set_current_screen(6);
         }
