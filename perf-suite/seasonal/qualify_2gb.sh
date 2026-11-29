@@ -52,7 +52,8 @@ Options:
   --app-tree PATH                               Clean git checkout containing apps/khitmee_ops (default this checkout)
   --app-ref REF                                 Commit/ref inside --app-tree to deploy (default HEAD)
   --preflight                                   Run one idle end-to-end request of each class, then stop before load
-  --oracle-command CMD                          Paired stock-oracle command; must write oracle-evidence.json in the artifact dir
+  --oracle-command CMD                          Paired stock-oracle command; writes oracle-evidence.json in the artifact dir
+                                               Steady runs also require csv-export-verification.json from the issue-28 CSV verifier
   --cgroup-parent PATH                          ADR parent cgroup to attest (default /sys/fs/cgroup/khitmeeperf.slice)
   --environment-attestation PATH                Owner-attested host environment JSON
 

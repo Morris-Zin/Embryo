@@ -100,7 +100,15 @@ function buildScenarios() {
     exec: 'invoiceDetailReader',
   };
   if (settings.enableExport) {
-    scenarios.full_year_export = {
+    scenarios.full_year_export = settings.steadyTargetRate ? {
+      executor: 'shared-iterations',
+      vus: 1,
+      iterations: 1,
+      maxDuration: totalDuration,
+      startTime: '0s',
+      gracefulStop: '0s',
+      exec: 'fullYearExportWorker',
+    } : {
       executor: 'constant-vus',
       vus: 1,
       duration: totalDuration,

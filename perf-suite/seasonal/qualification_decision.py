@@ -4,6 +4,7 @@
 import argparse
 import json
 import pathlib
+import re
 import sys
 
 REQUIRED_ORACLE_CHECKS = {
@@ -93,6 +94,30 @@ def oracle_evidence_ok(evidence, run_id):
     return True, ''
 
 
+def cold_export_parity_ok(receipt, events):
+    starts = [event for event in events if event.get('event') == 'export_start']
+    completions = [event for event in events if event.get('event') == 'export_complete']
+    if len(starts) != 1 or len(completions) != 1:
+        return False, 'steady workload must start and finish exactly one full-year export'
+    start, complete = starts[0], completions[0]
+    if not start.get('export_cycle') or start['export_cycle'] != complete.get('export_cycle'):
+        return False, 'cold export completion does not match the export started in the workload'
+    if receipt.get('schema_version') != 'original-export-csv-verification-v1' or not all(
+        receipt.get(key) is True for key in ('passed', 'header_exact', 'row_count_exact')
+    ) or (receipt.get('logical_comparison') or {}).get('passed') is not True:
+        return False, 'missing or failing issue-28 stock CSV comparison receipt'
+    filters = receipt.get('filters') or {}
+    if filters.get('group_by') != 'Invoice' or complete.get('window_scope') != 'full_year' or any(
+        not complete.get(f'window_{key}') or filters.get(key) != complete[f'window_{key}']
+        for key in ('from_date', 'to_date')
+    ):
+        return False, 'stock CSV comparison window differs from the measured full-year export'
+    digest = str(complete.get('sha256') or '')
+    if not re.fullmatch(r'[0-9a-f]{64}', digest) or (receipt.get('actual_csv') or {}).get('sha256') != digest:
+        return False, 'stock CSV comparison was run against a different candidate export'
+    return True, ''
+
+
 def acceptance_config_ok(k6_config):
     phases = k6_config.get('phases') or []
     baseline = next((row for row in phases if row.get('phase') == 'baseline' or row.get('name') == 'baseline'), {})
@@ -134,13 +159,14 @@ def decide(artifact_dir, workload_exit, run_id, seasonal_profile, preflight=Fals
     environment = load_json(artifact / 'environment-attestation.json')
     k6_log = artifact / 'k6.log'
 
-    # Parse only the public config event; requiring the whole file keeps a missing
-    # copied log fail-closed without depending on k6 internals here.
     k6_config = {}
+    k6_events = []
     try:
         sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
         import verify_run
-        k6_config = verify_run.parse_events(k6_log).get('config') or {}
+        k6_evidence = verify_run.parse_events(k6_log)
+        k6_config = k6_evidence.get('config') or {}
+        k6_events = k6_evidence['events']
     except Exception:
         k6_config = {}
 
@@ -174,6 +200,11 @@ def decide(artifact_dir, workload_exit, run_id, seasonal_profile, preflight=Fals
     if not oracle_command_ok:
         oracle_ok = False
         oracle_problem = 'paired oracle command missing or exited nonzero'
+    csv_parity_ok = None
+    if k6_config.get('steady_target_rate'):
+        csv_parity_ok, csv_problem = cold_export_parity_ok(
+            load_json(artifact / 'csv-export-verification.json'), k6_events,
+        )
     acceptance_ok, acceptance_problems = acceptance_config_ok(k6_config)
     acceptance_profile_ok = seasonal_profile == 'acceptance' and not preflight and acceptance_ok
     managers_enabled = k6_config.get('managers_enabled') is True
@@ -196,6 +227,8 @@ def decide(artifact_dir, workload_exit, run_id, seasonal_profile, preflight=Fals
         evidence_problems.append('ADR guest envelope attestation missing, failed, or changed')
     if not oracle_ok:
         evidence_problems.append(oracle_problem)
+    if csv_parity_ok is False:
+        evidence_problems.append(csv_problem)
     load_generator_ok = load_generator.get('schema_version') == 'seasonal-load-generator-attestation-v1' and load_generator.get('passed') is True and load_generator.get('off_guest') is True
     if not load_generator_ok:
         evidence_problems.append('off-guest k6 load-generator attestation missing, failed, or diagnostic only')
@@ -284,6 +317,7 @@ def decide(artifact_dir, workload_exit, run_id, seasonal_profile, preflight=Fals
         'managers_enabled': managers_enabled,
         'guest_attestation_ok': guest_attestation_ok,
         'oracle_evidence_ok': oracle_ok,
+        'cold_export_parity_ok': csv_parity_ok,
         'load_generator_ok': load_generator_ok,
         'load_generator_attestation': load_generator.get('attestation'),
         'load_generator_endpoint': load_generator.get('generator_endpoint'),
