@@ -24,6 +24,11 @@ export const seasonalExportDuration = new Trend('seasonal_export_duration', true
 export const seasonalExportBytes = new Counter('seasonal_export_bytes');
 export const seasonalExportRows = new Counter('seasonal_export_rows');
 export const seasonalDetailFallbacks = new Counter('seasonal_detail_fallbacks');
+export const acceptanceLatency = new Trend('acceptance_latency', true);
+export const confirmationLatency = new Trend('confirmation_latency', true);
+export const saleStatusPolls = new Counter('sale_status_polls');
+export const saleTerminalFailure = new Counter('sale_terminal_failure');
+export const saleStatusUnresolved = new Counter('sale_status_unresolved');
 
 export const voucherThresholds = {
   search_duration: ['p(95)<300'],

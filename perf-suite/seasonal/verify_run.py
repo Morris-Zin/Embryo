@@ -251,9 +251,49 @@ class Reconciler:
         self.defects = []
         self.warnings = []
         self.by_type = defaultdict(lambda: {"started": 0, "found": 0, "missing": 0, "duplicates": 0, "confirmed": 0, "unknown": 0})
+        self.sale_acceptances = defaultdict(list)
+        self.sale_terminals = defaultdict(list)
+        self.voucher_terminal_events = defaultdict(list)
+        for event in events.get("events", []):
+            client_id = str(event.get("client_voucher_id") or "")
+            if not client_id:
+                continue
+            if event.get("event") == "sale_accepted":
+                self.sale_acceptances[client_id].append(event)
+            elif event.get("event") == "sale_terminal":
+                self.sale_terminals[client_id].append(event)
+            elif event.get("event") in {"voucher_complete", "voucher_reject", "voucher_unknown"}:
+                self.voucher_terminal_events[client_id].append(event)
+        self.background_rows = []
+        self.background_defects = []
 
     def defect(self, kind, client_id, detail):
         self.defects.append({"kind": kind, "client_voucher_id": client_id, "detail": detail})
+
+    def background_defect(self, kind, client_id, detail):
+        self.defect(kind, client_id, detail)
+        self.background_defects.append({"kind": kind, "client_voucher_id": client_id, "detail": detail})
+
+    def background_sale_evidence(self, client_id, start):
+        if str(start.get("type") or "") != "sale" or int(start.get("line_count") or 0) < 100:
+            return None
+        accepts = self.sale_acceptances.get(client_id, [])
+        terminals = self.sale_terminals.get(client_id, [])
+        outcomes = self.voucher_terminal_events.get(client_id, [])
+        if len(accepts) != 1:
+            self.background_defect("acceptance_event_count", client_id, f"observed {len(accepts)} sale_accepted events")
+        if len(terminals) != 1:
+            self.background_defect("terminal_event_count", client_id, f"observed {len(terminals)} sale_terminal events")
+        if len(outcomes) != 1:
+            self.background_defect("voucher_outcome_count", client_id, f"observed {len(outcomes)} voucher terminal events")
+        terminal = terminals[0] if len(terminals) == 1 else {}
+        return {
+            "accepted": len(accepts),
+            "terminal_events": len(terminals),
+            "terminal_status": str(terminal.get("terminal_status") or ""),
+            "terminal": terminal,
+            "outcome": outcomes[0] if len(outcomes) == 1 else {},
+        }
 
     def document_refs(self, client_id, voucher_type):
         if voucher_type in {"sale", "transfer"}:
@@ -329,6 +369,7 @@ class Reconciler:
             if not expected_doctype:
                 self.defect("unknown_voucher_type", client_id, f"type {voucher_type!r} is not part of the seasonal contract")
                 continue
+            background = self.background_sale_evidence(client_id, start)
             refs = self.document_refs(client_id, voucher_type)
             unique = {}
             for ref in refs:
@@ -339,8 +380,12 @@ class Reconciler:
                 type_stats["unknown"] += 1
             if not refs:
                 type_stats["missing"] += 1
+                if background and background["terminal_status"] in {"failed", "needs_review"} and background["terminal_events"] == 1:
+                    continue
                 if client_id in completed:
                     self.defect("missing_document", client_id, f"client confirmed {expected_doctype}, but no independent database document was found")
+                elif background:
+                    self.background_defect("missing_terminal_document", client_id, f"large sale has no independent database document and terminal_status={background['terminal_status'] or 'missing'}")
                 continue
             type_stats["found"] += 1
             if len(refs) > 1:
@@ -356,6 +401,8 @@ class Reconciler:
                 continue
             if str(ref.get("docstatus", "1")) not in {"1", "1.0"}:
                 self.defect("docstatus_not_submitted", client_id, f"{ref['doctype']} {ref['name']} docstatus={ref.get('docstatus')}")
+            if background and background["terminal_status"] == "failed":
+                self.background_defect("terminal_document_conflict", client_id, f"terminal failed but database document {ref['name']} exists")
             completion = completed.get(client_id)
             if completion:
                 type_stats["confirmed"] += 1
@@ -370,6 +417,18 @@ class Reconciler:
             expected_lines = int(start.get("line_count") or 0)
             self.check_document_row_count(client_id, start, expected_doctype, ref["name"])
             self.check_ledgers(client_id, expected_doctype, ref["name"], expected_lines)
+            if background:
+                stock_row = self.ledger_row("stock_ledger", expected_doctype, ref["name"]) if expected_doctype in STOCK_LEDGER_TYPES else None
+                gl_row = self.ledger_row("gl_entries", expected_doctype, ref["name"]) if expected_doctype in GL_TYPES else None
+                self.background_rows.append({
+                    "client_voucher_id": client_id,
+                    "terminal_status": background["terminal_status"],
+                    "voucher_no": ref["name"],
+                    "child_count": self.child_count(expected_doctype, ref["name"]),
+                    "stock_ledger_count": int(float(row_value(stock_row or [], 1, "0") or 0)),
+                    "gl_count": int(float(row_value(gl_row or [], 1, "0") or 0)),
+                    "completion_event": client_id in completed,
+                })
             if expected_doctype == "Purchase Invoice":
                 self.check_purchase_invoice_link(client_id, ref["name"])
         return {
@@ -377,6 +436,10 @@ class Reconciler:
             "defects": self.defects,
             "warnings": self.warnings,
             "by_type": dict(sorted(self.by_type.items())),
+            "background_posting": {
+                "rows": self.background_rows,
+                "defects": self.background_defects,
+            },
         }
 
 

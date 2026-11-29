@@ -16,6 +16,10 @@ import os
 from pathlib import Path
 import stat
 import sys
+from collections import Counter
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "seasonal"))
+import csv_export_compare
 
 # Derived from the independently streamed full-year native-stock checkpoint.
 # Its exact checkpoint bytes bind the fixture, filters, actor, columns and row order.
@@ -165,6 +169,86 @@ def diagnose_first_row_mismatch(csv_path: Path, checkpoint: dict, rows_path: Pat
     return None
 
 
+def csv_cell_text(value):
+    if value is None:
+        return ""
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return str(value)
+
+
+def row_digest(values):
+    return hashlib.sha256(serialize_csv_record(values)).hexdigest()
+
+
+def logical_csv_compare(csv_path: Path, checkpoint: dict, rows_path: Path, fieldnames, currency_precision=2):
+    """Stream both sides and apply the issue-28 multiset/currency rule.
+
+    Detail row identity remains exact through the canonical CSV serialization of
+    the full row.  Only ordering is relaxed.  Total rows are numeric at currency
+    precision; headers and column widths remain exact.
+    """
+    columns = checkpoint.get("columns") or []
+    expected_header = [str(value) for value in column_headers(columns)]
+    expected_details = Counter()
+    expected_totals = []
+    expected_width = len(expected_header)
+    expected_bad_widths = 0
+    for row in iter_rows_artifact(rows_path, checkpoint):
+        values = [csv_cell_text(value) for value in row_values(row, fieldnames)]
+        if len(values) != expected_width:
+            expected_bad_widths += 1
+        if csv_export_compare.is_total_row(values):
+            expected_totals.append(csv_export_compare.canonical_total_row(values, currency_precision))
+        else:
+            expected_details[row_digest(values)] += 1
+
+    actual_details = Counter()
+    actual_totals = []
+    actual_bad_widths = []
+    actual_row_count = 0
+    with csv_path.open("r", encoding="utf-8", newline="") as handle:
+        reader = csv.reader(handle)
+        try:
+            actual_header = next(reader)
+        except StopIteration:
+            actual_header = []
+        for row in reader:
+            actual_row_count += 1
+            if len(row) != expected_width:
+                actual_bad_widths.append(actual_row_count)
+            if csv_export_compare.is_total_row(row):
+                actual_totals.append(csv_export_compare.canonical_total_row(row, currency_precision))
+            else:
+                actual_details[row_digest(row)] += 1
+
+    missing = expected_details - actual_details
+    extra = actual_details - expected_details
+    mismatches = []
+    if actual_header != expected_header:
+        mismatches.append({"kind": "header_mismatch", "expected": expected_header, "actual": actual_header})
+    if expected_bad_widths:
+        mismatches.append({"kind": "column_count_mismatch", "side": "expected", "count": expected_bad_widths, "expected_columns": expected_width})
+    if actual_bad_widths:
+        mismatches.append({"kind": "column_count_mismatch", "side": "actual", "row_indexes": actual_bad_widths[:20], "expected_columns": expected_width})
+    if missing:
+        mismatches.append({"kind": "detail_rows_missing", "count": sum(missing.values()), "row_sha256": sorted(missing)[:20]})
+    if extra:
+        mismatches.append({"kind": "detail_rows_extra", "count": sum(extra.values()), "row_sha256": sorted(extra)[:20]})
+    if actual_totals != expected_totals:
+        mismatches.append({"kind": "total_row_mismatch", "expected": [list(row) for row in expected_totals], "actual": [list(row) for row in actual_totals]})
+    return {
+        "passed": not mismatches,
+        "comparison_mode": csv_export_compare.COMPARISON_MODE,
+        "currency_precision": currency_precision,
+        "detail_rows_compared": sum(expected_details.values()),
+        "total_rows_compared": len(expected_totals),
+        "actual_data_rows": actual_row_count,
+        "header_exact": actual_header == expected_header,
+        "mismatches": mismatches,
+    }
+
+
 def validate_headers(headers_path: Path, filters: dict):
     if headers_path is None:
         return {"checked": False}
@@ -238,13 +322,25 @@ def main() -> int:
             actual_row_count = sum(1 for _row in reader)
     row_count_exact = actual_row_count == checkpoint.get("row_count") == expected_rows
 
-    if not exact_bytes:
-        first_mismatch = diagnose_first_row_mismatch(csv_path, checkpoint, rows_path, fieldnames)
+    if exact_bytes:
+        logical_comparison = {
+            "passed": True,
+            "comparison_mode": csv_export_compare.COMPARISON_MODE,
+            "detail_rows_compared": expected_rows,
+            "total_rows_compared": 0,
+            "actual_data_rows": actual_row_count,
+            "header_exact": True,
+            "mismatches": [],
+            "note": "byte identity implies the logical comparison",
+        }
+    else:
+        logical_comparison = logical_csv_compare(csv_path, checkpoint, rows_path, fieldnames)
+        first_mismatch = (logical_comparison.get("mismatches") or [None])[0]
 
     headers_result = validate_headers(Path(args.headers_json), filters) if args.headers_json else {"checked": False}
     failures = []
-    if not exact_bytes:
-        failures.append("downloaded CSV bytes differ from independent native-stock ordered rows")
+    if not logical_comparison.get("passed"):
+        failures.append("downloaded CSV failed issue-28 multiset/currency-precision comparison")
     if not row_count_exact:
         failures.append("downloaded CSV row count differs from native-stock checkpoint")
     if not header_exact:
@@ -262,17 +358,18 @@ def main() -> int:
         "native_stock_artifact_identity": artifact_identity,
         "native_reference_reused": reuse_native_reference,
         "filters": filters,
-        "comparison_mode": "exact byte-for-byte CSV rows and ordering generated from unmodified ERPNext native-stock detail checkpoint",
+        "comparison_mode": csv_export_compare.COMPARISON_MODE,
         "expected_csv": {"sha256": expected_sha, "bytes": expected_bytes, "data_rows": expected_rows},
         "expected_csv_pin": {"sha256": args.expected_sha256, "bytes": args.expected_bytes},
         "actual_csv": {"sha256": actual_sha, "bytes": actual_bytes, "data_rows": actual_row_count},
         "header_exact": header_exact,
         "row_count_exact": row_count_exact,
         "exact_bytes": exact_bytes,
+        "logical_comparison": logical_comparison,
         "headers": headers_result,
         "first_mismatch": first_mismatch,
         "failures": failures,
-        "memory_bound": "streams the compressed native-stock rows and downloaded CSV; does not materialize full detail rows",
+        "memory_bound": "streams both sides and stores only per-row digests/counts plus total rows; does not materialize full detail rows",
     }
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")

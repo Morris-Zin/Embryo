@@ -1361,5 +1361,143 @@ class QualifyEntryPointTests(unittest.TestCase):
             self.assertEqual(result["qualified"], "NO-GO")
 
 
+
+class Adr0008BackgroundPostingTests(unittest.TestCase):
+    def fixture(self, name):
+        return json.loads((ROOT / "fixtures" / "real" / name).read_text(encoding="utf-8"))
+
+    def evaluator_module(self):
+        import sys
+        k6_dir = str((ROOT.parent / "k6").resolve())
+        if k6_dir not in sys.path:
+            sys.path.insert(0, k6_dir)
+        spec = importlib.util.spec_from_file_location("evaluate_seasonal_adr0008", ROOT.parent / "k6" / "evaluate_seasonal.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_real_shaped_tagged_metric_parsing_and_terminal_counts(self):
+        import background_posting
+        summary = self.fixture("adr0008-k6-summary.json")
+        acceptance = background_posting.large_basket_metric_rows(summary, "acceptance_latency")
+        confirmation = background_posting.large_basket_metric_rows(summary, "confirmation_latency")
+        self.assertEqual(len(acceptance), 3)
+        self.assertEqual(len(confirmation), 3)
+        self.assertEqual({row["phase"] for row in acceptance}, {"baseline", "margin", "recovery"})
+        self.assertTrue(all(row["line_count"] == 200 for row in acceptance))
+        self.assertAlmostEqual(next(row for row in acceptance if row["phase"] == "baseline")["p95"], 920)
+        polls, _rows = background_posting.tagged_counter_total(summary, "sale_status_polls", voucher_type="sale", line_count="200")
+        self.assertEqual(polls, 8)
+        failures = background_posting.terminal_failure_counts(summary)
+        self.assertEqual(failures[("failed", "stock_unavailable")], 1)
+        self.assertEqual(failures[("needs_review", "needs_review")], 1)
+
+    def test_large_basket_sla_verdict_is_inclusive_and_fails_closed_when_missing(self):
+        evaluator = self.evaluator_module()
+        events = self.fixture("adr0008-events.json")["events"]
+        summary = self.fixture("adr0008-k6-summary.json")
+        gate = evaluator.large_basket_latency_gate("Large-basket acceptance p95", {"events": events}, summary, "acceptance_latency", 1500.0)
+        self.assertEqual(gate.status, "PASS", gate)
+        for metric in summary["metrics"].values():
+            values = metric.get("values") or {}
+            if values.get("p(95)") == 1490:
+                values["p(95)"] = 1500
+        boundary = evaluator.large_basket_latency_gate("Large-basket acceptance p95", {"events": events}, summary, "acceptance_latency", 1500.0)
+        self.assertEqual(boundary.status, "PASS", boundary)
+        missing = evaluator.large_basket_latency_gate("Large-basket confirmation p95", {"events": events}, {"metrics": {}}, "confirmation_latency", 10000.0)
+        self.assertEqual(missing.status, "FAIL")
+        self.assertIn("n=0", missing.observed)
+
+    def test_contract_shaped_acceptance_terminal_receipt_correlation(self):
+        import background_posting
+        events = self.fixture("adr0008-events.json")["events"]
+        contract = self.fixture("adr0008-contract-examples.json")
+        self.assertEqual(contract["accepted_202"]["status"], "pending")
+        self.assertIn("get_sale_status", contract["accepted_202"]["status_url"])
+        result = background_posting.correlate_background_sales({"events": events})
+        self.assertTrue(result["passed"], result["defects"])
+        self.assertEqual(result["counts"]["terminal_posted"], 2)
+        self.assertEqual(result["counts"]["terminal_failed"], 1)
+
+        broken = [dict(event) for event in events]
+        for event in broken:
+            if event.get("event") == "sale_terminal" and event.get("client_voucher_id") == "K6S-test-large-a":
+                event["terminal_status"] = "posting"
+        invalid = background_posting.correlate_background_sales({"events": broken})
+        self.assertFalse(invalid["passed"])
+        self.assertIn("invalid_terminal_status", {defect["kind"] for defect in invalid["defects"]})
+
+        verification = {"background_posting": {"rows": [
+            {"client_voucher_id": "K6S-test-large-a", "stock_ledger_count": 200, "gl_count": 2},
+            {"client_voucher_id": "K6S-test-large-b", "stock_ledger_count": 200, "gl_count": 2},
+        ], "defects": []}}
+        ledgered = background_posting.correlate_background_sales({"events": events}, verification=verification, require_ledger=True)
+        self.assertTrue(ledgered["passed"], ledgered["defects"])
+        missing_ledger = background_posting.correlate_background_sales({"events": events}, verification={"background_posting": {"rows": [], "defects": []}}, require_ledger=True)
+        self.assertFalse(missing_ledger["passed"])
+        self.assertIn("ledger_correlation_missing", {defect["kind"] for defect in missing_ledger["defects"]})
+
+    def test_queue_report_reports_age_backlog_slope_and_post_load_drain(self):
+        import background_posting
+        events = self.fixture("adr0008-events.json")["events"]
+        report = background_posting.queue_report({"events": events})
+        self.assertEqual(report["accepted"], 3)
+        self.assertEqual(report["terminal"], 3)
+        self.assertEqual(report["unresolved"], 0)
+        self.assertEqual(report["backlog_peak"], 3)
+        self.assertAlmostEqual(report["drain_time_seconds"], 1.0)
+        self.assertEqual(report["max_queue_age_seconds"], 3.2)
+        self.assertIsInstance(report["backlog_slope_per_minute"], float)
+
+    def test_independent_verifier_correlates_large_sale_ledger_rows(self):
+        import verify_run
+        raw_events = self.fixture("adr0008-events.json")["events"]
+        events = verify_run.normalize_events(raw_events) if hasattr(verify_run, "normalize_events") else None
+        if events is None:
+            events = {
+                "events": raw_events,
+                "config": raw_events[0]["config"],
+                "started": {e["client_voucher_id"]: e for e in raw_events if e.get("event") == "voucher_start"},
+                "completed": {e["client_voucher_id"]: e for e in raw_events if e.get("event") == "voucher_complete"},
+                "rejected": {e["client_voucher_id"]: e for e in raw_events if e.get("event") == "voucher_reject"},
+                "unknown": {},
+            }
+        db_rows = {
+            "idempotency": {
+                "K6S-test-large-a": [{"doctype": "Sales Invoice", "name": "SINV-0000"}],
+                "K6S-test-large-b": [{"doctype": "Sales Invoice", "name": "SINV-0001"}],
+            },
+            "purchase_receipts": {},
+            "purchase_invoices": {},
+            "child_counts": {("Sales Invoice", "SINV-0000"): ["SINV-0000", "200"], ("Sales Invoice", "SINV-0001"): ["SINV-0001", "200"]},
+            "stock_ledger": {("Sales Invoice", "SINV-0000"): ["SINV-0000", "200", "-200"], ("Sales Invoice", "SINV-0001"): ["SINV-0001", "200", "-200"]},
+            "gl_entries": {("Sales Invoice", "SINV-0000"): ["SINV-0000", "2", "0"], ("Sales Invoice", "SINV-0001"): ["SINV-0001", "2", "0"]},
+            "purchase_invoice_links": {},
+        }
+        outcome = verify_run.Reconciler(events, db_rows).reconcile()
+        self.assertTrue(outcome["passed"], outcome["defects"])
+        rows = outcome["background_posting"]["rows"]
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(row["stock_ledger_count"] == 200 and row["gl_count"] == 2 for row in rows))
+
+    def test_issue28_csv_multiset_and_currency_precision_rules(self):
+        import csv_export_compare
+        expected = "Item,Qty,Amount\nA,1,10.004\nB,2,20.00\nA,1,10.004\nTotal,3,30.004\n"
+        reordered = "Item,Qty,Amount\nB,2,20.00\nA,1,10.004\nA,1,10.004\nTotal,3,30.0049\n"
+        result = csv_export_compare.compare_csv_text(expected, reordered, currency_precision=2)
+        self.assertTrue(result["passed"], result["mismatches"])
+        self.assertIn("order-insensitive multiset", result["comparison_mode"])
+
+        missing_duplicate = "Item,Qty,Amount\nB,2,20.00\nA,1,10.004\nTotal,3,30.00\n"
+        duplicate_result = csv_export_compare.compare_csv_text(expected, missing_duplicate, currency_precision=2)
+        self.assertFalse(duplicate_result["passed"])
+        self.assertIn("detail_rows_missing", {row["kind"] for row in duplicate_result["mismatches"]})
+
+        header_changed = reordered.replace("Amount", "Grand Total", 1)
+        header_result = csv_export_compare.compare_csv_text(expected, header_changed, currency_precision=2)
+        self.assertFalse(header_result["passed"])
+        self.assertIn("header_mismatch", {row["kind"] for row in header_result["mismatches"]})
+
+
 if __name__ == "__main__":
     unittest.main()

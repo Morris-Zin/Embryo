@@ -893,6 +893,8 @@ for (const role of ['WAREHOUSE', 'MONTHLY', 'DETAIL', 'EXPORT']) {{
 const planModule = await import('{plan_uri}');
 const context = {json.dumps(self.context())};
 const plan = planModule.buildSeasonalPlan(__ENV, context);
+const env100 = Object.assign({{}}, __ENV, {{SEASONAL_REGULAR_VOUCHERS_PER_MINUTE: '100'}});
+const plan100 = planModule.buildSeasonalPlan(env100, context);
 const baseline = plan.segments[0];
 const perMinute = {{}};
 for (const entry of baseline.template) perMinute[entry.mixKey] = (perMinute[entry.mixKey] || 0) + 1;
@@ -904,6 +906,10 @@ console.log(JSON.stringify({{
   lines: lines.length,
   distinct: new Set(lines.map((line) => line.item_code)).size,
   rate88: baseline.regularRate.rate,
+  rate100: plan100.segments[0].regularRate.rate,
+  timeUnit100: plan100.segments[0].regularRate.timeUnit,
+  marginRate100: plan100.segments[1].regularRate.rate,
+  marginTimeUnit100: plan100.segments[1].regularRate.timeUnit,
   publicConfig: planModule.publicPlanConfig(plan),
   retryClasses: ['sale_small', 'sale_large', 'transfer', 'purchase_receipt', 'purchase_invoice'].filter(
     mixKey => planModule.retryWitness({{segment: 'baseline', minute: 0, sequence: 0, mixKey}})),
@@ -918,6 +924,8 @@ console.log(JSON.stringify({{
         self.assertEqual(payload["retryClasses"], ["sale_small", "transfer", "purchase_receipt", "purchase_invoice"])
         self.assertFalse(payload["secondRetry"])
         self.assertEqual(payload["rate88"], 88)
+        self.assertEqual((payload["rate100"], payload["timeUnit100"]), (2200, "22m"))
+        self.assertEqual((payload["marginRate100"], payload["marginTimeUnit100"]), (11000, "88m"))
         self.assertEqual(payload["perMinute"]["sale_small"], 54)
         self.assertEqual(payload["perMinute"]["sale_medium"], 16)
         self.assertEqual(payload["perMinute"]["sale_large"], 4)
@@ -1307,6 +1315,37 @@ console.log(JSON.stringify({
         self.assertEqual(payload["loggedSearchUxMs"], 325)
         self.assertIn("const uxStart = Date.now();\n  sleepForSimulatedRtt(1);\n  const serverStart = Date.now();", report_source)
         self.assertIn("const uxStart = Date.now();\n  sleepForSimulatedRtt(1);\n  const serverStart = Date.now();", search_source)
+
+    def test_background_sale_contract_is_wired_in_runtime_and_scenario(self):
+        runtime = (ROOT / "lib/seasonal_runtime.js").read_text(encoding="utf-8")
+        scenario = (ROOT / "scenarios/seasonal.js").read_text(encoding="utf-8")
+        self.assertIn("built.payload.displayed_terms = displayedTerms(lines)", runtime)
+        self.assertIn("sleep(retryAfterSeconds(lastResponse));", runtime)
+        self.assertIn("endpointClass: 'cashier_status'", runtime)
+        self.assertIn("event: 'sale_accepted'", runtime)
+        self.assertIn("event: 'sale_terminal'", runtime)
+        self.assertIn("acceptanceLatency.add", runtime)
+        self.assertIn("confirmationLatency.add", runtime)
+        self.assertIn("sale_terminal_failure{terminal_status:failed,error_code:", scenario)
+        self.assertIn("acceptance_latency{phase:${phase},voucher_type:sale,line_count:200}", scenario)
+        self.assertIn("confirmation_latency{phase:${phase},voucher_type:sale,line_count:200}", scenario)
+
+        start = runtime.index("function moneyText")
+        end = runtime.index("function responseHeader", start)
+        function_source = runtime[start:end]
+        script = function_source + r"""
+const lines = [
+  { item_code: 'A', qty: 2, rate: 12.5, uom: 'Nos' },
+  { item_code: 'B', qty: 1.5, rate: 3, uom: 'Nos' },
+];
+console.log(JSON.stringify(displayedTerms(lines)));
+"""
+        node = shutil.which("node") or shutil.which("node.exe")
+        if not node:
+            self.skipTest("node is unavailable")
+        result = subprocess.run([node, "--input-type=module", "-"], input=script, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {"rates": ["12.50", "3.00"], "amounts": ["25.00", "4.50"], "total": "29.50"})
 
     def test_exact_open_arrival_schedule_uses_iteration_in_test(self):
         source = (ROOT / "scenarios/seasonal.js").read_text(encoding="utf-8")

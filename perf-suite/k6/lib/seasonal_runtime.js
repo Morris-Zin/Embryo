@@ -5,6 +5,8 @@ import crypto from 'k6/crypto';
 import { getMethod, getResource, getResourceRequest, postMethod, postMethodRequest } from './auth.js';
 import { sleepForSimulatedRtt } from './latency.js';
 import {
+  acceptanceLatency,
+  confirmationLatency,
   errorRate,
   errors,
   reportDuration,
@@ -24,6 +26,9 @@ import {
   seasonalVoucherRetried,
   seasonalVoucherStarted,
   seasonalVoucherUnknown,
+  saleStatusPolls,
+  saleStatusUnresolved,
+  saleTerminalFailure,
   submitDuration,
   submitServerDuration,
 } from './metrics.js';
@@ -305,6 +310,9 @@ export function buildSeasonalWorkPayload(plan, work, overrides = {}) {
       payment_mode: manifestContext.paymentMode || 'Cash',
       printer_type: 'voucher',
     };
+    if (isBackgroundSaleWork(effective, settings)) {
+      built.payload.displayed_terms = displayedTerms(lines);
+    }
   } else if (effective.type === 'transfer') {
     built.payload = {
       client_voucher_id: clientVoucherId,
@@ -423,6 +431,407 @@ function endpointFor(type) {
   }
   throw new Error(`Unsupported direct seasonal endpoint type '${type}'`);
 }
+
+function isBackgroundSaleWork(work, settings) {
+  const cutoff = settings && settings.backgroundSaleMinLines ? settings.backgroundSaleMinLines : 100;
+  return work && work.type === 'sale' && Number(work.lineCount || 0) >= cutoff;
+}
+
+function moneyText(value, label) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) {
+    throw new Error(`displayed_terms ${label} is not a finite number: ${value}`);
+  }
+  return number.toFixed(2);
+}
+
+function displayedTerms(lines) {
+  let total = 0;
+  const rates = [];
+  const amounts = [];
+  (lines || []).forEach((line, index) => {
+    const rate = Number(line.rate);
+    const qty = Number(line.qty);
+    if (!Number.isFinite(rate) || !Number.isFinite(qty)) {
+      throw new Error(`displayed_terms row ${index + 1} lacks finite qty/rate`);
+    }
+    const amount = qty * rate;
+    rates.push(moneyText(rate, `row ${index + 1} rate`));
+    amounts.push(moneyText(amount, `row ${index + 1} amount`));
+    total += amount;
+  });
+  return { rates, amounts, total: moneyText(total, 'total') };
+}
+
+function responseHeader(response, name) {
+  const headers = (response && response.headers) || {};
+  const wanted = String(name).toLowerCase();
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === wanted) {
+      const value = headers[key];
+      return Array.isArray(value) ? value[0] : value;
+    }
+  }
+  return '';
+}
+
+function retryAfterSeconds(response) {
+  const value = String(responseHeader(response, 'Retry-After') || '').trim();
+  if (!value) return 1;
+  const numeric = Number(value);
+  if (Number.isFinite(numeric)) return Math.max(0, numeric);
+  const at = Date.parse(value);
+  return Number.isFinite(at) ? Math.max(0, (at - Date.now()) / 1000) : 1;
+}
+
+function salePostingCommon(built, extra = {}) {
+  const work = built.work;
+  return logSeasonalEvent(Object.assign({
+    phase: work.phase,
+    segment: work.segment,
+    overload_step: work.overloadStep || 0,
+    type: work.type,
+    mix_key: work.mixKey,
+    line_count: work.lineCount,
+    minute: work.minute,
+    sequence: work.sequence,
+    client_voucher_id: built.clientVoucherId,
+    actor: built.actor || 'cashier',
+    actor_user: built.actorUser || '',
+    warehouse: built.warehouse,
+    basket_hash: built.lineHash,
+  }, extra));
+}
+
+function terminalErrorFields(message) {
+  const error = message && typeof message.error === 'object' && message.error !== null ? message.error : {};
+  return {
+    code: String(error.code || message.error_code || ''),
+    message: String(error.message || message.error_message || ''),
+  };
+}
+
+function saleStatusEnvelope(response, built) {
+  if (!response) return { ok: false, reason: 'missing sale status response' };
+  if (![200, 202].includes(response.status)) {
+    return { ok: false, reason: `sale status envelope HTTP ${response.status}` };
+  }
+  const message = messageBody(response);
+  const status = String(message.status || '');
+  if (!['pending', 'posting', 'posted', 'failed', 'needs_review'].includes(status)) {
+    return { ok: false, reason: `sale status envelope has unsupported status '${status}'` };
+  }
+  if (message.client_voucher_id && message.client_voucher_id !== built.clientVoucherId) {
+    return { ok: false, reason: 'sale status client_voucher_id does not match the submitted identity' };
+  }
+  return { ok: true, message, status };
+}
+
+function validatePostedSaleEnvelope(message, built) {
+  const receipt = message.receipt && typeof message.receipt === 'object' && !Array.isArray(message.receipt)
+    ? message.receipt
+    : {};
+  const voucherNo = message.voucher_no || receipt.voucher_no || receipt.name || receipt.docname || '';
+  if (!voucherNo) return { ok: false, reason: 'posted sale status did not include voucher_no' };
+  const actualDoctype = receipt.doctype || receipt.reference_doctype || receipt.voucher_doctype || '';
+  if (actualDoctype && actualDoctype !== 'Sales Invoice') {
+    return { ok: false, reason: `expected Sales Invoice receipt, got ${actualDoctype}` };
+  }
+  if (!Array.isArray(receipt.items) || receipt.items.length !== built.work.lineCount) {
+    return {
+      ok: false,
+      reason: `posted receipt returned ${Array.isArray(receipt.items) ? receipt.items.length : 0} item rows, expected ${built.work.lineCount}`,
+    };
+  }
+  if (normalizedBasketHash(receipt.items) !== built.lineHash) {
+    return { ok: false, reason: 'posted receipt does not match the seeded basket' };
+  }
+  return { ok: true, voucherNo, receipt };
+}
+
+function statusQueryFromEnvelope(message) {
+  const statusUrl = String((message && message.status_url) || '');
+  const marker = '/api/method/';
+  const index = statusUrl.indexOf(marker);
+  return index >= 0 ? statusUrl.slice(index + marker.length) : '';
+}
+
+function emitSaleAccepted(built, message, latencyMs, observed) {
+  salePostingCommon(built, {
+    event: 'sale_accepted',
+    request_id: message.request_id || '',
+    status: message.status || 'pending',
+    accepted_at: message.accepted_at || '',
+    server_pending_age_seconds: message.pending_age_seconds,
+    server_attempts: message.attempts,
+    acceptance_latency_ms: observed ? latencyMs : null,
+    acceptance_observed: Boolean(observed),
+  });
+}
+
+function emitSaleTerminal(built, message, terminalLatencyMs, pollCount, pendingAgeSeconds) {
+  const error = terminalErrorFields(message);
+  const voucherNo = message.voucher_no || (message.receipt && message.receipt.voucher_no) || '';
+  salePostingCommon(built, {
+    event: 'sale_terminal',
+    request_id: message.request_id || '',
+    terminal_status: message.status,
+    accepted_at: message.accepted_at || '',
+    voucher_no: voucherNo,
+    error_code: error.code,
+    error_message: error.message,
+    terminal_latency_ms: terminalLatencyMs,
+    confirmation_latency_ms: message.status === 'posted' ? terminalLatencyMs : null,
+    poll_count: pollCount,
+    pending_age_seconds: pendingAgeSeconds,
+    server_attempts: message.attempts,
+    receipt_present: Boolean(message.receipt),
+  });
+}
+
+function pollBackgroundSale(session, settings, built, acceptanceMessage, uxStart) {
+  const query = statusQueryFromEnvelope(acceptanceMessage);
+  if (!query) {
+    return { ok: false, reason: 'accepted sale response did not include a usable status_url', polls: 0, pollServerDurationMs: 0 };
+  }
+  const work = built.work;
+  const tags = Object.assign(metricTags(work), { basket_class: 'large' });
+  const deadline = uxStart + settings.saleStatusTimeoutMs;
+  let polls = 0;
+  let pollServerDurationMs = 0;
+  let lastPendingAge = Number(acceptanceMessage.pending_age_seconds || 0);
+  while (Date.now() < deadline) {
+    const remainingMs = Math.max(0, deadline - Date.now());
+    sleep(Math.min(settings.saleStatusPollIntervalMs, remainingMs) / 1000);
+    if (Date.now() >= deadline) break;
+    polls += 1;
+    saleStatusPolls.add(1, tags);
+    const started = Date.now();
+    const response = getMethod(session, query, {
+      timeout: '30s',
+      endpointClass: 'cashier_status',
+      tags: {
+        name: 'get_sale_status',
+        endpoint: 'get_sale_status',
+        endpoint_class: 'cashier_status',
+        voucher_type: 'sale',
+        phase: work.phase,
+        line_count: String(work.lineCount || 0),
+      },
+    });
+    pollServerDurationMs += responseDurationMs(response, Math.max(0, Date.now() - started));
+    const envelope = saleStatusEnvelope(response, built);
+    const envelopeMessage = envelope.ok ? envelope.message : {};
+    if (envelopeMessage.pending_age_seconds !== undefined && envelopeMessage.pending_age_seconds !== null) {
+      lastPendingAge = Number(envelopeMessage.pending_age_seconds);
+    }
+    salePostingCommon(built, {
+      event: 'sale_status_poll',
+      request_id: envelopeMessage.request_id || acceptanceMessage.request_id || '',
+      status: envelope.ok ? envelope.status : 'unreadable',
+      http_status: response ? response.status : 0,
+      poll_seq: polls,
+      pending_age_seconds: envelopeMessage.pending_age_seconds,
+      server_attempts: envelopeMessage.attempts,
+      elapsed_since_submit_ms: Math.max(0, Date.now() - uxStart),
+      reason: envelope.ok ? '' : envelope.reason,
+    });
+    if (!envelope.ok) {
+      if (response && response.status === 429) {
+        sleep(retryAfterSeconds(response));
+        continue;
+      }
+      if (response && response.status >= 500) continue;
+      return { ok: false, reason: envelope.reason, polls, pollServerDurationMs, pendingAgeSeconds: lastPendingAge };
+    }
+    if (['posted', 'failed', 'needs_review'].includes(envelope.status)) {
+      return { ok: true, terminal: envelope, polls, pollServerDurationMs, pendingAgeSeconds: lastPendingAge };
+    }
+  }
+  return {
+    ok: false,
+    timeout: true,
+    reason: `accepted sale did not reach a terminal state within ${settings.saleStatusTimeoutMs} ms`,
+    polls,
+    pollServerDurationMs,
+    pendingAgeSeconds: lastPendingAge,
+  };
+}
+
+function finishBackgroundTerminal(session, settings, built, terminalEnvelope, outcomeFields) {
+  const work = built.work;
+  const tags = Object.assign(metricTags(work), { basket_class: 'large' });
+  const message = terminalEnvelope.message;
+  const terminalLatencyMs = Math.max(0, Date.now() - outcomeFields.uxStart);
+  const error = terminalErrorFields(message);
+  emitSaleTerminal(built, message, terminalLatencyMs, outcomeFields.pollCount || 0, outcomeFields.pendingAgeSeconds);
+  const baseOutcome = {
+    attempts: outcomeFields.attempts,
+    resubmitted: outcomeFields.attempts > 1,
+    retried: outcomeFields.attempts > 1,
+    lostAck: outcomeFields.lostAck,
+    durationMs: terminalLatencyMs,
+    serverDurationMs: outcomeFields.serverDurationMs,
+    skipSubmitDuration: true,
+    requestId: message.request_id || '',
+    acceptedAt: message.accepted_at || '',
+    acceptanceObserved: outcomeFields.acceptanceObserved,
+    acceptanceLatencyMs: outcomeFields.acceptanceLatencyMs,
+    terminalStatus: message.status,
+    errorCode: error.code || (message.status === 'needs_review' ? 'needs_review' : ''),
+    pollCount: outcomeFields.pollCount || 0,
+    pendingAgeSeconds: outcomeFields.pendingAgeSeconds,
+    receiptPresent: Boolean(message.receipt),
+  };
+  if (message.status === 'posted') {
+    const posted = validatePostedSaleEnvelope(message, built);
+    if (posted.ok) {
+      confirmationLatency.add(terminalLatencyMs, tags);
+      return finishVoucher(built, Object.assign(baseOutcome, {
+        ok: true,
+        voucherNo: posted.voucherNo,
+        document: null,
+        confirmationLatencyMs: terminalLatencyMs,
+      }));
+    }
+    return finishVoucher(built, Object.assign(baseOutcome, {
+      ok: false,
+      reason: posted.reason,
+      status: 200,
+      errorCode: 'invalid_posted_receipt',
+    }));
+  }
+  saleTerminalFailure.add(1, Object.assign(tags, {
+    terminal_status: message.status,
+    error_code: baseOutcome.errorCode || 'unknown',
+  }));
+  return finishVoucher(built, Object.assign(baseOutcome, {
+    ok: false,
+    reason: `${message.status}${baseOutcome.errorCode ? ` ${baseOutcome.errorCode}` : ''}${error.message ? `: ${error.message}` : ''}`,
+    status: 200,
+  }));
+}
+
+function resolveBackgroundSale(session, settings, built, firstAttempt, uxStart) {
+  let attempts = 0;
+  let submitServerDurationMs = 0;
+  let lastResponse = null;
+  let lastReason = 'background sale submit was not accepted';
+  let acceptanceMessage = null;
+  let acceptanceObserved = false;
+  let terminalEnvelope = null;
+  let lostAck = false;
+
+  while (attempts < settings.maxRetries && !acceptanceMessage && !terminalEnvelope) {
+    const attempt = attempts === 0 && firstAttempt ? firstAttempt : sendVoucherAttempt(session, built);
+    attempts += 1;
+    submitServerDurationMs += attempt.serverDurationMs;
+    lastResponse = attempt.response;
+    if (!lastResponse || lastResponse.status === 0) {
+      lostAck = true;
+      seasonalVoucherLostAck.add(1, metricTags(built.work));
+      lastReason = 'submit response was lost before acceptance';
+    } else if (lastResponse.status === 429) {
+      lastReason = 'sale posting admission returned 429';
+      if (attempts < settings.maxRetries) {
+        sleep(retryAfterSeconds(lastResponse));
+        continue;
+      }
+      break;
+    } else if (lastResponse.status === 409) {
+      lastReason = 'sale posting replay conflicted with the durable payload fingerprint (HTTP 409)';
+      break;
+    } else {
+      const envelope = saleStatusEnvelope(lastResponse, built);
+      if (envelope.ok) {
+        if (envelope.status === 'pending' || envelope.status === 'posting') {
+          acceptanceMessage = envelope.message;
+          acceptanceObserved = lastResponse.status === 202;
+          break;
+        }
+        terminalEnvelope = envelope;
+        break;
+      }
+      lastReason = envelope.reason;
+      if (attempts < settings.maxRetries && retryableResponse(built.work.type, lastResponse)) {
+        sleep(settings.retryBackoffMs / 1000);
+        continue;
+      }
+      break;
+    }
+  }
+
+  if (!acceptanceMessage && !terminalEnvelope) {
+    return finishVoucher(built, {
+      ok: false,
+      reason: lastReason,
+      status: lastResponse ? lastResponse.status : 0,
+      attempts,
+      resubmitted: attempts > 1,
+      lostAck,
+      durationMs: Math.max(0, Date.now() - uxStart),
+      serverDurationMs: submitServerDurationMs,
+      skipSubmitDuration: true,
+    });
+  }
+
+  const acceptanceLatencyMs = Math.max(0, Date.now() - uxStart);
+  if (terminalEnvelope) {
+    emitSaleAccepted(built, terminalEnvelope.message, null, false);
+    return finishBackgroundTerminal(session, settings, built, terminalEnvelope, {
+      uxStart,
+      attempts,
+      lostAck,
+      serverDurationMs: submitServerDurationMs,
+      acceptanceObserved: false,
+      acceptanceLatencyMs: null,
+      pollCount: 0,
+      pendingAgeSeconds: terminalEnvelope.message.pending_age_seconds,
+    });
+  }
+
+  if (acceptanceObserved) {
+    acceptanceLatency.add(acceptanceLatencyMs, Object.assign(metricTags(built.work), { basket_class: 'large' }));
+  }
+  emitSaleAccepted(built, acceptanceMessage, acceptanceLatencyMs, acceptanceObserved);
+  const polled = pollBackgroundSale(session, settings, built, acceptanceMessage, uxStart);
+  const serverDurationMs = submitServerDurationMs + (polled.pollServerDurationMs || 0);
+  if (!polled.ok) {
+    if (polled.timeout) {
+      saleStatusUnresolved.add(1, Object.assign(metricTags(built.work), { basket_class: 'large' }));
+    }
+    return finishVoucher(built, {
+      ok: false,
+      unknown: true,
+      reason: polled.reason,
+      status: null,
+      attempts,
+      resubmitted: attempts > 1,
+      lostAck,
+      durationMs: Math.max(0, Date.now() - uxStart),
+      serverDurationMs,
+      skipSubmitDuration: true,
+      requestId: acceptanceMessage.request_id || '',
+      acceptedAt: acceptanceMessage.accepted_at || '',
+      acceptanceObserved,
+      acceptanceLatencyMs,
+      terminalStatus: 'unresolved',
+      pollCount: polled.polls || 0,
+      pendingAgeSeconds: polled.pendingAgeSeconds,
+    });
+  }
+  return finishBackgroundTerminal(session, settings, built, polled.terminal, {
+    uxStart,
+    attempts,
+    lostAck,
+    serverDurationMs,
+    acceptanceObserved,
+    acceptanceLatencyMs,
+    pollCount: polled.polls || 0,
+    pendingAgeSeconds: polled.pendingAgeSeconds,
+  });
+}
+
 
 function sendVoucherAttempt(session, built) {
   sleepForSimulatedRtt(1);
@@ -601,6 +1010,16 @@ function finishVoucher(built, outcome) {
     concurrent_attempts: outcome.concurrentAttempts || (built.retryOverlapEvidence || {}).concurrentAttempts || 0,
     duration_ms: outcome.durationMs,
     server_duration_ms: outcome.serverDurationMs,
+    request_id: outcome.requestId,
+    accepted_at: outcome.acceptedAt,
+    acceptance_observed: outcome.acceptanceObserved,
+    acceptance_latency_ms: outcome.acceptanceLatencyMs,
+    confirmation_latency_ms: outcome.confirmationLatencyMs,
+    terminal_status: outcome.terminalStatus,
+    error_code: outcome.errorCode,
+    poll_count: outcome.pollCount,
+    pending_age_seconds: outcome.pendingAgeSeconds,
+    receipt_present: outcome.receiptPresent,
   };
   if (outcome.ok) {
     seasonalVoucherCompleted.add(1, tags);
@@ -608,8 +1027,10 @@ function finishVoucher(built, outcome) {
     if (retried) {
       seasonalVoucherRetried.add(1, tags);
     }
-    submitDuration.add(outcome.durationMs, tags);
-    submitServerDuration.add(outcome.serverDurationMs, tags);
+    if (!outcome.skipSubmitDuration) {
+      submitDuration.add(outcome.durationMs, tags);
+      submitServerDuration.add(outcome.serverDurationMs, tags);
+    }
     logSeasonalEvent(Object.assign(common, {
       event: 'voucher_complete',
       voucher_no: outcome.voucherNo,
@@ -936,6 +1357,9 @@ function resolveVoucherAttempts(session, settings, built, firstAttempt, uxStart)
   }
   if (isPurchaseVoucherType(built.work.type)) {
     return resolvePurchaseVoucher(session, settings, built, firstAttempt, uxStart);
+  }
+  if (isBackgroundSaleWork(built.work, settings)) {
+    return resolveBackgroundSale(session, settings, built, firstAttempt, uxStart);
   }
   let attempts = 0;
   let serverDurationMs = 0;
