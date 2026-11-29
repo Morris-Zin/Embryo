@@ -1408,6 +1408,56 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
         self.assertEqual(missing.status, "FAIL")
         self.assertIn("n=0", missing.observed)
 
+    def test_large_basket_latency_gates_reconcile_event_and_sample_counts(self):
+        evaluator = self.evaluator_module()
+
+        def metric_summary(acceptance_count, confirmation_count):
+            metrics = {}
+            for phase in ("baseline", "margin", "recovery"):
+                metrics[f"acceptance_latency{{phase:{phase},voucher_type:sale,line_count:200}}"] = {
+                    "type": "trend", "values": {"count": acceptance_count if phase == "baseline" else 1, "p(95)": 500.0}
+                }
+                metrics[f"confirmation_latency{{phase:{phase},voucher_type:sale,line_count:200}}"] = {
+                    "type": "trend", "values": {"count": confirmation_count if phase == "baseline" else 1, "p(95)": 1000.0}
+                }
+            return {"metrics": metrics}
+
+        def latency_events(observed_acceptances, confirmation_missing_indexes=()):
+            events = []
+            missing_confirmation = set(confirmation_missing_indexes)
+            for index in range(100):
+                client_id = f"K6S-coverage-{index}"
+                events.append({
+                    "event": "voucher_start", "type": "sale", "phase": "baseline", "line_count": 200,
+                    "client_voucher_id": client_id,
+                })
+                observed = index < observed_acceptances
+                events.append({
+                    "event": "sale_accepted", "type": "sale", "phase": "baseline", "line_count": 200,
+                    "client_voucher_id": client_id, "acceptance_observed": observed,
+                    "acceptance_latency_ms": 500.0 if observed else None,
+                })
+                events.append({
+                    "event": "sale_terminal", "type": "sale", "phase": "baseline", "line_count": 200,
+                    "client_voucher_id": client_id, "terminal_status": "posted",
+                    "confirmation_latency_ms": None if index in missing_confirmation else 1000.0,
+                })
+            return {"events": events}
+
+        acceptance_events = latency_events(observed_acceptances=1)
+        acceptance_gate = evaluator.large_basket_latency_gate(
+            "Large-basket acceptance p95", acceptance_events, metric_summary(1, 100), "acceptance_latency", 1500.0
+        )
+        self.assertEqual(acceptance_gate.status, "FAIL", acceptance_gate)
+        self.assertIn("acceptance", acceptance_gate.detail)
+
+        confirmation_events = latency_events(observed_acceptances=100, confirmation_missing_indexes={99})
+        confirmation_gate = evaluator.large_basket_latency_gate(
+            "Large-basket confirmation p95", confirmation_events, metric_summary(100, 99), "confirmation_latency", 10000.0
+        )
+        self.assertEqual(confirmation_gate.status, "FAIL", confirmation_gate)
+        self.assertIn("confirmation", confirmation_gate.detail)
+
     def test_contract_shaped_acceptance_terminal_receipt_correlation(self):
         import background_posting
         events = self.fixture("adr0008-events.json")["events"]
@@ -1448,6 +1498,20 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
         self.assertAlmostEqual(report["drain_time_seconds"], 1.0)
         self.assertEqual(report["max_queue_age_seconds"], 3.2)
         self.assertIsInstance(report["backlog_slope_per_minute"], float)
+
+    def test_background_queue_gate_fails_without_queue_age_evidence(self):
+        import copy
+        import background_posting
+        evaluator = self.evaluator_module()
+        events = copy.deepcopy(self.fixture("adr0008-events.json")["events"])
+        for event in events:
+            if event.get("event") in {"sale_status_poll", "sale_terminal"}:
+                event.pop("pending_age_seconds", None)
+        report = background_posting.queue_report({"events": events})
+        self.assertIsNone(report["max_queue_age_seconds"])
+        gate = evaluator.background_queue_gate({"events": events})
+        self.assertEqual(gate.status, "FAIL", gate)
+        self.assertIn("queue-age", gate.detail)
 
     def test_independent_verifier_correlates_large_sale_ledger_rows(self):
         import verify_run
@@ -1492,6 +1556,24 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
         duplicate_result = csv_export_compare.compare_csv_text(expected, missing_duplicate, currency_precision=2)
         self.assertFalse(duplicate_result["passed"])
         self.assertIn("detail_rows_missing", {row["kind"] for row in duplicate_result["mismatches"]})
+
+        expected_label = "Item,Qty\nTotal Care,1.001\nTotal,1.001\n"
+        changed_label = "Item,Qty\nTotal Care,1.004\nTotal,1.004\n"
+        expected_single = "Item,Qty\nTotal Care,1.001\n"
+        changed_single = "Item,Qty\nTotal Care,1.004\n"
+        single_result = csv_export_compare.compare_csv_text(expected_single, changed_single, currency_precision=2)
+        self.assertFalse(single_result["passed"], single_result)
+        self.assertEqual(single_result["detail_rows_compared"], 1)
+        self.assertEqual(single_result["total_rows_compared"], 0)
+
+        unchanged_label = csv_export_compare.compare_csv_text(expected_label, expected_label, currency_precision=2)
+        self.assertTrue(unchanged_label["passed"], unchanged_label["mismatches"])
+        self.assertEqual(unchanged_label["detail_rows_compared"], 1)
+
+        label_result = csv_export_compare.compare_csv_text(expected_label, changed_label, currency_precision=2)
+        self.assertFalse(label_result["passed"], label_result)
+        self.assertEqual(label_result["detail_rows_compared"], 1)
+        self.assertIn("detail_rows_missing", {row["kind"] for row in label_result["mismatches"]})
 
         header_changed = reordered.replace("Amount", "Grand Total", 1)
         header_result = csv_export_compare.compare_csv_text(expected, header_changed, currency_precision=2)

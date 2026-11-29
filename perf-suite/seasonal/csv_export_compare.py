@@ -12,7 +12,7 @@ from collections import Counter
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import io
 
-COMPARISON_MODE = "headers exact; detail rows order-insensitive multiset; totals at currency precision"
+COMPARISON_MODE = "headers exact; detail rows order-insensitive multiset; final Total rows at currency precision"
 
 
 def parse_csv_text(text):
@@ -27,9 +27,19 @@ def first_nonempty(row):
     return ""
 
 
-def is_total_row(row):
-    label = first_nonempty(row).lower()
-    return label == "total" or label.startswith("total ") or label.startswith("grand total")
+def is_total_row(row, is_final=None):
+    """Return whether a CSV row is the report's structural aggregate row.
+
+    The stock profit export writes exactly one aggregate row: the final data row
+    whose first column is the exact marker ``Total``.  Text such as ``Total
+    Care`` is a legitimate detail label and must remain in the exact detail-row
+    multiset.  ``is_final`` is optional for small in-memory callers; the
+    comparison paths below always supply it.
+    """
+    label = str(row[0] if row else "").strip()
+    if label != "Total":
+        return False
+    return True if is_final is None else bool(is_final)
 
 
 def decimal_at_precision(value, precision):
@@ -77,8 +87,8 @@ def compare_csv_text(expected_text, actual_text, currency_precision=2):
 
     expected_body = expected_rows[1:]
     actual_body = actual_rows[1:]
-    expected_details = [row for row in expected_body if not is_total_row(row)]
-    actual_details = [row for row in actual_body if not is_total_row(row)]
+    expected_details = [row for index, row in enumerate(expected_body) if not is_total_row(row, index == len(expected_body) - 1)]
+    actual_details = [row for index, row in enumerate(actual_body) if not is_total_row(row, index == len(actual_body) - 1)]
     expected_detail_counter = Counter(tuple(row) for row in expected_details)
     actual_detail_counter = Counter(tuple(row) for row in actual_details)
     missing = expected_detail_counter - actual_detail_counter
@@ -88,8 +98,8 @@ def compare_csv_text(expected_text, actual_text, currency_precision=2):
     if extra:
         mismatches.append({"kind": "detail_rows_extra", "rows": [list(row) for row, _count in extra.items()][:20], "count": sum(extra.values())})
 
-    expected_totals = [canonical_total_row(row, currency_precision) for row in expected_body if is_total_row(row)]
-    actual_totals = [canonical_total_row(row, currency_precision) for row in actual_body if is_total_row(row)]
+    expected_totals = [canonical_total_row(row, currency_precision) for index, row in enumerate(expected_body) if is_total_row(row, index == len(expected_body) - 1)]
+    actual_totals = [canonical_total_row(row, currency_precision) for index, row in enumerate(actual_body) if is_total_row(row, index == len(actual_body) - 1)]
     if actual_totals != expected_totals:
         mismatches.append({"kind": "total_row_mismatch", "expected": [list(row) for row in expected_totals], "actual": [list(row) for row in actual_totals]})
 

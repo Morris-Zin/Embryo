@@ -194,11 +194,12 @@ def logical_csv_compare(csv_path: Path, checkpoint: dict, rows_path: Path, field
     expected_totals = []
     expected_width = len(expected_header)
     expected_bad_widths = 0
-    for row in iter_rows_artifact(rows_path, checkpoint):
+    expected_row_count = int(checkpoint.get("row_count") or 0)
+    for row_index, row in enumerate(iter_rows_artifact(rows_path, checkpoint)):
         values = [csv_cell_text(value) for value in row_values(row, fieldnames)]
         if len(values) != expected_width:
             expected_bad_widths += 1
-        if csv_export_compare.is_total_row(values):
+        if csv_export_compare.is_total_row(values, row_index == expected_row_count - 1):
             expected_totals.append(csv_export_compare.canonical_total_row(values, currency_precision))
         else:
             expected_details[row_digest(values)] += 1
@@ -207,20 +208,35 @@ def logical_csv_compare(csv_path: Path, checkpoint: dict, rows_path: Path, field
     actual_totals = []
     actual_bad_widths = []
     actual_row_count = 0
+
+    def add_actual_row(row, row_index, is_final):
+        nonlocal actual_row_count
+        actual_row_count += 1
+        if len(row) != expected_width:
+            actual_bad_widths.append(row_index + 1)
+        if csv_export_compare.is_total_row(row, is_final):
+            actual_totals.append(csv_export_compare.canonical_total_row(row, currency_precision))
+        else:
+            actual_details[row_digest(row)] += 1
+
     with csv_path.open("r", encoding="utf-8", newline="") as handle:
         reader = csv.reader(handle)
         try:
             actual_header = next(reader)
         except StopIteration:
             actual_header = []
-        for row in reader:
-            actual_row_count += 1
-            if len(row) != expected_width:
-                actual_bad_widths.append(actual_row_count)
-            if csv_export_compare.is_total_row(row):
-                actual_totals.append(csv_export_compare.canonical_total_row(row, currency_precision))
-            else:
-                actual_details[row_digest(row)] += 1
+        row_iterator = iter(reader)
+        try:
+            pending = next(row_iterator)
+        except StopIteration:
+            pending = None
+        row_index = 0
+        if pending is not None:
+            for row in row_iterator:
+                add_actual_row(pending, row_index, False)
+                pending = row
+                row_index += 1
+            add_actual_row(pending, row_index, True)
 
     missing = expected_details - actual_details
     extra = actual_details - expected_details
