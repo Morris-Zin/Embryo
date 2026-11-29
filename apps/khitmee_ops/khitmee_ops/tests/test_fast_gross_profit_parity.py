@@ -1238,10 +1238,11 @@ class TestPass3ReturnedInvoiceScoping(unittest.TestCase):
 			fields = [column[0] for column in cursor.description]
 			rows = [AttrDict(zip(fields, row, strict=True)) for row in cursor]
 			self.assertEqual([(row.name, row.qty, row.base_amount) for row in rows if row.hidden_return], [
-				("RET-HIDDEN", None, None),
+				("RET-HIDDEN", -2, -50),
 			])
 			return rows
 
+		generator.allocate_legacy_return_items = lambda: None
 		generator._run_invoice_query = run_returns
 		frappe_stub = types.SimpleNamespace(
 			_dict=AttrDict, qb=types.SimpleNamespace(DocType=FakeQBTable, from_=FakeQBQuery),
@@ -1254,10 +1255,13 @@ class TestPass3ReturnedInvoiceScoping(unittest.TestCase):
 		if scope is not None:
 			self.assertEqual(scope.invoice_names, {"RET-SHOWN"})
 			self.assertEqual(scope.hidden_invoice_names, {"RET-HIDDEN"})
-		self.assertEqual(
-			[row.item_row for row in generator.si_list if row.get("restricted_adjustment")],
-			["LINE-1"] if actor == "restricted@example.test" else [],
-		)
+		if actor == "restricted@example.test":
+			self.assertEqual(
+				{row.name for row in generator._returns_with_hidden["SI-1"]["LINE-1"]},
+				{"RET-SHOWN", "RET-HIDDEN"},
+			)
+		else:
+			self.assertFalse(hasattr(generator, "_returns_with_hidden"))
 		return [(row.name, row.qty, row.base_amount) for row in generator.returned_invoices["SI-1"]["LINE-1"]]
 
 	def test_restricted_interactive_groups_and_csv_fold_only_visible_linked_returns(self):
@@ -1290,14 +1294,27 @@ class TestPass3ReturnedInvoiceScoping(unittest.TestCase):
 			generator._read_restricted_linked_returns(parents, "owner = 'actor'", None)
 		self.assertEqual([call.args[1][3:] for call in sql.call_args_list], [parents[:256], parents[256:]])
 
-	def test_hidden_explicit_return_flags_matching_legacy_targets_only(self):
+	def test_hidden_legacy_return_flags_only_the_line_with_a_different_fold(self):
 		generator = FastGrossProfitGenerator.__new__(FastGrossProfitGenerator)
-		generator.si_list = [AttrDict(parent="SI-1", item_row=line, item_code=item) for line, item in (
-			("LINE-1", "ITEM"), ("LINE-2", "ITEM"), ("LINE-3", "OTHER"),
-		)]
-		generator.legacy_returned_invoices = {"SI-1": {"ITEM": [AttrDict(qty=-3)]}}
-		generator._flag_hidden_return_lines([AttrDict(return_against="SI-1", sales_invoice_item="LINE-1")])
-		self.assertEqual([row.item_row for row in generator.si_list if row.get("restricted_adjustment")], ["LINE-1", "LINE-2"])
+		generator.returned_invoices = {}
+		generator._returns_with_hidden = {"SI-1": {"LINE-2": [AttrDict(qty=-1, base_amount=-25)]}}
+
+		def stock_fold(row, item_row):
+			for adjustment in generator.returned_invoices.get(row.parent, {}).get(item_row, ()):
+				row["qty"] += adjustment.qty
+				row["base_amount"] += adjustment.base_amount
+				row["buying_amount"] = row.qty * 10
+
+		generator.update_return_invoices = stock_fold
+		rows = [AttrDict(parent="SI-1", item_row=line, qty=10, base_amount=250, buying_amount=100)
+			for line in ("LINE-1", "LINE-2")]
+		with patch.object(fast_gross_profit, "frappe", types.SimpleNamespace(_dict=AttrDict)):
+			for row in reversed(rows):
+				generator._fold_linked_returns(row, row.item_row)
+		self.assertEqual(
+			[row.item_row for row in rows if row.get("restricted_adjustment")], ["LINE-2"],
+		)
+		self.assertEqual([(row.qty, row.base_amount) for row in rows], [(10, 250), (10, 250)])
 
 	def test_empty_invoice_scope_skips_returned_invoice_query(self):
 		generator = FastGrossProfitGenerator.__new__(FastGrossProfitGenerator)

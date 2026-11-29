@@ -1227,6 +1227,12 @@ def _normalise_invoice_ids(invoice_ids):
 
 
 def _render_detail_result(gross_profit_data, filters):
+	"""Render stock columns plus a trailing adjustment column for restricted actors.
+
+	Invoice dictionaries carry its key only when amounts are withheld. Grouped
+	lists carry the message or a trailing None. CSV has a blank cell on unaffected
+	rows. All identity cells retain their stock positions.
+	"""
 	data = []
 	group_wise_columns = _group_wise_columns()
 	columns = standard_gross_profit.get_columns(group_wise_columns, filters)
@@ -1682,7 +1688,7 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 					row.buying_rate, row.base_rate = 0.0, 0.0
 
 			if self.is_not_invoice_row(row):
-				self.update_return_invoices(row, sales_invoice_item)
+				self._fold_linked_returns(row, sales_invoice_item)
 				if row.get("restricted_adjustment"):
 					row.qty = row.base_amount = row.buying_amount = 0
 
@@ -1722,6 +1728,7 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 					base_amount=row.base_amount, buying_amount=row.buying_amount
 				)
 
+		self._returns_with_hidden = None
 		if self.grouped:
 			self.get_average_rate_based_on_group_by()
 
@@ -1973,22 +1980,31 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 		if (scope := getattr(self, "_export_scope", None)) is not None:
 			scope.include(inv.name for inv in returned_invoices if not inv.get("hidden_return"))
 			scope.include_hidden(inv.name for inv in hidden)
-		for inv in returned_invoices:
-			if inv.get("hidden_return"):
-				continue
-			invoice_returns = (
-				self.returned_invoices if inv.sales_invoice_item else self.legacy_returned_invoices
-			)
-			invoice_returns.setdefault(inv.return_against, frappe._dict()).setdefault(
-				inv.sales_invoice_item or inv.item_code, []
-			).append(inv)
 		if hidden:
-			self._flag_hidden_return_lines(hidden)
+			# Privileged inputs are used only in the comparison fold. Keep separate
+			# state because stock mutates return quantities as it visits each row.
+			hidden_parents = {inv.return_against for inv in hidden}
+			for inv in returned_invoices:
+				if inv.return_against in hidden_parents:
+					self._index_linked_return(frappe._dict(inv.copy()))
+			self.allocate_legacy_return_items()
+			self._returns_with_hidden = self.returned_invoices
+			self.returned_invoices = frappe._dict()
+			self.legacy_returned_invoices = frappe._dict()
+		for inv in returned_invoices:
+			if not inv.get("hidden_return"):
+				self._index_linked_return(inv)
+
+	def _index_linked_return(self, inv):
+		invoice_returns = self.returned_invoices if inv.sales_invoice_item else self.legacy_returned_invoices
+		invoice_returns.setdefault(inv.return_against, frappe._dict()).setdefault(
+			inv.sales_invoice_item or inv.item_code, []
+		).append(inv)
 
 	def _read_restricted_linked_returns(self, parents, match_conditions, row_limit):
 		from khitmee_ops.profit_summary.eligibility import SALES_INVOICE_SCOPE_BATCH_SIZE
 
-		# Limit each query by the parent batch. Hidden amounts never leave SQL.
+		# Limit each query by the parent batch. Hidden inputs stay in the comparison fold.
 		rows = []
 		limit_sql = "LIMIT %s" if row_limit is not None else ""
 		for chunk in batched(parents, SALES_INVOICE_SCOPE_BATCH_SIZE):
@@ -2000,8 +2016,7 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 				f"""
 			SELECT si.name, si.return_against, sii.item_code, sii.sales_invoice_item,
 				visible.name IS NULL AS hidden_return,
-				CASE WHEN visible.name IS NOT NULL THEN sii.stock_qty END AS qty,
-				CASE WHEN visible.name IS NOT NULL THEN sii.base_net_amount END AS base_amount
+				sii.stock_qty AS qty, sii.base_net_amount AS base_amount
 			FROM `tabSales Invoice` si
 			JOIN `tabSales Invoice Item` sii ON sii.parent = si.name
 			LEFT JOIN (SELECT name FROM `tabSales Invoice` WHERE ({match_conditions})) visible ON visible.name = si.name
@@ -2016,17 +2031,23 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 				raise InvoiceBatchTooLarge()
 		return rows
 
-	def _flag_hidden_return_lines(self, hidden):
-		details = {(inv.return_against, inv.sales_invoice_item) for inv in hidden if inv.sales_invoice_item}
-		legacy_groups = {(inv.return_against, inv.item_code) for inv in hidden if not inv.sales_invoice_item}
-		# Explicit returns consume capacity before legacy returns are allocated. If
-		# one is hidden, the legacy return can affect any matching line of that item.
-		for row in self.si_list:
-			if (row.parent, row.item_row) in details and row.item_code in self.legacy_returned_invoices.get(row.parent, {}):
-				legacy_groups.add((row.parent, row.item_code))
-		for row in self.si_list:
-			if (row.parent, row.item_row) in details or (row.parent, row.item_code) in legacy_groups:
-				row["restricted_adjustment"] = True
+	def _fold_linked_returns(self, row, sales_invoice_item):
+		full_returns = getattr(self, "_returns_with_hidden", None)
+		stock_row = None
+		if full_returns is not None and row.parent in full_returns:
+			stock_row = frappe._dict(row.copy())
+			visible_returns = self.returned_invoices
+			try:
+				self.returned_invoices = full_returns
+				self.update_return_invoices(stock_row, sales_invoice_item)
+			finally:
+				self.returned_invoices = visible_returns
+
+		self.update_return_invoices(row, sales_invoice_item)
+		if stock_row is not None and any(
+			stock_row[field] != row[field] for field in ("qty", "base_amount", "buying_amount")
+		):
+			row["restricted_adjustment"] = True
 
 	def load_product_bundle(self):
 		"""Load Packed Item only for bundle-selling invoices and their linked Delivery Notes."""
