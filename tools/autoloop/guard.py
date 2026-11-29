@@ -2763,7 +2763,9 @@ def verify_pr_integrity(
         required_stages = []
         if cloud_enabled:
             required_stages.append("cloud")
-        if deep_enabled or run_data.get("oracle_mismatches"):
+        if deep_enabled:
+            required_stages.append("deep")
+        if not required_stages and run_data.get("oracle_mismatches"):
             required_stages.append("deep")
         identity_digest = current_review_identity.digest()
 
@@ -2776,18 +2778,43 @@ def verify_pr_integrity(
                 return None
 
         reviews = run_data.get("reviews") or []
-        for stage in required_stages:
-            bound_pass = any(
+
+        def _identity_bound_pass(review: Any, stage: str) -> bool:
+            return (
                 isinstance(review, dict)
                 and review.get("stage") == stage
                 and review.get("verdict") == "pass"
                 and _recorded_identity_digest(review.get("review_identity")) == identity_digest
-                for review in reviews
             )
+
+        for stage in required_stages:
+            bound_pass = any(_identity_bound_pass(review, stage) for review in reviews)
             if not bound_pass:
                 raise GuardError(
                     f"review.identity: missing {stage} PASS verdict bound to identity {identity_digest}; "
                     "collect a fresh review for the current scoped change identity"
+                )
+
+        if cloud_enabled and deep_enabled:
+            mismatch_stages = ("cloud", "deep")
+        elif cloud_enabled:
+            mismatch_stages = ("cloud",)
+        elif deep_enabled or run_data.get("oracle_mismatches"):
+            mismatch_stages = ("deep",)
+        else:
+            mismatch_stages = ()
+        for mismatch_id in sorted(run_data.get("oracle_mismatches") or {}):
+            mismatch_pass = any(
+                _identity_bound_pass(review, stage)
+                and mismatch_id in (review.get("oracle_mismatch_ids") or [])
+                for stage in mismatch_stages
+                for review in reviews
+            )
+            if not mismatch_pass:
+                stages_text = " or ".join(mismatch_stages) if mismatch_stages else "configured review"
+                raise GuardError(
+                    f"review.identity: oracle mismatch {mismatch_id} lacks a {stages_text} PASS verdict "
+                    f"bound to identity {identity_digest}; collect a fresh review for the current scoped change identity"
                 )
     if cloud_enabled or deep_enabled or run_data.get("oracle_mismatches"):
         committers = {pr_author}

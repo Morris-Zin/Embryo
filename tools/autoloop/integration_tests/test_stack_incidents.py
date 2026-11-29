@@ -723,6 +723,36 @@ class StackAcceptanceTests(unittest.TestCase):
         self.assertEqual(on_disk["base_sha"], fixture.final_main_sha)
         self.assertNotIn("refresh_in_progress", on_disk)
 
+    def test_refresh_rejects_stale_local_main_missing_verified_landing(self):
+        fixture = build_incident_21(self.root / "refresh-stale-local-main", strategy="squash")
+        client, _published = _bind_declared_stack_contract(fixture)
+        client.parent_open = False
+        repo = fixture.repo
+
+        _git(repo, "update-ref", "refs/heads/main", fixture.advanced_main_sha)
+        self.assertEqual(_git(repo, "rev-parse", "refs/remotes/origin/main"), fixture.final_main_sha)
+        self.assertEqual(_git(repo, "rev-parse", "main"), fixture.advanced_main_sha)
+        before_branch = _git(repo, "rev-parse", fixture.b_branch)
+        before_head = _git(repo, "rev-parse", "HEAD")
+        before_checkpoint = (repo / fixture.b_checkpoint_path).read_bytes()
+
+        status, _stdout, stderr = _run_cli_status(
+            repo,
+            "refresh-base",
+            "--run-id", B_RUN,
+            "--stack",
+            "--new-base-sha", "main",
+            "--new-base-branch", "main",
+            client=client,
+        )
+
+        self.assertNotEqual(status, 0)
+        self.assertIn("git fetch", stderr)
+        self.assertIn("origin/main", stderr)
+        self.assertEqual(_git(repo, "rev-parse", fixture.b_branch), before_branch)
+        self.assertEqual(_git(repo, "rev-parse", "HEAD"), before_head)
+        self.assertEqual((repo / fixture.b_checkpoint_path).read_bytes(), before_checkpoint)
+
     def test_stacked_lifecycle_finalizes_end_to_end(self):
         for strategy in ("merge", "squash", "rebase"):
             with self.subTest(strategy=strategy):

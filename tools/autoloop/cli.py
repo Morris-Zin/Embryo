@@ -542,6 +542,20 @@ def _refresh_base_stack(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
     if getattr(stack_contract, "parent", None) is not None:
         client = _github_client_factory(_infer_github_repo_slug(repo))
         parent = _collect_parent_landing(client, repo, stack_contract, target_sha=new_target_sha)
+        if (
+            parent is not None
+            and parent.state == "merged"
+            and parent.landed_on_target
+            and parent.landing_sha
+            and not git_is_ancestor(repo, parent.landing_sha, new_target_sha)
+        ):
+            raise IllegalTransitionError(
+                stack_refresh._stale_landing_base_message(
+                    parent.landing_sha,
+                    new_target_sha,
+                    stack_contract.final_target_ref,
+                )
+            )
         proof_parent = parent
         old_base_sha = str(run.get("base_sha") or "")
         old_base_is_target_history = bool(old_base_sha) and git_is_ancestor(repo, old_base_sha, new_target_sha)

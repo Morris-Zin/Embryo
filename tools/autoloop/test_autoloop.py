@@ -3730,6 +3730,196 @@ class TestWorkflowMetadata(unittest.TestCase):
         self.assertEqual(output.splitlines(), [f"{path}: eol: lf" for path in paths])
 
 
+class StackFinalizeReviewStageTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.base = _template_main_sha()
+
+    def cli(self, repo: Path, *args: str, expected: int = 0) -> tuple[dict, str]:
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, clear=False) as env:
+            for key in list(env):
+                if key.startswith("GITHUB_") or key == "CI":
+                    env.pop(key, None)
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                code = cli_main(["--repo", str(repo), *args])
+        self.assertEqual(code, expected, f"{stdout.getvalue()}\n{stderr.getvalue()}")
+        return json.loads(stdout.getvalue() or "{}"), stderr.getvalue()
+
+    def prepare_oracle_finalize_case(
+        self,
+        name: str,
+        *,
+        cloud: bool,
+        deep: bool,
+        stack: bool,
+        strip_identity_stages: tuple[str, ...] = (),
+    ) -> dict:
+        case_dir = self.root / name
+        case_dir.mkdir(parents=True)
+        repo = _create_temp_repo(case_dir)
+        run_id = f"run-{name.replace('_', '-')}"
+        checkpoint = f".autoloop/runs/{run_id}.json"
+        if stack:
+            _git(repo, "remote", "add", "origin", "https://github.com/owner/repo.git")
+
+        init_args = [
+            "init", "--run-id", run_id, "--goal", "Exercise oracle review stages",
+            "--pr", "123", "--base-sha", self.base,
+        ]
+        if not cloud:
+            init_args.append("--no-cloud-review")
+        if not deep:
+            init_args.append("--no-deep-review")
+        self.cli(repo, *init_args)
+        self.cli(
+            repo, "complete-grill", "--run-id", run_id, "--summary", "Agreed",
+            "--shard", "a=src/a.py,src/test_parity.py",
+        )
+        lock_args = ["lock", "--run-id", run_id, "--base-sha", self.base, "--pr", "123"]
+        if stack:
+            lock_args.extend(["--stack-final-target", "refs/heads/main"])
+        self.cli(repo, *lock_args)
+
+        registered, _ = self.cli(
+            repo, "record-oracle-mismatch", "--run-id", run_id, "--shard", "a",
+            "--summary", "Stock rounds early",
+            "--why-ours-is-correct", "Totals must reconcile",
+            "--upstream-ref", "erpnext/report.py:18@v16",
+            "--test", "src/test_parity.py",
+        )
+        mismatch_id = registered["oracle_mismatch_id"]
+        _write_lf(repo / "src/a.py", "def a():\n    return 42\n")
+        _write_lf(repo / "src/test_parity.py", "def test_reconciliation():\n    assert 1 + 2 == 3\n")
+        _git(repo, "add", "src/a.py", "src/test_parity.py", checkpoint)
+        _git(repo, "commit", "-m", "candidate oracle change")
+        source_head = _git(repo, "rev-parse", "HEAD")
+
+        self.cli(repo, "start-shard", "--run-id", run_id, "--shard", "a")
+        verified = verify_untampered(repo, run_id, shard_id="a", head_ref=source_head)
+        code_hash = verified["code_tree_sha256"]
+        record_shard_pass(repo, run_id, "a", head_sha=source_head, code_tree_sha256=code_hash)
+
+        review_identity = None
+        if stack:
+            from autoloop.stack_model import scoped_change_digest
+            from autoloop.stack_proof import compute_scoped_changes
+
+            state_for_identity = load_run(repo, run_id)
+            scoped_changes = compute_scoped_changes(repo, self.base, source_head, run_id=run_id)
+            review_identity = ReviewIdentity(
+                run_id=run_id,
+                contract_digest=state_for_identity["contract_sha256"],
+                tree_hash_algorithm="stack-v1",
+                candidate_code_hash=code_hash,
+                scoped_change_digest=scoped_change_digest(scoped_changes),
+            ).to_canonical()
+        submitted = submit_for_review(repo, run_id, review_identity=review_identity)
+
+        stages: list[str] = []
+        if cloud:
+            stages.append("cloud")
+            if deep:
+                stages.append("deep")
+        elif deep or load_run(repo, run_id).get("oracle_mismatches"):
+            stages.append("deep")
+        for stage in stages:
+            record_review(
+                repo,
+                run_id,
+                stage=stage,
+                verdict="pass",
+                reviewer=f"{stage}-reviewer",
+                code_tree_sha256=code_hash,
+                oracle_mismatch_ids=[mismatch_id],
+            )
+        state = load_run(repo, run_id)
+        self.assertEqual(state["status"], "ready_to_merge")
+        if strip_identity_stages:
+            for review in state["reviews"]:
+                if review.get("stage") in strip_identity_stages:
+                    review.pop("review_identity", None)
+            _write_lf(repo / checkpoint, json.dumps(state, indent=2, sort_keys=True) + "\n")
+
+        published = publish_contract(repo, run_id)
+        _git(repo, "add", checkpoint)
+        _git(repo, "commit", "-m", "ready oracle checkpoint")
+        final_head = _git(repo, "rev-parse", "HEAD")
+        client = FakeGitHubClient(
+            comments_by_number={
+                123: [{
+                    "author": "Morris-Zin",
+                    "editor": None,
+                    "lastEditedAt": None,
+                    "body": published["comment_markdown"],
+                }]
+            },
+            pr_reviews=[{"user": "Morris-Zin", "state": "APPROVED", "commit_id": final_head}],
+        )
+
+        def finalize():
+            return verify_pr_integrity(
+                repo,
+                base_sha=self.base,
+                head_sha=final_head,
+                pr_number=123,
+                pr_author="worker",
+                pr_labels=["autoloop"],
+                base_branch="main",
+                github_client=client,
+                mode="finalize",
+                candidate_checks_result="success",
+                trusted_shard_results={"a": code_hash},
+            )
+
+        return {
+            "repo": repo,
+            "run_id": run_id,
+            "code_hash": code_hash,
+            "mismatch_id": mismatch_id,
+            "submitted_status": submitted["status"],
+            "stages": tuple(stages),
+            "finalize": finalize,
+        }
+
+    def test_stack_finalize_accepts_the_stage_the_configured_lifecycle_uses(self) -> None:
+        cases = [
+            ("cloud_only", True, False, "awaiting_cloud_review", ("cloud",)),
+            ("deep_only", False, True, "awaiting_deep_review", ("deep",)),
+            ("both_enabled", True, True, "awaiting_cloud_review", ("cloud", "deep")),
+            ("both_disabled", False, False, "awaiting_deep_review", ("deep",)),
+        ]
+        for name, cloud, deep, expected_status, expected_stages in cases:
+            with self.subTest(name=name):
+                case = self.prepare_oracle_finalize_case(name, cloud=cloud, deep=deep, stack=True)
+                self.assertEqual(case["submitted_status"], expected_status)
+                self.assertEqual(case["stages"], expected_stages)
+                self.assertEqual(case["finalize"]()["verdict"], "enrolled-pass")
+
+    def test_stack_finalize_requires_a_bound_deep_pass_when_both_stages_are_enabled(self) -> None:
+        case = self.prepare_oracle_finalize_case(
+            "both_unbound_deep", cloud=True, deep=True, stack=True, strip_identity_stages=("deep",)
+        )
+        with self.assertRaisesRegex(GuardError, "missing deep PASS verdict bound to identity"):
+            case["finalize"]()
+
+    def test_legacy_finalize_review_stage_behavior_unchanged(self) -> None:
+        cases = [
+            ("legacy_cloud_only", True, False, "awaiting_cloud_review", ("cloud",)),
+            ("legacy_deep_only", False, True, "awaiting_deep_review", ("deep",)),
+            ("legacy_both_enabled", True, True, "awaiting_cloud_review", ("cloud", "deep")),
+            ("legacy_both_disabled", False, False, "awaiting_deep_review", ("deep",)),
+        ]
+        for name, cloud, deep, expected_status, expected_stages in cases:
+            with self.subTest(name=name):
+                case = self.prepare_oracle_finalize_case(name, cloud=cloud, deep=deep, stack=False)
+                self.assertEqual(case["submitted_status"], expected_status)
+                self.assertEqual(case["stages"], expected_stages)
+                self.assertEqual(case["finalize"]()["verdict"], "enrolled-pass")
+
+
 class StackContractLifecycleStateTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()

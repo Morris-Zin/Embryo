@@ -289,6 +289,16 @@ def _noop_plan(
     )
 
 
+def _stale_landing_base_message(landing_sha: str, new_base_sha: str, final_target_ref: str) -> str:
+    branch = _normalize_branch_ref(final_target_ref)
+    trusted_base = f"origin/{branch}" if branch else final_target_ref
+    return (
+        f"verified parent landing {landing_sha} is not an ancestor of requested new base {new_base_sha}; "
+        f"run `git fetch` and use the current final target base ({trusted_base} or its resolved SHA) "
+        "for --new-base-sha"
+    )
+
+
 def _terminal_plan(
     action: RefreshAction,
     run_state: Mapping[str, Any],
@@ -397,6 +407,18 @@ def plan_refresh(
         )
 
     final_target_ref = proof.contract.final_target_ref
+    assert landing.landing_sha is not None
+    if not git_is_ancestor(repo, landing.landing_sha, current_target_sha):
+        return _terminal_plan(
+            "blocked",
+            run_state,
+            proof,
+            old_head_sha=old_head_sha,
+            new_base_ref=final_target_ref,
+            new_base_sha=current_target_sha,
+            reason=_stale_landing_base_message(landing.landing_sha, current_target_sha, final_target_ref),
+        )
+
     needs_retarget = old_ref_norm != _normalize_branch_ref(final_target_ref)
     replay_tree, conflicts = _replay_scoped_changes(repo, current_target_sha, proof.scoped_changes)
     if conflicts:
