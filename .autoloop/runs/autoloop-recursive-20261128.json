@@ -284,24 +284,6 @@
     ],
     "shard:profile": [
       {
-        "at": "2026-11-29T04:16:56Z",
-        "head_sha": "b9c1a73f56d251d2a9d61fcd8ca673f1432f8784",
-        "passed": true,
-        "steps": {
-          "fast_check.py": 5.954,
-          "fast_check.py/autoloop_lint": 4.857,
-          "fast_check.py/bash": 0.252,
-          "fast_check.py/compose": 0.28,
-          "fast_check.py/guardrails": 5.054,
-          "fast_check.py/javascript": 0.071,
-          "fast_check.py/knip": 1.659,
-          "fast_check.py/python": 5.846,
-          "fast_check.py/ruff_and_dev_deps": 0.089,
-          "fast_check.py/zizmor_workflows": 0.359,
-          "profile #1: python -B -m unittest discover -t tools -p test_*.py -s tools/autoloop/profile": 0.157
-        }
-      },
-      {
         "at": "2026-11-29T04:19:21Z",
         "head_sha": "1e18327535fe55e1a92c1aad397d23d834888a84",
         "passed": true,
@@ -371,6 +353,24 @@
           "fast_check.py/ruff_and_dev_deps": 0.043,
           "fast_check.py/zizmor_workflows": 0.324,
           "profile #1: python -B -m unittest discover -t tools -p test_*.py -s tools/autoloop/profile": 0.141
+        }
+      },
+      {
+        "at": "2026-11-29T04:40:52Z",
+        "head_sha": "94e7ddbe7e3f30e8745867dc76a5b2887782ad0d",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 4.516,
+          "fast_check.py/autoloop_lint": 3.322,
+          "fast_check.py/bash": 0.142,
+          "fast_check.py/compose": 0.187,
+          "fast_check.py/guardrails": 3.497,
+          "fast_check.py/javascript": 0.046,
+          "fast_check.py/knip": 1.115,
+          "fast_check.py/python": 4.434,
+          "fast_check.py/ruff_and_dev_deps": 0.031,
+          "fast_check.py/zizmor_workflows": 0.27,
+          "profile #1: python -B -m unittest discover -t tools -p test_*.py -s tools/autoloop/profile": 0.143
         }
       }
     ],
@@ -1024,6 +1024,18 @@
       "stage": "cloud",
       "status": "fixed_pending_review",
       "summary": "tools/autoloop/profile/util.py extract_read_paths skips option flags but not their values: `head -n 50 src/a.py` records '50' as the read path and stops, so reads of two different files with head -n 50 hash identically and invent a repeated_file_read sink."
+    },
+    "profile-shell-readers-outside-command-position": {
+      "finding_id": "profile-shell-readers-outside-command-position",
+      "fix_summary": "94e7ddb: readers recognized only in shell command position (segment start after VAR=value and sudo/env/time wrappers); bash -c, pwsh -Command, cmd /c bodies parsed recursively; table cases + echo build_sinks reproduction, red/green.",
+      "opened_at": "2026-11-29T04:40:45Z",
+      "resolved_at": "2026-11-29T04:40:52Z",
+      "reviewer": "chatgpt-codex-connector@5450b05",
+      "severity": "P2",
+      "source": "review",
+      "stage": "cloud",
+      "status": "fixed_pending_review",
+      "summary": "tools/autoloop/profile/util.py extract_read_paths matches reader names at any word, so `echo cat src/a.py` yields a read hash for src/a.py; two such activities create a repeated_file_read sink with no file read."
     },
     "profile-since-cutoff-ignores-tool-activities": {
       "finding_id": "profile-since-cutoff-ignores-tool-activities",
@@ -2408,6 +2420,31 @@
       "at": "2026-11-29T04:35:37Z",
       "event": "submit-for-review",
       "status": "awaiting_cloud_review"
+    },
+    {
+      "at": "2026-11-29T04:40:45Z",
+      "event": "record-review",
+      "stage": "cloud",
+      "status": "in_progress",
+      "verdict": "reject"
+    },
+    {
+      "at": "2026-11-29T04:40:52Z",
+      "code_tree_sha256": "9bae37499fd8a616a330d9ebb516b9453de0801d53063cd02d2fd6bd02a7ea0a",
+      "event": "shard-passed",
+      "shard": "profile",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-11-29T04:40:52Z",
+      "event": "resolve-finding",
+      "finding_id": "profile-shell-readers-outside-command-position"
     }
   ],
   "issue_number": null,
@@ -2505,6 +2542,16 @@
       "reviewer": "chatgpt-codex-connector@66bc74f",
       "stage": "cloud",
       "verdict": "reject"
+    },
+    {
+      "at": "2026-11-29T04:40:45Z",
+      "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
+      "code_tree_sha256": "ffe2d5f79e842ea035f2e207ceecff05c34fe06de47ecc58455fa30fccb9ca4e",
+      "contract_revision": 2,
+      "oracle_mismatch_ids": [],
+      "reviewer": "chatgpt-codex-connector@5450b05",
+      "stage": "cloud",
+      "verdict": "reject"
     }
   ],
   "run_id": "autoloop-recursive-20261128",
@@ -2523,7 +2570,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "f378220a75ea4bf9d93cadafca1ec1e78699874d",
-      "passed_code_tree_sha256": "ffe2d5f79e842ea035f2e207ceecff05c34fe06de47ecc58455fa30fccb9ca4e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
@@ -2538,7 +2585,7 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "f378220a75ea4bf9d93cadafca1ec1e78699874d",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/admission"
@@ -2558,7 +2605,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "28206d7835d795b86ac0c40e81e5895afc769a32",
-      "passed_code_tree_sha256": "ffe2d5f79e842ea035f2e207ceecff05c34fe06de47ecc58455fa30fccb9ca4e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
@@ -2573,7 +2620,7 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "28206d7835d795b86ac0c40e81e5895afc769a32",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/integration"
@@ -2588,16 +2635,16 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "537070f8ca50148ca53603294ead2240f3b9ac54",
-      "passed_code_tree_sha256": "ffe2d5f79e842ea035f2e207ceecff05c34fe06de47ecc58455fa30fccb9ca4e",
+      "last_green_sha": "94e7ddbe7e3f30e8745867dc76a5b2887782ad0d",
+      "passed_code_tree_sha256": "9bae37499fd8a616a330d9ebb516b9453de0801d53063cd02d2fd6bd02a7ea0a",
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
-        "policy_shas": {
-          "profile": "537070f8ca50148ca53603294ead2240f3b9ac54"
-        },
-        "sha256": "d7f7a977aa9952c01ff9c4ee5c588113fb179cc2043aa2d7e45fd0c71e69d651",
+        "policy_shas": {},
+        "sha256": "5cba0756412a71bbe712cac4a78d0c93870f1df40c4b5714ca06d14bccb54351",
         "static_lint": {
+          "base_counts": {},
+          "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
           "head_counts": {},
           "warning_count": 0
         }
@@ -2605,7 +2652,7 @@
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "status": "passed",
-      "trusted_policy_pass_sha": "537070f8ca50148ca53603294ead2240f3b9ac54",
+      "trusted_policy_pass_sha": "94e7ddbe7e3f30e8745867dc76a5b2887782ad0d",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/profile"
     },
@@ -2620,7 +2667,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "8674f0a5ad5c2c71c9b2ef6dc10bee2950e1efaa",
-      "passed_code_tree_sha256": "ffe2d5f79e842ea035f2e207ceecff05c34fe06de47ecc58455fa30fccb9ca4e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
@@ -2635,7 +2682,7 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "8674f0a5ad5c2c71c9b2ef6dc10bee2950e1efaa",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/proofs"
@@ -2651,7 +2698,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "17a77d8809ed0aa28c32fc5db459b898ef63cf41",
-      "passed_code_tree_sha256": "ffe2d5f79e842ea035f2e207ceecff05c34fe06de47ecc58455fa30fccb9ca4e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
@@ -2666,7 +2713,7 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "17a77d8809ed0aa28c32fc5db459b898ef63cf41",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/rdocs"
@@ -2683,7 +2730,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "5800e686c9c7ec00539996d9ff591404401925fb",
-      "passed_code_tree_sha256": "ffe2d5f79e842ea035f2e207ceecff05c34fe06de47ecc58455fa30fccb9ca4e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
@@ -2698,7 +2745,7 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "5800e686c9c7ec00539996d9ff591404401925fb",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/receipts"
@@ -2714,7 +2761,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "43f046ce93d1c5e155ba463f24084f7495f92bf2",
-      "passed_code_tree_sha256": "ffe2d5f79e842ea035f2e207ceecff05c34fe06de47ecc58455fa30fccb9ca4e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
@@ -2729,7 +2776,7 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "43f046ce93d1c5e155ba463f24084f7495f92bf2",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/supervision"
@@ -2745,7 +2792,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "6812114c51321cf4a734da7f2df9e1d947ebd119",
-      "passed_code_tree_sha256": "ffe2d5f79e842ea035f2e207ceecff05c34fe06de47ecc58455fa30fccb9ca4e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
@@ -2760,13 +2807,13 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "6812114c51321cf4a734da7f2df9e1d947ebd119",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/verification"
     }
   },
-  "status": "awaiting_cloud_review",
+  "status": "in_progress",
   "total_attempts": 0,
-  "updated_at": "2026-11-29T04:35:37Z"
+  "updated_at": "2026-11-29T04:40:52Z"
 }
