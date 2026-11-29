@@ -259,12 +259,16 @@ function segmentFromScenario(prefix) {
 export function voucherWorker() {
   const segment = segmentFromScenario('_vouchers');
   const iteration = exactIteration();
+  if (segment.steadySchedule && iteration >= segment.steadySchedule.regularIterations) {
+    return;
+  }
   const templateLength = Math.max(1, segment.template.length);
   const cycle = Math.floor(iteration / templateLength);
   const base = segment.template[iteration % templateLength];
   const work = Object.assign({}, base, {
     minute: base.minute + cycle * segment.scaleDen,
     cycle,
+    scheduledAtMs: exec.scenario.startTime + iteration * 60000 * segment.scaleDen / segment.regularRate.rate,
   });
   try {
     logSeasonalEvent({
@@ -315,7 +319,12 @@ function contentionWork(segment, iteration) {
 
 export function contentionWorker() {
   const segment = segmentFromScenario('_contention');
-  const work = contentionWork(segment, exactIteration());
+  const iteration = exactIteration();
+  if (segment.steadySchedule && iteration >= segment.steadySchedule.contentionIterations) {
+    return;
+  }
+  const work = contentionWork(segment, iteration);
+  work.scheduledAtMs = exec.scenario.startTime + iteration * 60000 * segment.scaleDen / segment.contentionRate.rate;
   try {
     performContentionBurst(ensureState(), plan, work);
   } catch (err) {

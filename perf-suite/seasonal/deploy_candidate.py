@@ -127,6 +127,8 @@ def compose_base(args):
     ]
     for file_name in args.compose_file:
         command.extend(["-f", file_name])
+    if "sale-posting" in args.extra_service:
+        command.extend(["--profile", "sale-posting"])
     return command
 
 
@@ -158,6 +160,7 @@ def main():
     parser.add_argument("--site", required=True)
     parser.add_argument("--compose-project", default="khitmee-perf")
     parser.add_argument("--compose-file", action="append", required=True)
+    parser.add_argument("--extra-service", action="append", choices=["sale-posting", "counter-read"], default=[])
     parser.add_argument("--target", default="/srv/khitmee-perf/apps/khitmee_ops")
     args = parser.parse_args()
 
@@ -169,7 +172,7 @@ def main():
         compose = compose_base(args)
 
         restart_log = artifact / "candidate-service-up.log"
-        service_up = run(compose + ["up", "-d", "--no-deps", "--force-recreate", *SERVICES], timeout=180)
+        service_up = run(compose + ["up", "-d", "--no-deps", "--force-recreate", *SERVICES, *args.extra_service], timeout=180)
         frontend_up = None
         if service_up.returncode == 0:
             # nginx resolves upstream container IPs at worker startup. Recreate it
@@ -180,6 +183,11 @@ def main():
         require_ok(service_up, "candidate application service deployment")
         if frontend_up is not None:
             require_ok(frontend_up, "candidate frontend attribution deployment")
+
+        require_ok(run(compose + [
+            "exec", "-T", "backend", "bench", "--site", args.site,
+            "set-config", "--parse", "khitmee_background_sales", "0",
+        ], timeout=120), "disable background posting on the restored benchmark site")
 
         apps_rewrite = run(
             compose + [

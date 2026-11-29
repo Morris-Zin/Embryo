@@ -376,7 +376,7 @@ def required_endpoint_classes(k6_log, expected_counts):
     background_enabled = False
     try:
         config = verify_run.parse_events(k6_log).get("config") or {}
-        background_enabled = int(config.get("background_sale_min_lines") or 0) >= 100
+        background_enabled = not config.get("steady_target_rate") and int(config.get("background_sale_min_lines") or 0) >= 100
     except Exception:
         background_enabled = False
     if background_enabled or int(expected_counts.get("cashier_status") or 0) > 0:
@@ -510,9 +510,11 @@ def cmd_finish(args):
     frontend_log = run(["docker", "exec", f"{PROJECT}-frontend-1", "sh", "-c", "cat /var/log/nginx/seasonal-attribution.log 2>/dev/null || true"])
     backend_logs = run(["docker", "logs", f"{PROJECT}-backend-1"], timeout=30)
     cashier_logs = run(["docker", "logs", f"{PROJECT}-cashier-1"], timeout=30)
+    read_logs = run(["docker", "logs", f"{PROJECT}-counter-read-1"], timeout=30)
     (artifact / "nginx-attribution.log").write_text(frontend_log["stdout"], errors="replace")
     (artifact / "gunicorn.log").write_text(
-        backend_logs["stdout"] + backend_logs["stderr"] + cashier_logs["stdout"] + cashier_logs["stderr"],
+        backend_logs["stdout"] + backend_logs["stderr"] + cashier_logs["stdout"] + cashier_logs["stderr"]
+        + read_logs["stdout"] + read_logs["stderr"],
         errors="replace",
     )
     try:
@@ -568,6 +570,7 @@ def cmd_finish(args):
         "run_id": run_id,
         "request_id_prefix": (run_id + "-vu") if run_id else "",
         "nginx_rows": len(nginx_rows),
+        "http_429_count": sum(row["status"] == 429 for row in nginx_rows),
         "gunicorn_rows": len(run_gunicorn_rows),
         "nginx_rows_raw": len(raw_nginx_rows),
         "gunicorn_rows_raw": len(raw_gunicorn_rows),

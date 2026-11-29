@@ -136,7 +136,7 @@ class QualifyEntryPointTests(unittest.TestCase):
         self.assertIn('CGROUP_PARENT="/sys/fs/cgroup/khitmeeperf.slice"', source)
         self.assertNotIn("docker update --cpus", source)
         self.assertNotIn('runtime-${RUNTIME_PROFILE}', source)
-        self.assertIn("legacy topology overrides", source)
+        self.assertIn("adr-2gb-guest|adr0009-control|adr0009-write-admission", source)
         block = source[source.index("SEASONAL_COMPOSE_FILES=("):source.index("DEPLOY_COMPOSE_ARGS=()")]
         for token in (
             '"$DOCKER_DIR/compose.base.yaml"',
@@ -150,6 +150,8 @@ class QualifyEntryPointTests(unittest.TestCase):
         self.assertLess(block.index("compose.base.yaml"), block.index("profile-2gb-guest.yaml"))
         self.assertLess(block.index("profile-2gb-guest.yaml"), block.index("khitmee-ops-2gb.yaml"))
         self.assertLess(block.index("khitmee-ops-2gb.yaml"), block.index("khitmee-ops-guest.yaml"))
+        self.assertLess(block.index("khitmee-sale-posting-guest.yaml"), block.index("khitmee-write-admission-guest.yaml"))
+        self.assertLess(block.index("khitmee-write-admission-guest.yaml"), block.index("compose-observability.yaml"))
 
         deploy = (ROOT / "deploy_candidate.py").read_text(encoding="utf-8")
         self.assertIn('SERVICES = ["backend", "cashier", "queue", "scheduler", "websocket"]', deploy)

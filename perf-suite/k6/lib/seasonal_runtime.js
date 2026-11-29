@@ -964,6 +964,7 @@ function emitVoucherStart(built) {
   seasonalVoucherStarted.add(1, metricTags(work));
   logSeasonalEvent({
     event: 'voucher_start',
+    scheduled_at_ms: work.scheduledAtMs,
     phase: work.phase,
     segment: work.segment,
     overload_step: work.overloadStep || 0,
@@ -1038,6 +1039,7 @@ function finishVoucher(built, outcome) {
     retry_overlap_mode: outcome.retryOverlapMode || (built.retryOverlapEvidence || {}).mode || '',
     concurrent_attempts: outcome.concurrentAttempts || (built.retryOverlapEvidence || {}).concurrentAttempts || 0,
     duration_ms: outcome.durationMs,
+    scheduled_to_confirmation_ms: Number.isFinite(work.scheduledAtMs) ? Math.max(0, Date.now() - work.scheduledAtMs) : undefined,
     server_duration_ms: outcome.serverDurationMs,
     request_id: outcome.requestId,
     accepted_at: outcome.acceptedAt,

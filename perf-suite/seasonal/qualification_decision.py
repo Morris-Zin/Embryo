@@ -103,6 +103,15 @@ def acceptance_config_ok(k6_config):
         problems.append('acceptance baseline duration is below one full hour')
     if k6_config.get('managers_enabled') is not True:
         problems.append('manager traffic is not enabled in k6 config')
+    target = k6_config.get('steady_target_rate')
+    if target:
+        if len(phases) != 1 or baseline.get('duration_seconds') != 3600:
+            problems.append('steady acceptance must consist of one 3600-second rate')
+        schedule = baseline.get('steady_schedule') or {}
+        if target not in (100, 125) or schedule.get('total') != target * 60:
+            problems.append('steady acceptance schedule must contain exactly 6000 or 7500 vouchers')
+        if k6_config.get('export_enabled') is not True:
+            problems.append('steady acceptance requires a cold full-year export')
     return not problems, problems
 
 
@@ -191,6 +200,9 @@ def decide(artifact_dir, workload_exit, run_id, seasonal_profile, preflight=Fals
     if not load_generator_ok:
         evidence_problems.append('off-guest k6 load-generator attestation missing, failed, or diagnostic only')
     attribution_ok = attribution.get('collection_passed') is True
+    if k6_config.get('steady_target_rate') and attribution.get('http_429_count') != 0:
+        attribution_ok = False
+        evidence_problems.append('nonzero or missing HTTP 429 count during the steady run')
     if not attribution_ok:
         evidence_problems.append('request attribution collection evidence missing or failed')
     environment_generator = environment.get('load_generator') or {}
