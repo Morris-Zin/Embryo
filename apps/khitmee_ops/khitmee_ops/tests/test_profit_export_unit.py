@@ -1276,6 +1276,31 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 			[invoice_batches.INVOICE_BATCH_ROWS, invoice_batches.MAX_SINGLE_FAMILY_ROWS, invoice_batches.MAX_SINGLE_FAMILY_ROWS],
 		)
 
+	def test_invoice_export_timing_separates_retried_and_written_batches(self):
+		def render(filters, *, invoice_ids, invoice_phase, invoice_row_limit):
+			if len(invoice_ids) > 1:
+				raise fast_gross_profit.InvoiceBatchTooLarge()
+			return [], [{"sales_invoice": invoice_ids[0]}, {"sales_invoice": "Total"}]
+
+		class Database:
+			def sql(self):
+				pass
+
+			def _return_as_iterator(self):
+				pass
+
+		timing = export_service._InvoiceExportTiming(Database())
+		token = invoice_batches.EXPORT_TIMING.set(timing)
+		try:
+			with patch.object(fast_gross_profit, "run_detail_gross_profit", side_effect=render):
+				list(invoice_batches._render_invoice_batch({"group_by": "Invoice"}, 0, ["R1", "R2"]))
+		finally:
+			invoice_batches.EXPORT_TIMING.reset(token)
+
+		stats = timing.phases["0"]
+		self.assertEqual((stats["batch_splits"], stats["invoices_retried_after_split"]), (1, 2))
+		self.assertEqual((stats["batches"], stats["invoices"], stats["rows"]), (2, 2, 2))
+
 	def test_cleanup_deletes_artifacts_but_preserves_publish_flag_and_digest(self):
 		path = self.write_artifact()
 		doc = self.make_log(
