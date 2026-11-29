@@ -348,7 +348,7 @@ function contentionWork(segment, iteration) {
   throw new Error(`Unable to map exact contention iteration ${iteration} for ${segment.name}`);
 }
 
-export function contentionWorker(setupData) {
+export async function contentionWorker(setupData) {
   const segment = segmentFromScenario('_contention');
   const iteration = exactIteration();
   if (segment.steadySchedule && iteration >= segment.steadySchedule.contentionIterations) {
@@ -357,7 +357,7 @@ export function contentionWorker(setupData) {
   const work = contentionWork(segment, iteration);
   work.scheduledAtMs = exec.scenario.startTime + iteration * 60000 * segment.scaleDen / segment.contentionRate.rate;
   try {
-    performContentionBurst(ensureState(setupData), plan, work);
+    await performContentionBurst(ensureState(setupData), plan, work);
   } catch (err) {
     noteIterationError('seasonal contention worker', err);
   }
