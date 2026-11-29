@@ -441,7 +441,7 @@ export component FrappeFormView inherits Rectangle {
             Text { x: 25px; y: root.activity-y + 134px - root.content-top; width: 480px; height: 22px; text: "•   You created this · " + root.created-text; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 13px; }
             Text { x: 25px; y: root.activity-y + 164px - root.content-top; width: 480px; height: 22px; text: "•   You last edited this · " + root.modified-text; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 13px; }
         }
-        FrappeButton { x: parent.width - 185px; y: 10px; width: 28px; text: "‹"; }
+        FrappeButton { x: parent.width - 185px; y: 10px; width: 28px; text: "‹"; clicked => { root.back-to-list(); } }
         FrappeButton { x: parent.width - 150px; y: 10px; width: 28px; text: "›"; }
         FrappeButton { x: parent.width - 115px; y: 10px; width: 28px; text: "⋯"; }
         FrappeButton { x: parent.width - 82px; y: 10px; width: 64px; text: root.primary-action-text; primary: true; }

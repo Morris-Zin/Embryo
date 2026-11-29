@@ -498,6 +498,18 @@ def main() -> int:
                 case["checks"]["secondTabCapture"] = True
                 case["checks"]["secondTabRendersExpectedField"] = True
 
+            backout = case_out / "list-after-form-back"
+            backresult = capture_native(
+                port,
+                base_cmd_screen,
+                "back-to-list",
+                backout,
+                [{"type": "click", "label": "‹"}, {"type": "wait", "ms": 1100}],
+            )
+            backtext = (backout / "element-tree.json").read_text() if (backout / "element-tree.json").exists() else ""
+            case["checks"]["backToListCapture"] = backresult.returncode == 0
+            case["checks"]["backToListRestoresRows"] = docname in backtext
+
             filterout = case_out / "filter"
             filter_actions = [{"type": "wait", "ms": 1800}, {"type": "fill", "label": "ID", "value": docname, "settleMs": 1000}]
             result = capture_native(port, base_cmd_screen, "filtered", filterout, filter_actions)
