@@ -174,7 +174,7 @@ export function seasonalSettings(env) {
     steadyTargetRate,
     preauthenticateActors: String(env.SEASONAL_PREAUTHENTICATE_ACTORS || '0').toLowerCase() === '1',
     regularVouchersPerMinute: envNumber(env, 'SEASONAL_REGULAR_VOUCHERS_PER_MINUTE', 88),
-    backgroundSaleMinLines: steadyTargetRate ? 0 : Math.max(0, Math.floor(envNumber(env, 'SEASONAL_BACKGROUND_SALE_MIN_LINES', 100))),
+    backgroundSaleMinLines: steadyTargetRate ? 0 : Math.max(0, Math.floor(envNumber(env, 'SEASONAL_BACKGROUND_SALE_MIN_LINES', 0))),
     saleStatusPollIntervalMs: Math.max(100, envNumber(env, 'SEASONAL_SALE_STATUS_POLL_INTERVAL_MS', 1000)),
     saleStatusTimeoutMs: Math.max(1000, envNumber(env, 'SEASONAL_SALE_STATUS_TIMEOUT_MS', 45000)),
   };

@@ -426,7 +426,7 @@ function endpointFor(type) {
 }
 
 function isBackgroundSaleWork(work, settings) {
-  const cutoff = settings?.backgroundSaleMinLines ?? 100;
+  const cutoff = settings?.backgroundSaleMinLines ?? 0;
   return cutoff > 0 && work && work.type === 'sale' && Number(work.lineCount || 0) >= cutoff;
 }
 
