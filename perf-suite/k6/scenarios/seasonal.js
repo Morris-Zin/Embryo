@@ -112,6 +112,10 @@ function buildScenarios() {
   return scenarios;
 }
 
+function largeSaleMetricTags(segment) {
+  return `phase:${segment.phase},segment:${segment.name},voucher_type:sale,line_count:200,basket_class:large`;
+}
+
 function endpointAttributionThresholds() {
   // k6 materializes tagged submetrics only when a threshold references them.
   // These non-failing counts make the load generator's own per-class HTTP
@@ -121,13 +125,27 @@ function endpointAttributionThresholds() {
   classes.forEach((endpointClass) => {
     thresholds[`http_reqs{endpoint_class:${endpointClass}}`] = ['count>=0'];
   });
-  thresholds['sale_status_polls{voucher_type:sale,line_count:200}'] = ['count>=0'];
-  thresholds['sale_status_unresolved{voucher_type:sale,line_count:200}'] = ['count>=0'];
-  ['stock_unavailable', 'terms_changed', 'access_denied', 'period_closed', 'validation_failed', 'needs_review', 'unknown'].forEach((code) => {
-    thresholds[`sale_terminal_failure{terminal_status:failed,error_code:${code}}`] = ['count>=0'];
+  plan.segments.forEach((segment) => {
+    const largeSaleTags = largeSaleMetricTags(segment);
+    thresholds[`sale_status_polls{${largeSaleTags}}`] = ['count>=0'];
+    thresholds[`sale_status_unresolved{${largeSaleTags}}`] = ['count>=0'];
+    ['stock_unavailable', 'terms_changed', 'access_denied', 'period_closed', 'validation_failed', 'needs_review', 'unknown'].forEach((code) => {
+      thresholds[`sale_terminal_failure{${largeSaleTags},terminal_status:failed,error_code:${code}}`] = ['count>=0'];
+    });
+    thresholds[`sale_terminal_failure{${largeSaleTags},terminal_status:needs_review,error_code:needs_review}`] = ['count>=0'];
+    thresholds[`sale_terminal_failure{${largeSaleTags},terminal_status:needs_review,error_code:unknown}`] = ['count>=0'];
   });
-  thresholds['sale_terminal_failure{terminal_status:needs_review,error_code:needs_review}'] = ['count>=0'];
-  thresholds['sale_terminal_failure{terminal_status:needs_review,error_code:unknown}'] = ['count>=0'];
+  return thresholds;
+}
+
+function largeSaleLatencyThresholds() {
+  const thresholds = {};
+  plan.segments.forEach((segment) => {
+    const largeSaleTags = largeSaleMetricTags(segment);
+    const corePhase = ['baseline', 'margin', 'recovery'].includes(segment.phase);
+    thresholds[`acceptance_latency{${largeSaleTags}}`] = corePhase ? ['p(95)<=1500'] : ['count>=0'];
+    thresholds[`confirmation_latency{${largeSaleTags}}`] = corePhase ? ['p(95)<=10000'] : ['count>=0'];
+  });
   return thresholds;
 }
 
@@ -139,8 +157,6 @@ function phaseThresholds() {
     thresholds[`submit_duration{phase:${phase},voucher_type:transfer}`] = ['p(95)<1500'];
     thresholds[`submit_duration{phase:${phase},voucher_type:purchase_receipt}`] = ['p(95)<1500'];
     thresholds[`submit_duration{phase:${phase},voucher_type:purchase_invoice}`] = ['p(95)<1500'];
-    thresholds[`acceptance_latency{phase:${phase},voucher_type:sale,line_count:200}`] = ['p(95)<=1500'];
-    thresholds[`confirmation_latency{phase:${phase},voucher_type:sale,line_count:200}`] = ['p(95)<=10000'];
     if (settings.enableManagers) {
       thresholds[`seasonal_detail_first_rows_duration{phase:${phase}}`] = ['p(95)<2000'];
       // Manager errors are tagged by endpoint class and phase. Core phases have
@@ -160,7 +176,7 @@ export const options = {
   setupTimeout: '60s',
   teardownTimeout: '30s',
   scenarios: buildScenarios(),
-  thresholds: Object.assign(endpointAttributionThresholds(), phaseThresholds()),
+  thresholds: Object.assign(endpointAttributionThresholds(), phaseThresholds(), largeSaleLatencyThresholds()),
 };
 
 let session;

@@ -211,6 +211,17 @@ def scheduled_large_sale_groups(events, min_lines=LARGE_BASKET_MIN_LINES):
     return [groups[key] for key in sorted(groups)]
 
 
+def missing_large_metric_tags(row):
+    missing = []
+    if not row.get("phase"):
+        missing.append("phase")
+    if not row.get("segment"):
+        missing.append("segment")
+    if row.get("basket_class") != "large":
+        missing.append("basket_class")
+    return missing
+
+
 def large_basket_latency_gate(name, events, summary, metric_name, threshold_ms):
     starts = background_posting.large_sale_start_events(events, LARGE_BASKET_MIN_LINES)
     metric_rows = background_posting.large_basket_metric_rows(summary, metric_name, LARGE_BASKET_MIN_LINES)
@@ -250,6 +261,10 @@ def large_basket_latency_gate(name, events, summary, metric_name, threshold_ms):
             failures.append(f"{row['phase']}/{row['group']}")
 
     coverage_failures = []
+    for metric_row in metric_rows:
+        missing_tags = missing_large_metric_tags(metric_row)
+        if missing_tags:
+            coverage_failures.append(f"{metric_row.get('key', metric_name)}: missing required tags {', '.join(missing_tags)}")
     metric_kind = "acceptance" if metric_name == "acceptance_latency" else "confirmation"
     empty_coverage = {"accepted": 0, "acceptance_valid": 0, "acceptance_missing": [], "posted": 0, "confirmation_valid": 0, "confirmation_missing": []}
     all_keys = sorted(set(coverage_by_key) | set(metric_by_key) | set(scheduled_by_key) | start_keys)
