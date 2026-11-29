@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from autoloop.profile.model import ScanResult, UsageRecord
+from autoloop.profile.model import ScanResult, ToolActivity, UsageRecord
 from autoloop.profile.provider_logs import read_t3_provider_logs
 from autoloop.profile.reconcile import reconcile_scan
 
@@ -25,6 +25,7 @@ class ReconcileTest(unittest.TestCase):
             reasoning=3,
             inclusion={"reasoning_in_output": True},
             native_request_id="msg-1",
+            native_turn_id="turn-1",
         )
         turn = UsageRecord(
             provider="claude",
@@ -47,9 +48,12 @@ class ReconcileTest(unittest.TestCase):
             record_id="t3-state:turn-1",
             granularity="turn_snapshot",
             native_session_id="session-1",
-            uncached_input=1000,
-            cached_input=2000,
-            output=800,
+            native_turn_id="turn-1",
+            uncached_input=10,
+            cached_input=20,
+            cache_write=5,
+            output=8,
+            reasoning=3,
         )
         scan = ScanResult(records=[detailed, turn, snapshot])
         reconcile_scan(scan)
@@ -234,6 +238,155 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(len(scan.records), 2)
         self.assertEqual({record.source for record in scan.records}, {"codex_rollout"})
         self.assertEqual(sum(record.measured_tokens() or 0 for record in scan.records), 24)
+
+    def test_t3_tool_activity_second_call_survives_partial_detailed_coverage(self) -> None:
+        detailed = ToolActivity(
+            provider="codex",
+            source="codex_rollout",
+            activity_id="detailed-1",
+            observed_at="2026-11-28T01:00:00Z",
+            native_session_id="session-1",
+            tool_name="exec",
+            input_bytes=5,
+            output_bytes=10,
+        )
+        overlapping = ToolActivity(
+            provider="codex",
+            source="t3_state",
+            activity_id="t3-1",
+            observed_at="2026-11-28T01:00:00Z",
+            native_session_id="session-1",
+            tool_name="command_execution",
+            input_bytes=5,
+            output_bytes=10,
+        )
+        unmatched = ToolActivity(
+            provider="codex",
+            source="t3_state",
+            activity_id="t3-2",
+            observed_at="2026-11-28T01:02:00Z",
+            native_session_id="session-1",
+            tool_name="command_execution",
+            input_bytes=6,
+            output_bytes=23,
+        )
+        scan = ScanResult(activities=[detailed, overlapping, unmatched])
+        reconcile_scan(scan)
+
+        self.assertEqual(len(scan.activities), 2)
+        self.assertEqual(sum(activity.output_bytes or 0 for activity in scan.activities), 33)
+        self.assertEqual({activity.activity_id for activity in scan.activities}, {"detailed-1", "t3-2"})
+
+    def test_t3_tool_activity_one_to_one_and_unknown_time_unresolved(self) -> None:
+        detailed = ToolActivity(
+            provider="codex",
+            source="codex_rollout",
+            activity_id="detailed-1",
+            observed_at="2026-11-28T01:00:00Z",
+            native_session_id="session-1",
+            input_bytes=5,
+            output_bytes=10,
+        )
+        duplicates = [
+            ToolActivity(
+                provider="codex",
+                source="t3_state",
+                activity_id=f"t3-{index}",
+                observed_at=f"2026-11-28T01:00:0{index}Z",
+                native_session_id="session-1",
+                input_bytes=5,
+                output_bytes=10,
+            )
+            for index in (1, 2)
+        ]
+        scan = ScanResult(activities=[detailed, *duplicates])
+        reconcile_scan(scan)
+        self.assertEqual(len(scan.activities), 2)
+        self.assertEqual(sum(activity.output_bytes or 0 for activity in scan.activities), 20)
+
+        timeless_detailed = ToolActivity(
+            provider="codex", source="codex_rollout", activity_id="detailed-timeless", native_session_id="session-2", input_bytes=5, output_bytes=10
+        )
+        timeless_t3 = ToolActivity(
+            provider="codex", source="t3_state", activity_id="t3-timeless", native_session_id="session-2", input_bytes=5, output_bytes=10
+        )
+        ambiguous = ScanResult(activities=[timeless_detailed, timeless_t3])
+        reconcile_scan(ambiguous)
+        self.assertEqual(timeless_t3.coverage, "unresolved_overlap")
+        self.assertTrue(any("unresolved coverage" in notice.message for notice in ambiguous.notices))
+
+    def test_t3_snapshot_second_turn_survives_partial_detailed_coverage(self) -> None:
+        detailed = UsageRecord(
+            provider="codex",
+            source="codex_rollout",
+            record_id="detailed-12",
+            granularity="request",
+            native_session_id="session-1",
+            native_turn_id="turn-1",
+            output=12,
+        )
+        overlapping = UsageRecord(
+            provider="codex",
+            source="t3_state",
+            record_id="t3-turn-1",
+            granularity="turn_snapshot",
+            native_session_id="session-1",
+            native_turn_id="turn-1",
+            output=12,
+        )
+        unmatched = UsageRecord(
+            provider="codex",
+            source="t3_state",
+            record_id="t3-turn-2",
+            granularity="turn_snapshot",
+            native_session_id="session-1",
+            native_turn_id="turn-2",
+            output=23,
+        )
+        scan = ScanResult(records=[detailed, overlapping, unmatched])
+        reconcile_scan(scan)
+
+        self.assertEqual({record.record_id for record in scan.records}, {"detailed-12", "t3-turn-2"})
+        self.assertEqual(sum(record.measured_tokens() or 0 for record in scan.records), 35)
+
+    def test_t3_snapshot_one_to_one_and_ambiguous_same_turn(self) -> None:
+        detailed = UsageRecord(
+            provider="codex",
+            source="codex_rollout",
+            record_id="detailed-12",
+            granularity="request",
+            native_session_id="session-1",
+            native_turn_id="turn-1",
+            output=12,
+        )
+        duplicates = [
+            UsageRecord(
+                provider="codex",
+                source="t3_state",
+                record_id=f"t3-duplicate-{index}",
+                granularity="turn_snapshot",
+                native_session_id="session-1",
+                native_turn_id="turn-1",
+                output=12,
+            )
+            for index in (1, 2)
+        ]
+        scan = ScanResult(records=[detailed, *duplicates])
+        reconcile_scan(scan)
+        self.assertEqual(len(scan.records), 2)
+        self.assertEqual(sum(record.measured_tokens() or 0 for record in scan.records), 24)
+
+        ambiguous_detail = UsageRecord(
+            provider="codex", source="codex_rollout", record_id="detailed-amb", granularity="request", native_session_id="session-2", native_turn_id="turn-1", output=12
+        )
+        ambiguous_t3 = UsageRecord(
+            provider="codex", source="t3_state", record_id="t3-amb", granularity="turn_snapshot", native_session_id="session-2", native_turn_id="turn-1", output=23
+        )
+        ambiguous = ScanResult(records=[ambiguous_detail, ambiguous_t3])
+        reconcile_scan(ambiguous)
+        self.assertEqual(ambiguous_t3.coverage, "unresolved_overlap")
+        self.assertIsNone(ambiguous_t3.measured_tokens())
+        self.assertTrue(any("unresolved coverage" in notice.message for notice in ambiguous.notices))
 
 
 class ProviderLogAdapterTest(unittest.TestCase):

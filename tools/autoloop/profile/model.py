@@ -84,6 +84,7 @@ class ToolActivity:
     input_bytes: int | None = None
     output_bytes: int | None = None
     read_path_hashes: tuple[str, ...] = ()
+    coverage: str = "observed"
     project_hit: bool = False
 
 

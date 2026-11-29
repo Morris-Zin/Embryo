@@ -83,6 +83,7 @@ def _token_sink(kind: str, key: str, records: list[UsageRecord]) -> dict[str, An
 
 
 def build_sinks(records: list[UsageRecord], activities: list[ToolActivity]) -> list[dict[str, Any]]:
+    activities = [activity for activity in activities if activity.coverage != "unresolved_overlap"]
     token_rows: list[dict[str, Any]] = []
     delegation = [
         record

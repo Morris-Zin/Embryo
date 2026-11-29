@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Optional
 
-from .model import ScanNotice, ScanResult, UsageRecord
+from .model import ScanNotice, ScanResult, ToolActivity, UsageRecord
 from .util import parse_time
 
 TOKEN_FIELDS = ("cached_input", "cache_write", "uncached_input", "output", "reasoning")
@@ -70,7 +70,7 @@ def chronological_key(record: UsageRecord, sequence: int) -> tuple[bool, float, 
     return (parsed is None, parsed.timestamp() if parsed is not None else 0.0, sequence)
 
 
-def select_codex_detail_match(record: UsageRecord, candidates: list[UsageRecord], sequences: dict[int, int]) -> UsageRecord | None:
+def select_detailed_match(record: UsageRecord, candidates: list[UsageRecord], sequences: dict[int, int]) -> UsageRecord | None:
     ordered = sorted(candidates, key=lambda detail: chronological_key(detail, sequences.get(id(detail), 0)))
     if record.native_request_id:
         for detail in ordered:
@@ -87,6 +87,38 @@ def select_codex_detail_match(record: UsageRecord, candidates: list[UsageRecord]
         if token_shape(detail) == shape and same_timestamp(record.observed_at, detail.observed_at):
             return detail
     return None
+
+
+def activity_chronological_key(activity: ToolActivity, sequence: int) -> tuple[bool, float, int]:
+    parsed = parse_time(activity.observed_at)
+    return (parsed is None, parsed.timestamp() if parsed is not None else 0.0, sequence)
+
+
+def activity_time_delta(left: ToolActivity, right: ToolActivity) -> float | None:
+    left_time = parse_time(left.observed_at)
+    right_time = parse_time(right.observed_at)
+    if left_time is None or right_time is None:
+        return None
+    return abs((left_time - right_time).total_seconds())
+
+
+def classify_activity_pair(t3_activity: ToolActivity, detailed: ToolActivity) -> str:
+    delta = activity_time_delta(t3_activity, detailed)
+    shared_reads = bool(set(t3_activity.read_path_hashes) & set(detailed.read_path_hashes))
+    exact_shape = (
+        t3_activity.input_bytes == detailed.input_bytes
+        and t3_activity.output_bytes == detailed.output_bytes
+        and t3_activity.read_path_hashes == detailed.read_path_hashes
+    )
+    if exact_shape and delta is not None and delta <= 5.0:
+        return "overlap"
+    if shared_reads and delta is not None and delta <= 5.0:
+        return "overlap"
+    if delta is not None and delta <= 0.01:
+        return "overlap"
+    if delta is None and (shared_reads or t3_activity.input_bytes == detailed.input_bytes or t3_activity.output_bytes == detailed.output_bytes):
+        return "unresolved"
+    return "unmatched"
 
 
 def reconcile_scan(scan: ScanResult) -> ScanResult:
@@ -147,34 +179,55 @@ def reconcile_scan(scan: ScanResult) -> ScanResult:
             activity.run = next(iter(run_values))
         activity.project_hit = activity.project_hit or bool(entry.get("project_hit"))
 
-    detailed_activity_keys = {
-        (activity.provider, activity.native_session_id)
-        for activity in scan.activities
-        if activity.native_session_id and activity.source in {"claude_transcript", "codex_rollout"}
-    }
-    before_activities = len(scan.activities)
-    scan.activities = [
-        activity
-        for activity in scan.activities
-        if not (
-            activity.source == "t3_state"
-            and activity.native_session_id
-            and (activity.provider, activity.native_session_id) in detailed_activity_keys
-        )
-    ]
-    shadowed_activities = before_activities - len(scan.activities)
+    detailed_activities_by_session: dict[tuple[str, str], list[ToolActivity]] = {}
+    for detailed_activity in scan.activities:
+        if detailed_activity.native_session_id and detailed_activity.source in DETAILED_SOURCES:
+            key = (detailed_activity.provider, detailed_activity.native_session_id)
+            detailed_activities_by_session.setdefault(key, []).append(detailed_activity)
+
+    activity_sequences = {id(activity): index for index, activity in enumerate(scan.activities)}
+    activity_decisions: dict[int, str] = {}
+    assigned_detailed_activity_ids: set[int] = set()
+    t3_activity_items = [(index, activity) for index, activity in enumerate(scan.activities) if activity.source == "t3_state"]
+    for _index, t3_activity in sorted(t3_activity_items, key=lambda item: activity_chronological_key(item[1], item[0])):
+        if not t3_activity.native_session_id:
+            continue
+        key = (t3_activity.provider, t3_activity.native_session_id)
+        detailed_candidates = detailed_activities_by_session.get(key, [])
+        remaining = [activity for activity in detailed_candidates if id(activity) not in assigned_detailed_activity_ids]
+        if not remaining:
+            activity_decisions[id(t3_activity)] = "unmatched"
+            continue
+        pair_statuses = [(activity, classify_activity_pair(t3_activity, activity)) for activity in remaining]
+        overlaps = [activity for activity, status in pair_statuses if status == "overlap"]
+        if overlaps:
+            match = sorted(overlaps, key=lambda activity: activity_chronological_key(activity, activity_sequences.get(id(activity), 0)))[0]
+            assigned_detailed_activity_ids.add(id(match))
+            activity_decisions[id(t3_activity)] = "overlap"
+        elif any(status == "unresolved" for _activity, status in pair_statuses):
+            activity_decisions[id(t3_activity)] = "unresolved"
+        else:
+            activity_decisions[id(t3_activity)] = "unmatched"
+
+    kept_activities: list[ToolActivity] = []
+    shadowed_activities = 0
+    unresolved_activities = 0
+    for activity in scan.activities:
+        decision = activity_decisions.get(id(activity))
+        if activity.source == "t3_state" and decision == "overlap":
+            shadowed_activities += 1
+            continue
+        if activity.source == "t3_state" and decision == "unresolved":
+            activity.coverage = "unresolved_overlap"
+            unresolved_activities += 1
+        kept_activities.append(activity)
+    scan.activities = kept_activities
 
     detailed_by_session: dict[tuple[str, str], list[UsageRecord]] = {}
     for detailed in scan.records:
         key = session_key(detailed)
         if key is not None and detailed.source in DETAILED_SOURCES and detailed.has_usage():
             detailed_by_session.setdefault(key, []).append(detailed)
-    provider_log_usage_keys = {
-        key
-        for key, record in ((session_key(record), record) for record in scan.records)
-        if key is not None and record.source == "t3_provider_log" and record.has_usage()
-    }
-
     sequences = {id(record): index for index, record in enumerate(scan.records)}
     overlap_decisions: dict[int, str] = {}
     assigned_detail_ids: set[int] = set()
@@ -191,7 +244,7 @@ def reconcile_scan(scan: ScanResult) -> ScanResult:
                 continue
             decision = classify_provider_overlap(provider_record, remaining)
             if decision == "overlap":
-                match = select_codex_detail_match(provider_record, remaining, sequences)
+                match = select_detailed_match(provider_record, remaining, sequences)
                 if match is not None:
                     assigned_detail_ids.add(id(match))
                 else:
@@ -199,6 +252,32 @@ def reconcile_scan(scan: ScanResult) -> ScanResult:
             overlap_decisions[id(provider_record)] = decision
         else:
             overlap_decisions[id(provider_record)] = classify_provider_overlap(provider_record, detailed_records)
+
+    finer_by_session: dict[tuple[str, str], list[UsageRecord]] = {}
+    for finer in scan.records:
+        key = session_key(finer)
+        if key is not None and finer.source in DETAILED_SOURCES | {"t3_provider_log"} and finer.has_usage():
+            finer_by_session.setdefault(key, []).append(finer)
+
+    t3_overlap_decisions: dict[int, str] = {}
+    assigned_finer_ids: set[int] = set()
+    t3_items = [(index, record) for index, record in enumerate(scan.records) if record.source == "t3_state" and record.has_usage()]
+    for _index, t3_record in sorted(t3_items, key=lambda item: chronological_key(item[1], item[0])):
+        key = session_key(t3_record)
+        if key is None or key not in finer_by_session:
+            continue
+        remaining = [finer for finer in finer_by_session[key] if id(finer) not in assigned_finer_ids]
+        if not remaining:
+            t3_overlap_decisions[id(t3_record)] = "unmatched"
+            continue
+        decision = classify_provider_overlap(t3_record, remaining)
+        if decision == "overlap":
+            match = select_detailed_match(t3_record, remaining, sequences)
+            if match is not None:
+                assigned_finer_ids.add(id(match))
+            else:
+                decision = "unresolved"
+        t3_overlap_decisions[id(t3_record)] = decision
 
     kept: list[UsageRecord] = []
     dropped = Counter()
@@ -208,9 +287,16 @@ def reconcile_scan(scan: ScanResult) -> ScanResult:
     seen: set[tuple[str, str]] = set()
     for record in scan.records:
         key = session_key(record)
-        if record.source == "t3_state" and key is not None and (key in detailed_by_session or key in provider_log_usage_keys):
-            dropped["t3_state_shadowed_by_finer_usage"] += 1
-            continue
+        if record.source == "t3_state" and key is not None:
+            t3_overlap = t3_overlap_decisions.get(id(record))
+            if t3_overlap == "overlap":
+                dropped["t3_state_shadowed_by_finer_usage"] += 1
+                continue
+            if t3_overlap == "unresolved":
+                unresolved_overlap += 1
+                unresolved_tokens += record.raw_measured_tokens() or 0
+                record.coverage = "unresolved_overlap"
+                record.unknowns["overlap"] = "overlap_with_finer_usage_could_not_be_decided"
         if record.source == "t3_provider_log" and key is not None and key in detailed_by_session:
             overlap = overlap_decisions.get(id(record), "unmatched")
             if overlap == "overlap":
@@ -239,6 +325,10 @@ def reconcile_scan(scan: ScanResult) -> ScanResult:
     scan.records = kept
     if shadowed_activities:
         scan.notices.append(ScanNotice("all", "reconcile", f"{shadowed_activities} T3 tool activities suppressed: detailed_transcript_or_rollout_activity_preferred"))
+    if unresolved_activities:
+        scan.notices.append(
+            ScanNotice("all", "reconcile", f"{unresolved_activities} T3 tool activities have unresolved coverage against detailed activity", "warning")
+        )
     for reason, count in sorted(dropped.items()):
         scan.notices.append(ScanNotice("all", "reconcile", f"{count} records suppressed: {reason}"))
     if cost_only:
@@ -248,7 +338,7 @@ def reconcile_scan(scan: ScanResult) -> ScanResult:
             ScanNotice(
                 "all",
                 "reconcile",
-                f"{unresolved_overlap} provider-log records have unresolved coverage against detailed usage; {unresolved_tokens} tokens excluded from measured totals",
+                f"{unresolved_overlap} usage records have unresolved coverage against finer usage; {unresolved_tokens} tokens excluded from measured totals",
                 "warning",
             )
         )
