@@ -1033,6 +1033,11 @@ def _is_fixture(function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     return any("fixture" in ast.dump(decorator) for decorator in function.decorator_list)
 
 
+_MODULE_SETUP_HOOKS = frozenset(
+    {"setup_module", "teardown_module", "setup_function", "teardown_function", "setUpModule", "tearDownModule", "setup", "teardown"}
+)
+
+
 def _is_autouse_fixture(function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     for decorator in function.decorator_list:
         if isinstance(decorator, ast.Call) and "fixture" in ast.dump(decorator.func):
@@ -1102,10 +1107,14 @@ def _dependency_closure_dumps(
             if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))
             and (member.name in _CASE_SETUP_METHODS or _is_autouse_fixture(member))
         )
-    # pytest runs autouse fixtures implicitly for every test in their scope.
+    # pytest runs autouse fixtures and module-level setup/teardown hooks (and
+    # unittest runs setUpModule/tearDownModule) implicitly for every test in scope.
     if module is not None:
         roots.extend(
-            node for node in module.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _is_autouse_fixture(node)
+            node
+            for node in module.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and (_is_autouse_fixture(node) or node.name in _MODULE_SETUP_HOOKS)
         )
     # Module-local classes the case reaches by name (oracles, builders) are
     # fingerprinted whole; the enclosing class and its bases have their own context.
