@@ -1,6 +1,6 @@
 # ADR 0006 — Admit a third voucher write experimentally and preserve synchronous stock posting
 
-**Status.** Proposed. The current implementation fails the 200-line confirmation target. This design approves the admission change for a controlled experiment only. Production adoption depends on the whole-system measurements below. **Changing the 200-line latency target requires owner approval.**
+**Status.** Accepted for experiments; the owner approved the conditional 200-line amendment on 2026-11-29. The current implementation fails the 200-line confirmation target. This design approves the admission change for a controlled experiment only. Production adoption depends on the whole-system measurements below. **Changing the 200-line latency target requires owner approval.**
 
 Decision author: GPT-6.2 Astra (architecture routing). Coordinator: Claude Opus 5.5.
 
@@ -61,7 +61,7 @@ The next substantial investigation is the native SLE valuation path, especially 
 
 A synchronous 200-line p95 ≤ 1.5 s under load is infeasible on the measured path. A future parity-preserving implementation could change that conclusion, but the current evidence cannot support a delivery commitment.
 
-**Owner approval requested.** If the original target still fails, amend only the 200-line sale class to: **p95 ≤ 4.0 s, measured both from scheduled arrival to committed confirmation and from HTTP submit to committed confirmation, in every qualifying hour at both rates.**
+**Owner decision (2026-11-29): approved as conditional.** If the original target still fails, amend only the 200-line sale class to: **p95 ≤ 4.0 s, measured both from scheduled arrival to committed confirmation and from HTTP submit to committed confirmation, in every qualifying hour at both rates.**
 - Keep ≤ 1.5 s for the 10- and 50-line classes.
 - Keep every existing throughput, manager, correctness and recovery requirement.
 - Four seconds is a proposed business tolerance, not demonstrated capacity. Earlier Legacy runs at 100 sales/min reached a 200-line scheduled p95 of 10.33 s.
