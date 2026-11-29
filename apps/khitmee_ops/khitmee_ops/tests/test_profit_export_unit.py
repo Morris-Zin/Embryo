@@ -1030,9 +1030,10 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 			self.assertEqual(export_scope.match_conditions, self.state.match_conditions)
 			generator.si_list = [Row(parent="SI-1")]
 			generator._export_scope = export_scope
-			generator._read_restricted_linked_returns = lambda *_: [Row(
+			generator._visible_linked_return_names = lambda *_: {"RET-1"}
+			generator._iter_stock_linked_returns = lambda: (Row(
 				name="RET-1", return_against="SI-1", sales_invoice_item="LINE-1", item_code="ITEM", base_amount=-25,
-			)]
+			) for _ in range(1))
 			generator._invoice_row_limit = invoice_row_limit
 			generator.get_returned_invoice_items()
 
