@@ -1277,22 +1277,18 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 		)
 
 	def test_invoice_export_timing_separates_retried_and_written_batches(self):
-		def render(filters, *, invoice_ids, invoice_phase, invoice_row_limit):
+		def render_split_timing_batch(filters, *, invoice_ids, invoice_phase, invoice_row_limit):
 			if len(invoice_ids) > 1:
 				raise fast_gross_profit.InvoiceBatchTooLarge()
 			return [], [{"sales_invoice": invoice_ids[0]}, {"sales_invoice": "Total"}]
 
-		class Database:
-			def sql(self):
-				pass
-
-			def _return_as_iterator(self):
-				pass
-
-		timing = export_service._InvoiceExportTiming(Database())
+		db = types.SimpleNamespace()
+		db.sql = types.MethodType(lambda self: None, db)
+		db._return_as_iterator = types.MethodType(lambda self: None, db)
+		timing = export_service._InvoiceExportTiming(db)
 		token = invoice_batches.EXPORT_TIMING.set(timing)
 		try:
-			with patch.object(fast_gross_profit, "run_detail_gross_profit", side_effect=render):
+			with patch.object(fast_gross_profit, "run_detail_gross_profit", side_effect=render_split_timing_batch):
 				list(invoice_batches._render_invoice_batch({"group_by": "Invoice"}, 0, ["R1", "R2"]))
 		finally:
 			invoice_batches.EXPORT_TIMING.reset(token)
