@@ -133,6 +133,13 @@ async function main() {
       for (const character of String(action.value ?? '')) {
         await callTool('dispatch_key_event', { windowHandle, text: character, eventType: 'PressAndRelease' });
       }
+    } else if (action.type === 'scroll') {
+      await callTool('dispatch_pointer_scroll', {
+        windowHandle,
+        position: { x: Number(action.x ?? 590), y: Number(action.y ?? 400) },
+        deltaX: Number(action.deltaX ?? 0),
+        deltaY: Number(action.deltaY ?? -700),
+      });
     } else if (action.type === 'click') {
       const target = await findTarget(rootHandle, action);
       await callTool('click_element', { elementHandle: target.handle });

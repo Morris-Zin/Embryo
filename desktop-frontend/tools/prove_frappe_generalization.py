@@ -142,9 +142,12 @@ def depends_parseable(expression: str | None) -> bool:
     if pos != len(expr):
         return False
     root_identifiers = {"doc", "in_list", "true", "false", "null", "undefined"}
+    imperative_roots = {"frappe", "erpnext", "parent", "cint", "flt"}
     for index, (kind, value) in enumerate(tokens):
-        if kind == "ident" and not (index > 0 and tokens[index - 1] == ("punct", ".")) and value not in root_identifiers:
-            return False
+        if kind == "ident" and not (index > 0 and tokens[index - 1] == ("punct", ".")):
+            if value in imperative_roots:
+                return False
+            # Frappe depends_on also accepts a bare fieldname as shorthand for doc.<fieldname>.
     for index, (kind, value) in enumerate(tokens[:-1]):
         if kind == "ident" and value not in {"in_list", "includes", "indexOf"} and tokens[index + 1] == ("punct", "("):
             return False
@@ -558,7 +561,17 @@ def select_holdouts(session: requests.Session, base: str, seed: int, size: int) 
         analysis = analyze_metadata(docs, candidate["name"])
         root = root_meta(docs, candidate["name"])
         user_settings = payload.get("user_settings") or payload.get("__user_settings") or {}
+        if isinstance(user_settings, str):
+            try:
+                user_settings = json.loads(user_settings)
+            except Exception:
+                user_settings = {}
         list_settings = user_settings.get("List") or {}
+        if isinstance(list_settings, str):
+            try:
+                list_settings = json.loads(list_settings)
+            except Exception:
+                list_settings = {}
         sort_field = list_settings.get("sort_by") or root.get("sort_field") or "creation"
         sort_order = (list_settings.get("sort_order") or root.get("sort_order") or "desc").lower()
         rows = rest_list(session, base, candidate["name"], limit=1, order_by=f"{sort_field} {'asc' if sort_order == 'asc' else 'desc'}")
@@ -658,7 +671,7 @@ def first_mutable_scalar(meta: dict, doc: dict | None = None) -> dict | None:
     for field in sorted(meta.get("fields", []), key=lambda item: item.get("idx") or 0):
         if field.get("fieldname") == autoname_target or field.get("fieldname") in js_hidden or field.get("read_only_depends_on"):
             continue
-        if field.get("fieldtype") in SUPPORTED_FIELD_TYPES and field.get("fieldtype") != "Check" and not field.get("hidden") and field.get("label"):
+        if field.get("fieldtype") in SUPPORTED_FIELD_TYPES and field.get("fieldtype") != "Check" and not field.get("hidden") and not field.get("read_only") and field.get("label"):
             return field
     return None
 
@@ -1079,6 +1092,18 @@ def main() -> int:
                 oracle_form_text = json.loads((reference_form.parent / "dom.json").read_text()).get("bodyText", "")
             except Exception:
                 oracle_form_text = ""
+            if "Comments" in oracle_form_text or "Activity" in oracle_form_text:
+                bottomout = case_out / "form-bottom"
+                bottom_actions = [
+                    {"type": "scroll", "deltaY": -3500, "settleMs": 250},
+                    {"type": "scroll", "deltaY": -3500, "settleMs": 250},
+                    {"type": "scroll", "deltaY": -3500, "settleMs": 500},
+                ]
+                bottomresult = capture_native(port, base_cmd_screen, "scrolled-bottom", bottomout, bottom_actions)
+                case["checks"]["formBottomCapture"] = bottomresult.returncode == 0
+                form_labels.update(tree_labels(bottomout / "element-tree.json"))
+            else:
+                case["checks"]["formBottomCapture"] = True
             oracle_list_accessibility = oracle_list_access.read_text(errors="replace") if oracle_list_access.exists() else ""
             oracle_has_add = f'button "Add {doctype}"' in oracle_list_accessibility
             if tree_case:

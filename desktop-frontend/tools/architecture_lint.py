@@ -111,6 +111,10 @@ def lint_frappe_generic_architecture() -> list[str]:
         errors.append("frappe.slint must embed the original Frappe Inter variable font; system fallback fonts invalidate visual parity")
     if "desc-height" not in text:
         errors.append("frappe.slint missing description-height geometry propagation for metadata descriptions")
+    if "section-breaks" not in text or "FrappeSectionBreak" not in text:
+        errors.append("frappe.slint missing original Frappe card-section border primitives")
+    if "assign-icon" not in text or "attachment-icon" not in text:
+        errors.append("frappe.slint missing original Frappe sidebar action icon primitives")
     if "description-blocks" not in text or "FrappeDescriptionBlock" not in text:
         errors.append("frappe.slint missing structured HTML description block primitives")
     if "child-tables" not in text or "FrappeChildTable" not in text:
@@ -139,6 +143,7 @@ def lint_frappe_generic_architecture() -> list[str]:
         "frappe_custom_action_labels", "frappe_scan_custom_actions", "set_frappe_custom_actions",
         "read_only_depends_on", "frappe_form_js_read_only_fields", "dashboard_border_y", "set_frappe_content_height",
         "append_frappe_child_table", "frappe_html_description_parts", "navigation_start", "value_text.split",
+        "frappe_document_indicator", "frappe_relative_time", "FrappeSectionBreak", "field_read_only && is_multiline_control",
         "frappe_split_top_level", "frappe_array_member_search", "frappe_eval_in_list", "bounded_dependency_expressions_match_declarative_frappe_semantics"):
         if required not in main_text:
             errors.append(f"main.rs missing metadata-driven architecture hook {required}")

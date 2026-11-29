@@ -197,6 +197,12 @@ export struct FrappeChildCell {
     numeric: bool,
 }
 
+export struct FrappeSectionBreak {
+    x: length,
+    y: length,
+    width: length,
+}
+
 export struct FrappeSection {
     label: string,
     x: length,
@@ -350,8 +356,8 @@ export component FrappeShell inherits Rectangle {
         accessible-enabled: true;
         TouchArea { clicked => { root.nav-selected(index); } }
         Image { x: 8px; y: 6px; width: 16px; height: 16px; source: item.icon; }
-        Text { x: item.level == 1 ? 39px : 32px; width: item.level == 1 ? 152px : 167px; height: 28px; text: item.label; color: item.active ? FrappeTokens.text-strong : FrappeTokens.text; font-family: "Inter"; font-size: 14px; font-weight: item.active || item.section ? 500 : 420; vertical-alignment: center; overflow: elide; }
-        if item.section: Text { x: 185px; width: 14px; height: 28px; text: "›"; color: FrappeTokens.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+        Text { x: item.level == 1 ? 39px : 32px; width: item.level == 1 ? 165px : 176px; height: 28px; text: item.label; color: item.active ? FrappeTokens.text-strong : FrappeTokens.text; font-family: "Inter"; font-size: 14px; font-weight: item.active || item.section ? 500 : 420; vertical-alignment: center; overflow: elide; }
+        if item.section: Text { x: 190px; width: 14px; height: 28px; text: "›"; color: FrappeTokens.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
     }
     Rectangle { x: 281px; y: 0px; width: root.width - 281px; height: 49px; background: FrappeTokens.surface; }
     Rectangle { x: 281px; y: 48px; width: root.width - 281px; height: 1px; background: FrappeTokens.border; }
@@ -666,6 +672,13 @@ export component FrappeFormView inherits Rectangle {
     in property <string> document-title;
     in property <string> document-name;
     in property <string> status-text;
+    in property <image> assign-icon;
+    in property <image> attachment-icon;
+    in property <image> tag-icon;
+    in property <image> share-icon;
+    in property <image> edit-icon;
+    in property <image> print-icon;
+    in property <image> like-icon;
     in property <[FrappeNavItem]> nav-items;
     in property <[FrappeDockItem]> dock-items;
     in property <[FrappeFormTab]> tabs;
@@ -674,6 +687,7 @@ export component FrappeFormView inherits Rectangle {
     in property <[FrappeCustomAction]> custom-actions;
     in property <length> dashboard-border-y: 0px;
     in property <length> form-content-height: 1400px;
+    in property <[FrappeSectionBreak]> section-breaks;
     in property <[FrappeSection]> sections;
     in property <[FrappeField]> fields;
     in property <[FrappeDescriptionBlock]> description-blocks;
@@ -711,6 +725,26 @@ export component FrappeFormView inherits Rectangle {
         dock-items: root.dock-items;
         nav-selected(index) => { root.nav-selected(index); }
 
+        if root.status-text != "": Rectangle {
+            x: 298px + (root.doctype-title.character-count + root.document-title.character-count + 3) * 7.8px + 8px;
+            y: 14px;
+            width: 18px + root.status-text.character-count * 6.6px;
+            height: 20px;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: root.status-text == "Enabled" || root.status-text == "Submitted" ? FrappeTokens.status-blue-border : root.status-text == "Draft" || root.status-text == "Cancelled" ? FrappeTokens.status-red-border : FrappeTokens.status-green-border;
+            background: root.status-text == "Enabled" || root.status-text == "Submitted" ? FrappeTokens.status-blue-bg : root.status-text == "Draft" || root.status-text == "Cancelled" ? FrappeTokens.status-red-bg : FrappeTokens.status-green-bg;
+            Text {
+                x: 0px; y: 0px; width: parent.width; height: parent.height;
+                text: root.status-text;
+                color: root.status-text == "Enabled" || root.status-text == "Submitted" ? FrappeTokens.status-blue-text : root.status-text == "Draft" || root.status-text == "Cancelled" ? FrappeTokens.status-red-text : FrappeTokens.status-green-text;
+                font-family: "Inter";
+                font-size: 12px;
+                font-weight: 500;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
         if root.show-submit-banner: Rectangle {
             x: 296px; y: 48px; width: 601px; height: 42px; background: FrappeTokens.info-banner-bg; border-color: FrappeTokens.info-banner-border; border-width: 1px;
             Text { x: 14px; width: 560px; height: 42px; text: "Submit this document to confirm"; color: FrappeTokens.info-banner-text; font-family: "Inter"; font-size: 13px; font-weight: 500; vertical-alignment: center; }
@@ -726,17 +760,24 @@ export component FrappeFormView inherits Rectangle {
             Text { width: parent.width; height: 24px; text: tab.label; color: tab.active ? FrappeTokens.text-strong : FrappeTokens.text; font-family: "Inter"; font-size: 13px; font-weight: tab.active ? 500 : 420; horizontal-alignment: center; }
         }
         Rectangle { visible: root.show-sidebar; x: 897px; y: 48px; width: 283px; height: root.height - 48px; background: FrappeTokens.surface; border-color: FrappeTokens.border; border-width: 1px; }
-        Text { visible: root.show-sidebar; x: 912px; y: 58px + (root.show-avatar ? 110px : 0px); width: 235px; text: root.document-title; accessible-role: text; accessible-label: root.document-title; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 16px; font-weight: 600; overflow: elide; }
-        Text { visible: root.show-sidebar; x: 912px; y: 94px + (root.show-avatar ? 110px : 0px); width: 235px; text: root.document-name; accessible-role: text; accessible-label: root.document-name; color: FrappeTokens.disabled-border; font-family: "Inter"; font-size: 13px; overflow: elide; }
+        Text { visible: root.show-sidebar; x: 912px; y: 58px + (root.show-avatar ? 110px : 0px); width: 178px; text: root.document-title; accessible-role: text; accessible-label: root.document-title; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 16px; font-weight: 600; overflow: elide; }
+        Text { visible: root.show-sidebar; x: 912px; y: 94px + (root.show-avatar ? 110px : 0px); width: 235px; text: root.document-name == root.document-title ? "" : root.document-name; accessible-role: text; accessible-label: root.document-name; color: FrappeTokens.disabled-border; font-family: "Inter"; font-size: 13px; overflow: elide; }
+        Image { visible: root.show-sidebar; x: 1098px; y: 68px + (root.show-avatar ? 110px : 0px); width: 16px; height: 16px; source: root.edit-icon; }
+        Image { visible: root.show-sidebar; x: 1120px; y: 68px + (root.show-avatar ? 110px : 0px); width: 16px; height: 16px; source: root.print-icon; }
+        Image { visible: root.show-sidebar; x: 1142px; y: 68px + (root.show-avatar ? 110px : 0px); width: 16px; height: 16px; source: root.like-icon; }
+        Image { visible: root.show-sidebar; x: 912px; y: 132px + (root.show-avatar ? 126px : 0px); width: 15px; height: 15px; source: root.assign-icon; }
+        Image { visible: root.show-sidebar; x: 912px; y: 175px + (root.show-avatar ? 126px : 0px); width: 15px; height: 15px; source: root.attachment-icon; }
+        Image { visible: root.show-sidebar; x: 912px; y: 218px + (root.show-avatar ? 126px : 0px); width: 15px; height: 15px; source: root.tag-icon; }
+        Image { visible: root.show-sidebar; x: 912px; y: 261px + (root.show-avatar ? 126px : 0px); width: 15px; height: 15px; source: root.share-icon; }
         if root.show-avatar: Rectangle { visible: root.show-sidebar; x: 910px; y: 58px; width: 80px; height: 80px; border-radius: 8px; background: FrappeTokens.muted-bg; }
         if root.show-avatar: Text { visible: root.show-sidebar; x: 910px; y: 58px; width: 80px; height: 80px; text: root.avatar-text; color: FrappeTokens.disabled-border; font-family: "Inter"; font-size: 30px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
-        Text { visible: root.show-sidebar; x: 930px; y: 130px + (root.show-avatar ? 126px : 0px); width: 120px; height: 20px; text: "Assign"; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; }
+        Text { visible: root.show-sidebar; x: 934px; y: 130px + (root.show-avatar ? 126px : 0px); width: 120px; height: 20px; text: "Assign"; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; }
         Text { visible: root.show-sidebar; x: 1138px; y: 128px + (root.show-avatar ? 126px : 0px); width: 20px; height: 20px; text: "+"; color: FrappeTokens.text; font-size: 16px; horizontal-alignment: center; }
-        Text { visible: root.show-sidebar; x: 930px; y: 173px + (root.show-avatar ? 126px : 0px); width: 120px; height: 20px; text: "Attachments"; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; }
+        Text { visible: root.show-sidebar; x: 934px; y: 173px + (root.show-avatar ? 126px : 0px); width: 120px; height: 20px; text: "Attachments"; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; }
         Text { visible: root.show-sidebar; x: 1138px; y: 171px + (root.show-avatar ? 126px : 0px); width: 20px; height: 20px; text: "+"; color: FrappeTokens.text; font-size: 16px; horizontal-alignment: center; }
-        Text { visible: root.show-sidebar; x: 930px; y: 216px + (root.show-avatar ? 126px : 0px); width: 120px; height: 20px; text: "Tags"; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; }
+        Text { visible: root.show-sidebar; x: 934px; y: 216px + (root.show-avatar ? 126px : 0px); width: 120px; height: 20px; text: "Tags"; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; }
         Text { visible: root.show-sidebar; x: 1138px; y: 214px + (root.show-avatar ? 126px : 0px); width: 20px; height: 20px; text: "+"; color: FrappeTokens.text; font-size: 16px; horizontal-alignment: center; }
-        Text { visible: root.show-sidebar; x: 930px; y: 259px + (root.show-avatar ? 126px : 0px); width: 120px; height: 20px; text: "Share"; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; }
+        Text { visible: root.show-sidebar; x: 934px; y: 259px + (root.show-avatar ? 126px : 0px); width: 120px; height: 20px; text: "Share"; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; }
         Text { visible: root.show-sidebar; x: 1138px; y: 257px + (root.show-avatar ? 126px : 0px); width: 20px; height: 20px; text: "+"; color: FrappeTokens.text; font-size: 16px; horizontal-alignment: center; }
         Rectangle { visible: root.show-sidebar; x: 897px; y: 295px + (root.show-avatar ? 126px : 0px); width: 283px; height: 1px; background: FrappeTokens.border; }
         Text { visible: root.show-sidebar; x: 912px; y: 315px + (root.show-avatar ? 126px : 0px); width: 220px; height: 20px; text: "Last Edited By You"; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 13px; font-weight: 500; }
@@ -787,6 +828,10 @@ export component FrappeFormView inherits Rectangle {
                     Text { x: 0px; y: 0px; width: parent.width; height: parent.height; text: "+"; color: FrappeTokens.text; font-size: 15px; horizontal-alignment: center; vertical-alignment: center; }
                 }
             }
+            for section-break in root.section-breaks: Rectangle {
+                x: section-break.x - 296px; y: section-break.y - root.content-top; width: section-break.width; height: 1px;
+                background: FrappeTokens.border;
+            }
             for section in root.sections: Text {
                 x: section.x - 296px; y: section.y - root.content-top; width: section.width; height: 28px;
                 text: section.label;
@@ -808,7 +853,7 @@ export component FrappeFormView inherits Rectangle {
                     TouchArea { enabled: !field.read-only; clicked => { root.field-edited(field.key, field.checked ? "0" : "1"); } }
                     if field.checked: Text { width: 16px; height: 16px; text: "✓"; color: FrappeTokens.surface; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
                 }
-                if field.fieldtype != "Check" && (field.fieldtype == "Small Text" || field.fieldtype == "Text" || field.fieldtype == "Long Text" || field.fieldtype == "Text Editor" || field.fieldtype == "Markdown Editor" || field.fieldtype == "HTML Editor" || field.fieldtype == "Code" || field.fieldtype == "JSON"): FrappeTextArea {
+                if field.fieldtype != "Check" && !field.read-only && (field.fieldtype == "Small Text" || field.fieldtype == "Text" || field.fieldtype == "Long Text" || field.fieldtype == "Text Editor" || field.fieldtype == "Markdown Editor" || field.fieldtype == "HTML Editor" || field.fieldtype == "Code" || field.fieldtype == "JSON"): FrappeTextArea {
                     x: 0px; y: 27px; width: parent.width; height: field.height;
                     text: field.value;
                     accessible-name: field.label;
@@ -816,6 +861,23 @@ export component FrappeFormView inherits Rectangle {
                     text-font-family: field.fieldtype == "Code" || field.fieldtype == "JSON" ? "monospace" : "Inter";
                     text-left-padding: field.code-gutter != "" ? 39px : 9px;
                     edited(value) => { root.field-edited(field.key, value); }
+                }
+                if field.fieldtype != "Check" && field.read-only: Rectangle {
+                    x: 0px; y: 27px; width: field.input-max-width ? parent.width / 2 - 15px : parent.width; height: field.height;
+                    border-radius: 6px;
+                    background: FrappeTokens.muted-bg;
+                    Text {
+                        x: 8px; y: 4px; width: parent.width - 16px; height: parent.height - 8px;
+                        text: field.value;
+                        accessible-role: text;
+                        accessible-label: field.label;
+                        color: FrappeTokens.text;
+                        font-family: "Inter";
+                        font-size: 14px;
+                        font-weight: (field.fieldtype == "Small Text" || field.fieldtype == "Text" || field.fieldtype == "Long Text" || field.fieldtype == "Text Editor" || field.fieldtype == "Markdown Editor" || field.fieldtype == "HTML Editor" || field.fieldtype == "Code" || field.fieldtype == "JSON") ? 600 : 420;
+                        vertical-alignment: parent.height <= 30px ? center : top;
+                        wrap: word-wrap;
+                    }
                 }
                 if field.code-gutter != "": Rectangle {
                     x: 0px; y: 27px; width: 30px; height: field.height;
@@ -825,7 +887,7 @@ export component FrappeFormView inherits Rectangle {
                     Rectangle { x: 29px; y: 0px; width: 1px; height: parent.height; background: FrappeTokens.border; }
                     Text { x: 0px; y: 7px; width: 24px; height: parent.height - 14px; text: field.code-gutter; color: FrappeTokens.text; font-family: "Inter"; font-size: 11px; horizontal-alignment: right; vertical-alignment: top; wrap: no-wrap; }
                 }
-                if field.fieldtype != "Check" && !(field.fieldtype == "Small Text" || field.fieldtype == "Text" || field.fieldtype == "Long Text" || field.fieldtype == "Text Editor" || field.fieldtype == "Markdown Editor" || field.fieldtype == "HTML Editor" || field.fieldtype == "Code" || field.fieldtype == "JSON"): FrappeInput {
+                if field.fieldtype != "Check" && !field.read-only && !(field.fieldtype == "Small Text" || field.fieldtype == "Text" || field.fieldtype == "Long Text" || field.fieldtype == "Text Editor" || field.fieldtype == "Markdown Editor" || field.fieldtype == "HTML Editor" || field.fieldtype == "Code" || field.fieldtype == "JSON"): FrappeInput {
                     x: 0px; y: 27px; width: field.input-max-width ? parent.width / 2 - 15px : parent.width; height: 28px;
                     text: field.value;
                     accessible-name: field.label;

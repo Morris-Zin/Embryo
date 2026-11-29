@@ -4197,9 +4197,10 @@ fn frappe_condition_value(expression: &str, doc: &serde_json::Value) -> serde_js
         }
         return serde_json::Value::Null;
     }
-    let Some(path) = expression.strip_prefix("doc.") else {
+    let path = expression.strip_prefix("doc.").unwrap_or(expression);
+    if path.contains('(') || path.contains(')') || path.contains('[') || path.contains(']') {
         return serde_json::Value::Null;
-    };
+    }
     let mut value = doc.clone();
     for part in path.replace("?.", ".").split('.') {
         if part == "length" {
@@ -4366,6 +4367,39 @@ fn frappe_input_json_value(fieldtype: &str, text: &str) -> serde_json::Value {
     }
 }
 
+fn frappe_document_indicator(meta: &serde_json::Value, document: &serde_json::Value) -> String {
+    let docstatus = document
+        .get("docstatus")
+        .and_then(|value| value.as_i64().or_else(|| value.as_f64().map(|number| number as i64)))
+        .unwrap_or(0);
+    let submittable = frappe_boolish(meta.get("is_submittable"));
+    if submittable && docstatus == 0 {
+        return "Draft".to_owned();
+    }
+    if submittable && docstatus == 2 {
+        return "Cancelled".to_owned();
+    }
+    let status = frappe_scalar_text(document.get("status"), false);
+    if !status.is_empty() {
+        return status;
+    }
+    if submittable && docstatus == 1 {
+        return "Submitted".to_owned();
+    }
+    let has_field = |fieldname: &str| {
+        frappe_fields(meta)
+            .iter()
+            .any(|field| field.get("fieldname").and_then(|value| value.as_str()) == Some(fieldname))
+    };
+    if has_field("enabled") {
+        return if frappe_truthy(document.get("enabled")) { "Enabled" } else { "Disabled" }.to_owned();
+    }
+    if has_field("disabled") {
+        return if frappe_truthy(document.get("disabled")) { "Disabled" } else { "Enabled" }.to_owned();
+    }
+    String::new()
+}
+
 fn frappe_indicator_theme(text: &str) -> &'static str {
     if matches!(text, "Draft" | "Cancelled") {
         return "red";
@@ -4441,35 +4475,57 @@ fn frappe_relative_time(value: Option<&serde_json::Value>) -> String {
     let Some(text) = value.and_then(|value| value.as_str()) else {
         return String::new();
     };
-    let date = text.split_whitespace().next().unwrap_or_default();
-    let parts = date
+    let mut parts = text.split_whitespace();
+    let date_parts = parts.next().unwrap_or_default()
         .split('-')
         .filter_map(|part| part.parse::<i64>().ok())
         .collect::<Vec<_>>();
-    if parts.len() != 3 {
+    let time_parts = parts.next().unwrap_or_default()
+        .split(':')
+        .filter_map(|part| part.parse::<i64>().ok())
+        .collect::<Vec<_>>();
+    if date_parts.len() != 3 || time_parts.len() < 2 {
         return text.to_owned();
     }
+    let then_days = frappe_days_from_civil(date_parts[0], date_parts[1], date_parts[2]);
+    let then = then_days * 86400 + time_parts[0] * 3600 + time_parts[1] * 60 + time_parts.get(2).copied().unwrap_or(0);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or(0);
-    let now_days = now.div_euclid(86400);
-    let then_days = frappe_days_from_civil(parts[0], parts[1], parts[2]);
-    let days = (now_days - then_days).max(0);
-    if days == 0 {
-        "just now".to_owned()
-    } else if days == 1 {
-        "1 day ago".to_owned()
-    } else if days < 7 {
-        format!("{days} days ago")
-    } else if days < 35 {
-        format!("{} weeks ago", (days / 7).max(1))
-    } else if days < 365 {
-        format!("{} months ago", (days / 30).max(1))
+    let diff = (now - then).max(0);
+    let day_diff = (now.div_euclid(86400) - then_days).max(0);
+    if day_diff == 0 {
+        if diff < 60 {
+            "just now".to_owned()
+        } else if diff < 120 {
+            "1 minute ago".to_owned()
+        } else if diff < 3600 {
+            format!("{} minutes ago", diff / 60)
+        } else if diff < 7200 {
+            "1 hour ago".to_owned()
+        } else {
+            format!("{} hours ago", diff / 3600)
+        }
+    } else if day_diff == 1 {
+        "yesterday".to_owned()
+    } else if day_diff < 7 {
+        format!("{day_diff} days ago")
+    } else if day_diff < 14 {
+        "1 week ago".to_owned()
+    } else if day_diff < 31 {
+        format!("{} weeks ago", day_diff / 7)
+    } else if day_diff < 62 {
+        "1 month ago".to_owned()
+    } else if day_diff < 365 {
+        format!("{} months ago", day_diff / 30)
+    } else if day_diff < 730 {
+        "1 year ago".to_owned()
     } else {
-        format!("{} years ago", (days / 365).max(1))
+        format!("{} years ago", day_diff / 365)
     }
 }
+
 
 
 
@@ -5053,6 +5109,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
     }
     let layout_sections = std::mem::take(&mut tab_layouts[active_tab]);
 
+    let mut section_breaks = Vec::new();
     let mut sections = Vec::new();
     let mut fields = Vec::new();
     let mut description_blocks = Vec::new();
@@ -5211,15 +5268,20 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
         if hidden {
             continue;
         }
-        if rendered_section_count > 0 {
-            cursor_y += 12.0;
-        }
-        rendered_section_count += 1;
         let section_label = section_meta
             .as_ref()
             .and_then(|section| section.get("label"))
             .and_then(|value| value.as_str())
             .filter(|label| !label.trim().is_empty());
+        if rendered_section_count > 0 {
+            section_breaks.push(FrappeSectionBreak {
+                x: base_x - 29.0,
+                y: cursor_y + 4.5,
+                width: content_width + 60.0,
+            });
+            cursor_y += if section_label.is_some() { 12.0 } else { 17.0 };
+        }
+        rendered_section_count += 1;
         if let Some(label) = section_label {
             cursor_y += 18.0;
             sections.push(FrappeSection {
@@ -5258,18 +5320,43 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                 };
                 let checked = matches!(document.get(fieldname), Some(serde_json::Value::Number(number)) if number.as_i64().unwrap_or(0) != 0)
                     || document.get(fieldname).and_then(|value| value.as_bool()) == Some(true);
-                let effective_description_width = if column_count == 1 && !matches!(fieldtype, "Small Text" | "Text" | "Long Text" | "Text Editor" | "Markdown Editor" | "HTML Editor" | "Code" | "JSON") {
+                let is_multiline_control = matches!(fieldtype, "Small Text" | "Text" | "Long Text" | "Text Editor" | "Markdown Editor" | "HTML Editor" | "Code" | "JSON");
+                let effective_description_width = if column_count == 1 && !is_multiline_control {
                     column_width / 2.0 - 15.0
                 } else {
                     column_width
                 };
-                let control_height = match fieldtype {
-                    "Small Text" => 150.0,
-                    "Text" | "Long Text" | "Text Editor" | "Markdown Editor" | "HTML Editor" => 300.0,
-                    "Code" | "JSON" => 300.0,
-                    _ => 28.0,
+                let input_max_width = column_count == 1 && !is_multiline_control;
+                let field_read_only = frappe_field_is_read_only(field, fieldtype, &document, form_read_only, &form_js_read_only_fields);
+                let display_value = if fieldtype == "Datetime" {
+                    if let Some(converted) = frappe_user_datetime_text(document.get(fieldname), user_time_zone) {
+                        converted
+                    } else {
+                        frappe_scalar_text(document.get(fieldname), false)
+                    }
+                } else {
+                    let precision = field
+                        .get("precision")
+                        .and_then(|value| value.as_str().and_then(|text| text.parse::<usize>().ok()).or_else(|| value.as_u64().map(|number| number as usize)))
+                        .unwrap_or(2);
+                    let currency_symbol = if fieldtype == "Currency" {
+                        frappe_currency_symbol_for_field(state, &client, boot.as_ref(), &document, &meta, fieldname)
+                    } else {
+                        String::new()
+                    };
+                    frappe_scalar_text_with_type(document.get(fieldname), fieldtype, precision, &currency_symbol)
                 };
-                let input_max_width = column_count == 1 && !matches!(fieldtype, "Small Text" | "Text" | "Long Text" | "Text Editor" | "Markdown Editor" | "HTML Editor" | "Code" | "JSON");
+                let control_height = if field_read_only && is_multiline_control {
+                    let chars_per_line = ((column_width - 18.0) / 6.8).max(12.0) as usize;
+                    (frappe_text_line_count(&display_value, chars_per_line) * 20.0 + 8.0).max(28.0)
+                } else {
+                    match fieldtype {
+                        "Small Text" => 150.0,
+                        "Text" | "Long Text" | "Text Editor" | "Markdown Editor" | "HTML Editor" => 300.0,
+                        "Code" | "JSON" => 300.0,
+                        _ => 28.0,
+                    }
+                };
                 let description_parts = frappe_html_description_parts(description);
                 let mut desc_height = 0.0f32;
                 let mut description_y = y + if fieldtype == "Check" { 24.0 } else { control_height + 31.0 };
@@ -5299,39 +5386,15 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                 fields.push(FrappeField {
                     key: fieldname.into(),
                     label: label.into(),
-                    value: {
-                        if fieldtype == "Datetime" {
-                            if let Some(converted) = frappe_user_datetime_text(document.get(fieldname), user_time_zone) {
-                                converted.into()
-                            } else {
-                                frappe_scalar_text(document.get(fieldname), false).into()
-                            }
-                        } else {
-                            let precision = field
-                                .get("precision")
-                                .and_then(|value| value.as_str().and_then(|text| text.parse::<usize>().ok()).or_else(|| value.as_u64().map(|number| number as usize)))
-                                .unwrap_or(2);
-                            let currency_symbol = if fieldtype == "Currency" {
-                                frappe_currency_symbol_for_field(state, &client, boot.as_ref(), &document, &meta, fieldname)
-                            } else {
-                                String::new()
-                            };
-                            frappe_scalar_text_with_type(document.get(fieldname), fieldtype, precision, &currency_symbol).into()
-                        }
-                    },
+                    value: display_value.into(),
                     fieldtype: fieldtype.into(),
                     x,
                     y,
                     width: column_width,
-                    height: match fieldtype {
-                        "Small Text" => 150.0,
-                        "Text" | "Long Text" | "Text Editor" | "Markdown Editor" | "HTML Editor" => 300.0,
-                        "Code" | "JSON" => 300.0,
-                        _ => 28.0,
-                    },
+                    height: control_height,
                     required: frappe_boolish(field.get("reqd")),
                     checked,
-                    read_only: frappe_field_is_read_only(field, fieldtype, &document, form_read_only, &form_js_read_only_fields),
+                    read_only: field_read_only,
                     input_max_width,
                     description: "".into(),
                     desc_height,
@@ -5381,7 +5444,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
     } else {
         title
     };
-    let status = frappe_scalar_text(document.get("status"), false);
+    let status = frappe_document_indicator(&meta, &document);
     let metadata_module = meta
         .get("module")
         .and_then(|value| value.as_str())
@@ -5406,6 +5469,13 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
     app.set_frappe_activity_y(activity_y);
     let content_top = (if tabs.is_empty() { 48.0 } else { 90.0 }) + form_banner_offset;
     app.set_frappe_content_height((activity_y + 220.0 - content_top).max(640.0));
+    app.set_frappe_assign_icon(frappe_icon_image(state, &client, "frappe", Some("user-plus")));
+    app.set_frappe_attachment_icon(frappe_icon_image(state, &client, "frappe", Some("paperclip")));
+    app.set_frappe_tag_icon(frappe_icon_image(state, &client, "frappe", Some("tag")));
+    app.set_frappe_share_icon(frappe_icon_image(state, &client, "frappe", Some("share-2")));
+    app.set_frappe_edit_icon(frappe_icon_image(state, &client, "frappe", Some("pencil")));
+    app.set_frappe_print_icon(frappe_icon_image(state, &client, "frappe", Some("printer")));
+    app.set_frappe_like_icon(frappe_icon_image(state, &client, "frappe", Some("heart")));
     app.set_frappe_modified_text(frappe_relative_time(document.get("modified")).into());
     app.set_frappe_created_text(frappe_relative_time(document.get("creation")).into());
     let image_field = meta
@@ -5486,6 +5556,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
         })
         .collect();
     app.set_frappe_custom_actions(slint_model(custom_actions));
+    app.set_frappe_section_breaks(slint_model(section_breaks));
     app.set_frappe_form_sections(slint_model(sections));
     app.set_frappe_form_fields(slint_model(fields));
     app.set_frappe_description_blocks(slint_model(description_blocks));

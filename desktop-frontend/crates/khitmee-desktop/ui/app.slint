@@ -6,7 +6,7 @@ import "fonts/Inter-600.ttf";
 import "fonts/Inter-700.ttf";
 import { Design } from "theme.slint";
 import { BrowserButton, NavPill, PanelBox, PrintRadio } from "design-system.slint";
-import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeField, FrappeFormTab, FrappeFormView, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection } from "frappe.slint";
+import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeField, FrappeFormTab, FrappeFormView, FrappeSectionBreak, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection } from "frappe.slint";
 
 export struct CatalogChoice {
     item-code: string,
@@ -1438,6 +1438,13 @@ export component AppWindow inherits Window {
     in property <string> frappe-document-title: "";
     in property <string> frappe-document-name: "";
     in property <string> frappe-status-text: "";
+    in property <image> frappe-assign-icon;
+    in property <image> frappe-attachment-icon;
+    in property <image> frappe-tag-icon;
+    in property <image> frappe-share-icon;
+    in property <image> frappe-edit-icon;
+    in property <image> frappe-print-icon;
+    in property <image> frappe-like-icon;
     in property <[FrappeNavItem]> frappe-nav-items: [];
     in property <[FrappeDockItem]> frappe-dock-items: [];
     in property <[FrappeListColumn]> frappe-list-columns: [];
@@ -1452,6 +1459,7 @@ export component AppWindow inherits Window {
     in property <[FrappeDashboardLink]> frappe-dashboard-links: [];
     in property <[FrappeCustomAction]> frappe-custom-actions: [];
     in property <length> frappe-dashboard-border-y: 0px;
+    in property <[FrappeSectionBreak]> frappe-section-breaks: [];
     in property <[FrappeSection]> frappe-form-sections: [];
     in property <[FrappeField]> frappe-form-fields: [];
     in property <[FrappeDescriptionBlock]> frappe-description-blocks: [];
@@ -1656,6 +1664,13 @@ export component AppWindow inherits Window {
         document-title: root.frappe-document-title;
         document-name: root.frappe-document-name;
         status-text: root.frappe-status-text;
+        assign-icon: root.frappe-assign-icon;
+        attachment-icon: root.frappe-attachment-icon;
+        tag-icon: root.frappe-tag-icon;
+        share-icon: root.frappe-share-icon;
+        edit-icon: root.frappe-edit-icon;
+        print-icon: root.frappe-print-icon;
+        like-icon: root.frappe-like-icon;
         nav-items: root.frappe-nav-items;
         dock-items: root.frappe-dock-items;
         tabs: root.frappe-form-tabs;
@@ -1663,6 +1678,7 @@ export component AppWindow inherits Window {
         dashboard-links: root.frappe-dashboard-links;
         custom-actions: root.frappe-custom-actions;
         dashboard-border-y: root.frappe-dashboard-border-y;
+        section-breaks: root.frappe-section-breaks;
         sections: root.frappe-form-sections;
         fields: root.frappe-form-fields;
         description-blocks: root.frappe-description-blocks;
