@@ -3457,7 +3457,25 @@ fn frappe_list_definition(meta: &serde_json::Value) -> Vec<(String, String, bool
             frappe_metadata_width(field),
         ));
     }
+    let hide_name_column = meta
+        .get("__list_js")
+        .and_then(|value| value.as_str())
+        .map(|js| {
+            js.find("hide_name_column")
+                .map(|position| {
+                    let window = &js[position..js.len().min(position + 60)];
+                    window
+                        .split(&[':', ',', ' ', '\n'][..])
+                        .skip(1)
+                        .next()
+                        .map(|token| token.trim() == "true")
+                        .unwrap_or(false)
+                })
+                .unwrap_or(false)
+        })
+        .unwrap_or(false);
     if title_field != "name"
+        && !hide_name_column
         && !selected
             .iter()
             .any(|(existing, _, _, _, _)| existing == "name")
@@ -3771,6 +3789,25 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
             query_fieldnames.push(add_field.clone());
         }
     }
+    // Frappe resolves per-row currency symbols from the field named in each
+    // Currency field's options, so those source fields are part of the generic
+    // list data contract even when they are not visible columns.
+    for field in frappe_fields(&meta) {
+        if field.get("fieldtype").and_then(|value| value.as_str()) != Some("Currency") {
+            continue;
+        }
+        let Some(options) = field.get("options").and_then(|value| value.as_str()) else {
+            continue;
+        };
+        if options.contains(':') || (options.len() == 3 && options.chars().all(|character| character.is_ascii_uppercase())) {
+            continue;
+        }
+        if frappe_fields(&meta).iter().any(|candidate| candidate.get("fieldname").and_then(|value| value.as_str()) == Some(options))
+            && !query_fieldnames.iter().any(|fieldname| fieldname == options)
+        {
+            query_fieldnames.push(options.to_owned());
+        }
+    }
     let user_settings_for_filters = frappe_user_settings(&metadata_payload);
     let saved_user_filters = user_settings_for_filters
         .as_ref()
@@ -3957,7 +3994,7 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                     {
                         let (typed_fieldtype, precision) = frappe_field_type_and_precision(&meta, fieldname);
                         let currency_symbol = if typed_fieldtype == "Currency" {
-                            frappe_currency_symbol_for_field(state, &client, boot.as_ref(), &empty_document, &meta, fieldname)
+                            frappe_currency_symbol_for_field(state, &client, boot.as_ref(), &row_document, &meta, fieldname)
                         } else {
                             String::new()
                         };
