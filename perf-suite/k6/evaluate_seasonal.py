@@ -1418,6 +1418,8 @@ def steady_schedule_gates(events):
     starts = events["started"]
     scheduled = []
     finished = []
+    overdue_at = []
+    overdue_finished = []
     missing = 0
     for client_id, start in starts.items():
         stamp = start.get("scheduled_at_ms")
@@ -1427,8 +1429,13 @@ def steady_schedule_gates(events):
         if not isinstance(stamp, (int, float)) or end is None or not isinstance(delay, (int, float)):
             missing += 1
             continue
+        finished_at = end.timestamp() * 1000
         scheduled.append(stamp)
-        finished.append(end.timestamp() * 1000)
+        finished.append(finished_at)
+        deadline = stamp + SUBMIT_P95_MS
+        if finished_at > deadline:
+            overdue_at.append(deadline)
+            overdue_finished.append(finished_at)
     latency = voucher_latency_gate(events, scheduled=True)
     name = "Steady backlog"
     threshold = "each scheduled voucher confirms; no sustained backlog growth"
@@ -1436,14 +1443,24 @@ def steady_schedule_gates(events):
         return [latency, Gate(name, "FAIL", f"{missing} started voucher(s) missing schedule or confirmation timestamps", threshold)]
     scheduled.sort()
     finished.sort()
+    overdue_at.sort()
+    overdue_finished.sort()
     t0 = scheduled[0]
     backlog = []
+    overdue = []
     for minutes in range(5, 61, 5):
         boundary = t0 + minutes * 60000
         backlog.append(bisect_left(scheduled, boundary) - bisect_left(finished, boundary))
-    growing = all(later > earlier for earlier, later in zip(backlog[-4:], backlog[-3:]))
+        overdue.append(bisect_left(overdue_at, boundary) - bisect_left(overdue_finished, boundary))
+    changes = [later - earlier for earlier, later in zip(overdue, overdue[1:])]
+    # Requests still within their latency budget are normal in-flight work.
+    # Count sustained buildup of overdue work anywhere in the hour.
+    growing = any(
+        min(window) >= 0 and sum(change > 0 for change in window) >= 2
+        for window in (changes[i:i + 3] for i in range(len(changes) - 2))
+    )
     drain = max(0.0, (finished[-1] - t0 - 3600000) / 1000)
-    observed = f"backlog every five minutes: {backlog}; drain after the hour: {drain:.3f}s"
+    observed = f"backlog every five minutes: {backlog}; overdue: {overdue}; drain after the hour: {drain:.3f}s"
     return [latency, Gate(name, "FAIL" if growing else "PASS", observed, threshold)]
 
 

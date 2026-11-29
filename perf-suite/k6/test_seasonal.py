@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -368,6 +369,35 @@ class SeasonalVerifierTests(unittest.TestCase):
 
 
 class SeasonalEvaluatorTests(unittest.TestCase):
+    def test_steady_backlog_flags_sustained_growth_before_the_final_samples(self):
+        def backlog_gate(backlog, wait_ms=1600):
+            events = []
+
+            def confirmed_at(scheduled, finished):
+                client_id = f"sale-{len(events)}"
+                events.extend([
+                    {**start_event(client_id), "scheduled_at_ms": scheduled},
+                    {
+                        **complete_event(client_id, f"SI-{client_id}"),
+                        "scheduled_to_confirmation_ms": finished - scheduled,
+                        "at": datetime.fromtimestamp(finished / 1000, tz=timezone.utc).isoformat(),
+                    },
+                ])
+
+            confirmed_at(0, 100)
+            for index, count in enumerate(backlog, 1):
+                boundary = index * 300000
+                for offset in range(count):
+                    confirmed_at(boundary - wait_ms - offset, boundary + 100)
+            _, gate = evaluate_seasonal.steady_schedule_gates(events_bundle(events, {"steady_target_rate": 100}))
+            return gate
+
+        for growth in ([1, 2, 3, 4], [1, 2, 2, 3]):
+            with self.subTest(backlog=growth):
+                self.assertEqual(backlog_gate([*growth, *([0] * 8)]).status, "FAIL")
+        self.assertEqual(backlog_gate([1, 1, 1, 4, *([0] * 8)]).status, "PASS")
+        self.assertEqual(backlog_gate([1, 2, 3, 4, *([0] * 8)], wait_ms=500).status, "PASS")
+
     def test_login_lifecycle_reports_attempts_and_cost(self):
         bundle = events_bundle([
             {"event": "auth_login_begin", "actor_user": "cashier@test.invalid"},
