@@ -515,6 +515,8 @@ def _post(request, token, payload):
 		prepared=meta,
 		fresh_snapshot=True,
 		check_scope=check_scope,
+		# Terms are checked after insert. A rollback must also roll back the number.
+		allow_independent_series=False,
 	)
 	_validate_terms(doc, payload)
 	vouchers._bind_reservation(row.idempotency_key, "Sales Invoice", doc.name)

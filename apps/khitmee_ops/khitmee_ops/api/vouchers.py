@@ -1,5 +1,6 @@
 import random
 import time
+from contextlib import nullcontext
 
 import frappe
 from frappe import _
@@ -548,6 +549,7 @@ def _create_sales_invoice(
 	prepared=None,
 	fresh_snapshot=True,
 	check_scope=None,
+	allow_independent_series=True,
 ):
 	if prepared is None:
 		prepared = _prepare_sale_metadata(warehouse, customer, price_list, payment_mode, cleaned_items)
@@ -625,7 +627,10 @@ def _create_sales_invoice(
 		# Cancellation and repost can write SLEs before taking a Bin lock
 		# in either protocol. Leave the absence proof off until qualified.
 		proven_empty_future_sle_fastpath(doc, lock_result["pairs"], enabled=False),
-		counter_series_reservation(doc, client_voucher_id, fresh_snapshot=fresh_snapshot),
+		(
+			counter_series_reservation(doc, client_voucher_id, fresh_snapshot=fresh_snapshot)
+			if allow_independent_series else nullcontext()
+		),
 	):
 		doc.insert()
 	return doc
