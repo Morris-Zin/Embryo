@@ -149,7 +149,7 @@ def acceptance_config_ok(k6_config):
     return not problems, problems
 
 
-def decide(artifact_dir, workload_exit, run_id, seasonal_profile, preflight=False):
+def decide(artifact_dir, workload_exit, run_id, seasonal_profile, preflight=False, *, steady_rate=None):
     artifact = pathlib.Path(artifact_dir)
     verification = load_json(artifact / 'seasonal-verification.json')
     before = load_json(artifact / 'resource-proof-before.json')
@@ -239,6 +239,8 @@ def decide(artifact_dir, workload_exit, run_id, seasonal_profile, preflight=Fals
     if not acceptance_profile_ok:
         evidence_problems.append('run is not the unmodified full-hour acceptance profile with managers enabled')
         evidence_problems.extend(acceptance_problems)
+    if steady_rate is not None and k6_config.get('steady_target_rate') != steady_rate:
+        evidence_problems.append(f'k6 steady rate does not match the requested {steady_rate} vouchers/min')
     if not managers_enabled:
         evidence_problems.append('cashier-only/manager-disabled evidence cannot qualify')
     if not guest_attestation_ok:
@@ -329,6 +331,7 @@ def decide(artifact_dir, workload_exit, run_id, seasonal_profile, preflight=Fals
         'qualified': qualified,
         'qualified_passed': qualified_bool,
         'qualification_evidence_problems': evidence_problems,
+        'requested_steady_rate': steady_rate,
         'valid_for_timing': timing_valid,
         'lease_renewal_failed': lease_renewal_failed,
         'seasonal_profile': seasonal_profile,
@@ -412,8 +415,12 @@ def main(argv=None):
     parser.add_argument('--run-id', required=True)
     parser.add_argument('--seasonal-profile', required=True)
     parser.add_argument('--preflight', action='store_true')
+    parser.add_argument('--steady-rate', type=int, choices=(100, 125))
     args = parser.parse_args(argv)
-    result = decide(args.artifact_dir, args.workload_exit, args.run_id, args.seasonal_profile, args.preflight)
+    result = decide(
+        args.artifact_dir, args.workload_exit, args.run_id, args.seasonal_profile, args.preflight,
+        steady_rate=args.steady_rate,
+    )
     out = pathlib.Path(args.artifact_dir) / 'final-result.json'
     out.write_text(json.dumps(result, indent=2, sort_keys=True) + chr(10), encoding='utf-8')
     print('FINAL ' + result['verdict'] + ' workload=' + result['workload_verdict'] + ' qualified=' + result['qualified'] + ' duplicates=' + str(result['duplicates']))
