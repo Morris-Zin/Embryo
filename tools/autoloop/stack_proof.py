@@ -758,7 +758,6 @@ def _normalize_branch_ref(ref: str | None) -> str | None:
     text = ref.strip()
     if text.startswith("refs/heads/"):
         return text
-    text = text.removeprefix("origin/")
     return f"refs/heads/{text}" if text else text
 
 

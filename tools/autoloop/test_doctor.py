@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -346,6 +347,55 @@ class ParentLandingTests(unittest.TestCase):
         self.assertEqual(landing.landing_sha, SHA_C)
         self.assertEqual(landing.base_ref, "refs/heads/main")
         self.assertTrue(landing.landed_on_target)
+
+    def test_merged_parent_reachability_uses_trusted_target_tip_not_event_base_sha(self):
+        with tempfile.TemporaryDirectory(prefix="doctor-target-tip-") as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+
+            def git(*args: str) -> str:
+                proc = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=False)
+                if proc.returncode != 0:
+                    raise AssertionError(f"git {' '.join(args)} failed: {proc.stderr or proc.stdout}")
+                return proc.stdout.strip()
+
+            git("init", "-b", "main")
+            git("config", "user.name", "Doctor Test")
+            git("config", "user.email", "doctor@example.com")
+            (repo / "file.txt").write_text("trusted target\n", encoding="utf-8")
+            git("add", "file.txt")
+            git("commit", "-m", "trusted main tip")
+            trusted_tip = git("rev-parse", "HEAD")
+            git("update-ref", "refs/remotes/origin/main", trusted_tip)
+
+            dependency = Dependency(
+                repository="owner/repo",
+                pr_number=7,
+                reviewed_head_sha=SHA_D,
+                run_id="run-a",
+            )
+            contract = make_stack_contract(parent=dependency)
+            parent_pr = pr_payload(head=SHA_D)
+            parent_pr.update({"number": 7, "state": "closed", "merged": True, "merge_commit_sha": SHA_C})
+
+            class ParentClient(FakeClient):
+                def _request_json(self, url, *, method="GET", payload=None):
+                    if url.endswith("/pulls/7"):
+                        return parent_pr
+                    return super()._request_json(url, method=method, payload=payload)
+
+            descendants = []
+
+            def observe_ancestor(repo_arg, landing_sha, descendant_sha):
+                descendants.append(descendant_sha)
+                return descendant_sha == trusted_tip
+
+            with mock.patch.object(doctor_mod, "_is_ancestor_or_false", side_effect=observe_ancestor):
+                landing = doctor_mod._collect_parent_landing(
+                    ParentClient(), repo, contract, target_sha=SHA_A
+                )
+            self.assertTrue(landing.landed_on_target)
+            self.assertEqual(descendants, [trusted_tip])
 
     def test_open_repinned_parent_is_repinned(self):
         dependency = Dependency(repository="owner/repo", pr_number=7, reviewed_head_sha=SHA_D)

@@ -2342,8 +2342,10 @@ def verify_pr_integrity(
 
     from autoloop.stack_model import (
         FindingStage,
+        ReviewIdentity,
         StackModelError,
         decode_stack_contract,
+        scoped_change_digest,
     )
     from autoloop.stack_proof import (
         StackProofError,
@@ -2426,19 +2428,23 @@ def verify_pr_integrity(
         )
     # Legacy contracts used main as a default even when the PR targeted a stacked branch.
     frozen_base_branch = contract.get("base_branch", "main")
-    def _norm_branch(ref: object) -> str:
-        text = str(ref or "").removeprefix("origin/")
-        return text if text.startswith("refs/heads/") else f"refs/heads/{text}"
-    def _base_branch_allowed(branch: object) -> bool:
-        if str(branch or "main") == str(frozen_base_branch):
-            return True
-        if stack_contract is None:
-            return False
-        return _norm_branch(branch) == _norm_branch(stack_contract.final_target_ref)
-    if not _base_branch_allowed(run_data.get("base_branch", "main")) or (
-        contract.get("base_branch_bound") and base_branch is not None and not _base_branch_allowed(base_branch)
-    ):
-        raise GuardError("base_branch moved or retargeted: publish the updated FrozenContractV1")
+    if stack_contract is None:
+        if run_data.get("base_branch", "main") != frozen_base_branch or (
+            contract.get("base_branch_bound") and base_branch is not None and base_branch != frozen_base_branch
+        ):
+            raise GuardError("base_branch moved or retargeted: publish the updated FrozenContractV1")
+    else:
+        def _norm_branch(ref: object) -> str:
+            text = str(ref or "")
+            return text if text.startswith("refs/heads/") else f"refs/heads/{text}"
+        def _base_branch_allowed(branch: object) -> bool:
+            if str(branch or "main") == str(frozen_base_branch):
+                return True
+            return _norm_branch(branch) == stack_contract.final_target_ref
+        if not _base_branch_allowed(run_data.get("base_branch", "main")) or (
+            contract.get("base_branch_bound") and base_branch is not None and not _base_branch_allowed(base_branch)
+        ):
+            raise GuardError("base_branch moved or retargeted: publish the updated FrozenContractV1")
     if run_data.get("oracle_mismatches", {}) != contract.get("oracle_mismatches", {}):
         raise GuardError("run checkpoint oracle mismatches do not match FrozenContractV1")
     if run_data.get("dropped_shards", []) != contract.get("dropped_shards", []):
@@ -2518,6 +2524,16 @@ def verify_pr_integrity(
     else:
         actual_code_hash = compute_code_tree_sha256(
             repo, resolved_head, run_id=run_id, tree_entries=head_entries_cached
+        )
+
+    current_review_identity = None
+    if stack_contract is not None:
+        current_review_identity = ReviewIdentity(
+            run_id=run_id,
+            contract_digest=expected_contract_sha,
+            tree_hash_algorithm="stack-v1",
+            candidate_code_hash=actual_code_hash,
+            scoped_change_digest=scoped_change_digest(tuple(scope_diff_entries)),
         )
 
     if run_data.get("pending_contract_amendments"):
@@ -2657,6 +2673,37 @@ def verify_pr_integrity(
     reviewers_cfg = contract.get("reviewers") or {}
     cloud_enabled = bool(reviewers_cfg.get("cloud", True))
     deep_enabled = bool(reviewers_cfg.get("deep", True))
+    if mode == "finalize" and stack_contract is not None and (cloud_enabled or deep_enabled or run_data.get("oracle_mismatches")):
+        assert current_review_identity is not None
+        required_stages = []
+        if cloud_enabled:
+            required_stages.append("cloud")
+        if deep_enabled or run_data.get("oracle_mismatches"):
+            required_stages.append("deep")
+        identity_digest = current_review_identity.digest()
+
+        def _recorded_identity_digest(value: Any) -> str | None:
+            if not isinstance(value, dict):
+                return None
+            try:
+                return ReviewIdentity.from_canonical(value).digest()
+            except (StackModelError, TypeError, ValueError):
+                return None
+
+        reviews = run_data.get("reviews") or []
+        for stage in required_stages:
+            bound_pass = any(
+                isinstance(review, dict)
+                and review.get("stage") == stage
+                and review.get("verdict") == "pass"
+                and _recorded_identity_digest(review.get("review_identity")) == identity_digest
+                for review in reviews
+            )
+            if not bound_pass:
+                raise GuardError(
+                    f"review.identity: missing {stage} PASS verdict bound to identity {identity_digest}; "
+                    "collect a fresh review for the current scoped change identity"
+                )
     if cloud_enabled or deep_enabled or run_data.get("oracle_mismatches"):
         committers = {pr_author}
         for c in pr_commits_api:

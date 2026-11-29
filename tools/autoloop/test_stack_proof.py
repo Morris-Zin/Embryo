@@ -24,6 +24,15 @@ from autoloop.guard import (
     format_contract_comment,
     verify_pr_integrity,
 )
+from autoloop.leases import atomic_write_json
+from autoloop.state import (
+    complete_grill,
+    init_run,
+    load_run,
+    lock_run,
+    record_review,
+    submit_for_review,
+)
 from autoloop.stack_model import (
     STACK_CONTRACT_VERSION,
     Dependency,
@@ -99,8 +108,14 @@ def _commit_all(repo: Path, message: str) -> str:
 
 
 class FakeGitHubClient:
-    def __init__(self, comments_by_number: dict[int, list[dict]] | None = None) -> None:
+    def __init__(
+        self,
+        comments_by_number: dict[int, list[dict]] | None = None,
+        *,
+        pr_reviews: list[dict] | None = None,
+    ) -> None:
         self._comments = {key: list(value) for key, value in (comments_by_number or {}).items()}
+        self._reviews = list(pr_reviews or [])
 
     def get_pr_events(self, pr_number: int) -> list[dict]:
         return [{"event": "labeled", "label": "autoloop", "actor": "Morris-Zin"}]
@@ -109,7 +124,7 @@ class FakeGitHubClient:
         return list(self._comments.get(int(number), []))
 
     def get_pr_reviews(self, pr_number: int) -> list[dict]:
-        return []
+        return list(self._reviews)
 
     def get_pr_commits(self, pr_number: int) -> list[dict]:
         return []
@@ -886,6 +901,253 @@ class GuardIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(stacked["sha256"], result["code_tree_sha256"])
         self.assertEqual(stacked["algorithm"], "stack-v1")
+
+    def test_stack_preflight_rejects_literal_origin_base_branch_spoof(self) -> None:
+        contracts = Path(self._tmp.name) / "trusted-contracts-spoof"
+        contracts.mkdir()
+        _git(self.repo, "checkout", "-b", "literal-spoof-base")
+        _write_lf(self.repo / "shared.py", "shared base\nwrong-branch-only\n")
+        wrong_base = _commit_all(self.repo, "distinct branch literally named origin/main")
+        _git(self.repo, "update-ref", "refs/heads/origin/main", wrong_base)
+
+        _git(self.repo, "checkout", "-b", "spoofed-candidate", wrong_base)
+        stack = StackContract(
+            version=STACK_CONTRACT_VERSION,
+            repository="owner/repo",
+            pr_number=19,
+            run_id="run-s",
+            final_target_ref="refs/heads/main",
+            parent=None,
+        )
+        shards = {"s1": {"allowed_paths": ["b.py"], "checks": []}}
+        contract = {
+            "contract_revision": 1,
+            "run_id": "run-s",
+            "pr_number": 19,
+            "base_branch": "main",
+            "shards": shards,
+            "stack": stack.to_canonical(),
+        }
+        _write_lf(contracts / "run-s.rev1.json", _json_text(contract))
+        run_data = {
+            "run_id": "run-s",
+            "issue_number": 10,
+            "pr_number": 19,
+            "contract_revision": 1,
+            "contract_sha256": contract_sha256(contract),
+            "base_sha": wrong_base,
+            "base_branch": "main",
+            "shards": shards,
+            "oracle_mismatches": {},
+            "dropped_shards": [],
+        }
+        _write_lf(self.repo / "b.py", "def b():\n    return 'b'\n")
+        _write_lf(self.repo / ".autoloop/runs/run-s.json", _json_text(run_data))
+        head = _commit_all(self.repo, "candidate on the literal origin/main branch")
+
+        with self.assertRaisesRegex(GuardError, r"base\.binding"):
+            self._verify(
+                head,
+                base_sha=wrong_base,
+                base_branch="origin/main",
+                main_ref="refs/remotes/origin/main",
+                trusted_contracts_dir=contracts,
+                mode="preflight",
+            )
+
+    def test_legacy_empty_or_null_base_branch_is_rejected_like_origin_main(self) -> None:
+        for index, value in enumerate(("", None)):
+            with self.subTest(base_branch=value):
+                contracts = Path(self._tmp.name) / f"trusted-contracts-legacy-{index}"
+                contracts.mkdir()
+                shards = {"s1": {"allowed_paths": ["b.py"], "checks": []}}
+                contract = {
+                    "contract_revision": 1,
+                    "run_id": "run-l",
+                    "pr_number": 19,
+                    "base_branch": "main",
+                    "shards": shards,
+                }
+                _write_lf(contracts / "run-l.rev1.json", _json_text(contract))
+                _git(self.repo, "checkout", "main")
+                _git(self.repo, "checkout", "-b", f"legacy-base-branch-{index}")
+                _write_lf(self.repo / "b.py", "def b():\n    return 1\n")
+                run_data = {
+                    "run_id": "run-l",
+                    "issue_number": 10,
+                    "pr_number": 19,
+                    "contract_revision": 1,
+                    "contract_sha256": contract_sha256(contract),
+                    "base_sha": self.main_sha,
+                    "base_branch": value,
+                    "shards": shards,
+                }
+                _write_lf(self.repo / ".autoloop/runs/run-l.json", _json_text(run_data))
+                head = _commit_all(self.repo, "legacy run with invalid base branch")
+                with self.assertRaises(GuardError) as raised:
+                    self._verify(head, trusted_contracts_dir=contracts, mode="preflight")
+                self.assertEqual(
+                    str(raised.exception),
+                    "base_branch moved or retargeted: publish the updated FrozenContractV1",
+                )
+
+    def test_finalize_requires_fresh_review_when_scoped_old_oid_changes(self) -> None:
+        run_id = "run-del"
+        checkpoint_path = f".autoloop/runs/{run_id}.json"
+        _write_lf(self.repo / "f.py", "version one\n")
+        main_v1 = _commit_all(self.repo, "add reviewed deletion victim")
+        _git(self.repo, "update-ref", "refs/remotes/origin/main", main_v1)
+
+        _git(self.repo, "checkout", "-b", "delete-f")
+        stack = StackContract(
+            version=STACK_CONTRACT_VERSION,
+            repository="owner/repo",
+            pr_number=19,
+            run_id=run_id,
+            final_target_ref="refs/heads/main",
+            parent=None,
+        )
+        init_run(
+            self.repo,
+            run_id,
+            "delete f",
+            issue_number=10,
+            pr_number=19,
+            base_sha=main_v1,
+            cloud_review=True,
+            deep_review=True,
+        )
+        complete_grill(self.repo, run_id, summary="delete f", shards={"s1": ["f.py"]})
+        lock_run(self.repo, run_id, stack=stack.to_canonical())
+        _git(self.repo, "rm", "f.py")
+        _git(self.repo, "add", checkpoint_path)
+        _git(self.repo, "commit", "-m", "delete f and record checkpoint")
+        reviewed_head = _git(self.repo, "rev-parse", "HEAD")
+
+        contract = json.loads((self.repo / ".autoloop/trusted-contracts" / f"{run_id}.json").read_text(encoding="utf-8"))
+        contract_digest = contract_sha256(contract)
+        old_proof = build_stack_proof(
+            self.repo,
+            contract=stack,
+            contract_digest=contract_digest,
+            base_ref="refs/heads/main",
+            base_sha=main_v1,
+            head_sha=reviewed_head,
+            parent=None,
+        )
+
+        state = load_run(self.repo, run_id)
+        shard = state["shards"]["s1"]
+        shard["status"] = "passed"
+        shard["has_passed_individually"] = True
+        shard["last_green_sha"] = reviewed_head
+        shard["passed_code_tree_sha256"] = old_proof.code_tree_sha256
+        state["status"] = "gate_passed"
+        state["head_sha"] = reviewed_head
+        atomic_write_json(self.repo / checkpoint_path, state)
+        submit_for_review(self.repo, run_id, review_identity=old_proof.review_identity.to_canonical())
+        record_review(
+            self.repo,
+            run_id,
+            stage="cloud",
+            verdict="pass",
+            reviewer="cloud-bot",
+            code_tree_sha256=old_proof.code_tree_sha256,
+        )
+        record_review(
+            self.repo,
+            run_id,
+            stage="deep",
+            verdict="pass",
+            reviewer="deep-bot",
+            code_tree_sha256=old_proof.code_tree_sha256,
+        )
+        self.assertEqual(load_run(self.repo, run_id)["status"], "ready_to_merge")
+        checkpoint_bytes = (self.repo / checkpoint_path).read_bytes()
+        _git(self.repo, "add", checkpoint_path)
+        _git(self.repo, "commit", "-m", "record reviews bound to the original deletion identity")
+
+        _git(self.repo, "checkout", "main")
+        _write_lf(self.repo / "f.py", "version two\n")
+        _git(self.repo, "add", "f.py")
+        _git(self.repo, "commit", "-m", "main updates f to version two")
+        main_v2 = _git(self.repo, "rev-parse", "HEAD")
+        _git(self.repo, "update-ref", "refs/remotes/origin/main", main_v2)
+
+        _git(self.repo, "checkout", "-b", "delete-f-replayed", main_v2)
+        _git(self.repo, "rm", "f.py")
+        (self.repo / checkpoint_path).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / checkpoint_path).write_bytes(checkpoint_bytes)
+        replayed_state = json.loads(checkpoint_bytes.decode("utf-8"))
+        replayed_state["base_sha"] = main_v2
+        atomic_write_json(self.repo / checkpoint_path, replayed_state)
+        _git(self.repo, "add", checkpoint_path)
+        _git(self.repo, "commit", "-m", "replay deletion onto updated main")
+        final_head = _git(self.repo, "rev-parse", "HEAD")
+
+        final_proof = build_stack_proof(
+            self.repo,
+            contract=stack,
+            contract_digest=contract_digest,
+            base_ref="refs/heads/main",
+            base_sha=main_v2,
+            head_sha=final_head,
+            parent=None,
+        )
+        self.assertEqual(final_proof.code_tree_sha256, old_proof.code_tree_sha256)
+        self.assertNotEqual(final_proof.review_identity.digest(), old_proof.review_identity.digest())
+
+        owner_comment = {
+            "author": "Morris-Zin",
+            "editor": None,
+            "lastEditedAt": None,
+            "body": format_contract_comment(contract),
+        }
+        client = FakeGitHubClient(
+            {10: [owner_comment]},
+            pr_reviews=[{"user": "Morris-Zin", "state": "APPROVED", "commit_id": final_head}],
+        )
+
+        def finalize(head_sha: str) -> dict:
+            return self._verify(
+                head_sha,
+                base_sha=main_v2,
+                base_branch="main",
+                github_client=client,
+                mode="finalize",
+                candidate_checks_result="success",
+                trusted_shard_results={"s1": final_proof.code_tree_sha256},
+            )
+
+        with self.assertRaisesRegex(GuardError, r"review\.identity.*fresh review"):
+            finalize(final_head)
+
+        recovery_state = load_run(self.repo, run_id)
+        recovery_state["status"] = "gate_passed"
+        atomic_write_json(self.repo / checkpoint_path, recovery_state)
+        submit_for_review(self.repo, run_id, review_identity=final_proof.review_identity.to_canonical())
+        record_review(
+            self.repo,
+            run_id,
+            stage="cloud",
+            verdict="pass",
+            reviewer="cloud-bot",
+            code_tree_sha256=final_proof.code_tree_sha256,
+        )
+        record_review(
+            self.repo,
+            run_id,
+            stage="deep",
+            verdict="pass",
+            reviewer="deep-bot",
+            code_tree_sha256=final_proof.code_tree_sha256,
+        )
+        _git(self.repo, "add", checkpoint_path)
+        _git(self.repo, "commit", "-m", "record fresh review identity")
+        fresh_head = _git(self.repo, "rev-parse", "HEAD")
+        client._reviews = [{"user": "Morris-Zin", "state": "APPROVED", "commit_id": fresh_head}]
+        finalized = finalize(fresh_head)
+        self.assertEqual(finalized["verdict"], "enrolled-pass")
 
     def test_shard_workflow_recomputes_with_preflight_algorithm_and_trusted_cli(self) -> None:
         workflow = (REPO_ROOT / ".github/workflows/autoloop-gate.yml").read_text(encoding="utf-8")

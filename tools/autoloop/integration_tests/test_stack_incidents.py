@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -164,11 +165,80 @@ class RecordedStackGitHubClient(FakeGitHubClient):
         self._comments[22] = [{"author": OWNER, "body": body, "lastEditedAt": None}]
 
 
+class Incident1719GitHubClient(FakeGitHubClient):
+    """Recorded-shape PR #19/parent #17 responses for refresh regression tests."""
+
+    api_url = "https://api.github.com"
+    repo_slug = REPOSITORY
+
+    def __init__(self, fixture: Incident1719Fixture, contract_comment: str) -> None:
+        super().__init__(
+            comments_by_number={
+                19: [{"author": OWNER, "body": contract_comment, "lastEditedAt": None}],
+            }
+        )
+        self.fixture = fixture
+        self.pr19_head_sha = fixture.b_head_sha
+        self.pr19_base_ref = fixture.pr_base_ref
+        self.pr19_base_sha = fixture.pr_base_sha
+        self.parent_open = True
+        self.parent_landing_sha: str | None = None
+        self.labels = ["autoloop"]
+        self.events: list[dict] = []
+
+    def _request_json(self, url, *, method="GET", payload=None):
+        del payload
+        text = str(url)
+        path = text.split(f"/repos/{self.repo_slug}/", 1)[-1].split("?", 1)[0]
+        if path == "pulls/19":
+            return {
+                "number": 19,
+                "state": "open",
+                "merged": False,
+                "head": {"sha": self.pr19_head_sha},
+                "base": {"ref": self.pr19_base_ref, "sha": self.pr19_base_sha},
+                "labels": [{"name": label} for label in self.labels],
+            }
+        if path == "pulls/19/files":
+            return []
+        if path == "pulls/17":
+            if self.parent_open:
+                return {
+                    "number": 17,
+                    "state": "open",
+                    "merged": False,
+                    "head": {"sha": self.fixture.a_head_sha},
+                    "base": {"ref": "main"},
+                }
+            return {
+                "number": 17,
+                "state": "closed",
+                "merged": True,
+                "merged_at": "2026-01-01T00:00:30Z",
+                "merge_commit_sha": self.parent_landing_sha,
+                "head": {"sha": self.fixture.a_head_sha},
+                "base": {"ref": "main"},
+            }
+        if path.startswith("rules/branches/"):
+            return []
+        raise GuardError(f"unexpected GitHub API request: {method} {url}")
+
+    def get_pr_events(self, pr_number: int) -> list[dict]:
+        return list(self.events)
+
+    def get_head_push_time(self, pr_number: int, head_sha: str) -> str | None:
+        return "2026-01-01T00:00:00"
+
+
 def _run_cli_status(repo: Path, *args: str, client: FakeGitHubClient | None = None) -> tuple[int, str, str]:
     stdout, stderr = io.StringIO(), io.StringIO()
-    patching = patch("autoloop.cli.GitHubAPIClient", return_value=client) if client is not None else nullcontext()
-    with patching, redirect_stdout(stdout), redirect_stderr(stderr):
-        status = cli_main(["--repo", str(repo), *args])
+    patching = patch("autoloop.cli._github_client_factory", return_value=client) if client is not None else nullcontext()
+    with patch.dict(os.environ, clear=False) as env:
+        for key in list(env):
+            if key.startswith("GITHUB_") or key == "CI":
+                env.pop(key, None)
+        with patching, redirect_stdout(stdout), redirect_stderr(stderr):
+            status = cli_main(["--repo", str(repo), *args])
     return status, stdout.getvalue(), stderr.getvalue()
 
 
@@ -416,6 +486,70 @@ class StackAcceptanceTests(unittest.TestCase):
                     _git(fixture.repo, "cat-file", "-e", f"{refreshed_head}:{path}")
 
 
+    def test_refresh_incident_17_19_preserves_preintegration_scoped_delta(self):
+        fixture = build_incident_17_19(self.root / "refresh-17-19")
+        _run_cli(
+            fixture.repo,
+            "request-contract-change",
+            "--run-id", B_RUN,
+            "--reason", "declare the authenticated stacked parent for the incident shape",
+            "--stack-parent-pr", "17",
+            "--stack-parent-sha", fixture.a_head_sha,
+            "--stack-parent-run", A_RUN,
+            "--stack-final-target", "refs/heads/main",
+        )
+        _run_cli(fixture.repo, "resolve-contract-change", "--run-id", B_RUN, "--decision", "approve")
+        published = _run_cli(fixture.repo, "publish-contract", "--run-id", B_RUN)
+        run_state = load_run(fixture.repo, B_RUN)
+        run_state["head_sha"] = fixture.b_head_sha
+        if len(run_state.get("shards") or {}) == 1:
+            next(iter(run_state["shards"].values()))["last_green_sha"] = fixture.b_head_sha
+        atomic_write_json(fixture.repo / fixture.b_checkpoint_path, run_state)
+        bound_head = _commit_checkpoint(
+            fixture.repo, fixture.b_checkpoint_path, "publish incident B stack contract checkpoint"
+        )
+
+        client = Incident1719GitHubClient(fixture, published["comment_markdown"])
+        client.pr19_head_sha = bound_head
+
+        _git(fixture.repo, "switch", "main")
+        _git(fixture.repo, "merge", "--ff-only", fixture.a_branch)
+        final_main = _git(fixture.repo, "rev-parse", "HEAD")
+        self.assertEqual(final_main, fixture.a_head_sha)
+        _git(fixture.repo, "update-ref", "refs/remotes/origin/main", final_main)
+        _git(fixture.repo, "switch", fixture.b_branch)
+        client.parent_open = False
+        client.parent_landing_sha = final_main
+
+        updated = _run_cli(
+            fixture.repo,
+            "refresh-base",
+            "--run-id", B_RUN,
+            "--stack",
+            "--new-base-sha", final_main,
+            "--new-base-branch", "main",
+            client=client,
+        )
+        refreshed_head = updated["head_sha"]
+        self.assertEqual(updated["base_sha"], final_main)
+        for path in ("src/b_one.py", "src/b_two.py"):
+            _git(fixture.repo, "cat-file", "-e", f"{refreshed_head}:{path}")
+        self.assertEqual(
+            _git(fixture.repo, "show", f"{refreshed_head}:src/b_one.py"),
+            "def b_one():\n    return 1",
+        )
+        self.assertEqual(
+            _git(fixture.repo, "show", f"{refreshed_head}:src/b_two.py"),
+            "def b_two():\n    return 2",
+        )
+        inventory = stack_proof.inventory_checkpoints(
+            fixture.repo,
+            refreshed_head,
+            run_id=B_RUN,
+            trusted_target_sha=final_main,
+        )
+        self.assertTrue(inventory.ok)
+
     def test_local_refresh_rejects_other_dirty_checkpoint_before_state_write(self):
         fixture = build_incident_21(self.root / "refresh-dirty-checkpoint", strategy="squash")
         client, _published = _bind_declared_stack_contract(fixture)
@@ -561,6 +695,7 @@ class StackAcceptanceTests(unittest.TestCase):
                 _git(repo, "commit", "-m", "unrelated main advance after parent landing")
                 final_main = _git(repo, "rev-parse", "main")
                 self.assertNotEqual(final_main, fixture.final_main_sha)
+                _git(repo, "update-ref", "refs/remotes/origin/main", final_main)
                 _git(repo, "switch", fixture.b_branch)
 
                 updated = _run_cli(

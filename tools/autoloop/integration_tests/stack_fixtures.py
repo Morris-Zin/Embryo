@@ -207,7 +207,9 @@ def _land_a_on_main(repo: Path, *, a_branch: str, strategy: Literal["merge", "sq
         raise ValueError(f"unknown landing strategy {strategy!r}")
 
     landing = _git(repo, "rev-parse", "HEAD")
-    return advanced_main, landing, _git(repo, "rev-parse", "main")
+    final_main = _git(repo, "rev-parse", "main")
+    _git(repo, "update-ref", "refs/remotes/origin/main", final_main)
+    return advanced_main, landing, final_main
 
 
 def build_incident_21(

@@ -23,6 +23,7 @@ from autoloop.guard import (
     git_diff_tree_entries,
     git_ls_tree,
     git_merge_base,
+    git_rev_parse,
     glob_match,
     matches_any_glob,
     parse_latest_owner_contract,
@@ -334,6 +335,19 @@ def _is_ancestor_or_false(repo: Path, ancestor: str | None, descendant: str | No
     return proc.returncode == 0
 
 
+def _trusted_final_target_tip(repo: Path, final_target_ref: str) -> str | None:
+    """Resolve the authenticated final target through the trusted origin remote ref."""
+    if not final_target_ref.startswith("refs/heads/"):
+        return None
+    branch = final_target_ref[len("refs/heads/"):]
+    if not branch:
+        return None
+    try:
+        return git_rev_parse(repo, f"refs/remotes/origin/{branch}")
+    except GuardError:
+        return None
+
+
 def _collect_parent_landing(
     client: Any,
     repo: Path,
@@ -397,13 +411,14 @@ def _collect_parent_landing(
     merged_head = live_head
     landing_sha = str(pr.get("merge_commit_sha") or "") or None
     state = "merged" if merged_head == dependency.reviewed_head_sha else "repinned"
+    trusted_target_tip = _trusted_final_target_tip(repo, contract.final_target_ref)
     return ParentLanding(
         state=state,
         live_head_sha=live_head,
         merged_head_sha=merged_head,
         landing_sha=landing_sha,
         base_ref=base_ref,
-        landed_on_target=_is_ancestor_or_false(repo, landing_sha, target_sha),
+        landed_on_target=_is_ancestor_or_false(repo, landing_sha, trusted_target_tip),
     )
 
 

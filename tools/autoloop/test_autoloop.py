@@ -3750,8 +3750,12 @@ class StackContractLifecycleStateTests(unittest.TestCase):
 
     def _cli_json(self, *args: str) -> dict:
         stdout, stderr = io.StringIO(), io.StringIO()
-        with redirect_stdout(stdout), redirect_stderr(stderr):
-            status = cli_main(["--repo", str(self.repo), *args])
+        with mock.patch.dict(os.environ, clear=False) as env:
+            for key in list(env):
+                if key.startswith("GITHUB_") or key == "CI":
+                    env.pop(key, None)
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                status = cli_main(["--repo", str(self.repo), *args])
         if status != 0:
             raise AssertionError(f"autoloop {' '.join(args)} failed with {status}: {stderr.getvalue()}")
         text = stdout.getvalue()

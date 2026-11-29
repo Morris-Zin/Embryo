@@ -383,7 +383,7 @@ class AddedTest(unittest.TestCase):
         ci_args = [arg for arg in self.ci_args(repo, base) if arg != "--offline"]
         self.assertIn("--mode preflight --shadow-verification",
                       (REPO_ROOT / ".github/workflows/autoloop-gate.yml").read_text(encoding="utf-8"))
-        with patch("autoloop.cli.GitHubAPIClient", return_value=client):
+        with patch("autoloop.cli._github_client_factory", return_value=client):
             code, output, error = self.in_process(repo, *ci_args, "--shadow-verification")
         self.assertEqual(code, 0, error)
         self.assertEqual(json.loads(output)["shadow_integrated"], decision)
@@ -412,7 +412,7 @@ class AddedTest(unittest.TestCase):
             ]},
         )
         ci_args = [arg for arg in self.ci_args(repo, base) if arg != "--offline"]
-        with patch("autoloop.cli.GitHubAPIClient", return_value=client):
+        with patch("autoloop.cli._github_client_factory", return_value=client):
             code, output, error = self.in_process(repo, *ci_args, "--shadow-verification")
         self.assertEqual(code, 0, error)
         result = json.loads(output)

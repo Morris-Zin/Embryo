@@ -126,6 +126,9 @@ if TYPE_CHECKING:
     from autoloop.receipts import Broker
 
 
+_github_client_factory = GitHubAPIClient
+
+
 def _default_repo() -> Path:
     return Path(__file__).resolve().parents[2]
 
@@ -375,7 +378,7 @@ def _build_doctor_proof(repo: Path, snapshot: Any, contract: dict[str, Any], *, 
     raw_evidence = getattr(snapshot, "doctor_evidence", None)
     evidence = raw_evidence if isinstance(raw_evidence, dict) else {}
     digest = evidence.get("contract_digest") or contract_sha256(contract)
-    base_ref = snapshot.base_ref if str(snapshot.base_ref).startswith("refs/") else f"refs/heads/{snapshot.base_ref}"
+    base_ref = f"refs/heads/{snapshot.base_ref}"
     return build_stack_proof(
         repo,
         contract=snapshot.contract,
@@ -389,7 +392,7 @@ def _build_doctor_proof(repo: Path, snapshot: Any, contract: dict[str, Any], *, 
 
 def _run_pr_doctor(repo: Path, args: argparse.Namespace) -> int:
     config = load_config(repo)
-    client = GitHubAPIClient(_infer_github_repo_slug(repo))
+    client = _github_client_factory(_infer_github_repo_slug(repo))
     stage = FindingStage(args.stage)
     snapshot = collect_snapshot(client, repo, int(args.pr), config=config)
     run_state = _doctor_run_state(repo, snapshot, args.run_id)
@@ -535,9 +538,28 @@ def _refresh_base_stack(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
     new_branch = str(args.new_base_branch or old_branch)
     digest = str(run.get("contract_sha256") or contract_sha256(contract))
     parent = None
+    proof_parent = None
     if getattr(stack_contract, "parent", None) is not None:
-        client = GitHubAPIClient(_infer_github_repo_slug(repo))
+        client = _github_client_factory(_infer_github_repo_slug(repo))
         parent = _collect_parent_landing(client, repo, stack_contract, target_sha=new_target_sha)
+        proof_parent = parent
+        old_base_sha = str(run.get("base_sha") or "")
+        old_base_is_target_history = bool(old_base_sha) and git_is_ancestor(repo, old_base_sha, new_target_sha)
+        if (
+            parent is not None
+            and parent.state == "merged"
+            and parent.landed_on_target
+            and not old_base_is_target_history
+        ):
+            dependency = stack_contract.parent
+            proof_parent = stack_proof.ParentLanding(
+                state="open",
+                live_head_sha=dependency.reviewed_head_sha,
+                merged_head_sha=None,
+                landing_sha=None,
+                base_ref=None,
+                landed_on_target=False,
+            )
     proof = stack_proof.build_stack_proof(
         repo,
         contract=stack_contract,
@@ -545,7 +567,7 @@ def _refresh_base_stack(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
         base_ref=f"refs/heads/{old_branch}",
         base_sha=str(run.get("base_sha") or ""),
         head_sha=old_head,
-        parent=parent,
+        parent=proof_parent,
     )
     plan = stack_refresh.plan_refresh(
         repo,
@@ -583,7 +605,7 @@ def _stack_submit_precheck(repo: Path, run_id: str) -> dict[str, Any] | None:
     if pr_number is None:
         raise IllegalTransitionError("stack submit-for-review requires a PR binding")
     config = load_config(repo)
-    client = GitHubAPIClient(_infer_github_repo_slug(repo))
+    client = _github_client_factory(_infer_github_repo_slug(repo))
     snapshot = collect_snapshot(client, repo, int(pr_number), config=config)
     eval_state = dict(run)
     eval_state["contract"] = contract
@@ -1663,7 +1685,7 @@ def main(argv: list[str] | None = None) -> int:
 
             client = None
             if not args.offline and repo_slug:
-                client = GitHubAPIClient(repo_slug)
+                client = _github_client_factory(repo_slug)
 
             legacy_outcomes = {
                 obligation: outcome == "success"
