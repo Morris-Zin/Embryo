@@ -1200,7 +1200,7 @@ function recoverPurchaseDocument(session, settings, built, firstListResponse = n
 function resolvePurchaseVoucher(session, settings, built, firstAttempt, uxStart, firstRecoveryListResponse = null) {
   const attempt = firstAttempt || sendVoucherAttempt(session, built);
   const attempts = 1;
-  const serverDurationMs = attempt.serverDurationMs;
+  const { startedAtMs: firstSubmitAtMs, serverDurationMs } = attempt;
   const lastResponse = attempt.response;
   let lostAck = false;
   let firstCommittedVoucher = '';
@@ -1218,6 +1218,7 @@ function resolvePurchaseVoucher(session, settings, built, firstAttempt, uxStart,
         attempts,
         resubmitted: false,
         lostAck,
+        firstSubmitAtMs,
         durationMs: Math.max(0, Date.now() - uxStart),
         serverDurationMs,
       }, lastResponse);
@@ -1237,6 +1238,7 @@ function resolvePurchaseVoucher(session, settings, built, firstAttempt, uxStart,
       resubmitted: false,
       lostAck,
       firstCommittedVoucher,
+      firstSubmitAtMs,
       durationMs: Math.max(0, Date.now() - uxStart),
       serverDurationMs,
     }, lastResponse);
@@ -1259,6 +1261,7 @@ function resolvePurchaseVoucher(session, settings, built, firstAttempt, uxStart,
       reconciled: true,
       lostAck,
       firstCommittedVoucher,
+      firstSubmitAtMs,
       durationMs: Math.max(0, Date.now() - uxStart),
       serverDurationMs,
     }, lastResponse);
@@ -1276,6 +1279,7 @@ function resolvePurchaseVoucher(session, settings, built, firstAttempt, uxStart,
       reconciled: true,
       lostAck,
       firstCommittedVoucher,
+      firstSubmitAtMs,
       durationMs: Math.max(0, Date.now() - uxStart),
       serverDurationMs,
     }, lastResponse);
@@ -1293,6 +1297,7 @@ function resolvePurchaseVoucher(session, settings, built, firstAttempt, uxStart,
     reconciled: false,
     lostAck,
     firstCommittedVoucher,
+    firstSubmitAtMs,
     durationMs: Math.max(0, Date.now() - uxStart),
     serverDurationMs,
   }, lastResponse);
@@ -1312,7 +1317,7 @@ function resolvePurchaseVoucherInFlight(session, settings, built, uxStart) {
     session,
     settings,
     built,
-    { response: responses[0], serverDurationMs: responseDurationMs(responses[0], elapsed) },
+    { response: responses[0], startedAtMs: batchStart, serverDurationMs: responseDurationMs(responses[0], elapsed) },
     uxStart,
     responses[1]
   );
@@ -1371,6 +1376,7 @@ function resolveDirectVoucherInFlight(session, settings, built, uxStart) {
     retried: true,
     lostAck,
     firstCommittedVoucher,
+    firstSubmitAtMs: batchStart,
     durationMs: Math.max(0, Date.now() - uxStart),
     serverDurationMs,
   }, lastResponse);
@@ -1585,6 +1591,7 @@ export function performContentionBurst(session, plan, work) {
 
   const uxStart = Date.now();
   sleepForSimulatedRtt(1);
+  const batchStart = Date.now();
   const responses = http.batch(requests.map((entry) => ({
     method: entry.request.method,
     url: entry.request.url,
@@ -1597,6 +1604,7 @@ export function performContentionBurst(session, plan, work) {
     requests[index].built,
     {
       response,
+      startedAtMs: batchStart,
       serverDurationMs: response && response.timings && Number.isFinite(response.timings.duration) ? response.timings.duration : 0,
     },
     uxStart

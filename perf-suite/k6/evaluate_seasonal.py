@@ -1591,7 +1591,18 @@ def public_arrival_schedule(events):
         )
     return rows
 
-def evaluate_events(events, k6_summary, *, cashier_only=False):
+def validate_large_sale_amendment(config, requested, cashier_only):
+    if config.get("adr0006_large_sale_amendment", False) is not requested or (
+        requested and (
+            config.get("steady_target_rate") not in (100, 125)
+            or cashier_only
+            or config.get("managers_enabled") is not True
+        )
+    ):
+        raise ValueError("ADR 0006 large-sale amendment must be explicitly selected for a steady hour with managers")
+
+
+def evaluate_events(events, k6_summary, *, cashier_only=False, adr0006_large_sale_amendment=False):
     """Evaluate seasonal load evidence without requiring any production endpoint.
 
     ``events`` may be a raw list of KHITMEE_SEASONAL_EVENT payloads or the indexed
@@ -1601,6 +1612,7 @@ def evaluate_events(events, k6_summary, *, cashier_only=False):
     indexed = normalize_events(events)
     summary = k6_summary or {}
     config = indexed["config"]
+    validate_large_sale_amendment(config, adr0006_large_sale_amendment, cashier_only)
     managers_enabled = bool(config.get("managers_enabled", True)) and not cashier_only
     export_enabled = managers_enabled and bool(config.get("export_enabled", True))
 
@@ -1615,7 +1627,7 @@ def evaluate_events(events, k6_summary, *, cashier_only=False):
             counts_gate,
             per_minute_mix_gate(indexed),
             approved_margin_rate_gate(indexed),
-            voucher_latency_gate(indexed),
+            voucher_latency_gate(indexed, adr0006_large_sale_amendment=adr0006_large_sale_amendment),
             *background_evidence_gates(indexed, summary),
             contention_gate(indexed),
         ]
@@ -1630,7 +1642,7 @@ def evaluate_events(events, k6_summary, *, cashier_only=False):
             latency_gate("Cashier search p95", search_rows, SEARCH_P95_MS),
             retry_identity_gate(indexed),
             workflow_completion_gate(indexed),
-            *steady_schedule_gates(indexed),
+            *steady_schedule_gates(indexed, adr0006_large_sale_amendment=adr0006_large_sale_amendment),
             *overload_recovery_gates(indexed),
             summary_gate(indexed, managers_enabled),
             detail_gate(indexed, managers_enabled),
@@ -1810,10 +1822,7 @@ def evaluate(args):
     memory = base.analyze_memory(args.stats_csv)
     config = events["config"]
     amendment = getattr(args, "adr0006_large_sale_amendment", False)
-    if config.get("adr0006_large_sale_amendment", False) is not amendment or (
-        amendment and (config.get("steady_target_rate") not in (100, 125) or args.cashier_only)
-    ):
-        raise ValueError("ADR 0006 large-sale amendment must be explicitly selected for a steady hour with managers")
+    validate_large_sale_amendment(config, amendment, args.cashier_only)
     managers_enabled = bool(config.get("managers_enabled", True)) and not args.cashier_only
     export_enabled = managers_enabled and bool(config.get("export_enabled", True))
 

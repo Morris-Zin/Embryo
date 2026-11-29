@@ -888,6 +888,24 @@ class SeasonalEvaluatorTests(unittest.TestCase):
                 others[0]["scheduled_to_confirmation_ms"] = 1500
                 self.assertIn("transfer", amended_gate(True).detail)
 
+    def test_workload_evaluator_requires_explicit_matching_amendment(self):
+        config = {
+            "steady_target_rate": 100,
+            "adr0006_large_sale_amendment": True,
+            "managers_enabled": True,
+        }
+        with self.assertRaisesRegex(ValueError, "ADR 0006"):
+            evaluate_seasonal.evaluate_events(events_bundle([], config), {})
+        for change in ({"steady_target_rate": 0}, {"managers_enabled": False}, {"adr0006_large_sale_amendment": False}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "ADR 0006"):
+                evaluate_seasonal.evaluate_events(
+                    events_bundle([], {**config, **change}), {}, adr0006_large_sale_amendment=True,
+                )
+        with self.assertRaisesRegex(ValueError, "ADR 0006"):
+            evaluate_seasonal.evaluate_events(
+                events_bundle([], config), {}, cashier_only=True, adr0006_large_sale_amendment=True,
+            )
+
     def test_cashier_only_cli_verdict_uses_shared_actor_gate(self):
         config = {
             "run_prefix": "K6S-test-",
