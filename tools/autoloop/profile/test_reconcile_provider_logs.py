@@ -539,6 +539,53 @@ class ReconcileTest(unittest.TestCase):
         reconcile_scan(input_only)
         self.assertEqual([activity.activity_id for activity in input_only.activities], ["detailed-input"])
 
+    def test_duplicate_activity_observations_count_once(self) -> None:
+        # One rollout scanned from two files: two copies of one 10-byte tool result.
+        copies = [
+            ToolActivity(
+                provider="codex",
+                source="codex_rollout",
+                activity_id="rollout-call-1",
+                native_call_id="call-1",
+                observed_at="2026-11-28T01:00:00Z",
+                native_session_id="session-1",
+                tool_name="exec",
+                output_bytes=10,
+                read_path_hashes=("hash-file-a",),
+            )
+            for _copy in range(2)
+        ]
+        t3_same_call = ToolActivity(
+            provider="codex",
+            source="t3_state",
+            activity_id="t3-call-1",
+            native_call_id="call-1",
+            observed_at="2026-11-28T01:00:00Z",
+            native_session_id="session-1",
+            tool_name="command_execution",
+            output_bytes=10,
+            read_path_hashes=("hash-file-a",),
+        )
+        t3_other_call = ToolActivity(
+            provider="codex",
+            source="t3_state",
+            activity_id="t3-call-2",
+            observed_at="2026-11-28T01:00:01Z",
+            native_session_id="session-1",
+            tool_name="command_execution",
+            output_bytes=10,
+            read_path_hashes=("hash-file-a",),
+        )
+        scan = ScanResult(activities=[*copies, t3_same_call, t3_other_call])
+        reconcile_scan(scan)
+
+        rollout_kept = [activity for activity in scan.activities if activity.source == "codex_rollout"]
+        self.assertEqual(len(rollout_kept), 1)
+        self.assertNotIn("t3-call-1", {activity.activity_id for activity in scan.activities})
+        # The duplicate copy must not absorb the second T3 call as a content overlap.
+        self.assertIn("t3-call-2", {activity.activity_id for activity in scan.activities})
+        self.assertTrue(any("duplicate_activity_id" in notice.message for notice in scan.notices))
+
     def test_conflicting_native_call_ids_are_never_merged_by_content(self) -> None:
         # Same session, same file, same size, 1 s apart, but distinct known call IDs.
         detailed = ToolActivity(

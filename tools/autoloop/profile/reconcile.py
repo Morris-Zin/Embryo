@@ -265,6 +265,25 @@ def reconcile_scan(scan: ScanResult) -> ScanResult:
             activity.run = next(iter(run_values))
         activity.project_hit = activity.project_hit or bool(entry.get("project_hit"))
 
+    # Deduplicate activities before building overlap pools: a rollout scanned from
+    # several files, or a repeated transcript row, is one call, and its copies must
+    # neither inflate bytes nor consume extra one-to-one matches. Activities without
+    # an id have no identity to deduplicate on and are kept as observed.
+    unique_activities: list[ToolActivity] = []
+    first_by_identity: dict[tuple[str, str], ToolActivity] = {}
+    duplicate_activities = 0
+    for activity in scan.activities:
+        if activity.activity_id:
+            identity = (activity.source, activity.activity_id)
+            first = first_by_identity.get(identity)
+            if first is not None:
+                first.project_hit = first.project_hit or activity.project_hit
+                duplicate_activities += 1
+                continue
+            first_by_identity[identity] = activity
+        unique_activities.append(activity)
+    scan.activities = unique_activities
+
     detailed_activities_by_session: dict[tuple[str, str], list[ToolActivity]] = {}
     for detailed_activity in scan.activities:
         if detailed_activity.native_session_id and detailed_activity.source in DETAILED_SOURCES:
@@ -416,6 +435,8 @@ def reconcile_scan(scan: ScanResult) -> ScanResult:
         kept.append(record)
 
     scan.records = kept
+    if duplicate_activities:
+        scan.notices.append(ScanNotice("all", "reconcile", f"{duplicate_activities} tool activities suppressed: duplicate_activity_id"))
     if shadowed_activities:
         scan.notices.append(ScanNotice("all", "reconcile", f"{shadowed_activities} T3 tool activities suppressed: detailed_transcript_or_rollout_activity_preferred"))
     if unresolved_activities:
