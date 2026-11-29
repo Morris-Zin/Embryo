@@ -728,6 +728,18 @@ class QualifyEntryPointTests(unittest.TestCase):
         self.assertFalse(module.cold_export_parity_ok(receipt, [start, {**complete, "body_bytes": 1233}])[0])
         self.assertFalse(module.cold_export_parity_ok(receipt, [start, {**complete, "row_count": 49}])[0])
 
+    def test_requested_steady_rate_cannot_be_qualified_by_legacy_workload_evidence(self):
+        module = self.decision_module()
+        with tempfile.TemporaryDirectory() as td:
+            self.write_decision_artifact(td)
+            result = module.decide(td, 0, "run-1", "acceptance", steady_rate=125)
+        self.assertEqual(result["qualified"], "NO-GO")
+        self.assertEqual(result["requested_steady_rate"], 125)
+        self.assertIn(
+            "k6 steady rate does not match the requested 125 vouchers/min",
+            result["qualification_evidence_problems"],
+        )
+
     def test_steady_guest_resources_cover_entire_window_and_check_counter_deltas(self):
         import guest_resources
 

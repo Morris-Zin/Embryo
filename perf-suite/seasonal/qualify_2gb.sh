@@ -509,11 +509,14 @@ if [[ -n "$ORACLE_COMMAND" ]]; then
   printf '%s\n' "$ORACLE_STATUS" >"$ARTIFACT_DIR/oracle-command.exit"
 fi
 
+DECISION_ARGS=()
+if [[ "$PREFLIGHT_ONLY" == "1" ]]; then DECISION_ARGS+=(--preflight); fi
+if [[ -n "$STEADY_RATE" ]]; then DECISION_ARGS+=(--steady-rate "$STEADY_RATE"); fi
 python3 -B "$SCRIPT_DIR/qualification_decision.py" \
   --artifact-dir "$ARTIFACT_DIR" \
   --workload-exit "$WORKLOAD_STATUS" \
   --run-id "$RUN_ID" \
   --seasonal-profile "$SEASONAL_PROFILE_VALUE" \
-  $([[ "$PREFLIGHT_ONLY" == "1" ]] && printf '%s' '--preflight' || true)
+  "${DECISION_ARGS[@]}"
 FINAL_EXIT="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["exit_code"])' "$ARTIFACT_DIR/final-result.json" 2>/dev/null || printf '%s' "$WORKLOAD_STATUS")"
 exit "$FINAL_EXIT"
