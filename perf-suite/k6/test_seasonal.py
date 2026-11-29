@@ -855,6 +855,39 @@ class SeasonalEvaluatorTests(unittest.TestCase):
                     self.assertIn("sale/50-lines", gate.detail)
             suspect[field] = 100
 
+    def test_adr0006_amendment_checks_both_clocks_for_only_200_line_sales(self):
+        for rate in (100, 125):
+            with self.subTest(rate=rate):
+                sales = [complete_event(f"sale-{size}", "SI", "sale", size) for size in (10, 50, 200)]
+                others = [
+                    complete_event(kind, "V", kind, 50)
+                    for kind in ("transfer", "purchase_receipt", "purchase_invoice")
+                ]
+                for event in [*sales, *others]:
+                    event["duration_ms"] = 100
+                    event["scheduled_to_confirmation_ms"] = 100
+                large = sales[-1]
+                large.update(duration_ms=4000, scheduled_to_confirmation_ms=4000, http_submit_to_confirmation_ms=4000)
+                bundle = events_bundle([*sales, *others], {"steady_target_rate": rate})
+
+                def amended_gate(scheduled):
+                    return evaluate_seasonal.voucher_latency_gate(
+                        bundle, scheduled, adr0006_large_sale_amendment=True,
+                    )
+
+                for scheduled in (False, True):
+                    self.assertEqual(evaluate_seasonal.voucher_latency_gate(bundle, scheduled).status, "FAIL")
+                    self.assertEqual(amended_gate(scheduled).status, "PASS")
+                for scheduled, field in ((False, "http_submit_to_confirmation_ms"), (True, "scheduled_to_confirmation_ms")):
+                    for value in (4000.01, None):
+                        large[field] = value
+                        self.assertEqual(amended_gate(scheduled).status, "FAIL")
+                    large[field] = 4000
+                sales[1]["duration_ms"] = 1500
+                self.assertIn("sale/50-lines", amended_gate(False).detail)
+                others[0]["scheduled_to_confirmation_ms"] = 1500
+                self.assertIn("transfer", amended_gate(True).detail)
+
     def test_cashier_only_cli_verdict_uses_shared_actor_gate(self):
         config = {
             "run_prefix": "K6S-test-",
