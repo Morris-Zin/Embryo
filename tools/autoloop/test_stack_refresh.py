@@ -774,8 +774,11 @@ class StackRefreshTests(unittest.TestCase):
         self.assertEqual(resumed["head_sha"], new_head)
         self.assertNotEqual(self.tree_sha(new_head), plan.replay_tree_sha)
         self.git("cat-file", "-e", f"{new_head}:.autoloop/runs/{RUN_ID}.json")
-        self.assertEqual(self.git("rev-parse", f"{new_head}^1"), plan.old_head_sha)
-        self.assertEqual(self.git("rev-parse", f"{new_head}^2"), plan.new_base_sha)
+        self.assertEqual(self.git("rev-parse", f"{new_head}^1"), plan.new_base_sha)
+        revparse_error = subprocess.run(
+            ["git", "rev-parse", "--verify", f"{new_head}^2"], cwd=self.repo, capture_output=True, check=False
+        )
+        self.assertNotEqual(revparse_error.returncode, 0)
         self.assertTrue(resumed["owner_labels_reacquire_after_push"])
         self.assertTrue(resumed["final_integrity_recheck_required"])
         self.assertTrue(resumed["external_check_runs_recollect_required"])
@@ -849,6 +852,27 @@ class StackRefreshTests(unittest.TestCase):
         self.assertEqual(refreshed["history"][-1]["event"], "refresh-base")
         self.assertEqual(refreshed["history"][-1]["base_sha"], new_base)
 
+
+    def test_plan_uses_observed_candidate_head_not_stale_checkpoint_reference(self) -> None:
+        _fixture, plan, _state = self.moving_replay_fixture()
+        observed = self.git("rev-parse", "HEAD")
+        self.assertNotEqual(observed, plan.old_head_sha)
+        proof = self.make_proof(
+            _fixture,
+            live_base_ref="refs/heads/main",
+            live_base_sha=self.main0,
+            landing=_fixture["landing"],
+        )
+        replanned = plan_refresh(
+            self.repo,
+            _state,
+            proof,
+            landing=_fixture["landing"],
+            current_target_ref="refs/heads/main",
+            current_target_sha=self.git("rev-parse", "main"),
+            candidate_head_sha=observed,
+        )
+        self.assertEqual(replanned.old_head_sha, observed)
 
 if __name__ == "__main__":
     unittest.main()

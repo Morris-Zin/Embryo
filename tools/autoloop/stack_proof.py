@@ -539,6 +539,27 @@ def compute_stack_code_tree_sha256(
     return hasher.hexdigest()
 
 
+def scope_anchor_for_base(
+    contract: StackContract,
+    *,
+    base_ref: str,
+    base_sha: str,
+    head_sha: str,
+    parent: ParentLanding | None = None,
+) -> str:
+    """Anchor scoped attribution at the pin until it lands on the final target.
+
+    Once the pinned parent contribution is part of the trusted final-target base,
+    use that base as the anchor.  This is what permits a refreshed publication to
+    be a single-parent replay commit rather than an unattributed merge.
+    """
+    if contract.parent is None:
+        return base_sha
+    if parent is not None and parent.landed_on_target and _normalize_branch_ref(base_ref) == _normalize_branch_ref(contract.final_target_ref):
+        return base_sha
+    return contract.parent.reviewed_head_sha
+
+
 def build_stack_proof(
     repo: Path,
     *,
@@ -553,7 +574,13 @@ def build_stack_proof(
     resolved_base = guard.git_rev_parse(repo, base_sha)
     resolved_head = guard.git_rev_parse(repo, head_sha)
     if contract.parent is not None:
-        scope_anchor_sha = contract.parent.reviewed_head_sha
+        scope_anchor_sha = scope_anchor_for_base(
+            contract,
+            base_ref=base_ref,
+            base_sha=resolved_base,
+            head_sha=resolved_head,
+            parent=parent,
+        )
         parent_head_sha = contract.parent.reviewed_head_sha
     else:
         scope_anchor_sha = guard.git_merge_base(repo, resolved_base, resolved_head)
@@ -573,12 +600,19 @@ def build_stack_proof(
         run_id=contract.run_id,
         parent_head_sha=parent_head_sha,
     )
-    code_hash = compute_stack_code_tree_sha256(
-        repo,
-        resolved_head,
-        run_id=contract.run_id,
-        inventory=inventory,
-    )
+    if inventory.ok:
+        code_hash = compute_stack_code_tree_sha256(
+            repo,
+            resolved_head,
+            run_id=contract.run_id,
+            inventory=inventory,
+        )
+    else:
+        # Keep the proof inspectable so doctor can report the concrete checkpoint
+        # repair instead of dying while constructing evidence.  The zero sentinel
+        # cannot match a real SHA-256-produced identity in practice, and guard
+        # still fails closed on the checkpoint predicates.
+        code_hash = "0" * 64
     identity = ReviewIdentity(
         run_id=contract.run_id,
         contract_digest=contract_digest,
@@ -861,7 +895,7 @@ def predicate_review_identity(
     return [
         Finding(
             check_id=CHECK_REVIEW_IDENTITY,
-            stage=FindingStage.REVIEW,
+            stage=FindingStage.MERGE,
             status=status,
             observed=observed,
             expected=current_digest,

@@ -86,7 +86,7 @@ from autoloop.routing import (
     record_attempt,
     routing_report,
 )
-from autoloop.stack_model import FindingStage, decode_stack_contract
+from autoloop.stack_model import Dependency, FindingStage, StackContract, decode_stack_contract
 from autoloop.state import (
     FINDING_SEVERITIES,
     FINDING_SOURCES,
@@ -403,7 +403,7 @@ def _run_pr_doctor(repo: Path, args: argparse.Namespace) -> int:
     )
     proof = _build_doctor_proof(repo, snapshot, contract, parent=parent) if snapshot.contract is not None else None
     findings = evaluate_doctor(snapshot, config=config, proof=proof, run_state=run_state, stage=stage)
-    print(render_doctor(findings, json_out=bool(args.json)), end="")
+    print(render_doctor(findings, json_out=bool(args.json), stage=stage), end="")
     return doctor_exit_code(findings, stage)
 
 
@@ -423,6 +423,89 @@ def _local_stack_contract(repo: Path, run_id: str) -> tuple[dict[str, Any], dict
     if stack_contract is None:
         return None
     return run, contract, stack_contract
+
+
+def _run_git(repo: Path, argv: list[str]) -> str:
+    proc = subprocess.run(["git", *argv], cwd=repo, capture_output=True, check=False)
+    if proc.returncode != 0:
+        raise GuardError(proc.stderr.decode("utf-8", "replace").strip() or f"git {' '.join(argv)} failed")
+    return proc.stdout.decode("utf-8", "replace").strip()
+
+
+def _stack_opt_in_payload(repo: Path, run_id: str, args: argparse.Namespace) -> dict[str, Any] | None:
+    parent_pr = getattr(args, "stack_parent_pr", None)
+    parent_sha = getattr(args, "stack_parent_sha", None)
+    parent_run = getattr(args, "stack_parent_run", None)
+    final_target = getattr(args, "stack_final_target", None)
+    if parent_pr is None and parent_sha is None and parent_run is None and final_target is None:
+        return None
+    if final_target is None or (parent_pr is None) != (parent_sha is None):
+        raise IllegalTransitionError(
+            "stack opt-in requires --stack-final-target and either both --stack-parent-pr/--stack-parent-sha or neither"
+        )
+    pr_number = getattr(args, "pr", None)
+    if pr_number is None:
+        raise IllegalTransitionError("stack contract opt-in requires the run to be bound to a PR with --pr")
+    parent = None
+    if parent_pr is not None:
+        parent = Dependency(
+            repository=_infer_github_repo_slug(repo),
+            pr_number=int(parent_pr),
+            reviewed_head_sha=str(parent_sha),
+            run_id=parent_run,
+        )
+    return StackContract(
+        version=1,
+        repository=_infer_github_repo_slug(repo),
+        pr_number=int(pr_number),
+        run_id=run_id,
+        final_target_ref=str(final_target),
+        parent=parent,
+    ).to_canonical()
+
+
+def _dirty_paths_except_checkpoint(repo: Path, checkpoint_path: str) -> list[str]:
+    proc = subprocess.run(
+        ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        cwd=repo,
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise GuardError(proc.stderr.decode("utf-8", "replace").strip() or "git status failed")
+    dirty: list[str] = []
+    for entry in proc.stdout.decode("utf-8", "surrogateescape").split(chr(0)):
+        if len(entry) <= 3:
+            continue
+        path = entry[3:]
+        if " -> " in path:
+            path = path.split(" -> ", 1)[1]
+        if path != checkpoint_path:
+            dirty.append(path)
+    return dirty
+
+
+def _update_local_branch(repo: Path, branch: str, new_head_sha: str, expected_old_head_sha: str) -> None:
+    checkpoint_path = None
+    ref = branch if branch.startswith("refs/") else f"refs/heads/{branch}"
+    current = _run_git(repo, ["rev-parse", "--verify", ref])
+    if current != expected_old_head_sha:
+        raise GuardError(f"local branch lease mismatch for {ref}: expected {expected_old_head_sha}, observed {current}")
+    if git_current_branch(repo) == branch.removeprefix("refs/heads/"):
+        checkpoint_path = ".autoloop/runs"
+        dirty = [path for path in _dirty_paths_except_checkpoint(repo, checkpoint_path) if not path.startswith(checkpoint_path + "/")]
+        if dirty:
+            raise GuardError("refusing stacked refresh branch update with a dirty worktree: " + ", ".join(sorted(dirty)))
+    _run_git(repo, ["update-ref", ref, new_head_sha, expected_old_head_sha])
+    if git_current_branch(repo) == branch.removeprefix("refs/heads/"):
+        _run_git(repo, ["reset", "--hard", new_head_sha])
+
+
+def _push_branch_with_lease(repo: Path) -> Any:
+    def push(branch: str, new_head_sha: str, expected_old_head_sha: str) -> None:
+        ref = branch if branch.startswith("refs/") else f"refs/heads/{branch}"
+        _run_git(repo, ["push", "origin", f"--force-with-lease={ref}:{expected_old_head_sha}", f"{new_head_sha}:{ref}"])
+    return push
 
 
 def _refresh_base_stack(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
@@ -457,6 +540,7 @@ def _refresh_base_stack(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
         landing=parent,
         current_target_ref=f"refs/heads/{new_branch}",
         current_target_sha=new_target_sha,
+        candidate_head_sha=old_head,
     )
     return stack_refresh.apply_refresh(
         repo,
@@ -465,13 +549,15 @@ def _refresh_base_stack(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
         expected_old_base_sha=str(run.get("base_sha") or ""),
         expected_head_sha=old_head,
         expected_contract_digest=digest,
+        push=_push_branch_with_lease(repo) if getattr(args, "push", False) else None,
+        update_branch=lambda branch, new_head, expected: _update_local_branch(repo, branch, new_head, expected),
     )
 
 
-def _stack_submit_precheck(repo: Path, run_id: str) -> None:
+def _stack_submit_precheck(repo: Path, run_id: str) -> dict[str, Any] | None:
     loaded = _local_stack_contract(repo, run_id)
     if loaded is None:
-        return
+        return None
     run, contract, stack_contract = loaded
     del stack_contract  # the live snapshot supplies the authoritative decoded contract
     pr_number = run.get("pr_number") or contract.get("pr_number")
@@ -497,6 +583,9 @@ def _stack_submit_precheck(repo: Path, run_id: str) -> None:
             f"stack doctor review preflight blocks submit-for-review ({ids})\n"
             + render_doctor(blocking, json_out=False)
         )
+    if proof is None:
+        return None
+    return proof.review_identity.to_canonical()
 
 
 # This isolated CPython command only reads one named source file and compiles it
@@ -984,6 +1073,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_lock.add_argument("--verification-key", type=Path, help="OpenSSH Ed25519 verification public key to freeze")
     p_lock.add_argument("--verification-mode", choices=("shadow", "enforce"), default=None,
                         help="Enforcement is deferred to issue #22")
+    p_lock.add_argument("--stack-parent-pr", type=int)
+    p_lock.add_argument("--stack-parent-sha")
+    p_lock.add_argument("--stack-parent-run")
+    p_lock.add_argument("--stack-final-target")
 
     # bind-pr
     p_bind = sub.add_parser("bind-pr", help="Bind PR number into FrozenContractV1 and bump contract_revision")
@@ -996,6 +1089,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_rbase.add_argument("--new-base-sha", required=True)
     p_rbase.add_argument("--new-base-branch")
     p_rbase.add_argument("--stack", action="store_true", help="Use the ADR 0010 stack-aware refresh planner")
+    p_rbase.add_argument("--push", action="store_true", help="Push the refreshed published head with force-with-lease")
 
     # publish-contract
     p_pub = sub.add_parser("publish-contract", help="Emit FrozenContractV1 markdown comment for GitHub Issue")
@@ -1172,7 +1266,11 @@ def _build_parser() -> argparse.ArgumentParser:
     # request-contract-change
     p_rc = sub.add_parser("request-contract-change", help="Request FrozenContractV1 amendment")
     p_rc.add_argument("--run-id", required=True)
-    p_rc.add_argument("--shard", required=True)
+    p_rc.add_argument("--shard")
+    p_rc.add_argument("--stack-parent-pr", type=int)
+    p_rc.add_argument("--stack-parent-sha")
+    p_rc.add_argument("--stack-parent-run")
+    p_rc.add_argument("--stack-final-target")
     p_rc.add_argument("--reason", required=True)
     p_rc.add_argument("--proposed-path", action="append", default=[])
     p_rc.add_argument("--drop", action="store_true", help="Request removal of an unused shard")
@@ -1365,7 +1463,8 @@ def main(argv: list[str] | None = None) -> int:
             _emit(lock_run(repo, args.run_id, base_sha=args.base_sha, pr_number=args.pr,
                            require_delegation_receipts=args.require_delegation_receipts,
                            verification_key=read_verification_key(args.verification_key) if args.verification_key else None,
-                           verification_mode=args.verification_mode))
+                           verification_mode=args.verification_mode,
+                           stack=_stack_opt_in_payload(repo, args.run_id, args)))
         elif cmd == "bind-pr":
             _emit(bind_pr(repo, args.run_id, pr_number=args.pr))
         elif cmd == "refresh-base":
@@ -1644,6 +1743,7 @@ def main(argv: list[str] | None = None) -> int:
                     reason=args.reason,
                     proposed_paths=args.proposed_path,
                     drop=args.drop,
+                    stack=_stack_opt_in_payload(repo, args.run_id, args),
                 )
             )
         elif cmd == "apply-replan":
@@ -1676,8 +1776,8 @@ def main(argv: list[str] | None = None) -> int:
         elif cmd == "submit-for-review":
             verification = _verification_options(args)
             try:
-                _stack_submit_precheck(repo, args.run_id)
-                _emit(submit_for_review(repo, args.run_id, verification=verification))
+                review_identity = _stack_submit_precheck(repo, args.run_id)
+                _emit(submit_for_review(repo, args.run_id, verification=verification, review_identity=review_identity))
             except IllegalTransitionError:
                 run_shadow("verification legacy rejection",
                            lambda: record_legacy_rejection(repo, args.run_id, "review_submission", verification))

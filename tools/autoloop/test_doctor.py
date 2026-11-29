@@ -363,6 +363,13 @@ class EvaluationTests(DoctorTestCase):
     def finding(self, findings, check_id):
         return next(item for item in findings if item.check_id == check_id)
 
+
+    def test_ordinary_pr_without_enrolled_run_has_no_base_drift(self):
+        findings = doctor_mod.evaluate(make_snapshot(), config=make_config(), proof=None, run_state=None, stage=FindingStage.REVIEW)
+        finding = self.finding(findings, stack_proof.CHECK_BASE_BINDING)
+        self.assertEqual(finding.status, FindingStatus.PASS)
+        self.assertEqual(finding.observed, "not enrolled")
+
     def test_stale_and_fresh_owner_labels_relative_to_push(self):
         stale_event = LabelEvent("owner-approved", "owner", BEFORE_PUSH, "added")
         snapshot = make_snapshot(labels=("owner-approved",), label_events=(stale_event,))
@@ -503,7 +510,10 @@ jobs:
         text1 = doctor_mod.render(findings, json_out=True)
         text2 = doctor_mod.render(list(reversed(findings)), json_out=True)
         self.assertEqual(text1, text2)
-        rows = json.loads(text1)
+        payload = json.loads(text1)
+        self.assertEqual(list(payload), ["stage", "exit_code", "findings"])
+        self.assertEqual(payload["stage"], "pre_review")
+        rows = payload["findings"]
         self.assertEqual([row["check_id"] for row in rows], ["a.first", "z.last"])
         for row in rows:
             self.assertEqual(list(row), ["check_id", "stage", "status", "observed", "expected", "repair"])
@@ -644,6 +654,29 @@ class CliWiringTests(DoctorTestCase):
                 code = cli_mod.main(["--repo", td, "submit-for-review", "--run-id", "run-b"])
             self.assertNotEqual(code, 0)
             submit.assert_not_called()
+
+    def test_submit_for_review_binds_stack_review_identity(self):
+        run = {"run_id": "run-b", "pr_number": 19, "base_sha": SHA_A, "contract_sha256": "d" * 64}
+        contract = owner_contract_payload()
+        stack_contract = make_stack_contract()
+        proof = mock.Mock()
+        proof.review_identity.to_canonical.return_value = {"bound": "identity"}
+        with tempfile.TemporaryDirectory() as td:
+            autoloop_dir = Path(td) / ".autoloop"
+            autoloop_dir.mkdir()
+            (autoloop_dir / "config.json").write_text(json.dumps(make_config()), encoding="utf-8")
+            with (
+                mock.patch.object(cli_mod, "_local_stack_contract", return_value=(run, contract, stack_contract)),
+                mock.patch.object(cli_mod, "_infer_github_repo_slug", return_value="owner/repo"),
+                mock.patch.object(cli_mod, "collect_snapshot", return_value=make_snapshot(contract=stack_contract)),
+                mock.patch.object(cli_mod, "_build_doctor_proof", return_value=proof),
+                mock.patch.object(cli_mod, "evaluate_doctor", return_value=[]),
+                mock.patch.object(cli_mod, "submit_for_review", return_value={"status": "awaiting_cloud_review"}) as submit,
+                redirect_stdout(io.StringIO()),
+            ):
+                code = cli_mod.main(["--repo", td, "submit-for-review", "--run-id", "run-b"])
+            self.assertEqual(code, 0)
+            self.assertEqual(submit.call_args.kwargs["review_identity"], {"bound": "identity"})
 
     def test_submit_for_review_legacy_skips_doctor(self):
         with tempfile.TemporaryDirectory() as td:

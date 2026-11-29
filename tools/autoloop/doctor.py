@@ -1154,7 +1154,11 @@ def _reviewed_identity(run_state: dict[str, Any] | None) -> ReviewIdentity | Non
     reviews = run_state.get("reviews")
     if isinstance(reviews, list):
         for review in reversed(reviews):
-            if isinstance(review, dict) and review.get("review_identity") is not None:
+            if (
+                isinstance(review, dict)
+                and review.get("verdict") == "pass"
+                and review.get("review_identity") is not None
+            ):
                 return _decode_review_identity(review.get("review_identity"))
     return None
 
@@ -1188,7 +1192,22 @@ def evaluate(
         contract_obj = _owner_contract(snapshot, run_state, evidence)
         run_id = snapshot.contract.run_id if snapshot.contract is not None else str((run_state or {}).get("run_id") or proof.contract.run_id)
         findings.extend(stack_proof.predicate_scope(proof.scoped_changes, contract_obj, run_id=run_id))
-        findings.extend(stack_proof.predicate_review_identity(proof.review_identity, _reviewed_identity(run_state)))
+        reviewed_identity = _reviewed_identity(run_state)
+        reviewers = ((run_state or {}).get("reviewers") or contract_obj.get("reviewers") or {})
+        if isinstance(reviewers, dict) and not reviewers.get("cloud", True) and not reviewers.get("deep", True):
+            reviewed_identity = proof.review_identity
+        findings.extend(stack_proof.predicate_review_identity(proof.review_identity, reviewed_identity))
+    elif run_state is None:
+        findings.append(
+            Finding(
+                check_id=stack_proof.CHECK_BASE_BINDING,
+                stage=FindingStage.PRE_REVIEW,
+                status=FindingStatus.PASS,
+                observed="not enrolled",
+                expected="ordinary non-enrolled PR",
+                repair="",
+            )
+        )
     else:
         findings.extend(
             stack_proof.predicate_base(
@@ -1234,7 +1253,7 @@ def _sort_key(finding: Finding) -> tuple[str, int, str, str]:
     return (finding.check_id, _STAGE_ORDER[finding.stage], finding.status.value, canonical)
 
 
-def render(findings: list[Finding], *, json_out: bool) -> str:
+def render(findings: list[Finding], *, json_out: bool, stage: FindingStage = FindingStage.PRE_REVIEW) -> str:
     rows = [
         {
             "check_id": finding.check_id,
@@ -1247,7 +1266,7 @@ def render(findings: list[Finding], *, json_out: bool) -> str:
         for finding in sorted(findings, key=_sort_key)
     ]
     if json_out:
-        return json.dumps(rows, indent=2) + "\n"
+        return json.dumps({"stage": FindingStage(stage).value, "exit_code": exit_code(findings, FindingStage(stage)), "findings": rows}, indent=2) + "\n"
 
     headers = ("check_id", "stage", "status", "observed", "expected", "repair")
     rendered_rows = []

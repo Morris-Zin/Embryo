@@ -224,7 +224,28 @@ def _build_frozen_contract(state: dict[str, Any]) -> dict[str, Any]:
         contract["require_delegation_receipts"] = True
     if state.get("verification_key"):
         contract["verification_key"] = state["verification_key"]
+    if state.get("stack") is not None:
+        contract["stack"] = deepcopy(state["stack"])
     return contract
+
+
+def _validated_stack_contract(state: dict[str, Any], stack: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Validate an owner-declared canonical stack payload for this run."""
+    if stack is None:
+        return None
+    from .stack_model import StackModelError, decode_stack_contract
+
+    try:
+        model = decode_stack_contract(stack)
+    except StackModelError as exc:
+        raise IllegalTransitionError(f"invalid stack contract: {exc}") from exc
+    if model is None:
+        raise IllegalTransitionError("stack contract opt-in must be a non-empty canonical object")
+    if model.run_id != state.get("run_id"):
+        raise IllegalTransitionError("stack contract run_id does not match the run")
+    if state.get("pr_number") is None or int(model.pr_number) != int(state["pr_number"]):
+        raise IllegalTransitionError("stack contract pr_number does not match the run's PR binding")
+    return model.to_canonical()
 
 
 def _revise_contract(repo: Path, state: dict[str, Any]) -> None:
@@ -441,6 +462,7 @@ def lock_run(
     require_delegation_receipts: bool = False,
     verification_key: str | None = None,
     verification_mode: str | None = None,
+    stack: dict[str, Any] | None = None,
     lock_dir: Path | None = None,
 ) -> dict[str, Any]:
     refuse_enforcement(verification_mode)
@@ -455,6 +477,9 @@ def lock_run(
             state["require_delegation_receipts"] = True
         if verification_key:
             state["verification_key"] = verification_key
+        validated_stack = _validated_stack_contract(state, stack)
+        if validated_stack is not None:
+            state["stack"] = validated_stack
         state["contract_revision"] = max(1, int(state.get("contract_revision") or 0) + 1)
         contract = _build_frozen_contract(state)
         state["contract_sha256"] = contract_sha256(contract)
@@ -1261,11 +1286,12 @@ def _require_unused_shard(repo: Path, state: dict[str, Any], shard_id: str) -> N
 def request_contract_change(
     repo: Path,
     run_id: str,
-    shard_id: str,
+    shard_id: str | None,
     *,
     reason: str,
     proposed_paths: list[str] | None = None,
     drop: bool = False,
+    stack: dict[str, Any] | None = None,
     lock_dir: Path | None = None,
 ) -> dict[str, Any]:
     with acquire_mutex(_state_mutex_path(repo, run_id, lock_dir)):
@@ -1283,13 +1309,22 @@ def request_contract_change(
             ),
             "request-contract-change",
         )
-        shard = state["shards"].get(shard_id)
-        if shard is None and (not RUN_ID_RE.fullmatch(shard_id) or ".." in shard_id):
+        if shard_id is None and stack is None:
+            raise IllegalTransitionError("request-contract-change requires a shard change or explicit stack fields")
+        if stack is not None and (drop or proposed_paths):
+            raise IllegalTransitionError("stack contract amendments cannot be combined with shard path changes")
+        validated_stack = _validated_stack_contract(state, stack)
+        shard = state["shards"].get(shard_id) if shard_id is not None else None
+        if shard_id is not None and shard is None and (not RUN_ID_RE.fullmatch(shard_id) or ".." in shard_id):
             raise IllegalTransitionError(f"invalid new shard ID {shard_id!r}")
         pending = state["pending_contract_amendments"]
-        if any(item["shard"] == shard_id and (drop or item.get("drop")) for item in pending):
+        if validated_stack is not None:
+            if any(item.get("kind") == "stack" for item in pending):
+                raise IllegalTransitionError("a stack contract amendment is already pending")
+        elif any(item["shard"] == shard_id and (drop or item.get("drop")) for item in pending):
             raise IllegalTransitionError(f"conflicting contract change already requested for {shard_id!r}")
         if drop:
+            assert shard_id is not None
             if not reason.strip() or proposed_paths:
                 raise IllegalTransitionError("--drop requires a non-empty reason and cannot include proposed paths")
             _require_unused_shard(repo, state, shard_id)
@@ -1304,6 +1339,7 @@ def request_contract_change(
                 "proposed_paths": list(proposed_paths or []),
                 "requested_at": utc_now(),
                 **({"drop": True} if drop else {}),
+                **({"kind": "stack", "stack": validated_stack} if validated_stack is not None else {}),
             }
         )
         if shard is not None and not drop:
@@ -1380,6 +1416,8 @@ def resolve_contract_change(
         if decision == "approve":
             shards = state["shards"]
             pending = state["pending_contract_amendments"]
+            stack_pending = [r for r in pending if r.get("kind") == "stack"]
+            pending = [r for r in pending if r.get("kind") != "stack"]
             drop_ids = {r["shard"] for r in pending if r.get("drop")}
             if drop_ids & (set(add_paths or {}) | set(shard_checks or {})):
                 raise IllegalTransitionError("cannot update paths or checks for a shard being dropped")
@@ -1441,6 +1479,10 @@ def resolve_contract_change(
                 raise IllegalTransitionError("--new-base-branch requires --new-base-sha")
             if new_base_sha:
                 _set_base(repo, state, new_base_sha, new_base_branch)
+            if stack_pending:
+                if len(stack_pending) != 1:
+                    raise IllegalTransitionError("conflicting stack contract amendments are pending")
+                state["stack"] = _validated_stack_contract(state, stack_pending[0].get("stack"))
             _revise_contract(repo, state)
 
         state["pending_contract_amendments"] = []
@@ -1508,7 +1550,8 @@ def _gated_head(state: dict[str, Any]) -> str | None:
 
 
 def submit_for_review(repo: Path, run_id: str, *, lock_dir: Path | None = None,
-                      verification: dict[str, Any] | None = None) -> dict[str, Any]:
+                      verification: dict[str, Any] | None = None,
+                      review_identity: dict[str, Any] | None = None) -> dict[str, Any]:
     _refuse_verification_options(repo, run_id, verification)
     with acquire_mutex(_state_mutex_path(repo, run_id, lock_dir)):
         state = load_run(repo, run_id)
@@ -1523,6 +1566,13 @@ def submit_for_review(repo: Path, run_id: str, *, lock_dir: Path | None = None,
                 f"cannot submit-for-review with open findings: {', '.join(sorted(open_findings))}"
             )
         gate_head = _gated_head(state)
+        if review_identity is not None:
+            from .stack_model import ReviewIdentity, StackModelError
+
+            try:
+                state["review_identity"] = ReviewIdentity.from_canonical(review_identity).to_canonical()
+            except (StackModelError, TypeError, ValueError) as exc:
+                raise IllegalTransitionError(f"invalid review identity binding: {exc}") from exc
         for fid, finding in (state.get("findings") or {}).items():
             fixed_by = finding.get("fixed_by")
             if finding["status"] == "fixed_pending_review" and fixed_by:
@@ -1717,6 +1767,11 @@ def record_review(
                 "contract_revision": state["contract_revision"],
                 "base_sha": state["base_sha"],
                 "oracle_mismatch_ids": mismatch_ids,
+                **(
+                    {"review_identity": deepcopy(state["review_identity"])}
+                    if isinstance(state.get("review_identity"), dict)
+                    else {}
+                ),
             }
         )
 

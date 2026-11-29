@@ -2425,8 +2425,17 @@ def verify_pr_integrity(
         )
     # Legacy contracts used main as a default even when the PR targeted a stacked branch.
     frozen_base_branch = contract.get("base_branch", "main")
-    if run_data.get("base_branch", "main") != frozen_base_branch or (
-        contract.get("base_branch_bound") and base_branch is not None and base_branch != frozen_base_branch
+    def _norm_branch(ref: object) -> str:
+        text = str(ref or "").removeprefix("origin/")
+        return text if text.startswith("refs/heads/") else f"refs/heads/{text}"
+    def _base_branch_allowed(branch: object) -> bool:
+        if str(branch or "main") == str(frozen_base_branch):
+            return True
+        if stack_contract is None:
+            return False
+        return _norm_branch(branch) == _norm_branch(stack_contract.final_target_ref)
+    if not _base_branch_allowed(run_data.get("base_branch", "main")) or (
+        contract.get("base_branch_bound") and base_branch is not None and not _base_branch_allowed(base_branch)
     ):
         raise GuardError("base_branch moved or retargeted: publish the updated FrozenContractV1")
     if run_data.get("oracle_mismatches", {}) != contract.get("oracle_mismatches", {}):

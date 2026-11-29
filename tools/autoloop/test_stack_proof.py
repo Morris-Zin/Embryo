@@ -467,12 +467,30 @@ class StackGitShapeTests(unittest.TestCase):
         )
         self.assertEqual(proof.live_base.target_ref, "refs/heads/main")
         self.assertEqual(proof.live_base.target_sha, self.main_sha)
-        self.assertEqual(proof.scope_anchor.scope_anchor_sha, self.a_tip)
+        self.assertEqual(proof.scope_anchor.scope_anchor_sha, self.main_sha)
         self.assertEqual(proof.inventory.active_path, ".autoloop/runs/run-b.json")
         self.assertEqual(proof.code_tree_sha256, proof.review_identity.candidate_code_hash)
         self.assertEqual(proof.review_identity.run_id, "run-b")
         self.assertEqual(proof.review_identity.contract_digest, DIGEST_ONE)
         self.assertIn("shared.py", {change.path for change in proof.scoped_changes})
+
+    def test_build_stack_proof_returns_sentinel_hash_for_dirty_inventory(self) -> None:
+        _write_lf(self.repo / ".autoloop/runs/run-x.json", '{"run_id":"run-x"}\n')
+        dirty_head = self._commit_worktree("fabricate checkpoint")
+        contract = self._stack_contract()
+        proof = build_stack_proof(
+            self.repo,
+            contract=contract,
+            contract_digest=DIGEST_ONE,
+            base_ref="refs/heads/main",
+            base_sha=self.main_sha,
+            head_sha=dirty_head,
+            parent=None,
+        )
+        self.assertFalse(proof.inventory.ok)
+        self.assertEqual(proof.code_tree_sha256, "0" * 64)
+        findings = predicate_checkpoint(proof.inventory)
+        self.assertTrue(any(".autoloop/runs/run-x.json" in finding.repair for finding in findings))
 
 
 class PredicateTests(unittest.TestCase):
@@ -637,7 +655,11 @@ class PredicateTests(unittest.TestCase):
         )
         same = ReviewIdentity.from_canonical(current.to_canonical())
         self.assertEqual(predicate_review_identity(current, same)[0].status, FindingStatus.PASS)
-        self.assertEqual(predicate_review_identity(current, None)[0].status, FindingStatus.PENDING)
+        missing = predicate_review_identity(current, None)[0]
+        self.assertEqual(missing.status, FindingStatus.PENDING)
+        self.assertEqual(missing.stage, FindingStage.MERGE)
+        self.assertFalse(missing.is_blocking_at(FindingStage.REVIEW))
+        self.assertTrue(missing.is_blocking_at(FindingStage.MERGE))
         stale = ReviewIdentity(
             run_id="run-b",
             contract_digest=DIGEST_ONE,

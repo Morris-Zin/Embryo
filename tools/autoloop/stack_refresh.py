@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from autoloop.guard import _GIT_BIN, GuardError, git_current_branch, matches_any_glob
+from autoloop.guard import _GIT_BIN, GuardError, git_current_branch, git_rev_parse, matches_any_glob
 from autoloop.leases import acquire_mutex
 from autoloop.stack_model import ReviewIdentity, ScopedChange, StackModelError
 from autoloop.stack_proof import ParentLanding, StackProof, StackProofError, inventory_checkpoints
@@ -318,6 +318,7 @@ def plan_refresh(
     landing: ParentLanding | None,
     current_target_ref: str,
     current_target_sha: str,
+    candidate_head_sha: str | None = None,
 ) -> RefreshPlan:
     """Pure planning over Git objects: decide retarget/replay and which evidence survives.
 
@@ -326,7 +327,7 @@ def plan_refresh(
     the base or head. Code-review verdicts survive only if the review identity
     is identical. A duplicate event whose bindings already match yields ``noop``.
     """
-    old_head_sha = _current_or_recorded_head(repo, run_state)
+    old_head_sha = git_rev_parse(repo, candidate_head_sha) if candidate_head_sha else _current_or_recorded_head(repo, run_state)
     old_ref_norm = _normalize_branch_ref(proof.live_base.target_ref)
     current_ref_norm = _normalize_branch_ref(current_target_ref)
     target_unchanged = old_ref_norm == current_ref_norm and proof.live_base.target_sha == current_target_sha
@@ -404,8 +405,16 @@ def plan_refresh(
         )
     assert replay_tree is not None
 
-    old_head_tree = _tree_sha(repo, old_head_sha)
-    equivalent_tree = replay_tree == old_head_tree
+    checkpoint_path = f".autoloop/runs/{proof.contract.run_id}.json"
+    old_entries = _tree_entries(repo, old_head_sha)
+    replay_entries = _tree_entries(repo, replay_tree)
+    # The scoped proof deliberately excludes this run's mutable checkpoint.  The
+    # review identity therefore compares the replayable code/config tree with
+    # that one authenticated-evidence file removed on both sides; inherited
+    # checkpoints remain part of the comparison.
+    old_entries.pop(checkpoint_path, None)
+    replay_entries.pop(checkpoint_path, None)
+    equivalent_tree = replay_entries == old_entries
     action: RefreshAction = "retarget" if needs_retarget and equivalent_tree else "replay"
 
     recorded_identity = _last_recorded_review_identity(run_state)
@@ -552,8 +561,6 @@ def _commit_publication_tree(repo: Path, plan: RefreshPlan, publication_tree_sha
             "commit-tree",
             publication_tree_sha,
             "-p",
-            plan.old_head_sha,
-            "-p",
             plan.new_base_sha,
             "-m",
             message,
@@ -690,6 +697,7 @@ def apply_refresh(
     expected_head_sha: str,
     expected_contract_digest: str,
     push: Callable[[str, str, str], None] | None = None,
+    update_branch: Callable[[str, str, str], None] | None = None,
     now: str | None = None,
 ) -> dict[str, Any]:
     """Apply a plan under compare-and-swap on (base, head, contract digest).
@@ -722,6 +730,8 @@ def apply_refresh(
                 raise StackRefreshError("checkpoint has an unrelated refresh_in_progress marker")
             new_head_sha = str(marker["new_head_sha"])
             branch = str(marker["branch"])
+            if update_branch is not None:
+                update_branch(branch, new_head_sha, expected_head_sha)
             if push is not None and marker.get("push_required"):
                 push(branch, new_head_sha, expected_head_sha)
             state.pop("refresh_in_progress", None)
@@ -808,6 +818,10 @@ def apply_refresh(
         # branch update. If push raises, a later invocation resumes from this
         # exact checkpoint state rather than repeating or forking the refresh.
         _save_run_unlocked(repo, run_id, mutable)
+        if update_branch is not None:
+            if not branch:
+                raise StackRefreshError("cannot update a local refresh without a recorded or checked-out candidate branch")
+            update_branch(branch, new_head_sha, expected_head_sha)
         if push_required:
             assert branch is not None
             push(branch, new_head_sha, expected_head_sha)

@@ -52,12 +52,14 @@ jobs:
           import os
           from pathlib import Path
           import re
+          import shlex
           import subprocess
           import sys
           import urllib.parse
           import urllib.request
 
           JSON_BLOCK_RE = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
+          RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
           parent_text = (os.environ.get("PARENT_PR_NUMBER") or "").strip()
           repo_slug = (os.environ.get("REPO_SLUG") or "").strip()
@@ -229,16 +231,41 @@ jobs:
                   "|---|---|---:|---|",
               ])
               for item in results:
-                  run_id = item["run_id"] or "<child-run-id>"
-                  refresh = f"`python tools/autoloop/cli.py refresh-base --run-id {run_id} --stack`"
+                  run_id = item["run_id"] or ""
+                  if RUN_ID_RE.fullmatch(run_id):
+                      command = " ".join(
+                          [
+                              "python",
+                              shlex.quote("tools/autoloop/cli.py"),
+                              shlex.quote("refresh-base"),
+                              shlex.quote("--run-id"),
+                              shlex.quote(run_id),
+                              shlex.quote("--stack"),
+                          ]
+                      )
+                      refresh = f"`{command}`"
+                      rendered_run_id = f"`{run_id}`"
+                  else:
+                      refresh = "invalid run id"
+                      rendered_run_id = "invalid run id"
                   label = f"[#{item['pr']}]({item['url']})" if item["url"] else f"#{item['pr']}"
-                  lines.append(f"| {label} | `{run_id}` | {item['doctor_exit']} | {refresh} |")
+                  lines.append(f"| {label} | {rendered_run_id} | {item['doctor_exit']} | {refresh} |")
               lines.extend(["", "### Doctor outcomes", ""])
               for item in results:
                   status = "unparsed"
                   try:
                       report = json.loads(item["doctor_stdout"])
-                      if isinstance(report, dict):
+                      if isinstance(report, dict) and isinstance(report.get("findings"), list):
+                          rows = report["findings"]
+                          worst = "pass"
+                          for row in rows:
+                              if isinstance(row, dict) and row.get("status") in ("block", "error"):
+                                  worst = str(row.get("status"))
+                                  break
+                              if isinstance(row, dict) and row.get("status") == "pending":
+                                  worst = "pending"
+                          status = f"{worst}; findings={len(rows)}"
+                      elif isinstance(report, dict):
                           status = str(report.get("status") or report.get("verdict") or "reported")
                   except json.JSONDecodeError:
                       pass

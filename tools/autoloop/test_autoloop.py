@@ -75,6 +75,7 @@ from autoloop.leases import (
 )
 from autoloop.lessons import globs_overlap
 from autoloop.routing import attempt_log_path
+from autoloop.stack_model import Dependency, ReviewIdentity, StackContract
 from autoloop.state import (
     IllegalTransitionError,
     _build_frozen_contract,
@@ -3727,6 +3728,72 @@ class TestWorkflowMetadata(unittest.TestCase):
         paths = ("perf-suite/probe.sh", "perf-suite/probe.bash", "tools/cli.sh")
         output = _git(self.repo, "check-attr", "eol", "--", *paths)
         self.assertEqual(output.splitlines(), [f"{path}: eol: lf" for path in paths])
+
+
+class StackContractLifecycleStateTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self.tmp.name) / "repo"
+        self.repo.mkdir()
+        _git(self.repo, "init", "-b", "main")
+        _git(self.repo, "config", "user.name", "Morris-Zin")
+        _git(self.repo, "config", "user.email", "morris@example.com")
+        (self.repo / "x.py").write_text("x = 1\n", encoding="utf-8")
+        _git(self.repo, "add", "x.py")
+        _git(self.repo, "commit", "-m", "initial")
+        self.base = _git(self.repo, "rev-parse", "HEAD")
+        init_run(self.repo, "run-b", goal="stack", base_sha=self.base, pr_number=19)
+        complete_grill(self.repo, "run-b", summary="stack", shards={"b": ["x.py"]})
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def _stack(self, pin: str) -> dict:
+        return StackContract(
+            version=1,
+            repository="owner/repo",
+            pr_number=19,
+            run_id="run-b",
+            final_target_ref="refs/heads/main",
+            parent=Dependency(repository="owner/repo", pr_number=17, reviewed_head_sha=pin, run_id="run-a"),
+        ).to_canonical()
+
+    def test_lock_publish_roundtrip_and_pin_amendment(self) -> None:
+        first = self._stack("a" * 40)
+        state = lock_run(self.repo, "run-b", pr_number=19, base_sha=self.base, stack=first)
+        contract = _build_frozen_contract(state)
+        self.assertEqual(contract["stack"], first)
+        published = publish_contract(self.repo, "run-b")
+        comment = {"author": "Morris-Zin", "editor": None, "lastEditedAt": None, "body": published["comment_markdown"]}
+        parsed = parse_latest_owner_contract([comment], {"Morris-Zin"}, run_id="run-b")
+        self.assertEqual(parsed["stack"], first)
+        self.assertEqual(contract_sha256(parsed), state["contract_sha256"])
+
+        amended = self._stack("b" * 40)
+        request_contract_change(self.repo, "run-b", None, reason="repin parent", stack=amended)
+        resolved = resolve_contract_change(self.repo, "run-b", decision="approve")
+        self.assertEqual(_build_frozen_contract(resolved)["stack"], amended)
+        self.assertEqual(resolved["contract_revision"], 2)
+
+    def test_submit_binds_identity_and_record_review_persists_it(self) -> None:
+        lock_run(self.repo, "run-b", pr_number=19, base_sha=self.base, stack=self._stack("a" * 40))
+        path = self.repo / ".autoloop/runs/run-b.json"
+        state = json.loads(path.read_text(encoding="utf-8"))
+        state["status"] = "gate_passed"
+        state["shards"]["b"]["status"] = "passed"
+        state["shards"]["b"]["passed_code_tree_sha256"] = "c" * 64
+        path.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        identity = ReviewIdentity(
+            run_id="run-b",
+            contract_digest=state["contract_sha256"],
+            tree_hash_algorithm="stack-v1",
+            candidate_code_hash="c" * 64,
+            scoped_change_digest="d" * 64,
+        ).to_canonical()
+        submitted = submit_for_review(self.repo, "run-b", review_identity=identity)
+        self.assertEqual(submitted["status"], "awaiting_cloud_review")
+        reviewed = record_review(self.repo, "run-b", stage="cloud", verdict="pass", reviewer="cloud", code_tree_sha256="c" * 64)
+        self.assertEqual(reviewed["reviews"][-1]["review_identity"], identity)
 
 
 if __name__ == "__main__":
