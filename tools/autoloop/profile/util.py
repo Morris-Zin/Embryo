@@ -106,6 +106,56 @@ def _split_shell_words(command: str) -> list[str]:
     return cleaned
 
 
+_SEGMENT_SEPARATORS = frozenset({"&&", ";", "|", "||", "&"})
+_OUTPUT_REDIRECT = re.compile(r"^\d*(>>?|>&)\S*$|^&>>?\S*$")
+# Options that consume the following word as their value (unless written as
+# --opt=value or with the value attached, e.g. -n50).
+_HEAD_TAIL_VALUE_OPTIONS = frozenset({"-n", "-c", "--lines", "--bytes", "-s", "--sleep-interval", "--pid", "--max-unchanged-stats"})
+_GET_CONTENT_VALUE_PARAMS = frozenset(
+    {"-totalcount", "-tail", "-head", "-first", "-last", "-encoding", "-readcount", "-delimiter", "-stream", "-filter", "-include", "-exclude", "-credential"}
+)
+_GET_CONTENT_PATH_PARAMS = frozenset({"-path", "-literalpath", "-lp", "-pspath"})
+
+
+def _command_base(word: str) -> str:
+    return word.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower()
+
+
+def _segment_operands(words: list[str], value_options: frozenset[str]) -> tuple[list[str], list[str]]:
+    """Split one command's arguments into (operands, input-redirect targets).
+
+    Stops at the end of the shell segment; drops output redirections and the
+    values of options that take an argument.
+    """
+    operands: list[str] = []
+    inputs: list[str] = []
+    index = 0
+    while index < len(words):
+        word = words[index]
+        if word in _SEGMENT_SEPARATORS:
+            break
+        if word == "<":
+            if index + 1 < len(words) and words[index + 1] not in _SEGMENT_SEPARATORS:
+                inputs.append(words[index + 1])
+            index += 2
+            continue
+        if word.startswith("<") and len(word) > 1 and not word.startswith("<<"):
+            inputs.append(word[1:])
+            index += 1
+            continue
+        if _OUTPUT_REDIRECT.match(word):
+            # A bare ">" / ">>" / "2>" also consumes the following target word.
+            index += 2 if re.fullmatch(r"\d*>>?|&>>?", word) else 1
+            continue
+        if word.startswith("-") and word != "-":
+            index += 2 if word.lower() in value_options else 1
+            continue
+        if word != "-":
+            operands.append(word)
+        index += 1
+    return operands, inputs
+
+
 def extract_read_paths(command: object) -> tuple[str, ...]:
     if not isinstance(command, str) or not command.strip():
         return ()
@@ -115,35 +165,47 @@ def extract_read_paths(command: object) -> tuple[str, ...]:
         return ()
     read_commands = {"cat", "head", "tail", "less", "more", "type"}
     for index, word in enumerate(words):
-        base = word.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower()
-        if base in read_commands and index + 1 < len(words):
-            for candidate in words[index + 1 :]:
-                if candidate.startswith("-"):
-                    continue
-                if candidate not in {"&&", ";", "|", "||"}:
-                    paths.append(candidate)
-                break
-        elif base == "sed" and index + 1 < len(words):
+        base = _command_base(word)
+        rest = words[index + 1 :]
+        if not rest:
+            continue
+        if base in read_commands:
+            value_options = _HEAD_TAIL_VALUE_OPTIONS if base in {"head", "tail"} else frozenset()
+            operands, inputs = _segment_operands(rest, value_options)
+            paths.extend(operands)
+            paths.extend(inputs)
+        elif base == "sed":
+            # Without -e/-f/--expression/--file, the first positional is the script.
+            script_given = any(
+                candidate in {"-e", "-f", "--expression", "--file"} or candidate.startswith(("--expression=", "--file="))
+                for candidate in rest[: next((i for i, c in enumerate(rest) if c in _SEGMENT_SEPARATORS), len(rest))]
+            )
+            operands, inputs = _segment_operands(rest, frozenset({"-e", "-f", "--expression", "--file", "-l", "--line-length"}))
+            paths.extend(operands if script_given else operands[1:])
+            paths.extend(inputs)
+        elif base in {"get-content", "gc"}:
+            explicit: list[str] = []
             positional: list[str] = []
-            skip_next = False
-            for candidate in words[index + 1 :]:
-                if skip_next:
-                    skip_next = False
+            position = 0
+            while position < len(rest):
+                candidate = rest[position]
+                lowered = candidate.lower()
+                if candidate in _SEGMENT_SEPARATORS:
+                    break
+                if lowered in _GET_CONTENT_PATH_PARAMS:
+                    if position + 1 < len(rest):
+                        explicit.append(rest[position + 1])
+                    position += 2
                     continue
-                if candidate in {"-e", "-f", "-n"}:
-                    if candidate in {"-e", "-f"}:
-                        skip_next = True
+                if lowered in _GET_CONTENT_VALUE_PARAMS:
+                    position += 2
                     continue
                 if candidate.startswith("-"):
+                    position += 1
                     continue
                 positional.append(candidate)
-            if len(positional) >= 2:
-                paths.append(positional[-1])
-        elif base.lower() in {"get-content", "gc"} and index + 1 < len(words):
-            for candidate in words[index + 1 :]:
-                if not candidate.startswith("-"):
-                    paths.append(candidate)
-                    break
+                position += 1
+            paths.extend(explicit or positional[:1])
     return tuple(dict.fromkeys(paths))
 
 
