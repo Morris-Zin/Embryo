@@ -7,7 +7,7 @@ from pathlib import Path
 
 from autoloop.profile.model import ScanResult, ToolActivity, UsageRecord
 from autoloop.profile.provider_logs import read_t3_provider_logs
-from autoloop.profile.reconcile import reconcile_scan
+from autoloop.profile.reconcile import filter_project, reconcile_scan
 
 
 class ReconcileTest(unittest.TestCase):
@@ -204,6 +204,45 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(len(scan.records), 2)
         self.assertEqual(sum(record.measured_tokens() or 0 for record in scan.records), 24)
         self.assertEqual(sum(1 for record in scan.records if record.source == "t3_provider_log"), 1)
+
+    def test_project_membership_from_rollout_survives_project_filter_without_t3_state(self) -> None:
+        # No T3 database row for the session: only the rollout knows the project.
+        rollout = UsageRecord(
+            provider="codex",
+            source="codex_rollout",
+            record_id="codex-response:resp-1",
+            granularity="request",
+            observed_at="2026-11-28T01:00:00Z",
+            native_session_id="session-1",
+            native_turn_id="turn-1",
+            output=12,
+            project_hit=True,
+        )
+        unmatched_provider = UsageRecord(
+            provider="codex",
+            source="t3_provider_log",
+            record_id="provider-2",
+            granularity="request",
+            observed_at="2026-11-28T01:02:00Z",
+            native_session_id="session-1",
+            native_turn_id="turn-2",
+            output=23,
+        )
+        other_session = UsageRecord(
+            provider="codex",
+            source="t3_provider_log",
+            record_id="provider-other",
+            granularity="request",
+            observed_at="2026-11-28T01:03:00Z",
+            native_session_id="session-2",
+            native_turn_id="turn-9",
+            output=40,
+        )
+        scan = ScanResult(records=[rollout, unmatched_provider, other_session])
+        filter_project(reconcile_scan(scan), "Khitmee-ERPNext")
+
+        self.assertEqual({record.record_id for record in scan.records}, {"codex-response:resp-1", "provider-2"})
+        self.assertEqual(sum(record.measured_tokens() or 0 for record in scan.records), 35)
 
     def test_duplicate_detailed_rows_do_not_consume_extra_overlap_matches(self) -> None:
         # Two copies of one 12-token detailed request, plus provider-log records for that
