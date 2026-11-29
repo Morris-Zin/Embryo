@@ -759,7 +759,8 @@ def submit_sale(
 		"override_rate": override_rate, "items": cleaned_items}
 	if queued:
 		return sale_posting.replay(queued, fingerprint, sale, displayed_terms, corrects_client_voucher_id)
-	if sale_posting.enabled() and len(cleaned_items) >= 100:
+	background_enabled = sale_posting.enabled()
+	if background_enabled and len(cleaned_items) >= 100:
 		return sale_posting.accept(key, fingerprint, sale, displayed_terms, corrects_client_voucher_id)
 
 	def queued_on_conflict():
@@ -786,7 +787,7 @@ def submit_sale(
 				fresh_snapshot=fresh_snapshot,
 			),
 			prepare=lambda: _prepare_sale_metadata(warehouse, customer, price_list, payment_mode, cleaned_items),
-			on_conflict=queued_on_conflict,
+			on_conflict=queued_on_conflict if background_enabled else None,
 		)
 	)
 	if isinstance(doc, dict):

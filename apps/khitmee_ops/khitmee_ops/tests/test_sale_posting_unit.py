@@ -75,6 +75,37 @@ class TestSalePosting(unittest.TestCase):
 			replay.assert_called_once()
 			permission.assert_not_called()
 
+	def test_sync_conflicts_replay_without_rolling_back_outer_writes_when_routing_is_off(self):
+		doc = SimpleNamespace(doctype="Sales Invoice", name="SI-ORIGINAL")
+		line = {"item_code": "SKU", "qty": 1, "uom": "Nos", "rate": None}
+		binding = SimpleNamespace(reference_doctype="Sales Invoice", reference_name=doc.name)
+		for acquire in (None, Mock()):
+			with (
+				self.subTest(redis_contention=acquire is None),
+				patch.object(sale_posting, "enabled", return_value=False),
+				patch.object(sale_posting, "request_for_key", return_value=None) as queued,
+				patch.object(vouchers, "_check_sale_permissions"),
+				patch.object(vouchers, "_check_voucher_read_permission"),
+				patch.object(vouchers, "_validate_items", return_value=[line]),
+				patch.object(vouchers, "_prepare_sale_metadata"),
+				patch.object(vouchers, "_lookup_idempotency", side_effect=[None, binding]),
+				patch.object(vouchers, "_acquire_idempotency_lock", return_value=acquire),
+				patch.object(vouchers, "_reserve_idempotency_key", return_value=False),
+				patch.object(vouchers, "_verify_replay"),
+				patch.object(vouchers, "_load_idempotent_document", return_value=doc) as load,
+				patch.object(vouchers, "_create_sales_invoice") as create,
+				patch.object(vouchers, "_sale_response", return_value={"voucher_no": doc.name}),
+				patch.object(vouchers.frappe.db, "transaction_writes", 1, create=True),
+				patch.object(vouchers.frappe.db, "rollback", create=True) as rollback,
+			):
+				self.assertEqual(
+					vouchers.submit_sale("same", "W", "C", "PL", json.dumps([line])), {"voucher_no": doc.name}
+				)
+				load.assert_called_once_with(binding, for_update=True)
+				queued.assert_called_once()
+				create.assert_not_called()
+				rollback.assert_not_called()
+
 	def test_queue_wake_references_only_the_committed_request(self):
 		with patch.object(sale_posting.frappe, "enqueue", create=True) as enqueue:
 			sale_posting._wake("request")
