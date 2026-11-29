@@ -66,7 +66,11 @@ function matchesElement(element, action) {
 async function findTarget(rootHandle, action) {
   const tree = await getTree(rootHandle);
   const elements = tree.elements || [];
-  const found = elements.find((element) => matchesElement(element, action));
+  const matches = elements.filter((element) => matchesElement(element, action));
+  const interactiveRank = action.type === 'fill'
+    ? ((element) => element.accessibleRole === 'TextInput' ? 0 : element.accessibleRole === 'Button' || element.accessibleRole === 'ListItem' ? 1 : 2)
+    : ((element) => element.accessibleRole === 'Button' || element.accessibleRole === 'ListItem' ? 0 : element.accessibleRole === 'TextInput' ? 2 : 1);
+  const found = matches.sort((left, right) => interactiveRank(left) - interactiveRank(right))[0];
   if (!found?.handle) throw new Error(`native target not found for action ${JSON.stringify(action)}`);
   return found;
 }
@@ -124,7 +128,11 @@ async function main() {
     }
     else if (action.type === 'fill') {
       const target = await findTarget(rootHandle, action);
-      await callTool('set_element_value', { elementHandle: target.handle, value: String(action.value ?? '') });
+      await callTool('click_element', { elementHandle: target.handle });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      for (const character of String(action.value ?? '')) {
+        await callTool('dispatch_key_event', { windowHandle, text: character, eventType: 'PressAndRelease' });
+      }
     } else if (action.type === 'click') {
       const target = await findTarget(rootHandle, action);
       await callTool('click_element', { elementHandle: target.handle });

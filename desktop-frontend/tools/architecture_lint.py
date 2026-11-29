@@ -111,6 +111,21 @@ def lint_frappe_generic_architecture() -> list[str]:
             errors.append(f"main.rs missing metadata-driven architecture hook {required}")
     if re_search := __import__("re").search(r"frappe_(?:form|list)_(?:sales_invoice|stock_entry)", main_text):
         errors.append(f"main.rs contains doctype-specific layout hook {re_search.group(0)}")
+    begin = main_text.find("// BEGIN GENERIC FRAPPE RENDERER")
+    end = main_text.find("// END GENERIC FRAPPE RENDERER")
+    if begin < 0 or end <= begin:
+        errors.append("main.rs missing generic renderer sentinel boundaries")
+    else:
+        engine = main_text[begin:end]
+        for forbidden in (
+            "Sales Invoice", "Stock Entry", "Material Request", "Purchase Order", "Customer", "Supplier",
+            "ACC-SINV", "MAT-STE", "MAT-MR", "PUR-ORD", "KM-BUNDLE", "KM-CUST", "KM-SUP", "Negotiation/Review",
+        ):
+            if forbidden in engine:
+                errors.append(f"generic Frappe renderer contains fixture/doctype-specific literal {forbidden!r}")
+        import re
+        for conditional in re.finditer(r"if\s+[^\n]*doctype\s*==|match\s+doctype", engine):
+            errors.append(f"generic Frappe renderer contains a doctype-specific branch near byte {conditional.start()}")
     return errors
 
 

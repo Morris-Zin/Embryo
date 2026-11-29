@@ -1,104 +1,519 @@
 #!/usr/bin/env python3
-"""Five-unseen-DocType generalization proof for the native Frappe renderer.
+"""Randomized generalization proof for the metadata-driven native Frappe renderer.
 
-This intentionally fails when interaction/data or oracle-visual evidence is inadequate;
-it is a qualification harness, not a screenshot generator.
+The harness deliberately separates:
+- declarative metadata compatibility,
+- imperative Frappe JavaScript compatibility boundaries,
+- live behavioral checks,
+- oracle visual checks,
+- all-installed-DocType static coverage.
+
+It refuses proof-specific fixture exceptions: holdout DocTypes are sampled from the
+installed ERPNext database at runtime and the renderer source hash is frozen for the
+whole evaluation, including the metadata-mutation round trip.
 """
 from __future__ import annotations
 
-import json, os, socket, subprocess, sys, time, shutil
-import requests
+import concurrent.futures
+import hashlib
+import json
+import os
+import random
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.parse
 from pathlib import Path
 
-ROOT=Path(__file__).resolve().parents[1]
-REPO=ROOT.parent
-CASES=[
- ('item','Item','KM-BUNDLE-0012'),
- ('customer','Customer','KM-CUST-0060'),
- ('supplier','Supplier','KM-SUP-010'),
- ('material-request','Material Request','MAT-MR-2026-00001'),
- ('purchase-order','Purchase Order','PUR-ORD-2026-00001'),
+import requests
+
+ROOT = Path(__file__).resolve().parents[1]
+REPO = ROOT.parent
+MIN_SSIM = 0.85
+MAX_PIXEL_RATIO = 0.08
+SUPPORTED_FIELD_TYPES = {
+    "Data", "Small Text", "Text", "Text Editor", "Link", "Dynamic Link", "Select",
+    "Date", "Datetime", "Time", "Check", "Currency", "Float", "Int", "Percent",
+    "Read Only", "Attach", "Attach Image",
+}
+LAYOUT_TYPES = {"Tab Break", "Section Break", "Column Break", "Fold", "Page Break"}
+TABLE_TYPES = {"Table", "Table MultiSelect"}
+RENDERER_SOURCES = [
+    ROOT / "crates/khitmee-desktop/src/main.rs",
+    ROOT / "crates/khitmee-desktop/ui/frappe.slint",
+    ROOT / "crates/khitmee-desktop/ui/app.slint",
+    ROOT / "crates/khitmee-erp/src/lib.rs",
 ]
-MIN_SSIM=0.85
-MAX_PIXEL_RATIO=0.08
 
-def ready(port):
-    try: socket.create_connection(('127.0.0.1',port),timeout=.2).close(); return True
-    except OSError: return False
 
-def run(cmd,cwd=REPO,timeout=40):
-    return subprocess.run(cmd,cwd=cwd,text=True,capture_output=True,timeout=timeout)
+def ready(port: int) -> bool:
+    try:
+        socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+        return True
+    except OSError:
+        return False
 
-def compare(reference,native,report):
-    cmd=[sys.executable,str(ROOT/'tools/compare_screenshots.py'),str(reference),str(native),'--report',str(report),'--max-failed-pixel-ratio','1','--min-mean-ssim','0','--max-mean-absolute-channel-delta','255']
-    run(cmd,cwd=ROOT,timeout=30)
-    if not report.exists(): return {'passed':False,'error':'missing visual report'}
-    d=json.loads(report.read_text())
-    d['passed']=d.get('meanSsim',0)>=MIN_SSIM and d.get('failedPixelRatio',1)<=MAX_PIXEL_RATIO
-    return d
 
-def main():
-    out=Path(sys.argv[sys.argv.index('--out')+1]).resolve() if '--out' in sys.argv else REPO/'desktop-frontend/evidence/frappe-generalization'
-    exe=ROOT/'target/debug/khitmee-desktop'
-    if not exe.exists(): print('missing native executable',file=sys.stderr); return 2
-    password=os.environ.get('ADMIN_PASSWORD') or os.environ.get('ERPNEXT_PASSWORD')
-    if not password: print('ADMIN_PASSWORD/ERPNEXT_PASSWORD required',file=sys.stderr); return 2
-    shutil.rmtree(out,ignore_errors=True); out.mkdir(parents=True,exist_ok=True)
-    results=[]
-    for index,(slug,doctype,docname) in enumerate(CASES):
-        port=49700+index
-        env=os.environ.copy();env.update({
-          'SLINT_BACKEND':'headless','SLINT_MCP_PORT':str(port),'SLINT_EMIT_DEBUG_INFO':'1',
-          'KHITMEE_INITIAL_SCREEN':'frappe-list','KHITMEE_FRAPPE_DOCTYPE':doctype,
-          'KHITMEE_ERP_URL':os.environ.get('KHITMEE_ERP_URL','http://127.0.0.1:18086'),
-          'KHITMEE_ERP_USERNAME':os.environ.get('KHITMEE_ERP_USERNAME','Administrator'),
-          'KHITMEE_ERP_PASSWORD':password,'KHITMEE_ERP_WAREHOUSE':os.environ.get('KHITMEE_ERP_WAREHOUSE','Dist Hub 1 - KMD')})
-        proc=subprocess.Popen([str(exe)],cwd=ROOT,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        case={'doctype':doctype,'document':docname,'passed':False,'checks':{}}
+def run(cmd, cwd=REPO, timeout=60, env=None):
+    return subprocess.run(cmd, cwd=cwd, text=True, capture_output=True, timeout=timeout, env=env)
+
+
+def source_fingerprint() -> str:
+    digest = hashlib.sha256()
+    for path in RENDERER_SOURCES:
+        digest.update(str(path.relative_to(ROOT)).encode())
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def route_name(doctype: str) -> str:
+    return doctype.lower().replace(" ", "-").replace("_", "-")
+
+
+def metadata_docs(session: requests.Session, base: str, doctype: str) -> list[dict]:
+    response = session.post(
+        base + "/api/method/frappe.desk.form.load.getdoctype",
+        json={"doctype": doctype},
+        timeout=20,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    return payload.get("docs") or payload.get("message", {}).get("docs") or []
+
+
+def root_meta(docs: list[dict], doctype: str) -> dict:
+    return next((doc for doc in docs if doc.get("name") == doctype), docs[0] if docs else {})
+
+
+def scalar_fields(meta: dict) -> list[dict]:
+    return [
+        field for field in meta.get("fields", [])
+        if field.get("fieldtype") not in LAYOUT_TYPES | TABLE_TYPES
+    ]
+
+
+def depends_parseable(expression: str | None) -> bool:
+    if not expression or not expression.strip():
+        return True
+    expr = expression.strip()
+    if expr.startswith("eval:"):
+        expr = expr[5:]
+    expr = re.sub(r"\s+", "", expr)
+    if not expr or re.search(r"\bin\b|in_list|frappe\.|\[|\?|=", expr.replace("==", "").replace("!=", "").replace(">=", "").replace("<=", "")):
+        return False
+    atoms = re.split(r"\|\||&&", expr)
+    atom_re = re.compile(r"^\(?!?(?:doc\.)?[A-Za-z_][A-Za-z0-9_]*\)?(?:\s*(?:==|!=|>=|<=|>|<)\s*[\w'\"().:/ -]+)?$")
+    return all(atom_re.match(atom or "") for atom in atoms if atom)
+
+
+def meaningful_js_size(value: str | None) -> int:
+    text = (value or "").strip()
+    if text in {"", "{}", "null", "undefined"}:
+        return 0
+    return len(text) if len(text) > 60 else 0
+
+
+def analyze_metadata(docs: list[dict], doctype: str) -> dict:
+    meta = root_meta(docs, doctype)
+    fields = meta.get("fields", [])
+    visible_scalars = [f for f in scalar_fields(meta) if not f.get("hidden")]
+    unsupported = sorted({f.get("fieldtype", "") for f in visible_scalars if f.get("fieldtype") not in SUPPORTED_FIELD_TYPES})
+    depended = [f for f in fields if (f.get("depends_on") or "").strip()]
+    unparseable = sorted({f.get("depends_on", "") for f in depended if not depends_parseable(f.get("depends_on"))})
+    child_tables = [f.get("options") for f in fields if f.get("fieldtype") in TABLE_TYPES]
+    js_sizes = {
+        "form": meaningful_js_size(meta.get("__js")),
+        "list": meaningful_js_size(meta.get("__list_js")),
+        "custom_form": meaningful_js_size(meta.get("__custom_js")),
+        "custom_list": meaningful_js_size(meta.get("__custom_list")),
+    }
+    return {
+        "doctype": doctype,
+        "module": meta.get("module"),
+        "fieldCount": len(fields),
+        "visibleScalarCount": len(visible_scalars),
+        "supportedVisibleScalarCount": sum(1 for f in visible_scalars if f.get("fieldtype") in SUPPORTED_FIELD_TYPES),
+        "unsupportedVisibleFieldTypes": unsupported,
+        "dependsOnCount": len(depended),
+        "unparseableDependsOn": unparseable,
+        "tabCount": sum(1 for f in fields if f.get("fieldtype") == "Tab Break"),
+        "sectionCount": sum(1 for f in fields if f.get("fieldtype") == "Section Break"),
+        "columnBreakCount": sum(1 for f in fields if f.get("fieldtype") == "Column Break"),
+        "childTables": child_tables,
+        "imperativeJsBytes": js_sizes,
+        "metadataDeclarativelySupported": not unsupported and not unparseable,
+        "exactBehaviorBlockedByImperativeJs": any(js_sizes.values()),
+    }
+
+
+def compare(reference: Path, native: Path, report: Path) -> dict:
+    cmd = [
+        sys.executable, str(ROOT / "tools/compare_screenshots.py"), str(reference), str(native),
+        "--report", str(report), "--max-failed-pixel-ratio", "1", "--min-mean-ssim", "0",
+        "--max-mean-absolute-channel-delta", "255",
+    ]
+    run(cmd, cwd=ROOT, timeout=30)
+    if not report.exists():
+        return {"passed": False, "error": "missing visual report"}
+    data = json.loads(report.read_text())
+    data["passed"] = data.get("meanSsim", 0) >= MIN_SSIM and data.get("failedPixelRatio", 1) <= MAX_PIXEL_RATIO
+    return data
+
+
+def declarative_list_definition(meta: dict) -> list[tuple[str, str]]:
+    fields = meta.get("fields", [])
+    title_field = (meta.get("title_field") or "").strip()
+    selected: list[tuple[str, str]] = []
+    if title_field:
+        field = next((f for f in fields if f.get("fieldname") == title_field), None)
+        if field:
+            selected.append((title_field, field.get("label") or title_field))
+    if not selected:
+        selected.append(("name", "ID"))
+    has_indicator = bool(meta.get("is_submittable")) or any(
+        f.get("fieldname") in {"enabled", "disabled", "status"} for f in fields
+    )
+    if has_indicator:
+        selected.append(("_status", "Status"))
+    for field in fields:
+        fieldname = field.get("fieldname")
+        if not field.get("in_list_view") or not fieldname or fieldname in {"name", "status", "docstatus"}:
+            continue
+        if any(existing == fieldname for existing, _ in selected):
+            continue
+        selected.append((fieldname, field.get("label") or fieldname))
+    if title_field and not any(existing == "name" for existing, _ in selected):
+        selected.append(("name", "ID"))
+    return selected
+
+
+def capture_reference(base: str, username: str, password: str, routes: list[str], out: Path) -> bool:
+    cmd = [
+        "node", str(ROOT / "tools/capture_reference.mjs"), "--base-url", base,
+        "--username", username, "--password", password, "--routes", ",".join(routes), "--out", str(out),
+    ]
+    result = run(cmd, cwd=REPO, timeout=90)
+    if result.returncode != 0:
+        (out / "reference-capture-error.log").write_text(result.stdout + result.stderr)
+        return False
+    return True
+
+
+def native_process(exe: Path, base: str, username: str, password: str, doctype: str, port: int, screen="frappe-list", document=""):
+    env = os.environ.copy()
+    env.update({
+        "SLINT_BACKEND": "headless", "SLINT_MCP_PORT": str(port), "SLINT_EMIT_DEBUG_INFO": "1",
+        "KHITMEE_INITIAL_SCREEN": screen, "KHITMEE_FRAPPE_DOCTYPE": doctype,
+        "KHITMEE_ERP_URL": base, "KHITMEE_ERP_USERNAME": username, "KHITMEE_ERP_PASSWORD": password,
+        "KHITMEE_ERP_WAREHOUSE": os.environ.get("KHITMEE_ERP_WAREHOUSE", "Dist Hub 1 - KMD"),
+    })
+    if document:
+        env["KHITMEE_FRAPPE_DOC"] = document
+    return subprocess.Popen([str(exe)], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def capture_native(port: int, screen: str, state: str, out: Path, actions=None, timeout=40):
+    cmd = [
+        "node", str(ROOT / "tools/capture_native_mcp.mjs"), "--port", str(port), "--screen", screen,
+        "--state", state, "--out", str(out),
+    ]
+    if actions:
+        cmd += ["--actions", json.dumps(actions, separators=(",", ":"))]
+    return run(cmd, cwd=REPO, timeout=timeout)
+
+
+def rest_list(session: requests.Session, base: str, doctype: str, limit=1, order_by="modified desc") -> list[dict]:
+    response = session.get(
+        base + "/api/resource/" + urllib.parse.quote(doctype, safe=""),
+        params={"limit_page_length": limit, "order_by": order_by},
+        timeout=10,
+    )
+    if not response.ok:
+        return []
+    return response.json().get("data", [])
+
+
+def select_holdouts(session: requests.Session, base: str, seed: int, size: int) -> tuple[list[dict], list[dict]]:
+    response = session.get(
+        base + "/api/resource/DocType",
+        params={
+            "fields": json.dumps(["name", "module", "istable", "issingle", "is_submittable", "in_create"]),
+            "limit_page_length": 0,
+            "order_by": "name",
+        },
+        timeout=30,
+    )
+    response.raise_for_status()
+    all_types = response.json()["data"]
+    candidates = [d for d in all_types if not d.get("istable") and not d.get("issingle")]
+    random.Random(seed).shuffle(candidates)
+    selected = []
+    skipped = []
+    for candidate in candidates:
+        if len(selected) >= size:
+            break
+        rows = rest_list(session, base, candidate["name"], limit=1, order_by="creation desc")
+        if rows:
+            selected.append({**candidate, "document": rows[0]["name"]})
+        else:
+            skipped.append({"doctype": candidate["name"], "reason": "no readable document rows"})
+    return selected, skipped
+
+
+def all_coverage(session: requests.Session, base: str, doctypes: list[dict], workers=10) -> list[dict]:
+    candidates = [d["name"] for d in doctypes if not d.get("istable") and not d.get("issingle")]
+
+    def one(doctype):
+        local = requests.Session()
+        local.cookies.update(session.cookies)
         try:
-            session=requests.Session();base=env['KHITMEE_ERP_URL']
-            session.post(base+'/api/method/login',data={'usr':env['KHITMEE_ERP_USERNAME'],'pwd':password},timeout=5)
-            metadata=session.post(base+'/api/method/frappe.desk.form.load.getdoctype',json={'doctype':doctype},timeout=10).json()['docs'][0]
-            case['behaviorBoundary']={
-              'declarativeMetadataConsumed':['fields','tabs','sections','columns','depends_on','in_list_view','in_standard_filter','child_doctypes','workspace_sidebar'],
-              'standardFormJsBytesNotExecuted':len(metadata.get('__js') or ''),
-              'standardListJsBytesNotExecuted':len(metadata.get('__list_js') or ''),
-              'customClientJsPresent':bool((metadata.get('__custom_js') or '').strip() and len((metadata.get('__custom_js') or '').strip())>60),
-              'customListJsPresent':bool((metadata.get('__custom_list_js') or '').strip() and len((metadata.get('__custom_list_js') or '').strip())>60),
-              'boundary':'metadata is rendered generically; imperative Frappe/ERPNext JavaScript is reported as outside the current declarative engine rather than imitated with hard-coded native logic'
-            }
+            docs = metadata_docs(local, base, doctype)
+            return analyze_metadata(docs, doctype)
         except Exception as error:
-            case['behaviorBoundary']={'error':str(error)}
+            return {"doctype": doctype, "error": str(error), "metadataDeclarativelySupported": False}
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(one, candidates))
+
+
+def first_mutable_scalar(meta: dict) -> dict | None:
+    autoname = meta.get("autoname") or ""
+    autoname_target = autoname[6:] if autoname.startswith("field:") else ""
+    for field in meta.get("fields", []):
+        if field.get("fieldname") == autoname_target:
+            continue
+        if field.get("fieldtype") in SUPPORTED_FIELD_TYPES and field.get("fieldtype") != "Check" and not field.get("hidden") and field.get("label"):
+            return field
+    return None
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def mutation_round_trip(session: requests.Session, base: str, username: str, password: str, exe: Path, case: dict, out: Path, port: int) -> dict:
+    doctype = case["doctype"]
+    try:
+        docs = metadata_docs(session, base, doctype)
+        meta = root_meta(docs, doctype)
+        field = first_mutable_scalar(meta)
+        if not field:
+            return {"passed": False, "error": "no mutable scalar field"}
+        original = field.get("label")
+        mutated = original + " [Native Metadata Probe]"
+        setter = {
+            "doctype_or_field": "DocField",
+            "doc_type": doctype,
+            "field_name": field["fieldname"],
+            "property": "label",
+            "property_type": "Data",
+            "value": mutated,
+        }
+        created = session.post(base + "/api/resource/Property Setter", json=setter, timeout=15)
+        created.raise_for_status()
+        setter_name = created.json()["data"]["name"]
+        session.post(base + "/api/method/frappe.clear_cache", timeout=15)
+        port = free_port()
+        proc = native_process(exe, base, username, password, doctype, port, screen="frappe-form", document=case.get("document", ""))
         try:
-            deadline=time.time()+15
-            while time.time()<deadline and not ready(port): time.sleep(.05)
-            case['checks']['nativeStartup']=ready(port)
-            base=['node',str(ROOT/'tools/capture_native_mcp.mjs'),'--port',str(port),'--screen',f'frappe-{slug}']
-            listout=out/slug/'list'; formout=out/slug/'form-opened-from-list'
-            r=run(base+['--state','initial','--out',str(listout)],timeout=35)
-            case['checks']['listCapture']=r.returncode==0
-            actions=json.dumps([{'type':'click','label':docname},{'type':'wait','ms':1200}],separators=(',',':'))
-            r=run(base+['--state','open-record','--out',str(formout),'--actions',actions],timeout=35)
-            case['checks']['openRecordCapture']=r.returncode==0
-            listtree=(listout/'element-tree.json'); formtree=(formout/'element-tree.json')
-            listtext=listtree.read_text() if listtree.exists() else ''
-            formtext=formtree.read_text() if formtree.exists() else ''
-            case['checks']['listContainsDocument']=docname in listtext
-            case['checks']['rowOpenedCorrectDocument']=docname in formtext
-            case['checks']['genericSidebarPresent']=all(x in listtext for x in (doctype,'Home','Dashboard'))
-            refbase=Path('/tmp/frappe-five-reference')
-            case['visual']={
-              'list':compare(refbase/f'app-{slug}/reference.png',listout/'native.png',out/slug/'visual-list.json'),
-              'form':compare(refbase/f'app-{slug}-{docname}/reference.png',formout/'native.png',out/slug/'visual-form.json'),
+            deadline = time.time() + 8
+            while time.time() < deadline and not ready(port):
+                time.sleep(0.05)
+            actions = [{"type": "wait", "ms": 2200}]
+            shot = out / "metadata-mutation"
+            result = capture_native(port, "frappe-metadata-mutation", "initial", shot, actions)
+            tree = (shot / "element-tree.json").read_text() if (shot / "element-tree.json").exists() else ""
+            return {
+                "passed": result.returncode == 0 and mutated in tree,
+                "doctype": doctype,
+                "field": field["fieldname"],
+                "originalLabel": original,
+                "mutatedLabel": mutated,
+                "nativeRestartedWithoutSourceChange": True,
             }
-            case['checks']['listVisual']=case['visual']['list'].get('passed',False)
-            case['checks']['formVisual']=case['visual']['form'].get('passed',False)
-            case['passed']=all(v for k,v in case['checks'].items() if k!='nativeStartup') and case['checks']['nativeStartup']
         finally:
-            proc.kill();proc.wait(timeout=2)
+            proc.kill(); proc.wait(timeout=2)
+            session.delete(base + "/api/resource/Property Setter/" + urllib.parse.quote(setter_name, safe=""), timeout=15)
+            session.post(base + "/api/method/frappe.clear_cache", timeout=15)
+    except Exception as error:
+        return {"passed": False, "error": str(error)}
+
+
+def main() -> int:
+    out = Path(sys.argv[sys.argv.index("--out") + 1]).resolve() if "--out" in sys.argv else REPO / "desktop-frontend/evidence/frappe-generalization"
+    seed = int(sys.argv[sys.argv.index("--seed") + 1]) if "--seed" in sys.argv else int.from_bytes(os.urandom(4), "big")
+    size = int(sys.argv[sys.argv.index("--size") + 1]) if "--size" in sys.argv else 5
+    exe = ROOT / "target/debug/khitmee-desktop"
+    if not exe.exists():
+        print("missing native executable", file=sys.stderr)
+        return 2
+    password = os.environ.get("ADMIN_PASSWORD") or os.environ.get("ERPNEXT_PASSWORD")
+    if not password:
+        print("ADMIN_PASSWORD/ERPNEXT_PASSWORD required", file=sys.stderr)
+        return 2
+    base = os.environ.get("KHITMEE_ERP_URL", "http://127.0.0.1:18086").rstrip("/")
+    username = os.environ.get("KHITMEE_ERP_USERNAME", "Administrator")
+    frozen_hash = source_fingerprint()
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True, exist_ok=True)
+
+    session = requests.Session()
+    login = session.post(base + "/api/method/login", data={"usr": username, "pwd": password}, timeout=10)
+    login.raise_for_status()
+
+    selected, skipped = select_holdouts(session, base, seed, size)
+    all_types_response = session.get(
+        base + "/api/resource/DocType",
+        params={"fields": json.dumps(["name", "module", "istable", "issingle"]), "limit_page_length": 0, "order_by": "name"},
+        timeout=30,
+    )
+    all_types = all_types_response.json()["data"]
+
+    results = []
+    for index, selected_case in enumerate(selected):
+        doctype = selected_case["name"]
+        docname = selected_case["document"]
+        slug = route_name(doctype)
+        case = {"doctype": doctype, "document": docname, "module": selected_case.get("module"), "passed": False, "checks": {}}
+        safe_slug = re.sub(r"[^a-z0-9-]+", "-", slug).strip("-") or f"case-{index}"
+        case_out = out / safe_slug
+        case_out.mkdir(parents=True, exist_ok=True)
+        port = 49800 + index
+        proc = None
+        try:
+            docs = metadata_docs(session, base, doctype)
+            analysis = analyze_metadata(docs, doctype)
+            case["metadataAnalysis"] = analysis
+            case["behaviorBoundary"] = {
+                "declarativeMetadataConsumed": [
+                    "fields", "tabs", "sections", "columns", "depends_on", "autoname",
+                    "in_list_view", "in_standard_filter", "child_doctypes", "workspace_sidebar",
+                ],
+                "imperativeJsBytesNotExecuted": analysis["imperativeJsBytes"],
+                "boundary": "declarative metadata is rendered generically; imperative Frappe/ERPNext JavaScript is measured and reported rather than imitated with hard-coded native logic",
+            }
+
+            encoded_doc = urllib.parse.quote(docname, safe="")
+            reference_routes = [f"/app/{slug}", f"/app/{slug}/{encoded_doc}"]
+            case["checks"]["referenceCapture"] = capture_reference(base, username, password, reference_routes, case_out / "oracle")
+
+            proc = native_process(exe, base, username, password, doctype, port)
+            deadline = time.time() + 10
+            while time.time() < deadline and not ready(port):
+                time.sleep(0.05)
+            case["checks"]["nativeStartup"] = ready(port)
+            base_cmd_screen = f"frappe-{safe_slug}"
+            initial_actions = [{"type": "wait", "ms": 2500}]
+            listout = case_out / "list"
+            result = capture_native(port, base_cmd_screen, "initial", listout, initial_actions)
+            case["checks"]["listCapture"] = result.returncode == 0
+            listtext = (listout / "element-tree.json").read_text() if (listout / "element-tree.json").exists() else ""
+            case["checks"]["listContainsDocument"] = docname in listtext
+            case["checks"]["genericSidebarPresent"] = doctype in listtext and "Home" in listtext
+
+            filterout = case_out / "filter"
+            filter_actions = [{"type": "wait", "ms": 1800}, {"type": "fill", "label": "ID", "value": docname, "settleMs": 1000}]
+            result = capture_native(port, base_cmd_screen, "filtered", filterout, filter_actions)
+            filtertext = (filterout / "element-tree.json").read_text() if (filterout / "element-tree.json").exists() else ""
+            case["checks"]["filterCapture"] = result.returncode == 0
+            case["checks"]["filterContainsDocument"] = docname in filtertext
+            case["checks"]["filterNarrowsRows"] = 0 < filtertext.count('"accessibleRole": "ListItem"') <= 2
+
+            list_definition = declarative_list_definition(root_meta(docs, doctype))
+            first_sort_field, first_sort_label = list_definition[0]
+            sortout = case_out / "sorted"
+            sort_actions = [{"type": "wait", "ms": 1500}, {"type": "click", "label": doctype}, {"type": "wait", "ms": 1200}, {"type": "click", "label": first_sort_label}, {"type": "wait", "ms": 1300}]
+            result = capture_native(port, base_cmd_screen, "sorted", sortout, sort_actions)
+            sorttext = (sortout / "element-tree.json").read_text() if (sortout / "element-tree.json").exists() else ""
+            expected_rows = rest_list(session, base, doctype, limit=5, order_by=f"{first_sort_field} asc")
+            visible_names = []
+            try:
+                tree = json.loads((sortout / "element-tree.json").read_text())
+                visible_names = [e.get("accessibleLabel") for e in tree.get("elements", []) if e.get("accessibleRole") == "ListItem"]
+            except Exception:
+                pass
+            case["checks"]["sortCapture"] = result.returncode == 0
+            case["checks"]["sortOrdersFirstColumn"] = bool(expected_rows and visible_names and visible_names[0] == expected_rows[0].get("name"))
+            case["sortEvidence"] = {"field": first_sort_field, "label": first_sort_label, "expectedFirst": expected_rows[0].get("name") if expected_rows else None, "visibleFirst": visible_names[0] if visible_names else None}
+
+            formout = case_out / "form-opened-from-list"
+            actions = [{"type": "wait", "ms": 1500}, {"type": "click", "label": docname}, {"type": "wait", "ms": 1800}]
+            result = capture_native(port, base_cmd_screen, "open-record", formout, actions)
+            formtext = (formout / "element-tree.json").read_text() if (formout / "element-tree.json").exists() else ""
+            case["checks"]["openRecordCapture"] = result.returncode == 0
+            case["checks"]["rowOpenedCorrectDocument"] = docname in formtext
+
+            reference_list = case_out / "oracle" / f"app-{slug}" / "reference.png"
+            reference_form = case_out / "oracle" / f"app-{slug}-{encoded_doc}" / "reference.png"
+            # capture_reference sanitizes slashes but leaves URL-encoded characters in the path only
+            # when the route itself contains them; find the form directory dynamically if needed.
+            if not reference_form.exists():
+                candidates = list((case_out / "oracle").glob(f"app-{slug}-*/reference.png"))
+                reference_form = candidates[0] if candidates else reference_form
+            case["visual"] = {
+                "list": compare(reference_list, listout / "native.png", case_out / "visual-list.json"),
+                "form": compare(reference_form, formout / "native.png", case_out / "visual-form.json"),
+            }
+            case["checks"]["listVisual"] = case["visual"]["list"].get("passed", False)
+            case["checks"]["formVisual"] = case["visual"]["form"].get("passed", False)
+            case["passed"] = all(case["checks"].values())
+        except Exception as error:
+            case["error"] = str(error)
+        finally:
+            if proc:
+                proc.kill(); proc.wait(timeout=2)
         results.append(case)
-    report={'passed':all(c['passed'] for c in results),'minSsim':MIN_SSIM,'maxFailedPixelRatio':MAX_PIXEL_RATIO,'cases':results}
-    (out/'generalization-report.json').write_text(json.dumps(report,indent=2))
-    print(json.dumps(report,indent=2))
-    return 0 if report['passed'] else 1
-if __name__=='__main__': raise SystemExit(main())
+
+    coverage = all_coverage(session, base, all_types)
+    coverage_summary = {
+        "installedDocTypeCount": len(all_types),
+        "candidateDocTypeCount": sum(1 for d in all_types if not d.get("istable") and not d.get("issingle")),
+        "metadataReadableCount": sum(1 for row in coverage if not row.get("error")),
+        "metadataDeclarativelySupportedCount": sum(1 for row in coverage if row.get("metadataDeclarativelySupported")),
+        "exactBehaviorBlockedByImperativeJsCount": sum(1 for row in coverage if row.get("exactBehaviorBlockedByImperativeJs")),
+        "unsupportedVisibleFieldTypes": sorted({t for row in coverage for t in row.get("unsupportedVisibleFieldTypes", [])}),
+    }
+    mutation = {"passed": False, "error": "no holdouts selected"}
+    for mutation_case in selected:
+        mutation = mutation_round_trip(session, base, username, password, exe, {
+            "doctype": mutation_case["name"], "document": mutation_case["document"],
+        }, out, 49950)
+        if mutation.get("passed") or mutation.get("error") != "no mutable scalar field":
+            break
+
+    renderer_hash_after = source_fingerprint()
+    report = {
+        "passed": bool(results) and all(c["passed"] for c in results) and mutation.get("passed") and frozen_hash == renderer_hash_after,
+        "seed": seed,
+        "holdoutSizeRequested": size,
+        "rendererFrozenSha256": frozen_hash,
+        "rendererUnchangedDuringEvaluation": frozen_hash == renderer_hash_after,
+        "fixtureSpecificExceptions": [],
+        "hardCodedMetadataInHarness": False,
+        "minSsim": MIN_SSIM,
+        "maxFailedPixelRatio": MAX_PIXEL_RATIO,
+        "holdouts": results,
+        "skippedCandidates": skipped[:50],
+        "coverageSummary": coverage_summary,
+        "coverage": coverage,
+        "metadataMutation": mutation,
+    }
+    (out / "generalization-report.json").write_text(json.dumps(report, indent=2))
+    print(json.dumps({k: report[k] for k in ["passed", "seed", "rendererUnchangedDuringEvaluation", "coverageSummary", "metadataMutation"]}, indent=2))
+    print("holdouts:")
+    for case in results:
+        checks = case.get("checks", {})
+        print(f"- {case['doctype']} ({case['document']}): passed={case['passed']} checks={checks}")
+    print(f"report: {out / 'generalization-report.json'}")
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

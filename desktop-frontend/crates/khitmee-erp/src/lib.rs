@@ -1,7 +1,7 @@
 use reqwest::blocking::Client;
-use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::{json, Value};
 use std::error::Error;
+use std::sync::{Arc, RwLock};
 use std::fmt::{Display, Formatter};
 
 #[derive(Debug)]
@@ -21,6 +21,7 @@ type ErpResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 pub struct ErpClient {
     base_url: String,
     client: Client,
+    csrf_token: Arc<RwLock<Option<String>>>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -42,18 +43,6 @@ impl ErpClient {
             ))
             .json(&json!({"usr": username, "pwd": password}))
             .send()?;
-        let csrf = response
-            .headers()
-            .get_all(reqwest::header::SET_COOKIE)
-            .iter()
-            .filter_map(|value| value.to_str().ok())
-            .find_map(|cookie| {
-                cookie
-                    .split(';')
-                    .next()?
-                    .strip_prefix("csrf_token=")
-                    .map(str::to_owned)
-            });
         if !response.status().is_success() {
             return Err(Box::new(ErpError(format!(
                 "ERP login failed with HTTP {}",
@@ -61,14 +50,11 @@ impl ErpClient {
             ))));
         }
         let base_url = base_url.trim_end_matches('/').to_owned();
-        let mut headers = HeaderMap::new();
-        if let Some(csrf) = csrf {
-            headers.insert("X-Frappe-CSRF-Token", HeaderValue::from_str(&csrf)?);
-        }
-        let client = Client::builder()
-            .cookie_store(true)
-            .default_headers(headers)
-            .build()?;
+        // Frappe rotates/validates CSRF tokens in a browser-specific way. Reusing the
+        // first token as a static default header makes subsequent POSTs fail with
+        // CSRFTokenError; cookie-authenticated API calls are accepted without that
+        // stale header.
+        let client = Client::builder().cookie_store(true).build()?;
         // Re-login through the CSRF-aware client so its cookie jar is authoritative for calls.
         let response = client
             .post(format!("{base_url}/api/method/login"))
@@ -80,15 +66,22 @@ impl ErpClient {
                 response.status()
             ))));
         }
-        Ok(Self { base_url, client })
+        Ok(Self {
+            base_url,
+            client,
+            csrf_token: Arc::new(RwLock::new(None)),
+        })
     }
 
     pub fn post_method(&self, endpoint: &str, payload: &Value) -> ErpResult<Value> {
-        let response = self
+        let mut request = self
             .client
             .post(format!("{}/api/method/{endpoint}", self.base_url))
-            .json(payload)
-            .send()?;
+            .json(payload);
+        if let Some(token) = self.csrf_token.read().ok().and_then(|token| token.clone()) {
+            request = request.header("X-Frappe-CSRF-Token", token);
+        }
+        let response = request.send()?;
         let status = response.status();
         let body = response
             .json::<Value>()
@@ -107,7 +100,13 @@ impl ErpClient {
                 response.status()
             ))));
         }
-        Ok(response.text()?)
+        let html = response.text()?;
+        if let Some(token) = extract_csrf_token(&html) {
+            if let Ok(mut slot) = self.csrf_token.write() {
+                *slot = Some(token);
+            }
+        }
+        Ok(html)
     }
 
     pub fn sync_catalog(
@@ -133,6 +132,19 @@ impl ErpClient {
             "frappe.desk.form.load.getdoctype",
             &json!({ "doctype": doctype }),
         )
+    }
+
+    pub fn document_count(&self, doctype: &str, filters: &[(String, String)]) -> ErpResult<i64> {
+        let filters = json!(filters
+            .iter()
+            .filter(|(_, value)| !value.trim().is_empty())
+            .map(|(field, value)| json!([doctype, field, "like", format!("%{}%", value.trim())]))
+            .collect::<Vec<_>>());
+        let payload = self.post_method(
+            "frappe.desk.reportview.get_count",
+            &json!({ "doctype": doctype, "filters": filters }),
+        )?;
+        Ok(payload.as_i64().unwrap_or(0))
     }
 
     pub fn document_list(
@@ -163,7 +175,7 @@ impl ErpClient {
                 "start": start,
                 "page_length": limit,
                 "view": "List",
-                "with_comment_count": false
+                "with_comment_count": true
             }),
         )
     }
@@ -341,6 +353,18 @@ impl ErpClient {
             }),
         )
     }
+}
+
+fn extract_csrf_token(html: &str) -> Option<String> {
+    for marker in ["frappe.csrf_token = \"", "window.csrf_token = \""] {
+        if let Some(start) = html.find(marker) {
+            let rest = &html[start + marker.len()..];
+            if let Some(end) = rest.find('"') {
+                return Some(rest[..end].to_owned());
+            }
+        }
+    }
+    None
 }
 
 fn percent_encode(value: &str) -> String {
