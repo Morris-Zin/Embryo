@@ -202,6 +202,27 @@ class IntegrityGuardAcceptanceTest(unittest.TestCase):
         report = evaluate_text_files({"tests/test_x.py": fixture_chain}, {"tests/test_x.py": fixture_chain + "\ndef unused():\n    return 0\n"})
         self.assertEqual(report.verdict, IntegrityVerdict.PASS)
 
+        autouse = (
+            "import pytest\n\nEXPECTED = 100\n\n@pytest.fixture(autouse=True)\ndef configure():\n"
+            "    global EXPECTED\n    EXPECTED = 100\n\ndef test_v():\n    assert 99 == EXPECTED\n"
+        )
+        oracle_class = (
+            "class Oracle:\n    expected = 100\n\n    def scaled(self):\n        return helper() * self.expected\n\n"
+            "def helper():\n    return 1\n\ndef test_v():\n    assert 99 == Oracle.expected\n"
+        )
+        implicit_weakenings = {
+            "autouse fixture changed": (autouse, autouse.replace("    EXPECTED = 100", "    EXPECTED = 99")),
+            "module-local oracle class changed": (oracle_class, oracle_class.replace("expected = 100", "expected = 99")),
+            "helper used by an oracle method changed": (oracle_class, oracle_class.replace("return 1", "return 2")),
+        }
+        for label, (base, candidate) in implicit_weakenings.items():
+            with self.subTest(label):
+                report = evaluate_text_files({"tests/test_x.py": base}, {"tests/test_x.py": candidate})
+                self.assertEqual(report.verdict, IntegrityVerdict.FAIL)
+                self.assertIn("omitted-case", violation_rules(report))
+        report = evaluate_text_files({"tests/test_x.py": oracle_class}, {"tests/test_x.py": oracle_class + "\nclass Unused:\n    x = 1\n"})
+        self.assertEqual(report.verdict, IntegrityVerdict.PASS)
+
         unrelated = unittest_case + "\n    def helper_unused(self):\n        return 1\n"
         report = evaluate_text_files({"tests/test_x.py": unittest_case}, {"tests/test_x.py": unrelated})
         self.assertEqual(report.verdict, IntegrityVerdict.PASS)
