@@ -3,8 +3,8 @@
   "allowed_paths": [],
   "base_branch": "main",
   "base_sha": "c7b1e0c592b7a4f97e1c6463de48e7cf839871b2",
-  "contract_revision": 1,
-  "contract_sha256": "010929540f79e1209623a006975fbafcdcb4dc216dea119efadc13dd584f7c83",
+  "contract_revision": 2,
+  "contract_sha256": "fb4a70292d2054ed1cced6c8e5adeb6cf6cb326f40cb1f36d9a045c09ad02135",
   "created_at": "2026-11-29T04:01:03Z",
   "dead_ends": [
     {
@@ -67,6 +67,13 @@
       "at": "2026-11-29T04:43:09Z",
       "event": "submit-for-review",
       "status": "ready_to_merge"
+    },
+    {
+      "at": "2026-11-29T04:44:13Z",
+      "contract_revision": 2,
+      "event": "bind-pr",
+      "pr_number": 24,
+      "status": "ready_to_merge"
     }
   ],
   "issue_number": 23,
@@ -83,7 +90,7 @@
   "merge_mode": "human",
   "models": {},
   "pending_contract_amendments": [],
-  "pr_number": null,
+  "pr_number": 24,
   "replan_count": 0,
   "reviewers": {
     "cloud": false,
@@ -115,5 +122,5 @@
   },
   "status": "ready_to_merge",
   "total_attempts": 1,
-  "updated_at": "2026-11-29T04:43:09Z"
+  "updated_at": "2026-11-29T04:44:13Z"
 }
