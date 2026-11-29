@@ -3082,9 +3082,18 @@ fn frappe_meta_is_tree(meta: &serde_json::Value) -> bool {
     meta.get("default_view").and_then(|value| value.as_str()) == Some("Tree")
 }
 
+
+fn frappe_user_settings(payload: &serde_json::Value) -> Option<serde_json::Value> {
+    match payload.get("user_settings") {
+        Some(serde_json::Value::String(text)) => serde_json::from_str(text).ok(),
+        Some(value) => Some(value.clone()),
+        None => None,
+    }
+}
+
 fn frappe_meta_is_tree_view(metadata_payload: &serde_json::Value, meta: &serde_json::Value) -> bool {
-    match metadata_payload
-        .get("user_settings")
+    match frappe_user_settings(metadata_payload)
+        .as_ref()
         .and_then(|settings| settings.get("last_view"))
         .and_then(|value| value.as_str())
     {
@@ -3372,8 +3381,9 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
             query_fieldnames.push(add_field.clone());
         }
     }
-    let saved_user_filters = metadata_payload
-        .get("user_settings")
+    let user_settings_for_filters = frappe_user_settings(&metadata_payload);
+    let saved_user_filters = user_settings_for_filters
+        .as_ref()
         .and_then(|settings| settings.get("List"))
         .and_then(|settings| settings.get("filters"))
         .and_then(|filters| filters.as_array())
@@ -3412,8 +3422,9 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         0,
         state.frappe_limit,
         &if state.frappe_sort_field.is_empty() {
-            let user_list_settings = metadata_payload
-                .get("user_settings")
+            let user_settings = frappe_user_settings(&metadata_payload);
+            let user_list_settings = user_settings
+                .as_ref()
                 .and_then(|settings| settings.get("List"));
             let sort_field = user_list_settings
                 .and_then(|settings| settings.get("sort_by"))

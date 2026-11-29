@@ -403,7 +403,13 @@ def is_tree_meta(meta: dict) -> bool:
 
 
 def is_tree_view(payload: dict, meta: dict) -> bool:
-    last_view = (payload.get("user_settings") or {}).get("last_view")
+    user_settings = payload.get("user_settings") or {}
+    if isinstance(user_settings, str):
+        try:
+            user_settings = json.loads(user_settings)
+        except Exception:
+            user_settings = {}
+    last_view = user_settings.get("last_view")
     if last_view == "Tree":
         return True
     if last_view:
