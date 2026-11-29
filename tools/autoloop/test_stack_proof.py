@@ -1,0 +1,662 @@
+"""ADR 0010 shard 2 tests: real temporary Git repositories and pure predicates."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TOOLS_DIR = Path(__file__).resolve().parents[1]
+REPO_ROOT = TOOLS_DIR.parent
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+from autoloop.guard import (
+    _GIT_BIN,
+    GuardError,
+    compute_code_tree_sha256,
+    contract_sha256,
+    format_contract_comment,
+    verify_pr_integrity,
+)
+from autoloop.stack_model import (
+    STACK_CONTRACT_VERSION,
+    Dependency,
+    FindingStage,
+    FindingStatus,
+    ReviewIdentity,
+    ScopedChange,
+    StackContract,
+)
+from autoloop.stack_proof import (
+    CHECK_BASE_BINDING,
+    CHECK_CHECKPOINT_CARDINALITY,
+    CHECK_CHECKPOINT_INVENTORY,
+    CHECK_DEPENDENCY_LANDED,
+    CHECK_DEPENDENCY_PIN,
+    CHECK_REVIEW_IDENTITY,
+    CHECK_SCOPE,
+    ParentLanding,
+    StackProofError,
+    build_stack_proof,
+    compute_scoped_changes,
+    compute_stack_code_tree_sha256,
+    expected_checkpoint_path,
+    inventory_checkpoints,
+    predicate_base,
+    predicate_checkpoint,
+    predicate_review_identity,
+    predicate_scope,
+)
+
+SHA_ONE = "1" * 40
+SHA_TWO = "2" * 40
+SHA_THREE = "3" * 40
+DIGEST_ONE = "1" * 64
+DIGEST_TWO = "2" * 64
+
+
+def _git(repo: Path, *args: str, input_text: str | None = None) -> str:
+    env = os.environ.copy()
+    env.setdefault("GIT_AUTHOR_NAME", "Morris-Zin")
+    env.setdefault("GIT_AUTHOR_EMAIL", "morris@example.com")
+    env.setdefault("GIT_COMMITTER_NAME", "Morris-Zin")
+    env.setdefault("GIT_COMMITTER_EMAIL", "morris@example.com")
+    popen_kwargs = {"input": input_text} if input_text is not None else {"stdin": subprocess.DEVNULL}
+    proc = subprocess.run(
+        [_GIT_BIN, *args],
+        cwd=repo,
+        capture_output=True,
+        check=False,
+        text=True,
+        env=env,
+        **popen_kwargs,
+    )
+    if proc.returncode != 0:
+        raise AssertionError(f"git {' '.join(args)} failed: {proc.stderr or proc.stdout}")
+    return proc.stdout.strip()
+
+
+def _write_lf(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
+
+
+def _json_text(obj: dict) -> str:
+    return json.dumps(obj, indent=2, sort_keys=True) + "\n"
+
+
+def _commit_all(repo: Path, message: str) -> str:
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", message)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+class FakeGitHubClient:
+    def __init__(self, comments_by_number: dict[int, list[dict]] | None = None) -> None:
+        self._comments = {key: list(value) for key, value in (comments_by_number or {}).items()}
+
+    def get_pr_events(self, pr_number: int) -> list[dict]:
+        return [{"event": "labeled", "label": "autoloop", "actor": "Morris-Zin"}]
+
+    def get_issue_comments_graphql(self, number: int) -> list[dict]:
+        return list(self._comments.get(int(number), []))
+
+    def get_pr_reviews(self, pr_number: int) -> list[dict]:
+        return []
+
+    def get_pr_commits(self, pr_number: int) -> list[dict]:
+        return []
+
+    def find_contract_issue_numbers(self, pr_number: int) -> list[int]:
+        return []
+
+
+class StackGitShapeTests(unittest.TestCase):
+    """The #19 shape: B carries A's checkpoint and merges A's later commit."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self._tmp.name) / "repo"
+        self.repo.mkdir()
+        _git(self.repo, "init", "-b", "main")
+        _git(self.repo, "config", "user.name", "Morris-Zin")
+        _git(self.repo, "config", "user.email", "morris@example.com")
+        _git(self.repo, "config", "core.autocrlf", "false")
+        _git(self.repo, "config", "gc.auto", "0")
+        (self.repo / ".autoloop").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(REPO_ROOT / ".autoloop/config.json", self.repo / ".autoloop/config.json")
+        _write_lf(self.repo / "shared.py", "shared base\n")
+        _write_lf(self.repo / "README.md", "# fixture\n")
+        self.main_sha = _commit_all(self.repo, "initial main")
+        _git(self.repo, "update-ref", "refs/remotes/origin/main", self.main_sha)
+
+        _git(self.repo, "checkout", "-b", "branch-a")
+        _write_lf(self.repo / "a.py", "def a():\n    return 'a'\n")
+        _write_lf(
+            self.repo / ".autoloop/runs/run-a.json",
+            _json_text({"run_id": "run-a", "issue_number": 17}),
+        )
+        self.a_anchor = _commit_all(self.repo, "A initial code and checkpoint")
+
+        _git(self.repo, "checkout", "-b", "branch-b")
+        _write_lf(self.repo / "b.py", "def b():\n    return 'b'\n")
+        _write_lf(
+            self.repo / ".autoloop/runs/run-b.json",
+            _json_text({"run_id": "run-b", "issue_number": 10}),
+        )
+        self.b_before_merge = _commit_all(self.repo, "B independent code and checkpoint")
+
+        _git(self.repo, "checkout", "branch-a")
+        _write_lf(self.repo / "a_later.py", "def a_later():\n    return 'later'\n")
+        _write_lf(self.repo / "shared.py", "shared base\nparent edit\n")
+        self.a_tip = _commit_all(self.repo, "A later commit")
+
+        _git(self.repo, "checkout", "branch-b")
+        _git(self.repo, "merge", "--no-ff", "branch-a", "-m", "integrate A into B")
+        self.merge_head = _git(self.repo, "rev-parse", "HEAD")
+
+        _write_lf(self.repo / "shared.py", "shared base\nparent edit\nb edit\n")
+        self.head_b = _commit_all(self.repo, "B edits a file A also edited")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _inventory(self, head: str | None = None):
+        return inventory_checkpoints(
+            self.repo,
+            head or self.head_b,
+            run_id="run-b",
+            trusted_target_sha=self.main_sha,
+            pinned_parent_sha=self.a_tip,
+        )
+
+    def _commit_worktree(self, message: str) -> str:
+        _git(self.repo, "add", ".")
+        _git(self.repo, "commit", "-m", message)
+        return _git(self.repo, "rev-parse", "HEAD")
+
+    def test_expected_checkpoint_path_matches_state_layout(self) -> None:
+        self.assertEqual(expected_checkpoint_path("run-b"), ".autoloop/runs/run-b.json")
+        with self.assertRaises(StackProofError):
+            expected_checkpoint_path("../run-b")
+
+    def test_clean_inventory_accepts_inherited_parent_checkpoint(self) -> None:
+        inventory = self._inventory()
+        self.assertTrue(inventory.ok)
+        self.assertEqual(inventory.active_path, ".autoloop/runs/run-b.json")
+        self.assertIn(".autoloop/runs/run-a.json", inventory.inherited)
+        self.assertEqual(inventory.deltas, ())
+
+    def test_tampered_parent_checkpoint_is_delta_naming_trusted_source(self) -> None:
+        _write_lf(self.repo / ".autoloop/runs/run-a.json", '{"run_id":"run-a","tampered":true}\n')
+        head = self._commit_worktree("tamper inherited checkpoint")
+        inventory = self._inventory(head)
+        self.assertFalse(inventory.ok)
+        self.assertEqual(len(inventory.deltas), 1)
+        delta = inventory.deltas[0]
+        self.assertEqual(delta.path, ".autoloop/runs/run-a.json")
+        self.assertEqual(delta.kind, "modified")
+        self.assertEqual(delta.trusted_source, "parent")
+        self.assertIsNotNone(delta.expected_oid)
+
+    def test_deleted_parent_checkpoint_is_delta(self) -> None:
+        _git(self.repo, "rm", ".autoloop/runs/run-a.json")
+        _git(self.repo, "commit", "-m", "delete inherited checkpoint")
+        head = _git(self.repo, "rev-parse", "HEAD")
+        inventory = self._inventory(head)
+        kinds = {delta.kind for delta in inventory.deltas}
+        self.assertIn("deleted", kinds)
+        delta = next(delta for delta in inventory.deltas if delta.kind == "deleted")
+        self.assertEqual(delta.path, ".autoloop/runs/run-a.json")
+        self.assertEqual(delta.trusted_source, "parent")
+
+    def test_fabricated_extra_run_file_is_delta(self) -> None:
+        _write_lf(self.repo / ".autoloop/runs/run-x.json", '{"run_id":"run-x"}\n')
+        head = self._commit_worktree("fabricate checkpoint")
+        inventory = self._inventory(head)
+        delta = next(delta for delta in inventory.deltas if delta.path == ".autoloop/runs/run-x.json")
+        self.assertEqual(delta.kind, "added")
+        self.assertIsNone(delta.trusted_source)
+
+    def test_symlink_under_runs_is_unsafe_type(self) -> None:
+        blob = _git(self.repo, "hash-object", "-w", "--stdin", input_text="run-a.json\n")
+        _git(self.repo, "update-index", "--add", "--cacheinfo", f"120000,{blob},.autoloop/runs/link.json")
+        _git(self.repo, "commit", "-m", "add symlink checkpoint entry")
+        head = _git(self.repo, "rev-parse", "HEAD")
+        inventory = self._inventory(head)
+        delta = next(delta for delta in inventory.deltas if delta.path == ".autoloop/runs/link.json")
+        self.assertEqual(delta.kind, "unsafe_type")
+
+    def test_case_insensitive_collision_is_delta(self) -> None:
+        blob = _git(self.repo, "hash-object", "-w", "--stdin", input_text="{}\n")
+        _git(self.repo, "update-index", "--add", "--cacheinfo", f"100644,{blob},.autoloop/runs/RUN-A.JSON")
+        _git(self.repo, "commit", "-m", "add colliding checkpoint entry")
+        head = _git(self.repo, "rev-parse", "HEAD")
+        inventory = self._inventory(head)
+        self.assertIn("collision", {delta.kind for delta in inventory.deltas})
+
+    def test_scoped_changes_exclude_parent_only_and_include_same_path_b_edit(self) -> None:
+        scoped = compute_scoped_changes(
+            self.repo,
+            self.a_anchor,
+            self.head_b,
+            run_id="run-b",
+            parent_head_sha=self.a_tip,
+        )
+        paths = {change.path for change in scoped}
+        self.assertIn("b.py", paths)
+        self.assertIn("shared.py", paths)
+        self.assertNotIn("a_later.py", paths)
+        self.assertNotIn(".autoloop/runs/run-b.json", paths)
+        self.assertNotIn(".autoloop/runs/run-a.json", paths)
+
+    def test_parent_only_same_path_content_is_not_scoped_without_b_edit(self) -> None:
+        scoped = compute_scoped_changes(
+            self.repo,
+            self.a_anchor,
+            self.merge_head,
+            run_id="run-b",
+            parent_head_sha=self.a_tip,
+        )
+        paths = {change.path for change in scoped}
+        self.assertIn("b.py", paths)
+        self.assertNotIn("shared.py", paths)
+        self.assertNotIn("a_later.py", paths)
+
+    def test_forged_integration_merge_requires_replay(self) -> None:
+        _git(self.repo, "checkout", "-b", "forged-integration", self.b_before_merge)
+        _git(self.repo, "merge", "--no-ff", "--no-commit", "branch-a")
+        _write_lf(self.repo / "a_later.py", "forged parent content\n")
+        _git(self.repo, "add", "a_later.py")
+        _git(self.repo, "commit", "-m", "forged integration merge")
+        forged_head = _git(self.repo, "rev-parse", "HEAD")
+        with self.assertRaisesRegex(StackProofError, "ambiguous attribution: replay required"):
+            compute_scoped_changes(
+                self.repo,
+                self.a_anchor,
+                forged_head,
+                run_id="run-b",
+                parent_head_sha=self.a_tip,
+            )
+
+    def test_stack_hash_is_stable_and_distinct_from_legacy_hash(self) -> None:
+        inventory = self._inventory()
+        stack_hash = compute_stack_code_tree_sha256(self.repo, self.head_b, run_id="run-b", inventory=inventory)
+        repeated = compute_stack_code_tree_sha256(self.repo, self.head_b, run_id="run-b", inventory=inventory)
+        legacy_hash = compute_code_tree_sha256(self.repo, self.head_b, run_id="run-b")
+        self.assertEqual(stack_hash, repeated)
+        self.assertNotEqual(stack_hash, legacy_hash)
+        self.assertRegex(stack_hash, r"^[0-9a-f]{64}$")
+
+    def test_stack_hash_refuses_dirty_inventory(self) -> None:
+        _write_lf(self.repo / ".autoloop/runs/run-x.json", '{"run_id":"run-x"}\n')
+        head = self._commit_worktree("fabricate checkpoint")
+        inventory = self._inventory(head)
+        with self.assertRaises(StackProofError):
+            compute_stack_code_tree_sha256(self.repo, head, run_id="run-b", inventory=inventory)
+
+    def _stack_contract(self) -> StackContract:
+        return StackContract(
+            version=STACK_CONTRACT_VERSION,
+            repository="owner/repo",
+            pr_number=19,
+            run_id="run-b",
+            final_target_ref="refs/heads/main",
+            parent=Dependency(
+                repository="owner/repo",
+                pr_number=17,
+                reviewed_head_sha=self.a_tip,
+                run_id="run-a",
+            ),
+        )
+
+    def test_build_stack_proof_binds_live_base_anchor_inventory_and_identity(self) -> None:
+        contract = self._stack_contract()
+        landing = ParentLanding(
+            state="merged",
+            live_head_sha=self.a_tip,
+            merged_head_sha=self.a_tip,
+            landing_sha=SHA_ONE,
+            base_ref="refs/heads/main",
+            landed_on_target=True,
+        )
+        proof = build_stack_proof(
+            self.repo,
+            contract=contract,
+            contract_digest=DIGEST_ONE,
+            base_ref="refs/heads/main",
+            base_sha=self.main_sha,
+            head_sha=self.head_b,
+            parent=landing,
+        )
+        self.assertEqual(proof.live_base.target_ref, "refs/heads/main")
+        self.assertEqual(proof.live_base.target_sha, self.main_sha)
+        self.assertEqual(proof.scope_anchor.scope_anchor_sha, self.a_tip)
+        self.assertEqual(proof.inventory.active_path, ".autoloop/runs/run-b.json")
+        self.assertEqual(proof.code_tree_sha256, proof.review_identity.candidate_code_hash)
+        self.assertEqual(proof.review_identity.run_id, "run-b")
+        self.assertEqual(proof.review_identity.contract_digest, DIGEST_ONE)
+        self.assertIn("shared.py", {change.path for change in proof.scoped_changes})
+
+
+class PredicateTests(unittest.TestCase):
+    def test_checkpoint_predicate_ids_stages_and_concrete_repair(self) -> None:
+        # Build a minimal inventory value directly; predicate is pure.
+        from autoloop.stack_proof import CheckpointDelta, CheckpointInventory
+
+        inv = CheckpointInventory(
+            expected_path=".autoloop/runs/run-b.json",
+            active_path=None,
+            inherited=(),
+            deltas=(
+                CheckpointDelta(
+                    path=".autoloop/runs/run-a.json",
+                    kind="modified",
+                    observed_oid=SHA_TWO,
+                    expected_oid=SHA_ONE,
+                    trusted_source="parent",
+                ),
+            ),
+        )
+        findings = predicate_checkpoint(inv)
+        self.assertEqual([finding.check_id for finding in findings], [CHECK_CHECKPOINT_CARDINALITY, CHECK_CHECKPOINT_INVENTORY])
+        self.assertTrue(all(finding.stage == FindingStage.PRE_REVIEW for finding in findings))
+        self.assertEqual(findings[0].status, FindingStatus.BLOCK)
+        self.assertEqual(findings[1].status, FindingStatus.BLOCK)
+        self.assertIn(".autoloop/runs/run-a.json", findings[1].repair)
+        self.assertIn(SHA_ONE, findings[1].repair)
+        self.assertIn("parent", findings[1].repair)
+
+    def _contract(self) -> StackContract:
+        return StackContract(
+            version=STACK_CONTRACT_VERSION,
+            repository="owner/repo",
+            pr_number=19,
+            run_id="run-b",
+            final_target_ref="refs/heads/main",
+            parent=Dependency(
+                repository="owner/repo",
+                pr_number=17,
+                reviewed_head_sha=SHA_ONE,
+                run_id="run-a",
+            ),
+        )
+
+    def test_predicate_base_legacy_branch_reproduces_exact_sha_rule(self) -> None:
+        passing = predicate_base(
+            None,
+            pr_base_ref="main",
+            pr_base_sha=SHA_ONE,
+            run_base_sha=SHA_ONE,
+            parent=None,
+        )
+        self.assertEqual(len(passing), 1)
+        self.assertEqual(passing[0].check_id, CHECK_BASE_BINDING)
+        self.assertEqual(passing[0].status, FindingStatus.PASS)
+
+        failing = predicate_base(
+            None,
+            pr_base_ref="main",
+            pr_base_sha=SHA_ONE,
+            run_base_sha=SHA_TWO,
+            parent=None,
+        )
+        self.assertEqual(failing[0].status, FindingStatus.BLOCK)
+
+    def test_predicate_base_open_parent_is_reviewable_but_merge_pending(self) -> None:
+        contract = self._contract()
+        parent = ParentLanding(
+            state="open",
+            live_head_sha=SHA_ONE,
+            merged_head_sha=None,
+            landing_sha=None,
+            base_ref=None,
+            landed_on_target=False,
+        )
+        findings = predicate_base(
+            contract,
+            pr_base_ref="main",
+            pr_base_sha=SHA_TWO,
+            run_base_sha=SHA_TWO,
+            parent=parent,
+        )
+        by_id = {finding.check_id: finding for finding in findings}
+        self.assertEqual(by_id[CHECK_BASE_BINDING].status, FindingStatus.PASS)
+        self.assertEqual(by_id[CHECK_DEPENDENCY_PIN].status, FindingStatus.PASS)
+        self.assertEqual(by_id[CHECK_DEPENDENCY_LANDED].status, FindingStatus.PENDING)
+        self.assertFalse(by_id[CHECK_DEPENDENCY_LANDED].is_blocking_at(FindingStage.REVIEW))
+        self.assertTrue(by_id[CHECK_DEPENDENCY_LANDED].is_blocking_at(FindingStage.MERGE))
+        self.assertIn("PR #17", by_id[CHECK_DEPENDENCY_LANDED].repair)
+        self.assertIn("autoloop refresh-base run-b --stack", by_id[CHECK_DEPENDENCY_LANDED].repair)
+
+    def test_predicate_base_landing_states(self) -> None:
+        contract = self._contract()
+        for label, landing_sha in (("merged", SHA_TWO), ("squash", SHA_THREE), ("rebase", "4" * 40)):
+            with self.subTest(label=label):
+                parent = ParentLanding(
+                    state="merged",
+                    live_head_sha=SHA_ONE,
+                    merged_head_sha=SHA_ONE,
+                    landing_sha=landing_sha,
+                    base_ref="refs/heads/main",
+                    landed_on_target=True,
+                )
+                findings = predicate_base(
+                    contract,
+                    pr_base_ref="main",
+                    pr_base_sha=SHA_TWO,
+                    run_base_sha=SHA_TWO,
+                    parent=parent,
+                )
+                self.assertEqual(
+                    {finding.check_id: finding.status for finding in findings}[CHECK_DEPENDENCY_LANDED],
+                    FindingStatus.PASS,
+                )
+
+        for state in ("closed_unmerged", "repinned", "missing"):
+            with self.subTest(state=state):
+                parent = ParentLanding(
+                    state=state,
+                    live_head_sha=SHA_ONE if state != "repinned" else SHA_TWO,
+                    merged_head_sha=None,
+                    landing_sha=None,
+                    base_ref=None,
+                    landed_on_target=False,
+                )
+                findings = predicate_base(
+                    contract,
+                    pr_base_ref="main",
+                    pr_base_sha=SHA_TWO,
+                    run_base_sha=SHA_TWO,
+                    parent=parent,
+                )
+                statuses = {finding.check_id: finding.status for finding in findings}
+                self.assertEqual(statuses[CHECK_DEPENDENCY_LANDED], FindingStatus.BLOCK)
+
+    def test_predicate_scope_reports_concrete_out_of_scope_path(self) -> None:
+        change = ScopedChange(
+            path="evil.py",
+            old_mode=None,
+            new_mode="100644",
+            old_oid=None,
+            new_oid=SHA_ONE,
+        )
+        findings = predicate_scope(
+            (change,),
+            {"shards": {"s1": {"allowed_paths": ["b.py", "shared.py"]}}},
+            run_id="run-b",
+        )
+        self.assertEqual(findings[0].check_id, CHECK_SCOPE)
+        self.assertEqual(findings[0].status, FindingStatus.BLOCK)
+        self.assertIn("evil.py", findings[0].repair)
+        self.assertIn("run-b", findings[0].repair)
+
+    def test_predicate_review_identity_carry_forward_rule(self) -> None:
+        current = ReviewIdentity(
+            run_id="run-b",
+            contract_digest=DIGEST_ONE,
+            tree_hash_algorithm="stack-v1",
+            candidate_code_hash=DIGEST_TWO,
+            scoped_change_digest=DIGEST_ONE,
+        )
+        same = ReviewIdentity.from_canonical(current.to_canonical())
+        self.assertEqual(predicate_review_identity(current, same)[0].status, FindingStatus.PASS)
+        self.assertEqual(predicate_review_identity(current, None)[0].status, FindingStatus.PENDING)
+        stale = ReviewIdentity(
+            run_id="run-b",
+            contract_digest=DIGEST_ONE,
+            tree_hash_algorithm="stack-v1",
+            candidate_code_hash=DIGEST_ONE,
+            scoped_change_digest=DIGEST_ONE,
+        )
+        finding = predicate_review_identity(current, stale)[0]
+        self.assertEqual(finding.check_id, CHECK_REVIEW_IDENTITY)
+        self.assertEqual(finding.status, FindingStatus.BLOCK)
+        self.assertIn(current.digest(), finding.repair)
+
+
+class GuardIntegrationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self._tmp.name) / "repo"
+        self.repo.mkdir()
+        _git(self.repo, "init", "-b", "main")
+        _git(self.repo, "config", "user.name", "Morris-Zin")
+        _git(self.repo, "config", "user.email", "morris@example.com")
+        _git(self.repo, "config", "core.autocrlf", "false")
+        (self.repo / ".autoloop").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(REPO_ROOT / ".autoloop/config.json", self.repo / ".autoloop/config.json")
+        _write_lf(self.repo / "shared.py", "shared base\n")
+        self.main_sha = _commit_all(self.repo, "initial main")
+        _git(self.repo, "update-ref", "refs/remotes/origin/main", self.main_sha)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _verify(self, head_sha: str, **kwargs) -> dict:
+        values = {
+            "base_sha": self.main_sha,
+            "head_sha": head_sha,
+            "pr_number": 19,
+            "pr_author": "worker",
+            "pr_labels": ["autoloop"],
+        }
+        values.update(kwargs)
+        return verify_pr_integrity(self.repo, **values)
+
+    def test_legacy_contract_still_fails_on_two_checkpoint_number_19_shape(self) -> None:
+        _git(self.repo, "checkout", "-b", "legacy-stack")
+        _write_lf(self.repo / ".autoloop/runs/run-a.json", '{"run_id":"run-a"}\n')
+        _write_lf(self.repo / ".autoloop/runs/run-b.json", '{"run_id":"run-b"}\n')
+        head = _commit_all(self.repo, "two checkpoints")
+        with self.assertRaisesRegex(GuardError, "exactly one active run checkpoint"):
+            self._verify(head)
+
+    def test_legacy_contract_still_fails_on_base_mismatch(self) -> None:
+        contracts = Path(self._tmp.name) / "trusted-contracts"
+        contracts.mkdir()
+        shards = {"s1": {"allowed_paths": ["b.py"], "checks": []}}
+        contract = {
+            "contract_revision": 1,
+            "run_id": "run-l",
+            "pr_number": 19,
+            "base_branch": "main",
+            "shards": shards,
+        }
+        _write_lf(contracts / "run-l.rev1.json", _json_text(contract))
+        _git(self.repo, "checkout", "-b", "legacy-base")
+        _write_lf(self.repo / "b.py", "def b():\n    return 1\n")
+        run_data = {
+            "run_id": "run-l",
+            "issue_number": 10,
+            "pr_number": 19,
+            "contract_revision": 1,
+            "contract_sha256": contract_sha256(contract),
+            "base_sha": "0" * 40,
+            "base_branch": "main",
+            "shards": shards,
+        }
+        _write_lf(self.repo / ".autoloop/runs/run-l.json", _json_text(run_data))
+        head = _commit_all(self.repo, "legacy run")
+        with self.assertRaisesRegex(GuardError, "base_sha moved or retargeted"):
+            self._verify(head, trusted_contracts_dir=contracts)
+
+    def test_stack_contract_preflight_accepts_inherited_checkpoint_and_open_parent(self) -> None:
+        _git(self.repo, "checkout", "-b", "branch-a")
+        _write_lf(self.repo / "a.py", "def a():\n    return 'a'\n")
+        _write_lf(self.repo / ".autoloop/runs/run-a.json", '{"run_id":"run-a"}\n')
+        a_tip = _commit_all(self.repo, "A checkpoint")
+
+        _git(self.repo, "checkout", "-b", "branch-b")
+        _write_lf(self.repo / "b.py", "def b():\n    return 'b'\n")
+        stack = StackContract(
+            version=STACK_CONTRACT_VERSION,
+            repository="owner/repo",
+            pr_number=19,
+            run_id="run-b",
+            final_target_ref="refs/heads/main",
+            parent=Dependency(
+                repository="owner/repo",
+                pr_number=17,
+                reviewed_head_sha=a_tip,
+                run_id="run-a",
+            ),
+        )
+        shards = {"s1": {"allowed_paths": ["b.py"], "checks": []}}
+        contract = {
+            "contract_revision": 1,
+            "run_id": "run-b",
+            "pr_number": 19,
+            "base_branch": "main",
+            "shards": shards,
+            "stack": stack.to_canonical(),
+        }
+        run_data = {
+            "run_id": "run-b",
+            "issue_number": 10,
+            "pr_number": 19,
+            "contract_revision": 1,
+            "contract_sha256": contract_sha256(contract),
+            "base_sha": self.main_sha,
+            "base_branch": "main",
+            "shards": shards,
+            "oracle_mismatches": {},
+            "dropped_shards": [],
+        }
+        _write_lf(self.repo / ".autoloop/runs/run-b.json", _json_text(run_data))
+        head = _commit_all(self.repo, "B checkpoint and code")
+        comment = {
+            "author": "Morris-Zin",
+            "editor": None,
+            "lastEditedAt": None,
+            "body": format_contract_comment(contract),
+        }
+        client = FakeGitHubClient({10: [comment]})
+        parent = ParentLanding(
+            state="open",
+            live_head_sha=a_tip,
+            merged_head_sha=None,
+            landing_sha=None,
+            base_ref=None,
+            landed_on_target=False,
+        )
+        result = self._verify(
+            head,
+            github_client=client,
+            mode="preflight",
+            base_branch="main",
+            parent_landing=parent,
+        )
+        self.assertEqual(result["verdict"], "enrolled-preflight")
+        self.assertEqual(result["run_id"], "run-b")
+        self.assertNotEqual(result["code_tree_sha256"], compute_code_tree_sha256(self.repo, head, run_id="run-b"))
+
+
+if __name__ == "__main__":
+    unittest.main()
