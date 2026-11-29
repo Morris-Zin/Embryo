@@ -1142,6 +1142,30 @@ def rule_no_silent_zero_coercion_in_ledgers(file_map: FileMap) -> list[Violation
     return violations
 
 
+
+def rule_frappe_list_shared_flex_geometry(file_map: FileMap) -> list[Violation]:
+    """Prevent detached Rust/Slint list-row geometry regressions.
+
+    Frappe's header checkbox, subject label, row checkbox and row subject are
+    inside the same subject column in a shared flex row. Native layout must be
+    owned by reusable Slint row primitives, never by separately hard-coded Rust
+    coordinates.
+    """
+    rule_id = "frappe-list-shared-flex-geometry"
+    violations: list[Violation] = []
+    main_path = "desktop-frontend/crates/khitmee-desktop/src/main.rs"
+    ui_path = "desktop-frontend/crates/khitmee-desktop/ui/frappe.slint"
+    main = (file_map.get(main_path) or b"").decode("utf-8", errors="replace")
+    ui = (file_map.get(ui_path) or b"").decode("utf-8", errors="replace")
+    for token in ("frappe_column_layout", "first_text_x", "level_left_width = 704"):
+        line = main[: main.find(token)].count("\n") + 1 if token in main else 1
+        if token in main:
+            violations.append(_v(rule_id, main_path, line, f"detached absolute list geometry {token!r}; use shared Slint flex row primitives"))
+    for token in ("function column-x", "level-left-width", "right-rail-width", "row-inset"):
+        if token not in ui:
+            violations.append(_v(rule_id, ui_path, 1, f"missing shared list flex geometry primitive {token!r}"))
+    return violations
+
 def rule_autoloop_skill_parity_and_optin(file_map: FileMap) -> list[Violation]:
     """Rule 7: Verify synced SKILL.md byte-parity, LF without BOM, and disable-model-invocation: true."""
     rule_id = "autoloop-skill-parity-and-optin"
@@ -1200,4 +1224,5 @@ RULES = [
     ("no-webview-in-native-desktop", rule_no_webview_in_native_desktop),
     ("no-silent-zero-coercion-in-ledgers", rule_no_silent_zero_coercion_in_ledgers),
     ("autoloop-skill-parity-and-optin", rule_autoloop_skill_parity_and_optin),
+    ("frappe-list-shared-flex-geometry", rule_frappe_list_shared_flex_geometry),
 ]

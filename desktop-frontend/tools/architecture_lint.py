@@ -104,6 +104,9 @@ def lint_frappe_generic_architecture() -> list[str]:
     for required in ("FrappeListView", "FrappeFormView", "FrappeNavItem", "FrappeField", "FrappeChildColumn"):
         if required not in text:
             errors.append(f"frappe.slint missing reusable primitive {required}")
+    for required in ("function column-x", "level-left-width", "right-rail-width", "row-inset"):
+        if required not in text:
+            errors.append(f"frappe.slint missing shared Frappe list flex geometry primitive {required}")
     main_rs = ROOT / "crates" / "khitmee-desktop" / "src" / "main.rs"
     main_text = main_rs.read_text(encoding="utf-8") if main_rs.exists() else ""
     for required in ("doctype_metadata", "document_list", "get_document", "frappe_list_definition", "frappe_depends_visible"):
@@ -111,6 +114,9 @@ def lint_frappe_generic_architecture() -> list[str]:
             errors.append(f"main.rs missing metadata-driven architecture hook {required}")
     if re_search := __import__("re").search(r"frappe_(?:form|list)_(?:sales_invoice|stock_entry)", main_text):
         errors.append(f"main.rs contains doctype-specific layout hook {re_search.group(0)}")
+    for forbidden in ("frappe_column_layout", "first_text_x", "level_left_width = 704"):
+        if forbidden in main_text:
+            errors.append(f"main.rs contains detached absolute list geometry {forbidden!r}; list geometry must be computed by the shared Slint row primitives")
     begin = main_text.find("// BEGIN GENERIC FRAPPE RENDERER")
     end = main_text.find("// END GENERIC FRAPPE RENDERER")
     if begin < 0 or end <= begin:

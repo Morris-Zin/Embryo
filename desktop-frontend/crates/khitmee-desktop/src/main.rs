@@ -2313,21 +2313,6 @@ fn frappe_list_definition(meta: &serde_json::Value) -> Vec<(String, String, bool
     selected
 }
 
-fn frappe_column_layout(count: usize) -> Vec<(f32, f32)> {
-    // Frappe rows use a flex row: columns share the level-left width and are
-    // separated by a 15px margin, while metadata/comment/like affordances live
-    // in the sticky level-right area. The first subject column begins after its
-    // row-selection checkbox.
-    let count = count.max(1);
-    let first_text_x = 332.0;
-    let level_left_width = 704.0;
-    let margin = 15.0;
-    let width = ((level_left_width - margin * count.saturating_sub(1) as f32) / count as f32).max(50.0);
-    (0..count)
-        .map(|index| (first_text_x + index as f32 * (width + margin), width))
-        .collect()
-}
-
 fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     let doctype = active_frappe_doctype(state).to_owned();
     let Some(client) = live_erp_client(state) else {
@@ -2425,14 +2410,10 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         .and_then(|value| value.as_array())
         .cloned()
         .unwrap_or_default();
-    let layouts = frappe_column_layout(definition.len());
     let columns = definition
         .iter()
-        .zip(&layouts)
-        .map(|((_, label, numeric, _), (x, width))| FrappeListColumn {
+        .map(|(_, label, numeric, _)| FrappeListColumn {
             label: label.clone().into(),
-            x: *x,
-            width: *width,
             numeric: *numeric,
         })
         .collect::<Vec<_>>();
@@ -2466,8 +2447,8 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                 .to_string()
                 .into(),
         });
-        for (column_index, ((fieldname, _, numeric, currency), (x, width))) in
-            definition.iter().zip(&layouts).enumerate()
+        for (column_index, (fieldname, _, numeric, currency)) in
+            definition.iter().enumerate()
         {
             let status_value = key_index("status")
                 .and_then(|index| row_values.get(index))
@@ -2484,8 +2465,7 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
             };
             let mut cell = FrappeListCell {
                 row_index: row_index as i32,
-                x: *x,
-                width: *width,
+                column_index: column_index as i32,
                 text: if fieldname == "_status" {
                     let explicit_status = key_index("status")
                         .and_then(|index| row_values.get(index))

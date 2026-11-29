@@ -174,6 +174,80 @@ def structure_checks(labels: set[str], required: list[str]) -> dict:
     return {"passed": not missing, "missing": missing, "required": required}
 
 
+def list_geometry_guard_self_test() -> dict:
+    """Validate that the alignment guard catches the historical detached layout."""
+    import tempfile
+
+    def tree(header_x, text_x, row_x):
+        return {"elements": [
+            {"accessibleRole": "Button", "accessibleLabel": "ID", "absolutePosition": {"x": header_x, "y": 102}, "size": {"width": 400, "height": 30}},
+            {"accessibleRole": "Text", "accessibleLabel": "ID", "absolutePosition": {"x": text_x, "y": 102}, "size": {"width": 370, "height": 30}},
+            {"accessibleRole": "ListItem", "accessibleLabel": "DOC-1", "absolutePosition": {"x": row_x, "y": 132}, "size": {"width": 845, "height": 40}},
+        ]}
+
+    results = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, coords, expected in (
+            ("fixedSharedGeometry", (303, 333, 303), True),
+            ("historicalDetachedGeometry", (332, 340, 296), False),
+        ):
+            path = Path(tmp) / f"{name}.json"
+            path.write_text(json.dumps(tree(*coords)))
+            actual = list_geometry_checks(path, "ID").get("passed")
+            results[name] = {"passed": actual, "expected": expected}
+    return {"passed": all(row["passed"] == row["expected"] for row in results.values()), "cases": results}
+
+
+def list_geometry_checks(path: Path, first_label: str) -> dict:
+    """Empirically enforce Frappe's shared list-row geometry contract.
+
+    The first column header, row selection checkbox and first row subject are
+    siblings inside the same subject column in Frappe. Native regression risk is
+    therefore measurable: the first subject column must begin at the row x edge,
+    and its text must be inset exactly one checkbox slot (30px), not separately
+    absolutely positioned.
+    """
+    try:
+        elements = json.loads(path.read_text()).get("elements", [])
+    except Exception as error:
+        return {"passed": False, "error": str(error)}
+    buttons = [e for e in elements if e.get("accessibleRole") == "Button" and e.get("accessibleLabel") == first_label]
+    if not buttons:
+        return {"passed": False, "error": f"missing first column header button {first_label!r}"}
+    header = min(buttons, key=lambda e: (e.get("absolutePosition", {}).get("y", 0), e.get("absolutePosition", {}).get("x", 0)))
+    hx = float(header.get("absolutePosition", {}).get("x", -99999))
+    hy = float(header.get("absolutePosition", {}).get("y", -99999))
+    hh = float(header.get("size", {}).get("height", 0))
+    texts = [e for e in elements if e.get("accessibleRole") == "Text" and e.get("accessibleLabel") == first_label]
+    text = min(texts, key=lambda e: abs(float(e.get("absolutePosition", {}).get("y", -99999)) - hy), default=None)
+    rows = [e for e in elements if e.get("accessibleRole") == "ListItem"]
+    row = min(rows, key=lambda e: float(e.get("absolutePosition", {}).get("y", 999999)), default=None)
+    if text is None or row is None:
+        return {"passed": False, "error": "missing first column text or first row in accessibility tree"}
+    tx = float(text.get("absolutePosition", {}).get("x", -99999))
+    ty = float(text.get("absolutePosition", {}).get("y", -99999))
+    rx = float(row.get("absolutePosition", {}).get("x", -99999))
+    ry = float(row.get("absolutePosition", {}).get("y", -99999))
+    details = {
+        "headerX": hx,
+        "rowX": rx,
+        "headerTextX": tx,
+        "firstSubjectInset": tx - hx,
+        "headerTextYOffset": ty - hy,
+        "rowTopAfterHeader": ry - (hy + hh),
+    }
+    failures = []
+    if abs(hx - rx) > 1.0:
+        failures.append("first header column and first row do not share the same left edge")
+    if abs((tx - hx) - 30.0) > 1.0:
+        failures.append("first subject text is not inset by the shared checkbox slot")
+    if abs(ty - hy) > 1.0:
+        failures.append("first header text is vertically detached from its column hit target")
+    if not (-1.0 <= ry - (hy + hh) <= 2.0):
+        failures.append("first row does not start at the shared header bottom edge")
+    return {"passed": not failures, "failures": failures, "measured": details}
+
+
 def compare(reference: Path, native: Path, report: Path) -> dict:
     cmd = [
         sys.executable, str(ROOT / "tools/compare_screenshots.py"), str(reference), str(native),
@@ -707,7 +781,9 @@ def main() -> int:
             if expectations and expectations[0]["label"] in oracle_form_text:
                 form_required.append(expectations[0]["label"])
             case["listStructure"] = structure_checks(list_labels, list_required)
+            case["listGeometryAlignment"] = list_geometry_checks(listout / "element-tree.json", list_definition[0][1] if list_definition else "")
             case["formStructure"] = structure_checks(form_labels, form_required)
+            case["checks"]["listGeometryAlignment"] = case["listGeometryAlignment"]["passed"]
             case["checks"]["listStructure"] = case["listStructure"]["passed"]
             case["checks"]["formStructure"] = case["formStructure"]["passed"]
             case["passed"] = all(case["checks"].values())
@@ -743,8 +819,9 @@ def main() -> int:
         save_probe = run_save_probe(session, base, username, password, exe, save_probe_seed, out / "save-probe")
 
     renderer_hash_after = source_fingerprint()
+    geometry_guard_self_test = list_geometry_guard_self_test()
     report = {
-        "passed": bool(results) and all(c["passed"] for c in results) and mutation.get("passed") and save_probe.get("passed") and frozen_hash == renderer_hash_after,
+        "passed": bool(results) and all(c["passed"] for c in results) and mutation.get("passed") and save_probe.get("passed") and frozen_hash == renderer_hash_after and geometry_guard_self_test["passed"],
         "seed": seed,
         "holdoutSizeRequested": size,
         "rendererFrozenSha256": frozen_hash,
@@ -755,6 +832,7 @@ def main() -> int:
         "minNear10PixelRatio": MIN_NEAR10_PIXEL_RATIO,
         "maxMeanAbsoluteChannelDelta": MAX_MEAN_ABSOLUTE_CHANNEL_DELTA,
         "visualMetricRationale": "cross-renderer component/style comparison uses SSIM, near-pixel tolerance and mean color delta; exact failed-pixel ratio is diagnostic because font rasterizers differ at one-bit level",
+        "listGeometryGuardSelfTest": geometry_guard_self_test,
         "holdouts": results,
         "skippedCandidates": skipped[:50],
         "coverageSummary": coverage_summary,

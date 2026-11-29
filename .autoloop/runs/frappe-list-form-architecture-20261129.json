@@ -6,7 +6,15 @@
   "contract_revision": 1,
   "contract_sha256": "d03b4c1696a4cddc7f652071b301257f09afb1c22691fd4043ea99a0dd2039d0",
   "created_at": "2026-11-29T05:15:07Z",
-  "dead_ends": [],
+  "dead_ends": [
+    {
+      "at": "2026-11-29T07:29:30Z",
+      "hypothesis": "Hard-coded first-column and level-left x coordinates can approximate Frappe list geometry closely enough.",
+      "outcome": "Rejected: user-visible Sales Stage header/row misalignment. Root cause is detached absolute positioning; Frappe uses one shared flex row geometry with checkbox and subject text inside the first subject column. Replaced with centralized Slint flex geometry plus static and empirical guards.",
+      "shard": "frappe_architecture",
+      "signature": "list-header-row-detached-absolute-geometry"
+    }
+  ],
   "findings": {},
   "goal": "Prove a reusable metadata-driven native architecture for original ERPNext/Frappe list and form views by rendering Sales Invoice and Stock Entry from DocType metadata, with oracle-faithful design tokens, structure, keyboard interactions, data correctness, and no doctype-specific hand layout",
   "grill_summary": "Owner rejected custom Khitmee screens as migration evidence and approved replacement scope: first prove generic original-Frappe list/form architecture using Sales Invoice and Stock Entry. ERPNext original desk UI is the oracle. Initial proof covers metadata-driven list/form rendering, design tokens, structure, keyboard interactions, filtering/opening records, data correctness, and architecture enforcement. Non-goals: mass migration, print, submission workflows, and every exotic field type. Human merge; cloud/deep reviewers disabled.",
@@ -33,6 +41,12 @@
       "event": "start-shard",
       "shard": "frappe_architecture",
       "status": "in_progress"
+    },
+    {
+      "at": "2026-11-29T07:29:30Z",
+      "event": "log-dead-end",
+      "shard": "frappe_architecture",
+      "signature": "list-header-row-detached-absolute-geometry"
     }
   ],
   "issue_number": 23,
@@ -80,5 +94,5 @@
   },
   "status": "in_progress",
   "total_attempts": 0,
-  "updated_at": "2026-11-29T05:15:08Z"
+  "updated_at": "2026-11-29T07:29:30Z"
 }
