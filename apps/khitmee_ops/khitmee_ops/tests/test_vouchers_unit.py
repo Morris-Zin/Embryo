@@ -760,6 +760,7 @@ class TestPass3IdempotencyAndDeadlockCorrectness(unittest.TestCase):
 
 	def test_submit_sale_runs_voucher_creation_through_deadlock_retry_helper(self):
 		with (
+			patch.object(vouchers.sale_posting, "request_for_key", return_value=None),
 			patch.object(vouchers, "_require_logged_in", return_value=None),
 			patch.object(vouchers.frappe, "has_permission", return_value=True),
 			patch.object(vouchers, "_validate_items", return_value=[{"item_code": "ITEM-1", "qty": 1, "uom": "Nos", "rate": None}]),
@@ -802,6 +803,7 @@ class TestPermissionDeduplication(unittest.TestCase):
 
 		with (
 			patch.object(vouchers.frappe, "conf", {"khitmee_legacy_item_link_cache": 1}, create=True),
+			patch.object(vouchers.sale_posting, "request_for_key", return_value=None),
 			patch.object(vouchers.frappe, "has_permission", side_effect=permission),
 			patch.object(vouchers, "_item_permission_restrictions_active", return_value=True),
 			patch.object(vouchers, "_execute_with_deadlock_retry") as submit,
