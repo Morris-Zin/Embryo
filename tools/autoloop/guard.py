@@ -1019,10 +1019,9 @@ def _observe_auto_merge_approval(repo: Path, identity: str, contract: dict[str, 
         owners = set(load_config(repo).get("trusted_owners") or [])
         client = GitHubAPIClient(identity.removeprefix("github.com/"))
         pr = int(contract["pr_number"])
-        return _has_owner_label_event(client.get_pr_events(pr), "allow-auto-merge", owners) and (
-            _has_owner_comment_match(client.get_issue_comments_graphql(pr), AUTO_MERGE_APPROVAL_RE,
-                                     (str(pr), head), owners)
-        )
+        # Same rule as the legacy gate: a fresh owner-applied label after the head push.
+        pushed_at = client.get_head_push_time(pr, head)
+        return _has_owner_label_event(client.get_pr_events(pr), "allow-auto-merge", owners, pushed_at)
     except (GuardError, OSError, ValueError):
         return False
 
@@ -2360,13 +2359,7 @@ def verify_pr_integrity(
             def shadow_decision(target: str) -> dict[str, Any]:
                 auto_merge_approved = None
                 if contract.get("merge_mode") == "auto" or "allow-auto-merge" in label_set:
-                    auto_merge_approved = (
-                        "allow-auto-merge" in label_set
-                        and _has_owner_label_event(pr_events, "allow-auto-merge", trusted_owners)
-                        and _has_owner_comment_match(
-                            pr_comments, AUTO_MERGE_APPROVAL_RE, (str(pr_number), resolved_head), trusted_owners,
-                        )
-                    )
+                    auto_merge_approved = has_owner_approval("allow-auto-merge")
                 envelope = (verification_envelope(shadow_evidence_path) if shadow_evidence_path is not None
                             else shadow_envelope or verification_comment_envelope(pr_comments, trusted_owners))
                 return checked_shadow_decision(verify_phase2(
