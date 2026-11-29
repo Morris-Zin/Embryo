@@ -6,8 +6,10 @@ Frappe is imported lazily only inside the perf backend container.
 """
 import argparse
 import calendar
+import csv
 import gc
 import hashlib
+import importlib
 import inspect
 import json
 import os
@@ -16,9 +18,13 @@ import stat
 import subprocess
 import sys
 import time
+from contextlib import ExitStack
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from perf_gp_result import GrossProfitResult, UnavailableGrossProfit, build_report_runner_source, classify_gross_profit_result
 
 PROJECT = "khitmee-perf"
 FORBIDDEN_PROJECT = "khitmee-erpnext"
@@ -944,6 +950,48 @@ class ParityFailure(RuntimeError):
     pass
 
 
+def _load_fast_verify_module():
+    try:
+        return importlib.import_module("fast_verify")
+    except ImportError as exc:
+        raise ParityFailure(
+            "precision-aware live comparator unavailable: fast_verify.py was not embedded or importable"
+        ) from exc
+
+
+def compare_live_gross_profit_reports(
+    fast_columns,
+    fast_data,
+    upstream_columns,
+    upstream_data,
+    precision_settings,
+):
+    """Compare live GP output with the exact precision-aware fast_verify comparator.
+
+    The comparator is deliberately fail-closed: without verified precision metadata or
+    the legacy banker's-rounding semantics it implements, live parity cannot pass.
+    """
+    if not isinstance(precision_settings, dict):
+        raise ParityFailure("live GP parity requires captured precision settings")
+    rounding_method = str(precision_settings.get("rounding_method") or "")
+    if "banker" not in rounding_method.lower():
+        raise ParityFailure(f"unsupported ERPNext rounding method for exact GP parity: {rounding_method!r}")
+    try:
+        currency_precision = int(precision_settings["currency_precision"])
+        float_precision = int(precision_settings["float_precision"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ParityFailure("live GP parity requires integer currency/float precision settings") from exc
+    verifier = _load_fast_verify_module()
+    return verifier.compare_gross_profit_reports(
+        fast_columns,
+        fast_data,
+        upstream_columns,
+        upstream_data,
+        currency_precision=currency_precision,
+        float_precision=float_precision,
+    )
+
+
 def resolve_warehouse(frappe, logical_name):
     if frappe.db.exists("Warehouse", logical_name):
         return logical_name
@@ -963,20 +1011,25 @@ def company_for_warehouse(frappe, warehouse):
     return company
 
 
-def run_gross_profit(frappe, module_name, filters):
+def run_gross_profit(frappe, module_name, filters) -> tuple[GrossProfitResult, float]:
     if module_name == "fast":
         from khitmee_ops.khitmee_ops.report.fast_gross_profit.fast_gross_profit import execute
     else:
         from erpnext.accounts.report.gross_profit.gross_profit import execute
     start = time.monotonic()
-    columns, data = execute(frappe._dict(dict(filters)))
-    return columns, data, time.monotonic() - start
+    response = execute(frappe._dict(dict(filters)))
+    return classify_gross_profit_result(response), time.monotonic() - start
+
+
+def run_upstream_gross_profit(frappe, filters):
+    result, elapsed = run_gross_profit(frappe, "upstream", filters)
+    if isinstance(result, UnavailableGrossProfit):
+        raise ParityFailure(f"stock Gross Profit oracle unavailable: {result.reason}")
+    return result.columns, result.rows, elapsed
 
 
 def run_fast_gross_profit_capture_semijoin(frappe, filters):
     """Run the real report once while capturing the exact semi-join SQL it executes."""
-    from khitmee_ops.khitmee_ops.report.fast_gross_profit.fast_gross_profit import execute
-
     captured = []
     original_sql = frappe.db.sql
 
@@ -991,17 +1044,12 @@ def run_fast_gross_profit_capture_semijoin(frappe, filters):
             captured.append((query, list(params or [])))
         return original_sql(query, *args, **kwargs)
 
-    start = time.monotonic()
+    frappe.db.sql = capturing_sql
     try:
-        frappe.db.sql = capturing_sql
-        try:
-            columns, data = execute(frappe._dict(dict(filters)))
-        finally:
-            frappe.db.sql = original_sql
+        result, elapsed = run_gross_profit(frappe, "fast", filters)
     finally:
-        if getattr(frappe.db, "sql", None) is capturing_sql:
-            frappe.db.sql = original_sql
-    return columns, data, time.monotonic() - start, captured
+        frappe.db.sql = original_sql
+    return result, elapsed, captured
 
 
 def semijoin_query_label(sql):
@@ -1250,7 +1298,7 @@ def run_upstream_gross_profit_piecewise_by_month(frappe, filters):
         (company, from_date, to_date, from_date, to_date),
     )
     if cross_month and int(cross_month[0][0] or 0) > 0:
-        return run_gross_profit(frappe, "upstream", filters)
+        return run_upstream_gross_profit(frappe, filters)
 
     currency_precision = cint(frappe.db.get_default("currency_precision")) or 3
     float_precision = cint(frappe.db.get_default("float_precision")) or 2
@@ -1270,7 +1318,7 @@ def run_upstream_gross_profit_piecewise_by_month(frappe, filters):
         (company, from_date, to_date, float_precision),
     )
     if fractional and int(fractional[0][0] or 0) > 0:
-        return run_gross_profit(frappe, "upstream", filters)
+        return run_upstream_gross_profit(frappe, filters)
     currency = filters.get("currency") or frappe.get_cached_value("Company", company, "default_currency")
     columns = None
     group_field = "warehouse" if group_by == "Warehouse" else "monthly"
@@ -1638,6 +1686,186 @@ def format_section_timings(section_timings, total_seconds):
     }
 
 
+def verify_hidden_legacy_return_attribution(frappe):
+    from khitmee_ops.khitmee_ops.report.fast_gross_profit.fast_gross_profit import FastGrossProfitGenerator
+
+    generator = FastGrossProfitGenerator.__new__(FastGrossProfitGenerator)
+    generator.filters = frappe._dict(group_by="Warehouse")
+    generator.currency_precision = 3
+    generator.si_list = [
+        frappe._dict(parent="SI-TEST", item_row=detail, item_code="ITEM", warehouse=warehouse,
+                     qty=10, base_amount=250, buying_amount=100, buying_rate=10)
+        for detail, warehouse in (("LINE-1", "W1"), ("LINE-2", "W2"))
+    ]
+    generator._linked_return_match_conditions = "test predicate"
+    generator._iter_stock_linked_returns = lambda: (
+        frappe._dict(name=name, return_against="SI-TEST", item_code="ITEM",
+                     qty=-1, base_amount=-25)
+        for name in ("RET-TEST",)
+    )
+    generator._visible_linked_return_names = lambda *_: set()
+    generator.get_returned_invoice_items()
+    generator.allocate_legacy_return_items()
+    for row in reversed(generator.si_list):
+        generator._fold_linked_returns(row, row.item_row)
+    flags = [row.warehouse for row in generator.si_list if row.restricted_adjustment]
+    values = [(row.qty, row.base_amount, row.buying_amount) for row in generator.si_list]
+    if flags != ["W2"] or values != [(10, 250, 100), (10, 250, 100)]:
+        raise ParityFailure("hidden legacy return should withhold only the warehouse selected by stock")
+    emit("PARITY_GP_HIDDEN_LEGACY_RETURN", {"affected_warehouse": "W2", "unaffected_warehouse": "W1"})
+    return 1
+
+
+def verify_legacy_return_stock_order(frappe):
+    from uuid import uuid4
+
+    from erpnext.accounts.report.gross_profit.gross_profit import GrossProfitGenerator
+    from khitmee_ops.khitmee_ops.report.fast_gross_profit.fast_gross_profit import FastGrossProfitGenerator
+
+    parent = f"gp-order-{uuid4().hex}"
+    prices = ((f"{parent}-a", -10), (f"{parent}-z", -30))
+    filters = frappe._dict(company=COMPANY, group_by="Warehouse", from_date="2000-01-01", to_date="2000-01-01")
+
+    def amounts(generator_type):
+        generator = generator_type.__new__(generator_type)
+        generator.filters = filters
+        generator.currency_precision = 3
+        generator.si_list = [
+            frappe._dict(parent=parent, item_row=detail, item_code="ITEM", warehouse=warehouse,
+                         qty=10, base_amount=250, buying_amount=100, buying_rate=10)
+            for detail, warehouse in (("LINE-1", "W1"), ("LINE-2", "W2"))
+        ]
+        if generator_type is FastGrossProfitGenerator:
+            generator._linked_return_match_conditions = ""
+        generator.get_returned_invoice_items()
+        generator.allocate_legacy_return_items()
+        for row in reversed(generator.si_list):
+            generator.update_return_invoices(row, row.item_row)
+        return {row.warehouse: row.base_amount for row in generator.si_list}
+
+    for insertion_order in (prices, prices[::-1]):
+        frappe.db.sql("SAVEPOINT gp_legacy_insertion_order")
+        try:
+            for name, price in insertion_order:
+                frappe.db.sql("""
+                    INSERT INTO `tabSales Invoice` (name, company, docstatus, is_return, posting_date, return_against)
+                    VALUES (%s, %s, 1, 1, '2000-01-01', %s)
+                """, (name, COMPANY, parent))
+                frappe.db.sql("""
+                    INSERT INTO `tabSales Invoice Item` (name, parent, item_code, stock_qty, base_net_amount)
+                    VALUES (%s, %s, 'ITEM', -10, %s)
+                """, (name, name, price))
+
+            expected = amounts(GrossProfitGenerator)
+            actual = amounts(FastGrossProfitGenerator)
+            if sorted(expected.values()) != [220, 240] or actual != expected:
+                raise ParityFailure(f"legacy return Warehouse amounts differ from stock: {actual!r} vs {expected!r}")
+            emit("PARITY_GP_LEGACY_STOCK_ORDER", {"first_inserted_price": insertion_order[0][1], "warehouses": actual})
+        finally:
+            frappe.db.sql("ROLLBACK TO SAVEPOINT gp_legacy_insertion_order")
+    return 2
+
+
+def verify_linked_return_report_output(frappe):
+    from erpnext.accounts.report.gross_profit.gross_profit import execute as stock_execute
+    from frappe.utils import cint, flt
+    from khitmee_ops.khitmee_ops.report.fast_gross_profit.fast_gross_profit import run_detail_gross_profit
+    from khitmee_ops.profit_summary.eligibility import restricted_sales_invoice_match_conditions
+    from khitmee_ops.profit_summary.export_service import (
+        _column_fieldnames,
+        _column_headers,
+        _row_values,
+        write_profit_csv,
+    )
+
+    fixtures = frappe.db.sql("""
+        SELECT sale.name, sale.company, sale.posting_date AS from_date, ret.posting_date AS to_date,
+            source.warehouse, source.base_net_amount AS sale_amount, item.base_net_amount AS return_amount
+        FROM `tabSales Invoice` ret
+        JOIN `tabSales Invoice` sale ON sale.name = ret.return_against
+        JOIN `tabSales Invoice Item` item ON item.parent = ret.name
+        JOIN `tabSales Invoice Item` source ON source.name = item.sales_invoice_item AND source.parent = sale.name
+        WHERE ret.docstatus = 1 AND ret.is_return = 1 AND sale.docstatus = 1
+            AND sale.is_return = 0 AND sale.company = ret.company
+            AND DATEDIFF(ret.posting_date, sale.posting_date) BETWEEN 0 AND 30
+            AND source.warehouse IS NOT NULL AND source.warehouse != ''
+            AND item.stock_qty < 0 AND source.stock_qty > ABS(item.stock_qty)
+            AND item.base_net_amount < 0 AND source.base_net_amount > ABS(item.base_net_amount)
+            AND NOT EXISTS (
+                SELECT 1 FROM `tabSales Invoice Item` sibling
+                WHERE sibling.parent = sale.name AND sibling.name != source.name
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM `tabSales Invoice` other
+                JOIN `tabSales Invoice Item` adjustment ON adjustment.parent = other.name
+                WHERE other.return_against = sale.name AND other.company = sale.company
+                    AND other.docstatus = 1 AND other.is_return = 1
+                    AND other.posting_date BETWEEN sale.posting_date AND ret.posting_date
+                    AND adjustment.name != item.name
+            )
+        ORDER BY ret.posting_date DESC, ret.name
+        LIMIT 1
+    """, as_dict=True)
+    if not fixtures:
+        raise ParityFailure("linked-return Gross Profit fixture is missing")
+    fixture = fixtures[0]
+    precision = cint(frappe.db.get_default("currency_precision")) or 3
+    expected_selling = flt(fixture.sale_amount, precision) + flt(fixture.return_amount, precision)
+    if expected_selling == flt(fixture.sale_amount, precision):
+        raise ParityFailure("linked-return fixture does not change the stock selling amount")
+
+    cases = 0
+    frappe.db.sql("SAVEPOINT gp_linked_return_actor")
+    try:
+        unrestricted_user, _ = restricted_parity_user(frappe, roles=("Accounts Manager", "Sales Manager"))
+        for actor in ("Administrator", unrestricted_user):
+            frappe.set_user(actor)
+            if restricted_sales_invoice_match_conditions(fixture.company):
+                raise ParityFailure("linked-return fixture actor has a restricted Sales Invoice predicate")
+            for mode in ("Invoice", "Item Code", "Warehouse", "Monthly"):
+                label = f"linked-return-output:{'Administrator' if actor == 'Administrator' else 'unrestricted'}:{mode}"
+                filters = frappe._dict(
+                    company=fixture.company,
+                    from_date=str(fixture.from_date),
+                    to_date=str(fixture.to_date),
+                    sales_invoice=fixture.name,
+                    group_by=mode,
+                    include_returned_invoices=1,
+                )
+                stock_columns, stock_rows = stock_execute(frappe._dict(filters))
+                if mode == "Invoice":
+                    details = [row for row in stock_rows if row.get("indent") == 1]
+                else:
+                    details = stock_rows[:-1]
+                if not details:
+                    raise ParityFailure(f"{label}: stock emitted no detail row")
+                if mode == "Warehouse":
+                    fields = _column_fieldnames(stock_columns)
+                    selling, warehouse = fields.index("selling_amount"), fields.index("warehouse")
+                    if len(details) != 1 or details[0][warehouse] != fixture.warehouse or details[0][selling] != expected_selling:
+                        raise ParityFailure(f"{label}: source warehouse or post-return selling amount differs from fixture")
+                columns, rows = run_detail_gross_profit(filters)
+                if (columns, rows) != (stock_columns, stock_rows):
+                    raise ParityFailure(f"{label}: rendered columns or rows (including Total) differ from stock")
+                with TemporaryDirectory() as directory:
+                    expected = Path(directory) / "stock.csv"
+                    actual = Path(directory) / "fast.csv"
+                    with expected.open("w", newline="", encoding="utf-8") as stream:
+                        writer = csv.writer(stream)
+                        writer.writerow(_column_headers(stock_columns))
+                        fieldnames = _column_fieldnames(stock_columns)
+                        writer.writerows(_row_values(row, fieldnames) for row in stock_rows)
+                    write_profit_csv(filters, actual, invoice_ids=[fixture.name])
+                    if actual.read_bytes() != expected.read_bytes():
+                        raise ParityFailure(f"{label}: CSV differs from the stock-rendered data")
+                emit("PARITY_GP_LINKED_RETURN_OUTPUT", {"case": label, "rows_including_total": len(rows)})
+                cases += 1
+    finally:
+        frappe.set_user("Administrator")
+        frappe.db.sql("ROLLBACK TO SAVEPOINT gp_linked_return_actor")
+    return cases
+
+
 def run_gp_parity(frappe, args):
     mismatches = []
     explain_offenses = []
@@ -1694,30 +1922,42 @@ def run_gp_parity(frappe, args):
     }))
 
     executed_cases = 0
+    if getattr(args, "require_db", False):
+        executed_cases += verify_legacy_return_stock_order(frappe)
+        executed_cases += verify_hidden_legacy_return_attribution(frappe)
+        executed_cases += verify_linked_return_report_output(frappe)
     failed_cases = 0
+    fixture_not_ready_cases = 0
+    gated_cases = 0
+    mismatch_cases = 0
     captured_semijoin = {}
+    unavailable_semijoins = set()
     oracle_cache = None
     oracle_db_fingerprint = None
     oracle_source_sha256 = None
     oracle_precision = None
     oracle_cache_dir = getattr(args, "oracle_cache_dir", None)
     oracle_manifest = getattr(args, "oracle_manifest", None)
+    runtime_precision = capture_precision_settings(frappe)
     if oracle_manifest and not oracle_cache_dir:
         raise OracleCacheDriftError("--oracle-manifest requires --oracle-cache-dir")
     if oracle_cache_dir:
         oracle_cache = ParityOracleCache(oracle_cache_dir, manifest_path=oracle_manifest)
         oracle_db_fingerprint = capture_db_fingerprint(frappe, getattr(args, "site", None))
         oracle_source_sha256 = capture_erpnext_gp_source_sha256()
-        oracle_precision = capture_precision_settings(frappe)
+        oracle_precision = runtime_precision
     for label, filters in cases:
         capture_for_explain = label.startswith("30d-") and filters.get("group_by") == "Invoice" and filters.get("include_returned_invoices") == 1
         if capture_for_explain:
-            fast_columns, fast_data, fast_seconds, captured = run_fast_gross_profit_capture_semijoin(frappe, filters)
+            candidate, fast_seconds, captured = run_fast_gross_profit_capture_semijoin(frappe, filters)
             logical = "Shop 1" if "Shop_1" in label else "Dist Hub 1"
-            for sql, params in captured:
-                captured_semijoin.setdefault((logical, semijoin_query_label(sql)), (sql, params))
+            if isinstance(candidate, UnavailableGrossProfit):
+                unavailable_semijoins.add(logical)
+            else:
+                for sql, params in captured:
+                    captured_semijoin.setdefault((logical, semijoin_query_label(sql)), (sql, params))
         else:
-            fast_columns, fast_data, fast_seconds = run_gross_profit(frappe, "fast", filters)
+            candidate, fast_seconds = run_gross_profit(frappe, "fast", filters)
         oracle_cache_hit = False
         if oracle_cache is not None:
             cache_key = build_oracle_cache_key(
@@ -1743,41 +1983,53 @@ def run_gp_parity(frappe, args):
                 if label.startswith("1y-") and filters.get("group_by") in {"Warehouse", "Monthly"}:
                     upstream_columns, upstream_data, upstream_seconds = run_upstream_gross_profit_piecewise_by_month(frappe, filters)
                 else:
-                    upstream_columns, upstream_data, upstream_seconds = run_gross_profit(frappe, "upstream", filters)
+                    upstream_columns, upstream_data, upstream_seconds = run_upstream_gross_profit(frappe, filters)
                 oracle_cache.put(cache_key, upstream_columns, upstream_data)
         elif label.startswith("1y-") and filters.get("group_by") in {"Warehouse", "Monthly"}:
             upstream_columns, upstream_data, upstream_seconds = run_upstream_gross_profit_piecewise_by_month(frappe, filters)
         else:
-            upstream_columns, upstream_data, upstream_seconds = run_gross_profit(frappe, "upstream", filters)
-        order_keys = None
-        if filters.get("group_by") == "Invoice":
-            order_keys = {
-                "fast": build_live_invoice_order_keys(frappe, fast_columns, fast_data),
-                "upstream": build_live_invoice_order_keys(frappe, upstream_columns, upstream_data),
-            }
-        case_mismatches = compare_gross_profit_rows(
-            fast_columns,
-            fast_data,
-            upstream_columns,
-            upstream_data,
-            tolerance=1e-7,
-            compare_group_order=filters.get("group_by") in {"Invoice", "Warehouse", "Monthly"},
-            order_keys=order_keys,
-        )
+            upstream_columns, upstream_data, upstream_seconds = run_upstream_gross_profit(frappe, filters)
         executed_cases += 1
-        if case_mismatches:
-            failed_cases += 1
-        mismatches.extend({**mismatch, "case": label} for mismatch in case_mismatches)
         case_event = {
             "case": label,
-            "fast_rows": len(fast_data or []),
             "upstream_rows": len(upstream_data or []),
             "fast_seconds": round(fast_seconds, 3),
             "upstream_seconds": round(upstream_seconds, 3),
-            "mismatches": len(case_mismatches),
         }
         if oracle_cache is not None:
             case_event["oracle_cache_hit"] = oracle_cache_hit
+        if isinstance(candidate, UnavailableGrossProfit):
+            failed_cases += 1
+            if candidate.status == "pending":
+                fixture_not_ready_cases += 1
+                failure_kind = "fixture_not_ready"
+            else:
+                gated_cases += 1
+                failure_kind = "gated"
+            emit("PARITY_GP_CASE", {
+                **case_event,
+                "status": "fail",
+                "failure_kind": failure_kind,
+                "reason": candidate.reason,
+                "fast_rows": 0,
+                "mismatches": 0,
+                "upstream_total": upstream_data[-1] if upstream_data else None,
+            })
+            continue
+
+        case_mismatches = compare_live_gross_profit_reports(
+            candidate.columns,
+            candidate.rows,
+            upstream_columns,
+            upstream_data,
+            runtime_precision,
+        )
+        case_event.update(status="pass", fast_rows=len(candidate.rows), mismatches=len(case_mismatches))
+        if case_mismatches:
+            failed_cases += 1
+            mismatch_cases += 1
+            case_event.update(status="fail", failure_kind="mismatch")
+        mismatches.extend({**mismatch, "case": label} for mismatch in case_mismatches)
         emit("PARITY_GP_CASE", case_event)
         for mismatch in case_mismatches[:10]:
             emit("PARITY_GP_MISMATCH", {"case": label, **mismatch})
@@ -1787,24 +2039,30 @@ def run_gp_parity(frappe, args):
     reconcile_start = time.monotonic()
     reconcile = reconcile_with_coverage(first_company, DATE_1Y_FROM, DATE_TO)
     drifts = list(reconcile["drifts"])
-    if reconcile["clean_days"] < reconcile["total_days"]:
-        # Zero drift over unbuilt days proves nothing: require full coverage.
-        drifts.append({
-            "field": "clean_day_coverage",
-            "stored": reconcile["clean_days"],
-            "ledger": reconcile["total_days"],
-        })
+    missing_clean_days = reconcile["total_days"] - reconcile["clean_days"]
     executed_cases += 1
-    if drifts:
-        failed_cases += 1
-        mismatches.extend({"kind": "summary_ledger_drift", "case": "1y-summary-ledger-reconcile", **drift} for drift in drifts)
-    emit("PARITY_GP_CASE", {
+    reconcile_event = {
         "case": "1y-summary-ledger-reconcile",
+        "status": "pass",
         "fast_seconds": round(time.monotonic() - reconcile_start, 3),
         "mismatches": len(drifts),
         "clean_days": reconcile["clean_days"],
         "total_days": reconcile["total_days"],
-    })
+    }
+    if drifts:
+        mismatch_cases += 1
+        mismatches.extend({"kind": "summary_ledger_drift", "case": "1y-summary-ledger-reconcile", **drift} for drift in drifts)
+        reconcile_event.update(status="fail", failure_kind="mismatch")
+    if missing_clean_days > 0:
+        # Zero drift over unbuilt days proves nothing: require full coverage.
+        fixture_not_ready_cases += 1
+        reconcile_event.update(
+            status="fail", failure_kind="fixture_not_ready",
+            reason=f"{missing_clean_days} clean summary days missing",
+        )
+    if reconcile_event["status"] == "fail":
+        failed_cases += 1
+    emit("PARITY_GP_CASE", reconcile_event)
     for drift in drifts[:10]:
         emit("PARITY_GP_MISMATCH", {"case": "1y-summary-ledger-reconcile", **drift})
 
@@ -1813,6 +2071,8 @@ def run_gp_parity(frappe, args):
     explain_offenses.extend({"query": "coverage", "kind": failure} for failure in coverage["failures"])
 
     for logical in WAREHOUSES:
+        if logical in unavailable_semijoins:
+            continue
         for query_label in ("invoice", "return"):
             captured = captured_semijoin.get((logical, query_label))
             if captured is None:
@@ -1841,10 +2101,16 @@ def run_gp_parity(frappe, args):
         "executed_cases": executed_cases,
         "skipped_cases": 0,
         "failed_cases": failed_cases + (1 if explain_offenses else 0),
+        "fixture_not_ready_cases": fixture_not_ready_cases,
+        "gated_cases": gated_cases,
+        "mismatch_cases": mismatch_cases,
     }
     emit("PARITY_GP_SUMMARY", {"mismatches": len(mismatches), "explain_offenses": len(explain_offenses), **stats})
-    if mismatches or explain_offenses:
-        raise ParityFailure(f"Fast Gross Profit parity failed: mismatches={len(mismatches)} explain_offenses={len(explain_offenses)}")
+    if stats["failed_cases"]:
+        raise ParityFailure(
+            f"Fast Gross Profit parity failed: fixture_not_ready_cases={fixture_not_ready_cases} "
+            f"gated_cases={gated_cases} mismatches={len(mismatches)} explain_offenses={len(explain_offenses)}"
+        )
     return stats
 
 
@@ -1978,16 +2244,16 @@ def discover_search_terms(frappe):
     return output
 
 
-def restricted_parity_user(frappe):
+def restricted_parity_user(frappe, roles=("Stock User", "Sales User")):
     local_part = "parity.stock.user"
     email = local_part + "@example.com"
     suffix = 0
     while frappe.db.exists("User", email):
         suffix += 1
         email = f"{local_part}+{suffix}@example.com"
-    roles = [role for role in ("Stock User", "Sales User") if frappe.db.exists("Role", role)]
+    roles = [role for role in roles if frappe.db.exists("Role", role)]
     if not roles:
-        raise ParityFailure("no Stock User or Sales User role exists for restricted search parity")
+        raise ParityFailure("no fixture roles exist for the parity user")
     doc = frappe.get_doc({
         "doctype": "User",
         "email": email,
@@ -2740,60 +3006,132 @@ def _parse_container_uid_gid(user_spec, default_uid=1000, default_gid=1000):
         return default_uid, default_gid
 
 
-def prepare_sidecar_oracle_cache_dir(
-    host_cache,
-    target_uid=1000,
-    target_gid=1000,
-    *,
-    is_posix=None,
-    geteuid=None,
-    chown_fn=None,
-    chmod_fn=None,
-    access_fn=None,
-):
-    """Ensure host oracle cache dir (and entries/) is writable by the sidecar container UID."""
-    cache_path = Path(host_cache).resolve()
-    entries_path = cache_path / "entries"
-    cache_path.mkdir(parents=True, exist_ok=True)
-    entries_path.mkdir(parents=True, exist_ok=True)
+SHARED_SYSTEM_DIRS = frozenset({"/", "/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp"})
+
+
+def _validate_dedicated_host_dir(host_dir, description, *, is_posix, stat_fn=None):
+    raw_posix = Path(host_dir).as_posix().rstrip("/") or "/"
+    resolved = Path(host_dir).resolve(strict=False)
+    resolved_posix = resolved.as_posix().rstrip("/") or "/"
+    if raw_posix in SHARED_SYSTEM_DIRS or resolved_posix in SHARED_SYSTEM_DIRS or resolved == resolved.parent:
+        raise OracleCacheDriftError(
+            f"refusing shared/system directory {resolved} as {description}; use a dedicated subdirectory"
+        )
+
     posix = (os.name != "nt") if is_posix is None else bool(is_posix)
-    if not posix:
-        return str(cache_path)
-
-    euid_fn = geteuid if geteuid is not None else getattr(os, "geteuid", lambda: target_uid)
-    chown = chown_fn if chown_fn is not None else getattr(os, "chown", None)
-    chmod = chmod_fn if chmod_fn is not None else os.chmod
-    access = access_fn if access_fn is not None else os.access
-
-    targets = [cache_path, entries_path]
-    manifest_file = cache_path / "manifest.json"
-    if manifest_file.is_file():
-        targets.append(manifest_file)
-
-    try:
-        caller_uid = euid_fn()
-        if caller_uid == 0 and chown is not None:
-            for item in targets:
-                chown(item, target_uid, target_gid)
-                chmod(item, 0o640 if item.is_file() else 0o750)
-        elif caller_uid != target_uid:
+    if posix and (resolved.exists() or stat_fn is not None):
+        st_fn = stat_fn if stat_fn is not None else os.stat
+        try:
+            mode = st_fn(resolved).st_mode
+        except OSError:
+            mode = 0
+        if mode & stat.S_ISVTX:
             raise OracleCacheDriftError(
-                f"refusing to chmod world-writable oracle cache dir {cache_path} for sidecar UID {target_uid} "
-                f"(caller UID {caller_uid}); run as UID {target_uid} or root"
+                f"refusing sticky directory {resolved} as {description}; use a dedicated subdirectory"
             )
+        if mode & stat.S_IWOTH:
+            raise OracleCacheDriftError(
+                f"refusing world-writable directory {resolved} as {description}; use a dedicated subdirectory"
+            )
+    return resolved
+
+
+def _validate_cache_inode(info, name, *, is_directory, allowed_owners):
+    if is_directory:
+        if not stat.S_ISDIR(info.st_mode) or info.st_mode & (stat.S_ISVTX | stat.S_IWOTH):
+            raise OracleCacheDriftError(f"refusing unsafe oracle cache directory {name}")
+    elif not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise OracleCacheDriftError(f"oracle cache {name} must be a regular file with one link")
+    if (info.st_uid, info.st_gid) not in allowed_owners:
+        raise OracleCacheDriftError(
+            f"unexpected owner {info.st_uid}:{info.st_gid} for oracle cache {name}"
+        )
+
+
+def prepare_sidecar_oracle_cache_dir(host_cache, target_uid=1000, target_gid=1000):
+    """Prepare the dedicated cache using descriptors for all POSIX permission changes."""
+    caller_uid = getattr(os, "geteuid", lambda: None)()
+    posix = os.name == "posix"
+    if not posix and caller_uid == 0:
+        raise OracleCacheDriftError("secure oracle cache preparation requires POSIX descriptor support")
+    if posix:
+        if (
+            not getattr(os, "O_NOFOLLOW", 0)
+            or not getattr(os, "O_DIRECTORY", 0)
+            or not {os.open, os.mkdir, os.stat}.issubset(os.supports_dir_fd)
+            or (caller_uid != 0 and os.access not in os.supports_dir_fd)
+            or (caller_uid == 0 and not (hasattr(os, "fchown") and hasattr(os, "fchmod")))
+        ):
+            raise OracleCacheDriftError("secure oracle cache preparation requires POSIX descriptor support")
+        if caller_uid not in (0, target_uid):
+            raise OracleCacheDriftError(
+                f"oracle cache preparation for sidecar UID {target_uid} requires that UID or root "
+                f"(caller UID {caller_uid})"
+            )
+
+    cache_path = _validate_dedicated_host_dir(
+        host_cache,
+        "oracle cache dir",
+        is_posix=posix,
+    )
+    manifest_file = cache_path / "manifest.json"
+    try:
+        requested_path = Path(host_cache).absolute()
+        requested_path.mkdir(parents=True, exist_ok=True, mode=0o750)
+        if not posix:
+            (cache_path / "entries").mkdir(exist_ok=True)
+            return str(cache_path)
+
+        allowed_owners = {(target_uid, target_gid)}
+        if caller_uid == 0:
+            # A new child can inherit the sidecar GID from a setgid directory.
+            allowed_owners.update({(0, os.getegid()), (0, target_gid)})
+        directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        with ExitStack() as descriptors:
+            cache_fd = os.open(requested_path, directory_flags)
+            descriptors.callback(os.close, cache_fd)
+            _validate_cache_inode(os.fstat(cache_fd), cache_path, is_directory=True, allowed_owners=allowed_owners)
+
+            try:
+                os.mkdir("entries", mode=0o750, dir_fd=cache_fd)
+            except FileExistsError:
+                pass
+            entries_fd = os.open("entries", directory_flags, dir_fd=cache_fd)
+            descriptors.callback(os.close, entries_fd)
+            _validate_cache_inode(
+                os.fstat(entries_fd), cache_path / "entries", is_directory=True, allowed_owners=allowed_owners
+            )
+            targets = [(cache_fd, 0o750), (entries_fd, 0o750)]
+
+            try:
+                manifest_info = os.stat("manifest.json", dir_fd=cache_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+            else:
+                # Reject special files before opening and recheck the opened inode.
+                _validate_cache_inode(manifest_info, manifest_file, is_directory=False, allowed_owners=allowed_owners)
+                manifest_fd = os.open(
+                    "manifest.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY, dir_fd=cache_fd
+                )
+                descriptors.callback(os.close, manifest_fd)
+                _validate_cache_inode(
+                    os.fstat(manifest_fd), manifest_file, is_directory=False, allowed_owners=allowed_owners
+                )
+                targets.append((manifest_fd, 0o640))
+
+            if caller_uid == 0:
+                for fd, mode in targets:
+                    os.fchown(fd, target_uid, target_gid)
+                    os.fchmod(fd, mode)
+            elif not all(os.access(".", os.W_OK, dir_fd=fd) for fd in (cache_fd, entries_fd)):
+                raise OracleCacheDriftError(
+                    f"oracle cache dir {cache_path} is not writable for sidecar UID {target_uid}"
+                )
     except OSError as exc:
         raise OracleCacheDriftError(
             f"failed to make oracle cache dir {cache_path} writable by UID {target_uid}: {exc}"
-        )
-
-    if not access(cache_path, os.W_OK) or not access(entries_path, os.W_OK):
-        raise OracleCacheDriftError(
-            f"oracle cache dir {cache_path} is not writable for sidecar UID {target_uid}"
-        )
+        ) from exc
     return str(cache_path)
-
-
-SHARED_SYSTEM_DIRS = frozenset({"/", "/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp"})
 
 
 def prepare_sidecar_oracle_manifest_dir(
@@ -2946,6 +3284,11 @@ def _rewrite_cli_flag(argv, flag_name, new_value):
     return rewritten
 
 
+def build_inner_python_source(parity_path=None):
+    """Build the stdin payload with the classifier and comparator embedded."""
+    return build_report_runner_source(Path(parity_path or __file__), ("perf_gp_result", "fast_verify"))
+
+
 def host_exec(argv, runner="sidecar", sidecar_memory="1536m"):
     parsed_host = build_parser().parse_args(argv)
     if parsed_host.oracle_manifest and not parsed_host.oracle_cache_dir:
@@ -2968,7 +3311,11 @@ def host_exec(argv, runner="sidecar", sidecar_memory="1536m"):
     if project != PROJECT or project == FORBIDDEN_PROJECT:
         print(f"refusing parity run: {backend} compose project is {project!r}, expected {PROJECT!r}", file=sys.stderr)
         return 3
-    source = Path(__file__).read_bytes()
+    try:
+        source = build_inner_python_source()
+    except OSError as exc:
+        print(f"could not build embedded parity/comparator payload: {exc}", file=sys.stderr)
+        return 3
     inner_argv = _strip_host_only_args(argv)
     if runner == "exec":
         command = [

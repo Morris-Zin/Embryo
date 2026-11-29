@@ -1,15 +1,22 @@
 import copy
+import csv
 import json
+import os
+import stat
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 TOOLS_DIR = Path(__file__).resolve().parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 import perf_parity
+from perf_gp_result import UnavailableGrossProfit, build_report_runner_source
 
 
 WAREHOUSE_COLUMNS = [
@@ -130,6 +137,157 @@ def compare(rows, upstream_rows, columns=WAREHOUSE_COLUMNS, **kwargs):
 
 
 class GrossProfitComparatorNegativeControlTests(unittest.TestCase):
+    def test_live_gross_profit_percent_detects_third_decimal_at_currency_precision(self):
+        columns = [{"fieldname": "gross_profit_%", "fieldtype": "Percent"}]
+        mismatches = perf_parity.compare_live_gross_profit_reports(
+            columns,
+            [[30.001]],
+            columns,
+            [[30.000]],
+            {
+                "currency_precision": 3,
+                "float_precision": 2,
+                "rounding_method": "Banker's Rounding (legacy)",
+            },
+        )
+        self.assertEqual(
+            [(m["kind"], m["field"], m["precision"]) for m in mismatches],
+            [("numeric_mismatch", "gross_profit_%", 3)],
+        )
+
+    def test_live_gp_parity_uses_precision_aware_fast_verify_comparator(self):
+        columns = [{"fieldname": "selling_amount", "label": "Selling Amount", "fieldtype": "Currency"}]
+        precision = {
+            "currency_precision": 3,
+            "float_precision": 2,
+            "rounding_method": "Banker's Rounding (legacy)",
+        }
+        equal = perf_parity.compare_live_gross_profit_reports(
+            columns,
+            [[1.0001]],
+            columns,
+            [[1.0002]],
+            precision,
+        )
+        self.assertEqual(equal, [])
+
+        mismatch = perf_parity.compare_live_gross_profit_reports(
+            columns,
+            [[1.001]],
+            columns,
+            [[1.0]],
+            precision,
+        )
+        self.assertTrue(any(item["kind"] == "monetary_mismatch" for item in mismatch), mismatch)
+
+        with self.assertRaises(perf_parity.ParityFailure):
+            perf_parity.compare_live_gross_profit_reports(
+                columns,
+                [[1.0]],
+                columns,
+                [[1.0]],
+                {**precision, "rounding_method": "Commercial Rounding"},
+            )
+
+    def test_stdin_runners_embed_shared_classifier_and_start(self):
+        payloads = {
+            "parity": perf_parity.build_inner_python_source(),
+            "benchmark": build_report_runner_source(TOOLS_DIR / "perf_bench_inner.py", ("perf_gp_result",)),
+        }
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for runner, payload in payloads.items():
+                with self.subTest(runner=runner):
+                    proc = subprocess.run(
+                        [sys.executable, "-B", "-", "--help"], input=payload, cwd=tmpdir,
+                        capture_output=True, check=False, timeout=10,
+                    )
+                    self.assertEqual(proc.returncode, 0, proc.stderr.decode(errors="replace"))
+                    self.assertIn(b"usage:", proc.stdout)
+
+    def test_gross_profit_gate_runs_the_stock_oracle_for_pending_gated_and_computed_results(self):
+        columns = [{"fieldname": "warehouse", "fieldtype": "Link"}, {"fieldname": "selling_amount", "fieldtype": "Currency"}]
+        rows = [["Total", 30.0]]
+        oracle_execute = mock.Mock(return_value=(columns, rows))
+        precision = {"currency_precision": 3, "float_precision": 2, "rounding_method": "Banker's Rounding (legacy)"}
+        frappe = SimpleNamespace(_dict=dict)
+        test_cases = (
+            (([], [], "too_many_dirty_or_missing_summary_days"), "fixture_not_ready", 0),
+            (([], [], "detail_input_rows_exceeds_sync_row_budget"), "gated", 0),
+            ((columns, rows), None, 0),
+            ((columns, [["Total", 30.001]]), "mismatch", 1),
+        )
+        for response, failure_kind, mismatch_count in test_cases:
+            with self.subTest(failure_kind=failure_kind):
+                def fast_execute(filters):
+                    if (filters["from_date"], filters["group_by"], filters["include_returned_invoices"]) == (
+                        perf_parity.DATE_30D_FROM, "Warehouse", 0
+                    ):
+                        return response
+                    return columns, rows
+
+                oracle_execute.reset_mock()
+                modules = {
+                    "khitmee_ops.khitmee_ops.report.fast_gross_profit.fast_gross_profit": SimpleNamespace(execute=fast_execute),
+                    "erpnext.accounts.report.gross_profit.gross_profit": SimpleNamespace(execute=oracle_execute),
+                    "khitmee_ops.profit_summary.reconcile": SimpleNamespace(
+                        reconcile_with_coverage=lambda *_: {"drifts": [], "clean_days": 365, "total_days": 365}
+                    ),
+                }
+                with (
+                    mock.patch.dict(sys.modules, modules),
+                    mock.patch.multiple(
+                        perf_parity, WAREHOUSES=(),
+                        resolve_warehouse=mock.Mock(return_value="Shop 1"),
+                        company_for_warehouse=mock.Mock(return_value="Company"),
+                        capture_precision_settings=mock.Mock(return_value=precision),
+                        audit_gp_coverage_rows=mock.Mock(return_value={"failures": []}),
+                        load_gp_coverage_invoice_rows=mock.Mock(return_value=[]),
+                        explain_query_offenses=mock.Mock(return_value=[]),
+                    ),
+                    mock.patch.object(perf_parity, "emit") as emit,
+                ):
+                    args = SimpleNamespace(gp_1y="none")
+                    if failure_kind:
+                        with self.assertRaises(perf_parity.ParityFailure):
+                            perf_parity.run_gp_parity(frappe, args)
+                    else:
+                        self.assertEqual(perf_parity.run_gp_parity(frappe, args)["failed_cases"], 0)
+
+                oracle_execute.assert_any_call({
+                    "company": "Company", "from_date": perf_parity.DATE_30D_FROM, "to_date": perf_parity.DATE_TO,
+                    "group_by": "Warehouse", "include_returned_invoices": 0,
+                })
+                self.assertEqual(oracle_execute.call_count, 9)
+                event = next(
+                    payload for (marker, payload), _ in emit.call_args_list
+                    if marker == "PARITY_GP_CASE" and payload["case"] == "30d-Warehouse-ret0"
+                )
+                self.assertEqual(event["status"], "fail" if failure_kind else "pass")
+                self.assertEqual(event.get("failure_kind"), failure_kind)
+                self.assertEqual(event["upstream_rows"], 1)
+                self.assertEqual(event["mismatches"], mismatch_count)
+                if failure_kind in ("fixture_not_ready", "gated"):
+                    self.assertEqual(event["reason"], response[2])
+                    self.assertEqual(event["upstream_total"], rows[-1])
+                summary = emit.call_args_list[-1].args[1]
+                self.assertEqual(emit.call_args_list[-1].args[0], "PARITY_GP_SUMMARY")
+                self.assertEqual(summary["fixture_not_ready_cases"], int(failure_kind == "fixture_not_ready"))
+                self.assertEqual(summary["gated_cases"], int(failure_kind == "gated"))
+                self.assertEqual(summary["mismatch_cases"], mismatch_count)
+
+    def test_semijoin_capture_accepts_gated_candidate_and_restores_sql(self):
+        execute = mock.Mock(return_value=([], [], "detail_input_rows_exceeds_sync_row_budget"))
+        module = "khitmee_ops.khitmee_ops.report.fast_gross_profit.fast_gross_profit"
+        sql = mock.Mock()
+        frappe = SimpleNamespace(_dict=dict, db=SimpleNamespace(sql=sql))
+        with mock.patch.dict(sys.modules, {module: SimpleNamespace(execute=execute)}):
+            result, elapsed, captured = perf_parity.run_fast_gross_profit_capture_semijoin(frappe, {})
+        self.assertIsInstance(result, UnavailableGrossProfit)
+        self.assertEqual(result.status, "gated")
+        self.assertEqual(captured, [])
+        self.assertGreaterEqual(elapsed, 0)
+        self.assertIs(frappe.db.sql, sql)
+
     def test_exact_warehouse_baseline_passes_at_oracle_tolerance(self):
         rows = warehouse_group_rows()
         self.assertEqual(compare(rows, copy.deepcopy(rows), tolerance=1e-7, compare_group_order=True), [])
@@ -337,6 +495,176 @@ class GrossProfitComparatorNegativeControlTests(unittest.TestCase):
         self.assertTrue(any(m["kind"] in {"invoice_bucket_order", "invoice_bucket_order_at_position"} for m in mismatches))
 
 
+class LinkedReturnReportOutputTests(unittest.TestCase):
+    MODES = ("Invoice", "Item Code", "Warehouse", "Monthly")
+
+    def _report_columns(self, mode):
+        key = {
+            "Invoice": "sales_invoice",
+            "Item Code": "item_code",
+            "Warehouse": "warehouse",
+            "Monthly": "monthly",
+        }[mode]
+        return [
+            {"fieldname": key, "label": key.replace("_", " ").title(), "fieldtype": "Data", "options": "", "width": 140},
+            {"fieldname": "selling_amount", "label": "Selling Amount", "fieldtype": "Currency", "options": "currency", "width": 120},
+            {"fieldname": "qty", "label": "Qty", "fieldtype": "Float", "options": "", "width": 90},
+        ]
+
+    def _report_rows(self, mode):
+        if mode == "Invoice":
+            return [
+                {"sales_invoice": "SI-LINKED", "indent": 0, "selling_amount": 75.0, "qty": 9.0},
+                {"sales_invoice": "ITEM-1", "parent_invoice": "SI-LINKED", "indent": 1, "selling_amount": 75.0, "qty": 9.0},
+                {"sales_invoice": "Total", "indent": 0, "selling_amount": 75.0, "qty": 9.0},
+            ]
+        label = {"Item Code": "ITEM-1", "Warehouse": "Shop 1", "Monthly": "Nov 2026"}[mode]
+        return [[label, 75.0, 9.0], ["Total", 75.0, 9.0]]
+
+    def _baseline_reports(self):
+        return {mode: (self._report_columns(mode), self._report_rows(mode)) for mode in self.MODES}
+
+    def _run_linked_return_verifier(self, mutation=None):
+        fixture = SimpleNamespace(
+            name="SI-LINKED",
+            company="Company",
+            from_date="2026-11-01",
+            to_date="2026-11-20",
+            warehouse="Shop 1",
+            sale_amount=100.0,
+            return_amount=-25.0,
+        )
+        stock_reports = self._baseline_reports()
+        fast_reports = copy.deepcopy(stock_reports)
+        if mutation == "detail_cell":
+            fast_reports["Invoice"][1][1]["selling_amount"] = 75.01
+        elif mutation == "total_cell":
+            fast_reports["Item Code"][1][-1][1] = 75.01
+        elif mutation == "column_metadata":
+            fast_reports["Warehouse"][0][0]["width"] = 141
+        elif mutation == "warehouse_total_only":
+            for reports in (stock_reports, fast_reports):
+                columns, rows = reports["Warehouse"]
+                reports["Warehouse"] = (columns, [copy.deepcopy(rows[-1])])
+        elif mutation == "warehouse_wrong_detail":
+            for reports in (stock_reports, fast_reports):
+                reports["Warehouse"][1][0][0] = "Other Warehouse"
+        elif mutation == "warehouse_prereturn_amount":
+            for reports in (stock_reports, fast_reports):
+                reports["Warehouse"][1][0][1] = 100.0
+
+        class FakeDB:
+            def __init__(self):
+                self.queries = []
+
+            def sql(self, query, *args, **kwargs):
+                self.queries.append(query)
+                if "SELECT sale.name" in query:
+                    return [fixture]
+                return []
+
+            def get_default(self, key):
+                return "3"
+
+        users = []
+        frappe = SimpleNamespace(_dict=dict, db=FakeDB(), set_user=users.append)
+        csv_modes = []
+
+        def stock_execute(filters):
+            return copy.deepcopy(stock_reports[filters["group_by"]])
+
+        def fast_execute(filters):
+            return copy.deepcopy(fast_reports[filters["group_by"]])
+
+        def fieldnames(columns):
+            return [column["fieldname"] for column in columns]
+
+        def headers(columns):
+            return [column["label"] for column in columns]
+
+        def row_values(row, fields):
+            if isinstance(row, dict):
+                return [row.get(field) for field in fields]
+            return list(row)
+
+        def write_csv_rows(path, columns, rows):
+            with path.open("w", newline="", encoding="utf-8") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(headers(columns))
+                fields = fieldnames(columns)
+                writer.writerows(row_values(row, fields) for row in rows)
+
+        def write_profit_csv(filters, path, invoice_ids=None):
+            self.assertEqual(invoice_ids, [fixture.name])
+            mode = filters["group_by"]
+            csv_modes.append(mode)
+            columns, rows = copy.deepcopy(fast_reports[mode])
+            write_csv_rows(path, columns, rows)
+            if mutation == "csv_bytes":
+                path.write_bytes(path.read_bytes() + b"\n")
+
+        modules = {
+            "erpnext.accounts.report.gross_profit.gross_profit": SimpleNamespace(execute=stock_execute),
+            "frappe.utils": SimpleNamespace(
+                cint=lambda value: int(value or 0),
+                flt=lambda value, precision=None: round(float(value or 0), precision if precision is not None else 2),
+            ),
+            "khitmee_ops.khitmee_ops.report.fast_gross_profit.fast_gross_profit": SimpleNamespace(
+                run_detail_gross_profit=fast_execute
+            ),
+            "khitmee_ops.profit_summary.eligibility": SimpleNamespace(
+                restricted_sales_invoice_match_conditions=lambda company: False
+            ),
+            "khitmee_ops.profit_summary.export_service": SimpleNamespace(
+                _column_fieldnames=fieldnames,
+                _column_headers=headers,
+                _row_values=row_values,
+                write_profit_csv=write_profit_csv,
+            ),
+        }
+        with (
+            mock.patch.dict(sys.modules, modules),
+            mock.patch.object(perf_parity, "restricted_parity_user", return_value=("unrestricted@example.com", True)),
+            mock.patch.object(perf_parity, "emit") as emit,
+        ):
+            cases = perf_parity.verify_linked_return_report_output(frappe)
+        return SimpleNamespace(cases=cases, emit=emit, users=users, csv_modes=csv_modes)
+
+    def test_warehouse_mode_requires_selected_post_return_detail(self):
+        mutations = (
+            ("warehouse_total_only", "stock emitted no detail row"),
+            ("warehouse_wrong_detail", "source warehouse or post-return selling amount differs"),
+            ("warehouse_prereturn_amount", "source warehouse or post-return selling amount differs"),
+        )
+        for mutation, message in mutations:
+            with self.subTest(mutation=mutation):
+                with self.assertRaisesRegex(perf_parity.ParityFailure, message):
+                    self._run_linked_return_verifier(mutation)
+
+    def test_output_compare_covers_columns_details_totals_and_csv_in_all_modes(self):
+        mutations = (
+            ("detail_cell", "rendered columns or rows"),
+            ("total_cell", "rendered columns or rows"),
+            ("column_metadata", "rendered columns or rows"),
+            ("csv_bytes", "CSV differs from the stock-rendered data"),
+        )
+        for mutation, message in mutations:
+            with self.subTest(mutation=mutation):
+                with self.assertRaisesRegex(perf_parity.ParityFailure, message):
+                    self._run_linked_return_verifier(mutation)
+
+        result = self._run_linked_return_verifier()
+        self.assertEqual(result.cases, 8)
+        events = [call.args[1] for call in result.emit.call_args_list if call.args[0] == "PARITY_GP_LINKED_RETURN_OUTPUT"]
+        self.assertEqual(
+            [event["case"] for event in events],
+            [f"linked-return-output:{actor}:{mode}" for actor in ("Administrator", "unrestricted") for mode in self.MODES],
+        )
+        self.assertTrue(all(event["rows_including_total"] > 1 for event in events), events)
+        self.assertIn("unrestricted@example.com", result.users)
+        self.assertEqual(result.csv_modes, list(self.MODES) * 2)
+
+
 class OracleSidecarRunnerTests(unittest.TestCase):
     def test_host_only_flags_are_not_forwarded(self):
         argv = ["--require-db", "--runner", "sidecar", "--sidecar-memory=2g", "--only", "gp", "--runner=exec"]
@@ -468,64 +796,128 @@ class OracleCacheAndTimingTests(unittest.TestCase):
         self.assertIn("--runner sidecar", err_buf.getvalue())
         inspect_mock.assert_not_called()
 
+    @unittest.skipUnless(os.name == "posix", "requires POSIX cache descriptors")
     def test_prepare_sidecar_oracle_cache_dir_permissions(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             cache_dir = Path(tmpdir) / "oracle-cache"
-            chown_calls = []
-            chmod_calls = []
+            cache_dir.mkdir()
+            manifest = cache_dir / "manifest.json"
+            manifest.write_text("{}", encoding="utf-8")
+            chowned = []
 
-            # Root path uses chown to target UID:GID.
-            perf_parity.prepare_sidecar_oracle_cache_dir(
-                cache_dir,
-                target_uid=1000,
-                target_gid=1000,
-                is_posix=True,
-                geteuid=lambda: 0,
-                chown_fn=lambda p, u, g: chown_calls.append((Path(p).name, u, g)),
-                chmod_fn=lambda p, m: chmod_calls.append((Path(p).name, m)),
-                access_fn=lambda p, mode: True,
-            )
-            self.assertEqual(len(chown_calls), 2)
-            self.assertTrue(all(mode == 0o750 for _name, mode in chmod_calls))
+            def record_chown(fd, uid, gid):
+                chowned.append((os.fstat(fd).st_ino, uid, gid))
+                real_fchown(fd, uid, gid)
 
-            # Matching non-root UID keeps safe permissions without chmod 0o777.
-            chown_calls.clear()
-            chmod_calls.clear()
-            perf_parity.prepare_sidecar_oracle_cache_dir(
-                cache_dir,
-                target_uid=1000,
-                target_gid=1000,
-                is_posix=True,
-                geteuid=lambda: 1000,
-                chown_fn=lambda p, u, g: chown_calls.append((Path(p).name, u, g)),
-                chmod_fn=lambda p, m: chmod_calls.append((Path(p).name, m)),
-                access_fn=lambda p, mode: True,
-            )
-            self.assertEqual(chown_calls, [])
-            self.assertEqual(chmod_calls, [])
+            real_fchown = os.fchown
+            uid, gid = os.getuid() or 1000, os.getegid()
+            with mock.patch.object(os, "geteuid", return_value=0), mock.patch.object(
+                os, "fchown", side_effect=record_chown
+            ):
+                perf_parity.prepare_sidecar_oracle_cache_dir(cache_dir, uid, gid)
 
-            # Mismatched non-root UID fails closed instead of chmod 0o777.
+            target_modes = {cache_dir: 0o750, cache_dir / "entries": 0o750, manifest: 0o640}
+            self.assertEqual(chowned, [(path.stat().st_ino, uid, gid) for path in target_modes])
+            for path, mode in target_modes.items():
+                info = path.stat()
+                self.assertEqual((info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)), (uid, gid, mode))
+
+            # A non-root caller with a different UID cannot prepare the mount.
+            with mock.patch.object(os, "geteuid", return_value=uid + 1):
+                with self.assertRaisesRegex(perf_parity.OracleCacheDriftError, "requires that UID or root"):
+                    perf_parity.prepare_sidecar_oracle_cache_dir(cache_dir, uid, gid)
+
+            with mock.patch.object(os, "geteuid", return_value=uid), mock.patch.object(
+                os, "fchown"
+            ) as fchown, mock.patch.object(os, "fchmod") as fchmod:
+                perf_parity.prepare_sidecar_oracle_cache_dir(cache_dir, uid, gid)
+                fchown.assert_not_called()
+                fchmod.assert_not_called()
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX cache descriptors")
+    def test_prepare_sidecar_oracle_cache_dir_rejects_unsafe_paths_before_mutation(self):
+        with tempfile.TemporaryDirectory() as tmpdir, mock.patch.object(
+            os, "geteuid", return_value=0
+        ), mock.patch.object(os, "fchown") as fchown, mock.patch.object(os, "fchmod") as fchmod:
+            for unsafe in ("/tmp", "/var/tmp", "/"):
+                with self.subTest(unsafe=unsafe):
+                    with self.assertRaisesRegex(perf_parity.OracleCacheDriftError, "shared/system directory"):
+                        perf_parity.prepare_sidecar_oracle_cache_dir(unsafe)
+
+            for mode in (0o1755, 0o777):
+                with self.subTest(mode=oct(mode)):
+                    unsafe = Path(tmpdir) / f"cache-{mode}"
+                    unsafe.mkdir()
+                    unsafe.chmod(mode)
+                    with self.assertRaises(perf_parity.OracleCacheDriftError):
+                        perf_parity.prepare_sidecar_oracle_cache_dir(unsafe)
+                    self.assertFalse((unsafe / "entries").exists())
+            real_cache = Path(tmpdir) / "cache"
+            real_cache.mkdir()
+            cache_link = Path(tmpdir) / "cache-link"
+            cache_link.symlink_to(real_cache, target_is_directory=True)
             with self.assertRaises(perf_parity.OracleCacheDriftError):
-                perf_parity.prepare_sidecar_oracle_cache_dir(
-                    cache_dir,
-                    target_uid=1000,
-                    target_gid=1000,
-                    is_posix=True,
-                    geteuid=lambda: 1001,
-                    chown_fn=lambda p, u, g: chown_calls.append((Path(p).name, u, g)),
-                    chmod_fn=lambda p, m: chmod_calls.append((Path(p).name, m)),
-                    access_fn=lambda p, mode: True,
-                )
+                perf_parity.prepare_sidecar_oracle_cache_dir(cache_link)
+            self.assertFalse((real_cache / "entries").exists())
+            fchown.assert_not_called()
+            fchmod.assert_not_called()
 
-            # Unwritable directory fails closed.
-            with self.assertRaises(perf_parity.OracleCacheDriftError):
-                perf_parity.prepare_sidecar_oracle_cache_dir(
-                    cache_dir,
-                    is_posix=True,
-                    geteuid=lambda: 1001,
-                    chmod_fn=lambda p, m: None,
-                    access_fn=lambda p, mode: False,
-                )
+    def test_root_cache_preparation_requires_no_follow_support(self):
+        with tempfile.TemporaryDirectory() as tmpdir, mock.patch.object(
+            os, "geteuid", return_value=0, create=True
+        ), mock.patch.object(os, "O_NOFOLLOW", 0, create=True):
+            cache_dir = Path(tmpdir) / "oracle-cache"
+            with self.assertRaisesRegex(perf_parity.OracleCacheDriftError, "POSIX descriptor support"):
+                perf_parity.prepare_sidecar_oracle_cache_dir(cache_dir)
+            self.assertFalse(cache_dir.exists())
+
+    @unittest.skipUnless(os.name == "nt", "exercises unprivileged Windows cache preparation")
+    def test_windows_cache_preparation_creates_entries(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache_dir = Path(tmpdir) / "oracle-cache"
+            self.assertEqual(perf_parity.prepare_sidecar_oracle_cache_dir(cache_dir), str(cache_dir.resolve()))
+            self.assertTrue((cache_dir / "entries").is_dir())
+
+    def _assert_linked_cache_child_rejected(self, child, link_kind):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache_dir = Path(tmpdir) / "oracle-cache"
+            cache_dir.mkdir()
+            outside = Path(tmpdir) / "outside"
+            if child == "entries":
+                outside.mkdir(mode=0o755)
+            else:
+                outside.write_text("outside cache", encoding="utf-8")
+                outside.chmod(0o644)
+
+            link = cache_dir / child
+            if link_kind == "symlink":
+                link.symlink_to(outside, target_is_directory=child == "entries")
+            else:
+                os.link(outside, link)
+
+            before = outside.stat()
+            with mock.patch.object(os, "geteuid", return_value=0), mock.patch.object(
+                os, "fchown", wraps=os.fchown
+            ) as fchown, mock.patch.object(os, "fchmod", wraps=os.fchmod) as fchmod:
+                with self.assertRaises(perf_parity.OracleCacheDriftError):
+                    perf_parity.prepare_sidecar_oracle_cache_dir(cache_dir, os.getuid(), os.getgid())
+                fchown.assert_not_called()
+                fchmod.assert_not_called()
+            self.assertEqual(outside.stat(), before)
+            if child == "manifest.json":
+                self.assertEqual(outside.read_text(encoding="utf-8"), "outside cache")
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX cache descriptors")
+    def test_root_cache_preparation_rejects_entries_symlink(self):
+        self._assert_linked_cache_child_rejected("entries", "symlink")
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX cache descriptors")
+    def test_root_cache_preparation_rejects_manifest_symlink(self):
+        self._assert_linked_cache_child_rejected("manifest.json", "symlink")
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX cache descriptors")
+    def test_root_cache_preparation_rejects_manifest_hardlink(self):
+        self._assert_linked_cache_child_rejected("manifest.json", "hardlink")
 
     def test_external_oracle_manifest_and_fail_closed_checks(self):
         with tempfile.TemporaryDirectory() as tmpdir:

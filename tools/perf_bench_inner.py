@@ -28,6 +28,8 @@ import sys
 import time
 from typing import Any
 
+from perf_gp_result import UnavailableGrossProfit, build_report_runner_source, classify_gross_profit_result
+
 PROJECT = "khitmee-perf"
 FORBIDDEN_PROJECT = "khitmee-erpnext"
 BENCH_PYTHON = "/home/frappe/frappe-bench/env/bin/python"
@@ -162,6 +164,27 @@ def _percentile(sorted_vals: list[float], pct: float) -> float:
         return sorted_vals[lo]
     frac = rank - lo
     return sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * frac
+
+
+def unavailable_report_measurement(reason: str, rss_before: float | None, rss_after: float | None) -> dict[str, Any]:
+    return {
+        "unavailable": True,
+        "reason": reason,
+        "wall_ms": None,
+        "sql_count": None,
+        "sql_ms": None,
+        "top_sql_templates": [],
+        "cprofile_top": [],
+        "cprofile_self_top": [],
+        "row_count": 0,
+        "rss_before_mib": rss_before,
+        "rss_after_mib": rss_after,
+        "rss_delta_mib": (
+            round(rss_after - rss_before, 3)
+            if (rss_before is not None and rss_after is not None)
+            else None
+        ),
+    }
 
 
 def compute_latency_stats(samples_ms: list[float]) -> dict[str, Any]:
@@ -632,12 +655,15 @@ def run_inside_backend(args: argparse.Namespace) -> int:
                 with sql_prof:
                     gp_profiler.enable()
                     try:
-                        gp_result = fast_gp_execute(frappe._dict(dict(flt)))
-                        rows = gp_result[1] if isinstance(gp_result, (list, tuple)) and len(gp_result) >= 2 else []
+                        gp_result = classify_gross_profit_result(fast_gp_execute(frappe._dict(dict(flt))))
                     finally:
                         gp_profiler.disable()
                 wall_ms = round((time.perf_counter() - t0) * 1000.0, 3)
                 rss_after = current_rss_mib()
+                if isinstance(gp_result, UnavailableGrossProfit):
+                    benchmarks[label] = unavailable_report_measurement(gp_result.reason, rss_before, rss_after)
+                    continue
+                rows = gp_result.rows
                 if label == "fast_gp_invoice_detail_50":
                     rows = list(rows or [])[:INVOICE_DETAIL_PAGE_LIMIT]
                 benchmarks[label] = {
@@ -709,7 +735,7 @@ def host_exec(args: argparse.Namespace, argv: list[str]) -> int:
         inner_argv.append(token)
 
     command = build_exec_command(project, inner_argv)
-    source = Path(__file__).read_bytes()
+    source = build_report_runner_source(Path(__file__), ("perf_gp_result",))
     proc = subprocess.run(command, input=source, stdout=subprocess.PIPE, stderr=None)
     if proc.returncode != 0:
         sys.stdout.buffer.write(proc.stdout)

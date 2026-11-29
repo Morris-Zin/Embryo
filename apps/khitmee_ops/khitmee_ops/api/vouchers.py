@@ -1,5 +1,6 @@
 import random
 import time
+from contextlib import nullcontext
 
 import frappe
 from frappe import _
@@ -7,6 +8,9 @@ from frappe.utils import cint, cstr, flt, nowdate, nowtime, random_string
 
 from erpnext.stock.doctype.stock_entry.stock_entry import make_stock_in_entry
 from erpnext.stock.get_item_details import get_conversion_factor
+
+from khitmee_ops.api import sale_posting
+from khitmee_ops.api.invoice_series import counter_series_reservation
 
 from khitmee_ops.api.payloads import (
 	RECEIPT_PRINTER_TYPES,
@@ -16,12 +20,23 @@ from khitmee_ops.api.payloads import (
 	request_fingerprint,
 )
 from khitmee_ops.api.stock_locks import (
+	StockLockRestart,
+	acquire_stock_plan,
 	clear_transaction_stock_locks,
+	document_bin_pairs,
+	document_item_codes,
 	lock_stock_coordinates,
+	plan_stock_locks,
 	sale_bin_pairs,
+	set_stock_retry_items,
+	stock_attempt_pending,
+	stock_lock_protocol,
+	stock_retry_items,
 	transfer_bin_pairs,
 )
 from khitmee_ops.api.voucher_fastpath import (
+	LegacyItemLinkSeed,
+	cache_locked_item_links,
 	proven_empty_future_sle_fastpath,
 	voucher_transaction_read_cache,
 )
@@ -114,12 +129,13 @@ def _item_permission_restrictions_active():
 	)
 
 
-def _validate_items(items):
+def _validate_items(items, *, check_permissions=True):
 	if not isinstance(items, list | tuple) or not items:
 		frappe.throw(_("At least one item is required"))
 
-	frappe.has_permission("Item", ptype="read", throw=True)
-	check_per_item = _item_permission_restrictions_active()
+	if check_permissions:
+		frappe.has_permission("Item", ptype="read", throw=True)
+	check_per_item = check_permissions and _item_permission_restrictions_active()
 
 	cleaned = []
 	permitted_item_codes = set()
@@ -230,16 +246,28 @@ def _wait_for_idempotent_document(key, fingerprint, attempts=10):
 
 def _execute_with_deadlock_retry(callable_fn, retries=3):
 	deadlock_exc = getattr(frappe, "QueryDeadlockError", None)
-	for attempt in range(retries + 1):
-		try:
-			return callable_fn()
-		except Exception as exc:
-			if deadlock_exc is not None and isinstance(exc, deadlock_exc) and attempt < retries:
+	previous_items = stock_retry_items()
+	try:
+		for attempt in range(retries + 1):
+			try:
+				return callable_fn()
+			except Exception as exc:
+				lock_restart = isinstance(exc, StockLockRestart) and getattr(exc, "retryable", False)
+				deadlocked = (
+					deadlock_exc is not None and isinstance(exc, deadlock_exc)
+					and (stock_lock_protocol() == "legacy" or getattr(exc, "khitmee_retryable", False))
+				)
+				if attempt == retries or not (lock_restart or deadlocked):
+					raise
 				frappe.db.rollback()
+				if stock_attempt_pending():
+					raise
+				if lock_restart:
+					set_stock_retry_items(stock_retry_items() | exc.items)
 				base_delay = min(0.02 * (2**attempt), 0.16)
 				time.sleep(random.uniform(base_delay, min(base_delay * 2, 0.25)))
-				continue
-			raise
+	finally:
+		set_stock_retry_items(previous_items)
 
 
 def _cache_client():
@@ -318,7 +346,7 @@ def _bind_reservation(key, reference_doctype, reference_name):
 
 
 def _run_idempotent(
-	client_voucher_id, voucher_kind, reference_doctype, fingerprint, create_document, prepare=None
+	client_voucher_id, voucher_kind, reference_doctype, fingerprint, create_document, prepare=None, on_conflict=None
 ):
 	key = idempotency_key(voucher_kind, client_voucher_id, user=frappe.session.user)
 
@@ -333,13 +361,17 @@ def _run_idempotent(
 	# Clear any REPEATABLE READ MVCC snapshot opened by pre-lock reads ONLY when
 	# the outer transaction has no uncommitted writes; otherwise fail closed by
 	# passing fresh_snapshot=False so the future-SLE fastpath is disabled safely.
-	fresh_snapshot = cint(getattr(frappe.db, "transaction_writes", 0)) == 0
+	fresh_snapshot = (
+		cint(getattr(frappe.db, "transaction_writes", 0)) == 0 and not stock_attempt_pending()
+	)
 	if fresh_snapshot:
 		frappe.db.rollback()
 		clear_transaction_stock_locks()
 
 	lock = _acquire_idempotency_lock(key)
 	if lock is None:
+		if on_conflict and (result := on_conflict()):
+			return result, False
 		if doc := _wait_for_idempotent_document(key, fingerprint):
 			return doc, False
 		frappe.throw(
@@ -356,6 +388,8 @@ def _run_idempotent(
 			# Another transaction committed or reserved this key first; inspect existing row.
 			_release_lock(lock)
 			lock_handled = True
+			if on_conflict and (result := on_conflict()):
+				return result, False
 			if doc := _wait_for_idempotent_document(key, fingerprint):
 				return doc, False
 			frappe.throw(
@@ -364,7 +398,16 @@ def _run_idempotent(
 				)
 			)
 
-		doc = create_document(prepared, fresh_snapshot) if callable(prepare) else create_document()
+		try:
+			doc = create_document(prepared, fresh_snapshot) if callable(prepare) else create_document()
+		except StockLockRestart as exc:
+			exc.retryable = fresh_snapshot and callable(prepare)
+			raise
+		except Exception as exc:
+			deadlock = getattr(frappe, "QueryDeadlockError", None)
+			if deadlock is not None and isinstance(exc, deadlock):
+				exc.khitmee_retryable = fresh_snapshot and callable(prepare)
+			raise
 		_bind_reservation(key, doc.doctype, doc.name)
 		_release_lock_after_transaction(lock)
 		lock_handled = True
@@ -462,14 +505,36 @@ def _sales_invoice_payments_match_total(doc, total):
 	)
 
 
-def _prepare_sale_metadata(warehouse, customer, price_list, payment_mode):
+def _prepare_sale_metadata(warehouse, customer, price_list, payment_mode, cleaned_items):
 	warehouse_row = _validate_warehouse(warehouse, _("Warehouse"))
 	_validate_sale_inputs(customer, price_list, payment_mode)
+	pairs = sale_bin_pairs(warehouse, cleaned_items, company=warehouse_row.company, is_pos=bool(payment_mode))
+	plan = (
+		plan_stock_locks(
+			pairs,
+			ordinary_sale=pairs == transfer_bin_pairs(warehouse, warehouse, cleaned_items),
+			company=warehouse_row.company,
+		)
+		if stock_lock_protocol() == "adr0003"
+		else None
+	)
+	# App discovery can read the database. Do it in advisory preflight so
+	# the normal rollback still precedes the posting transaction's locks.
+	capture_item_links = (
+		plan is None
+		and getattr(frappe.db, "db_type", None) == "mariadb"
+		and cint((getattr(frappe, "conf", None) or {}).get("khitmee_legacy_item_link_cache"))
+		# Extra apps can extend the child-level validation walk with writes.
+		and set(frappe.get_installed_apps()) <= {"frappe", "erpnext", "khitmee_ops"}
+	)
 	return {
 		"company": warehouse_row.company,
 		"company_currency": frappe.get_cached_value("Company", warehouse_row.company, "default_currency"),
 		"customer_currency": frappe.get_cached_value("Customer", customer, "default_currency"),
 		"price_list_currency": frappe.get_cached_value("Price List", price_list, "currency"),
+		"stock_pairs": pairs,
+		"stock_plan": plan,
+		"capture_item_links": capture_item_links,
 	}
 
 
@@ -483,10 +548,14 @@ def _create_sales_invoice(
 	override_rate,
 	prepared=None,
 	fresh_snapshot=True,
+	check_scope=None,
+	allow_independent_series=True,
 ):
-	meta = prepared if prepared is not None else _prepare_sale_metadata(
-		warehouse, customer, price_list, payment_mode
-	)
+	if prepared is None:
+		prepared = _prepare_sale_metadata(warehouse, customer, price_list, payment_mode, cleaned_items)
+		# The preflight opened a read snapshot before we acquired stock locks.
+		fresh_snapshot = False
+	meta = prepared
 	company = meta["company"]
 	company_currency = meta["company_currency"]
 	customer_currency = meta["customer_currency"]
@@ -504,9 +573,18 @@ def _create_sales_invoice(
 			item["rate"] = row["rate"]
 		invoice_items.append(item)
 
-	lock_result = lock_stock_coordinates(sale_bin_pairs(warehouse, cleaned_items))
+	plan = meta.get("stock_plan")
+	if plan is not None:
+		lock_result = acquire_stock_plan(plan, fresh_snapshot=fresh_snapshot)
+	elif fresh_snapshot and meta.get("capture_item_links"):
+		lock_result = lock_stock_coordinates(meta["stock_pairs"], capture_item_links=True)
+	else:
+		lock_result = lock_stock_coordinates(meta["stock_pairs"])
+	legacy_item_links = LegacyItemLinkSeed.capture(lock_result.get("legacy_item_link_rows"))
 	posting_date = nowdate()
 	posting_time = nowtime()
+	if check_scope:
+		check_scope(posting_date)
 
 	invoice_payload = {
 		"doctype": "Sales Invoice",
@@ -528,6 +606,7 @@ def _create_sales_invoice(
 		invoice_payload["price_list_currency"] = price_list_currency or company_currency
 	doc = frappe.get_doc(invoice_payload)
 	doc.flags.ignore_pos_profile = True
+	doc.flags.khitmee_stock_prelocked = True
 	if payment_mode:
 		doc.flags.khitmee_counter_autopay = True
 	if override_rate:
@@ -536,8 +615,22 @@ def _create_sales_invoice(
 	doc.docstatus = 1
 	item_codes = [row["item_code"] for row in cleaned_items]
 	with (
-		voucher_transaction_read_cache(doc, item_codes=item_codes, locked_pairs=lock_result["pairs"]),
-		proven_empty_future_sle_fastpath(doc, lock_result["pairs"], enabled=fresh_snapshot),
+		cache_locked_item_links(lock_result.get("item_link_rows") if fresh_snapshot else ()),
+		voucher_transaction_read_cache(
+			doc,
+			item_codes=item_codes if plan is None else (),
+			locked_pairs=lock_result["pairs"] if plan is None else (),
+			locked_bins=lock_result["bins"],
+			fresh_snapshot=fresh_snapshot,
+			legacy_item_links=legacy_item_links,
+		),
+		# Cancellation and repost can write SLEs before taking a Bin lock
+		# in either protocol. Leave the absence proof off until qualified.
+		proven_empty_future_sle_fastpath(doc, lock_result["pairs"], enabled=False),
+		(
+			counter_series_reservation(doc, client_voucher_id, fresh_snapshot=fresh_snapshot)
+			if allow_independent_series else nullcontext()
+		),
 	):
 		doc.insert()
 	return doc
@@ -610,6 +703,13 @@ def sync_counter_autopay_payment(doc, method=None):
 		doc.validate_pos_paid_amount()
 
 
+def _check_sale_permissions(override_rate):
+	frappe.has_permission("Sales Invoice", ptype="create", throw=True)
+	frappe.has_permission("Sales Invoice", ptype="submit", throw=True)
+	if override_rate:
+		frappe.has_permission("Sales Invoice", ptype="write", throw=True)
+
+
 @frappe.whitelist(methods=["POST"])
 def submit_sale(
 	client_voucher_id,
@@ -620,6 +720,8 @@ def submit_sale(
 	payment_mode=None,
 	printer_type="voucher",
 	override_rate=False,
+	displayed_terms=None,
+	corrects_client_voucher_id=None,
 ):
 	"""Submit a counter sale.
 
@@ -628,21 +730,23 @@ def submit_sale(
 	override_rate is explicitly flagged AND the user may edit selling prices.
 	"""
 	_require_logged_in()
-	frappe.has_permission("Sales Invoice", ptype="create", throw=True)
-	frappe.has_permission("Sales Invoice", ptype="submit", throw=True)
-
 	override_rate = _truthy(override_rate)
-	if override_rate:
-		frappe.has_permission("Sales Invoice", ptype="write", throw=True)
-
 	try:
-		normalize_client_voucher_id(client_voucher_id)
+		client_voucher_id = normalize_client_voucher_id(client_voucher_id)
+		if corrects_client_voucher_id:
+			corrects_client_voucher_id = normalize_client_voucher_id(corrects_client_voucher_id)
 		items = frappe.parse_json(items)
 		_validate_printer_type(printer_type)
 	except ValueError as exc:
 		frappe.throw(str(exc), frappe.ValidationError)
 
-	cleaned_items = _validate_items(items)
+	key = idempotency_key("sale", client_voucher_id, user=frappe.session.user)
+	queued = sale_posting.request_for_key(key)
+	if queued:
+		cleaned_items = _validate_items(items, check_permissions=False)
+	else:
+		_check_sale_permissions(override_rate)
+		cleaned_items = _validate_items(items)
 	fingerprint = request_fingerprint(
 		customer=customer,
 		warehouse=warehouse,
@@ -650,6 +754,20 @@ def submit_sale(
 		payment_mode=payment_mode,
 		items=cleaned_items,
 	)
+	sale = {"client_voucher_id": client_voucher_id, "warehouse": warehouse, "customer": customer,
+		"price_list": price_list, "payment_mode": payment_mode, "printer_type": printer_type,
+		"override_rate": override_rate, "items": cleaned_items}
+	if queued:
+		return sale_posting.replay(queued, fingerprint, sale, displayed_terms, corrects_client_voucher_id)
+	background_enabled = sale_posting.enabled()
+	if background_enabled and len(cleaned_items) >= 100:
+		return sale_posting.accept(key, fingerprint, sale, displayed_terms, corrects_client_voucher_id)
+
+	def queued_on_conflict():
+		frappe.db.rollback()
+		if request := sale_posting.request_for_key(key):
+			return sale_posting.replay(request, fingerprint, sale, displayed_terms, corrects_client_voucher_id)
+		return None
 
 	doc, _created = _execute_with_deadlock_retry(
 		lambda: _run_idempotent(
@@ -668,11 +786,23 @@ def submit_sale(
 				prepared=prepared,
 				fresh_snapshot=fresh_snapshot,
 			),
-			prepare=lambda: _prepare_sale_metadata(warehouse, customer, price_list, payment_mode),
+			prepare=lambda: _prepare_sale_metadata(warehouse, customer, price_list, payment_mode, cleaned_items),
+			on_conflict=queued_on_conflict if background_enabled else None,
 		)
 	)
+	if isinstance(doc, dict):
+		return doc
 	_check_voucher_read_permission(doc)
 	return _sale_response(doc, printer_type)
+
+
+@frappe.whitelist(methods=["GET"])
+def get_sale_status(client_voucher_id):
+	_require_logged_in()
+	try:
+		return sale_posting.status(client_voucher_id)
+	except ValueError as exc:
+		frappe.throw(str(exc), frappe.ValidationError)
 
 
 def _transfer_receipt_lines(doc):
@@ -716,21 +846,30 @@ def _transfer_response(doc, printer_type):
 	}
 
 
-def _prepare_direct_transfer_metadata(source_warehouse, target_warehouse):
+def _prepare_direct_transfer_metadata(source_warehouse, target_warehouse, cleaned_items=()):
 	source_row = _validate_warehouse(source_warehouse, _("Source Warehouse"))
 	_validate_warehouse(target_warehouse, _("Target Warehouse"))
-	return {"company": source_row.company}
+	plan = (
+		plan_stock_locks(transfer_bin_pairs(source_warehouse, target_warehouse, cleaned_items))
+		if stock_lock_protocol() == "adr0003"
+		else None
+	)
+	return {"company": source_row.company, "stock_plan": plan}
 
 
 def _create_direct_or_dispatch_transfer(
 	source_warehouse, target_warehouse, transfer_mode, cleaned_items, prepared=None, fresh_snapshot=True
 ):
-	meta = prepared if prepared is not None else _prepare_direct_transfer_metadata(
-		source_warehouse, target_warehouse
-	)
+	if prepared is None:
+		prepared = _prepare_direct_transfer_metadata(source_warehouse, target_warehouse, cleaned_items)
+		fresh_snapshot = False
+	meta = prepared
 
-	lock_result = lock_stock_coordinates(
-		transfer_bin_pairs(source_warehouse, target_warehouse, cleaned_items)
+	plan = meta.get("stock_plan")
+	lock_result = (
+		acquire_stock_plan(plan, fresh_snapshot=fresh_snapshot)
+		if plan is not None
+		else lock_stock_coordinates(transfer_bin_pairs(source_warehouse, target_warehouse, cleaned_items))
 	)
 	posting_date = nowdate()
 	posting_time = nowtime()
@@ -760,10 +899,15 @@ def _create_direct_or_dispatch_transfer(
 		}
 	)
 	doc.docstatus = 1
+	if plan is not None:
+		doc.flags.khitmee_stock_prelocked = True
 	item_codes = [row["item_code"] for row in cleaned_items]
 	with (
-		voucher_transaction_read_cache(doc, item_codes=item_codes, locked_pairs=lock_result["pairs"]),
-		proven_empty_future_sle_fastpath(doc, lock_result["pairs"], enabled=fresh_snapshot),
+		voucher_transaction_read_cache(
+			doc, item_codes=item_codes, locked_pairs=lock_result["pairs"] if plan is None else (),
+			fresh_snapshot=fresh_snapshot,
+		),
+		proven_empty_future_sle_fastpath(doc, lock_result["pairs"], enabled=False),
 	):
 		doc.insert()
 	return doc
@@ -788,7 +932,7 @@ def _is_tracked_row(row_data):
 	)
 
 
-def _create_receive_transfer(
+def _prepare_receive_transfer(
 	source_warehouse, target_warehouse, outgoing_stock_entry, cleaned_items
 ):
 	if not outgoing_stock_entry or not frappe.db.exists("Stock Entry", outgoing_stock_entry):
@@ -866,9 +1010,26 @@ def _create_receive_transfer(
 	mapped.items = []
 	for row_data in new_rows:
 		mapped.append("items", row_data)
-	lock_stock_coordinates(transfer_bin_pairs(source_warehouse, target_warehouse, new_rows))
-	mapped.posting_date = nowdate()
-	mapped.posting_time = nowtime()
+	mapped.to_warehouse = target_warehouse
+	mapped.from_warehouse = source_warehouse
+	return mapped
+
+
+def _create_receive_transfer(
+	source_warehouse, target_warehouse, outgoing_stock_entry, cleaned_items, *, plan=None, fresh_snapshot=False
+):
+	if plan is not None:
+		acquire_stock_plan(plan, fresh_snapshot=fresh_snapshot)
+		posting_date, posting_time = nowdate(), nowtime()
+	mapped = _prepare_receive_transfer(source_warehouse, target_warehouse, outgoing_stock_entry, cleaned_items)
+	if plan is None:
+		lock_stock_coordinates(document_bin_pairs(mapped), document_item_codes(mapped))
+		posting_date, posting_time = nowdate(), nowtime()
+	else:
+		lock_stock_coordinates(document_bin_pairs(mapped), document_item_codes(mapped), require_prelocked=True)
+		mapped.flags.khitmee_stock_prelocked = True
+	mapped.posting_date = posting_date
+	mapped.posting_time = posting_time
 	mapped.set_posting_time = 1
 	mapped.to_warehouse = target_warehouse
 	mapped.from_warehouse = source_warehouse
@@ -897,7 +1058,8 @@ def _create_transfer(
 		)
 	if transfer_mode == "receive":
 		return _create_receive_transfer(
-			source_warehouse, target_warehouse, outgoing_stock_entry, cleaned_items
+			source_warehouse, target_warehouse, outgoing_stock_entry, cleaned_items,
+			plan=prepared.get("stock_plan") if prepared else None, fresh_snapshot=fresh_snapshot,
 		)
 	frappe.throw(_("transfer_mode must be direct, dispatch, or receive"))
 
@@ -933,10 +1095,14 @@ def submit_transfer(
 	)
 
 	prepare_fn = (
-		(lambda: _prepare_direct_transfer_metadata(source_warehouse, target_warehouse))
+		(lambda: _prepare_direct_transfer_metadata(source_warehouse, target_warehouse, cleaned_items))
 		if transfer_mode in {"direct", "dispatch"}
 		else None
 	)
+	if transfer_mode == "receive" and stock_lock_protocol() == "adr0003":
+		def prepare_fn():
+			doc = _prepare_receive_transfer(source_warehouse, target_warehouse, outgoing_stock_entry, cleaned_items)
+			return {"stock_plan": plan_stock_locks(document_bin_pairs(doc), document_item_codes(doc))}
 	doc, _created = _execute_with_deadlock_retry(
 		lambda: _run_idempotent(
 			client_voucher_id,
