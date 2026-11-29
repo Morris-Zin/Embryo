@@ -425,11 +425,13 @@ def prepare_save_probe(session: requests.Session, base: str, seed: int) -> dict:
             visible = [f for f in fields if f.get("fieldtype") not in LAYOUT_TYPES and not f.get("hidden")]
             if any(f.get("fieldtype") not in SUPPORTED_FIELD_TYPES for f in visible):
                 continue
+            autoname = meta.get("autoname") or ""
+            autoname_target = autoname[6:] if autoname.startswith("field:") else ""
             editable = next((
                 f for f in visible
                 if f.get("fieldtype") in {"Data", "Small Text", "Text"}
                 and not f.get("reqd") and not f.get("read_only") and not f.get("set_only_once") and not f.get("is_virtual")
-                and f.get("fieldname") not in {"naming_series", "amended_from"}
+                and f.get("fieldname") not in {"naming_series", "amended_from", autoname_target}
                 and f.get("label")
             ), None)
             if not editable:
@@ -471,6 +473,8 @@ def run_save_probe(session: requests.Session, base: str, username: str, password
             {"type": "wait", "ms": 2200},
         ]
         result = capture_native(port, "frappe-list", "save-probe", out, actions)
+        (out / "capture-stdout.log").write_text(result.stdout or "")
+        (out / "capture-stderr.log").write_text(result.stderr or "")
         remote = session.get(
             base + "/api/resource/" + urllib.parse.quote(doctype, safe="") + "/" + urllib.parse.quote(docname, safe=""),
             timeout=10,
@@ -726,7 +730,7 @@ def main() -> int:
     for mutation_case in selected:
         mutation = mutation_round_trip(session, base, username, password, exe, {
             "doctype": mutation_case["name"], "document": mutation_case["document"],
-        }, out, 49950)
+        }, out, free_port())
         if mutation.get("passed") or mutation.get("error") != "no mutable scalar field":
             break
 
