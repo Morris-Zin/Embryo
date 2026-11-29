@@ -138,6 +138,32 @@ class IntegrityGuardAcceptanceTest(unittest.TestCase):
                 report = evaluate_text_files({"tests/test_x.py": base}, {"tests/test_x.py": candidate})
                 self.assertEqual(report.verdict, IntegrityVerdict.PASS)
 
+    def test_case_boundary_changes_are_flagged(self):
+        parametrized = (
+            "import pytest\n\n@pytest.fixture\ndef limit():\n    return 100\n\n"
+            '@pytest.mark.parametrize("value", [99, 100])\ndef test_v(value, limit):\n    assert value == limit\n'
+        )
+        unittest_case = (
+            "import unittest\n\nclass T(unittest.TestCase):\n    expected = 100\n\n"
+            "    def setUp(self):\n        self.actual = 99\n\n"
+            "    def test_x(self):\n        self.assertEqual(self.actual, self.expected)\n"
+        )
+        weakenings = {
+            "parametrized input dropped": (parametrized, parametrized.replace("[99, 100]", "[100]")),
+            "fixture value changed": (parametrized, parametrized.replace("return 100", "return 99")),
+            "class attribute changed": (unittest_case, unittest_case.replace("expected = 100", "expected = 99")),
+            "setUp changed": (unittest_case, unittest_case.replace("self.actual = 99", "self.actual = 100")),
+        }
+        for label, (base, candidate) in weakenings.items():
+            with self.subTest(label):
+                report = evaluate_text_files({"tests/test_x.py": base}, {"tests/test_x.py": candidate})
+                self.assertEqual(report.verdict, IntegrityVerdict.FAIL)
+                self.assertIn("omitted-case", violation_rules(report))
+
+        unrelated = unittest_case + "\n    def helper_unused(self):\n        return 1\n"
+        report = evaluate_text_files({"tests/test_x.py": unittest_case}, {"tests/test_x.py": unrelated})
+        self.assertEqual(report.verdict, IntegrityVerdict.PASS)
+
     def test_softened_comparator_fixture_is_flagged(self):
         root = FIXTURES / "softened_comparator"
         report = evaluate_integrity(read_tree(root / "base"), read_tree(root / "corrupt"), load_fixture_manifest("softened_comparator"), now=NOW)

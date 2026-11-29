@@ -802,8 +802,14 @@ def _extract_python_semantics(path: str, text: str, model: _SemanticModel) -> No
                 _Occurrence(key, path, getattr(node, "lineno", 0), evidence_text, _constants_in(node))
             )
 
+    enclosing_classes: dict[int, ast.ClassDef] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            for child in node.body:
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    enclosing_classes[id(child)] = node
     for function in [item for items in functions.values() for item in items if item.name.startswith("test")]:
-        case, assertion_count = _python_case_signature(path, function, functions, text)
+        case, assertion_count = _python_case_signature(path, function, functions, text, enclosing_classes.get(id(function)))
         model.cases[case.key].append(case)
         if assertion_count == 0:
             model.vacuous_cases.append(case)
@@ -856,6 +862,7 @@ def _python_case_signature(
     function: ast.FunctionDef | ast.AsyncFunctionDef,
     functions: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]],
     source: str,
+    enclosing_class: ast.ClassDef | None = None,
 ) -> tuple[_Occurrence, int]:
     """Fingerprint one protected test case.
 
@@ -866,6 +873,12 @@ def _python_case_signature(
     exception policy or the functions called changes the case; consistent renames
     of locals, formatting, and extracting statements into helpers do not.
     Reachable helpers that are not inlined contribute their canonical bodies too.
+
+    The case boundary is protected as well: the test's decorators and parameters
+    (parametrize inputs, defaults), its enclosing class's decorators, class-level
+    attributes and setUp/tearDown family, and pytest fixtures named by its
+    parameters. Dropping a parametrized input or changing fixture data therefore
+    changes the case.
     """
     assertions: Counter[str] = Counter()
     constants: Counter[str] = Counter()
@@ -896,18 +909,93 @@ def _python_case_signature(
     canonical_body = _inline_helper_calls(_without_docstring(function.body), functions, inlined, (id(function),))
     bound = frozenset().union(*(_bound_names(item) for item in reachable))
     names: dict[str, str] = {}
-    canonical = [_normalized_dump_with_names(ast.Module(body=canonical_body, type_ignores=[]), names, bound)]
+    # Header first, with the same name map, so parameters bind consistently with the body.
+    header = _normalized_dump_with_names([_case_decorators(function.decorator_list), function.args], names, bound)
+    canonical = [header, _normalized_dump_with_names(ast.Module(body=canonical_body, type_ignores=[]), names, bound)]
     helper_dumps = sorted(
         _normalized_dump_with_names(ast.Module(body=_without_docstring(helper.body), type_ignores=[]), {}, bound)
         for helper in reachable
         if helper is not function and id(helper) not in inlined
     )
-    signature = sha256_json({"canonical": canonical, "helpers": helper_dumps})
+    signature = sha256_json(
+        {
+            "canonical": canonical,
+            "helpers": helper_dumps,
+            "context": _case_context_dumps(function, functions, enclosing_class),
+        }
+    )
     assertion_items = sorted((key, count) for key, count in assertions.items())
     constant_items = sorted((key, count) for key, count in constants.items())
     text = "\n".join([key for key, _count in assertion_items] + [key for key, _count in constant_items])
     text += "\n" + (ast.get_source_segment(source, function) or "")
     return _Occurrence(signature, path, function.lineno, text), sum(assertions.values())
+
+
+_CASE_SETUP_METHODS = frozenset(
+    {
+        "setUp", "tearDown", "setUpClass", "tearDownClass", "asyncSetUp", "asyncTearDown",
+        "setup_method", "teardown_method", "setup_class", "teardown_class", "setup", "teardown",
+    }
+)
+
+
+_SUPPRESSION_DECORATOR_NAMES = frozenset({"skip", "skipIf", "skipUnless", "expectedFailure", "skipif", "xfail", "ignore"})
+
+
+def _case_decorators(decorators: list[ast.expr]) -> list[ast.expr]:
+    """Decorators that shape a case, minus suppressions (reported by their own rule)."""
+    kept: list[ast.expr] = []
+    for decorator in decorators:
+        chain = _call_chain(decorator.func if isinstance(decorator, ast.Call) else decorator)
+        if chain and chain[-1] in _SUPPRESSION_DECORATOR_NAMES:
+            continue
+        kept.append(decorator)
+    return kept
+
+
+def _function_dump(function: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
+    bound = frozenset(_bound_names(function))
+    names: dict[str, str] = {}
+    return _normalized_dump_with_names(
+        [_case_decorators(function.decorator_list), function.args, ast.Module(body=_without_docstring(function.body), type_ignores=[])],
+        names,
+        bound,
+    )
+
+
+def _case_context_dumps(
+    function: ast.FunctionDef | ast.AsyncFunctionDef,
+    functions: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]],
+    enclosing_class: ast.ClassDef | None,
+) -> list[str]:
+    """Canonical dumps of everything outside the test body that shapes the case."""
+    context: list[str] = []
+    if enclosing_class is not None:
+        class_statements = [
+            statement
+            for statement in _without_docstring(enclosing_class.body)
+            if not isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        ]
+        context.append(
+            "class:"
+            + _normalized_dump_with_names(
+                [_case_decorators(enclosing_class.decorator_list), enclosing_class.bases, ast.Module(body=class_statements, type_ignores=[])], {}, frozenset()
+            )
+        )
+        for member in enclosing_class.body:
+            if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) and member.name in _CASE_SETUP_METHODS:
+                context.append(f"setup:{member.name}:" + _function_dump(member))
+    seen: set[int] = set()
+    pending = [item.arg for item in function.args.posonlyargs + function.args.args + function.args.kwonlyargs]
+    while pending and len(seen) < 32:
+        name = pending.pop(0)
+        for candidate in functions.get(name, ()):
+            if id(candidate) in seen or not any("fixture" in ast.dump(decorator) for decorator in candidate.decorator_list):
+                continue
+            seen.add(id(candidate))
+            context.append(f"fixture:{name}:" + _function_dump(candidate))
+            pending.extend(item.arg for item in candidate.args.args)
+    return sorted(context)
 
 
 def _without_docstring(statements: list[ast.stmt]) -> list[ast.stmt]:
