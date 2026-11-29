@@ -3,6 +3,7 @@
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,8 @@ from tempfile import TemporaryDirectory
 from verify_run import parse_events
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lab/offload-followup/manager"))
-from stock_oracle_reference import open_detail_rows, require, validate_common_checkpoint
+from manager_offload import canonical_json_update
+from stock_oracle_reference import open_detail_rows, require, sorted_json_sha256, validate_common_checkpoint
 from verify_original_export_csv import column_fieldnames, column_headers, row_values
 
 
@@ -26,10 +28,12 @@ def write_stock_export(checkpoint_path, complete, fixture_sha, output, filters_o
     actor = complete["actor_user"]
     checkpoint = json.loads(checkpoint_path.read_text(encoding="utf-8"))
     validate_common_checkpoint(checkpoint, "stock", actor, filters, fixture_sha)
+    require(checkpoint.get("schema_version") == "oracle-detail-checkpoint-v1", "expected a native detail checkpoint")
     cols = checkpoint["columns"]
     expected_rows = checkpoint["row_count"]
     require(type(expected_rows) is int and expected_rows > 0, "invalid native stock row count")
     require(isinstance(cols, list) and bool(cols), "invalid native stock columns")
+    require(checkpoint.get("columns_sha256") == sorted_json_sha256(cols), "native stock columns sha256 mismatch")
     artifact_name = checkpoint["rows_artifact"]
     require(artifact_name and Path(artifact_name).name == artifact_name, "invalid native stock artifact name")
     rows_path = checkpoint_path.with_name(artifact_name)
@@ -45,13 +49,20 @@ def write_stock_export(checkpoint_path, complete, fixture_sha, output, filters_o
             require(meta.get("row_count") == expected_rows, "native stock metadata row count mismatch")
             writer = csv.writer(handle)
             writer.writerow(column_headers(cols))
+            rows_hash = hashlib.sha256(b"[")
             count = 0
             for record in stream:
                 item = json.loads(record)
                 require(item.get("row_index") == count, "native stock row indexes are not contiguous")
-                writer.writerow(row_values(item["row"], fields))
+                row = item["row"]
+                if count:
+                    rows_hash.update(b",")
+                canonical_json_update(rows_hash, row)
+                writer.writerow(row_values(row, fields))
                 count += 1
             require(count == expected_rows, "native stock artifact row count mismatch")
+            rows_hash.update(b"]")
+            require(rows_hash.hexdigest() == checkpoint.get("rows_sha256"), "native stock rows sha256 mismatch")
         filters_path.write_text(json.dumps(filters, indent=2) + "\n", encoding="utf-8")
         csv_path.chmod(0o600)
         filters_path.chmod(0o600)

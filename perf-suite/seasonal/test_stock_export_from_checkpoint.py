@@ -9,6 +9,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from stock_export_from_checkpoint import write_stock_export
+from manager_offload import canonical_json_streaming_sha256
+from stock_oracle_reference import sorted_json_sha256
 
 
 class StockExportFromCheckpointTests(unittest.TestCase):
@@ -47,6 +49,8 @@ class StockExportFromCheckpointTests(unittest.TestCase):
                     "rows_artifact": archive.name, "rows_artifact_format": "oracle-detail-rows-ndjson-gzip-v1",
                     "rows_artifact_sha256": sha256(archive.read_bytes()).hexdigest(),
                     "rows_artifact_bytes": archive.stat().st_size, "rows_artifact_permissions": "0600",
+                    "columns_sha256": sorted_json_sha256(columns),
+                    "rows_sha256": canonical_json_streaming_sha256([record["row"] for record in rows]),
                 }), encoding="utf-8")
 
             save_checkpoint(rows[:1])
@@ -54,6 +58,13 @@ class StockExportFromCheckpointTests(unittest.TestCase):
                 write_stock_export(checker, export, fixture, output, output_filters)
             with self.assertRaisesRegex(ValueError, "checkpoint actor mismatch"):
                 write_stock_export(checker, {**export, "actor_user": "other@example.invalid"}, fixture, output, output_filters)
+            save_checkpoint([{"row_index": 0, "row": {"invoice": "INV\n1", "profit": 0}}, rows[1]])
+            with self.assertRaisesRegex(ValueError, "native stock rows sha256 mismatch"):
+                write_stock_export(checker, export, fixture, output, output_filters)
+            bad_columns = {**json.loads(checker.read_text(encoding="utf-8")), "columns_sha256": "0" * 64}
+            checker.write_text(json.dumps(bad_columns), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "native stock columns sha256 mismatch"):
+                write_stock_export(checker, export, fixture, output, output_filters)
             self.assertFalse(output.exists())
             self.assertFalse(output_filters.exists())
 
