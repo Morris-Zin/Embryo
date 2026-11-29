@@ -1476,6 +1476,7 @@ export component AppWindow inherits Window {
     in property <string> frappe-modified-text: "";
     in property <string> frappe-created-text: "";
     in property <string> frappe-avatar-text: "";
+    in property <string> frappe-user-initial: "";
     in property <bool> frappe-show-avatar: false;
     in property <bool> frappe-show-submit-banner: false;
     in property <string> frappe-primary-action-text: "Save";
@@ -1695,6 +1696,7 @@ export component AppWindow inherits Window {
         modified-text: root.frappe-modified-text;
         created-text: root.frappe-created-text;
         avatar-text: root.frappe-avatar-text;
+        user-initial: root.frappe-user-initial;
         show-avatar: root.frappe-show-avatar;
         show-submit-banner: root.frappe-show-submit-banner;
         primary-action-text: root.frappe-primary-action-text;

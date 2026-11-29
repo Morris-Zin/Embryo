@@ -396,7 +396,7 @@ export component FrappeListView inherits Rectangle {
     property <length> add-action-width: max(90px, 62px + root.add-label.character-count * 7px);
     property <length> content-width: max(520px, root.width - 321px);
     property <length> row-inset: 7px;
-    property <length> right-rail-width: 140px;
+    property <length> right-rail-width: 138px;
     property <length> row-width: root.content-width - 2 * root.row-inset;
     property <length> level-left-width: root.row-width - root.right-rail-width;
     property <length> column-width: min(400px, max(50px, (root.level-left-width - 15px * max(1, root.columns.length)) / max(1, root.columns.length)));
@@ -572,7 +572,7 @@ export component FrappeListView inherits Rectangle {
                 y: row-index * 41px;
                 width: root.right-rail-width;
                 height: 41px;
-                Rectangle { x: 0px; y: 0px; width: 2px; height: 41px; background: FrappeTokens.control-bg; }
+                Rectangle { visible: root.natural-row-width > root.row-width + 1px; x: 0px; y: 0px; width: 2px; height: 41px; background: FrappeTokens.control-bg; }
                 Text { x: 20px; y: 11px; width: 34px; height: 18px; text: row.modified-text; color: FrappeTokens.text; font-family: "Inter"; font-size: 12px; horizontal-alignment: right; }
                 Image { x: 60px; y: 12px; width: 16px; height: 16px; source: row.comment-icon; }
                 Text { x: 83px; y: 9px; width: 18px; height: 21px; text: row.comment-count; color: FrappeTokens.text; font-family: "Inter"; font-size: 14px; vertical-alignment: center; }
@@ -713,6 +713,7 @@ export component FrappeFormView inherits Rectangle {
     in property <string> modified-text;
     in property <string> created-text;
     in property <string> avatar-text;
+    in property <string> user-initial;
     in property <bool> show-avatar;
     in property <bool> show-submit-banner;
     in property <string> primary-action-text: "Save";
@@ -968,7 +969,9 @@ export component FrappeFormView inherits Rectangle {
                 Text { x: 6px; y: 13px; width: 18px; height: 18px; text: "✎"; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; horizontal-alignment: center; }
             }
             Text { x: 0px; y: root.activity-y - root.content-top; width: 120px; height: 26px; text: "Comments"; accessible-role: text; accessible-label: "Comments"; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 15px; font-weight: 600; }
-            Rectangle { x: 0px; y: root.activity-y + 31px - root.content-top; width: 30px; height: 30px; border-radius: 15px; background: FrappeTokens.muted-bg; }
+            Rectangle { x: 0px; y: root.activity-y + 31px - root.content-top; width: 30px; height: 30px; border-radius: 15px; background: FrappeTokens.avatar-bg;
+                Text { x: 0px; y: 0px; width: 30px; height: 30px; text: root.user-initial; color: FrappeTokens.status-green-text; font-family: "Inter"; font-size: 13px; font-weight: 500; horizontal-alignment: center; vertical-alignment: center; }
+            }
             Rectangle { x: 47px; y: root.activity-y + 29px - root.content-top; width: 525px; height: 38px; border-radius: 6px; background: FrappeTokens.muted-bg; }
             Text { x: 58px; y: root.activity-y + 39px - root.content-top; width: 500px; height: 20px; text: "Type a reply / comment"; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; }
             Text { x: 0px; y: root.activity-y + 105px - root.content-top; width: 100px; height: 25px; text: "Activity"; accessible-role: text; accessible-label: "Activity"; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 15px; font-weight: 600; }

@@ -5199,7 +5199,16 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
         .map(|value| frappe_truthy(Some(value)))
         .unwrap_or(true);
     let document_is_local = frappe_truthy(document.get("__islocal"));
+    if std::env::var("KHITMEE_DEBUG_DASHBOARD").is_ok() {
+        eprintln!("dashboard gate: tab_has={} enabled={} local={} has_meta={}", active_tab_has_dashboard, dashboard_enabled, document_is_local, meta.get("__dashboard").is_some());
+        let cr = boot.as_ref().and_then(|b| b.get("user")).and_then(|u| u.get("can_read")).and_then(|v| v.as_array());
+        eprintln!("boot present={} can_read_len={:?} account={}", boot.is_some(), cr.map(|a| a.len()), cr.map(|a| a.iter().any(|v| v.as_str()==Some("Account"))).unwrap_or(false));
+    }
     if active_tab_has_dashboard && dashboard_enabled && !document_is_local {
+        if std::env::var("KHITMEE_DEBUG_DASHBOARD").is_ok() {
+            let raw = meta.get("__dashboard");
+            eprintln!("dashboard raw: {}", serde_json::to_string(&raw.cloned().unwrap_or_default()).unwrap_or_default().chars().take(300).collect::<String>());
+        }
         if let Some(dashboard) = meta.get("__dashboard").and_then(|value| value.as_object()) {
             let mut groups: Vec<(String, Vec<(String, String)>, bool)> = Vec::new();
             if let Some(transactions) = dashboard.get("transactions").and_then(|value| value.as_array()) {
@@ -5209,6 +5218,9 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                     for item in group.get("items").and_then(|value| value.as_array()).cloned().unwrap_or_default() {
                         let Some(target) = item.as_str() else { continue };
                         if !frappe_boot_user_can(boot.as_ref(), "can_read", target) {
+                            if std::env::var("KHITMEE_DEBUG_DASHBOARD").is_ok() {
+                                eprintln!("dashboard skip {}: no can_read (boot present: {})", target, boot.is_some());
+                            }
                             continue;
                         }
                         let fieldname = group.get("fieldnames")
@@ -5220,7 +5232,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                             .to_owned();
                         items.push((target.to_owned(), fieldname));
                     }
-                    if !label.is_empty() && !items.is_empty() {
+                    if !items.is_empty() {
                         groups.push((label, items, true));
                     }
                 }
@@ -5232,7 +5244,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                         .into_iter()
                         .filter_map(|item| item.as_str().map(|report| (report.to_owned(), String::new())))
                         .collect::<Vec<_>>();
-                    if !label.is_empty() && !items.is_empty() {
+                    if !items.is_empty() {
                         groups.push((label, items, false));
                     }
                 }
@@ -5241,12 +5253,16 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
             let column_width = (content_width + 30.0) / column_count;
             let document_name_value = document.get("name").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
             let mut row_groups: Vec<(String, Vec<(String, String)>, bool)> = Vec::new();
+            if std::env::var("KHITMEE_DEBUG_DASHBOARD").is_ok() {
+                eprintln!("dashboard groups: {:?}", groups.iter().map(|(l,i,_)| (l.clone(), i.len())).collect::<Vec<_>>());
+            }
             for (label, items, transactional) in groups {
                 row_groups.push((label, items, transactional));
                 if row_groups.len() == 3 {
                     let row_start_y = cursor_y;
                     let mut row_height = 0.0f32;
                     for (column_index, (label, items, transactional)) in row_groups.drain(..).enumerate() {
+                        let label_empty = label.is_empty();
                         let x = base_x + column_index as f32 * column_width;
                         dashboard_groups.push(FrappeDashboardGroup {
                             label: label.into(),
@@ -5255,7 +5271,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                             width: column_width - 18.0,
                         });
                         let card_width = (column_width - 30.0).min(250.0);
-                        let mut link_y = row_start_y + 31.0;
+                        let mut link_y = row_start_y + if label_empty { 8.0 } else { 31.0 };
                         for (target, fieldname) in items {
                             let count = if transactional && !fieldname.is_empty() && !document_name_value.is_empty() {
                                 client.document_count_raw(&target, serde_json::json!([[target.clone(), fieldname, "=", document_name_value.clone()]])).unwrap_or(0)
@@ -5282,6 +5298,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                 let row_start_y = cursor_y;
                 let mut row_height = 0.0f32;
                 for (column_index, (label, items, transactional)) in row_groups.drain(..).enumerate() {
+                    let label_empty = label.is_empty();
                     let x = base_x + column_index as f32 * column_width;
                     dashboard_groups.push(FrappeDashboardGroup {
                         label: label.into(),
@@ -5290,7 +5307,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                         width: column_width - 18.0,
                     });
                     let card_width = (column_width - 30.0).min(250.0);
-                    let mut link_y = row_start_y + 31.0;
+                    let mut link_y = row_start_y + if label_empty { 8.0 } else { 31.0 };
                     for (target, fieldname) in items {
                         let count = if transactional && !fieldname.is_empty() && !document_name_value.is_empty() {
                             client.document_count_raw(&target, serde_json::json!([[target.clone(), fieldname, "=", document_name_value.clone()]])).unwrap_or(0)
@@ -5576,6 +5593,12 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
         .collect::<String>()
         .to_uppercase();
     app.set_frappe_avatar_text(avatar_text.into());
+    let user_initial = std::env::var("KHITMEE_ERP_USERNAME")
+        .ok()
+        .and_then(|name| name.chars().next())
+        .map(|character| character.to_ascii_uppercase().to_string())
+        .unwrap_or_default();
+    app.set_frappe_user_initial(user_initial.into());
     let sidebar_items = {
         let app_name = frappe_app_for_shell(boot.as_ref(), &module);
         frappe_sidebar_nav_items(boot.as_ref(), &module, &doctype, |icon_name| {
