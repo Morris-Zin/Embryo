@@ -94,6 +94,8 @@ def _render_invoice_batch(filters, phase, names, *, export_scope=None):
 			raise fast.frappe.ValidationError(
 				f"Profit invoice family exceeds the {MAX_SINGLE_FAMILY_ROWS}-row limit: {names[0]}"
 			) from None
+		if timing:
+			timing.record_split(str(phase), len(names))
 	else:
 		data.pop()  # Batch Total is replaced by the export total or omitted for detail pages.
 		if timing:

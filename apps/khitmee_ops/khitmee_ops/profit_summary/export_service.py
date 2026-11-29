@@ -1031,6 +1031,7 @@ class _InvoiceExportTiming:
 		return self.phases.setdefault(phase, {
 			"sql_seconds": 0.0, "row_build_seconds": 0.0, "csv_write_seconds": 0.0,
 			"publish_seconds": 0.0, "sql_calls": 0, "batches": 0, "invoices": 0, "rows": 0,
+			"batch_splits": 0, "invoices_retried_after_split": 0,
 		})
 
 	@contextmanager
@@ -1058,6 +1059,11 @@ class _InvoiceExportTiming:
 		stats["batches"] += 1
 		stats["invoices"] += invoices
 		stats["rows"] += rows
+
+	def record_split(self, phase, invoices):
+		stats = self._phase(phase)
+		stats["batch_splits"] += 1
+		stats["invoices_retried_after_split"] += invoices
 
 
 @contextmanager
