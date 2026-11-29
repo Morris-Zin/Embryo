@@ -50,8 +50,10 @@
 			return {};
 		});
 		if (!response.ok) {
-			const message = data.exception || data.message || response.statusText || "Request failed";
-			throw new Error(Array.isArray(message) ? message.join("\n") : message);
+			const message = data.message?.error?.message || data.exception || data.message || response.statusText || "Request failed";
+			const error = new Error(Array.isArray(message) ? message.join("\n") : message);
+			error.status = response.status;
+			throw error;
 		}
 		return data.message !== undefined ? data.message : data;
 	}
@@ -125,10 +127,14 @@
 			inflightSearches: new Map(),
 			clientVoucherId: uuid(),
 			submitting: false,
+			pending: null,
+			correctsClientVoucherId: null,
 			customerQuery: "",
 			customerNextStart: 0,
 			customersHaveMore: false,
 		};
+		const frozenControls = new Map();
+		els.status.setAttribute("role", "status");
 
 		function setStatus(message, kind) {
 			els.status.textContent = message || "";
@@ -390,6 +396,7 @@
 		const searchDebouncer = createDebouncer(searchItems, 100);
 
 		function addItem(item) {
+			if (state.pending) return;
 			const existingIndex = state.lines.findIndex(function (line) {
 				return line.item_code === item.item_code;
 			});
@@ -520,13 +527,75 @@
 			});
 			els.totalQty.textContent = formatQty(totalQty);
 			els.subtotal.textContent = config.showRates ? formatMoney(subtotal) : formatQty(totalQty);
-			els.submit.disabled = !state.lines.length || state.submitting;
+			els.submit.disabled = (!state.lines.length && !state.pending) || state.submitting;
 		}
 
 		function resetLines() {
 			state.lines = [];
 			state.clientVoucherId = uuid();
+			state.correctsClientVoucherId = null;
 			renderLines();
+		}
+
+		function postingStorageKey() {
+			return "khitmee.counter.sale." + state.context.cashier_user;
+		}
+
+		function rememberPosting(pending) {
+			try {
+				if (pending) sessionStorage.setItem(postingStorageKey(), JSON.stringify(pending));
+				else sessionStorage.removeItem(postingStorageKey());
+			} catch (error) {
+				if (pending) throw new Error("This browser cannot retain the sale ID. Enable session storage before submitting.");
+			}
+			state.pending = pending;
+			if (pending) {
+				for (const control of els.form.querySelectorAll("input, select, button")) {
+					if (control === els.submit || frozenControls.has(control)) continue;
+					frozenControls.set(control, control.disabled);
+					control.disabled = true;
+				}
+			} else {
+				for (const [control, disabled] of frozenControls) control.disabled = disabled;
+				frozenControls.clear();
+			}
+		}
+
+		function lookupPosting() {
+			return apiGet("khitmee_ops.api.vouchers.get_sale_status", {
+				client_voucher_id: state.pending.payload.client_voucher_id,
+			});
+		}
+
+		async function resumePosting() {
+			try {
+				return await lookupPosting();
+			} catch (error) {
+				if (error.status !== 404 || state.pending.accepted) throw error;
+				return apiPost(config.submitEndpoint, state.pending.payload);
+			}
+		}
+
+		async function waitForPosting(result) {
+			while (result.status === "pending" || result.status === "posting") {
+				if (!state.pending.accepted) rememberPosting({ ...state.pending, accepted: true });
+				setStatus("Accepted — posting (" + result.pending_age_seconds + " s). Wait before taking payment or releasing goods.", "busy");
+				await new Promise(function (resolve) { window.setTimeout(resolve, 1000); });
+				result = await lookupPosting();
+			}
+			if (result.status === "failed") {
+				state.correctsClientVoucherId = state.pending.payload.client_voucher_id;
+				state.clientVoucherId = uuid();
+				rememberPosting(null);
+				throw new Error(result.error.message);
+			}
+			if (result.status === "needs_review") {
+				throw new Error(result.error.message);
+			}
+			if (result.status !== "posted" || result.receipt?.voucher_no !== result.voucher_no) {
+				throw new Error("Could not confirm a committed sale. Check the posting status.");
+			}
+			return result.receipt;
 		}
 
 		function validateForm() {
@@ -538,8 +607,10 @@
 
 		async function submit() {
 			if (state.submitting) return;
+			let postedVoucher;
 			try {
-				const extra = validateForm();
+				const isResume = Boolean(state.pending);
+				const extra = isResume ? null : validateForm();
 				state.submitting = true;
 				els.submit.disabled = true;
 				setStatus("Submitting voucher…", "busy");
@@ -561,7 +632,23 @@
 					extra
 				);
 
-				const result = await apiPost(config.submitEndpoint, payload);
+				if (!isResume && mode === "sales" && state.lines.length >= 100) {
+					const display = new Intl.NumberFormat("en-US", { useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2 });
+					const amounts = state.lines.map(lineTotal);
+					payload.displayed_terms = {
+						rates: state.lines.map(function (line) { return display.format(line.rate); }),
+						amounts: amounts.map(function (amount) { return display.format(amount); }),
+						total: display.format(amounts.reduce(function (total, amount) { return total + amount; }, 0)),
+					};
+					if (state.correctsClientVoucherId) payload.corrects_client_voucher_id = state.correctsClientVoucherId;
+					rememberPosting({ payload, accepted: false });
+				}
+				let result = isResume ? await resumePosting() : await apiPost(config.submitEndpoint, payload);
+				if (state.pending && result.status) result = await waitForPosting(result);
+				if (!result.voucher_no || !result.receipt_payload) throw new Error("Could not confirm a committed voucher.");
+				postedVoucher = result.voucher_no;
+				if (state.pending) rememberPosting(null);
+				resetLines();
 				setStatus("Submitted " + result.voucher_no + ". Printing…", "busy");
 				const printResult = await window.KhitmeePrintBridge.printReceipt(
 					result.receipt_payload,
@@ -579,10 +666,12 @@
 					printNote = " — print status unclear; use the Reprint via Browser button.";
 				}
 				setStatus("Submitted " + result.voucher_no + printNote, "success");
-				resetLines();
 				els.search.focus();
 			} catch (error) {
-				setStatus(error.message, "error");
+				if (state.pending && !state.pending.accepted && [400, 403, 417, 422, 429].includes(error.status)) {
+					rememberPosting(null);
+				}
+				setStatus(postedVoucher ? "Voucher " + postedVoucher + " posted. Printing failed. Use reprint." : error.message, "error");
 			} finally {
 				state.submitting = false;
 				renderTotals();
@@ -660,6 +749,7 @@
 			submit();
 		});
 		els.clear.addEventListener("click", function () {
+			if (state.pending) return;
 			resetLines();
 			els.search.focus();
 		});
@@ -684,6 +774,15 @@
 		loadContext()
 			.then(function () {
 				renderLines();
+				if (mode === "sales") {
+					let pending;
+					try { pending = sessionStorage.getItem(postingStorageKey()); } catch (error) { pending = null; }
+					if (pending) {
+						rememberPosting(JSON.parse(pending));
+						submit();
+						return;
+					}
+				}
 				els.search.focus();
 				setStatus("Ready. Scan a barcode or press F2 to search.", "success");
 			})

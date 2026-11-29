@@ -847,6 +847,7 @@ def get_counter_context(mode="sales", customer_query=None, customer_start=0):
 
 	context.update(
 		{
+			"cashier_user": frappe.session.user,
 			"default_price_list": default_price_list or "",
 			"customers": customers,
 			"customers_next_start": next_start,

@@ -8,6 +8,7 @@ from frappe.utils import cint, cstr, flt, nowdate, nowtime, random_string
 from erpnext.stock.doctype.stock_entry.stock_entry import make_stock_in_entry
 from erpnext.stock.get_item_details import get_conversion_factor
 
+from khitmee_ops.api import sale_posting
 from khitmee_ops.api.invoice_series import counter_series_reservation
 
 from khitmee_ops.api.payloads import (
@@ -127,12 +128,13 @@ def _item_permission_restrictions_active():
 	)
 
 
-def _validate_items(items):
+def _validate_items(items, *, check_permissions=True):
 	if not isinstance(items, list | tuple) or not items:
 		frappe.throw(_("At least one item is required"))
 
-	frappe.has_permission("Item", ptype="read", throw=True)
-	check_per_item = _item_permission_restrictions_active()
+	if check_permissions:
+		frappe.has_permission("Item", ptype="read", throw=True)
+	check_per_item = check_permissions and _item_permission_restrictions_active()
 
 	cleaned = []
 	permitted_item_codes = set()
@@ -343,7 +345,7 @@ def _bind_reservation(key, reference_doctype, reference_name):
 
 
 def _run_idempotent(
-	client_voucher_id, voucher_kind, reference_doctype, fingerprint, create_document, prepare=None
+	client_voucher_id, voucher_kind, reference_doctype, fingerprint, create_document, prepare=None, on_conflict=None
 ):
 	key = idempotency_key(voucher_kind, client_voucher_id, user=frappe.session.user)
 
@@ -367,6 +369,8 @@ def _run_idempotent(
 
 	lock = _acquire_idempotency_lock(key)
 	if lock is None:
+		if on_conflict and (result := on_conflict()):
+			return result, False
 		if doc := _wait_for_idempotent_document(key, fingerprint):
 			return doc, False
 		frappe.throw(
@@ -383,6 +387,8 @@ def _run_idempotent(
 			# Another transaction committed or reserved this key first; inspect existing row.
 			_release_lock(lock)
 			lock_handled = True
+			if on_conflict and (result := on_conflict()):
+				return result, False
 			if doc := _wait_for_idempotent_document(key, fingerprint):
 				return doc, False
 			frappe.throw(
@@ -541,6 +547,7 @@ def _create_sales_invoice(
 	override_rate,
 	prepared=None,
 	fresh_snapshot=True,
+	check_scope=None,
 ):
 	if prepared is None:
 		prepared = _prepare_sale_metadata(warehouse, customer, price_list, payment_mode, cleaned_items)
@@ -574,6 +581,8 @@ def _create_sales_invoice(
 	legacy_item_links = LegacyItemLinkSeed.capture(lock_result.get("legacy_item_link_rows"))
 	posting_date = nowdate()
 	posting_time = nowtime()
+	if check_scope:
+		check_scope(posting_date)
 
 	invoice_payload = {
 		"doctype": "Sales Invoice",
@@ -689,6 +698,13 @@ def sync_counter_autopay_payment(doc, method=None):
 		doc.validate_pos_paid_amount()
 
 
+def _check_sale_permissions(override_rate):
+	frappe.has_permission("Sales Invoice", ptype="create", throw=True)
+	frappe.has_permission("Sales Invoice", ptype="submit", throw=True)
+	if override_rate:
+		frappe.has_permission("Sales Invoice", ptype="write", throw=True)
+
+
 @frappe.whitelist(methods=["POST"])
 def submit_sale(
 	client_voucher_id,
@@ -699,6 +715,8 @@ def submit_sale(
 	payment_mode=None,
 	printer_type="voucher",
 	override_rate=False,
+	displayed_terms=None,
+	corrects_client_voucher_id=None,
 ):
 	"""Submit a counter sale.
 
@@ -707,21 +725,23 @@ def submit_sale(
 	override_rate is explicitly flagged AND the user may edit selling prices.
 	"""
 	_require_logged_in()
-	frappe.has_permission("Sales Invoice", ptype="create", throw=True)
-	frappe.has_permission("Sales Invoice", ptype="submit", throw=True)
-
 	override_rate = _truthy(override_rate)
-	if override_rate:
-		frappe.has_permission("Sales Invoice", ptype="write", throw=True)
-
 	try:
-		normalize_client_voucher_id(client_voucher_id)
+		client_voucher_id = normalize_client_voucher_id(client_voucher_id)
+		if corrects_client_voucher_id:
+			corrects_client_voucher_id = normalize_client_voucher_id(corrects_client_voucher_id)
 		items = frappe.parse_json(items)
 		_validate_printer_type(printer_type)
 	except ValueError as exc:
 		frappe.throw(str(exc), frappe.ValidationError)
 
-	cleaned_items = _validate_items(items)
+	key = idempotency_key("sale", client_voucher_id, user=frappe.session.user)
+	queued = sale_posting.request_for_key(key)
+	if queued:
+		cleaned_items = _validate_items(items, check_permissions=False)
+	else:
+		_check_sale_permissions(override_rate)
+		cleaned_items = _validate_items(items)
 	fingerprint = request_fingerprint(
 		customer=customer,
 		warehouse=warehouse,
@@ -729,6 +749,19 @@ def submit_sale(
 		payment_mode=payment_mode,
 		items=cleaned_items,
 	)
+	sale = {"client_voucher_id": client_voucher_id, "warehouse": warehouse, "customer": customer,
+		"price_list": price_list, "payment_mode": payment_mode, "printer_type": printer_type,
+		"override_rate": override_rate, "items": cleaned_items}
+	if queued:
+		return sale_posting.replay(queued, fingerprint, sale, displayed_terms, corrects_client_voucher_id)
+	if sale_posting.enabled() and len(cleaned_items) >= 100:
+		return sale_posting.accept(key, fingerprint, sale, displayed_terms, corrects_client_voucher_id)
+
+	def queued_on_conflict():
+		frappe.db.rollback()
+		if request := sale_posting.request_for_key(key):
+			return sale_posting.replay(request, fingerprint, sale, displayed_terms, corrects_client_voucher_id)
+		return None
 
 	doc, _created = _execute_with_deadlock_retry(
 		lambda: _run_idempotent(
@@ -748,10 +781,22 @@ def submit_sale(
 				fresh_snapshot=fresh_snapshot,
 			),
 			prepare=lambda: _prepare_sale_metadata(warehouse, customer, price_list, payment_mode, cleaned_items),
+			on_conflict=queued_on_conflict,
 		)
 	)
+	if isinstance(doc, dict):
+		return doc
 	_check_voucher_read_permission(doc)
 	return _sale_response(doc, printer_type)
+
+
+@frappe.whitelist(methods=["GET"])
+def get_sale_status(client_voucher_id):
+	_require_logged_in()
+	try:
+		return sale_posting.status(client_voucher_id)
+	except ValueError as exc:
+		frappe.throw(str(exc), frappe.ValidationError)
 
 
 def _transfer_receipt_lines(doc):
