@@ -155,7 +155,7 @@ def read_codex_rollouts(codex_home: object, since: str, project_filter: str | No
                     tool_name=str(call.get("name") or "unknown"),
                     input_bytes=payload_bytes(call.get("input")),
                     output_bytes=payload_bytes(payload.get("output")),
-                    read_path_hashes=tool_read_hashes(call.get("input")),
+                    read_path_hashes=tool_read_hashes(call.get("input"), call.get("name")),
                     project_hit=project_hit_file,
                 )
                 result.activities.append(activity)

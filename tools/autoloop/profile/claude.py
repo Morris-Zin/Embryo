@@ -85,7 +85,7 @@ def read_claude_transcripts(project_dir: object, since: str, project_filter: str
                             tool_name=str(call.get("name") or "unknown"),
                             input_bytes=payload_bytes(input_value),
                             output_bytes=payload_bytes(item.get("content")),
-                            read_path_hashes=tool_read_hashes(input_value),
+                            read_path_hashes=tool_read_hashes(input_value, call.get("name")),
                             project_hit=project_hit_file,
                         )
                         result.activities.append(activity)
