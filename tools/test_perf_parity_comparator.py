@@ -1,4 +1,5 @@
 import copy
+import csv
 import json
 import os
 import stat
@@ -492,6 +493,176 @@ class GrossProfitComparatorNegativeControlTests(unittest.TestCase):
             [], fast_data, [], upstream_data, tolerance=1e-7, compare_group_order=True, order_keys=distinct_keys
         )
         self.assertTrue(any(m["kind"] in {"invoice_bucket_order", "invoice_bucket_order_at_position"} for m in mismatches))
+
+
+class LinkedReturnReportOutputTests(unittest.TestCase):
+    MODES = ("Invoice", "Item Code", "Warehouse", "Monthly")
+
+    def _report_columns(self, mode):
+        key = {
+            "Invoice": "sales_invoice",
+            "Item Code": "item_code",
+            "Warehouse": "warehouse",
+            "Monthly": "monthly",
+        }[mode]
+        return [
+            {"fieldname": key, "label": key.replace("_", " ").title(), "fieldtype": "Data", "options": "", "width": 140},
+            {"fieldname": "selling_amount", "label": "Selling Amount", "fieldtype": "Currency", "options": "currency", "width": 120},
+            {"fieldname": "qty", "label": "Qty", "fieldtype": "Float", "options": "", "width": 90},
+        ]
+
+    def _report_rows(self, mode):
+        if mode == "Invoice":
+            return [
+                {"sales_invoice": "SI-LINKED", "indent": 0, "selling_amount": 75.0, "qty": 9.0},
+                {"sales_invoice": "ITEM-1", "parent_invoice": "SI-LINKED", "indent": 1, "selling_amount": 75.0, "qty": 9.0},
+                {"sales_invoice": "Total", "indent": 0, "selling_amount": 75.0, "qty": 9.0},
+            ]
+        label = {"Item Code": "ITEM-1", "Warehouse": "Shop 1", "Monthly": "Nov 2026"}[mode]
+        return [[label, 75.0, 9.0], ["Total", 75.0, 9.0]]
+
+    def _baseline_reports(self):
+        return {mode: (self._report_columns(mode), self._report_rows(mode)) for mode in self.MODES}
+
+    def _run_linked_return_verifier(self, mutation=None):
+        fixture = SimpleNamespace(
+            name="SI-LINKED",
+            company="Company",
+            from_date="2026-11-01",
+            to_date="2026-11-20",
+            warehouse="Shop 1",
+            sale_amount=100.0,
+            return_amount=-25.0,
+        )
+        stock_reports = self._baseline_reports()
+        fast_reports = copy.deepcopy(stock_reports)
+        if mutation == "detail_cell":
+            fast_reports["Invoice"][1][1]["selling_amount"] = 75.01
+        elif mutation == "total_cell":
+            fast_reports["Item Code"][1][-1][1] = 75.01
+        elif mutation == "column_metadata":
+            fast_reports["Warehouse"][0][0]["width"] = 141
+        elif mutation == "warehouse_total_only":
+            for reports in (stock_reports, fast_reports):
+                columns, rows = reports["Warehouse"]
+                reports["Warehouse"] = (columns, [copy.deepcopy(rows[-1])])
+        elif mutation == "warehouse_wrong_detail":
+            for reports in (stock_reports, fast_reports):
+                reports["Warehouse"][1][0][0] = "Other Warehouse"
+        elif mutation == "warehouse_prereturn_amount":
+            for reports in (stock_reports, fast_reports):
+                reports["Warehouse"][1][0][1] = 100.0
+
+        class FakeDB:
+            def __init__(self):
+                self.queries = []
+
+            def sql(self, query, *args, **kwargs):
+                self.queries.append(query)
+                if "SELECT sale.name" in query:
+                    return [fixture]
+                return []
+
+            def get_default(self, key):
+                return "3"
+
+        users = []
+        frappe = SimpleNamespace(_dict=dict, db=FakeDB(), set_user=users.append)
+        csv_modes = []
+
+        def stock_execute(filters):
+            return copy.deepcopy(stock_reports[filters["group_by"]])
+
+        def fast_execute(filters):
+            return copy.deepcopy(fast_reports[filters["group_by"]])
+
+        def fieldnames(columns):
+            return [column["fieldname"] for column in columns]
+
+        def headers(columns):
+            return [column["label"] for column in columns]
+
+        def row_values(row, fields):
+            if isinstance(row, dict):
+                return [row.get(field) for field in fields]
+            return list(row)
+
+        def write_csv_rows(path, columns, rows):
+            with path.open("w", newline="", encoding="utf-8") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(headers(columns))
+                fields = fieldnames(columns)
+                writer.writerows(row_values(row, fields) for row in rows)
+
+        def write_profit_csv(filters, path, invoice_ids=None):
+            self.assertEqual(invoice_ids, [fixture.name])
+            mode = filters["group_by"]
+            csv_modes.append(mode)
+            columns, rows = copy.deepcopy(fast_reports[mode])
+            write_csv_rows(path, columns, rows)
+            if mutation == "csv_bytes":
+                path.write_bytes(path.read_bytes() + b"\n")
+
+        modules = {
+            "erpnext.accounts.report.gross_profit.gross_profit": SimpleNamespace(execute=stock_execute),
+            "frappe.utils": SimpleNamespace(
+                cint=lambda value: int(value or 0),
+                flt=lambda value, precision=None: round(float(value or 0), precision if precision is not None else 2),
+            ),
+            "khitmee_ops.khitmee_ops.report.fast_gross_profit.fast_gross_profit": SimpleNamespace(
+                run_detail_gross_profit=fast_execute
+            ),
+            "khitmee_ops.profit_summary.eligibility": SimpleNamespace(
+                restricted_sales_invoice_match_conditions=lambda company: False
+            ),
+            "khitmee_ops.profit_summary.export_service": SimpleNamespace(
+                _column_fieldnames=fieldnames,
+                _column_headers=headers,
+                _row_values=row_values,
+                write_profit_csv=write_profit_csv,
+            ),
+        }
+        with (
+            mock.patch.dict(sys.modules, modules),
+            mock.patch.object(perf_parity, "restricted_parity_user", return_value=("unrestricted@example.com", True)),
+            mock.patch.object(perf_parity, "emit") as emit,
+        ):
+            cases = perf_parity.verify_linked_return_report_output(frappe)
+        return SimpleNamespace(cases=cases, emit=emit, users=users, csv_modes=csv_modes)
+
+    def test_warehouse_mode_requires_selected_post_return_detail(self):
+        mutations = (
+            ("warehouse_total_only", "stock emitted no detail row"),
+            ("warehouse_wrong_detail", "source warehouse or post-return selling amount differs"),
+            ("warehouse_prereturn_amount", "source warehouse or post-return selling amount differs"),
+        )
+        for mutation, message in mutations:
+            with self.subTest(mutation=mutation):
+                with self.assertRaisesRegex(perf_parity.ParityFailure, message):
+                    self._run_linked_return_verifier(mutation)
+
+    def test_output_compare_covers_columns_details_totals_and_csv_in_all_modes(self):
+        mutations = (
+            ("detail_cell", "rendered columns or rows"),
+            ("total_cell", "rendered columns or rows"),
+            ("column_metadata", "rendered columns or rows"),
+            ("csv_bytes", "CSV differs from the stock-rendered data"),
+        )
+        for mutation, message in mutations:
+            with self.subTest(mutation=mutation):
+                with self.assertRaisesRegex(perf_parity.ParityFailure, message):
+                    self._run_linked_return_verifier(mutation)
+
+        result = self._run_linked_return_verifier()
+        self.assertEqual(result.cases, 8)
+        events = [call.args[1] for call in result.emit.call_args_list if call.args[0] == "PARITY_GP_LINKED_RETURN_OUTPUT"]
+        self.assertEqual(
+            [event["case"] for event in events],
+            [f"linked-return-output:{actor}:{mode}" for actor in ("Administrator", "unrestricted") for mode in self.MODES],
+        )
+        self.assertTrue(all(event["rows_including_total"] > 1 for event in events), events)
+        self.assertIn("unrestricted@example.com", result.users)
+        self.assertEqual(result.csv_modes, list(self.MODES) * 2)
 
 
 class OracleSidecarRunnerTests(unittest.TestCase):
