@@ -1500,6 +1500,8 @@ export component AppWindow inherits Window {
     callback frappe-load-more();
     callback frappe-back-to-list();
     callback frappe-tab-selected(int);
+    callback frappe-field-edited(string, string);
+    callback frappe-primary-action();
 
     if current-screen == 0 || current-screen == 4: CounterScreen {
         width: parent.width; height: parent.height;
@@ -1631,6 +1633,8 @@ export component AppWindow inherits Window {
         nav-selected(index) => { root.frappe-nav-selected(index); }
         tab-selected(index) => { root.frappe-tab-selected(index); }
         back-to-list => { root.frappe-back-to-list(); }
+        field-edited(key, value) => { root.frappe-field-edited(key, value); }
+        primary-action => { root.frappe-primary-action(); }
     }
 
     if current-screen == 3: InvoiceDetailScreen {

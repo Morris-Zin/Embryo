@@ -249,6 +249,14 @@ impl ErpClient {
         )
     }
 
+    pub fn save_document(&self, doc: &Value) -> ErpResult<Value> {
+        self.post_method("frappe.client.save", &json!({ "doc": doc.to_string() }))
+    }
+
+    pub fn submit_document(&self, doc: &Value) -> ErpResult<Value> {
+        self.post_method("frappe.client.submit", &json!({ "doc": doc.to_string() }))
+    }
+
     pub fn save_sales_invoice(&self, doc: &Value) -> ErpResult<Value> {
         self.post_method("frappe.client.save", &json!({ "doc": doc.to_string() }))
     }

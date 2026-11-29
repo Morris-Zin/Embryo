@@ -115,6 +115,7 @@ export struct FrappeSection {
 component FrappeInput inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <string> placeholder-text;
+    in property <string> accessible-name;
     in property <bool> enabled: true;
     in property <bool> read-only: false;
     out property <bool> has-focus: input.has-focus;
@@ -127,7 +128,7 @@ component FrappeInput inherits Rectangle {
     background: read-only ? FrappeTokens.muted-bg : FrappeTokens.surface;
     forward-focus: input;
     accessible-role: text-input;
-    accessible-label: root.placeholder-text;
+    accessible-label: root.accessible-name != "" ? root.accessible-name : root.placeholder-text;
     accessible-enabled: root.enabled;
 
     input := TextInput {
@@ -339,6 +340,8 @@ export component FrappeFormView inherits Rectangle {
     callback nav-selected(int);
     callback tab-selected(int);
     callback back-to-list();
+    callback field-edited(string, string);
+    callback primary-action();
 
     FrappeShell {
         width: root.width;
@@ -403,12 +406,15 @@ export component FrappeFormView inherits Rectangle {
                 if field.fieldtype == "Check": Rectangle {
                     x: 0px; y: 1px; width: 16px; height: 16px; border-radius: 3px; border-width: 1px; border-color: FrappeTokens.disabled-text; background: field.checked ? FrappeTokens.text-strong : FrappeTokens.surface;
                     accessible-role: checkbox; accessible-label: field.label; accessible-value: field.checked ? "on" : "off";
+                    TouchArea { enabled: !field.read-only; clicked => { root.field-edited(field.key, field.checked ? "0" : "1"); } }
                     if field.checked: Text { width: 16px; height: 16px; text: "✓"; color: FrappeTokens.surface; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
                 }
                 if field.fieldtype != "Check": FrappeInput {
                     x: 0px; y: 20px; width: parent.width; height: 28px;
                     text: field.value;
-                    read-only: true;
+                    accessible-name: field.label;
+                    read-only: field.read-only;
+                    edited(value) => { root.field-edited(field.key, value); }
                 }
                 if field.description != "": Text {
                     x: 0px;
@@ -444,6 +450,6 @@ export component FrappeFormView inherits Rectangle {
         FrappeButton { x: parent.width - 185px; y: 10px; width: 28px; text: "‹"; clicked => { root.back-to-list(); } }
         FrappeButton { x: parent.width - 150px; y: 10px; width: 28px; text: "›"; }
         FrappeButton { x: parent.width - 115px; y: 10px; width: 28px; text: "⋯"; }
-        FrappeButton { x: parent.width - 82px; y: 10px; width: 64px; text: root.primary-action-text; primary: true; }
+        FrappeButton { x: parent.width - 82px; y: 10px; width: 64px; text: root.primary-action-text; primary: true; clicked => { root.primary-action(); } }
     }
 }
