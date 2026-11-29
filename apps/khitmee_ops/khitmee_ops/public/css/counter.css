@@ -220,7 +220,7 @@ kbd {
 
 .search-results {
 	position: absolute;
-	z-index: 20;
+	z-index: 40;
 	inset-inline: 1rem;
 	inset-block-start: calc(100% - 0.65rem);
 	max-block-size: min(24rem, 60dvh);
@@ -290,18 +290,26 @@ kbd {
 }
 
 .lines-table {
+	display: block;
 	inline-size: 100%;
 	min-inline-size: 42rem;
 	border-collapse: collapse;
-	table-layout: fixed;
 }
 
-.lines-table th:nth-child(1) { inline-size: 27%; }
-.lines-table th:nth-child(2) { inline-size: 29%; }
-.lines-table th:nth-child(3) { inline-size: 7%; }
-.lines-table th:nth-child(4) { inline-size: 12%; }
-.lines-table th:nth-child(5) { inline-size: 16%; }
-.lines-table th:nth-child(6) { inline-size: 9%; }
+.lines-table thead,
+.lines-table tbody {
+	display: block;
+}
+
+.lines-table tr {
+	display: grid;
+	grid-template-columns: 27% 29% 7% 12% 16% 9%;
+}
+
+.lines-table tbody tr {
+	content-visibility: auto;
+	contain-intrinsic-size: auto 3.65rem;
+}
 
 .lines-table th,
 .lines-table td {
@@ -309,6 +317,10 @@ kbd {
 	border-block-end: 1px solid #e8edf2;
 	text-align: start;
 	vertical-align: middle;
+}
+
+.lines-table td {
+	align-content: center;
 }
 
 .lines-table th {

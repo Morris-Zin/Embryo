@@ -61,11 +61,11 @@
 					<button type="button" id="clear-lines" class="secondary-button">Clear</button>
 				</div>
 				<div class="table-scroll" role="region" aria-label="Sale lines" tabindex="0">
-					<table class="lines-table">
-						<thead>
-							<tr><th>Item</th><th>Qty</th><th>UOM</th><th class="numeric">Rate</th><th class="numeric">Amount</th><th><span class="visually-hidden">Actions</span></th></tr>
+					<table class="lines-table" role="table">
+						<thead role="rowgroup">
+							<tr role="row"><th scope="col" role="columnheader">Item</th><th scope="col" role="columnheader">Qty</th><th scope="col" role="columnheader">UOM</th><th scope="col" role="columnheader" class="numeric">Rate</th><th scope="col" role="columnheader" class="numeric">Amount</th><th scope="col" role="columnheader"><span class="visually-hidden">Actions</span></th></tr>
 						</thead>
-						<tbody id="lines-body"></tbody>
+						<tbody id="lines-body" role="rowgroup"></tbody>
 					</table>
 				</div>
 			</section>
