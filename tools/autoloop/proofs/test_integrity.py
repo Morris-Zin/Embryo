@@ -212,6 +212,16 @@ class IntegrityGuardAcceptanceTest(unittest.TestCase):
         )
         implicit_weakenings = {
             "autouse fixture changed": (autouse, autouse.replace("    EXPECTED = 100", "    EXPECTED = 99")),
+            "module setup_function hook changed": (
+                "EXPECTED = 100\n\ndef setup_function(function):\n    global EXPECTED\n    EXPECTED = 100\n\ndef test_v():\n    assert 99 == EXPECTED\n",
+                "EXPECTED = 100\n\ndef setup_function(function):\n    global EXPECTED\n    EXPECTED = 99\n\ndef test_v():\n    assert 99 == EXPECTED\n",
+            ),
+            "unittest setUpModule hook changed": (
+                "import unittest\n\nEXPECTED = {}\n\ndef setUpModule():\n    EXPECTED['v'] = 100\n\n"
+                "class T(unittest.TestCase):\n    def test_x(self):\n        self.assertEqual(99, EXPECTED['v'])\n",
+                "import unittest\n\nEXPECTED = {}\n\ndef setUpModule():\n    EXPECTED['v'] = 99\n\n"
+                "class T(unittest.TestCase):\n    def test_x(self):\n        self.assertEqual(99, EXPECTED['v'])\n",
+            ),
             "module-local oracle class changed": (oracle_class, oracle_class.replace("expected = 100", "expected = 99")),
             "helper used by an oracle method changed": (oracle_class, oracle_class.replace("return 1", "return 2")),
         }
