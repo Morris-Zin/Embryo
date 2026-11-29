@@ -53,6 +53,7 @@ Options:
   --app-ref REF                                 Commit/ref inside --app-tree to deploy (default HEAD)
   --preflight                                   Run one idle end-to-end request of each class, then stop before load
   --oracle-command CMD                          Paired stock-oracle command; writes oracle-evidence.json in the artifact dir
+                                               Steady receipts include app_commit_sha and fixture_sha256 from the oracle run
                                                Steady runs also require csv-export-verification.json from the issue-28 CSV verifier
   --cgroup-parent PATH                          ADR parent cgroup to attest (default /sys/fs/cgroup/khitmeeperf.slice)
   --environment-attestation PATH                Owner-attested host environment JSON
