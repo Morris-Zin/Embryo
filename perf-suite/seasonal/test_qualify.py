@@ -764,6 +764,12 @@ class QualifyEntryPointTests(unittest.TestCase):
         early = {**start, "at": "2026-11-29T14:59:59Z"}
         self.assertFalse(module.cold_export_parity_ok(receipt, [scheduled, early, complete, measured_end])[0])
         self.assertFalse(module.cold_export_parity_ok(receipt, [start, complete, measured_end])[0])
+        for short_or_invalid_date in ("2026-11-25", "2026-11-31"):
+            matching_receipt = {**receipt, "filters": {**receipt["filters"], "to_date": short_or_invalid_date}}
+            matching_complete = {**complete, "window_to_date": short_or_invalid_date}
+            self.assertFalse(
+                module.cold_export_parity_ok(matching_receipt, [scheduled, start, matching_complete, measured_end])[0]
+            )
 
     def test_requested_steady_rate_cannot_be_qualified_by_legacy_workload_evidence(self):
         module = self.decision_module()
