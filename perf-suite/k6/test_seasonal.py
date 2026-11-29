@@ -872,7 +872,7 @@ let wrongRateRejected = false;
 try {{ schedule(125, 125); }} catch (_) {{ wrongRateRejected = true; }}
 console.log(JSON.stringify([schedule(100, 88), schedule(125, 110), wrongRateRejected]));
 """
-        result = subprocess.run([node, "--input-type=module"], input=script, text=True, capture_output=True, check=False)
+        result = subprocess.run([node, "--input-type=module", "-"], input=script, text=True, capture_output=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         baseline_config, margin_config, wrong_rate_rejected = json.loads(result.stdout)
         for config in (baseline_config, margin_config):
