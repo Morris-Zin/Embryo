@@ -63,6 +63,7 @@ struct PilotState {
     frappe_current_document_payload: Option<serde_json::Value>,
     frappe_form_dirty: bool,
     frappe_list_fields: Vec<String>,
+    frappe_tree_expanded: Vec<String>,
     frappe_limit: usize,
 }
 
@@ -2567,6 +2568,165 @@ fn frappe_list_definition(meta: &serde_json::Value) -> Vec<(String, String, bool
     selected
 }
 
+
+fn frappe_meta_is_tree(meta: &serde_json::Value) -> bool {
+    meta.get("default_view").and_then(|value| value.as_str()) == Some("Tree")
+        || frappe_boolish(meta.get("is_tree"))
+}
+
+fn frappe_js_string_setting(js: &str, key: &str) -> Option<String> {
+    let start = js.find(&format!("{key}:"))? + key.len() + 1;
+    let rest = js[start..].trim_start();
+    let rest = rest.strip_prefix("__(").unwrap_or(rest).trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let end = rest.find('"')?;
+    Some(rest[..end].to_owned())
+}
+
+fn frappe_state_is_tree(state: &PilotState) -> bool {
+    let doctype = active_frappe_doctype(state);
+    state
+        .frappe_metadata
+        .get(doctype)
+        .and_then(|payload| frappe_root_meta(payload, doctype))
+        .is_some_and(|meta| frappe_meta_is_tree(&meta))
+}
+
+fn frappe_tree_children(
+    client: &ErpClient,
+    method: &str,
+    doctype: &str,
+    company: &str,
+    parent: &str,
+    is_root: bool,
+) -> Vec<serde_json::Value> {
+    let mut args = serde_json::json!({
+        "doctype": doctype,
+        "parent": parent,
+        "is_root": is_root,
+        "include_disabled": false,
+    });
+    if !company.is_empty() {
+        args["company"] = serde_json::Value::String(company.to_owned());
+    }
+    client
+        .post_method(method, &args)
+        .ok()
+        .and_then(|payload| payload.as_array().cloned())
+        .unwrap_or_default()
+}
+
+fn append_frappe_tree_nodes(
+    client: &ErpClient,
+    method: &str,
+    doctype: &str,
+    company: &str,
+    parent: &str,
+    is_root: bool,
+    depth: i32,
+    expanded_nodes: &[String],
+    output: &mut Vec<FrappeTreeNode>,
+) {
+    if depth > 8 || output.len() > 300 {
+        return;
+    }
+    for node in frappe_tree_children(client, method, doctype, company, parent, is_root) {
+        let value = node.get("value").and_then(|item| item.as_str()).unwrap_or_default().to_owned();
+        if value.is_empty() {
+            continue;
+        }
+        let title = node
+            .get("title")
+            .or_else(|| node.get("account_name"))
+            .or_else(|| node.get("cost_center_name"))
+            .and_then(|item| item.as_str())
+            .unwrap_or(value.as_str())
+            .to_owned();
+        let expandable = node.get("expandable").and_then(|item| item.as_i64()).unwrap_or(0) != 0;
+        let expanded = expanded_nodes.iter().any(|expanded| expanded == &value);
+        output.push(FrappeTreeNode {
+            value: value.clone().into(),
+            title: title.into(),
+            depth,
+            expandable,
+            expanded,
+            is_root: false,
+            balance: "".into(),
+        });
+        if expandable && expanded {
+            append_frappe_tree_nodes(
+                client,
+                method,
+                doctype,
+                company,
+                &value,
+                false,
+                depth + 1,
+                expanded_nodes,
+                output,
+            );
+        }
+    }
+}
+
+fn refresh_frappe_tree(
+    app: &AppWindow,
+    state: &mut PilotState,
+    client: &ErpClient,
+    meta: &serde_json::Value,
+    doctype: &str,
+) {
+    let js = meta.get("__tree_js").and_then(|value| value.as_str()).unwrap_or_default();
+    let title = frappe_js_string_setting(js, "title").unwrap_or_else(|| format!("{doctype} Tree"));
+    let method = frappe_js_string_setting(js, "get_tree_nodes")
+        .unwrap_or_else(|| "frappe.desk.treeview.get_children".to_owned());
+    let uses_company_filter = js.contains("fieldname: \"company\"") || js.contains("fieldname:\"company\"");
+    let company = if uses_company_filter {
+        client
+            .post_method(
+                "frappe.client.get_list",
+                &serde_json::json!({"doctype":"Company","fields":["name"],"limit_page_length":1,"order_by":"name asc"}),
+            )
+            .ok()
+            .and_then(|payload| payload.as_array().cloned())
+            .and_then(|rows| rows.first()?.get("name")?.as_str().map(str::to_owned))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let configured_root = frappe_js_string_setting(js, "root_label").unwrap_or_else(|| doctype.to_owned());
+    let root_label = if uses_company_filter && !company.is_empty() { company.clone() } else { configured_root };
+    let api_parent = if uses_company_filter { root_label.clone() } else { String::new() };
+    let mut nodes = vec![FrappeTreeNode {
+        value: root_label.clone().into(),
+        title: root_label.clone().into(),
+        depth: 0,
+        expandable: true,
+        expanded: true,
+        is_root: true,
+        balance: "".into(),
+    }];
+    append_frappe_tree_nodes(
+        client,
+        &method,
+        doctype,
+        &company,
+        &api_parent,
+        true,
+        1,
+        &state.frappe_tree_expanded,
+        &mut nodes,
+    );
+    app.set_frappe_tree_title(title.into());
+    app.set_frappe_tree_company(company.into());
+    app.set_frappe_tree_nodes(slint_model(nodes));
+}
+
+fn show_frappe_browser(app: &AppWindow, state: &mut PilotState) {
+    refresh_frappe_list(app, state);
+    app.set_current_screen(if frappe_state_is_tree(state) { 7 } else { 5 });
+}
+
 fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     let doctype = active_frappe_doctype(state).to_owned();
     let Some(client) = live_erp_client(state) else {
@@ -2581,6 +2741,56 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         app.set_status_text(format!("DocType metadata for {doctype} is incomplete").into());
         return;
     };
+    if frappe_meta_is_tree(&meta) {
+        let metadata_module = meta
+            .get("module")
+            .and_then(|value| value.as_str())
+            .unwrap_or("Desk");
+        let boot = frappe_boot_for(state, &client);
+        let module = frappe_shell_for_doctype(boot.as_ref(), &doctype, metadata_module);
+        app.set_frappe_module_title(frappe_sidebar_title(boot.as_ref(), &module).into());
+        app.set_frappe_doctype_title(doctype.clone().into());
+        app.set_frappe_add_label(format!("Add {doctype}").into());
+        let sidebar_items = {
+            let app_name = frappe_app_for_shell(boot.as_ref(), &module);
+            frappe_sidebar_nav_items(boot.as_ref(), &module, &doctype, |icon_name| {
+                frappe_icon_image(state, &client, &app_name, icon_name)
+            })
+        };
+        app.set_frappe_dock_items(slint_model(frappe_dock_items(
+            boot.as_ref(),
+            &module,
+            state,
+            &client,
+        )));
+        let nav_rows = if sidebar_items.is_empty() {
+            state
+                .frappe_doctypes
+                .iter()
+                .enumerate()
+                .map(|(index, label)| {
+                    (
+                        FrappeNavItem {
+                            label: label.clone().into(),
+                            active: index == state.frappe_active_doctype,
+                            level: 0,
+                            section: false,
+                            icon: slint::Image::default(),
+                        },
+                        Some(label.clone()),
+                    )
+                })
+                .collect::<Vec<_>>()
+        } else {
+            sidebar_items
+        };
+        state.frappe_nav_targets = nav_rows.iter().map(|(_, target)| target.clone()).collect();
+        app.set_frappe_nav_items(slint_model(
+            nav_rows.into_iter().map(|(item, _)| item).collect(),
+        ));
+        refresh_frappe_tree(app, state, &client, &meta, &doctype);
+        return;
+    }
     let definition = frappe_list_definition(&meta);
     state.frappe_list_fields = definition
         .iter()
@@ -3687,6 +3897,7 @@ fn main() -> Result<(), slint::PlatformError> {
         frappe_current_document_payload: None,
         frappe_form_dirty: false,
         frappe_list_fields: Vec::new(),
+        frappe_tree_expanded: Vec::new(),
         frappe_limit: 20,
     }));
     if let Ok(active) = env::var("KHITMEE_FRAPPE_DOCTYPE") {
@@ -3755,7 +3966,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     if initial_screen == 5 {
         let mut state_ref = state.borrow_mut();
-        refresh_frappe_list(&app, &mut state_ref);
+        show_frappe_browser(&app, &mut state_ref);
     }
     if initial_screen == 6 {
         let mut state_ref = state.borrow_mut();
@@ -4343,8 +4554,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 state.frappe_filter.clear();
                 state.frappe_filters.clear();
                 state.frappe_limit = 20;
-                refresh_frappe_list(&app, &mut state);
-                app.set_current_screen(5);
+                show_frappe_browser(&app, &mut state);
             }
         }
     });
@@ -4518,8 +4728,37 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
+            show_frappe_browser(&app, &mut state);
+        }
+    });
+
+    app.on_frappe_tree_toggle({
+        let app = app.as_weak();
+        let state = state.clone();
+        move |value| {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            if let Some(position) = state.frappe_tree_expanded.iter().position(|expanded| expanded == value.as_str()) {
+                state.frappe_tree_expanded.remove(position);
+            } else {
+                state.frappe_tree_expanded.push(value.to_string());
+            }
             refresh_frappe_list(&app, &mut state);
-            app.set_current_screen(5);
+        }
+    });
+
+    app.on_frappe_tree_open({
+        let app = app.as_weak();
+        let state = state.clone();
+        move |name| {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            state.frappe_active_tab = 0;
+            state.frappe_current_document = name.to_string();
+            state.frappe_current_document_payload = None;
+            state.frappe_form_dirty = false;
+            refresh_frappe_form(&app, &mut state, name.as_str());
+            app.set_current_screen(6);
         }
     });
 

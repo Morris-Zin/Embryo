@@ -13,6 +13,13 @@
       "outcome": "Rejected: user-visible Sales Stage header/row misalignment. Root cause is detached absolute positioning; Frappe uses one shared flex row geometry with checkbox and subject text inside the first subject column. Replaced with centralized Slint flex geometry plus static and empirical guards.",
       "shard": "frappe_architecture",
       "signature": "list-header-row-detached-absolute-geometry"
+    },
+    {
+      "at": "2026-11-29T08:56:55Z",
+      "hypothesis": "Rendering every DocType through the list-view pipeline is sufficient because tree metadata only affects data shape",
+      "outcome": "Rejected: randomized Account proof showed Frappe default_view=Tree requires a separate metadata-driven tree pipeline using is_root lazy children; fixed generically and guarded in architecture/autoloop/proof hooks",
+      "shard": "frappe_architecture",
+      "signature": "tree-default-view-rendered-as-list"
     }
   ],
   "findings": {},
@@ -47,6 +54,12 @@
       "event": "log-dead-end",
       "shard": "frappe_architecture",
       "signature": "list-header-row-detached-absolute-geometry"
+    },
+    {
+      "at": "2026-11-29T08:56:55Z",
+      "event": "log-dead-end",
+      "shard": "frappe_architecture",
+      "signature": "tree-default-view-rendered-as-list"
     }
   ],
   "issue_number": 23,
@@ -94,5 +107,5 @@
   },
   "status": "in_progress",
   "total_attempts": 0,
-  "updated_at": "2026-11-29T07:29:30Z"
+  "updated_at": "2026-11-29T08:56:55Z"
 }

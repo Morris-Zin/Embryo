@@ -104,7 +104,7 @@ def lint_frappe_generic_architecture() -> list[str]:
     for forbidden in ("row-index * 40px", "cell.row-index * 40px", "root.rows.length * 40px"):
         if forbidden in text:
             errors.append(f"frappe.slint contains obsolete detached 40px row pitch {forbidden!r}; Frappe rows use shared 41px pitch")
-    for required in ("FrappeListView", "FrappeFormView", "FrappeNavItem", "FrappeField", "FrappeChildColumn"):
+    for required in ("FrappeListView", "FrappeTreeView", "FrappeTreeNode", "FrappeFormView", "FrappeNavItem", "FrappeField", "FrappeChildColumn"):
         if required not in text:
             errors.append(f"frappe.slint missing reusable primitive {required}")
     for required in ("function column-x", "level-left-width", "right-rail-width", "row-inset", "row-index * 41px", "cell.row-index * 41px"):
@@ -112,7 +112,7 @@ def lint_frappe_generic_architecture() -> list[str]:
             errors.append(f"frappe.slint missing shared Frappe list flex geometry primitive {required}")
     main_rs = ROOT / "crates" / "khitmee-desktop" / "src" / "main.rs"
     main_text = main_rs.read_text(encoding="utf-8") if main_rs.exists() else ""
-    for required in ("doctype_metadata", "document_list", "get_document", "frappe_list_definition", "frappe_depends_visible"):
+    for required in ("doctype_metadata", "document_list", "get_document", "frappe_list_definition", "frappe_depends_visible", "frappe_meta_is_tree", "append_frappe_tree_nodes", "is_root"):
         if required not in main_text:
             errors.append(f"main.rs missing metadata-driven architecture hook {required}")
     if re_search := __import__("re").search(r"frappe_(?:form|list)_(?:sales_invoice|stock_entry)", main_text):
@@ -120,6 +120,11 @@ def lint_frappe_generic_architecture() -> list[str]:
     for forbidden in ("frappe_column_layout", "first_text_x", "level_left_width = 704"):
         if forbidden in main_text:
             errors.append(f"main.rs contains detached absolute list geometry {forbidden!r}; list geometry must be computed by the shared Slint row primitives")
+    proof = ROOT / "tools" / "prove_frappe_generalization.py"
+    proof_text = proof.read_text(encoding="utf-8") if proof.exists() else ""
+    for required in ("tree_ancestor_chain", "is_tree_meta", "treeShellPresent", "backToTreeRestoresNode"):
+        if required not in proof_text:
+            errors.append(f"prove_frappe_generalization.py missing generic tree-view verification hook {required}")
     begin = main_text.find("// BEGIN GENERIC FRAPPE RENDERER")
     end = main_text.find("// END GENERIC FRAPPE RENDERER")
     if begin < 0 or end <= begin:

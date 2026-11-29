@@ -6,7 +6,7 @@ import "fonts/Inter-600.ttf";
 import "fonts/Inter-700.ttf";
 import { Design } from "theme.slint";
 import { BrowserButton, NavPill, PanelBox, PrintRadio } from "design-system.slint";
-import { FrappeChildCell, FrappeChildColumn, FrappeField, FrappeFormTab, FrappeFormView, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeNavItem, FrappeDockItem, FrappeSection } from "frappe.slint";
+import { FrappeChildCell, FrappeChildColumn, FrappeField, FrappeFormTab, FrappeFormView, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection } from "frappe.slint";
 
 export struct CatalogChoice {
     item-code: string,
@@ -1443,6 +1443,9 @@ export component AppWindow inherits Window {
     in property <[FrappeListColumn]> frappe-list-columns: [];
     in property <[FrappeListRow]> frappe-list-rows: [];
     in property <[FrappeListCell]> frappe-list-cells: [];
+    in property <[FrappeTreeNode]> frappe-tree-nodes: [];
+    in property <string> frappe-tree-title: "";
+    in property <string> frappe-tree-company: "";
     in property <[FrappeFilterField]> frappe-filter-fields: [];
     in property <[FrappeFormTab]> frappe-form-tabs: [];
     in property <[FrappeSection]> frappe-form-sections: [];
@@ -1503,6 +1506,8 @@ export component AppWindow inherits Window {
     callback frappe-filter-field-edited(string, string);
     callback frappe-sort-column(int);
     callback frappe-open-row(string);
+    callback frappe-tree-toggle(string);
+    callback frappe-tree-open(string);
     callback frappe-load-more();
     callback frappe-back-to-list();
     callback frappe-tab-selected(int);
@@ -1613,6 +1618,20 @@ export component AppWindow inherits Window {
         sort-column(index) => { root.frappe-sort-column(index); }
         open-row(name) => { root.frappe-open-row(name); }
         load-more => { root.frappe-load-more(); }
+    }
+
+    if current-screen == 7: FrappeTreeView {
+        width: parent.width; height: parent.height;
+        module-title: root.frappe-module-title;
+        tree-title: root.frappe-tree-title;
+        add-label: root.frappe-add-label;
+        company: root.frappe-tree-company;
+        nav-items: root.frappe-nav-items;
+        dock-items: root.frappe-dock-items;
+        nodes: root.frappe-tree-nodes;
+        nav-selected(index) => { root.frappe-nav-selected(index); }
+        toggle-node(value) => { root.frappe-tree-toggle(value); }
+        open-node(value) => { root.frappe-tree-open(value); }
     }
 
     if current-screen == 6: FrappeFormView {

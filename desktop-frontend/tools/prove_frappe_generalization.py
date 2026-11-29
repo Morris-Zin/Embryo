@@ -372,6 +372,38 @@ def capture_reference(base: str, username: str, password: str, routes: list[str]
     return True
 
 
+
+def is_tree_meta(meta: dict) -> bool:
+    return meta.get("default_view") == "Tree" or bool(meta.get("is_tree"))
+
+
+def frappe_scrub(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", value.lower()).strip("_")
+
+
+def tree_ancestor_chain(session: requests.Session, base: str, doctype: str, docname: str, meta: dict) -> list[str]:
+    parent_field = meta.get("nsm_parent_field") or "parent_" + frappe_scrub(doctype)
+    chain = []
+    current = docname
+    seen = set()
+    for _ in range(12):
+        if current in seen:
+            break
+        seen.add(current)
+        try:
+            doc = session.get(
+                base + "/api/resource/" + urllib.parse.quote(doctype, safe="") + "/" + urllib.parse.quote(current, safe=""),
+                timeout=10,
+            ).json().get("data", {})
+        except Exception:
+            break
+        parent = doc.get(parent_field) or ""
+        if not parent:
+            break
+        chain.insert(0, parent)
+        current = parent
+    return chain
+
 def native_process(exe: Path, base: str, username: str, password: str, doctype: str, port: int, screen="frappe-list", document=""):
     env = os.environ.copy()
     env.update({
@@ -673,6 +705,9 @@ def main() -> int:
         try:
             docs = metadata_docs(session, base, doctype)
             analysis = analyze_metadata(docs, doctype)
+            root = root_meta(docs, doctype)
+            tree_case = is_tree_meta(root)
+            case["viewArchitecture"] = "tree" if tree_case else "list"
             case["metadataAnalysis"] = analysis
             case["behaviorBoundary"] = {
                 "declarativeMetadataConsumed": [
@@ -698,11 +733,23 @@ def main() -> int:
             result = capture_native(port, base_cmd_screen, "initial", listout, initial_actions)
             case["checks"]["listCapture"] = result.returncode == 0
             listtext = (listout / "element-tree.json").read_text() if (listout / "element-tree.json").exists() else ""
-            case["checks"]["listContainsDocument"] = docname in listtext
+            if tree_case:
+                case["checks"]["treeShellPresent"] = "Tree View" in listtext and "Expand/Collapse" in listtext
+                case["checks"]["treeHasVisibleNodes"] = listtext.count('"accessibleRole": "ListItem"') > 1
+            else:
+                case["checks"]["listContainsDocument"] = docname in listtext
             case["checks"]["genericSidebarPresent"] = doctype in listtext and "Home" in listtext
 
             formout = case_out / "form-opened-from-list"
-            actions = [{"type": "wait", "ms": 1500}, {"type": "click", "label": docname}, {"type": "wait", "ms": 1800}]
+            if tree_case:
+                ancestors = tree_ancestor_chain(session, base, doctype, docname, root)
+                actions = [{"type": "wait", "ms": 1500}]
+                for ancestor in ancestors:
+                    actions += [{"type": "click", "label": "Expand " + ancestor}, {"type": "wait", "ms": 900}]
+                actions += [{"type": "click", "label": "Open " + docname}, {"type": "wait", "ms": 1800}]
+                case["treeOpenPath"] = ancestors + [docname]
+            else:
+                actions = [{"type": "wait", "ms": 1500}, {"type": "click", "label": docname}, {"type": "wait", "ms": 1800}]
             result = capture_native(port, base_cmd_screen, "open-record", formout, actions)
             formtext = (formout / "element-tree.json").read_text() if (formout / "element-tree.json").exists() else ""
             case["checks"]["openRecordCapture"] = result.returncode == 0
@@ -736,32 +783,33 @@ def main() -> int:
             )
             backtext = (backout / "element-tree.json").read_text() if (backout / "element-tree.json").exists() else ""
             case["checks"]["backToListCapture"] = backresult.returncode == 0
-            case["checks"]["backToListRestoresRows"] = docname in backtext
+            case["checks"]["backToListRestoresRows" if not tree_case else "backToTreeRestoresNode"] = docname in backtext
 
             list_definition = declarative_list_definition(root_meta(docs, doctype))
-            first_sort_field, first_sort_label = list_definition[0]
-            sortout = case_out / "sorted"
-            sort_actions = [{"type": "wait", "ms": 1500}, {"type": "click", "label": first_sort_label}, {"type": "wait", "ms": 1300}]
-            result = capture_native(port, base_cmd_screen, "sorted", sortout, sort_actions)
-            sorttext = (sortout / "element-tree.json").read_text() if (sortout / "element-tree.json").exists() else ""
-            expected_rows = rest_list(session, base, doctype, limit=5, order_by=f"{first_sort_field} asc")
-            visible_names = []
-            try:
-                tree = json.loads((sortout / "element-tree.json").read_text())
-                visible_names = [e.get("accessibleLabel") for e in tree.get("elements", []) if e.get("accessibleRole") == "ListItem"]
-            except Exception:
-                pass
-            case["checks"]["sortCapture"] = result.returncode == 0
-            case["checks"]["sortOrdersFirstColumn"] = bool(expected_rows and visible_names and visible_names[0] == expected_rows[0].get("name"))
-            case["sortEvidence"] = {"field": first_sort_field, "label": first_sort_label, "expectedFirst": expected_rows[0].get("name") if expected_rows else None, "visibleFirst": visible_names[0] if visible_names else None}
+            if not tree_case:
+                first_sort_field, first_sort_label = list_definition[0]
+                sortout = case_out / "sorted"
+                sort_actions = [{"type": "wait", "ms": 1500}, {"type": "click", "label": first_sort_label}, {"type": "wait", "ms": 1300}]
+                result = capture_native(port, base_cmd_screen, "sorted", sortout, sort_actions)
+                sorttext = (sortout / "element-tree.json").read_text() if (sortout / "element-tree.json").exists() else ""
+                expected_rows = rest_list(session, base, doctype, limit=5, order_by=f"{first_sort_field} asc")
+                visible_names = []
+                try:
+                    tree = json.loads((sortout / "element-tree.json").read_text())
+                    visible_names = [e.get("accessibleLabel") for e in tree.get("elements", []) if e.get("accessibleRole") == "ListItem"]
+                except Exception:
+                    pass
+                case["checks"]["sortCapture"] = result.returncode == 0
+                case["checks"]["sortOrdersFirstColumn"] = bool(expected_rows and visible_names and visible_names[0] == expected_rows[0].get("name"))
+                case["sortEvidence"] = {"field": first_sort_field, "label": first_sort_label, "expectedFirst": expected_rows[0].get("name") if expected_rows else None, "visibleFirst": visible_names[0] if visible_names else None}
 
-            filterout = case_out / "filter"
-            filter_actions = [{"type": "wait", "ms": 1800}, {"type": "fill", "label": "ID", "value": docname, "settleMs": 1000}]
-            result = capture_native(port, base_cmd_screen, "filtered", filterout, filter_actions)
-            filtertext = (filterout / "element-tree.json").read_text() if (filterout / "element-tree.json").exists() else ""
-            case["checks"]["filterCapture"] = result.returncode == 0
-            case["checks"]["filterContainsDocument"] = docname in filtertext
-            case["checks"]["filterNarrowsRows"] = 0 < filtertext.count('"accessibleRole": "ListItem"') <= 2
+                filterout = case_out / "filter"
+                filter_actions = [{"type": "wait", "ms": 1800}, {"type": "fill", "label": "ID", "value": docname, "settleMs": 1000}]
+                result = capture_native(port, base_cmd_screen, "filtered", filterout, filter_actions)
+                filtertext = (filterout / "element-tree.json").read_text() if (filterout / "element-tree.json").exists() else ""
+                case["checks"]["filterCapture"] = result.returncode == 0
+                case["checks"]["filterContainsDocument"] = docname in filtertext
+                case["checks"]["filterNarrowsRows"] = 0 < filtertext.count('"accessibleRole": "ListItem"') <= 2
 
             reference_list = case_out / "oracle" / f"app-{slug}" / "reference.png"
             reference_form = case_out / "oracle" / f"app-{slug}-{encoded_doc}" / "reference.png"
@@ -783,14 +831,15 @@ def main() -> int:
                 oracle_form_text = json.loads((reference_form.parent / "dom.json").read_text()).get("bodyText", "")
             except Exception:
                 oracle_form_text = ""
-            list_required = [doctype, f"+ Add {doctype}", docname] + [label for _, label in list_definition]
+            list_required = ([doctype, f"+ Add {doctype}", docname] + [label for _, label in list_definition]) if not tree_case else [doctype, f"+ Add {doctype}", "Tree View", "Expand/Collapse"]
             form_required = [text for text in [docname, "Comments", "Activity"] if text in oracle_form_text]
             if expectations and expectations[0]["label"] in oracle_form_text:
                 form_required.append(expectations[0]["label"])
             case["listStructure"] = structure_checks(list_labels, list_required)
-            case["listGeometryAlignment"] = list_geometry_checks(listout / "element-tree.json", list_definition[0][1] if list_definition else "")
+            if not tree_case:
+                case["listGeometryAlignment"] = list_geometry_checks(listout / "element-tree.json", list_definition[0][1] if list_definition else "")
+                case["checks"]["listGeometryAlignment"] = case["listGeometryAlignment"]["passed"]
             case["formStructure"] = structure_checks(form_labels, form_required)
-            case["checks"]["listGeometryAlignment"] = case["listGeometryAlignment"]["passed"]
             case["checks"]["listStructure"] = case["listStructure"]["passed"]
             case["checks"]["formStructure"] = case["formStructure"]["passed"]
             case["passed"] = all(case["checks"].values())

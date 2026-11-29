@@ -83,6 +83,16 @@ export struct FrappeListRow {
     like-icon: image,
 }
 
+export struct FrappeTreeNode {
+    value: string,
+    title: string,
+    depth: int,
+    expandable: bool,
+    expanded: bool,
+    is-root: bool,
+    balance: string,
+}
+
 export struct FrappeListCell {
     row-index: int,
     column-index: int,
@@ -416,6 +426,92 @@ export component FrappeListView inherits Rectangle {
         Text { x: 378px; y: root.height - 34px; width: 43px; height: 26px; text: "500"; color: FrappeTokens.disabled-border; font-family: "Inter"; font-size: 13px; font-weight: 400; horizontal-alignment: center; vertical-alignment: center; }
         Text { x: 425px; y: root.height - 34px; width: 51px; height: 26px; text: "2500"; color: FrappeTokens.disabled-border; font-family: "Inter"; font-size: 13px; font-weight: 400; horizontal-alignment: center; vertical-alignment: center; }
         if root.show-load-more: FrappeButton { x: parent.width - 116px; y: root.height - 35px; width: 91px; text: "Load More"; clicked => { root.load-more(); } }
+    }
+}
+
+
+export component FrappeTreeView inherits Rectangle {
+    in property <string> module-title;
+    in property <string> tree-title;
+    in property <string> add-label;
+    in property <string> company;
+    in property <[FrappeNavItem]> nav-items;
+    in property <[FrappeDockItem]> dock-items;
+    in property <[FrappeTreeNode]> nodes;
+    property <length> add-action-width: max(90px, 62px + root.add-label.character-count * 7px);
+    callback nav-selected(int);
+    callback toggle-node(string);
+    callback open-node(string);
+
+    shell := FrappeShell {
+        width: root.width;
+        height: root.height;
+        module-title: root.module-title;
+        title: root.tree-title;
+        nav-items: root.nav-items;
+        dock-items: root.dock-items;
+        nav-selected(index) => { root.nav-selected(index); }
+
+        add-action := FrappeButton { x: parent.width - 25px - root.add-action-width; y: 10px; width: root.add-action-width; text: "+ " + root.add-label; primary: true; }
+        more-action := FrappeButton { x: add-action.x - 38px; y: 10px; width: 28px; text: "⋯"; }
+        refresh-action := FrappeButton { x: more-action.x - 38px; y: 10px; width: 28px; text: "↻"; }
+        view-action := FrappeButton { x: refresh-action.x - 76px; y: 10px; width: 68px; text: "View  ⌄"; }
+        tree-action := FrappeButton { x: view-action.x - 142px; y: 10px; width: 134px; text: "☷  Tree View  ⌄"; }
+
+        FrappeInput { x: 296px; y: 62px; width: 209px; height: 28px; filled: true; placeholder-text: "ID"; }
+        if root.company != "": FrappeInput { x: 517px; y: 62px; width: 209px; height: 28px; filled: true; text: root.company; read-only: true; }
+        Rectangle { x: 738px; y: 68px; width: 14px; height: 14px; border-radius: 3px; border-width: 1px; border-color: FrappeTokens.checkbox-border; background: FrappeTokens.surface; }
+        Text { x: 760px; y: 62px; width: 220px; height: 28px; text: "Show all (including disabled)"; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 13px; font-weight: 500; vertical-alignment: center; }
+        FrappeButton { x: parent.width - 180px; y: 62px; width: 154px; text: "Expand/Collapse  ⌄"; }
+        Rectangle { x: 296px; y: 110px; width: parent.width - 321px; height: 1px; background: FrappeTokens.subtle-line; }
+
+        tree-scroll := Flickable {
+            x: 296px; y: 111px; width: parent.width - 321px; height: parent.height - 111px;
+            content-width: self.width;
+            content-height: max(self.height, root.nodes.length * 32px + 20px);
+            for node[index] in root.nodes: Rectangle {
+                x: 0px; y: 1px + index * 32px; width: parent.width; height: 32px;
+                accessible-role: list-item;
+                accessible-label: node.title;
+                accessible-enabled: true;
+                if node.depth > 0: Rectangle { x: 10px + (node.depth - 1) * 30px; y: -9px; width: 1px; height: 41px; background: FrappeTokens.border; }
+                if node.depth > 0: Rectangle { x: 10px + (node.depth - 1) * 30px; y: 16px; width: 15px; height: 1px; background: FrappeTokens.border; }
+                Rectangle {
+                    x: 7px + node.depth * 30px; y: 0px; width: 22px; height: 32px;
+                    visible: node.expandable;
+                    accessible-role: button;
+                    accessible-label: "Expand " + node.value;
+                    accessible-enabled: true;
+                    TouchArea { clicked => { root.toggle-node(node.value); } }
+                    Text {
+                        width: parent.width; height: parent.height;
+                        text: node.expanded ? "⌄" : "›";
+                        color: FrappeTokens.text;
+                        font-size: 15px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                Rectangle {
+                    x: 28px + node.depth * 30px; y: 0px; width: 620px; height: 32px;
+                    accessible-role: button;
+                    accessible-label: "Open " + node.value;
+                    accessible-enabled: true;
+                    TouchArea { clicked => { root.open-node(node.value); } }
+                    Text {
+                        width: parent.width; height: parent.height;
+                        text: node.title;
+                        color: FrappeTokens.text-strong;
+                        font-family: "Inter";
+                        font-size: 14px;
+                        font-weight: 420;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                if node.balance != "": Text { x: parent.width - 220px; y: 0px; width: 190px; height: 32px; text: node.balance; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 14px; horizontal-alignment: right; vertical-alignment: center; }
+            }
+        }
     }
 }
 
