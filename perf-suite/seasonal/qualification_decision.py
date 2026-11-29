@@ -2,6 +2,7 @@
 """Fail-closed separation of workload success from 2 GiB qualification."""
 
 import argparse
+from datetime import date
 import json
 import pathlib
 import re
@@ -133,6 +134,13 @@ def cold_export_parity_ok(receipt, events):
         for key in ('from_date', 'to_date')
     ):
         return False, 'stock CSV comparison window differs from the measured full-year export'
+    try:
+        from_date = date.fromisoformat(filters['from_date'])
+        to_date = date.fromisoformat(filters['to_date'])
+    except (TypeError, ValueError):
+        return False, 'measured export report window has invalid dates'
+    if (to_date - from_date).days < 364:
+        return False, 'measured export report window spans fewer than 365 inclusive dates'
     digest = str(complete.get('sha256') or '')
     actual_csv = receipt.get('actual_csv') or {}
     if not re.fullmatch(r'[0-9a-f]{64}', digest) or actual_csv.get('sha256') != digest:
