@@ -1044,9 +1044,22 @@ def _referenced_function_names(function: ast.FunctionDef | ast.AsyncFunctionDef)
             names.add(node.id)
         elif isinstance(node, ast.Attribute):
             names.add(node.attr)
+    names.update(_identifier_strings(function))
     if _is_fixture(function):
         names.update(item.arg for item in function.args.posonlyargs + function.args.args + function.args.kwonlyargs)
     return names
+
+
+def _identifier_strings(node: ast.AST) -> set[str]:
+    """Identifier-shaped string literals: pytest names fixtures by string
+    (usefixtures, pytestmark, getfixturevalue, indirect parametrize)."""
+    found: set[str] = set()
+    for child in ast.walk(node):
+        if isinstance(child, ast.Constant) and isinstance(child.value, str):
+            for part in re.split(r"[\s,]+", child.value):
+                if part.isidentifier():
+                    found.add(part)
+    return found
 
 
 def _dependency_closure_dumps(
@@ -1106,6 +1119,18 @@ def _dependency_closure_dumps(
             dumps.append(f"dep:{root.name}:" + _function_dump(root))
         queue.append(root)
     initial_names = {item.arg for item in function.args.posonlyargs + function.args.args + function.args.kwonlyargs}
+    # Fixtures selected by string at class or module level (usefixtures marks,
+    # pytestmark) apply to the case without any reference in its body.
+    for cls in classes:
+        for decorator in cls.decorator_list:
+            initial_names.update(_identifier_strings(decorator))
+        for statement in cls.body:
+            if not isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                initial_names.update(_identifier_strings(statement))
+    if module is not None:
+        for statement in module.body:
+            if not isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                initial_names.update(_identifier_strings(statement))
     pending_names = [initial_names]
     while (queue or pending_names) and len(seen) < 64:
         names = pending_names.pop(0) if pending_names else _referenced_function_names(queue.pop(0))

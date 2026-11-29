@@ -223,6 +223,27 @@ class IntegrityGuardAcceptanceTest(unittest.TestCase):
         report = evaluate_text_files({"tests/test_x.py": oracle_class}, {"tests/test_x.py": oracle_class + "\nclass Unused:\n    x = 1\n"})
         self.assertEqual(report.verdict, IntegrityVerdict.PASS)
 
+        install = 'import pytest\n\nEXPECTED = {}\n\n@pytest.fixture\ndef install_expected():\n    EXPECTED["v"] = 100\n\n'
+        usefixtures = install + '@pytest.mark.usefixtures("install_expected")\ndef test_v():\n    assert 99 == EXPECTED["v"]\n'
+        pytestmark = install + 'pytestmark = pytest.mark.usefixtures("install_expected")\n\ndef test_v():\n    assert 99 == EXPECTED["v"]\n'
+        getfixturevalue = (
+            "import pytest\n\n@pytest.fixture\ndef oracle():\n    return 100\n\n"
+            'def test_v(request):\n    assert 99 == request.getfixturevalue("oracle")\n'
+        )
+        string_selected = {
+            "usefixtures-selected fixture changed": (usefixtures, usefixtures.replace("= 100", "= 99")),
+            "pytestmark-selected fixture changed": (pytestmark, pytestmark.replace("= 100", "= 99")),
+            "getfixturevalue fixture changed": (getfixturevalue, getfixturevalue.replace("return 100", "return 99")),
+        }
+        for label, (base, candidate) in string_selected.items():
+            with self.subTest(label):
+                report = evaluate_text_files({"tests/test_x.py": base}, {"tests/test_x.py": candidate})
+                self.assertEqual(report.verdict, IntegrityVerdict.FAIL)
+                self.assertIn("omitted-case", violation_rules(report))
+        unused_fixture = usefixtures + "\n@pytest.fixture\ndef unused():\n    return 0\n"
+        report = evaluate_text_files({"tests/test_x.py": usefixtures}, {"tests/test_x.py": unused_fixture})
+        self.assertEqual(report.verdict, IntegrityVerdict.PASS)
+
         unrelated = unittest_case + "\n    def helper_unused(self):\n        return 1\n"
         report = evaluate_text_files({"tests/test_x.py": unittest_case}, {"tests/test_x.py": unrelated})
         self.assertEqual(report.verdict, IntegrityVerdict.PASS)
