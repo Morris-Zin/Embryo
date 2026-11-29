@@ -265,9 +265,17 @@ def decide(artifact_dir, workload_exit, run_id, seasonal_profile, preflight=Fals
     guest_resources = None
     guest_resource_problem = ''
     if k6_config.get('steady_target_rate'):
-        csv_parity_ok, csv_problem = cold_export_parity_ok(
-            load_json(artifact / 'csv-export-verification.json'), k6_events,
-        )
+        try:
+            csv_comparison_ok = (artifact / 'csv-export-verification.exit').read_text(encoding='utf-8').strip() == '0'
+        except (OSError, ValueError):
+            csv_comparison_ok = False
+        if csv_comparison_ok:
+            csv_parity_ok, csv_problem = cold_export_parity_ok(
+                load_json(artifact / 'csv-export-verification.json'), k6_events,
+            )
+        else:
+            csv_parity_ok = False
+            csv_problem = 'stock CSV comparator command missing or exited nonzero'
         from guest_resources import summarize as summarize_guest_resources
         try:
             guest_resources = summarize_guest_resources(artifact / 'guest-resources.jsonl', k6_events)

@@ -800,6 +800,32 @@ class QualifyEntryPointTests(unittest.TestCase):
             result["qualification_evidence_problems"],
         )
 
+    def test_steady_export_requires_a_successful_comparator_command(self):
+        from unittest.mock import patch
+
+        module = self.decision_module()
+        with tempfile.TemporaryDirectory() as td:
+            self.write_decision_artifact(td)
+            artifact = Path(td)
+            log = artifact / "k6.log"
+            log.write_text(log.read_text().replace('"profile":', '"steady_target_rate": 100, "profile":', 1))
+            status = artifact / "csv-export-verification.exit"
+            with patch.object(module, "cold_export_parity_ok", return_value=(True, "")) as compare:
+                for value in (None, "1\n"):
+                    if value is not None:
+                        status.write_text(value)
+                    result = module.decide(artifact, 0, "run-1", "acceptance", steady_rate=100)
+                    self.assertFalse(result["cold_export_parity_ok"])
+                    self.assertIn(
+                        "stock CSV comparator command missing or exited nonzero",
+                        result["qualification_evidence_problems"],
+                    )
+                compare.assert_not_called()
+                status.write_text("0\n")
+                result = module.decide(artifact, 0, "run-1", "acceptance", steady_rate=100)
+                self.assertTrue(result["cold_export_parity_ok"])
+                compare.assert_called_once()
+
     def test_steady_acceptance_requires_synchronous_posting_config(self):
         module = self.decision_module()
         config = {
