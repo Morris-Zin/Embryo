@@ -71,6 +71,65 @@ class HistoricalReviewReplayTest(unittest.TestCase):
             self.assertEqual(next_action(findings, imported.history, {}, {}).to_dict(), baseline.to_dict())
 
 
+class ImportProjectionTest(unittest.TestCase):
+    def projected_state(self, history):
+        return {
+            "findings": {
+                "projection-blocker": open_finding(
+                    "projection-blocker",
+                    status="fixed_pending_review",
+                    resolution="final checkpoint resolution metadata",
+                )
+            },
+            "history": history,
+        }
+
+    def test_record_resolve_reopen_projects_reopened_finding_as_open(self):
+        at = "2026-11-28T00:00:00Z"
+        history = [
+            {"at": at, "event": "record-finding", "finding_id": "projection-blocker"},
+            {"at": at, "event": "resolve-finding", "finding_id": "projection-blocker"},
+            {"at": at, "event": "reopen-finding", "finding_id": "projection-blocker"},
+        ]
+
+        imported = import_run_state(self.projected_state(history), as_of=at)
+        finding = imported.findings[0]
+        action = next_action(imported.findings, imported.history, {}, {})
+
+        self.assertEqual(finding.disposition, Disposition.OPEN.value)
+        self.assertNotEqual(action.kind, ActionKind.PASS)
+        self.assertEqual(action.kind, ActionKind.ITERATE)
+
+    def test_record_resolve_and_later_record_projects_reopened_finding_as_open(self):
+        history = [
+            {"at": "2026-11-28T00:00:00Z", "event": "record-finding", "finding_id": "projection-blocker", "evidence": "round-one"},
+            {"at": "2026-11-28T00:01:00Z", "event": "resolve-finding", "finding_id": "projection-blocker"},
+            {"at": "2026-11-28T00:02:00Z", "event": "record-finding", "finding_id": "projection-blocker", "evidence": "round-two"},
+        ]
+
+        imported = import_run_state(self.projected_state(history), as_of="2026-11-28T00:02:00Z")
+        finding = imported.findings[0]
+        action = next_action(imported.findings, imported.history, {}, {})
+
+        self.assertEqual(finding.disposition, Disposition.OPEN.value)
+        self.assertNotEqual(action.kind, ActionKind.PASS)
+        self.assertEqual(action.kind, ActionKind.ITERATE)
+
+    def test_record_resolve_without_reopen_projects_fixed_pending_review(self):
+        at = "2026-11-28T00:00:00Z"
+        history = [
+            {"at": at, "event": "record-finding", "finding_id": "projection-blocker"},
+            {"at": at, "event": "resolve-finding", "finding_id": "projection-blocker"},
+        ]
+
+        imported = import_run_state(self.projected_state(history), as_of=at)
+        finding = imported.findings[0]
+        action = next_action(imported.findings, imported.history, {}, {})
+
+        self.assertEqual(finding.disposition, Disposition.FIXED_PENDING_REVIEW.value)
+        self.assertEqual(action.kind, ActionKind.PASS)
+
+
 class ReviewRulePrecedenceTest(unittest.TestCase):
     def test_synthetic_oscillation_escalates_when_blocker_set_repeats_without_new_evidence(self):
         finding = open_finding("restart-count-reads-wrong-field", canonical_theme="restart-count-reads-wrong-field")
