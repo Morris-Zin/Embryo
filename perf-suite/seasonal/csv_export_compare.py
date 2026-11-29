@@ -9,6 +9,7 @@ non-total comparisons.
 
 import argparse
 from collections import Counter
+from contextlib import closing
 import csv
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -17,6 +18,8 @@ import io
 from itertools import islice
 import json
 from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
 
 COMPARISON_MODE = "headers exact; detail rows order-insensitive multiset; final Total rows at currency precision"
 
@@ -73,17 +76,15 @@ class CsvScan:
     header: list | None
     data_rows: int
     malformed_row_indexes: list
-    details: Counter
     totals: list
 
 
-def scan_csv(handle, currency_precision, expected_width=None):
-    """Parse one logical record at a time, retaining exact detail row counts."""
+def scan_csv(handle, currency_precision, add_detail, expected_width=None):
+    """Parse one logical record at a time and send exact detail keys to the caller."""
     reader = csv.reader(handle)
     header = next(reader, None)
     width = len(header or []) if expected_width is None else expected_width
     malformed = [0] if header is not None and len(header) != width else []
-    details = Counter()
     totals = []
     current = next(reader, None)
     data_rows = 0
@@ -97,9 +98,9 @@ def scan_csv(handle, currency_precision, expected_width=None):
         else:
             # Use one string per distinct row while preserving exact field
             # boundaries, embedded newlines, and all detail cell text.
-            details[json.dumps(current, ensure_ascii=False, separators=(",", ":"))] += 1
+            add_detail(json.dumps(current, ensure_ascii=False, separators=(",", ":")))
         current = following
-    return CsvScan(header, data_rows, malformed, details, totals)
+    return CsvScan(header, data_rows, malformed, totals)
 
 
 def file_identity(path, data_rows):
@@ -114,7 +115,7 @@ def file_identity(path, data_rows):
         }
 
 
-def compare_scans(stock, candidate, currency_precision):
+def compare_scans(stock, candidate, detail_mismatches, currency_precision):
     mismatches = []
     for side, scan in (("expected", stock), ("actual", candidate)):
         if scan.header is None:
@@ -130,39 +131,70 @@ def compare_scans(stock, candidate, currency_precision):
                 "kind": "column_count_mismatch", "side": side,
                 "row_indexes": scan.malformed_row_indexes, "expected_columns": len(stock.header),
             })
-    for kind, left, right in (
-        ("detail_rows_missing", stock.details, candidate.details),
-        ("detail_rows_extra", candidate.details, stock.details),
-    ):
-        diff = left - right
-        if diff:
-            mismatches.append({
-                "kind": kind, "rows": [json.loads(row) for row in islice(diff, 20)], "count": diff.total(),
-            })
+    mismatches.extend(detail_mismatches)
     if stock.totals != candidate.totals:
         mismatches.append({"kind": "total_row_mismatch", "expected": stock.totals, "actual": candidate.totals})
 
     return result(
-        not mismatches, mismatches, stock.details.total(), len(stock.totals), currency_precision,
+        not mismatches, mismatches, stock.data_rows - len(stock.totals), len(stock.totals), currency_precision,
     )
 
 
 def compare_csv_text(expected_text, actual_text, currency_precision=2):
-    stock = scan_csv(io.StringIO(expected_text, newline=""), currency_precision)
-    candidate = scan_csv(io.StringIO(actual_text, newline=""), currency_precision, len(stock.header or []))
-    return compare_scans(stock, candidate, currency_precision)
+    stock_details, candidate_details = Counter(), Counter()
+    stock = scan_csv(
+        io.StringIO(expected_text, newline=""), currency_precision, lambda row: stock_details.update((row,)),
+    )
+    candidate = scan_csv(
+        io.StringIO(actual_text, newline=""), currency_precision,
+        lambda row: candidate_details.update((row,)), len(stock.header or []),
+    )
+    detail_mismatches = []
+    for kind, diff in (
+        ("detail_rows_missing", stock_details - candidate_details),
+        ("detail_rows_extra", candidate_details - stock_details),
+    ):
+        if diff:
+            detail_mismatches.append({
+                "kind": kind, "rows": [json.loads(row) for row in islice(diff, 20)], "count": diff.total(),
+            })
+    return compare_scans(stock, candidate, detail_mismatches, currency_precision)
 
 
-def compare_csv_files(stock_path, candidate_path, filters, currency_precision=2):
+def compare_file_rows(database, stock_path, candidate_path, currency_precision):
+    # Full-year exports contain over a million distinct rows. Store the exact
+    # signed counts on disk so comparison also fits on the qualification guest.
+    database.execute("PRAGMA cache_size = -16384")
+    database.execute("PRAGMA journal_mode = OFF")
+    database.execute("CREATE TABLE details (row TEXT PRIMARY KEY, delta INTEGER NOT NULL) WITHOUT ROWID")
+    upsert = (
+        "INSERT INTO details VALUES (?, ?) "
+        "ON CONFLICT(row) DO UPDATE SET delta = delta + excluded.delta"
+    )
     with stock_path.open(encoding="utf-8", newline="") as handle:
-        stock = scan_csv(handle, currency_precision)
+        stock = scan_csv(handle, currency_precision, lambda row: database.execute(upsert, (row, 1)))
     with candidate_path.open(encoding="utf-8", newline="") as handle:
-        candidate = scan_csv(handle, currency_precision, len(stock.header or []))
+        candidate = scan_csv(
+            handle, currency_precision, lambda row: database.execute(upsert, (row, -1)), len(stock.header or []),
+        )
+    detail_mismatches = []
+    for kind, predicate in (("detail_rows_missing", "delta > 0"), ("detail_rows_extra", "delta < 0")):
+        count = database.execute(f"SELECT SUM(ABS(delta)) FROM details WHERE {predicate}").fetchone()[0]
+        if count:
+            examples = database.execute(f"SELECT row FROM details WHERE {predicate} ORDER BY row LIMIT 20")
+            detail_mismatches.append({"kind": kind, "rows": [json.loads(row) for (row,) in examples], "count": count})
+    return stock, candidate, detail_mismatches
+
+
+def compare_csv_files(stock_path, candidate_path, filters, currency_precision=2, *, scratch_dir=None):
+    with TemporaryDirectory(prefix=".csv-compare-", dir=scratch_dir) as scratch:
+        with closing(sqlite3.connect(Path(scratch) / "detail-counts.db")) as database:
+            stock, candidate, detail_mismatches = compare_file_rows(database, stock_path, candidate_path, currency_precision)
     stock_file = file_identity(stock_path, stock.data_rows)
     candidate_file = file_identity(candidate_path, candidate.data_rows)
     header_exact = bool(stock.header) and candidate.header == stock.header
     row_count_exact = stock.data_rows > 0 and candidate.data_rows == stock.data_rows
-    comparison = compare_scans(stock, candidate, currency_precision)
+    comparison = compare_scans(stock, candidate, detail_mismatches, currency_precision)
     passed = comparison["passed"] and header_exact and row_count_exact and len(stock.totals) == 1
     return {
         "schema_version": "original-export-csv-verification-v1",
@@ -204,7 +236,7 @@ def main(argv=None):
         or not all(filters.get(key) for key in ("company", "from_date", "to_date"))
     ):
         parser.error("stock filters must identify the company, date range and Invoice grouping")
-    receipt = compare_csv_files(args.stock, args.candidate, filters)
+    receipt = compare_csv_files(args.stock, args.candidate, filters, scratch_dir=args.output.parent)
     args.output.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     return 0 if receipt["passed"] else 1
 
