@@ -1015,33 +1015,85 @@ def _case_context_dumps(
             seen_classes.add(base_class.name)
             context.extend(_class_context_dumps(base_class, f"base:{base_class.name}"))
             pending_bases.extend(base_class.bases)
-        reachable_ids = {id(item) for item in (reachable or [function])}
-        referenced = {
-            node.id
-            for item in (reachable or [function])
-            for node in _walk_function_body(item)
-            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
-        }
-        module_functions = {
-            node.name: node for node in module.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        }
-        for name in sorted(referenced):
-            candidate = module_functions.get(name)
-            if candidate is not None and id(candidate) not in reachable_ids:
-                context.append(f"referenced:{name}:" + _function_dump(candidate))
     if enclosing_class is not None:
         context.extend(_class_context_dumps(enclosing_class, "class"))
-    seen: set[int] = set()
-    pending = [item.arg for item in function.args.posonlyargs + function.args.args + function.args.kwonlyargs]
-    while pending and len(seen) < 32:
-        name = pending.pop(0)
-        for candidate in functions.get(name, ()):
-            if id(candidate) in seen or not any("fixture" in ast.dump(decorator) for decorator in candidate.decorator_list):
-                continue
-            seen.add(id(candidate))
-            context.append(f"fixture:{name}:" + _function_dump(candidate))
-            pending.extend(item.arg for item in candidate.args.args)
+    context.extend(_dependency_closure_dumps(function, functions, enclosing_class, module, reachable))
     return sorted(context)
+
+
+def _is_fixture(function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    return any("fixture" in ast.dump(decorator) for decorator in function.decorator_list)
+
+
+def _referenced_function_names(function: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    """Names a function may resolve to another definition through: loads, attributes, fixture params."""
+    names: set[str] = set()
+    for node in ast.walk(function):
+        if node is not function and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            names.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            names.add(node.attr)
+    if _is_fixture(function):
+        names.update(item.arg for item in function.args.posonlyargs + function.args.args + function.args.kwonlyargs)
+    return names
+
+
+def _dependency_closure_dumps(
+    function: ast.FunctionDef | ast.AsyncFunctionDef,
+    functions: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]],
+    enclosing_class: ast.ClassDef | None,
+    module: ast.Module | None,
+    reachable: list[ast.FunctionDef | ast.AsyncFunctionDef] | None,
+) -> list[str]:
+    """Fingerprint every definition the case can reach, transitively.
+
+    Starts from the case, its helpers, the fixtures named by its parameters and
+    the setUp/tearDown family of its class and module-defined bases, then follows
+    every name or attribute that resolves to a definition in the module (called or
+    passed), including helpers used by fixtures and fixtures requested by fixtures.
+    """
+    roots: list[ast.FunctionDef | ast.AsyncFunctionDef] = list(reachable or [function])
+    classes = [enclosing_class] if enclosing_class is not None else []
+    if module is not None and enclosing_class is not None:
+        module_classes = {node.name: node for node in module.body if isinstance(node, ast.ClassDef)}
+        pending_bases = list(enclosing_class.bases)
+        while pending_bases and len(classes) < 16:
+            chain = _call_chain(pending_bases.pop(0))
+            base_class = module_classes.get(chain[-1]) if chain else None
+            if base_class is not None and base_class not in classes:
+                classes.append(base_class)
+                pending_bases.extend(base_class.bases)
+    for cls in classes:
+        roots.extend(
+            member
+            for member in cls.body
+            if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) and member.name in _CASE_SETUP_METHODS
+        )
+    # The case and its reachable helpers are already in the signature (inlined into
+    # the canonical body or dumped as helpers): traverse them without re-dumping.
+    already_covered = {id(item) for item in (reachable or [function])}
+    seen: set[int] = set(already_covered)
+    dumps: list[str] = []
+    queue: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
+    for root in roots:
+        if id(root) not in seen:
+            seen.add(id(root))
+            dumps.append(f"dep:{root.name}:" + _function_dump(root))
+        queue.append(root)
+    initial_names = {item.arg for item in function.args.posonlyargs + function.args.args + function.args.kwonlyargs}
+    pending_names = [initial_names]
+    while (queue or pending_names) and len(seen) < 64:
+        names = pending_names.pop(0) if pending_names else _referenced_function_names(queue.pop(0))
+        for name in sorted(names):
+            for candidate in functions.get(name, ()):
+                if id(candidate) in seen:
+                    continue
+                seen.add(id(candidate))
+                dumps.append(f"dep:{name}:" + _function_dump(candidate))
+                queue.append(candidate)
+    return dumps
 
 
 def _without_docstring(statements: list[ast.stmt]) -> list[ast.stmt]:

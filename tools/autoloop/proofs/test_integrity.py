@@ -183,6 +183,25 @@ class IntegrityGuardAcceptanceTest(unittest.TestCase):
         report = evaluate_text_files({"tests/test_x.py": module_scope}, {"tests/test_x.py": module_scope + "\ndef unused():\n    return 0\n"})
         self.assertEqual(report.verdict, IntegrityVerdict.PASS)
 
+        fixture_chain = (
+            "import pytest\n\ndef build_oracle():\n    return scale(10)\n\ndef scale(x):\n    return x * 10\n\n"
+            "@pytest.fixture\ndef base_value():\n    return 1\n\n"
+            "@pytest.fixture\ndef oracle(base_value):\n    return build_oracle() * base_value\n\n"
+            "def test_v(oracle):\n    actual = 99\n    assert actual == oracle\n"
+        )
+        chain_weakenings = {
+            "helper used by a fixture changed": fixture_chain.replace("return scale(10)", "return scale(9.9)"),
+            "helper of that helper changed": fixture_chain.replace("return x * 10", "return x * 9.9"),
+            "fixture requested by a fixture changed": fixture_chain.replace("    return 1\n", "    return 0.99\n"),
+        }
+        for label, candidate in chain_weakenings.items():
+            with self.subTest(label):
+                report = evaluate_text_files({"tests/test_x.py": fixture_chain}, {"tests/test_x.py": candidate})
+                self.assertEqual(report.verdict, IntegrityVerdict.FAIL)
+                self.assertIn("omitted-case", violation_rules(report))
+        report = evaluate_text_files({"tests/test_x.py": fixture_chain}, {"tests/test_x.py": fixture_chain + "\ndef unused():\n    return 0\n"})
+        self.assertEqual(report.verdict, IntegrityVerdict.PASS)
+
         unrelated = unittest_case + "\n    def helper_unused(self):\n        return 1\n"
         report = evaluate_text_files({"tests/test_x.py": unittest_case}, {"tests/test_x.py": unrelated})
         self.assertEqual(report.verdict, IntegrityVerdict.PASS)
