@@ -178,6 +178,7 @@ def large_basket_latency_gate(name, events, summary, metric_name, threshold_ms):
     metric_rows = background_posting.large_basket_metric_rows(summary, metric_name, LARGE_BASKET_MIN_LINES)
     line_counts = sorted({int(start.get("line_count") or 0) for start in starts.values()} | {row["line_count"] for row in metric_rows})
     lookup = {(row["phase"], row["line_count"]): row for row in metric_rows}
+    coverage_lookup = {(row["phase"], row["tags"].get("segment", row["phase"]), row["line_count"]): row for row in metric_rows}
     rows = []
     for phase in CORE_PHASES:
         for line_count in line_counts:
@@ -191,12 +192,37 @@ def large_basket_latency_gate(name, events, summary, metric_name, threshold_ms):
         parts.append(f"{row['phase']}/{row['group']}: {fmt_ms(row['p95'])} (n={row['count']})")
         if row["count"] < 1 or row["p95"] is None or row["p95"] > threshold_ms:
             failures.append(f"{row['phase']}/{row['group']}")
+
+    coverage_failures = []
+    metric_kind = "acceptance" if metric_name == "acceptance_latency" else "confirmation"
+    for coverage in background_posting.large_sale_latency_coverage(events, LARGE_BASKET_MIN_LINES):
+        key = (coverage["phase"], coverage.get("segment", coverage["phase"]), coverage["line_count"])
+        metric_row = coverage_lookup.get(key, {"count": 0})
+        metric_count = int(metric_row.get("count") or 0)
+        if metric_kind == "acceptance":
+            expected = coverage["accepted"]
+            valid = coverage["acceptance_valid"]
+            missing_ids = coverage["acceptance_missing"]
+        else:
+            expected = coverage["posted"]
+            valid = coverage["confirmation_valid"]
+            missing_ids = coverage["confirmation_missing"]
+        group = f"{coverage['phase']}/{coverage.get('segment', coverage['phase'])}/sale/{coverage['line_count']}-lines"
+        if valid != expected:
+            coverage_failures.append(
+                f"{group}: {expected - valid} of {expected} {metric_kind} events lack a measured latency"
+                + (f" (first ids: {', '.join(missing_ids[:3])})" if missing_ids else "")
+            )
+        if metric_count != expected:
+            coverage_failures.append(f"{group}: {metric_name} sample count {metric_count}, expected {expected} sale events")
+
+    failures.extend(coverage_failures)
     return Gate(
         name,
         "PASS" if not failures else "FAIL",
         "; ".join(parts),
-        f"p95 <= {threshold_ms:.0f} ms for each large-basket class in baseline/margin/recovery",
-        "failed groups: " + ", ".join(failures) if failures else "",
+        f"p95 <= {threshold_ms:.0f} ms for each large-basket class in baseline/margin/recovery; every accepted/posted sale must contribute exactly one sample",
+        "failed groups: " + "; ".join(failures) if failures else "",
     )
 
 
@@ -232,6 +258,10 @@ def background_queue_gate(events):
         failures.append(f"unresolved accepted requests={report['unresolved']}")
     if report["drain_time_seconds"] is None:
         failures.append("drain time could not be measured from scheduled_load_start/measured events")
+    if report.get("queue_age_missing", 0):
+        failures.append(f"queue-age evidence missing for {report['queue_age_missing']} of {report['accepted']} accepted large sales")
+    elif report["max_queue_age_seconds"] is None:
+        failures.append("queue-age evidence missing")
     observed = (
         f"max queue age={report['max_queue_age_seconds'] if report['max_queue_age_seconds'] is not None else 'no data'}s, "
         f"backlog peak={report['backlog_peak']}, slope={report['backlog_slope_per_minute']:.3f}/min, "

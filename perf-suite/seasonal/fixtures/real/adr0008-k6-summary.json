@@ -6,7 +6,7 @@
       "type": "trend",
       "values": {
         "avg": 644.0,
-        "count": 4,
+        "count": 3,
         "max": 1104.0,
         "med": 552.0,
         "min": 10,
@@ -48,7 +48,7 @@
       "type": "trend",
       "values": {
         "avg": 4760.0,
-        "count": 4,
+        "count": 2,
         "max": 8160.0,
         "med": 4080.0,
         "min": 10,

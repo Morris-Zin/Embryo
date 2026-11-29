@@ -95,6 +95,60 @@ def tagged_counter_total(summary, metric_name, **required_tags):
     return total, rows
 
 
+def valid_nonnegative_number(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(number) and number >= 0
+
+
+def large_sale_latency_coverage(events, min_lines=LARGE_BASKET_MIN_LINES):
+    """Count accepted/posted large sales and their usable latency evidence.
+
+    Keys are ``(phase, segment, line_count)``.  Only groups present in the event stream
+    are returned; schedule completeness across phases remains the verdict gate's
+    separate responsibility.  This function is the exact reconciliation input
+    used to ensure a terminal replay cannot silently censor acceptance latency.
+    """
+    groups = defaultdict(lambda: {
+        "accepted": 0,
+        "acceptance_valid": 0,
+        "acceptance_missing": [],
+        "posted": 0,
+        "confirmation_valid": 0,
+        "confirmation_missing": [],
+    })
+    for event in event_list(events):
+        if event.get("event") not in {"sale_accepted", "sale_terminal"}:
+            continue
+        try:
+            line_count = int(event.get("line_count") or 0)
+        except (TypeError, ValueError):
+            continue
+        if line_count < min_lines:
+            continue
+        key = (str(event.get("phase") or ""), str(event.get("segment") or event.get("phase") or ""), line_count)
+        row = groups[key]
+        client_id = str(event.get("client_voucher_id") or "")
+        if event.get("event") == "sale_accepted":
+            row["accepted"] += 1
+            if event.get("acceptance_observed") is True and valid_nonnegative_number(event.get("acceptance_latency_ms")):
+                row["acceptance_valid"] += 1
+            else:
+                row["acceptance_missing"].append(client_id)
+        elif event.get("event") == "sale_terminal" and event.get("terminal_status") == "posted":
+            row["posted"] += 1
+            if valid_nonnegative_number(event.get("confirmation_latency_ms")):
+                row["confirmation_valid"] += 1
+            else:
+                row["confirmation_missing"].append(client_id)
+    return [
+        dict({"phase": key[0], "segment": key[1], "line_count": key[2]}, **value)
+        for key, value in sorted(groups.items())
+    ]
+
+
 def terminal_failure_counts(summary):
     counts = Counter()
     for row in tagged_metric_points(summary, "sale_terminal_failure"):
@@ -246,6 +300,14 @@ def _linear_slope(points):
     return sum((x - x_mean) * (y - y_mean) for x, y in points) / denominator
 
 
+def valid_queue_age(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(number) and number >= 0
+
+
 def queue_report(events, config=None, min_lines=LARGE_BASKET_MIN_LINES):
     """Compute large-sale queue age, backlog slope and post-load drain time.
 
@@ -267,6 +329,9 @@ def queue_report(events, config=None, min_lines=LARGE_BASKET_MIN_LINES):
             "backlog_slope_per_minute": 0.0,
             "drain_time_seconds": None,
             "unresolved": 0,
+            "queue_age_measurements": 0,
+            "queue_age_missing": 0,
+            "queue_age_missing_ids": [],
         }
 
     changes = []
@@ -281,7 +346,7 @@ def queue_report(events, config=None, min_lines=LARGE_BASKET_MIN_LINES):
             changes.append((at, -1))
             terminal_by_id[str(event.get("client_voucher_id"))] = event
     if not changes:
-        return {"accepted": len(accepted), "terminal": len(terminals), "max_queue_age_seconds": None, "backlog_peak": 0, "backlog_slope_per_minute": 0.0, "drain_time_seconds": None, "unresolved": len(accepted)}
+        return {"accepted": len(accepted), "terminal": len(terminals), "max_queue_age_seconds": None, "backlog_peak": 0, "backlog_slope_per_minute": 0.0, "drain_time_seconds": None, "unresolved": len(accepted), "queue_age_measurements": 0, "queue_age_missing": len(accepted), "queue_age_missing_ids": sorted(str(event.get("client_voucher_id")) for event in accepted)}
     start = min(change[0] for change in changes)
     end = max(change[0] for change in changes)
     window_end = next((event_time(event) for event in reversed(raw) if event.get("event") == "measured_window_end" and event_time(event)), None)
@@ -304,13 +369,15 @@ def queue_report(events, config=None, min_lines=LARGE_BASKET_MIN_LINES):
     slope_per_minute = _linear_slope(points) * 60.0
 
     queue_ages = []
+    queue_age_ids = set()
+    queue_age_measurements = 0
     for event in polls + terminals:
         value = event.get("pending_age_seconds")
-        try:
-            if value is not None:
-                queue_ages.append(float(value))
-        except (TypeError, ValueError):
-            pass
+        if valid_queue_age(value):
+            queue_ages.append(float(value))
+            queue_age_measurements += 1
+            if event.get("client_voucher_id"):
+                queue_age_ids.add(str(event["client_voucher_id"]))
 
     load_start_event = next((event for event in raw if event.get("event") == "scheduled_load_start"), None)
     load_start = event_time(load_start_event or {})
@@ -326,6 +393,7 @@ def queue_report(events, config=None, min_lines=LARGE_BASKET_MIN_LINES):
 
     accepted_ids = {str(event.get("client_voucher_id")) for event in accepted}
     unresolved = len(accepted_ids - set(terminal_by_id))
+    queue_age_missing_ids = sorted(accepted_ids - queue_age_ids)
     return {
         "accepted": len(accepted),
         "terminal": len(terminals),
@@ -334,4 +402,7 @@ def queue_report(events, config=None, min_lines=LARGE_BASKET_MIN_LINES):
         "backlog_slope_per_minute": slope_per_minute,
         "drain_time_seconds": drain_time,
         "unresolved": unresolved,
+        "queue_age_measurements": queue_age_measurements,
+        "queue_age_missing": len(queue_age_missing_ids),
+        "queue_age_missing_ids": queue_age_missing_ids,
     }
