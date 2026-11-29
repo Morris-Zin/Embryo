@@ -8,6 +8,8 @@ import pathlib
 import re
 import sys
 
+from csv_export_compare import PINNED_EXPORT_CURRENCY_PRECISION
+
 REQUIRED_ORACLE_CHECKS = {
     'numbering', 'voucher_rows', 'stock_ledger', 'gl_entries', 'bins',
     'reports', 'retries', 'csv', 'perf_parity_require_db',
@@ -128,11 +130,16 @@ def cold_export_parity_ok(receipt, events):
         return False, 'the measured window does not cover the scheduled hour'
     if not scheduled <= started <= completed <= scheduled_end:
         return False, 'the cold export started or completed outside the scheduled hour'
+    comparison = receipt.get('logical_comparison') or {}
     if receipt.get('schema_version') != 'original-export-csv-verification-v1' or not all(
         receipt.get(key) is True for key in ('passed', 'header_exact', 'row_count_exact')
-    ) or (receipt.get('logical_comparison') or {}).get('passed') is not True:
+    ) or comparison.get('passed') is not True:
         return False, 'missing or failing issue-28 stock CSV comparison receipt'
+    if comparison.get('currency_precision') != PINNED_EXPORT_CURRENCY_PRECISION:
+        return False, 'stock CSV comparison did not use the pinned currency precision'
     filters = receipt.get('filters') or {}
+    if not complete.get('company') or filters.get('company') != complete['company']:
+        return False, 'stock CSV comparison company differs from the measured export'
     if filters.get('group_by') != 'Invoice' or complete.get('window_scope') != 'full_year' or any(
         not complete.get(f'window_{key}') or filters.get(key) != complete[f'window_{key}']
         for key in ('from_date', 'to_date')
@@ -155,6 +162,13 @@ def cold_export_parity_ok(receipt, events):
         or actual_csv.get('data_rows') != complete['row_count']
     ):
         return False, 'stock CSV comparison byte or row counts differ from the measured download'
+    expected_csv = receipt.get('expected_csv') or {}
+    if (
+        not re.fullmatch(r'[0-9a-f]{64}', str(expected_csv.get('sha256') or ''))
+        or type(expected_csv.get('bytes')) is not int or expected_csv['bytes'] <= 0
+        or expected_csv.get('data_rows') != actual_csv['data_rows']
+    ):
+        return False, 'missing or inconsistent stock CSV identity'
     return True, ''
 
 

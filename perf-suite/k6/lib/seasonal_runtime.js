@@ -1889,6 +1889,8 @@ export function verifyUnauthorizedDetailDenied(session, plan) {
 
 export function performExportCycle(session, plan, phase) {
   const settings = plan.settings;
+  const filters = reportFilters('Invoice', true, plan);
+  const windowFields = windowEventFields(plan, true);
   const exportId = hashHex(`${settings.runId}:export:${Date.now()}`).slice(0, 12);
   const started = Date.now();
   logSeasonalEvent({
@@ -1898,9 +1900,8 @@ export function performExportCycle(session, plan, phase) {
     export_cycle: exportId,
     actor: 'export_requester',
     actor_user: session.user,
-    window_scope: windowEventFields(plan, true).window_scope,
-    window_from_date: windowEventFields(plan, true).window_from_date,
-    window_to_date: windowEventFields(plan, true).window_to_date,
+    company: filters.company,
+    ...windowFields,
   });
   function reject(reason, extra = {}) {
     const durationMs = Math.max(0, Date.now() - started);
@@ -1921,7 +1922,7 @@ export function performExportCycle(session, plan, phase) {
   const enqueueResponse = postMethod(
     session,
     settings.exportEnqueueMethod,
-    { filters: reportFilters('Invoice', true, plan) },
+    { filters },
     { timeout: '30s', tags: { name: 'seasonal_export_enqueue', endpoint: 'seasonal_export_enqueue' } }
   );
   const enqueueMessage = messageBody(enqueueResponse);
@@ -2002,9 +2003,8 @@ export function performExportCycle(session, plan, phase) {
     cold_enqueue: coldEnqueue,
     actor: 'export_requester',
     actor_user: session.user,
-    window_scope: windowEventFields(plan, true).window_scope,
-    window_from_date: windowEventFields(plan, true).window_from_date,
-    window_to_date: windowEventFields(plan, true).window_to_date,
+    company: filters.company,
+    ...windowFields,
     duration_ms: durationMs,
     body_bytes: evidence.bodyLength,
     row_count: evidence.rowCount,

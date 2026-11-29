@@ -734,7 +734,7 @@ class QualifyEntryPointTests(unittest.TestCase):
         start = {"event": "export_start", "export_cycle": "cold-1", "at": "2026-11-29T15:00:01Z"}
         complete = {
             "event": "export_complete", "export_cycle": "cold-1", "sha256": digest,
-            "cold_enqueue": True, "body_bytes": 1234, "row_count": 50,
+            "cold_enqueue": True, "body_bytes": 1234, "row_count": 50, "company": "Khit Me Distribution",
             "window_scope": "full_year", "window_from_date": "2025-11-27", "window_to_date": "2026-11-26",
             "at": "2026-11-29T15:45:00Z",
         }
@@ -745,14 +745,22 @@ class QualifyEntryPointTests(unittest.TestCase):
         receipt = {
             "schema_version": "original-export-csv-verification-v1",
             "passed": True, "header_exact": True, "row_count_exact": True,
-            "logical_comparison": {"passed": True}, "actual_csv": {"sha256": digest, "bytes": 1234, "data_rows": 50},
-            "filters": {"group_by": "Invoice", "from_date": "2025-11-27", "to_date": "2026-11-26"},
+            "logical_comparison": {"passed": True, "currency_precision": 3},
+            "actual_csv": {"sha256": digest, "bytes": 1234, "data_rows": 50},
+            "expected_csv": {"sha256": "b" * 64, "bytes": 1230, "data_rows": 50},
+            "filters": {
+                "company": "Khit Me Distribution", "group_by": "Invoice",
+                "from_date": "2025-11-27", "to_date": "2026-11-26",
+            },
         }
         self.assertEqual(module.cold_export_parity_ok(receipt, events), (True, ""))
         for bad_receipt in (
             {},
             {**receipt, "logical_comparison": {"passed": False}},
+            {**receipt, "logical_comparison": {"passed": True, "currency_precision": 2}},
             {**receipt, "actual_csv": {"sha256": "b" * 64}},
+            {**receipt, "expected_csv": {}},
+            {**receipt, "filters": {**receipt["filters"], "company": "Other Company"}},
             {**receipt, "filters": {**receipt["filters"], "to_date": "2026-11-25"}},
         ):
             self.assertFalse(module.cold_export_parity_ok(bad_receipt, events)[0])
@@ -1897,6 +1905,11 @@ class FreshStockCsvTests(unittest.TestCase):
                 "--stock", str(stock), "--candidate", str(candidate),
                 "--stock-filters", str(filters), "--output", str(output),
             ]
+            self.assertEqual(csv_export_compare.main(args), 1)
+            receipt = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(receipt["logical_comparison"]["currency_precision"], 3)
+            self.assertEqual(receipt["logical_comparison"]["mismatches"][0]["kind"], "total_row_mismatch")
+            args.extend(("--currency-precision", "2"))
             self.assertEqual(csv_export_compare.main(args), 0)
             receipt = json.loads(output.read_text(encoding="utf-8"))
             self.assertTrue(receipt["passed"])
