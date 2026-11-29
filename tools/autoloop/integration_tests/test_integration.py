@@ -16,7 +16,12 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
 
-from autoloop import EXIT_POLICY_OR_INTEGRITY, verification as v
+TOOLS_DIR = Path(__file__).resolve().parents[2]
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+from autoloop import EXIT_POLICY_OR_INTEGRITY
+from autoloop import verification as v
 from autoloop.admission import Controller, Usage
 from autoloop.cli import main
 from autoloop.guard import (
@@ -26,10 +31,17 @@ from autoloop.guard import (
     format_contract_comment,
     verification_check_id,
 )
-from autoloop.receipts import Broker
 from autoloop.leases import atomic_write_json
+from autoloop.receipts import Broker
 from autoloop.state import complete_grill, init_run, load_run, lock_run, start_shard
-from autoloop.test_autoloop import REPO_ROOT, FakeGitHubClient, _create_temp_repo, _git, _template_main_sha, _write_lf
+from autoloop.test_autoloop import (
+    REPO_ROOT,
+    FakeGitHubClient,
+    _create_temp_repo,
+    _git,
+    _template_main_sha,
+    _write_lf,
+)
 from autoloop.trusted_tooling import materialize_tooling
 
 RUN = "phase2-fixture"
@@ -371,7 +383,7 @@ class AddedTest(unittest.TestCase):
         ci_args = [arg for arg in self.ci_args(repo, base) if arg != "--offline"]
         self.assertIn("--mode preflight --shadow-verification",
                       (REPO_ROOT / ".github/workflows/autoloop-gate.yml").read_text(encoding="utf-8"))
-        with patch("autoloop.cli.GitHubAPIClient", return_value=client):
+        with patch("autoloop.cli._github_client_factory", return_value=client):
             code, output, error = self.in_process(repo, *ci_args, "--shadow-verification")
         self.assertEqual(code, 0, error)
         self.assertEqual(json.loads(output)["shadow_integrated"], decision)
@@ -400,7 +412,7 @@ class AddedTest(unittest.TestCase):
             ]},
         )
         ci_args = [arg for arg in self.ci_args(repo, base) if arg != "--offline"]
-        with patch("autoloop.cli.GitHubAPIClient", return_value=client):
+        with patch("autoloop.cli._github_client_factory", return_value=client):
             code, output, error = self.in_process(repo, *ci_args, "--shadow-verification")
         self.assertEqual(code, 0, error)
         result = json.loads(output)
@@ -625,4 +637,7 @@ class AddedTest(unittest.TestCase):
         result = json.loads(output)
         for target in ("integrated", "merge_eligibility"):
             self.assertIn("JSONDecodeError", result.pop(f"shadow_{target}")["shadow_error"])
+        self.assertEqual(result.pop("tree_hash_algorithm"), "legacy")
+        self.assertIsNone(result.pop("pinned_parent_sha"))
+        self.assertIsNone(result.pop("pinned_parent_run_id"))
         self.assertEqual(result, json.loads(expected.stdout))

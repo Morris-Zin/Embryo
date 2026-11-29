@@ -5,19 +5,19 @@ from __future__ import annotations
 
 import argparse
 import base64
-from dataclasses import asdict
 import hashlib
 import json
 import os
-from pathlib import Path
 import platform
 import re
 import shutil
 import subprocess
 import sys
 import sysconfig
-from tempfile import TemporaryDirectory
 import time
+from dataclasses import asdict
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
 
 # Allow running directly as `python tools/autoloop/cli.py ...` without PYTHONPATH tweaks.
@@ -25,7 +25,26 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from autoloop import EXIT_ERROR, EXIT_OK
-from autoloop.check_tools import doctor, time_check_commands, verify_with_trusted_tooling, warn_slow_checks
+from autoloop.check_tools import (
+    doctor,
+    time_check_commands,
+    verify_with_trusted_tooling,
+    warn_slow_checks,
+)
+from autoloop.doctor import (
+    DoctorError,
+    _collect_parent_landing,
+    collect_snapshot,
+)
+from autoloop.doctor import (
+    evaluate as evaluate_doctor,
+)
+from autoloop.doctor import (
+    exit_code as doctor_exit_code,
+)
+from autoloop.doctor import (
+    render as render_doctor,
+)
 from autoloop.guard import (
     CheckCommandError,
     GitHubAPIClient,
@@ -37,6 +56,8 @@ from autoloop.guard import (
     contract_sha256,
     git_current_branch,
     git_is_ancestor,
+    git_ls_tree,
+    git_read_blob,
     git_rev_parse,
     load_config,
     load_verified_local_contract,
@@ -49,11 +70,26 @@ from autoloop.guard import (
     verify_untampered,
 )
 from autoloop.leases import (
-    LeaseError, acquire_lease, lease_status, release_lease, renew_lease, resource_lease_key, resource_lock_dir,
+    LeaseError,
+    acquire_lease,
+    lease_status,
+    release_lease,
+    renew_lease,
+    resource_lease_key,
+    resource_lock_dir,
 )
 from autoloop.lessons import LESSON_KINDS, matching_lessons, record_lesson
-from autoloop.routing import NUMBER_FIELDS, OPTIONAL_FIELDS, REQUIRED_FIELDS, record_attempt, routing_report
+from autoloop.routing import (
+    NUMBER_FIELDS,
+    OPTIONAL_FIELDS,
+    REQUIRED_FIELDS,
+    record_attempt,
+    routing_report,
+)
+from autoloop.stack_model import Dependency, FindingStage, StackContract, decode_stack_contract
 from autoloop.state import (
+    FINDING_SEVERITIES,
+    FINDING_SOURCES,
     IllegalTransitionError,
     apply_replan,
     bind_pr,
@@ -66,13 +102,11 @@ from autoloop.state import (
     publish_contract,
     record_all_shards_pass,
     record_check_failure,
-    record_legacy_rejection,
     record_check_timings,
+    record_finding,
+    record_legacy_rejection,
     record_oracle_mismatch,
     record_review,
-    FINDING_SEVERITIES,
-    FINDING_SOURCES,
-    record_finding,
     record_safeguard,
     record_shard_pass,
     refresh_base,
@@ -90,6 +124,9 @@ from autoloop.trusted_tooling import materialize_tooling
 
 if TYPE_CHECKING:
     from autoloop.receipts import Broker
+
+
+_github_client_factory = GitHubAPIClient
 
 
 def _default_repo() -> Path:
@@ -112,7 +149,7 @@ def _add_verification_options(parser: argparse.ArgumentParser) -> None:
 def _read_object(path: Path) -> dict[str, Any]:
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
-        raise ValueError(f"{path} must contain a JSON object")
+        raise TypeError(f"{path} must contain a JSON object")
     return data
 
 
@@ -249,6 +286,363 @@ def _parse_shard_checks(specs: list[str]) -> dict[str, list[str]]:
     return checks
 
 
+def _infer_github_repo_slug(repo: Path) -> str:
+    """Infer the GitHub owner/name slug for doctor's read-only API client."""
+    env_slug = os.environ.get("GITHUB_REPOSITORY") or ""
+    if re.fullmatch(r"[^/\s]+/[^/\s]+", env_slug):
+        return env_slug
+    proc = subprocess.run(
+        ["git", "remote", "get-url", "origin"], cwd=repo, stdin=subprocess.DEVNULL,
+        capture_output=True, text=True, check=False,
+    )
+    if proc.returncode != 0:
+        raise GuardError("doctor --pr requires a GitHub origin remote or GITHUB_REPOSITORY")
+    url = proc.stdout.strip()
+    patterns = (
+        r"^git@github\.com:([^/\s]+)/([^/\s]+?)(?:\.git)?$",
+        r"^https://github\.com/([^/\s]+)/([^/\s]+?)(?:\.git)?/?$",
+        r"^ssh://git@github\.com/([^/\s]+)/([^/\s]+?)(?:\.git)?/?$",
+    )
+    for pattern in patterns:
+        match = re.match(pattern, url)
+        if match:
+            return f"{match.group(1)}/{match.group(2)}"
+    raise GuardError(f"doctor --pr cannot infer a GitHub repository slug from origin {url!r}")
+
+
+def _candidate_run_states(repo: Path, head_sha: str) -> dict[str, dict[str, Any]]:
+    """Read candidate run checkpoints as Git blobs without executing candidate code."""
+    states: dict[str, dict[str, Any]] = {}
+    try:
+        entries = git_ls_tree(repo, head_sha, paths=[".autoloop/runs"])
+    except GuardError:
+        return states
+    for entry in entries:
+        if entry.obj_type != "blob" or not re.fullmatch(r"\.autoloop/runs/[^/]+\.json", entry.path):
+            continue
+        blob = git_read_blob(repo, head_sha, entry.path)
+        if blob is None:
+            continue
+        try:
+            data = json.loads(blob.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if isinstance(data, dict) and isinstance(data.get("run_id"), str):
+            states[data["run_id"]] = data
+    return states
+
+
+def _doctor_run_state(repo: Path, snapshot: Any, run_id: str | None) -> dict[str, Any] | None:
+    candidates = _candidate_run_states(repo, snapshot.head_sha)
+    state: dict[str, Any] | None = None
+    if run_id:
+        state = candidates.get(run_id)
+        if state is None:
+            try:
+                state = load_run(repo, run_id)
+            except (IllegalTransitionError, OSError, json.JSONDecodeError):
+                state = None
+    else:
+        matching = [item for item in candidates.values() if item.get("pr_number") == snapshot.pr_number]
+        if len(matching) == 1:
+            state = matching[0]
+        elif len(candidates) == 1:
+            state = next(iter(candidates.values()))
+    if state is None:
+        return None
+    result = dict(state)
+    evidence = getattr(snapshot, "doctor_evidence", None)
+    if isinstance(evidence, dict):
+        result["doctor_evidence"] = evidence
+        if isinstance(evidence.get("owner_contract"), dict):
+            result.setdefault("contract", evidence["owner_contract"])
+    state_run_id = result.get("run_id")
+    if isinstance(state_run_id, str) and state_run_id:
+        try:
+            loaded = _local_stack_contract(repo, state_run_id)
+        except GuardError:
+            loaded = None
+        if loaded is not None:
+            _, trusted_contract, _ = loaded
+            if not isinstance(result.get("contract"), dict) or not result.get("contract"):
+                result["contract"] = trusted_contract
+            result["stack"] = trusted_contract.get("stack")
+    return result
+
+
+def _build_doctor_proof(repo: Path, snapshot: Any, contract: dict[str, Any], *, parent: Any = None) -> Any:
+    if snapshot.contract is None:
+        return None
+    from autoloop.stack_proof import build_stack_proof
+
+    raw_evidence = getattr(snapshot, "doctor_evidence", None)
+    evidence = raw_evidence if isinstance(raw_evidence, dict) else {}
+    digest = evidence.get("contract_digest") or contract_sha256(contract)
+    base_ref = f"refs/heads/{snapshot.base_ref}"
+    return build_stack_proof(
+        repo,
+        contract=snapshot.contract,
+        contract_digest=digest,
+        base_ref=base_ref,
+        base_sha=snapshot.base_sha,
+        head_sha=snapshot.head_sha,
+        parent=parent,
+    )
+
+
+def _run_pr_doctor(repo: Path, args: argparse.Namespace) -> int:
+    config = load_config(repo)
+    client = _github_client_factory(_infer_github_repo_slug(repo))
+    stage = FindingStage(args.stage)
+    snapshot = collect_snapshot(client, repo, int(args.pr), config=config)
+    run_state = _doctor_run_state(repo, snapshot, args.run_id)
+    contract = ((run_state or {}).get("contract") or {}) if isinstance((run_state or {}).get("contract"), dict) else {}
+    if not contract and snapshot.contract is not None:
+        contract = {"stack": snapshot.contract.to_canonical()}
+    parent = (
+        _collect_parent_landing(client, repo, snapshot.contract, target_sha=snapshot.base_sha)
+        if snapshot.contract is not None
+        else None
+    )
+    proof = _build_doctor_proof(repo, snapshot, contract, parent=parent) if snapshot.contract is not None else None
+    findings = evaluate_doctor(snapshot, config=config, proof=proof, run_state=run_state, stage=stage)
+    print(render_doctor(findings, json_out=bool(args.json), stage=stage), end="")
+    return doctor_exit_code(findings, stage)
+
+
+def _local_stack_contract(repo: Path, run_id: str) -> tuple[dict[str, Any], dict[str, Any], Any] | None:
+    """Return verified run/contract/stack when the trusted local contract opts into stacks."""
+    latest = repo / ".autoloop/trusted-contracts" / f"{run_id}.json"
+    if not latest.is_file():
+        return None
+    try:
+        raw = json.loads(latest.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        raw = {}
+    if not (isinstance(raw, dict) and raw.get("stack")):
+        return None
+    run, contract = load_verified_local_contract(repo, run_id)
+    stack_contract = decode_stack_contract(contract.get("stack"))
+    if stack_contract is None:
+        return None
+    return run, contract, stack_contract
+
+
+def _run_git(repo: Path, argv: list[str]) -> str:
+    proc = subprocess.run(["git", *argv], cwd=repo, capture_output=True, check=False)
+    if proc.returncode != 0:
+        raise GuardError(proc.stderr.decode("utf-8", "replace").strip() or f"git {' '.join(argv)} failed")
+    return proc.stdout.decode("utf-8", "replace").strip()
+
+
+def _stack_opt_in_payload(repo: Path, run_id: str, args: argparse.Namespace) -> dict[str, Any] | None:
+    parent_pr = getattr(args, "stack_parent_pr", None)
+    parent_sha = getattr(args, "stack_parent_sha", None)
+    parent_run = getattr(args, "stack_parent_run", None)
+    final_target = getattr(args, "stack_final_target", None)
+    if parent_pr is None and parent_sha is None and parent_run is None and final_target is None:
+        return None
+    if final_target is None or (parent_pr is None) != (parent_sha is None):
+        raise IllegalTransitionError(
+            "stack opt-in requires --stack-final-target and either both --stack-parent-pr/--stack-parent-sha or neither"
+        )
+    pr_number = getattr(args, "pr", None)
+    if pr_number is None:
+        try:
+            pr_number = load_run(repo, run_id).get("pr_number")
+        except IllegalTransitionError:
+            pr_number = None
+    if pr_number is None:
+        raise IllegalTransitionError("stack contract opt-in requires the run to be bound to a PR with --pr")
+    parent = None
+    if parent_pr is not None:
+        parent = Dependency(
+            repository=_infer_github_repo_slug(repo),
+            pr_number=int(parent_pr),
+            reviewed_head_sha=str(parent_sha),
+            run_id=parent_run,
+        )
+    return StackContract(
+        version=1,
+        repository=_infer_github_repo_slug(repo),
+        pr_number=int(pr_number),
+        run_id=run_id,
+        final_target_ref=str(final_target),
+        parent=parent,
+    ).to_canonical()
+
+
+def _dirty_paths_except_checkpoint(repo: Path, checkpoint_path: str) -> list[str]:
+    proc = subprocess.run(
+        ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        cwd=repo,
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise GuardError(proc.stderr.decode("utf-8", "replace").strip() or "git status failed")
+    dirty: list[str] = []
+    for entry in proc.stdout.decode("utf-8", "surrogateescape").split(chr(0)):
+        if len(entry) <= 3:
+            continue
+        path = entry[3:]
+        if " -> " in path:
+            path = path.split(" -> ", 1)[1]
+        if path != checkpoint_path:
+            dirty.append(path)
+    return dirty
+
+
+def _check_local_branch_update(
+    repo: Path, branch: str, new_head_sha: str, expected_old_head_sha: str, checkpoint_path: str
+) -> None:
+    ref = branch if branch.startswith("refs/") else f"refs/heads/{branch}"
+    current = _run_git(repo, ["rev-parse", "--verify", ref])
+    if current not in (expected_old_head_sha, new_head_sha):
+        raise GuardError(f"local branch lease mismatch for {ref}: expected {expected_old_head_sha}, observed {current}")
+    if git_current_branch(repo) == branch.removeprefix("refs/heads/"):
+        dirty = _dirty_paths_except_checkpoint(repo, checkpoint_path)
+        if dirty:
+            raise GuardError("refusing stacked refresh branch update with a dirty worktree: " + ", ".join(sorted(dirty)))
+
+
+def _update_local_branch(
+    repo: Path, branch: str, new_head_sha: str, expected_old_head_sha: str, checkpoint_path: str
+) -> None:
+    ref = branch if branch.startswith("refs/") else f"refs/heads/{branch}"
+    current = _run_git(repo, ["rev-parse", "--verify", ref])
+    _check_local_branch_update(repo, branch, new_head_sha, expected_old_head_sha, checkpoint_path)
+    if current != new_head_sha:
+        _run_git(repo, ["update-ref", ref, new_head_sha, expected_old_head_sha])
+    if git_current_branch(repo) == branch.removeprefix("refs/heads/"):
+        _run_git(repo, ["reset", "--hard", new_head_sha])
+
+
+def _push_branch_with_lease(repo: Path) -> Any:
+    def push(branch: str, new_head_sha: str, expected_old_head_sha: str) -> None:
+        ref = branch if branch.startswith("refs/") else f"refs/heads/{branch}"
+        _run_git(repo, ["push", "origin", f"--force-with-lease={ref}:{expected_old_head_sha}", f"{new_head_sha}:{ref}"])
+    return push
+
+
+def _refresh_base_stack(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
+    from autoloop import stack_proof, stack_refresh
+
+    loaded = _local_stack_contract(repo, args.run_id)
+    if loaded is None:
+        raise IllegalTransitionError("refresh-base --stack requires a verified stack contract")
+    run, contract, stack_contract = loaded
+    old_head = git_rev_parse(repo, "HEAD")
+    new_target_sha = git_rev_parse(repo, args.new_base_sha)
+    old_branch = str(run.get("base_branch") or contract.get("base_branch") or "main")
+    new_branch = str(args.new_base_branch or old_branch)
+    digest = str(run.get("contract_sha256") or contract_sha256(contract))
+    parent = None
+    proof_parent = None
+    if getattr(stack_contract, "parent", None) is not None:
+        client = _github_client_factory(_infer_github_repo_slug(repo))
+        parent = _collect_parent_landing(client, repo, stack_contract, target_sha=new_target_sha)
+        if (
+            parent is not None
+            and parent.state == "merged"
+            and parent.landed_on_target
+            and parent.landing_sha
+            and not git_is_ancestor(repo, parent.landing_sha, new_target_sha)
+        ):
+            raise IllegalTransitionError(
+                stack_refresh._stale_landing_base_message(
+                    parent.landing_sha,
+                    new_target_sha,
+                    stack_contract.final_target_ref,
+                )
+            )
+        proof_parent = parent
+        old_base_sha = str(run.get("base_sha") or "")
+        old_base_is_target_history = bool(old_base_sha) and git_is_ancestor(repo, old_base_sha, new_target_sha)
+        if (
+            parent is not None
+            and parent.state == "merged"
+            and parent.landed_on_target
+            and not old_base_is_target_history
+        ):
+            dependency = stack_contract.parent
+            proof_parent = stack_proof.ParentLanding(
+                state="open",
+                live_head_sha=dependency.reviewed_head_sha,
+                merged_head_sha=None,
+                landing_sha=None,
+                base_ref=None,
+                landed_on_target=False,
+            )
+    proof = stack_proof.build_stack_proof(
+        repo,
+        contract=stack_contract,
+        contract_digest=digest,
+        base_ref=f"refs/heads/{old_branch}",
+        base_sha=str(run.get("base_sha") or ""),
+        head_sha=old_head,
+        parent=proof_parent,
+    )
+    plan = stack_refresh.plan_refresh(
+        repo,
+        run,
+        proof,
+        landing=parent,
+        current_target_ref=f"refs/heads/{new_branch}",
+        current_target_sha=new_target_sha,
+        candidate_head_sha=old_head,
+    )
+    return stack_refresh.apply_refresh(
+        repo,
+        args.run_id,
+        plan,
+        expected_old_base_sha=str(run.get("base_sha") or ""),
+        expected_head_sha=old_head,
+        expected_contract_digest=digest,
+        push=_push_branch_with_lease(repo) if getattr(args, "push", False) else None,
+        update_branch=lambda branch, new_head, expected: _update_local_branch(
+            repo, branch, new_head, expected, f".autoloop/runs/{args.run_id}.json"
+        ),
+        prepare_branch=lambda branch, new_head, expected: _check_local_branch_update(
+            repo, branch, new_head, expected, f".autoloop/runs/{args.run_id}.json"
+        ),
+    )
+
+
+def _stack_submit_precheck(repo: Path, run_id: str) -> dict[str, Any] | None:
+    loaded = _local_stack_contract(repo, run_id)
+    if loaded is None:
+        return None
+    run, contract, stack_contract = loaded
+    del stack_contract  # the live snapshot supplies the authoritative decoded contract
+    pr_number = run.get("pr_number") or contract.get("pr_number")
+    if pr_number is None:
+        raise IllegalTransitionError("stack submit-for-review requires a PR binding")
+    config = load_config(repo)
+    client = _github_client_factory(_infer_github_repo_slug(repo))
+    snapshot = collect_snapshot(client, repo, int(pr_number), config=config)
+    eval_state = dict(run)
+    eval_state["contract"] = contract
+    evidence = getattr(snapshot, "doctor_evidence", None)
+    if isinstance(evidence, dict):
+        eval_state["doctor_evidence"] = evidence
+    parent = _collect_parent_landing(client, repo, snapshot.contract, target_sha=snapshot.base_sha)
+    proof = _build_doctor_proof(repo, snapshot, contract, parent=parent)
+    findings = evaluate_doctor(
+        snapshot, config=config, proof=proof, run_state=eval_state, stage=FindingStage.REVIEW
+    )
+    blocking = [finding for finding in findings if finding.is_blocking_at(FindingStage.REVIEW)]
+    if blocking:
+        ids = ", ".join(finding.check_id for finding in blocking)
+        raise IllegalTransitionError(
+            f"stack doctor review preflight blocks submit-for-review ({ids})\n"
+            + render_doctor(blocking, json_out=False)
+        )
+    if proof is None:
+        return None
+    return proof.review_identity.to_canonical()
+
+
 # This isolated CPython command only reads one named source file and compiles it
 # without importing or running candidate code. Every other frozen command stays fresh.
 _CACHEABLE_COMPILE = re.compile(
@@ -303,7 +697,13 @@ def _run_cacheable_check(
     head: str, tree: str, tooling: str, report: dict[str, Any],
 ) -> subprocess.CompletedProcess[str] | None:
     require_phase2b("Check caching")
-    from autoloop.verification import CheckCache, CheckCacheKey, CheckOutcome, InputDigest, env_allowlist_digest
+    from autoloop.verification import (
+        CheckCache,
+        CheckCacheKey,
+        CheckOutcome,
+        InputDigest,
+        env_allowlist_digest,
+    )
 
     try:
         inputs = _compile_cache_inputs(command, worktree)
@@ -411,6 +811,48 @@ def _run_checks_with_cache(
               file=sys.stderr)
 
 
+def _default_review_code_tree_sha256(repo: Path, run_id: str) -> str:
+    loaded = _local_stack_contract(repo, run_id)
+    if loaded is None:
+        return compute_code_tree_sha256(repo, "HEAD", run_id=run_id)
+    run, _contract, stack_contract = loaded
+    from autoloop.stack_proof import (
+        compute_scoped_changes,
+        compute_stack_code_tree_sha256,
+        inventory_checkpoints,
+        scope_anchor_for_base,
+    )
+
+    head = git_rev_parse(repo, "HEAD")
+    inventory = inventory_checkpoints(
+        repo,
+        head,
+        run_id=run_id,
+        trusted_target_sha=run["base_sha"],
+        pinned_parent_sha=stack_contract.parent.reviewed_head_sha if stack_contract.parent else None,
+        pinned_parent_run_id=stack_contract.parent.run_id if stack_contract.parent else None,
+    )
+    if not inventory.ok:
+        raise GuardError("checkpoint.inventory is not clean; refusing to infer stacked review hash")
+    scope_anchor_sha = scope_anchor_for_base(
+        stack_contract,
+        base_ref=f"refs/heads/{run.get('base_branch') or 'main'}",
+        base_sha=run["base_sha"],
+        head_sha=head,
+        repo=repo,
+    )
+    scoped_changes = compute_scoped_changes(
+        repo,
+        scope_anchor_sha,
+        head,
+        run_id=run_id,
+        parent_head_sha=stack_contract.parent.reviewed_head_sha if stack_contract.parent else None,
+    )
+    return compute_stack_code_tree_sha256(
+        repo, head, run_id=run_id, inventory=inventory, scoped_changes=scoped_changes
+    )
+
+
 def _run_check(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
     try:
         return _run_legacy_check(repo, args)
@@ -492,9 +934,17 @@ def _run_legacy_check(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
         try:
             verified = verify_with_trusted_tooling(
                 snapshot, worktree, repo, args.run_id, shard_id=args.shard, base_ref=args.base_ref, head_sha=requested,
-                lint_base_sha=run["base_sha"],
+                lint_base_sha=run["base_sha"], uses_stack_contract=contract.get("stack") is not None,
             )
             head = verified["head_sha"]
+            stack_contract = decode_stack_contract(contract.get("stack"))
+            if stack_contract is not None:
+                if verified.get("tree_hash_algorithm") != "stack-v1" or not isinstance(
+                    verified.get("checkpoint_inventory"), dict
+                ):
+                    raise GuardError("trusted stack verification did not return stack-v1 evidence")
+                tooling["tree_hash_algorithm"] = "stack-v1"
+                tooling["checkpoint_inventory"] = verified["checkpoint_inventory"]
             tooling["static_lint"] = verified["static_lint"]
             stage = "check"
             if args.check_cache:
@@ -728,6 +1178,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_lock.add_argument("--verification-key", type=Path, help="OpenSSH Ed25519 verification public key to freeze")
     p_lock.add_argument("--verification-mode", choices=("shadow", "enforce"), default=None,
                         help="Enforcement is deferred to issue #22")
+    p_lock.add_argument("--stack-parent-pr", type=int)
+    p_lock.add_argument("--stack-parent-sha")
+    p_lock.add_argument("--stack-parent-run")
+    p_lock.add_argument("--stack-final-target")
 
     # bind-pr
     p_bind = sub.add_parser("bind-pr", help="Bind PR number into FrozenContractV1 and bump contract_revision")
@@ -739,6 +1193,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_rbase.add_argument("--run-id", required=True)
     p_rbase.add_argument("--new-base-sha", required=True)
     p_rbase.add_argument("--new-base-branch")
+    p_rbase.add_argument("--stack", action="store_true", help="Use the ADR 0010 stack-aware refresh planner")
+    p_rbase.add_argument("--push", action="store_true", help="Push the refreshed published head with force-with-lease")
 
     # publish-contract
     p_pub = sub.add_parser("publish-contract", help="Emit FrozenContractV1 markdown comment for GitHub Issue")
@@ -836,6 +1292,16 @@ def _build_parser() -> argparse.ArgumentParser:
         p_vpi.add_argument(f"--legacy-{gate}-result", choices=("success", "failure", "skipped", "cancelled"),
                            help="Trusted CI step result for shadow comparison")
 
+    # code-hash
+    p_hash = sub.add_parser("code-hash", help="Compute a trusted legacy or ADR 0010 stack code-tree hash")
+    p_hash.add_argument("--algorithm", choices=("legacy", "stack-v1"), required=True)
+    p_hash.add_argument("--run-id", required=True)
+    p_hash.add_argument("--rev", required=True)
+    p_hash.add_argument("--trusted-target-sha", default=None)
+    p_hash.add_argument("--pinned-parent-sha", default=None)
+    p_hash.add_argument("--pinned-parent-run-id", default=None)
+    p_hash.add_argument("--scope-anchor-sha", default=None)
+
     # lease
     p_lease = sub.add_parser("lease", help="Acquire, renew, or release a cross-platform resource lease")
     p_lease.add_argument("action", choices=("acquire", "renew", "release", "status"))
@@ -866,7 +1332,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_check.add_argument("--skip-fast-check", action="store_true")
     p_check.add_argument("--check-cache", action="store_true", help="Check caching is deferred to issue #22")
     _add_verification_options(p_check)
-    sub.add_parser("doctor", help="Diagnose Python, dev tools, uv, Docker, and Windows WSL without installing")
+    p_doctor = sub.add_parser("doctor", help="Diagnose Python, dev tools, uv, Docker, and Windows WSL without installing")
+    p_doctor.add_argument("--pr", type=int, default=None, help="Run read-only ADR 0010 PR mergeability preflight")
+    p_doctor.add_argument("--stage", choices=tuple(stage.value for stage in FindingStage), default=FindingStage.PRE_REVIEW.value)
+    p_doctor.add_argument("--json", action="store_true", help="Render doctor findings as stable JSON")
+    p_doctor.add_argument("--run-id", default=None, help="Run checkpoint to use for stack/base evidence")
 
     # log-dead-end
     p_dead = sub.add_parser("log-dead-end", help="Record a dead-end hypothesis and outcome")
@@ -903,7 +1373,11 @@ def _build_parser() -> argparse.ArgumentParser:
     # request-contract-change
     p_rc = sub.add_parser("request-contract-change", help="Request FrozenContractV1 amendment")
     p_rc.add_argument("--run-id", required=True)
-    p_rc.add_argument("--shard", required=True)
+    p_rc.add_argument("--shard")
+    p_rc.add_argument("--stack-parent-pr", type=int)
+    p_rc.add_argument("--stack-parent-sha")
+    p_rc.add_argument("--stack-parent-run")
+    p_rc.add_argument("--stack-final-target")
     p_rc.add_argument("--reason", required=True)
     p_rc.add_argument("--proposed-path", action="append", default=[])
     p_rc.add_argument("--drop", action="store_true", help="Request removal of an unused shard")
@@ -1036,7 +1510,13 @@ def main(argv: list[str] | None = None) -> int:
             action = next_action(imported.findings, imported.history, state.get("review_budget"), contract)
             _emit(action.to_dict())
         elif cmd == "red-proof":
-            from autoloop.proofs import ProofMode, ProofVerdict, RedProofSpec, run_red_proof, write_proof_record
+            from autoloop.proofs import (
+                ProofMode,
+                ProofVerdict,
+                RedProofSpec,
+                run_red_proof,
+                write_proof_record,
+            )
 
             load_run(repo, args.run_id)
             actual_tree = compute_code_tree_sha256(repo, args.head_ref, run_id=args.run_id)
@@ -1090,11 +1570,15 @@ def main(argv: list[str] | None = None) -> int:
             _emit(lock_run(repo, args.run_id, base_sha=args.base_sha, pr_number=args.pr,
                            require_delegation_receipts=args.require_delegation_receipts,
                            verification_key=read_verification_key(args.verification_key) if args.verification_key else None,
-                           verification_mode=args.verification_mode))
+                           verification_mode=args.verification_mode,
+                           stack=_stack_opt_in_payload(repo, args.run_id, args)))
         elif cmd == "bind-pr":
             _emit(bind_pr(repo, args.run_id, pr_number=args.pr))
         elif cmd == "refresh-base":
-            _emit(refresh_base(repo, args.run_id, new_base_sha=args.new_base_sha, new_base_branch=args.new_base_branch))
+            if args.stack:
+                _emit(_refresh_base_stack(repo, args))
+            else:
+                _emit(refresh_base(repo, args.run_id, new_base_sha=args.new_base_sha, new_base_branch=args.new_base_branch))
         elif cmd == "publish-contract":
             _emit(publish_contract(repo, args.run_id))
         elif cmd == "start-shard":
@@ -1187,7 +1671,7 @@ def main(argv: list[str] | None = None) -> int:
 
             client = None
             if not args.offline and repo_slug:
-                client = GitHubAPIClient(repo_slug)
+                client = _github_client_factory(repo_slug)
 
             legacy_outcomes = {
                 obligation: outcome == "success"
@@ -1202,6 +1686,10 @@ def main(argv: list[str] | None = None) -> int:
             def report_legacy_integration(ok: bool) -> None:
                 with Path(integrated_output).open("a", encoding="utf-8", newline="\n") as output:
                     output.write("legacy_integrated_result=success\n" if ok else "legacy_integrated_result=failure\n")
+
+            def collect_verify_parent_landing(stack_contract: Any, target_sha: str) -> Any:
+                assert client is not None
+                return _collect_parent_landing(client, repo, stack_contract, target_sha=target_sha)
 
             result = verify_pr_integrity(
                 repo,
@@ -1222,6 +1710,7 @@ def main(argv: list[str] | None = None) -> int:
                 shadow_evidence_path=args.verification_evidence,
                 shadow_legacy_outcomes=legacy_outcomes,
                 report_legacy_integration=report_legacy_integration if integrated_output else None,
+                parent_landing_collector=collect_verify_parent_landing if client is not None else None,
             )
             if args.github_output is not None:
                 shard_checks_list = result.get("shard_checks") or []
@@ -1243,10 +1732,59 @@ def main(argv: list[str] | None = None) -> int:
                     handle.write("bootstrap=false\n")
                     handle.write(f"run_id={result.get('run_id') or ''}\n")
                     handle.write(f"code_tree_sha256={result.get('code_tree_sha256') or ''}\n")
+                    handle.write(f"tree_hash_algorithm={result.get('tree_hash_algorithm') or 'legacy'}\n")
+                    handle.write(f"pinned_parent_sha={result.get('pinned_parent_sha') or ''}\n")
+                    handle.write(f"pinned_parent_run_id={result.get('pinned_parent_run_id') or ''}\n")
+                    if "scope_anchor_sha" in result:
+                        handle.write(f"scope_anchor_sha={result.get('scope_anchor_sha') or ''}\n")
                     handle.write(f"shard_checks_b64={shard_b64}\n")
                     handle.write(f"shard_checks_sha256={shard_sha256}\n")
                     handle.write(f"shard_matrix_json={matrix_json}\n")
             _emit(result)
+        elif cmd == "code-hash":
+            if args.algorithm == "legacy":
+                digest = compute_code_tree_sha256(repo, args.rev, run_id=args.run_id)
+            else:
+                from autoloop.stack_proof import (
+                    compute_scoped_changes,
+                    compute_stack_code_tree_sha256,
+                    inventory_checkpoints,
+                )
+
+                if not args.trusted_target_sha:
+                    raise GuardError("code-hash --algorithm stack-v1 requires --trusted-target-sha")
+                inventory = inventory_checkpoints(
+                    repo,
+                    args.rev,
+                    run_id=args.run_id,
+                    trusted_target_sha=args.trusted_target_sha,
+                    pinned_parent_sha=args.pinned_parent_sha or None,
+                    pinned_parent_run_id=args.pinned_parent_run_id or None,
+                )
+                if not inventory.ok:
+                    raise GuardError("code-hash stack-v1 checkpoint inventory is not clean")
+                scoped_changes = compute_scoped_changes(
+                    repo,
+                    args.scope_anchor_sha or args.trusted_target_sha,
+                    args.rev,
+                    run_id=args.run_id,
+                    parent_head_sha=args.pinned_parent_sha or None,
+                )
+                digest = compute_stack_code_tree_sha256(
+                    repo,
+                    args.rev,
+                    run_id=args.run_id,
+                    inventory=inventory,
+                    scoped_changes=scoped_changes,
+                )
+            _emit(
+                {
+                    "algorithm": args.algorithm,
+                    "run_id": args.run_id,
+                    "rev": args.rev,
+                    "sha256": digest,
+                }
+            )
         elif cmd == "lease":
             lock_dir = resource_lock_dir()
             resource = args.resource
@@ -1283,6 +1821,12 @@ def main(argv: list[str] | None = None) -> int:
                 return 3
             _emit({"ok": True, "violations": 0})
         elif cmd == "doctor":
+            if args.pr is not None:
+                try:
+                    return _run_pr_doctor(repo, args)
+                except DoctorError as exc:
+                    print(f"ERROR: {exc}", file=sys.stderr)
+                    return 3
             result = doctor()
             _emit(result)
             return EXIT_OK if result["ok"] else EXIT_ERROR
@@ -1322,6 +1866,7 @@ def main(argv: list[str] | None = None) -> int:
                     reason=args.reason,
                     proposed_paths=args.proposed_path,
                     drop=args.drop,
+                    stack=_stack_opt_in_payload(repo, args.run_id, args),
                 )
             )
         elif cmd == "apply-replan":
@@ -1354,7 +1899,8 @@ def main(argv: list[str] | None = None) -> int:
         elif cmd == "submit-for-review":
             verification = _verification_options(args)
             try:
-                _emit(submit_for_review(repo, args.run_id, verification=verification))
+                review_identity = _stack_submit_precheck(repo, args.run_id)
+                _emit(submit_for_review(repo, args.run_id, verification=verification, review_identity=review_identity))
             except IllegalTransitionError:
                 run_shadow("verification legacy rejection",
                            lambda: record_legacy_rejection(repo, args.run_id, "review_submission", verification))
@@ -1372,7 +1918,7 @@ def main(argv: list[str] | None = None) -> int:
         elif cmd == "resolve-finding":
             _emit(resolve_finding(repo, args.run_id, args.finding_id, fix_summary=args.fix_summary))
         elif cmd == "record-review":
-            code_hash = args.code_tree_sha256 or compute_code_tree_sha256(repo, "HEAD", run_id=args.run_id)
+            code_hash = args.code_tree_sha256 or _default_review_code_tree_sha256(repo, args.run_id)
             findings = json.loads(args.findings_json) if args.findings_json else None
             _emit(
                 record_review(
@@ -1414,7 +1960,10 @@ def main(argv: list[str] | None = None) -> int:
     except (IllegalTransitionError, GuardError, LeaseError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return int(getattr(exc, "exit_code", EXIT_ERROR))
-    except Exception as exc:
+    except DoctorError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 3
+    except Exception as exc:  # the CLI boundary converts every unexpected failure to exit 1
         print(f"ERROR: {exc}", file=sys.stderr)
         return EXIT_ERROR
 
