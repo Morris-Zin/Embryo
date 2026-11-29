@@ -95,6 +95,8 @@ def oracle_evidence_ok(evidence, run_id):
 
 
 def cold_export_parity_ok(receipt, events):
+    from guest_resources import event_time
+
     starts = [event for event in events if event.get('event') == 'export_start']
     completions = [event for event in events if event.get('event') == 'export_complete']
     if len(starts) != 1 or len(completions) != 1:
@@ -104,6 +106,15 @@ def cold_export_parity_ok(receipt, events):
         return False, 'cold export completion does not match the export started in the workload'
     if complete.get('cold_enqueue') is not True:
         return False, 'the measured export did not enqueue a new job'
+    try:
+        scheduled = event_time(events, 'scheduled_load_start')
+        started = event_time(events, 'export_start')
+        completed = event_time(events, 'export_complete')
+        measured_end = event_time(events, 'measured_window_end')
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        return False, f'cannot place the cold export in the measured hour: {exc}'
+    if not scheduled <= started <= completed <= min(scheduled + 3600, measured_end):
+        return False, 'the cold export started or completed outside the scheduled hour'
     if receipt.get('schema_version') != 'original-export-csv-verification-v1' or not all(
         receipt.get(key) is True for key in ('passed', 'header_exact', 'row_count_exact')
     ) or (receipt.get('logical_comparison') or {}).get('passed') is not True:
