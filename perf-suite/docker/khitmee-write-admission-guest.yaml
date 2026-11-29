@@ -1,9 +1,13 @@
 # ADR 0009 candidate overlay. Apply after the sale-posting overlay.
 services:
   db:
-    mem_limit: 480m
+    mem_limit: 544m
   cashier:
-    mem_limit: 272m
+    mem_limit: 240m
+  backend:
+    mem_limit: 208m
+  scheduler:
+    mem_limit: 88m
   sale-posting:
     mem_limit: 192m
   counter-read:
@@ -42,6 +46,7 @@ services:
         condition: service_completed_successfully
 
   frontend:
+    mem_limit: 16m
     environment:
       KHITMEE_WRITE_ADMISSION_EXPERIMENT: "1"
     depends_on:

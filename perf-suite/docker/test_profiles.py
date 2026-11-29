@@ -445,10 +445,20 @@ class ProfileBudgetTest(unittest.TestCase):
         self.assertEqual("1", candidate["frontend"]["environment"]["KHITMEE_WRITE_ADMISSION_EXPERIMENT"])
         self.assertEqual(control["frontend"]["environment"]["KHITMEE_VOUCHER_WRITE_CAP"],
                          candidate["frontend"]["environment"]["KHITMEE_VOUCHER_WRITE_CAP"])
-        expected = dict(GUEST_MEMORY_MIB, db=480, cashier=272, **{"sale-posting": 192, "counter-read": 224})
+        expected = dict(
+            GUEST_MEMORY_MIB,
+            db=544,
+            cashier=240,
+            backend=208,
+            scheduler=88,
+            frontend=16,
+            **{"sale-posting": 192, "counter-read": 224},
+        )
         actual = {name: memory_mib(candidate[name]["mem_limit"]) for name in expected}
         self.assertEqual(expected, actual)
-        self.assertEqual(1936, sum(actual.values()) - actual["configurator"])
+        steady_memory = sum(actual.values()) - actual["configurator"]
+        self.assertEqual(1936, steady_memory)
+        self.assertEqual(112, 2048 - steady_memory)
         self.assertEqual(2000, sum(actual.values()))
         read = candidate["counter-read"]
         self.assertEqual("khitmeeperf.slice", read["cgroup_parent"])

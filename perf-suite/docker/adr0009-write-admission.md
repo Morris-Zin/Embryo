@@ -35,34 +35,38 @@ error logs record the rejecting zone when a limit returns 429.
 
 | Service | Control MiB | Candidate MiB |
 | --- | ---: | ---: |
-| MariaDB | 544 | 480 |
-| Cashier | 416 | 272 |
+| MariaDB | 544 | 544 |
+| Cashier | 416 | 240 |
 | Counter read | — | 224 |
 | Sale posting | 256 | 192 |
-| General backend | 224 | 224 |
+| General backend | 224 | 208 |
 | General/export queue | 256 | 256 |
-| Scheduler | 96 | 96 |
+| Scheduler | 96 | 88 |
 | Redis cache and queue | 96 | 96 |
 | Websocket | 72 | 72 |
-| nginx | 24 | 24 |
+| nginx | 24 | 16 |
 | **Steady-state total** | **1,984** | **1,936** |
 | **Reserve within 2,048 MiB** | **64** | **112** |
 | Startup configurator | 64 | 64 |
 | **Sum including configurator** | **2,048** | **2,000** |
 
-The cashier ceiling is 22 MiB above the sum of the supplied 103 MiB master and
-147 MiB worker RSS peaks. The posting ceiling is 23 MiB above the 169 MiB
-cgroup peak recorded in the interim results. RSS sums can double-count shared
-pages. Keep the 96 MiB combined Redis ceilings with a supplied aggregate peak
-around 50 MiB. The 224 MiB read ceiling follows the search analysis, which
-reports 166–199 MiB for a backend-like service and estimates about 7 MiB for
-the search catalog.
+Restoring the provisional budget to 544 MiB for MariaDB moves 32 MiB from
+cashier, 16 MiB from general HTTP, and 8 MiB each from scheduler and nginx.
+The 320 MiB InnoDB buffer pool stays in place.
 
-The 480 MiB DB ceiling leaves 165 MiB over the supplied 315 MiB peak and
-retains the 320 MiB buffer pool. Interim timed runs also recorded MariaDB
-cgroup peaks at 544 MiB and whole-guest peaks up to 1,618 MiB. The lower DB
-ceiling is an experiment setting with that discrepancy unresolved. Check
-proportional memory and cgroup peaks together, including memory events at the
-DB ceiling, export, worker replacement, and guest reserve. Stop on memory
-pressure, swap, OOM, restart, or guest usage reaching the search study's
-1.85 GiB stop line. The 2 GiB parent slice remains authoritative.
+Cap-2 diagnostics with the pinned fixture and 125 mixed vouchers per minute
+measured the following DB cgroup pressure totals. The paced export diagnostic
+ran ten minutes of mixed traffic.
+
+| DB ceiling MiB | Guest peak MiB | DB peak MiB | DB ceiling events | DB PSI some / full ms | Directly reclaimed pages |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 480 | 1,659.9 | 480.0 | 319 | 6.00 / 5.05 | 14,084 |
+| 544 | 1,722.8 | 536.6 | 0 | 0.64 / 0.32 | 0 |
+| 544, paced export | 1,726.4 | 540.5 | 0 | 4.49 / 3.21 | 0 |
+
+The diagnostics recorded zero swap, OOM kills, container restarts and
+InnoDB buffer-pool wait-free stalls. The paced export was still running at
+its 600-second deadline. Memory fit through export completion remains
+unverified. For the timed comparison, stop on swap, OOM, restarts, MariaDB
+ceiling events, DB PSI materially above the diagnostic, or guest usage
+reaching 1.85 GiB. The 2 GiB parent slice remains authoritative.
