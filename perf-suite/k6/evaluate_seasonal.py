@@ -244,7 +244,7 @@ def large_basket_latency_gate(name, events, summary, metric_name, threshold_ms):
         return large_sale_group_key(row.get("phase"), (row.get("tags") or {}).get("segment") or row.get("phase"), row.get("line_count"))
 
     coverage_by_key = {large_sale_group_key(row["phase"], row.get("segment"), row["line_count"]): row for row in coverage_rows}
-    metric_by_key = {metric_key(row): row for row in metric_rows}
+    metric_by_key = {}
     scheduled_by_key = {large_sale_group_key(row["phase"], row.get("segment"), row["line_count"]): row for row in scheduled_rows}
     start_keys = {event_key(event) for event in starts.values()}
 
@@ -254,26 +254,33 @@ def large_basket_latency_gate(name, events, summary, metric_name, threshold_ms):
         | {row["line_count"] for row in coverage_rows}
         | {row["line_count"] for row in scheduled_rows}
     )
-    lookup = {(row["phase"], row["line_count"]): row for row in metric_rows}
-    rows = []
-    for phase in CORE_PHASES:
-        for line_count in line_counts:
-            row = lookup.get((phase, line_count), {"count": 0, "p95": None})
-            rows.append({"phase": phase, "group": f"sale/{line_count}-lines", "count": int(row.get("count") or 0), "p95": row.get("p95")})
-    if not rows:
-        rows = [{"phase": phase, "group": "sale/large", "count": 0, "p95": None} for phase in CORE_PHASES]
+    metrics_by_class = defaultdict(list)
+    for row in metric_rows:
+        metrics_by_class[row["phase"], row["line_count"]].append(row)
+
     failures = []
     parts = []
-    for row in rows:
-        parts.append(f"{row['phase']}/{row['group']}: {fmt_ms(row['p95'])} (n={row['count']})")
-        if row["count"] < 1 or row["p95"] is None or row["p95"] > threshold_ms:
-            failures.append(f"{row['phase']}/{row['group']}")
+    for phase in CORE_PHASES:
+        for line_count in line_counts or [None]:
+            basket = f"{line_count}-lines" if line_count else "large"
+            for row in metrics_by_class.get((phase, line_count), [{}]):
+                segment = row.get("segment") or phase
+                group = f"{phase}/{segment}/sale/{basket}"
+                count = row.get("count", 0)
+                p95 = row.get("p95")
+                parts.append(f"{group}: {fmt_ms(p95)} (n={count:g})")
+                if not math.isfinite(count) or count < 1 or not background_posting.valid_nonnegative_number(p95) or p95 > threshold_ms:
+                    failures.append(group)
 
     coverage_failures = []
     for metric_row in metric_rows:
         missing_tags = missing_large_metric_tags(metric_row)
         if missing_tags:
             coverage_failures.append(f"{metric_row.get('key', metric_name)}: missing required tags {', '.join(missing_tags)}")
+        group_key = metric_key(metric_row)
+        if group_key in metric_by_key:
+            coverage_failures.append(f"{metric_row['key']}: duplicate large-sale metric group")
+        metric_by_key[group_key] = metric_row
     metric_kind = "acceptance" if metric_name == "acceptance_latency" else "confirmation"
     empty_coverage = {"accepted": 0, "acceptance_valid": 0, "acceptance_missing": [], "posted": 0, "confirmation_valid": 0, "confirmation_missing": []}
     all_keys = sorted(set(coverage_by_key) | set(metric_by_key) | set(scheduled_by_key) | start_keys)
@@ -281,7 +288,7 @@ def large_basket_latency_gate(name, events, summary, metric_name, threshold_ms):
         phase, segment, line_count = key
         coverage = coverage_by_key.get(key, empty_coverage)
         metric_row = metric_by_key.get(key, {"count": 0})
-        metric_count = int(metric_row.get("count") or 0)
+        metric_count = metric_row.get("count", 0)
         event_present = key in coverage_by_key or key in start_keys
         group = f"{phase}/{segment}/sale/{line_count}-lines"
         if metric_count and not event_present:
@@ -311,7 +318,7 @@ def large_basket_latency_gate(name, events, summary, metric_name, threshold_ms):
         name,
         "PASS" if not failures else "FAIL",
         "; ".join(parts),
-        f"p95 <= {threshold_ms:.0f} ms for each large-basket class in baseline/margin/recovery; every accepted/posted sale must contribute exactly one sample",
+        f"p95 <= {threshold_ms:.0f} ms for each large-basket segment and class in baseline/margin/recovery; every accepted/posted sale must contribute exactly one sample",
         "failed groups: " + "; ".join(failures) if failures else "",
     )
 

@@ -1699,6 +1699,39 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
             self.assertIn("margin", gate.detail)
             self.assertIn("without events", gate.detail)
 
+    def test_large_basket_latency_checks_every_segment_of_a_core_phase(self):
+        evaluator = self.evaluator_module()
+        events = self.complete_large_latency_events()
+        for event in events:
+            if event.get("client_voucher_id") == "K6S-test-margin-large-0":
+                event["segment"] = "first"
+        summary = self.fixture("adr0008-k6-summary.json")
+        for metric_name, threshold in (("acceptance_latency", 1500.0), ("confirmation_latency", 10000.0)):
+            remaining_key = f"{metric_name}{{phase:margin,segment:margin,voucher_type:sale,line_count:200,basket_class:large}}"
+            first_key = remaining_key.replace("segment:margin", "segment:first")
+            summary["metrics"][remaining_key]["values"]["count"] = 3
+            first_values = {"count": 1, "p(95)": threshold}
+            summary["metrics"][first_key] = {"type": "trend", "values": first_values}
+            gate = evaluator.large_basket_latency_gate(
+                "Large-basket latency", {"events": events}, summary, metric_name, threshold,
+            )
+            self.assertEqual(gate.status, "PASS", gate)
+            for invalid in (threshold + 1, float("nan")):
+                first_values["p(95)"] = invalid
+                gate = evaluator.large_basket_latency_gate(
+                    "Large-basket latency", {"events": events}, summary, metric_name, threshold,
+                )
+                self.assertEqual(gate.status, "FAIL", gate)
+                self.assertIn("margin/first/sale/200-lines", gate.detail)
+            first_values["p(95)"] = threshold
+            duplicate_key = first_key.replace("phase:margin,segment:first", "segment:first,phase:margin")
+            summary["metrics"][duplicate_key] = summary["metrics"][first_key]
+            gate = evaluator.large_basket_latency_gate(
+                "Large-basket latency", {"events": events}, summary, metric_name, threshold,
+            )
+            self.assertEqual(gate.status, "FAIL", gate)
+            self.assertIn("duplicate large-sale metric group", gate.detail)
+
     def test_large_basket_latency_gates_reconcile_overload_groups(self):
         import copy
         evaluator = self.evaluator_module()
