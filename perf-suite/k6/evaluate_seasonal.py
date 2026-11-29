@@ -1452,10 +1452,11 @@ def steady_schedule_gates(events):
         boundary = t0 + minutes * 60000
         backlog.append(bisect_left(scheduled, boundary) - bisect_left(finished, boundary))
         overdue.append(bisect_left(overdue_at, boundary) - bisect_left(overdue_finished, boundary))
+    unbroken_growth_at_end = all(later > earlier for earlier, later in zip(backlog[-4:], backlog[-3:]))
     changes = [later - earlier for earlier, later in zip(overdue, overdue[1:])]
     # Requests still within their latency budget are normal in-flight work.
     # Count sustained buildup of overdue work anywhere in the hour.
-    growing = any(
+    growing = unbroken_growth_at_end or any(
         min(window) >= 0 and sum(change > 0 for change in window) >= 2
         for window in (changes[i:i + 3] for i in range(len(changes) - 2))
     )
