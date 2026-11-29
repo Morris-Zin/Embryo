@@ -680,8 +680,6 @@
 				if (state.pending && result.status) result = await waitForPosting(result);
 				if (!result.voucher_no || !result.receipt_payload) throw new Error("Could not confirm a committed voucher.");
 				postedVoucher = result.voucher_no;
-				if (state.pending) rememberPosting(null);
-				resetLines();
 				setStatus("Submitted " + result.voucher_no + ". Printing…", "busy");
 				const printResult = await window.KhitmeePrintBridge.printReceipt(
 					result.receipt_payload,
@@ -699,9 +697,11 @@
 					printNote = " — print status unclear; use the Reprint via Browser button.";
 				}
 				setStatus("Submitted " + result.voucher_no + printNote, "success");
+				if (state.pending) rememberPosting(null);
+				resetLines();
 				els.search.focus();
 			} catch (error) {
-				setStatus(postedVoucher ? "Voucher " + postedVoucher + " posted. Printing failed. Use reprint." : error.message, "error");
+				setStatus(postedVoucher ? "Voucher " + postedVoucher + " posted. Printing failed. Press Submit to retry printing." : error.message, "error");
 			} finally {
 				state.submitting = false;
 				renderTotals();
