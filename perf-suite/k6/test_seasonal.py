@@ -819,6 +819,27 @@ class SeasonalEvaluatorTests(unittest.TestCase):
         self.assertEqual(missing_gate.status, "FAIL", missing_gate)
         self.assertIn("sale/50-lines: no data (n=0)", missing_gate.observed)
 
+    def test_steady_cashier_latency_requires_every_confirmation_sample(self):
+        events = [
+            complete_event(f"sale-{size}", "SI", "sale", size) for size in (10, 50, 200)
+        ] + [
+            complete_event(kind, "V", kind, 50) for kind in ("transfer", "purchase_receipt", "purchase_invoice")
+        ]
+        for event in events:
+            event["scheduled_to_confirmation_ms"] = 100
+        suspect = complete_event("another-50", "SI2", "sale", 50)
+        suspect["scheduled_to_confirmation_ms"] = 100
+        bundle = events_bundle([*events, suspect], {"steady_target_rate": 100})
+        for scheduled, field in ((False, "duration_ms"), (True, "scheduled_to_confirmation_ms")):
+            self.assertEqual(evaluate_seasonal.voucher_latency_gate(bundle, scheduled).status, "PASS")
+            for value in (None, -1, float("inf"), float("nan"), True):
+                with self.subTest(field=field, value=value):
+                    suspect[field] = value
+                    gate = evaluate_seasonal.voucher_latency_gate(bundle, scheduled)
+                    self.assertEqual(gate.status, "FAIL", gate)
+                    self.assertIn("sale/50-lines", gate.detail)
+            suspect[field] = 100
+
     def test_cashier_only_cli_verdict_uses_shared_actor_gate(self):
         config = {
             "run_prefix": "K6S-test-",

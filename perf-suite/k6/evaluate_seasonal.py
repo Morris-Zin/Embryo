@@ -177,7 +177,14 @@ def voucher_latency_gate(events, scheduled=False):
                     and event.get("type") == voucher_type
                     and int(event.get("line_count") or 0) == line_count
                 ]
-                rows.append({"phase": phase, "group": group, "count": len(durations), "p95": percentile(durations, 0.95)})
+                complete = all(
+                    type(value) in (int, float) and background_posting.valid_nonnegative_number(value)
+                    for value in durations
+                )
+                rows.append({
+                    "phase": phase, "group": group, "count": len(durations),
+                    "p95": percentile(durations, 0.95) if complete else None,
+                })
     name = "Cashier scheduled-to-confirmation p95" if scheduled else "Cashier submit-to-confirmation p95"
     return latency_gate(name, rows, SUBMIT_P95_MS)
 
@@ -1433,7 +1440,11 @@ def steady_schedule_gates(events):
         completion = completed.get(client_id) or {}
         end = background_posting.event_time(completion)
         delay = completion.get("scheduled_to_confirmation_ms")
-        if not isinstance(stamp, (int, float)) or end is None or not isinstance(delay, (int, float)):
+        if (
+            type(stamp) not in (int, float) or not background_posting.valid_nonnegative_number(stamp)
+            or end is None or end.timestamp() * 1000 < stamp
+            or type(delay) not in (int, float) or not background_posting.valid_nonnegative_number(delay)
+        ):
             missing += 1
             continue
         finished_at = end.timestamp() * 1000
