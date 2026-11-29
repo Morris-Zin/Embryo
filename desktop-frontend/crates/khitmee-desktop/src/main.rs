@@ -3012,11 +3012,20 @@ impl<'a> FrappeJsEvaluator<'a> {
                         if path == "__islocal" {
                             return Some(serde_json::Value::Bool(false));
                         }
+                        // JavaScript resolves missing document members to undefined,
+                        // which is falsy; aborting evaluation would invert negated
+                        // existence checks such as `!frm.doc.parent_field`.
                         let mut current = self.doc;
+                        let mut resolved = true;
                         for part in path.split('.') {
-                            current = current.get(part)?;
+                            if let Some(next) = current.get(part) {
+                                current = next;
+                            } else {
+                                resolved = false;
+                                break;
+                            }
                         }
-                        Some(current.clone())
+                        if resolved { Some(current.clone()) } else { Some(serde_json::Value::Null) }
                     }
                 }
             }
@@ -3195,7 +3204,21 @@ fn frappe_scan_custom_actions(
             position = chain_end.max(position + 2);
             continue;
         }
-        if region[position..].starts_with("frm.events.") {
+        if region[position..].starts_with("frm.trigger") {
+            if let Some(open_offset) = region[position..].find('(') {
+                let open = position + open_offset;
+                if let Some((arguments, end)) = frappe_js_balanced_block(region, open, '(', ')') {
+                    let name = arguments
+                        .trim()
+                        .trim_matches(|character| character == '\'' || character == '"');
+                    if let Some(body) = functions.get(name) {
+                        frappe_scan_custom_actions(body, functions, doc, depth + 1, output, intros);
+                    }
+                    position = end;
+                    continue;
+                }
+            }
+        } else if region[position..].starts_with("frm.events.") {
             let start = position + "frm.events.".len();
             let end = region[start..]
                 .find(|character: char| !(character.is_ascii_alphanumeric() || character == '_' || character == '$'))
@@ -3204,6 +3227,17 @@ fn frappe_scan_custom_actions(
             if end > start {
                 if let Some(body) = functions.get(&region[start..end]) {
                     frappe_scan_custom_actions(body, functions, doc, depth + 1, output, intros);
+                }
+            }
+        } else if region[position..].starts_with("frm.set_read_only") {
+            if let Some(open_offset) = region[position..].find('(') {
+                let open = position + open_offset;
+                if let Some((arguments, end)) = frappe_js_balanced_block(region, open, '(', ')') {
+                    if arguments.trim().is_empty() && !output.iter().any(|item| item == "__set_read_only__") {
+                        output.push("__set_read_only__".to_owned());
+                    }
+                    position = end;
+                    continue;
                 }
             }
         } else if region[position..].starts_with("frm.set_intro") {
@@ -3254,6 +3288,19 @@ fn frappe_custom_action_labels(meta: &serde_json::Value, document: &serde_json::
         frappe_scan_custom_actions(refresh, &functions, document, 0, &mut labels, &mut Vec::new());
     }
     labels
+}
+
+fn frappe_form_js_global_read_only(meta: &serde_json::Value, document: &serde_json::Value) -> bool {
+    let js = meta.get("__js").and_then(|value| value.as_str()).unwrap_or_default();
+    if js.trim().is_empty() {
+        return false;
+    }
+    let functions = frappe_js_function_bodies(js);
+    let mut markers = Vec::new();
+    if let Some(refresh) = functions.get("refresh") {
+        frappe_scan_custom_actions(refresh, &functions, document, 0, &mut markers, &mut Vec::new());
+    }
+    markers.iter().any(|marker| marker == "__set_read_only__")
 }
 
 fn frappe_form_intro_text(meta: &serde_json::Value, document: &serde_json::Value) -> Option<String> {
@@ -5046,6 +5093,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
     let form_can_write = frappe_boot_user_can(boot.as_ref(), "can_write", &doctype);
     let form_read_only = !form_can_write
         || form_js_disabled
+        || frappe_form_js_global_read_only(&meta, &document)
         || document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) != 0;
     let hide_empty_read_only_fields = client
         .get_document("System Settings", "System Settings")
