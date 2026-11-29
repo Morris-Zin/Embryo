@@ -783,6 +783,24 @@ class QualifyEntryPointTests(unittest.TestCase):
             result["qualification_evidence_problems"],
         )
 
+    def test_steady_acceptance_requires_synchronous_posting_config(self):
+        module = self.decision_module()
+        config = {
+            "profile": "acceptance",
+            "managers_enabled": True,
+            "export_enabled": True,
+            "steady_target_rate": 125,
+            "background_sale_min_lines": 0,
+            "phases": [{"name": "baseline", "duration_seconds": 3600, "steady_schedule": {"total": 7500}}],
+        }
+        self.assertEqual(module.acceptance_config_ok(config), (True, []))
+        self.assertEqual(
+            module.acceptance_config_ok({**config, "background_sale_min_lines": 100}),
+            (False, ["steady acceptance requires synchronous voucher posting"]),
+        )
+        del config["background_sale_min_lines"]
+        self.assertFalse(module.acceptance_config_ok(config)[0])
+
     def test_steady_guest_resources_cover_entire_window_and_check_counter_deltas(self):
         import guest_resources
 
