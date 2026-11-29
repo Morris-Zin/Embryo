@@ -579,11 +579,27 @@ def generated_field_value(field: dict, probe: str) -> object:
 def prepare_save_probe(session: requests.Session, base: str, seed: int) -> dict:
     response = session.get(
         base + "/api/resource/DocType",
-        params={"fields": json.dumps(["name", "istable", "issingle"]), "limit_page_length": 0, "order_by": "name"},
+        params={"fields": json.dumps(["name", "module", "istable", "issingle"]), "limit_page_length": 0, "order_by": "name"},
         timeout=30,
     )
     response.raise_for_status()
-    candidates = [d["name"] for d in response.json()["data"] if not d.get("istable") and not d.get("issingle")]
+    rows = response.json()["data"]
+    module_response = session.get(
+        base + "/api/resource/Module Def",
+        params={"fields": json.dumps(["name", "app_name"]), "limit_page_length": 0},
+        timeout=30,
+    )
+    module_apps = {
+        row.get("name"): row.get("app_name")
+        for row in module_response.json().get("data", [])
+    } if module_response.ok else {}
+    candidates = []
+    for row in rows:
+        if row.get("istable") or row.get("issingle"):
+            continue
+        module_apps_for_row = module_apps.get(row.get("module"))
+        if module_apps_for_row in {"frappe", "erpnext"}:
+            candidates.append(row["name"])
     random.Random(seed + 991).shuffle(candidates)
     probe = f"Native Save Probe {seed}"
     errors = []
@@ -606,6 +622,7 @@ def prepare_save_probe(session: requests.Session, base: str, seed: int) -> dict:
                 f for f in visible
                 if f.get("fieldtype") in {"Data", "Small Text", "Text"}
                 and not f.get("reqd") and not f.get("read_only") and not f.get("set_only_once") and not f.get("is_virtual")
+                and not f.get("depends_on") and not f.get("mandatory_depends_on") and not f.get("read_only_depends_on")
                 and f.get("fieldname") not in {"naming_series", "amended_from", autoname_target}
                 and f.get("label")
             ), None)
