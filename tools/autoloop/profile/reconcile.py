@@ -172,6 +172,10 @@ def activity_content_corroborates(t3_activity: ToolActivity, detailed: ToolActiv
 def classify_activity_pair(t3_activity: ToolActivity, detailed: ToolActivity) -> str:
     if activity_identity_matches(t3_activity, detailed):
         return "overlap"
+    # Two known, different native call IDs are two distinct calls. Never let
+    # timestamp/content fallback merge them, however similar they look.
+    if t3_activity.native_call_id and detailed.native_call_id:
+        return "unmatched"
 
     delta = activity_time_delta(t3_activity, detailed)
     if activity_content_differs(t3_activity, detailed):

@@ -539,6 +539,37 @@ class ReconcileTest(unittest.TestCase):
         reconcile_scan(input_only)
         self.assertEqual([activity.activity_id for activity in input_only.activities], ["detailed-input"])
 
+    def test_conflicting_native_call_ids_are_never_merged_by_content(self) -> None:
+        # Same session, same file, same size, 1 s apart, but distinct known call IDs.
+        detailed = ToolActivity(
+            provider="codex",
+            source="codex_rollout",
+            activity_id="detailed-call-1",
+            native_call_id="call-1",
+            observed_at="2026-11-28T01:00:00Z",
+            native_session_id="session-1",
+            tool_name="exec",
+            output_bytes=10,
+            read_path_hashes=("hash-file-a",),
+        )
+        t3_other_call = ToolActivity(
+            provider="codex",
+            source="t3_state",
+            activity_id="t3-call-2",
+            native_call_id="call-2",
+            observed_at="2026-11-28T01:00:01Z",
+            native_session_id="session-1",
+            tool_name="command_execution",
+            output_bytes=10,
+            read_path_hashes=("hash-file-a",),
+        )
+        scan = ScanResult(activities=[detailed, t3_other_call])
+        reconcile_scan(scan)
+
+        self.assertEqual({activity.activity_id for activity in scan.activities}, {"detailed-call-1", "t3-call-2"})
+        self.assertEqual(sum(activity.output_bytes or 0 for activity in scan.activities), 20)
+        self.assertNotEqual(t3_other_call.coverage, "unresolved_overlap")
+
     def test_uncorroborated_indistinguishable_activity_is_unresolved(self) -> None:
         detailed = ToolActivity(
             provider="codex",
