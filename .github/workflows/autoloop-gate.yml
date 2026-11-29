@@ -72,6 +72,7 @@ jobs:
           git cat-file -e "${BASE_SHA}^{commit}"
           git cat-file -e "${HEAD_SHA}^{commit}"
 
+      # Read live label events and branch activity when checking policy approval.
       - name: Run trusted preflight verifier
         id: gate
         env:
@@ -382,6 +383,7 @@ jobs:
           path: /tmp/autoloop-shard-atts
           merge-multiple: true
 
+      # Recheck approval freshness independently after candidate and shard checks.
       - name: Finalize trusted integrity verification
         if: needs.autoloop-preflight.outputs.bootstrap != 'true'
         env:

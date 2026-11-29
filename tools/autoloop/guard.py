@@ -17,6 +17,7 @@ from typing import Any
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime
 
 from . import EXIT_POLICY_OR_INTEGRITY, EXIT_UNSAFE_ROLLBACK
 from .static_rules import evaluate_file_map
@@ -50,15 +51,6 @@ CONTRACT_MARKER_RE = re.compile(
     r"<!--\s*autoloop-contract:v1\s+rev=(\d+)\s+sha256=([0-9a-f]{64})\s*-->"
 )
 CONTRACT_JSON_BLOCK_RE = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)
-RULE_EDIT_APPROVAL_RE = re.compile(
-    r"<!--\s*autoloop-rule-edit-approval:v1\s+pr=(\d+)\s+head_sha=([0-9a-f]{40})\s*-->"
-)
-AUTO_MERGE_APPROVAL_RE = re.compile(
-    r"<!--\s*autoloop-auto-merge-approval:v1\s+pr=(\d+)\s+head_sha=([0-9a-f]{40})\s*-->"
-)
-REVIEW_APPROVAL_RE = re.compile(
-    r"<!--\s*autoloop-review:v1\s+pr=(\d+)\s+rev=(\d+)\s+base_sha=([0-9a-f]{40})\s+code_tree_sha256=([0-9a-f]{64})\s*-->"
-)
 FINDINGS_LIST_RE = re.compile(
     r"<!--\s*autoloop-findings:v1\s+pr=(\d+)\s+ids=([A-Za-z0-9_.,-]+)\s*-->"
 )
@@ -955,12 +947,29 @@ class GitHubAPIClient:
                         "event": ev.get("event"),
                         "label": (ev.get("label") or {}).get("name"),
                         "actor": (ev.get("actor") or {}).get("login"),
+                        "created_at": ev.get("created_at"),
                     }
                 )
             if len(batch) < 100:
                 break
             page += 1
         return events
+
+    def get_head_push_time(self, pr_number: int, head_sha: str) -> str | None:
+        """Get GitHub's latest recorded update of the PR head branch."""
+        pr = self._request_json(f"{self.api_url}/repos/{self.repo_slug}/pulls/{pr_number}")
+        head = pr.get("head") or {}
+        head_repo = (head.get("repo") or {}).get("full_name")
+        head_ref = head.get("ref")
+        if head.get("sha") != head_sha or not head_repo or not head_ref:
+            return None
+        query = urllib.parse.urlencode({
+            "ref": f"refs/heads/{head_ref}", "direction": "desc", "per_page": 1,
+        })
+        activity = self._request_json(f"{self.api_url}/repos/{head_repo}/activity?{query}")
+        if not activity or activity[0].get("after") != head_sha:
+            return None
+        return activity[0].get("timestamp") or activity[0].get("pushed_at")
 
     def get_issue_comments_graphql(self, issue_or_pr_number: int) -> list[dict[str, Any]]:
         query = """
@@ -1254,20 +1263,23 @@ class GitHubAPIClient:
         return sorted(found)
 
 
-def _has_owner_label_event(events: list[dict[str, Any]], label_name: str, trusted_owners: set[str]) -> bool:
-    """Return True iff the most recent labeling event for `label_name` was applied by a trusted owner."""
-    last_actor: str | None = None
-    applied = False
-    for ev in events:
-        if ev.get("label") != label_name:
+def _has_owner_label_event(
+    events: list[dict[str, Any]], label_name: str, trusted_owners: set[str], pushed_at: str | None
+) -> bool:
+    """Require the latest label event to be an owner application after the push."""
+    if not pushed_at:
+        return False
+    for event in reversed(events):
+        if event.get("label") != label_name or event.get("event") not in {"labeled", "unlabeled"}:
             continue
-        if ev.get("event") == "labeled":
-            applied = True
-            last_actor = str(ev.get("actor") or "")
-        elif ev.get("event") == "unlabeled":
-            applied = False
-            last_actor = None
-    return applied and (last_actor in trusted_owners)
+        if event["event"] != "labeled" or event.get("actor") not in trusted_owners:
+            return False
+        try:
+            applied_at = datetime.fromisoformat(event.get("created_at") or "")
+            return applied_at > datetime.fromisoformat(pushed_at)
+        except (TypeError, ValueError):
+            return False
+    return False
 
 
 def _ever_owner_labeled(events: list[dict[str, Any]], label_name: str, trusted_owners: set[str]) -> bool:
@@ -1277,22 +1289,6 @@ def _ever_owner_labeled(events: list[dict[str, Any]], label_name: str, trusted_o
         and str(ev.get("actor") or "") in trusted_owners
         for ev in events
     )
-
-
-def _has_owner_comment_match(
-    comments: list[dict[str, Any]],
-    pattern: re.Pattern[str],
-    expected_groups: tuple[str, ...],
-    trusted_owners: set[str],
-) -> bool:
-    for comment in comments:
-        if not _is_comment_owner_authentic(comment, trusted_owners):
-            continue
-        body = str(comment.get("body") or "")
-        for match in pattern.finditer(body):
-            if match.groups() == expected_groups:
-                return True
-    return False
 
 
 def _parse_all_owner_contracts(
@@ -1750,6 +1746,16 @@ def verify_pr_integrity(
         pr_commits_api = github_client.get_pr_commits(pr_number)
 
     label_set = set(pr_labels)
+    approval_labels = label_set & {"allow-rule-edit", "allow-auto-merge", "owner-approved"}
+    pushed_at = (
+        github_client.get_head_push_time(pr_number, resolved_head)
+        if approval_labels and github_client is not None
+        else None
+    )
+
+    def has_owner_approval(label: str) -> bool:
+        return label in label_set and _has_owner_label_event(pr_events, label, trusted_owners, pushed_at)
+
     has_autoloop_label = "autoloop" in label_set
     ever_owner_autoloop_labeled = _ever_owner_labeled(pr_events, "autoloop", trusted_owners)
 
@@ -1875,18 +1881,7 @@ def verify_pr_integrity(
                 policy_allowed = True
 
         if not policy_allowed:
-            # Check option (b): owner-applied allow-rule-edit label + owner-authored GraphQL-verified approval comment.
-            has_label = "allow-rule-edit" in label_set and _has_owner_label_event(
-                pr_events, "allow-rule-edit", trusted_owners
-            )
-            has_comment = _has_owner_comment_match(
-                pr_comments,
-                RULE_EDIT_APPROVAL_RE,
-                (str(pr_number), resolved_head),
-                trusted_owners,
-            )
-            if has_label and has_comment:
-                policy_allowed = True
+            policy_allowed = has_owner_approval("allow-rule-edit")
 
         if not policy_allowed:
             raise GuardError(
@@ -2164,36 +2159,20 @@ def verify_pr_integrity(
             )
 
         has_gh_approval = any(
-            user not in committers
+            user in trusted_owners
+            and user not in committers
             and info["state"] == "APPROVED"
             and info["commit_id"] == resolved_head
             for user, info in effective_reviews.items()
         )
-        has_owner_review_comment = _has_owner_comment_match(
-            pr_comments,
-            REVIEW_APPROVAL_RE,
-            (str(pr_number), str(contract_rev), resolved_base, actual_code_hash),
-            trusted_owners,
-        )
-        if not (has_gh_approval or has_owner_review_comment):
+        if not (has_gh_approval or has_owner_approval("owner-approved")):
             raise GuardError(
-                "missing independently authenticated review approval for "
-                f"(pr={pr_number}, rev={contract_rev}, base_sha={resolved_base}, code_tree_sha256={actual_code_hash})"
+                "review approval requires a trusted owner review or a fresh owner-applied 'owner-approved' label"
             )
 
-    # Verify allow-auto-merge authorization if requested
     if contract.get("merge_mode") == "auto" or "allow-auto-merge" in label_set:
-        if "allow-auto-merge" not in label_set or not _has_owner_label_event(
-            pr_events, "allow-auto-merge", trusted_owners
-        ):
-            raise GuardError("auto-merge requires owner-applied 'allow-auto-merge' label")
-        if not _has_owner_comment_match(
-            pr_comments,
-            AUTO_MERGE_APPROVAL_RE,
-            (str(pr_number), resolved_head),
-            trusted_owners,
-        ):
-            raise GuardError("auto-merge requires owner-authored unedited approval comment for current head_sha")
+        if not has_owner_approval("allow-auto-merge"):
+            raise GuardError("auto-merge requires a fresh owner-applied 'allow-auto-merge' label")
 
     return {
         "verdict": "enrolled-pass",
