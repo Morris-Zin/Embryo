@@ -111,6 +111,12 @@ def lint_frappe_generic_architecture() -> list[str]:
         errors.append("frappe.slint must embed the original Frappe Inter variable font; system fallback fonts invalidate visual parity")
     if "desc-height" not in text:
         errors.append("frappe.slint missing description-height geometry propagation for metadata descriptions")
+    if "description-blocks" not in text or "FrappeDescriptionBlock" not in text:
+        errors.append("frappe.slint missing structured HTML description block primitives")
+    if "child-tables" not in text or "FrappeChildTable" not in text:
+        errors.append("frappe.slint missing multi-child-table primitives")
+    if "height: 44px" not in text:
+        errors.append("frappe.slint missing original Frappe 44px child-table row geometry")
     if "dashboard-border-y" not in text:
         errors.append("frappe.slint missing dashboard section border geometry required by original Frappe form dashboards")
     if "custom-actions" not in text:
@@ -131,7 +137,8 @@ def lint_frappe_generic_architecture() -> list[str]:
         "frappe_form_js_hidden_fields",
         "frappe_meta_is_tree_view", "hide_empty_read_only_fields", "set_frappe_show_add",
         "frappe_custom_action_labels", "frappe_scan_custom_actions", "set_frappe_custom_actions",
-        "read_only_depends_on", "frappe_form_js_read_only_fields", "dashboard_border_y", "set_frappe_content_height"):
+        "read_only_depends_on", "frappe_form_js_read_only_fields", "dashboard_border_y", "set_frappe_content_height",
+        "append_frappe_child_table", "frappe_html_description_parts", "navigation_start", "value_text.split"):
         if required not in main_text:
             errors.append(f"main.rs missing metadata-driven architecture hook {required}")
     if re_search := __import__("re").search(r"frappe_(?:form|list)_(?:sales_invoice|stock_entry)", main_text):

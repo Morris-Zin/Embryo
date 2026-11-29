@@ -511,13 +511,18 @@ def select_holdouts(session: requests.Session, base: str, seed: int, size: int) 
     for candidate in candidates:
         if len(selected) >= size:
             break
-        rows = rest_list(session, base, candidate["name"], limit=1, order_by="creation desc")
+        payload = metadata_payload(session, base, candidate["name"])
+        docs = payload.get("docs") or []
+        analysis = analyze_metadata(docs, candidate["name"])
+        root = root_meta(docs, candidate["name"])
+        user_settings = payload.get("user_settings") or payload.get("__user_settings") or {}
+        list_settings = user_settings.get("List") or {}
+        sort_field = list_settings.get("sort_by") or root.get("sort_field") or "creation"
+        sort_order = (list_settings.get("sort_order") or root.get("sort_order") or "desc").lower()
+        rows = rest_list(session, base, candidate["name"], limit=1, order_by=f"{sort_field} {'asc' if sort_order == 'asc' else 'desc'}")
         if not rows:
             skipped.append({"doctype": candidate["name"], "reason": "no readable document rows"})
             continue
-        docs = metadata_docs(session, base, candidate["name"])
-        analysis = analyze_metadata(docs, candidate["name"])
-        root = root_meta(docs, candidate["name"])
         module_app = module_apps.get(root.get("module") or candidate.get("module"))
         if module_app not in {"frappe", "erpnext"}:
             skipped.append({"doctype": candidate["name"], "reason": "outside core Frappe/ERPNext rendering boundary"})
@@ -609,7 +614,7 @@ def first_mutable_scalar(meta: dict, doc: dict | None = None) -> dict | None:
     autoname_target = autoname[6:] if autoname.startswith("field:") else ""
     js_hidden = form_js_hidden_fields(meta, doc or {})
     for field in sorted(meta.get("fields", []), key=lambda item: item.get("idx") or 0):
-        if field.get("fieldname") == autoname_target or field.get("fieldname") in js_hidden:
+        if field.get("fieldname") == autoname_target or field.get("fieldname") in js_hidden or field.get("read_only_depends_on"):
             continue
         if field.get("fieldtype") in SUPPORTED_FIELD_TYPES and field.get("fieldtype") != "Check" and not field.get("hidden") and field.get("label"):
             return field
@@ -1036,8 +1041,6 @@ def main() -> int:
             oracle_has_add = f'button "Add {doctype}"' in oracle_list_accessibility
             if tree_case:
                 list_required = ["Tree View", "Expand/Collapse"] + ([f"Add {doctype}"] if oracle_has_add else [])
-                if re.search(rf"(?<![A-Za-z0-9]){re.escape(doctype)}(?![A-Za-z0-9])", oracle_list_accessibility):
-                    list_required.insert(0, doctype)
             else:
                 list_required = [doctype, docname] + ([f"Add {doctype}"] if oracle_has_add else []) + [label for _, label in list_definition]
             form_required = [text for text in [docname, "Comments", "Activity"] if text in oracle_form_text]

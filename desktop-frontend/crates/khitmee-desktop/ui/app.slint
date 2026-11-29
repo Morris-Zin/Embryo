@@ -6,7 +6,7 @@ import "fonts/Inter-600.ttf";
 import "fonts/Inter-700.ttf";
 import { Design } from "theme.slint";
 import { BrowserButton, NavPill, PanelBox, PrintRadio } from "design-system.slint";
-import { FrappeChildCell, FrappeChildColumn, FrappeChildRow, FrappeCustomAction, FrappeDashboardGroup, FrappeDashboardLink, FrappeField, FrappeFormTab, FrappeFormView, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection } from "frappe.slint";
+import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeField, FrappeFormTab, FrappeFormView, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection } from "frappe.slint";
 
 export struct CatalogChoice {
     item-code: string,
@@ -1454,6 +1454,8 @@ export component AppWindow inherits Window {
     in property <length> frappe-dashboard-border-y: 0px;
     in property <[FrappeSection]> frappe-form-sections: [];
     in property <[FrappeField]> frappe-form-fields: [];
+    in property <[FrappeDescriptionBlock]> frappe-description-blocks: [];
+    in property <[FrappeChildTable]> frappe-child-tables: [];
     in property <[FrappeChildColumn]> frappe-child-columns: [];
     in property <[FrappeChildCell]> frappe-child-cells: [];
     in property <[FrappeChildRow]> frappe-child-rows: [];
@@ -1663,6 +1665,8 @@ export component AppWindow inherits Window {
         dashboard-border-y: root.frappe-dashboard-border-y;
         sections: root.frappe-form-sections;
         fields: root.frappe-form-fields;
+        description-blocks: root.frappe-description-blocks;
+        child-tables: root.frappe-child-tables;
         child-columns: root.frappe-child-columns;
         child-cells: root.frappe-child-cells;
         child-rows: root.frappe-child-rows;
