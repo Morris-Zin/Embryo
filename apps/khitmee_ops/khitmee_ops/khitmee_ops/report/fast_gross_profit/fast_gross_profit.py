@@ -1171,7 +1171,7 @@ def format_invoice_rows_inplace(columns, gross_profit_data, filters, group_wise_
 RESTRICTED_ADJUSTMENT_MESSAGE = "Amounts withheld: linked return is outside your access"
 RESTRICTED_AMOUNT_FIELDS = frozenset({
 	"qty", "avg._selling_rate", "valuation_rate", "selling_amount", "buying_amount",
-	"gross_profit", "gross_profit_%", "allocated_amount", "incentives",
+	"gross_profit", "gross_profit_%",
 })
 
 
