@@ -17,33 +17,6 @@
   "check_timings": {
     "all-shards": [
       {
-        "at": "2026-11-28T17:43:35Z",
-        "head_sha": "a060cac373355200fce9423ff66e04ce49d91f73",
-        "passed": true,
-        "steps": {
-          "autoloop_meta #1: python -B -m unittest tools/autoloop/test_autoloop.py": 10.172,
-          "cashier_correctness #2: python -B -m unittest discover -s apps/khitmee_ops/khitmee_ops/tests -t apps/khitmee_ops -p test_vouchers_unit.py": 0.142,
-          "cashier_correctness #3: python -B -m unittest discover -s apps/khitmee_ops/khitmee_ops/tests -t apps/khitmee_ops -p test_stock_locks_unit.py": 0.071,
-          "cashier_correctness #4: python -B -m unittest discover -s apps/khitmee_ops/khitmee_ops/tests -t apps/khitmee_ops -p test_voucher_fastpath_unit.py": 0.077,
-          "cashier_correctness #5: python -B -m unittest discover -s apps/khitmee_ops/khitmee_ops/tests -t apps/khitmee_ops -p test_search_unit.py": 0.121,
-          "docs #6: python -B tools/autoloop/cli.py lint": 1.314,
-          "fast_check.py": 4.392,
-          "fast_check.py/autoloop_lint": 3.656,
-          "fast_check.py/bash": 0.156,
-          "fast_check.py/compose": 0.228,
-          "fast_check.py/guardrails": 3.795,
-          "fast_check.py/javascript": 0.067,
-          "fast_check.py/knip": 1.1,
-          "fast_check.py/python": 4.305,
-          "fast_check.py/ruff_and_dev_deps": 0.054,
-          "fast_check.py/zizmor_workflows": 0.263,
-          "report_paths #7: python -B -m unittest discover -s apps/khitmee_ops/khitmee_ops/tests -t apps/khitmee_ops -p test_profit_*.py": 0.458,
-          "runtime_profile #8: python -B -m unittest discover -s perf-suite/docker -p test_*.py": 0.134,
-          "seasonal_harness #9: python -B -m unittest discover -s perf-suite/k6 -p test_*.py": 0.294,
-          "verify_tooling #10: python -B -m unittest discover -s tools -p test_*.py": 11.35
-        }
-      },
-      {
         "at": "2026-11-28T18:04:22Z",
         "head_sha": "fa1c157d5b88770d2e4953eadde1dd84eb67429a",
         "passed": true,
@@ -149,6 +122,33 @@
           "runtime_profile #8: python -B -m unittest discover -s perf-suite/docker -p test_*.py": 0.126,
           "seasonal_harness #9: python -B -m unittest discover -s perf-suite/k6 -p test_*.py": 0.256,
           "verify_tooling #10: python -B -m unittest discover -s tools -p test_*.py": 10.891
+        }
+      },
+      {
+        "at": "2026-11-29T07:57:38Z",
+        "head_sha": "d57c10af2ff67a5753e3ab054aacae677dd91141",
+        "passed": true,
+        "steps": {
+          "autoloop_meta #1: python -B -m unittest tools/autoloop/test_autoloop.py": 8.96,
+          "cashier_correctness #2: python -B -m unittest discover -s apps/khitmee_ops/khitmee_ops/tests -t apps/khitmee_ops -p test_vouchers_unit.py": 0.122,
+          "cashier_correctness #3: python -B -m unittest discover -s apps/khitmee_ops/khitmee_ops/tests -t apps/khitmee_ops -p test_stock_locks_unit.py": 0.061,
+          "cashier_correctness #4: python -B -m unittest discover -s apps/khitmee_ops/khitmee_ops/tests -t apps/khitmee_ops -p test_voucher_fastpath_unit.py": 0.074,
+          "cashier_correctness #5: python -B -m unittest discover -s apps/khitmee_ops/khitmee_ops/tests -t apps/khitmee_ops -p test_search_unit.py": 0.098,
+          "docs #6: python -B tools/autoloop/cli.py lint": 1.06,
+          "fast_check.py": 3.884,
+          "fast_check.py/autoloop_lint": 3.379,
+          "fast_check.py/bash": 0.23,
+          "fast_check.py/compose": 0.183,
+          "fast_check.py/guardrails": 2.885,
+          "fast_check.py/javascript": 0.053,
+          "fast_check.py/knip": 1.106,
+          "fast_check.py/python": 3.807,
+          "fast_check.py/ruff_and_dev_deps": 0.036,
+          "fast_check.py/zizmor_workflows": 0.253,
+          "report_paths #7: python -B -m unittest discover -s apps/khitmee_ops/khitmee_ops/tests -t apps/khitmee_ops -p test_profit_*.py": 0.416,
+          "runtime_profile #8: python -B -m unittest discover -s perf-suite/docker -p test_*.py": 0.148,
+          "seasonal_harness #9: python -B -m unittest discover -s perf-suite/k6 -p test_*.py": 0.26,
+          "verify_tooling #10: python -B -m unittest discover -s tools -p test_*.py": 9.859
         }
       }
     ],
@@ -807,8 +807,8 @@
       }
     ]
   },
-  "contract_revision": 7,
-  "contract_sha256": "1d41266bf3ec31d7876d56fd1f5f03221f1a4ba55c44bfe5680076994c773ddc",
+  "contract_revision": 8,
+  "contract_sha256": "723859e7cde9f0f329ba2af6158fdb56bfdba44a4d58c7e8c00ae70a8354e2af",
   "created_at": "2026-11-28T11:25:07Z",
   "dead_ends": [],
   "dropped_shards": [
@@ -4363,12 +4363,33 @@
         "warning_count": 10
       },
       "status": "in_progress"
+    },
+    {
+      "at": "2026-11-29T07:57:38Z",
+      "code_tree_sha256": "3a8cb7e81484cccc4bbb3f9b3c4471296e918dfe3d82e115b3fd202ce294f55f",
+      "event": "all-shards-passed",
+      "status": "gate_passed"
+    },
+    {
+      "at": "2026-11-29T07:57:39Z",
+      "event": "submit-for-review",
+      "status": "awaiting_cloud_review"
+    },
+    {
+      "at": "2026-11-29T07:57:54Z",
+      "event": "record-oracle-mismatch",
+      "id": "oracle-b7f7890149042ff3"
+    },
+    {
+      "at": "2026-11-29T07:58:04Z",
+      "event": "submit-for-review",
+      "status": "awaiting_cloud_review"
     }
   ],
   "issue_number": null,
   "last_integrated_branch": "feat/backend-2gb-proof",
   "last_integrated_detached": false,
-  "last_integrated_sha": "43ff046b7847ce90a4199a3d98a763609ea0e8b4",
+  "last_integrated_sha": "d57c10af2ff67a5753e3ab054aacae677dd91141",
   "last_integrated_worktree": "/root/gate/Embryo",
   "limits": {
     "max_replan_count": 1,
@@ -4397,6 +4418,13 @@
       "test": "apps/khitmee_ops/khitmee_ops/tests/test_fast_gross_profit_parity.py",
       "upstream_ref": "erpnext/accounts/report/gross_profit/gross_profit.py:717@v16.60.0",
       "why_ours_is_correct": "Stock (gross_profit.py:717-750 lookup; 596-597 fold call; 624-647 amount updates; constructor 506-517) fetches linked return lines with docstatus/is_return/date/company filters and no permission match condition (717-750), then applies their quantities and amounts (624-647) without another ACL check, so a restricted user's totals disclose data from documents they cannot open. Ours applies the requester's Sales Invoice predicate to linked returns consistently across report and export. PENDING OWNER DECISION: match stock vs exclude hidden returns."
+    },
+    "oracle-b7f7890149042ff3": {
+      "shard": "report_paths",
+      "summary": "For actors whose Sales Invoice predicate restricts visibility within the report company, compare stock's linked-return allocation and fold with the same fold using only visible returns. Withhold dependent amounts on a line when its folded quantity, selling amount, or buying amount changes, and propagate withholding to its invoice header, group, and Total. Affected lines are excluded from displayed arithmetic. Restricted output adds a final Data column named restricted_adjustment, labeled Restricted adjustment. Flagged rows contain 'Amounts withheld: linked return is outside your access'. Unaffected Invoice dictionaries omit the key, unaffected grouped lists append null, and unaffected CSV rows end with an empty cell. The existing stock columns keep their order. Administrator and unrestricted actors receive the stock shape and values, verified on a linked-return fixture in Invoice, Item Code, Warehouse, and Monthly modes. Upstream anchors: linked-return allocation gross_profit.py:624-650 and fold 753-839 @v16.60.0.",
+      "test": "apps/khitmee_ops/khitmee_ops/tests/test_fast_gross_profit_parity.py",
+      "upstream_ref": "erpnext/accounts/report/gross_profit/gross_profit.py:624@v16.60.0",
+      "why_ours_is_correct": "Stock folds submitted, in-range linked returns without applying the actor's Sales Invoice predicate to those returns. Reusing stock's explicit-link and legacy allocation rules identifies the lines whose amounts depend on hidden input, including changes to the placement of visible legacy returns. Hidden amounts are used only for the comparison and are excluded from displayed arithmetic. Live proof: tools/perf_parity.py --require-db cases verify_hidden_legacy_return_attribution and verify_linked_return_report_output (full columns, rows incl. Total and CSV bytes vs stock gross_profit.execute() for Administrator and an unrestricted actor, all four modes; 35 cases, 0 mismatches on 2026-11-29)."
     }
   },
   "pending_contract_amendments": [],
@@ -4528,17 +4556,16 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "7a562e0045730f02a835e92edb3cbce075d07d3b",
-      "passed_code_tree_sha256": "8cc1881634d2fad3478a4d834a2441ec40eeb23c6d4a22265099d36d26394e3f",
+      "passed_code_tree_sha256": "3a8cb7e81484cccc4bbb3f9b3c4471296e918dfe3d82e115b3fd202ce294f55f",
       "passed_tooling": {
         "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
         "fast_check_ran": true,
         "policy_shas": {
+          "autoloop_meta": "7a562e0045730f02a835e92edb3cbce075d07d3b",
           "verify_tooling": "95f929a6a7f673fa269b6485991fdf8b782ccd65"
         },
-        "sha256": "ab173eea6bdbc78fac5d69188a30501aa81cedef68d17c8de1b995aaf485250a",
+        "sha256": "fddde7773759bf9bc94f58083f702bb2fd777acf8de5e63e536b5fe8b852f3d9",
         "static_lint": {
-          "base_counts": {},
-          "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
           "head_counts": {},
           "warning_count": 0
         }
@@ -4574,7 +4601,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "c3afcbcfbf5461c4b814ceeefdb806652ee99217",
-      "passed_code_tree_sha256": "e36f31ecde3254829b90945eb69f0540a0ae52e5c2b8248c2a96bf5437d9d7a1",
+      "passed_code_tree_sha256": "3a8cb7e81484cccc4bbb3f9b3c4471296e918dfe3d82e115b3fd202ce294f55f",
       "passed_tooling": {
         "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
         "fast_check_ran": true,
@@ -4584,19 +4611,8 @@
         },
         "sha256": "fddde7773759bf9bc94f58083f702bb2fd777acf8de5e63e536b5fe8b852f3d9",
         "static_lint": {
-          "base_counts": {
-            "bench-results-typed-gated": 1,
-            "fastpath-must-keep-upstream-validation": 1,
-            "no-chmod-on-operator-paths": 2,
-            "wsl-scripts-lf": 6
-          },
-          "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
-          "head_counts": {
-            "bench-results-typed-gated": 1,
-            "no-chmod-on-operator-paths": 2,
-            "wsl-scripts-lf": 6
-          },
-          "warning_count": 9
+          "head_counts": {},
+          "warning_count": 0
         }
       },
       "pending_dead_end_sig": null,
@@ -4618,7 +4634,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "82b68bece167b523f32253a5bacff39dc647b989",
-      "passed_code_tree_sha256": "f08608fb685ec5e5ba810d0e06c09ba5c48414c7ceb02cb4760223d033ad1184",
+      "passed_code_tree_sha256": "3a8cb7e81484cccc4bbb3f9b3c4471296e918dfe3d82e115b3fd202ce294f55f",
       "passed_tooling": {
         "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
         "fast_check_ran": true,
@@ -4628,20 +4644,8 @@
         },
         "sha256": "fddde7773759bf9bc94f58083f702bb2fd777acf8de5e63e536b5fe8b852f3d9",
         "static_lint": {
-          "base_counts": {
-            "bench-results-typed-gated": 1,
-            "fastpath-must-keep-upstream-validation": 1,
-            "no-chmod-on-operator-paths": 2,
-            "wsl-scripts-lf": 6
-          },
-          "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
-          "head_counts": {
-            "bench-results-typed-gated": 1,
-            "fastpath-must-keep-upstream-validation": 1,
-            "no-chmod-on-operator-paths": 2,
-            "wsl-scripts-lf": 6
-          },
-          "warning_count": 10
+          "head_counts": {},
+          "warning_count": 0
         }
       },
       "pending_dead_end_sig": null,
@@ -4665,7 +4669,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "59a974d9d1ccd6293fe40fdb3a5dfcbb99582fd8",
-      "passed_code_tree_sha256": "50dd61795f6a049e93afd4272f03c2170eff71fc7e1939d0d29b144e80e8c125",
+      "passed_code_tree_sha256": "3a8cb7e81484cccc4bbb3f9b3c4471296e918dfe3d82e115b3fd202ce294f55f",
       "passed_tooling": {
         "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
         "fast_check_ran": true,
@@ -4675,20 +4679,8 @@
         },
         "sha256": "fddde7773759bf9bc94f58083f702bb2fd777acf8de5e63e536b5fe8b852f3d9",
         "static_lint": {
-          "base_counts": {
-            "bench-results-typed-gated": 1,
-            "fastpath-must-keep-upstream-validation": 1,
-            "no-chmod-on-operator-paths": 2,
-            "wsl-scripts-lf": 6
-          },
-          "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
-          "head_counts": {
-            "bench-results-typed-gated": 1,
-            "fastpath-must-keep-upstream-validation": 1,
-            "no-chmod-on-operator-paths": 2,
-            "wsl-scripts-lf": 6
-          },
-          "warning_count": 10
+          "head_counts": {},
+          "warning_count": 0
         }
       },
       "pending_dead_end_sig": null,
@@ -4712,7 +4704,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "87b78e5ad1d060da88d82056be1e4ea4e63508fb",
-      "passed_code_tree_sha256": "d5d960d165049176c759d2b928d0ea686416e9e20dda4af6159355926cf3ea47",
+      "passed_code_tree_sha256": "3a8cb7e81484cccc4bbb3f9b3c4471296e918dfe3d82e115b3fd202ce294f55f",
       "passed_tooling": {
         "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
         "fast_check_ran": true,
@@ -4722,20 +4714,8 @@
         },
         "sha256": "fddde7773759bf9bc94f58083f702bb2fd777acf8de5e63e536b5fe8b852f3d9",
         "static_lint": {
-          "base_counts": {
-            "bench-results-typed-gated": 1,
-            "fastpath-must-keep-upstream-validation": 1,
-            "no-chmod-on-operator-paths": 2,
-            "wsl-scripts-lf": 6
-          },
-          "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
-          "head_counts": {
-            "bench-results-typed-gated": 1,
-            "fastpath-must-keep-upstream-validation": 1,
-            "no-chmod-on-operator-paths": 2,
-            "wsl-scripts-lf": 6
-          },
-          "warning_count": 10
+          "head_counts": {},
+          "warning_count": 0
         }
       },
       "pending_dead_end_sig": null,
@@ -4760,7 +4740,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "3dab0e9440e39341b61fdb76feac49113069c667",
-      "passed_code_tree_sha256": "5c04a8f6d0c3a938214d3fb9cf40c4f330a11f64bcc18e06986121f67a8dae3f",
+      "passed_code_tree_sha256": "3a8cb7e81484cccc4bbb3f9b3c4471296e918dfe3d82e115b3fd202ce294f55f",
       "passed_tooling": {
         "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
         "fast_check_ran": true,
@@ -4770,20 +4750,8 @@
         },
         "sha256": "fddde7773759bf9bc94f58083f702bb2fd777acf8de5e63e536b5fe8b852f3d9",
         "static_lint": {
-          "base_counts": {
-            "bench-results-typed-gated": 1,
-            "fastpath-must-keep-upstream-validation": 1,
-            "no-chmod-on-operator-paths": 2,
-            "wsl-scripts-lf": 6
-          },
-          "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
-          "head_counts": {
-            "bench-results-typed-gated": 1,
-            "fastpath-must-keep-upstream-validation": 1,
-            "no-chmod-on-operator-paths": 2,
-            "wsl-scripts-lf": 6
-          },
-          "warning_count": 10
+          "head_counts": {},
+          "warning_count": 0
         }
       },
       "pending_dead_end_sig": null,
@@ -4805,15 +4773,16 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "95f929a6a7f673fa269b6485991fdf8b782ccd65",
-      "passed_code_tree_sha256": "5342fb143fc2fd601234822ab00927b8d5f4bade3c8c66c3f24eba94430a908a",
+      "passed_code_tree_sha256": "3a8cb7e81484cccc4bbb3f9b3c4471296e918dfe3d82e115b3fd202ce294f55f",
       "passed_tooling": {
         "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
         "fast_check_ran": true,
-        "policy_shas": {},
-        "sha256": "fd1388d24d5f11f6c059c3a776649fc7b193a0dbf72f6dc8a4be1e2a6367cf31",
+        "policy_shas": {
+          "autoloop_meta": "7a562e0045730f02a835e92edb3cbce075d07d3b",
+          "verify_tooling": "95f929a6a7f673fa269b6485991fdf8b782ccd65"
+        },
+        "sha256": "fddde7773759bf9bc94f58083f702bb2fd777acf8de5e63e536b5fe8b852f3d9",
         "static_lint": {
-          "base_counts": {},
-          "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
           "head_counts": {},
           "warning_count": 0
         }
@@ -4826,7 +4795,7 @@
       "worktree_path": "/root/gate/wt/verify_tooling"
     }
   },
-  "status": "in_progress",
+  "status": "awaiting_cloud_review",
   "total_attempts": 0,
-  "updated_at": "2026-11-29T07:57:13Z"
+  "updated_at": "2026-11-29T07:58:04Z"
 }
