@@ -53,6 +53,9 @@
 			const message = data.message?.error?.message || data.exception || data.message || response.statusText || "Request failed";
 			const error = new Error(Array.isArray(message) ? message.join("\n") : message);
 			error.status = response.status;
+			error.code = data.message?.error?.code;
+			error.retryAfter = response.headers.get("Retry-After");
+			error.serverRejected = Boolean(data.exc_type || data.exception);
 			throw error;
 		}
 		return data.message !== undefined ? data.message : data;
@@ -125,7 +128,7 @@
 			searchRequestId: 0,
 			searchCache: new Map(),
 			inflightSearches: new Map(),
-			clientVoucherId: uuid(),
+			clientVoucherId: null,
 			submitting: false,
 			pending: null,
 			correctsClientVoucherId: null,
@@ -532,7 +535,7 @@
 
 		function resetLines() {
 			state.lines = [];
-			state.clientVoucherId = uuid();
+			state.clientVoucherId = null;
 			state.correctsClientVoucherId = null;
 			renderLines();
 		}
@@ -561,23 +564,40 @@
 			}
 		}
 
-		function lookupPosting() {
-			return apiGet("khitmee_ops.api.vouchers.get_sale_status", {
-				client_voucher_id: state.pending.payload.client_voucher_id,
-			});
+		async function lookupPosting() {
+			for (let attempt = 0; ; attempt += 1) {
+				try {
+					return await apiGet("khitmee_ops.api.vouchers.get_sale_status", {
+						client_voucher_id: state.pending.payload.client_voucher_id,
+					});
+				} catch (error) {
+					const transient = !error.status || error.status === 429 || error.status >= 500;
+					if (!transient) throw error;
+					if (attempt === 3) throw new Error("Sale status is unavailable. Press Submit to check this sale again.");
+					const header = error.retryAfter || "";
+					const retryAfter = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+					const delay = Math.min(2147483647, Math.max(1000 * 2 ** attempt, retryAfter || 0));
+					setStatus("Checking the previous sale again. Wait before taking payment or releasing goods.", "busy");
+					await new Promise(function (resolve) { window.setTimeout(resolve, delay); });
+				}
+			}
 		}
 
 		async function resumePosting() {
 			try {
 				return await lookupPosting();
 			} catch (error) {
-				if (error.status !== 404 || state.pending.accepted) throw error;
+				if (error.status !== 404 || error.code !== "not_found" || state.pending.accepted) throw error;
 				return apiPost(config.submitEndpoint, state.pending.payload);
 			}
 		}
 
 		async function waitForPosting(result) {
-			while (result.status === "pending" || result.status === "posting") {
+			for (;;) {
+				if (result.client_voucher_id !== state.pending.payload.client_voucher_id) {
+					throw new Error("Could not match the sale status to this request. Check the posting status.");
+				}
+				if (result.status !== "pending" && result.status !== "posting") break;
 				if (!state.pending.accepted) rememberPosting({ ...state.pending, accepted: true });
 				setStatus("Accepted — posting (" + result.pending_age_seconds + " s). Wait before taking payment or releasing goods.", "busy");
 				await new Promise(function (resolve) { window.setTimeout(resolve, 1000); });
@@ -585,7 +605,7 @@
 			}
 			if (result.status === "failed") {
 				state.correctsClientVoucherId = state.pending.payload.client_voucher_id;
-				state.clientVoucherId = uuid();
+				state.clientVoucherId = null;
 				rememberPosting(null);
 				throw new Error(result.error.message);
 			}
@@ -606,7 +626,7 @@
 		}
 
 		async function submit() {
-			if (state.submitting) return;
+			if (!state.context || state.submitting) return;
 			let postedVoucher;
 			try {
 				const isResume = Boolean(state.pending);
@@ -617,7 +637,7 @@
 
 				const payload = Object.assign(
 					{
-						client_voucher_id: state.clientVoucherId,
+						client_voucher_id: isResume ? state.pending.payload.client_voucher_id : (state.clientVoucherId ??= uuid()),
 						printer_type: printerType(),
 						items: state.lines.map(function (line) {
 							const item = {
@@ -643,7 +663,20 @@
 					if (state.correctsClientVoucherId) payload.corrects_client_voucher_id = state.correctsClientVoucherId;
 					rememberPosting({ payload, accepted: false });
 				}
-				let result = isResume ? await resumePosting() : await apiPost(config.submitEndpoint, payload);
+				let result;
+				if (isResume) {
+					result = await resumePosting();
+				} else {
+					try {
+						result = await apiPost(config.submitEndpoint, payload);
+					} catch (error) {
+						// Only a definitive rejection of the original POST permits editing a new attempt.
+						if (state.pending && error.serverRejected && [400, 403, 417, 422].includes(error.status)) {
+							rememberPosting(null);
+						}
+						throw error;
+					}
+				}
 				if (state.pending && result.status) result = await waitForPosting(result);
 				if (!result.voucher_no || !result.receipt_payload) throw new Error("Could not confirm a committed voucher.");
 				postedVoucher = result.voucher_no;
@@ -668,9 +701,6 @@
 				setStatus("Submitted " + result.voucher_no + printNote, "success");
 				els.search.focus();
 			} catch (error) {
-				if (state.pending && !state.pending.accepted && [400, 403, 417, 422, 429].includes(error.status)) {
-					rememberPosting(null);
-				}
 				setStatus(postedVoucher ? "Voucher " + postedVoucher + " posted. Printing failed. Use reprint." : error.message, "error");
 			} finally {
 				state.submitting = false;
