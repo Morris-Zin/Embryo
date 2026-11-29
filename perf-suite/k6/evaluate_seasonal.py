@@ -165,7 +165,7 @@ def voucher_latency_gate(events, scheduled=False):
                 # Basket classes are independent acceptance populations. Pooling
                 # them lets the dominant 10-line class mask a slow 50-line class.
                 shapes = [(10, "sale/10-lines"), (50, "sale/50-lines")]
-                if events["config"].get("steady_target_rate"):
+                if events["config"].get("steady_target_rate") or events["config"].get("background_sale_min_lines") == 0:
                     shapes.append((200, "sale/200-lines"))
             else:
                 shapes = [(50, voucher_type)]
@@ -366,10 +366,10 @@ def background_queue_gate(events):
 
 
 def background_evidence_gates(events, summary, verification=None, require_ledger=False):
-    if events["config"].get("steady_target_rate"):
+    if events["config"].get("steady_target_rate") or events["config"].get("background_sale_min_lines") == 0:
         accepted = successful_events(events, "sale_accepted")
         return [Gate("Synchronous voucher posting", "FAIL" if accepted else "PASS",
-                     f"{len(accepted)} asynchronous acceptances", "no background posting during steady qualification")]
+                     f"{len(accepted)} asynchronous acceptances", "all vouchers use synchronous posting")]
     return [
         large_basket_latency_gate("Large-basket acceptance p95", events, summary, "acceptance_latency", LARGE_ACCEPTANCE_P95_MS),
         large_basket_latency_gate("Large-basket confirmation p95", events, summary, "confirmation_latency", LARGE_CONFIRMATION_P95_MS),

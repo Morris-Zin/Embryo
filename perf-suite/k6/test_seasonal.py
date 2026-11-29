@@ -486,7 +486,7 @@ class SeasonalEvaluatorTests(unittest.TestCase):
         self.assertIn("errors{endpoint_class:${endpointClass},phase:${phase}}", scenario)
         self.assertIn("endpoint_class: 'manager_summary'", (ROOT / "lib/seasonal_runtime.js").read_text(encoding="utf-8"))
         for worker in ("summaryWarehouseReader", "summaryMonthlyReader", "invoiceDetailReader", "fullYearExportWorker"):
-            start = scenario.index(f"export function {worker}()")
+            start = scenario.index(f"export function {worker}(")
             body = scenario[start:scenario.index(chr(10) + "}" + chr(10), start)]
             self.assertIn("const iterationPhase = currentPhase();", body)
             self.assertIn("}, iterationPhase);", body)
@@ -876,6 +876,7 @@ console.log(JSON.stringify([schedule(100, 88), schedule(125, 110), wrongRateReje
         self.assertEqual(result.returncode, 0, result.stderr)
         baseline_config, margin_config, wrong_rate_rejected = json.loads(result.stdout)
         for config in (baseline_config, margin_config):
+            self.assertEqual(config["background_sale_min_lines"], 0)
             self.assertEqual(len(config["phases"]), 1)
             phase = config["phases"][0]
             self.assertEqual(phase["duration_seconds"], 3600)

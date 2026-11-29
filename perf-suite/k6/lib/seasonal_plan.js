@@ -143,6 +143,7 @@ export function seasonalSettings(env) {
   if (!overloadMultipliers.length) {
     throw new Error('SEASONAL_OVERLOAD_MULTIPLIERS must contain at least one multiplier greater than 1');
   }
+  const steadyTargetRate = envNumber(env, 'SEASONAL_STEADY_TARGET_RATE', 0);
   return {
     profile,
     runId: String(env.RUN_ID || 'local-run'),
@@ -170,9 +171,10 @@ export function seasonalSettings(env) {
     detailReportName: env.SEASONAL_DETAIL_REPORT || 'Fast Gross Profit',
     requireRetryEvidence: String(env.SEASONAL_REQUIRE_RETRY_EVIDENCE || '1').toLowerCase() !== '0',
     baselineOnly: String(env.SEASONAL_BASELINE_ONLY || '0').toLowerCase() === '1',
-    steadyTargetRate: envNumber(env, 'SEASONAL_STEADY_TARGET_RATE', 0),
+    steadyTargetRate,
+    preauthenticateActors: String(env.SEASONAL_PREAUTHENTICATE_ACTORS || '0').toLowerCase() === '1',
     regularVouchersPerMinute: envNumber(env, 'SEASONAL_REGULAR_VOUCHERS_PER_MINUTE', 88),
-    backgroundSaleMinLines: Math.max(1, Math.floor(envNumber(env, 'SEASONAL_BACKGROUND_SALE_MIN_LINES', 100))),
+    backgroundSaleMinLines: steadyTargetRate ? 0 : Math.max(0, Math.floor(envNumber(env, 'SEASONAL_BACKGROUND_SALE_MIN_LINES', 100))),
     saleStatusPollIntervalMs: Math.max(100, envNumber(env, 'SEASONAL_SALE_STATUS_POLL_INTERVAL_MS', 1000)),
     saleStatusTimeoutMs: Math.max(1000, envNumber(env, 'SEASONAL_SALE_STATUS_TIMEOUT_MS', 45000)),
   };
@@ -773,6 +775,7 @@ export function publicPlanConfig(plan) {
     export_enabled: plan.settings.enableExport,
     regular_vouchers_per_minute: plan.settings.regularVouchersPerMinute,
     steady_target_rate: plan.settings.steadyTargetRate,
+    preauthenticated_actors: plan.settings.preauthenticateActors,
     background_sale_min_lines: plan.settings.backgroundSaleMinLines,
     sale_status_poll_interval_ms: plan.settings.saleStatusPollIntervalMs,
     sale_status_timeout_ms: plan.settings.saleStatusTimeoutMs,

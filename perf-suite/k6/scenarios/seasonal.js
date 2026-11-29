@@ -190,23 +190,40 @@ export const options = {
 let session;
 let sessionActor;
 
-function ensureState() {
-  const scenarioActors = {
-    summary_reader_warehouse: 'summary_warehouse',
-    summary_reader_monthly: 'summary_monthly',
-    invoice_detail_reader: 'detail_reader',
-    full_year_export: 'export_requester',
-  };
+const scenarioActors = {
+  summary_reader_warehouse: 'summary_warehouse',
+  summary_reader_monthly: 'summary_monthly',
+  invoice_detail_reader: 'detail_reader',
+  full_year_export: 'export_requester',
+};
+
+function activeManagerActors() {
+  if (!settings.enableManagers) return [];
+  return Object.values(scenarioActors).filter((actor) => settings.enableExport || actor !== 'export_requester');
+}
+
+function loginActor(actorKey) {
+  const actor = plan.actors[actorKey];
+  if (!actor) {
+    throw new Error(`No configured seasonal actor '${actorKey}'`);
+  }
+  const managerTarget = String(__ENV.SEASONAL_MANAGER_TARGET_URL || '').trim();
+  return actorKey !== 'cashier' && managerTarget
+    ? login(managerTarget, actor.user, actor.password)
+    : authenticate(actor.user, actor.password);
+}
+
+function ensureState(setupData) {
   const actorKey = scenarioActors[exec.scenario.name] || 'cashier';
-  if (!session || actorKey !== sessionActor) {
-    const actor = plan.actors[actorKey];
-    if (!actor) {
-      throw new Error(`No configured seasonal actor '${actorKey}' for scenario '${exec.scenario.name}'`);
+  if (settings.preauthenticateActors) {
+    const actorSession = setupData && setupData.actorSessions && setupData.actorSessions[actorKey];
+    if (!actorSession) {
+      throw new Error(`No authenticated setup session for seasonal actor '${actorKey}'`);
     }
-    const managerTarget = String(__ENV.SEASONAL_MANAGER_TARGET_URL || '').trim();
-    session = actorKey !== 'cashier' && managerTarget
-      ? login(managerTarget, actor.user, actor.password)
-      : authenticate(actor.user, actor.password);
+    return actorSession;
+  }
+  if (!session || actorKey !== sessionActor) {
+    session = loginActor(actorKey);
     sessionActor = actorKey;
   }
   return session;
@@ -264,7 +281,7 @@ function segmentFromScenario(prefix) {
   return found;
 }
 
-export function voucherWorker() {
+export function voucherWorker(setupData) {
   const segment = segmentFromScenario('_vouchers');
   const iteration = exactIteration();
   if (segment.steadySchedule && iteration >= segment.steadySchedule.regularIterations) {
@@ -284,7 +301,7 @@ export function voucherWorker() {
       type: work.type, mix_key: work.mixKey, line_count: work.lineCount,
       minute: work.minute, sequence: work.sequence, iteration,
     });
-    const actorSession = ensureState();
+    const actorSession = ensureState(setupData);
     logSeasonalEvent({
       event: 'voucher_actor_ready', phase: work.phase, segment: work.segment,
       type: work.type, mix_key: work.mixKey, line_count: work.lineCount,
@@ -325,7 +342,7 @@ function contentionWork(segment, iteration) {
   throw new Error(`Unable to map exact contention iteration ${iteration} for ${segment.name}`);
 }
 
-export function contentionWorker() {
+export function contentionWorker(setupData) {
   const segment = segmentFromScenario('_contention');
   const iteration = exactIteration();
   if (segment.steadySchedule && iteration >= segment.steadySchedule.contentionIterations) {
@@ -334,16 +351,16 @@ export function contentionWorker() {
   const work = contentionWork(segment, iteration);
   work.scheduledAtMs = exec.scenario.startTime + iteration * 60000 * segment.scaleDen / segment.contentionRate.rate;
   try {
-    performContentionBurst(ensureState(), plan, work);
+    performContentionBurst(ensureState(setupData), plan, work);
   } catch (err) {
     noteIterationError('seasonal contention worker', err);
   }
 }
 
-export function searchWorker() {
+export function searchWorker(setupData) {
   const segment = segmentFromScenario('_searches');
   try {
-    performSeasonalSearch(ensureState(), plan, segment, exactIteration());
+    performSeasonalSearch(ensureState(setupData), plan, segment, exactIteration());
   } catch (err) {
     noteIterationError('seasonal search worker', err);
   }
@@ -354,37 +371,37 @@ function currentPhase() {
   return phaseAt(plan, (Date.now() - exec.scenario.startTime) / 1000);
 }
 
-export function summaryWarehouseReader() {
+export function summaryWarehouseReader(setupData) {
   const iterationPhase = currentPhase();
   try {
-    performSummaryReport(ensureState(), plan, iterationPhase, 'Warehouse', exactIteration());
+    performSummaryReport(ensureState(setupData), plan, iterationPhase, 'Warehouse', exactIteration());
   } catch (err) {
     noteManagerIterationError('warehouse summary reader', 'manager_summary_reject', err, { group_by: 'Warehouse', actor: 'summary_warehouse' }, iterationPhase);
   }
 }
 
-export function summaryMonthlyReader() {
+export function summaryMonthlyReader(setupData) {
   const iterationPhase = currentPhase();
   try {
-    performSummaryReport(ensureState(), plan, iterationPhase, 'Monthly', exactIteration());
+    performSummaryReport(ensureState(setupData), plan, iterationPhase, 'Monthly', exactIteration());
   } catch (err) {
     noteManagerIterationError('monthly summary reader', 'manager_summary_reject', err, { group_by: 'Monthly', actor: 'summary_monthly' }, iterationPhase);
   }
 }
 
-export function invoiceDetailReader() {
+export function invoiceDetailReader(setupData) {
   const iterationPhase = currentPhase();
   try {
-    performDetailReport(ensureState(), plan, iterationPhase, exactIteration());
+    performDetailReport(ensureState(setupData), plan, iterationPhase, exactIteration());
   } catch (err) {
     noteManagerIterationError('invoice detail reader', 'manager_detail_reject', err, { actor: 'detail_reader' }, iterationPhase);
   }
 }
 
-export function fullYearExportWorker() {
+export function fullYearExportWorker(setupData) {
   const iterationPhase = currentPhase();
   try {
-    performExportCycle(ensureState(), plan, iterationPhase);
+    performExportCycle(ensureState(setupData), plan, iterationPhase);
   } catch (err) {
     noteManagerIterationError('full-year export worker', 'export_reject', err, { actor: 'export_requester' }, iterationPhase);
     sleep(5);
@@ -397,12 +414,21 @@ export function setup() {
   // attribution evidence window starts before them rather than only before
   // the scheduled load. This keeps the k6 denominator and nginx log window aligned.
   logSeasonalEvent({ event: 'measured_window_start' });
-  const setupSession = authenticate(plan.actors.cashier.user, plan.actors.cashier.password);
+  const setupSession = loginActor('cashier');
   if (!performCashierDiscovery(setupSession, plan)) {
     throw new Error('cashier discovery failed against the real login/search path; refusing to start voucher mutation');
   }
+  const setupData = { cashier_discovery: true };
+  if (settings.preauthenticateActors) {
+    // Use real, sequential logins for the configured actors. Arrival-rate VUs
+    // represent concurrent requests by those actors, and can start at any point.
+    setupData.actorSessions = { cashier: setupSession };
+    for (const actorKey of activeManagerActors()) {
+      setupData.actorSessions[actorKey] = loginActor(actorKey);
+    }
+  }
   logSeasonalEvent({ event: 'scheduled_load_start', total_duration_seconds: plan.totalDurationSeconds });
-  return { cashier_discovery: true };
+  return setupData;
 }
 
 export function teardown() {
