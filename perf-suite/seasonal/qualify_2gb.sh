@@ -56,7 +56,8 @@ Options:
   --oracle-before-command CMD                   Capture the opening stock state after deployment and before load
   --oracle-command CMD                          Paired stock-oracle command; writes oracle-evidence.json in the artifact dir
                                                Steady receipts include app_commit_sha and fixture_sha256 from the oracle run
-                                               Steady runs also require csv-export-verification.json from the issue-28 CSV verifier
+                                               Compare the native CSV and measured download with csv_export_compare.py
+                                               to write csv-export-verification.json for steady runs
   --cgroup-parent PATH                          ADR parent cgroup to attest (default /sys/fs/cgroup/khitmeeperf.slice)
   --environment-attestation PATH                Owner-attested host environment JSON
 

@@ -7,10 +7,16 @@ text is not normalized away, so this does not weaken identity, quantity, rate or
 non-total comparisons.
 """
 
-import csv
+import argparse
 from collections import Counter
+import csv
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import hashlib
 import io
+from itertools import islice
+import json
+from pathlib import Path
 
 COMPARISON_MODE = "headers exact; detail rows order-insensitive multiset; final Total rows at currency precision"
 
@@ -62,48 +68,113 @@ def canonical_total_row(row, precision):
     return tuple(canonical)
 
 
-def compare_csv_text(expected_text, actual_text, currency_precision=2):
-    expected_rows = parse_csv_text(expected_text)
-    actual_rows = parse_csv_text(actual_text)
-    mismatches = []
+@dataclass
+class CsvScan:
+    header: list | None
+    data_rows: int
+    malformed_row_indexes: list
+    details: Counter
+    totals: list
 
-    if not expected_rows:
-        mismatches.append({"kind": "expected_empty", "detail": "expected CSV has no rows"})
-    if not actual_rows:
-        mismatches.append({"kind": "actual_empty", "detail": "actual CSV has no rows"})
+
+def scan_csv(handle, currency_precision, expected_width=None):
+    """Parse one logical record at a time, retaining exact detail row counts."""
+    reader = csv.reader(handle)
+    header = next(reader, None)
+    width = len(header or []) if expected_width is None else expected_width
+    malformed = [0] if header is not None and len(header) != width else []
+    details = Counter()
+    totals = []
+    current = next(reader, None)
+    data_rows = 0
+    while current is not None:
+        data_rows += 1
+        following = next(reader, None)
+        if len(current) != width and len(malformed) < 20:
+            malformed.append(data_rows)
+        if is_total_row(current, following is None):
+            totals.append(list(canonical_total_row(current, currency_precision)))
+        else:
+            # Use one string per distinct row while preserving exact field
+            # boundaries, embedded newlines, and all detail cell text.
+            details[json.dumps(current, ensure_ascii=False, separators=(",", ":"))] += 1
+        current = following
+    return CsvScan(header, data_rows, malformed, details, totals)
+
+
+def file_identity(path, data_rows):
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+        return {
+            "sha256": digest.hexdigest(),
+            "bytes": handle.tell(),
+            "data_rows": data_rows,
+        }
+
+
+def compare_scans(stock, candidate, currency_precision):
+    mismatches = []
+    for side, scan in (("expected", stock), ("actual", candidate)):
+        if scan.header is None:
+            mismatches.append({"kind": f"{side}_empty", "detail": f"{side} CSV has no rows"})
     if mismatches:
         return result(False, mismatches, 0, 0, currency_precision)
 
-    expected_header = expected_rows[0]
-    actual_header = actual_rows[0]
-    if actual_header != expected_header:
-        mismatches.append({"kind": "header_mismatch", "expected": expected_header, "actual": actual_header})
+    if stock.header != candidate.header:
+        mismatches.append({"kind": "header_mismatch", "expected": stock.header, "actual": candidate.header})
+    for side, scan in (("expected", stock), ("actual", candidate)):
+        if scan.malformed_row_indexes:
+            mismatches.append({
+                "kind": "column_count_mismatch", "side": side,
+                "row_indexes": scan.malformed_row_indexes, "expected_columns": len(stock.header),
+            })
+    for kind, left, right in (
+        ("detail_rows_missing", stock.details, candidate.details),
+        ("detail_rows_extra", candidate.details, stock.details),
+    ):
+        diff = left - right
+        if diff:
+            mismatches.append({
+                "kind": kind, "rows": [json.loads(row) for row in islice(diff, 20)], "count": diff.total(),
+            })
+    if stock.totals != candidate.totals:
+        mismatches.append({"kind": "total_row_mismatch", "expected": stock.totals, "actual": candidate.totals})
 
-    expected_width = len(expected_header)
-    for side, rows in (("expected", expected_rows), ("actual", actual_rows)):
-        bad = [index for index, row in enumerate(rows) if len(row) != expected_width]
-        if bad:
-            mismatches.append({"kind": "column_count_mismatch", "side": side, "row_indexes": bad[:20], "expected_columns": expected_width})
+    return result(
+        not mismatches, mismatches, stock.details.total(), len(stock.totals), currency_precision,
+    )
 
-    expected_body = expected_rows[1:]
-    actual_body = actual_rows[1:]
-    expected_details = [row for index, row in enumerate(expected_body) if not is_total_row(row, index == len(expected_body) - 1)]
-    actual_details = [row for index, row in enumerate(actual_body) if not is_total_row(row, index == len(actual_body) - 1)]
-    expected_detail_counter = Counter(tuple(row) for row in expected_details)
-    actual_detail_counter = Counter(tuple(row) for row in actual_details)
-    missing = expected_detail_counter - actual_detail_counter
-    extra = actual_detail_counter - expected_detail_counter
-    if missing:
-        mismatches.append({"kind": "detail_rows_missing", "rows": [list(row) for row, _count in missing.items()][:20], "count": sum(missing.values())})
-    if extra:
-        mismatches.append({"kind": "detail_rows_extra", "rows": [list(row) for row, _count in extra.items()][:20], "count": sum(extra.values())})
 
-    expected_totals = [canonical_total_row(row, currency_precision) for index, row in enumerate(expected_body) if is_total_row(row, index == len(expected_body) - 1)]
-    actual_totals = [canonical_total_row(row, currency_precision) for index, row in enumerate(actual_body) if is_total_row(row, index == len(actual_body) - 1)]
-    if actual_totals != expected_totals:
-        mismatches.append({"kind": "total_row_mismatch", "expected": [list(row) for row in expected_totals], "actual": [list(row) for row in actual_totals]})
+def compare_csv_text(expected_text, actual_text, currency_precision=2):
+    stock = scan_csv(io.StringIO(expected_text, newline=""), currency_precision)
+    candidate = scan_csv(io.StringIO(actual_text, newline=""), currency_precision, len(stock.header or []))
+    return compare_scans(stock, candidate, currency_precision)
 
-    return result(not mismatches, mismatches, len(expected_details), len(expected_totals), currency_precision)
+
+def compare_csv_files(stock_path, candidate_path, filters, currency_precision=2):
+    with stock_path.open(encoding="utf-8", newline="") as handle:
+        stock = scan_csv(handle, currency_precision)
+    with candidate_path.open(encoding="utf-8", newline="") as handle:
+        candidate = scan_csv(handle, currency_precision, len(stock.header or []))
+    stock_file = file_identity(stock_path, stock.data_rows)
+    candidate_file = file_identity(candidate_path, candidate.data_rows)
+    header_exact = bool(stock.header) and candidate.header == stock.header
+    row_count_exact = stock.data_rows > 0 and candidate.data_rows == stock.data_rows
+    comparison = compare_scans(stock, candidate, currency_precision)
+    passed = comparison["passed"] and header_exact and row_count_exact and len(stock.totals) == 1
+    return {
+        "schema_version": "original-export-csv-verification-v1",
+        "passed": passed,
+        "filters": filters,
+        "expected_csv": stock_file,
+        "actual_csv": candidate_file,
+        "header_exact": header_exact,
+        "row_count_exact": row_count_exact,
+        "exact_bytes": stock_file == candidate_file,
+        "logical_comparison": comparison,
+    }
 
 
 def result(passed, mismatches, detail_count, total_count, precision):
@@ -115,3 +186,28 @@ def result(passed, mismatches, detail_count, total_count, precision):
         "total_rows_compared": int(total_count),
         "mismatches": mismatches,
     }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Compare a fresh stock Gross Profit CSV with the measured export.")
+    parser.add_argument("--stock", type=Path, required=True)
+    parser.add_argument("--candidate", type=Path, required=True)
+    parser.add_argument("--stock-filters", type=Path, required=True, help="JSON filters captured by the stock report runner")
+    parser.add_argument("--output", type=Path, required=True, help="Path for csv-export-verification.json")
+    args = parser.parse_args(argv)
+    if args.stock.samefile(args.candidate):
+        parser.error("stock and candidate must be independent CSV files")
+    filters = json.loads(args.stock_filters.read_text(encoding="utf-8"))
+    if (
+        not isinstance(filters, dict)
+        or filters.get("group_by") != "Invoice"
+        or not all(filters.get(key) for key in ("company", "from_date", "to_date"))
+    ):
+        parser.error("stock filters must identify the company, date range and Invoice grouping")
+    receipt = compare_csv_files(args.stock, args.candidate, filters)
+    args.output.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    return 0 if receipt["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
