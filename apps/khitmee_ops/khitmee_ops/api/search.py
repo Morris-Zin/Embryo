@@ -832,6 +832,8 @@ def get_counter_context(mode="sales", customer_query=None, customer_start=0):
 		# Stock User cannot read Customer or Mode of Payment; never query them here.
 		return context
 
+	from khitmee_ops.api import sale_posting
+
 	frappe.has_permission("Customer", ptype="read", throw=True)
 	customers, next_start, has_more = _customer_page(customer_query, customer_start)
 	modes_of_payment = frappe.get_list(
@@ -848,6 +850,7 @@ def get_counter_context(mode="sales", customer_query=None, customer_start=0):
 	context.update(
 		{
 			"cashier_user": frappe.session.user,
+			"background_sales_enabled": sale_posting.enabled(),
 			"default_price_list": default_price_list or "",
 			"customers": customers,
 			"customers_next_start": next_start,

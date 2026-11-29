@@ -632,7 +632,7 @@
 					extra
 				);
 
-				if (!isResume && mode === "sales" && state.lines.length >= 100) {
+				if (!isResume && mode === "sales" && state.context.background_sales_enabled && state.lines.length >= 100) {
 					const display = new Intl.NumberFormat("en-US", { useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2 });
 					const amounts = state.lines.map(lineTotal);
 					payload.displayed_terms = {

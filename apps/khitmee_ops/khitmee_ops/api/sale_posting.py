@@ -213,6 +213,33 @@ def status(client_id):
 	return _status(None)
 
 
+@frappe.whitelist(methods=["GET"])
+def list_open_sales():
+	_verify_actor(frappe.session.user)
+	frappe.local.response_headers["Cache-Control"] = "private, no-store"
+	rows = frappe.get_all(
+		DOCTYPE,
+		filters={
+			"cashier": frappe.session.user,
+			"site": frappe.local.site,
+			"status": ["in", (*ACTIVE, "failed", "needs_review")],
+		},
+		fields=[
+			"name",
+			"cashier",
+			"site",
+			"client_voucher_id",
+			"status",
+			"accepted_at",
+			"attempts",
+			"error_code",
+		],
+		order_by="acceptance_sequence desc",
+		limit=20,
+	)
+	return [_status(row) for row in rows]
+
+
 def _wake(name):
 	try:
 		frappe.enqueue(
@@ -375,6 +402,12 @@ def _needs_review(row):
 	)
 	frappe.db.commit()
 	frappe.logger(__name__).error("Counter sale request %s needs supervisor review", row.name)
+	frappe.log_error(
+		title="Counter sale requires supervisor review",
+		message=f"Reconcile durable posting request {row.name} and its invoice binding before accepting payment.",
+		reference_doctype=DOCTYPE,
+		reference_name=row.name,
+	)
 
 
 def _claim():
