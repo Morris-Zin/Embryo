@@ -99,6 +99,17 @@ impl ErpClient {
         Ok(body.get("message").cloned().unwrap_or(body))
     }
 
+    pub fn app_html(&self) -> ErpResult<String> {
+        let response = self.client.get(format!("{}/app", self.base_url)).send()?;
+        if !response.status().is_success() {
+            return Err(Box::new(ErpError(format!(
+                "ERP desk boot page failed with HTTP {}",
+                response.status()
+            ))));
+        }
+        Ok(response.text()?)
+    }
+
     pub fn sync_catalog(
         &self,
         warehouse: &str,
@@ -114,6 +125,53 @@ impl ErpClient {
                 "state": state.unwrap_or(""),
                 "customer": customer.unwrap_or(""),
             }),
+        )
+    }
+
+    pub fn doctype_metadata(&self, doctype: &str) -> ErpResult<Value> {
+        self.post_method(
+            "frappe.desk.form.load.getdoctype",
+            &json!({ "doctype": doctype }),
+        )
+    }
+
+    pub fn document_list(
+        &self,
+        doctype: &str,
+        fieldnames: &[String],
+        filters: &[(String, String)],
+        start: usize,
+        limit: usize,
+        order_by: &str,
+    ) -> ErpResult<Value> {
+        let fields = std::iter::once("name".to_owned())
+            .chain(fieldnames.iter().cloned())
+            .map(|field| format!("`tab{}`.`{}`", doctype, field))
+            .collect::<Vec<_>>();
+        let filters = json!(filters
+            .iter()
+            .filter(|(_, value)| !value.trim().is_empty())
+            .map(|(field, value)| json!([doctype, field, "like", format!("%{}%", value.trim())]))
+            .collect::<Vec<_>>());
+        self.post_method(
+            "frappe.desk.reportview.get",
+            &json!({
+                "doctype": doctype,
+                "fields": fields,
+                "filters": filters,
+                "order_by": order_by,
+                "start": start,
+                "page_length": limit,
+                "view": "List",
+                "with_comment_count": false
+            }),
+        )
+    }
+
+    pub fn get_document(&self, doctype: &str, name: &str) -> ErpResult<Value> {
+        self.post_method(
+            "frappe.client.get",
+            &json!({ "doctype": doctype, "name": name }),
         )
     }
 

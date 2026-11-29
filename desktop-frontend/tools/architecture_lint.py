@@ -57,18 +57,60 @@ def lint_dependencies() -> list[str]:
     return errors
 
 
+def strip_global_token_blocks(text: str) -> str:
+    lines = text.splitlines()
+    output = []
+    skipping = False
+    depth = 0
+    for line in lines:
+        if not skipping and line.strip().startswith("export global ") and "{" in line:
+            skipping = True
+            depth = line.count("{") - line.count("}")
+            continue
+        if skipping:
+            depth += line.count("{") - line.count("}")
+            if depth <= 0:
+                skipping = False
+            continue
+        output.append(line)
+    return "\n".join(output)
+
+
 def lint_design_token_centralization() -> list[str]:
     errors = []
     ui_dir = ROOT / "crates" / "khitmee-desktop" / "ui"
     for path in sorted(ui_dir.glob("*.slint")):
         if path.name == "theme.slint":
             continue
-        for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        text = strip_global_token_blocks(path.read_text(encoding="utf-8"))
+        for line_number, line in enumerate(text.splitlines(), 1):
             if "#" in line and any(token in line for token in ("color", "background", "border", "#")):
                 import re
                 literals = re.findall(r"#[0-9a-fA-F]{3,8}\b", line)
                 if literals:
-                    errors.append(f"{path}:{line_number}: hard-coded color literal {', '.join(literals)} outside theme.slint")
+                    errors.append(f"{path}:{line_number}: hard-coded color literal {', '.join(literals)} outside centralized design tokens")
+    return errors
+
+
+def lint_frappe_generic_architecture() -> list[str]:
+    errors = []
+    frappe_ui = ROOT / "crates" / "khitmee-desktop" / "ui" / "frappe.slint"
+    if not frappe_ui.exists():
+        return ["missing generic original-Frappe primitive file frappe.slint"]
+    text = frappe_ui.read_text(encoding="utf-8")
+    for forbidden in ("Sales Invoice", "Stock Entry", "Khit Customer", "ACC-SINV", "MAT-STE"):
+        if forbidden in text:
+            errors.append(f"frappe.slint contains doctype/data-specific literal {forbidden!r}")
+    for required in ("FrappeListView", "FrappeFormView", "FrappeNavItem", "FrappeField", "FrappeChildColumn"):
+        if required not in text:
+            errors.append(f"frappe.slint missing reusable primitive {required}")
+    main_rs = ROOT / "crates" / "khitmee-desktop" / "src" / "main.rs"
+    main_text = main_rs.read_text(encoding="utf-8") if main_rs.exists() else ""
+    for required in ("doctype_metadata", "document_list", "get_document", "frappe_list_definition", "frappe_depends_visible"):
+        if required not in main_text:
+            errors.append(f"main.rs missing metadata-driven architecture hook {required}")
+    if re_search := __import__("re").search(r"frappe_(?:form|list)_(?:sales_invoice|stock_entry)", main_text):
+        errors.append(f"main.rs contains doctype-specific layout hook {re_search.group(0)}")
     return errors
 
 
@@ -106,7 +148,7 @@ def lint_registry() -> list[str]:
 
 
 def main() -> int:
-    errors = lint_dependencies() + lint_design_token_centralization() + lint_registry()
+    errors = lint_dependencies() + lint_design_token_centralization() + lint_frappe_generic_architecture() + lint_registry()
     if errors:
         for error in errors:
             print(f"architecture-lint: {error}", file=sys.stderr)

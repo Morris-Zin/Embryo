@@ -2,6 +2,7 @@ import { AboutSlint, CheckBox, ComboBox, LineEdit, ListView } from "std-widgets.
 import "fonts/Inter-VariableFont.ttf";
 import { Design } from "theme.slint";
 import { BrowserButton, NavPill, PanelBox, PrintRadio } from "design-system.slint";
+import { FrappeChildCell, FrappeChildColumn, FrappeField, FrappeFormTab, FrappeFormView, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeNavItem, FrappeSection } from "frappe.slint";
 
 export struct CatalogChoice {
     item-code: string,
@@ -1426,6 +1427,27 @@ export component AppWindow inherits Window {
     in-out property <bool> search-open: false;
     in-out property <int> active-search-index: 0;
     in-out property <string> print-format: "voucher";
+    in property <string> frappe-module-title: "";
+    in property <string> frappe-doctype-title: "";
+    in property <string> frappe-add-label: "";
+    in property <string> frappe-count-text: "";
+    in property <string> frappe-document-title: "";
+    in property <string> frappe-document-name: "";
+    in property <string> frappe-status-text: "";
+    in property <[FrappeNavItem]> frappe-nav-items: [];
+    in property <[FrappeListColumn]> frappe-list-columns: [];
+    in property <[FrappeListRow]> frappe-list-rows: [];
+    in property <[FrappeListCell]> frappe-list-cells: [];
+    in property <[FrappeFilterField]> frappe-filter-fields: [];
+    in property <[FrappeFormTab]> frappe-form-tabs: [];
+    in property <[FrappeSection]> frappe-form-sections: [];
+    in property <[FrappeField]> frappe-form-fields: [];
+    in property <[FrappeChildColumn]> frappe-child-columns: [];
+    in property <[FrappeChildCell]> frappe-child-cells: [];
+    in property <length> frappe-child-x: 310px;
+    in property <length> frappe-child-y: 500px;
+    in property <length> frappe-child-width: 560px;
+    in-out property <string> frappe-filter-text: "";
 
     callback warehouse-selected(string);
     callback customer-selected(string);
@@ -1462,6 +1484,13 @@ export component AppWindow inherits Window {
     callback invoice-detail-cancel();
     callback invoice-detail-cancel-yes();
     callback invoice-detail-cancel-no();
+    callback frappe-nav-selected(int);
+    callback frappe-filter-edited(string);
+    callback frappe-filter-field-edited(string, string);
+    callback frappe-sort-column(int);
+    callback frappe-open-row(string);
+    callback frappe-load-more();
+    callback frappe-back-to-list();
 
     if current-screen == 0 || current-screen == 4: CounterScreen {
         width: parent.width; height: parent.height;
@@ -1544,6 +1573,46 @@ export component AppWindow inherits Window {
         invoice-load-more => { root.invoice-load-more(); }
         invoice-sort-toggle => { root.invoice-sort-toggle(); }
         invoice-open(name) => { root.invoice-open(name); }
+    }
+
+    if current-screen == 5: FrappeListView {
+        width: parent.width; height: parent.height;
+        module-title: root.frappe-module-title;
+        doctype-title: root.frappe-doctype-title;
+        add-label: root.frappe-add-label;
+        count-text: root.frappe-count-text;
+        nav-items: root.frappe-nav-items;
+        columns: root.frappe-list-columns;
+        rows: root.frappe-list-rows;
+        cells: root.frappe-list-cells;
+        filters: root.frappe-filter-fields;
+        filter-text <=> root.frappe-filter-text;
+        nav-selected(index) => { root.frappe-nav-selected(index); }
+        filter-edited(text) => { root.frappe-filter-edited(text); }
+        filter-field-edited(key, text) => { root.frappe-filter-field-edited(key, text); }
+        sort-column(index) => { root.frappe-sort-column(index); }
+        open-row(name) => { root.frappe-open-row(name); }
+        load-more => { root.frappe-load-more(); }
+    }
+
+    if current-screen == 6: FrappeFormView {
+        width: parent.width; height: parent.height;
+        module-title: root.frappe-module-title;
+        doctype-title: root.frappe-doctype-title;
+        document-title: root.frappe-document-title;
+        document-name: root.frappe-document-name;
+        status-text: root.frappe-status-text;
+        nav-items: root.frappe-nav-items;
+        tabs: root.frappe-form-tabs;
+        sections: root.frappe-form-sections;
+        fields: root.frappe-form-fields;
+        child-columns: root.frappe-child-columns;
+        child-cells: root.frappe-child-cells;
+        child-x: root.frappe-child-x;
+        child-y: root.frappe-child-y;
+        child-width: root.frappe-child-width;
+        nav-selected(index) => { root.frappe-nav-selected(index); }
+        back-to-list => { root.frappe-back-to-list(); }
     }
 
     if current-screen == 3: InvoiceDetailScreen {

@@ -1,0 +1,84 @@
+{
+  "allow_policy_paths": [],
+  "allowed_paths": [],
+  "base_branch": "main",
+  "base_sha": "c7b1e0c592b7a4f97e1c6463de48e7cf839871b2",
+  "contract_revision": 1,
+  "contract_sha256": "d03b4c1696a4cddc7f652071b301257f09afb1c22691fd4043ea99a0dd2039d0",
+  "created_at": "2026-11-29T05:15:07Z",
+  "dead_ends": [],
+  "findings": {},
+  "goal": "Prove a reusable metadata-driven native architecture for original ERPNext/Frappe list and form views by rendering Sales Invoice and Stock Entry from DocType metadata, with oracle-faithful design tokens, structure, keyboard interactions, data correctness, and no doctype-specific hand layout",
+  "grill_summary": "Owner rejected custom Khitmee screens as migration evidence and approved replacement scope: first prove generic original-Frappe list/form architecture using Sales Invoice and Stock Entry. ERPNext original desk UI is the oracle. Initial proof covers metadata-driven list/form rendering, design tokens, structure, keyboard interactions, filtering/opening records, data correctness, and architecture enforcement. Non-goals: mass migration, print, submission workflows, and every exotic field type. Human merge; cloud/deep reviewers disabled.",
+  "history": [
+    {
+      "at": "2026-11-29T05:15:07Z",
+      "event": "init",
+      "status": "draft"
+    },
+    {
+      "at": "2026-11-29T05:15:08Z",
+      "event": "complete-grill",
+      "status": "grilled"
+    },
+    {
+      "at": "2026-11-29T05:15:08Z",
+      "contract_revision": 1,
+      "contract_sha256": "d03b4c1696a4cddc7f652071b301257f09afb1c22691fd4043ea99a0dd2039d0",
+      "event": "lock",
+      "status": "locked"
+    },
+    {
+      "at": "2026-11-29T05:15:08Z",
+      "event": "start-shard",
+      "shard": "frappe_architecture",
+      "status": "in_progress"
+    }
+  ],
+  "issue_number": 23,
+  "last_integrated_branch": null,
+  "last_integrated_detached": null,
+  "last_integrated_sha": null,
+  "last_integrated_worktree": null,
+  "limits": {
+    "max_replan_count": 1,
+    "max_safeguard_prose_lines": 15,
+    "max_total_attempts": 8,
+    "max_worker_strikes": 3
+  },
+  "merge_mode": "human",
+  "models": {},
+  "pending_contract_amendments": [],
+  "pr_number": null,
+  "replan_count": 0,
+  "reviewers": {
+    "cloud": true,
+    "deep": true
+  },
+  "reviews": [],
+  "run_id": "frappe-list-form-architecture-20261129",
+  "safeguards": [],
+  "schema_version": 1,
+  "shards": {
+    "frappe_architecture": {
+      "allowed_paths": [
+        "desktop-frontend/**"
+      ],
+      "attempts": 0,
+      "checks": [
+        "python desktop-frontend/tools/test_verify.py && python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && cargo test --locked"
+      ],
+      "goal": "",
+      "has_passed_individually": false,
+      "last_green_sha": "c7b1e0c592b7a4f97e1c6463de48e7cf839871b2",
+      "passed_code_tree_sha256": null,
+      "pending_dead_end_sig": null,
+      "status": "in_progress",
+      "worker_strikes": 0,
+      "worktree_path": "/home/ubuntu/repos/Embryo"
+    }
+  },
+  "status": "in_progress",
+  "total_attempts": 0,
+  "updated_at": "2026-11-29T05:15:08Z"
+}
