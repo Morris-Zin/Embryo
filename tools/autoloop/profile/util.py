@@ -68,17 +68,17 @@ def safe_float(value: object) -> float | None:
     return None
 
 
-def payload_bytes(value: Any) -> int:
+def payload_bytes(value: Any) -> int | None:
     if value is None:
-        return 0
+        return None
     if isinstance(value, bytes):
         return len(value)
     if isinstance(value, str):
         return len(value.encode("utf-8", errors="replace"))
     if isinstance(value, list):
-        return sum(payload_bytes(item) for item in value)
+        return sum(payload_bytes(item) or 0 for item in value)
     if isinstance(value, dict):
-        return sum(payload_bytes(item) for item in value.values())
+        return sum(payload_bytes(item) or 0 for item in value.values())
     return len(str(value).encode("utf-8", errors="replace"))
 
 

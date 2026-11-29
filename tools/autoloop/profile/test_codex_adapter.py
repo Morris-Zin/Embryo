@@ -43,6 +43,7 @@ class CodexRolloutAdapterTest(unittest.TestCase):
         self.assertIsNone(record.cost)
         self.assertIn("cost", record.unknowns)
         self.assertEqual(len(scan.activities), 2)
+        self.assertEqual(scan.activities[0].native_call_id, "call-1")
         self.assertEqual(scan.activities[0].read_path_hashes, scan.activities[1].read_path_hashes)
         sinks = build_sinks(scan.records, scan.activities)
         repeated = [row for row in sinks if row["kind"] == "repeated_file_read"]

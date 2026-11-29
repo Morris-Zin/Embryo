@@ -284,6 +284,7 @@ class ReconcileTest(unittest.TestCase):
             activity_id="detailed-1",
             observed_at="2026-11-28T01:00:00Z",
             native_session_id="session-1",
+            tool_name="exec",
             input_bytes=5,
             output_bytes=10,
         )
@@ -294,6 +295,7 @@ class ReconcileTest(unittest.TestCase):
                 activity_id=f"t3-{index}",
                 observed_at=f"2026-11-28T01:00:0{index}Z",
                 native_session_id="session-1",
+                tool_name="command_execution",
                 input_bytes=5,
                 output_bytes=10,
             )
@@ -387,6 +389,130 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(ambiguous_t3.coverage, "unresolved_overlap")
         self.assertIsNone(ambiguous_t3.measured_tokens())
         self.assertTrue(any("unresolved coverage" in notice.message for notice in ambiguous.notices))
+
+    def test_close_timestamp_distinct_read_paths_and_sizes_remain_measured(self) -> None:
+        detailed = ToolActivity(
+            provider="codex",
+            source="codex_rollout",
+            activity_id="detailed-file-a",
+            observed_at="2026-11-28T01:00:00.000Z",
+            native_session_id="session-1",
+            tool_name="exec",
+            output_bytes=10,
+            read_path_hashes=("hash-file-a",),
+        )
+        distinct = ToolActivity(
+            provider="codex",
+            source="t3_state",
+            activity_id="t3-file-b",
+            observed_at="2026-11-28T01:00:00.005Z",
+            native_session_id="session-1",
+            tool_name="command_execution",
+            output_bytes=23,
+            read_path_hashes=("hash-file-b",),
+        )
+        scan = ScanResult(activities=[detailed, distinct])
+        reconcile_scan(scan)
+
+        self.assertEqual(len(scan.activities), 2)
+        self.assertEqual(sum(activity.output_bytes or 0 for activity in scan.activities), 33)
+        self.assertNotEqual(distinct.coverage, "unresolved_overlap")
+
+    def test_activity_duplicate_requires_identity_or_corroborating_content(self) -> None:
+        detailed = ToolActivity(
+            provider="codex",
+            source="codex_rollout",
+            activity_id="detailed-call",
+            observed_at="2026-11-28T01:00:00Z",
+            native_session_id="session-1",
+            tool_name="exec",
+            output_bytes=10,
+            read_path_hashes=("hash-file-a",),
+        )
+        by_content = ToolActivity(
+            provider="codex",
+            source="t3_state",
+            activity_id="t3-content-duplicate",
+            observed_at="2026-11-28T01:00:02Z",
+            native_session_id="session-1",
+            tool_name="command_execution",
+            output_bytes=10,
+            read_path_hashes=("hash-file-a",),
+        )
+        scan = ScanResult(activities=[detailed, by_content])
+        reconcile_scan(scan)
+        self.assertEqual([activity.activity_id for activity in scan.activities], ["detailed-call"])
+
+        detailed_by_id = ToolActivity(
+            provider="codex", source="codex_rollout", activity_id="detailed-id", native_call_id="call-1", native_session_id="session-2", tool_name="exec", output_bytes=10
+        )
+        t3_by_id = ToolActivity(
+            provider="codex", source="t3_state", activity_id="t3-id", native_call_id="call-1", native_session_id="session-2", tool_name="command_execution", output_bytes=23
+        )
+        by_identity = ScanResult(activities=[detailed_by_id, t3_by_id])
+        reconcile_scan(by_identity)
+        self.assertEqual([activity.activity_id for activity in by_identity.activities], ["detailed-id"])
+
+        detailed_input_only = ToolActivity(
+            provider="codex", source="codex_rollout", activity_id="detailed-input", observed_at="2026-11-28T01:00:00Z", native_session_id="session-3", tool_name="exec", input_bytes=10
+        )
+        t3_input_only = ToolActivity(
+            provider="codex", source="t3_state", activity_id="t3-input", observed_at="2026-11-28T01:00:01Z", native_session_id="session-3", tool_name="command_execution", input_bytes=10
+        )
+        input_only = ScanResult(activities=[detailed_input_only, t3_input_only])
+        reconcile_scan(input_only)
+        self.assertEqual([activity.activity_id for activity in input_only.activities], ["detailed-input"])
+
+    def test_uncorroborated_indistinguishable_activity_is_unresolved(self) -> None:
+        detailed = ToolActivity(
+            provider="codex",
+            source="codex_rollout",
+            activity_id="detailed-uncorroborated",
+            native_session_id="session-1",
+            tool_name="exec",
+            output_bytes=10,
+            read_path_hashes=("hash-file-a",),
+        )
+        t3 = ToolActivity(
+            provider="codex",
+            source="t3_state",
+            activity_id="t3-uncorroborated",
+            native_session_id="session-1",
+            tool_name="command_execution",
+            output_bytes=10,
+            read_path_hashes=("hash-file-a",),
+        )
+        scan = ScanResult(activities=[detailed, t3])
+        reconcile_scan(scan)
+
+        self.assertEqual(len(scan.activities), 2)
+        self.assertEqual(t3.coverage, "unresolved_overlap")
+
+    def test_usage_same_timestamp_with_distinct_token_shape_remains_measured(self) -> None:
+        detailed = UsageRecord(
+            provider="codex",
+            source="codex_rollout",
+            record_id="detailed-12",
+            granularity="request",
+            observed_at="2026-11-28T01:00:00Z",
+            native_session_id="session-1",
+            output=12,
+        )
+        distinct = UsageRecord(
+            provider="codex",
+            source="t3_provider_log",
+            record_id="provider-23",
+            granularity="request",
+            observed_at="2026-11-28T01:00:00Z",
+            native_session_id="session-1",
+            output=23,
+        )
+        scan = ScanResult(records=[detailed, distinct])
+        reconcile_scan(scan)
+
+        self.assertEqual(len(scan.records), 2)
+        self.assertEqual(sum(record.measured_tokens() or 0 for record in scan.records), 35)
+        self.assertNotEqual(distinct.coverage, "unresolved_overlap")
 
 
 class ProviderLogAdapterTest(unittest.TestCase):

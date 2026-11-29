@@ -37,7 +37,7 @@ class T3StateAdapterTest(unittest.TestCase):
                 "insert into orchestration_v2_projection_provider_turns values (?,?,?,?,?,?,?,?)",
                 ("turn-1", "thread-1", "provider-thread-1", "attempt-1", 4, "2026-11-27T23:59:00Z", "2026-11-27T23:59:30Z", json.dumps(usage)),
             )
-            item_payload = {"input": "cat src/a.py", "output": "abcdef", "ordinal": 7}
+            item_payload = {"input": "cat src/a.py", "output": "abcdef", "ordinal": 7, "nativeItemRef": {"nativeId": "call-1"}}
             con.execute(
                 "insert into orchestration_v2_projection_turn_items values (?,?,?,?,?,?,?)",
                 ("item-1", "thread-1", "run-1", "provider-thread-1", "command_execution", "2026-11-28T01:00:03Z", json.dumps(item_payload)),
@@ -65,6 +65,7 @@ class T3StateAdapterTest(unittest.TestCase):
         self.assertEqual(record.observed_at, "2026-11-28T01:00:01Z")
         self.assertTrue(record.project_hit)
         self.assertEqual(len(scan.activities), 1)
+        self.assertEqual(scan.activities[0].native_call_id, "call-1")
         self.assertEqual(scan.activities[0].output_bytes, 6)
         self.assertEqual(len(scan.activities[0].read_path_hashes), 1)
 

@@ -73,6 +73,7 @@ class ToolActivity:
     provider: str
     source: str
     activity_id: str
+    native_call_id: str | None = None
     observed_at: str | None = None
     native_session_id: str | None = None
     thread_id: str | None = None

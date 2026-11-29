@@ -148,6 +148,7 @@ def read_codex_rollouts(codex_home: object, since: str, project_filter: str | No
                     provider=provider,
                     source="codex_rollout",
                     activity_id=f"codex-tool:{session_id}:{call_id or line_number}",
+                    native_call_id=call_id or None,
                     observed_at=activity_time,
                     native_session_id=session_id,
                     turn=turn_sequence.get(str(turn_id or "")),
