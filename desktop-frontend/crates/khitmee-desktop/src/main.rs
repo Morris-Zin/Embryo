@@ -24,6 +24,7 @@ struct PilotState {
     invoice_row_model: Option<Rc<VecModel<InvoiceRow>>>,
     invoice_list_start: usize,
     invoice_list_stale: bool,
+    invoice_list_consistent: bool,
     invoice_filter: String,
     invoice_limit: usize,
     invoice_sort_ascending: bool,
@@ -1665,6 +1666,10 @@ fn append_invoice_rows(app: &AppWindow, state: &mut PilotState) {
         app.set_status_text("ERP login failed while loading Sales Invoices".into());
         return;
     };
+    if !state.invoice_list_consistent {
+        refresh_invoice_rows(app, state);
+        return;
+    }
     let Some(model) = state.invoice_row_model.clone() else {
         refresh_invoice_rows(app, state);
         return;
@@ -1727,6 +1732,7 @@ fn refresh_invoice_rows(app: &AppWindow, state: &mut PilotState) {
         return;
     }
     let Some(client) = invoice_erp_client(state) else {
+        state.invoice_list_consistent = false;
         app.set_invoice_error_text("ERP login failed while loading Sales Invoices".into());
         app.set_status_text("ERP login failed while loading Sales Invoices".into());
         return;
@@ -1741,11 +1747,13 @@ fn refresh_invoice_rows(app: &AppWindow, state: &mut PilotState) {
             state.invoice_list_start = invoice_result_row_count(&payload);
             state.invoices = unique_invoice_rows(parse_invoice_rows(&payload));
             state.invoice_list_stale = false;
+            state.invoice_list_consistent = true;
             install_invoice_model(app, state, "");
             app.set_invoice_error_text("".into());
             set_invoice_count(app, &client, state);
         }
         Err(error) => {
+            state.invoice_list_consistent = false;
             let text = invoice_error_text(error.as_ref());
             app.set_invoice_error_text(text.clone().into());
             app.set_status_text(text.into());
@@ -2070,6 +2078,7 @@ fn main() -> Result<(), slint::PlatformError> {
         invoice_row_model: None,
         invoice_list_start: 0,
         invoice_list_stale: false,
+        invoice_list_consistent: true,
         invoice_filter: String::new(),
         invoice_limit: 20,
         invoice_sort_ascending: false,

@@ -105,6 +105,7 @@
 			outgoingStockEntry: document.getElementById("outgoing-stock-entry"),
 			search: document.getElementById("item-search"),
 			results: document.getElementById("search-results"),
+			totalsBar: document.querySelector(".totals-bar"),
 			linesBody: document.getElementById("lines-body"),
 			subtotal: document.getElementById("subtotal"),
 			totalQty: document.getElementById("total-qty"),
@@ -174,7 +175,10 @@
 			if (!append) els.customer.replaceChildren(fragment);
 			else els.customer.appendChild(fragment);
 			if (selected) {
-				if (!els.customer.querySelector('option[value="' + selected + '"]')) {
+				const selectedExists = Array.prototype.some.call(els.customer.options, function (item) {
+					return item.value === selected;
+				});
+				if (!selectedExists) {
 					els.customer.insertBefore(option(selected, selected), els.customer.firstChild);
 				}
 				els.customer.value = selected;
@@ -268,7 +272,19 @@
 					li.setAttribute("aria-selected", selectedText);
 				}
 				li.classList.toggle("is-active", selected);
+				if (selected) li.scrollIntoView({ block: "nearest" });
 			});
+		}
+
+		function fitResultsAboveTotals() {
+			if (!els.totalsBar) return;
+			const anchor = els.search.closest(".scan-panel") || els.search;
+			const available = els.totalsBar.getBoundingClientRect().top - anchor.getBoundingClientRect().bottom - 8;
+			const maxHeight = Math.max(96, Math.min(384, Math.floor(available)));
+			const maxHeightText = maxHeight + "px";
+			if (els.results.style.maxBlockSize !== maxHeightText) {
+				els.results.style.maxBlockSize = maxHeightText;
+			}
 		}
 
 		function renderResults() {
@@ -300,6 +316,7 @@
 				fragment.appendChild(li);
 			});
 			els.results.replaceChildren(fragment);
+			fitResultsAboveTotals();
 			if (els.results.hidden) els.results.hidden = false;
 			if (els.search.getAttribute("aria-expanded") !== "true") {
 				els.search.setAttribute("aria-expanded", "true");
@@ -483,17 +500,18 @@
 		}
 
 		const lineRowTemplate = document.createElement("tr");
+		lineRowTemplate.setAttribute("role", "row");
 		lineRowTemplate.innerHTML =
-			"<td class='line-item'><strong></strong><span></span></td>" +
-			"<td class='line-qty'><div class='qty-stepper'>" +
+			"<td class='line-item' role='cell'><strong></strong><span></span></td>" +
+			"<td class='line-qty' role='cell'><div class='qty-stepper'>" +
 			"<button type='button' data-action='dec' aria-label='Decrease quantity'>−</button>" +
 			"<input inputmode='decimal' data-action='qty' aria-label='Quantity' />" +
 			"<button type='button' data-action='inc' aria-label='Increase quantity'>+</button>" +
 			"</div></td>" +
-			"<td class='line-uom'></td>" +
-			"<td class='line-rate numeric'></td>" +
-			"<td class='line-amount numeric'></td>" +
-			"<td class='line-actions'><button type='button' class='icon-button' data-action='remove' aria-label='Remove line'>×</button></td>";
+			"<td class='line-uom' role='cell'></td>" +
+			"<td class='line-rate numeric' role='cell'></td>" +
+			"<td class='line-amount numeric' role='cell'></td>" +
+			"<td class='line-actions' role='cell'><button type='button' class='icon-button' data-action='remove' aria-label='Remove line'>×</button></td>";
 
 		function createLineRow(line, index) {
 			const tr = lineRowTemplate.cloneNode(true);

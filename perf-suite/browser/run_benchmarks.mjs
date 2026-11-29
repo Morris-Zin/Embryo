@@ -45,7 +45,7 @@ Options:
   --label <name>          Artifact label (default: baseline)
   --url <url>             Benchmark stack URL (default: ${DEFAULT_BASE_URL})
   --profiles <list>       normal,throttled or one profile (default: normal,throttled)
-  --scenarios <list>      search,scan,repeat-scan,inflight-scan,keyboard,lines,memory,print-memory,page-load (default: search,scan,repeat-scan,keyboard,lines,memory)
+  --scenarios <list>      search,scan,repeat-scan,repeat-lines,inflight-scan,keyboard,lines,memory,print-memory,page-load (default: search,scan,repeat-scan,keyboard,lines,memory)
   --line-counts <list>    Invoice sizes for the lines scenario (default: 10,50,200)
   --memory-cycles <n>     Scan/clear cycles in the memory scenario (default: 6)
   --repeat <n>            Repetitions for search/scan/keyboard scenarios (default: 1)
@@ -187,6 +187,33 @@ async function repeatScanScenario(page) {
     latenciesMs: latencies.map((value) => Number(value.toFixed(2))),
     medianMs: Number(median(latencies).toFixed(2)),
     maxMs: Number(Math.max(...latencies).toFixed(2)),
+  };
+}
+
+async function repeatLinesScenario(page, cdp, lineCount = 200, repeats = 30) {
+  await clearLines(page);
+  let rows = 0;
+  for (let index = 0; index < lineCount; index += 1) {
+    await measureBarcodeScan(page, itemCode(index), rows);
+    rows += 1;
+  }
+  const barcode = itemCode(0);
+  const before = await performanceMetrics(cdp);
+  const latencies = [];
+  for (let qty = 2; qty <= repeats + 1; qty += 1) {
+    latencies.push(await measureBarcodeRepeat(page, barcode, 0, qty));
+  }
+  const after = await performanceMetrics(cdp);
+  const delta = metricDelta(before, after);
+  return {
+    lineCount,
+    repeats,
+    latenciesMs: latencies.map((value) => Number(value.toFixed(2))),
+    medianMs: Number(median(latencies).toFixed(2)),
+    scriptMsPerScan: Number((delta.ScriptDuration / repeats).toFixed(3)),
+    layoutMsPerScan: Number((delta.LayoutDuration / repeats).toFixed(3)),
+    recalcStyleMsPerScan: Number((delta.RecalcStyleDuration / repeats).toFixed(3)),
+    layoutCount: delta.LayoutCount,
   };
 }
 
@@ -416,6 +443,9 @@ async function main() {
           }
           if (scenarios.includes("repeat-scan")) {
             await recordScenario(runMeasuredScenario(harness, outputDir, values.label + iterationSuffix, profile, "repeat-scan", true, () => repeatScanScenario(harness.page)));
+          }
+          if (scenarios.includes("repeat-lines")) {
+            await recordScenario(runMeasuredScenario(harness, outputDir, values.label + iterationSuffix, profile, "repeat-lines", true, () => repeatLinesScenario(harness.page, harness.cdp)));
           }
           if (scenarios.includes("inflight-scan")) {
             await recordScenario(runMeasuredScenario(harness, outputDir, values.label + iterationSuffix, profile, "inflight-scan", true, () => inflightScanScenario(harness.page)));

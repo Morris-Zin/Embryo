@@ -8,6 +8,7 @@ import {
   itemCode,
   loginContext,
   measureBarcodeScan,
+  measureBarcodeRepeat,
   openCounter,
   probeSummary,
   readEnvFile,
@@ -280,6 +281,71 @@ test.describe("cashier counter performance regressions", () => {
     await expect(page.locator("#total-qty")).toHaveText("3");
   });
 
+  test("totals stay correct across repeat scans edits removal and reset", async ({ page }) => {
+    await openAuthenticatedCounter(page);
+    const moneyText = async (locator) => Number((await locator.textContent()).replace(/,/g, ""));
+
+    await measureBarcodeScan(page, itemCode(0), 0);
+    const firstRate = await moneyText(page.locator('#lines-body tr[data-index="0"] .line-rate'));
+    expect(await moneyText(page.locator("#subtotal"))).toBeCloseTo(firstRate, 2);
+
+    await measureBarcodeRepeat(page, itemCode(0), 0, 2);
+    await expect(page.locator("#total-qty")).toHaveText("2");
+    expect(await moneyText(page.locator("#subtotal"))).toBeCloseTo(firstRate * 2, 2);
+
+    await measureBarcodeScan(page, itemCode(1), 1);
+    const secondRate = await moneyText(page.locator('#lines-body tr[data-index="1"] .line-rate'));
+    await expect(page.locator("#total-qty")).toHaveText("3");
+    expect(await moneyText(page.locator("#subtotal"))).toBeCloseTo(firstRate * 2 + secondRate, 2);
+
+    const secondQty = page.locator('#lines-body tr[data-index="1"] input[data-action="qty"]');
+    await secondQty.fill("0.5");
+    await secondQty.evaluate((node) => node.dispatchEvent(new Event("change", { bubbles: true })));
+    await expect(page.locator("#total-qty")).toHaveText("2.5");
+    expect(await moneyText(page.locator("#subtotal"))).toBeCloseTo(firstRate * 2 + secondRate * 0.5, 2);
+
+    await page.locator('#lines-body tr[data-index="1"] button[data-action="remove"]').click();
+    await expect(page.locator("#total-qty")).toHaveText("2");
+    expect(await moneyText(page.locator("#subtotal"))).toBeCloseTo(firstRate * 2, 2);
+
+    await page.locator("#clear-lines").click();
+    await expect(page.locator("#total-qty")).toHaveText("0");
+    await expect(page.locator("#subtotal")).toHaveText("0.00");
+  });
+
+  test("grid rows preserve table roles and vertical centering in tall rows", async ({ page }) => {
+    await openAuthenticatedCounter(page);
+    await measureBarcodeScan(page, itemCode(0), 0);
+    await expect(page.locator(".lines-table")).toHaveAttribute("role", "table");
+    await expect(page.locator('#lines-body tr[data-index="0"]')).toHaveAttribute("role", "row");
+    await expect(page.locator('#lines-body tr[data-index="0"] td').first()).toHaveAttribute("role", "cell");
+    await expect(page.locator('.lines-table thead th').first()).toHaveAttribute("scope", "col");
+
+    await page.locator('#lines-body tr[data-index="0"] .line-item span').evaluate((node) => {
+      node.textContent = "A very long item name designed to wrap across multiple lines in the invoice row so the row becomes tall enough to expose vertical alignment behavior".repeat(2);
+    });
+    await expect.poll(async () => page.evaluate(() => {
+      const row = document.querySelector('#lines-body tr[data-index="0"]');
+      const button = row.querySelector('button[data-action="inc"]');
+      const rowRect = row.getBoundingClientRect();
+      const buttonRect = button.getBoundingClientRect();
+      return Math.abs((buttonRect.top + buttonRect.height / 2) - (rowRect.top + rowRect.height / 2));
+    })).toBeLessThanOrEqual(1);
+  });
+
+  test("autocomplete stays above the fixed totals footer", async ({ page }) => {
+    await openAuthenticatedCounter(page);
+    await page.locator("#item-search").fill("KM-000");
+    await expect(page.locator("#search-results li").first()).toBeVisible();
+    const geometry = await page.evaluate(() => {
+      const results = document.querySelector("#search-results").getBoundingClientRect();
+      const footer = document.querySelector(".totals-bar").getBoundingClientRect();
+      return { overlap: Math.max(0, results.bottom - footer.top), height: results.height, scrollHeight: document.querySelector("#search-results").scrollHeight };
+    });
+    expect(geometry.overlap, "autocomplete should not be clipped behind the fixed totals footer").toBeLessThanOrEqual(1);
+    expect(geometry.scrollHeight, "large result sets should remain reachable through internal scrolling").toBeGreaterThan(geometry.height);
+  });
+
   test("scanning ten distinct lines has a linear DOM-mutation budget", async ({ page }) => {
     await openAuthenticatedCounter(page);
     await resetProbe(page);
@@ -327,6 +393,25 @@ test.describe("cashier counter performance regressions", () => {
     await expect(customer.locator('option[value="KM-CUST-0002"]')).toHaveCount(1);
     await expect(customer).toHaveValue("KM-CUST-0001");
     expect(await customer.locator("option").first().getAttribute("value")).toBe("KM-CUST-0001");
+  });
+
+  test("customer filtering preserves selected values containing quotes", async ({ page }) => {
+    await openAuthenticatedCounter(page);
+    const pageErrors = [];
+    page.on("pageerror", (error) => pageErrors.push(String(error)));
+    await page.evaluate(() => {
+      const select = document.querySelector("#customer");
+      const quoted = new Option('Quoted " customer', 'CUST-"QUOTED');
+      select.insertBefore(quoted, select.firstChild);
+      select.value = quoted.value;
+    });
+
+    const filterResponse = page.waitForResponse((response) => response.url().includes("/api/method/khitmee_ops.api.search.search_customers"));
+    await page.locator("#customer-search").fill("Khit Customer 0002");
+    await filterResponse;
+    await expect(page.locator("#customer")).toHaveValue('CUST-"QUOTED');
+    expect(await page.locator("#customer option").first().getAttribute("value")).toBe('CUST-"QUOTED');
+    expect(pageErrors).toEqual([]);
   });
 
   test("scanner-style input undo redo restores selection and stops at native edit boundaries", async ({ page }) => {

@@ -220,7 +220,7 @@ kbd {
 
 .search-results {
 	position: absolute;
-	z-index: 20;
+	z-index: 40;
 	inset-inline: 1rem;
 	inset-block-start: calc(100% - 0.65rem);
 	max-block-size: min(24rem, 60dvh);
@@ -317,6 +317,10 @@ kbd {
 	border-block-end: 1px solid #e8edf2;
 	text-align: start;
 	vertical-align: middle;
+}
+
+.lines-table td {
+	align-content: center;
 }
 
 .lines-table th {
