@@ -224,6 +224,7 @@ component FrappeInput inherits Rectangle {
     in property <string> text-font-family: "Inter";
     in property <bool> filled: false;
     in property <bool> show-dropdown: false;
+    in property <int> value-font-weight: 600;
     out property <bool> has-focus: input.has-focus;
     callback edited(string);
     callback accepted(string);
@@ -246,7 +247,7 @@ component FrappeInput inherits Rectangle {
         color: FrappeTokens.text-strong;
         font-family: "Inter";
         font-size: 14px;
-        font-weight: 600;
+        font-weight: root.value-font-weight;
         vertical-alignment: center;
         accessible-role: none;
         edited => { root.edited(self.text); }
@@ -716,10 +717,11 @@ export component FrappeFormView inherits Rectangle {
     in property <string> user-initial;
     in property <bool> show-avatar;
     in property <bool> show-submit-banner;
+    in property <string> banner-text: "";
     in property <string> primary-action-text: "Save";
     in property <bool> show-primary-action: true;
     in property <bool> show-sidebar: true;
-    property <length> banner-offset: root.show-submit-banner ? 42px : 0px;
+    property <length> banner-offset: root.show-submit-banner || root.banner-text != "" ? 42px : 0px;
     property <length> content-top: (root.tabs.length > 0 ? 90px : 48px) + root.banner-offset;
     callback nav-selected(int);
     callback tab-selected(int);
@@ -756,9 +758,9 @@ export component FrappeFormView inherits Rectangle {
                 vertical-alignment: center;
             }
         }
-        if root.show-submit-banner: Rectangle {
+        if root.show-submit-banner || root.banner-text != "": Rectangle {
             x: 296px; y: 48px; width: 601px; height: 42px; background: FrappeTokens.info-banner-bg; border-color: FrappeTokens.info-banner-border; border-width: 1px;
-            Text { x: 14px; width: 560px; height: 42px; text: "Submit this document to confirm"; color: FrappeTokens.info-banner-text; font-family: "Inter"; font-size: 13px; font-weight: 500; vertical-alignment: center; }
+            Text { x: 14px; width: 560px; height: 42px; text: root.banner-text != "" ? root.banner-text : "Submit this document to confirm"; color: FrappeTokens.info-banner-text; font-family: "Inter"; font-size: 13px; font-weight: 500; vertical-alignment: center; }
         }
         if root.tabs.length > 0: Rectangle { x: 296px; y: 48px + root.banner-offset; width: parent.width - 296px; height: 42px; border-color: FrappeTokens.border; border-width: 1px; }
         for tab[index] in root.tabs: Rectangle {
@@ -906,6 +908,7 @@ export component FrappeFormView inherits Rectangle {
                     read-only: field.read-only;
                     filled: true;
                     show-dropdown: field.fieldtype == "Select";
+                value-font-weight: field.fieldtype == "Select" ? 420 : 600;
                     edited(value) => { root.field-edited(field.key, value); }
                 }
                 if field.description != "": Text {

@@ -1479,6 +1479,7 @@ export component AppWindow inherits Window {
     in property <string> frappe-user-initial: "";
     in property <bool> frappe-show-avatar: false;
     in property <bool> frappe-show-submit-banner: false;
+    in property <string> frappe-banner-text: "";
     in property <string> frappe-primary-action-text: "Save";
     in property <bool> frappe-show-primary-action: true;
     in property <bool> frappe-show-form-sidebar: true;
@@ -1699,6 +1700,7 @@ export component AppWindow inherits Window {
         user-initial: root.frappe-user-initial;
         show-avatar: root.frappe-show-avatar;
         show-submit-banner: root.frappe-show-submit-banner;
+        banner-text: root.frappe-banner-text;
         primary-action-text: root.frappe-primary-action-text;
         show-primary-action: root.frappe-show-primary-action;
         show-sidebar: root.frappe-show-form-sidebar;

@@ -3081,6 +3081,7 @@ fn frappe_scan_custom_actions(
     doc: &serde_json::Value,
     depth: usize,
     output: &mut Vec<String>,
+    intros: &mut Vec<String>,
 ) {
     if depth > 4 {
         return;
@@ -3126,7 +3127,7 @@ fn frappe_scan_custom_actions(
                     .map(|value| frappe_js_truthy(&value))
                     .unwrap_or(false);
                 if truthy && !branch_taken {
-                    frappe_scan_custom_actions(&body, functions, doc, depth + 1, output);
+                    frappe_scan_custom_actions(&body, functions, doc, depth + 1, output, intros);
                     branch_taken = true;
                 }
                 let mut after = frappe_js_skip_space(region, chain_end);
@@ -3138,7 +3139,7 @@ fn frappe_scan_custom_actions(
                 if bytes.get(after).copied() == Some(b'{') {
                     if let Some((else_body, else_end)) = frappe_js_balanced_block(region, after, '{', '}') {
                         if !branch_taken {
-                            frappe_scan_custom_actions(&else_body, functions, doc, depth + 1, output);
+                            frappe_scan_custom_actions(&else_body, functions, doc, depth + 1, output, intros);
                         }
                         chain_end = else_end;
                     }
@@ -3161,7 +3162,20 @@ fn frappe_scan_custom_actions(
                 .unwrap_or(start);
             if end > start {
                 if let Some(body) = functions.get(&region[start..end]) {
-                    frappe_scan_custom_actions(body, functions, doc, depth + 1, output);
+                    frappe_scan_custom_actions(body, functions, doc, depth + 1, output, intros);
+                }
+            }
+        } else if region[position..].starts_with("frm.set_intro") {
+            if let Some(open_offset) = region[position..].find('(') {
+                let open = position + open_offset;
+                if let Some((arguments, end)) = frappe_js_balanced_block(region, open, '(', ')') {
+                    if let Some(text) = frappe_js_translation_literal(arguments.trim()) {
+                        if !intros.contains(&text) {
+                            intros.push(text);
+                        }
+                    }
+                    position = end;
+                    continue;
                 }
             }
         } else if region[position..].starts_with("frm.add_custom_button") {
@@ -3196,9 +3210,22 @@ fn frappe_custom_action_labels(meta: &serde_json::Value, document: &serde_json::
     let functions = frappe_js_function_bodies(js);
     let mut labels = Vec::new();
     if let Some(refresh) = functions.get("refresh") {
-        frappe_scan_custom_actions(refresh, &functions, document, 0, &mut labels);
+        frappe_scan_custom_actions(refresh, &functions, document, 0, &mut labels, &mut Vec::new());
     }
     labels
+}
+
+fn frappe_form_intro_text(meta: &serde_json::Value, document: &serde_json::Value) -> Option<String> {
+    let js = meta.get("__js").and_then(|value| value.as_str()).unwrap_or_default();
+    if js.trim().is_empty() {
+        return None;
+    }
+    let functions = frappe_js_function_bodies(js);
+    let mut intros = Vec::new();
+    if let Some(refresh) = functions.get("refresh") {
+        frappe_scan_custom_actions(refresh, &functions, document, 0, &mut Vec::new(), &mut intros);
+    }
+    intros.into_iter().next()
 }
 
 fn frappe_custom_action_width(label: &str) -> f32 {
@@ -4958,10 +4985,12 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
     let show_submit_banner = frappe_boolish(meta.get("is_submittable"))
         && document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) == 0;
     app.set_frappe_show_submit_banner(show_submit_banner);
+    let intro_text = frappe_form_intro_text(&meta, &document).unwrap_or_default();
+    app.set_frappe_banner_text(intro_text.clone().into());
     app.set_frappe_primary_action_text(if show_submit_banner { "Submit" } else { "Save" }.into());
     app.set_frappe_show_primary_action(form_can_write && !form_js_disabled);
     app.set_frappe_show_form_sidebar(!single_column_form);
-    let form_banner_offset = if show_submit_banner { 42.0 } else { 0.0 };
+    let form_banner_offset = if show_submit_banner || !intro_text.is_empty() { 42.0 } else { 0.0 };
     let mut tabs: Vec<FrappeFormTab> = Vec::new();
     let has_tabbed_layout = frappe_fields(&meta).iter().any(|field| {
         field.get("fieldtype").and_then(|value| value.as_str()) == Some("Tab Break")
