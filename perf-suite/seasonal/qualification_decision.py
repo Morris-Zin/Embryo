@@ -80,11 +80,19 @@ def resource_window_comparison(before, after):
     return {'passed': not problems, 'problems': problems}
 
 
-def oracle_evidence_ok(evidence, run_id):
+def oracle_evidence_ok(evidence, run_id, *, app_commit_sha=None, fixture_sha256=None):
     if evidence.get('schema_version') != 'seasonal-stock-oracle-v1':
         return False, 'missing seasonal-stock-oracle-v1 evidence'
     if evidence.get('run_id') != run_id:
         return False, 'oracle evidence run_id does not match this qualification run'
+    if app_commit_sha is not None and (
+        not app_commit_sha or evidence.get('app_commit_sha') != app_commit_sha
+    ):
+        return False, 'oracle evidence does not match the deployed application commit'
+    if fixture_sha256 is not None and (
+        not fixture_sha256 or evidence.get('fixture_sha256') != fixture_sha256
+    ):
+        return False, 'oracle evidence does not match the restored fixture'
     if evidence.get('passed') is not True:
         return False, 'oracle evidence did not pass'
     checks = evidence.get('checks') or {}
@@ -216,7 +224,12 @@ def decide(artifact_dir, workload_exit, run_id, seasonal_profile, preflight=Fals
         oracle_command_ok = (artifact / 'oracle-command.exit').read_text(encoding='utf-8').strip() == '0'
     except Exception:
         oracle_command_ok = False
-    oracle_ok, oracle_problem = oracle_evidence_ok(oracle, run_id)
+    steady = steady_rate is not None or bool(k6_config.get('steady_target_rate'))
+    oracle_identity = {
+        'app_commit_sha': candidate.get('app_commit_sha') or '',
+        'fixture_sha256': fixture_restore.get('fixture_sha256') or '',
+    } if steady else {}
+    oracle_ok, oracle_problem = oracle_evidence_ok(oracle, run_id, **oracle_identity)
     if not oracle_command_ok:
         oracle_ok = False
         oracle_problem = 'paired oracle command missing or exited nonzero'

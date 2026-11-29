@@ -699,6 +699,29 @@ class QualifyEntryPointTests(unittest.TestCase):
         spec.loader.exec_module(module)
         return module
 
+    def test_steady_oracle_evidence_must_match_the_candidate_and_fixture(self):
+        module = self.decision_module()
+        with tempfile.TemporaryDirectory() as root:
+            self.write_decision_artifact(root)
+            artifact = Path(root)
+            receipt_path = artifact / "oracle-evidence.json"
+            receipt = json.loads(receipt_path.read_text())
+            deployment = json.loads((artifact / "candidate-deployment.json").read_text())
+            fixture = json.loads((artifact / "fixture-restore.json").read_text())
+
+            def oracle_problems():
+                decision = module.decide(artifact, 0, "run-1", "acceptance", steady_rate=100)
+                return [problem for problem in decision["qualification_evidence_problems"] if "oracle evidence" in problem]
+
+            self.assertEqual(oracle_problems(), ["oracle evidence does not match the deployed application commit"])
+            receipt["app_commit_sha"] = deployment["app_commit_sha"]
+            receipt["fixture_sha256"] = "0" * 64
+            receipt_path.write_text(json.dumps(receipt))
+            self.assertEqual(oracle_problems(), ["oracle evidence does not match the restored fixture"])
+            receipt["fixture_sha256"] = fixture["fixture_sha256"]
+            receipt_path.write_text(json.dumps(receipt))
+            self.assertEqual(oracle_problems(), [])
+
     def test_steady_export_comparison_must_cover_the_measured_csv_and_window(self):
         module = self.decision_module()
         digest = "a" * 64
