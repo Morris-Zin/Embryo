@@ -246,27 +246,6 @@
     ],
     "shard:cashier_correctness": [
       {
-        "at": "2026-11-28T16:48:23Z",
-        "head_sha": "6885400c9eadcd0ac3cf7a68bce2da93e8ea5e1c",
-        "passed": true,
-        "steps": {
-          "cashier_correctness #1: python -B -m unittest discover -s apps/khitmee_ops/khitmee_ops/tests -t apps/khitmee_ops -p test_vouchers_unit.py": 0.122,
-          "cashier_correctness #2: python -B -m unittest discover -s apps/khitmee_ops/khitmee_ops/tests -t apps/khitmee_ops -p test_stock_locks_unit.py": 0.073,
-          "cashier_correctness #3: python -B -m unittest discover -s apps/khitmee_ops/khitmee_ops/tests -t apps/khitmee_ops -p test_voucher_fastpath_unit.py": 0.076,
-          "cashier_correctness #4: python -B -m unittest discover -s apps/khitmee_ops/khitmee_ops/tests -t apps/khitmee_ops -p test_search_unit.py": 0.117,
-          "fast_check.py": 2.788,
-          "fast_check.py/autoloop_lint": 2.449,
-          "fast_check.py/bash": 0.141,
-          "fast_check.py/compose": 0.207,
-          "fast_check.py/guardrails": 2.69,
-          "fast_check.py/javascript": 0.041,
-          "fast_check.py/knip": 1.131,
-          "fast_check.py/python": 1.797,
-          "fast_check.py/ruff_and_dev_deps": 0.04,
-          "fast_check.py/zizmor_workflows": 0.303
-        }
-      },
-      {
         "at": "2026-11-28T16:48:35Z",
         "head_sha": "6885400c9eadcd0ac3cf7a68bce2da93e8ea5e1c",
         "passed": true,
@@ -348,6 +327,23 @@
           "fast_check.py/python": 1.839,
           "fast_check.py/ruff_and_dev_deps": 0.048,
           "fast_check.py/zizmor_workflows": 0.248
+        }
+      },
+      {
+        "at": "2026-11-29T07:54:49Z",
+        "head_sha": "c3afcbcfbf5461c4b814ceeefdb806652ee99217",
+        "passed": false,
+        "steps": {
+          "fast_check.py": 3.813,
+          "fast_check.py/autoloop_lint": 1.417,
+          "fast_check.py/bash": 0.3,
+          "fast_check.py/compose": 0.551,
+          "fast_check.py/guardrails": 1.008,
+          "fast_check.py/javascript": 0.157,
+          "fast_check.py/knip": 1.814,
+          "fast_check.py/python": 3.733,
+          "fast_check.py/ruff_and_dev_deps": 0.101,
+          "fast_check.py/zizmor_workflows": 0.315
         }
       }
     ],
@@ -1010,6 +1006,30 @@
       "summary": "Live GP comparator compares gross_profit_% at float precision while GP computes it at currency precision; 30.001 vs 30.000 passes (tools/fast_verify.py:599).",
       "verified_at": "2026-11-28T16:38:06Z"
     },
+    "gross-profit-restricted-redaction-over-broad": {
+      "finding_id": "gross-profit-restricted-redaction-over-broad",
+      "fix_summary": "97f52dc+b8bfd46: restricted attribution compares stock's linked-return fold with and without hidden returns and withholds only lines/headers/groups/Total whose folded qty/selling/buying change; live verify_linked_return_report_output compares full columns, rows, totals and CSV bytes vs stock gross_profit.execute() for Administrator and an unrestricted actor in all four modes (35 cases, 0 mismatches); new oracle mismatch registered with the exact output shape.",
+      "opened_at": "2026-11-29T06:13:35Z",
+      "resolved_at": "2026-11-29T07:54:50Z",
+      "reviewer": "gpt-6.2-astra@8c21359-round7-oracle-review",
+      "severity": "P2",
+      "source": "review",
+      "stage": "deep",
+      "status": "fixed_pending_review",
+      "summary": "apps/khitmee_ops/khitmee_ops/khitmee_ops/report/fast_gross_profit/fast_gross_profit.py:2028 flags every sibling line with the same invoice and item for a hidden legacy return; with two 10-unit lines in different warehouses and one hidden 1-unit return, stock allocates the return to one line but both warehouses lose financial cells (broader than the registered owner policy oracle-2e42a4216873a48d; Warehouse rows also gain an undocumented trailing flag cell)."
+    },
+    "gross-profit-unrestricted-parity-unproven": {
+      "finding_id": "gross-profit-unrestricted-parity-unproven",
+      "fix_summary": "97f52dc+b8bfd46: restricted attribution compares stock's linked-return fold with and without hidden returns and withholds only lines/headers/groups/Total whose folded qty/selling/buying change; live verify_linked_return_report_output compares full columns, rows, totals and CSV bytes vs stock gross_profit.execute() for Administrator and an unrestricted actor in all four modes (35 cases, 0 mismatches); new oracle mismatch registered with the exact output shape.",
+      "opened_at": "2026-11-29T06:13:35Z",
+      "resolved_at": "2026-11-29T07:54:50Z",
+      "reviewer": "gpt-6.2-astra@8c21359-round7-oracle-review",
+      "severity": "P1",
+      "source": "review",
+      "stage": "deep",
+      "status": "fixed_pending_review",
+      "summary": "apps/khitmee_ops/khitmee_ops/tests/test_fast_gross_profit_parity.py:1273 compares only lookup tuples for unrestricted/Administrator actors; no test compares rendered columns, rows, totals or CSV bytes with stock, so the registered oracle mismatches' claim that unrestricted output is identical to stock is unverified."
+    },
     "guest-verifier-accepts-stopped-services": {
       "evidence": "Astra deep review round 2 of PR #19 @e824c10",
       "finding_id": "guest-verifier-accepts-stopped-services",
@@ -1031,8 +1051,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "perf-suite/seasonal/attribution.py:178 takes the last eight pipe-delimited fields; Gunicorn logs the decoded path for %(U)s, so a %7C in a resource name yields a literal | and shifts fields, the endpoint class is read as the request id, run scoping drops the app timing record, and >5% such paths in a class fails attribution coverage on a valid run."
+      "status": "closed_needs_safeguard",
+      "summary": "perf-suite/seasonal/attribution.py:178 takes the last eight pipe-delimited fields; Gunicorn logs the decoded path for %(U)s, so a %7C in a resource name yields a literal | and shifts fields, the endpoint class is read as the request id, run scoping drops the app timing record, and >5% such paths in a class fails attribution coverage on a valid run.",
+      "verified_at": "2026-11-29T06:07:51Z"
     },
     "gunicorn-pid-drops-attribution": {
       "evidence": "Astra deep review round 2 of PR #19 @e824c10",
@@ -1626,8 +1647,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "perf-suite/seasonal/qualify_2gb.sh:156 creates a new /tmp directory per Windows-mounted checkout run without cleanup; successful runs and failed preflights leave the extracted candidate tree outside the artifact directory."
+      "status": "closed_needs_safeguard",
+      "summary": "perf-suite/seasonal/qualify_2gb.sh:156 creates a new /tmp directory per Windows-mounted checkout run without cleanup; successful runs and failed preflights leave the extracted candidate tree outside the artifact directory.",
+      "verified_at": "2026-11-29T06:07:51Z"
     },
     "wsl-scripts-lf": {
       "evidence": "git commit 89eaa8563e469435e202b59a19da7016a0758ae4",
@@ -4158,6 +4180,48 @@
       "at": "2026-11-29T06:03:32Z",
       "event": "submit-for-review",
       "status": "awaiting_cloud_review"
+    },
+    {
+      "at": "2026-11-29T06:07:51Z",
+      "event": "record-review",
+      "stage": "cloud",
+      "status": "awaiting_deep_review",
+      "verdict": "pass"
+    },
+    {
+      "at": "2026-11-29T06:13:35Z",
+      "event": "record-review",
+      "stage": "deep",
+      "status": "in_progress",
+      "verdict": "reject"
+    },
+    {
+      "at": "2026-11-29T07:54:45Z",
+      "check_name": "verify-untampered",
+      "event": "check-failed",
+      "head_sha": "b8bfd46dc2a45ebc7e9a8cf315909377f67f8f1c",
+      "shard": "report_paths",
+      "signature": "verify-untampered::UNKNOWN::tools/perf_parity.py",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-11-29T07:54:49Z",
+      "check_name": "fast_check.py",
+      "event": "check-failed",
+      "head_sha": "c3afcbcfbf5461c4b814ceeefdb806652ee99217",
+      "shard": "cashier_correctness",
+      "signature": "fast_check.py::EXIT_1::fast_check.py",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-11-29T07:54:50Z",
+      "event": "resolve-finding",
+      "finding_id": "gross-profit-restricted-redaction-over-broad"
+    },
+    {
+      "at": "2026-11-29T07:54:50Z",
+      "event": "resolve-finding",
+      "finding_id": "gross-profit-unrestricted-parity-unproven"
     }
   ],
   "issue_number": null,
@@ -4281,6 +4345,26 @@
       "reviewer": "gpt-6.2-astra@263e62b-round6",
       "stage": "deep",
       "verdict": "reject"
+    },
+    {
+      "at": "2026-11-29T06:07:51Z",
+      "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
+      "code_tree_sha256": "aecc36ccc2abfd92aa71aa2e7a03a3b8c34dc66a9d5610241dc27c5848a0f465",
+      "contract_revision": 7,
+      "oracle_mismatch_ids": [],
+      "reviewer": "chatgpt-codex-connector@8c21359",
+      "stage": "cloud",
+      "verdict": "pass"
+    },
+    {
+      "at": "2026-11-29T06:13:35Z",
+      "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
+      "code_tree_sha256": "aecc36ccc2abfd92aa71aa2e7a03a3b8c34dc66a9d5610241dc27c5848a0f465",
+      "contract_revision": 7,
+      "oracle_mismatch_ids": [],
+      "reviewer": "gpt-6.2-astra@8c21359-round7-oracle-review",
+      "stage": "deep",
+      "verdict": "reject"
     }
   ],
   "run_id": "backend-2gb-proof-20261128",
@@ -4303,7 +4387,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "7a562e0045730f02a835e92edb3cbce075d07d3b",
-      "passed_code_tree_sha256": "aecc36ccc2abfd92aa71aa2e7a03a3b8c34dc66a9d5610241dc27c5848a0f465",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
         "fast_check_ran": true,
@@ -4319,7 +4403,7 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "7a562e0045730f02a835e92edb3cbce075d07d3b",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/autoloop_meta"
@@ -4346,26 +4430,12 @@
         "python -B -m unittest discover -s apps/khitmee_ops/khitmee_ops/tests -t apps/khitmee_ops -p test_search_unit.py"
       ],
       "goal": "",
-      "has_passed_individually": true,
+      "has_passed_individually": false,
       "last_green_sha": "980e82d8e725524fc548d17551b8b129a4551178",
-      "passed_code_tree_sha256": "aecc36ccc2abfd92aa71aa2e7a03a3b8c34dc66a9d5610241dc27c5848a0f465",
-      "passed_tooling": {
-        "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
-        "fast_check_ran": true,
-        "policy_shas": {
-          "autoloop_meta": "7a562e0045730f02a835e92edb3cbce075d07d3b",
-          "verify_tooling": "748115bf4df2d83bc42a68be5039b5feab66982b"
-        },
-        "sha256": "b799779aecbe75e5f51358aaf409a7952d4eed86c05982e918ee727571175603",
-        "static_lint": {
-          "head_counts": {},
-          "warning_count": 0
-        }
-      },
-      "pending_dead_end_sig": null,
+      "passed_code_tree_sha256": null,
+      "pending_dead_end_sig": "fast_check.py::EXIT_1::fast_check.py",
       "retry_scope": null,
-      "status": "passed",
-      "trusted_policy_pass_sha": "980e82d8e725524fc548d17551b8b129a4551178",
+      "status": "in_progress",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/cashier_correctness"
     },
@@ -4381,7 +4451,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "5bb8a997b9ccfa98f82fd1923e5c7319ef094be9",
-      "passed_code_tree_sha256": "aecc36ccc2abfd92aa71aa2e7a03a3b8c34dc66a9d5610241dc27c5848a0f465",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
         "fast_check_ran": true,
@@ -4397,7 +4467,7 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "5bb8a997b9ccfa98f82fd1923e5c7319ef094be9",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/docs"
@@ -4414,26 +4484,12 @@
         "python -B -m unittest discover -s apps/khitmee_ops/khitmee_ops/tests -t apps/khitmee_ops -p test_profit_*.py"
       ],
       "goal": "",
-      "has_passed_individually": true,
+      "has_passed_individually": false,
       "last_green_sha": "1a6bb9e79ca28e3641f507fbf3717526c64a80b6",
-      "passed_code_tree_sha256": "aecc36ccc2abfd92aa71aa2e7a03a3b8c34dc66a9d5610241dc27c5848a0f465",
-      "passed_tooling": {
-        "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
-        "fast_check_ran": true,
-        "policy_shas": {
-          "autoloop_meta": "7a562e0045730f02a835e92edb3cbce075d07d3b",
-          "verify_tooling": "748115bf4df2d83bc42a68be5039b5feab66982b"
-        },
-        "sha256": "b799779aecbe75e5f51358aaf409a7952d4eed86c05982e918ee727571175603",
-        "static_lint": {
-          "head_counts": {},
-          "warning_count": 0
-        }
-      },
-      "pending_dead_end_sig": null,
+      "passed_code_tree_sha256": null,
+      "pending_dead_end_sig": "verify-untampered::UNKNOWN::tools/perf_parity.py",
       "retry_scope": null,
-      "status": "passed",
-      "trusted_policy_pass_sha": "1a6bb9e79ca28e3641f507fbf3717526c64a80b6",
+      "status": "in_progress",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/report_paths"
     },
@@ -4451,7 +4507,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "87b78e5ad1d060da88d82056be1e4ea4e63508fb",
-      "passed_code_tree_sha256": "aecc36ccc2abfd92aa71aa2e7a03a3b8c34dc66a9d5610241dc27c5848a0f465",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
         "fast_check_ran": true,
@@ -4467,7 +4523,7 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "87b78e5ad1d060da88d82056be1e4ea4e63508fb",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/runtime_profile"
@@ -4487,7 +4543,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "3dab0e9440e39341b61fdb76feac49113069c667",
-      "passed_code_tree_sha256": "aecc36ccc2abfd92aa71aa2e7a03a3b8c34dc66a9d5610241dc27c5848a0f465",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
         "fast_check_ran": true,
@@ -4503,7 +4559,7 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "3dab0e9440e39341b61fdb76feac49113069c667",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/seasonal_harness"
@@ -4520,7 +4576,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "748115bf4df2d83bc42a68be5039b5feab66982b",
-      "passed_code_tree_sha256": "aecc36ccc2abfd92aa71aa2e7a03a3b8c34dc66a9d5610241dc27c5848a0f465",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
         "fast_check_ran": true,
@@ -4536,13 +4592,13 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "748115bf4df2d83bc42a68be5039b5feab66982b",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/verify_tooling"
     }
   },
-  "status": "awaiting_cloud_review",
+  "status": "in_progress",
   "total_attempts": 0,
-  "updated_at": "2026-11-29T06:03:32Z"
+  "updated_at": "2026-11-29T07:54:50Z"
 }
