@@ -875,26 +875,105 @@ def _python_case_signature(
             if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Return)):
                 computations.append(_normalized_dump_with_names(node, names))
         for node in _walk_function_body(current):
-            if isinstance(node, ast.Assert):
-                assertions["assert:" + _normalized_dump(node.test)] += 1
-                constants.update(_constants_in(node))
-            elif isinstance(node, ast.Call):
-                if _is_assertion_call(node):
-                    assertions["assert-call:" + _normalized_dump(node)] += 1
+            if isinstance(node, ast.Call):
                 constants.update(_constants_in(node))
                 for target in _called_function_definitions(node, functions):
                     if target is not current:
                         collect(target)
+            elif isinstance(node, ast.Assert):
+                constants.update(_constants_in(node))
             elif isinstance(node, ast.Constant):
                 constants[repr(node.value)] += 1
 
+    # Assertions are keyed by their reachability path: the normalized conditions
+    # of every enclosing if/while/for/with/try/match, followed through helper
+    # calls. Flipping `if actual != expected:` to `if actual == expected:` around
+    # an assertion, wrapping it in `try/except AssertionError`, or adding an early
+    # exit therefore changes the case. Control exits are recorded with their path.
+    control_exits: list[str] = []
+    active_helpers: list[int] = []
+
+    def path_key(path: tuple[str, ...]) -> str:
+        return "/".join(path) + "::"
+
+    def visit_calls(node: ast.AST, path: tuple[str, ...]) -> None:
+        for child in _walk_expression(node):
+            if not isinstance(child, ast.Call):
+                continue
+            if _is_assertion_call(child):
+                assertions[path_key(path) + "assert-call:" + _normalized_dump(child)] += 1
+            for target in _called_function_definitions(child, functions):
+                if id(target) in active_helpers or len(active_helpers) > 8 or target is function:
+                    continue
+                # A helper's assertions run under the caller's conditions, so they
+                # inherit the caller's path (extracting a helper stays benign).
+                active_helpers.append(id(target))
+                visit_statements(target.body, path)
+                active_helpers.pop()
+
+    def visit_statements(statements: list[ast.stmt], path: tuple[str, ...]) -> None:
+        for statement in statements:
+            if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if isinstance(statement, (ast.If, ast.While)):
+                kind = "if" if isinstance(statement, ast.If) else "while"
+                condition = _normalized_dump(statement.test)
+                visit_calls(statement.test, path)
+                visit_statements(statement.body, path + (f"{kind}:{condition}",))
+                visit_statements(statement.orelse, path + (f"{kind}-else:{condition}",))
+            elif isinstance(statement, (ast.For, ast.AsyncFor)):
+                header = _normalized_dump(ast.Tuple(elts=[statement.target, statement.iter], ctx=ast.Load()))
+                visit_calls(statement.iter, path)
+                visit_statements(statement.body, path + (f"for:{header}",))
+                visit_statements(statement.orelse, path + (f"for-else:{header}",))
+            elif isinstance(statement, (ast.With, ast.AsyncWith)):
+                header = "|".join(_normalized_dump(item) for item in statement.items)
+                for item in statement.items:
+                    visit_calls(item.context_expr, path)
+                visit_statements(statement.body, path + (f"with:{header}",))
+            elif isinstance(statement, (ast.Try, getattr(ast, "TryStar", ast.Try))):
+                visit_statements(statement.body, path + ("try",))
+                for handler in statement.handlers:
+                    caught = _normalized_dump(handler.type) if handler.type is not None else "*"
+                    visit_statements(handler.body, path + (f"except:{caught}",))
+                visit_statements(statement.orelse, path + ("try-else",))
+                visit_statements(statement.finalbody, path + ("finally",))
+            elif isinstance(statement, getattr(ast, "Match", ())):
+                subject = _normalized_dump(statement.subject)
+                visit_calls(statement.subject, path)
+                for case in statement.cases:
+                    pattern = _normalized_dump(case.pattern) + ("?" + _normalized_dump(case.guard) if case.guard else "")
+                    visit_statements(case.body, path + (f"match:{subject}:{pattern}",))
+            elif isinstance(statement, ast.Assert):
+                assertions[path_key(path) + "assert:" + _normalized_dump(statement.test)] += 1
+                visit_calls(statement.test, path)
+            else:
+                if isinstance(statement, (ast.Return, ast.Raise, ast.Break, ast.Continue)):
+                    control_exits.append(path_key(path) + type(statement).__name__ + ":" + _normalized_dump(statement))
+                visit_calls(statement, path)
+
     collect(function)
+    visit_statements(function.body, ())
+    computations.extend(control_exits)
     assertion_items = sorted((key, count) for key, count in assertions.items())
     constant_items = sorted((key, count) for key, count in constants.items())
     signature = sha256_json({"assertions": assertion_items, "constants": constant_items, "computations": computations})
     text = "\n".join([key for key, _count in assertion_items] + [key for key, _count in constant_items])
     text += "\n" + (ast.get_source_segment(source, function) or "")
     return _Occurrence(signature, path, function.lineno, text), sum(assertions.values())
+
+
+def _walk_expression(node: ast.AST) -> list[ast.AST]:
+    """All nodes of one simple statement or expression, not entering nested definitions."""
+    result: list[ast.AST] = []
+    stack: list[ast.AST] = [node]
+    while stack:
+        current = stack.pop()
+        result.append(current)
+        if current is not node and isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        stack.extend(ast.iter_child_nodes(current))
+    return result
 
 
 def _walk_function_body(function: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.AST]:

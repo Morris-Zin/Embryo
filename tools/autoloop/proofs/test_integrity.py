@@ -79,6 +79,34 @@ class IntegrityGuardAcceptanceTest(unittest.TestCase):
         report = evaluate_text_files({"tests/test_sum.py": base}, {"tests/test_sum.py": renamed})
         self.assertEqual(report.verdict, IntegrityVerdict.PASS)
 
+    def test_changing_assertion_reachability_is_flagged(self):
+        head = (
+            "import unittest\n\nclass T(unittest.TestCase):\n    def test_x(self):\n"
+            "        actual = 99\n        expected = 100\n"
+        )
+        base = head + "        if actual != expected:\n            assert actual == expected\n"
+        weakenings = {
+            "flipped condition": base.replace("actual != expected:", "actual == expected:"),
+            "swallowed failure": head
+            + "        if actual != expected:\n            try:\n                assert actual == expected\n"
+            + "            except AssertionError:\n                pass\n",
+            "early exit": head + "        return\n        if actual != expected:\n            assert actual == expected\n",
+        }
+        for label, candidate in weakenings.items():
+            with self.subTest(label):
+                report = evaluate_text_files({"tests/test_x.py": base}, {"tests/test_x.py": candidate})
+                self.assertEqual(report.verdict, IntegrityVerdict.FAIL)
+                self.assertIn("omitted-case", violation_rules(report))
+
+        benign = {
+            "consistent rename": base.replace("actual", "observed"),
+            "redundant parentheses": base.replace("if actual != expected:", "if (actual != expected):"),
+        }
+        for label, candidate in benign.items():
+            with self.subTest(label):
+                report = evaluate_text_files({"tests/test_x.py": base}, {"tests/test_x.py": candidate})
+                self.assertEqual(report.verdict, IntegrityVerdict.PASS)
+
     def test_softened_comparator_fixture_is_flagged(self):
         root = FIXTURES / "softened_comparator"
         report = evaluate_integrity(read_tree(root / "base"), read_tree(root / "corrupt"), load_fixture_manifest("softened_comparator"), now=NOW)
