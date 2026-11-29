@@ -1025,6 +1025,15 @@ def _is_fixture(function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     return any("fixture" in ast.dump(decorator) for decorator in function.decorator_list)
 
 
+def _is_autouse_fixture(function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    for decorator in function.decorator_list:
+        if isinstance(decorator, ast.Call) and "fixture" in ast.dump(decorator.func):
+            for keyword in decorator.keywords:
+                if keyword.arg == "autouse" and not (isinstance(keyword.value, ast.Constant) and keyword.value.value is False):
+                    return True
+    return False
+
+
 def _referenced_function_names(function: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
     """Names a function may resolve to another definition through: loads, attributes, fixture params."""
     names: set[str] = set()
@@ -1069,8 +1078,22 @@ def _dependency_closure_dumps(
         roots.extend(
             member
             for member in cls.body
-            if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) and member.name in _CASE_SETUP_METHODS
+            if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and (member.name in _CASE_SETUP_METHODS or _is_autouse_fixture(member))
         )
+    # pytest runs autouse fixtures implicitly for every test in their scope.
+    if module is not None:
+        roots.extend(
+            node for node in module.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _is_autouse_fixture(node)
+        )
+    # Module-local classes the case reaches by name (oracles, builders) are
+    # fingerprinted whole; the enclosing class and its bases have their own context.
+    context_class_ids = {id(cls) for cls in classes}
+    local_classes: dict[str, list[ast.ClassDef]] = {}
+    if module is not None:
+        for node in ast.walk(module):
+            if isinstance(node, ast.ClassDef) and id(node) not in context_class_ids:
+                local_classes.setdefault(node.name, []).append(node)
     # The case and its reachable helpers are already in the signature (inlined into
     # the canonical body or dumped as helpers): traverse them without re-dumping.
     already_covered = {id(item) for item in (reachable or [function])}
@@ -1093,7 +1116,28 @@ def _dependency_closure_dumps(
                 seen.add(id(candidate))
                 dumps.append(f"dep:{name}:" + _function_dump(candidate))
                 queue.append(candidate)
+            for cls in local_classes.get(name, ()):
+                if id(cls) in seen:
+                    continue
+                seen.add(id(cls))
+                body = [_without_docstring_class(cls)]
+                dumps.append(f"class-dep:{name}:" + _normalized_dump_with_names(body, {}, frozenset()))
+                queue.extend(
+                    member for member in cls.body if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) and id(member) not in seen
+                )
+                for member in cls.body:
+                    if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        seen.add(id(member))
+                pending_names.append(
+                    {node.id for node in ast.walk(cls) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)}
+                )
     return dumps
+
+
+def _without_docstring_class(cls: ast.ClassDef) -> ast.ClassDef:
+    clone = copy.deepcopy(cls)
+    clone.body = _without_docstring(clone.body) or [ast.Pass()]
+    return clone
 
 
 def _without_docstring(statements: list[ast.stmt]) -> list[ast.stmt]:
