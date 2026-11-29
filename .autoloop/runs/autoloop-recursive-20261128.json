@@ -286,6 +286,24 @@
           "fast_check.py/zizmor_workflows": 0.314,
           "profile #1: python -B -m unittest discover -t tools -p test_*.py -s tools/autoloop/profile": 0.107
         }
+      },
+      {
+        "at": "2026-11-29T02:03:00Z",
+        "head_sha": "d6e9861f1bcc02121eb3a3fa2168b36dadcac37b",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 4.824,
+          "fast_check.py/autoloop_lint": 3.845,
+          "fast_check.py/bash": 0.127,
+          "fast_check.py/compose": 0.187,
+          "fast_check.py/guardrails": 4.051,
+          "fast_check.py/javascript": 0.063,
+          "fast_check.py/knip": 1.394,
+          "fast_check.py/python": 4.728,
+          "fast_check.py/ruff_and_dev_deps": 0.079,
+          "fast_check.py/zizmor_workflows": 0.307,
+          "profile #1: python -B -m unittest discover -t tools -p test_*.py -s tools/autoloop/profile": 0.097
+        }
       }
     ],
     "shard:proofs": [
@@ -836,6 +854,18 @@
       "stage": "cloud",
       "status": "fixed_pending_review",
       "summary": "tools/autoloop/profile/reconcile.py:115 any detailed usage for a session discards or strips all provider-log usage for that session, including requests absent from the detailed source; 12 + 23 tokens reconcile to 12, understating the efficiency baseline."
+    },
+    "profile-repeat-read-bytes-stale-key": {
+      "evidence": "Codex review PR #21 r4728290753 @b78d402",
+      "finding_id": "profile-repeat-read-bytes-stale-key",
+      "fix_summary": "d6e9861: each repeated-read row looks up output bytes with its own (provider, session, digest); regression 2x10B + 2x30B reports 20 and 60.",
+      "opened_at": "2026-11-29T02:02:52Z",
+      "resolved_at": "2026-11-29T02:03:10Z",
+      "severity": "P2",
+      "shard": "profile",
+      "source": "review",
+      "status": "fixed_pending_review",
+      "summary": "tools/autoloop/profile/report.py:157 repeated-read sinks used the stale loop key, so every group reported the last group's output bytes (20/60 reported as 60/60)."
     },
     "profile-since-cutoff-ignores-tool-activities": {
       "finding_id": "profile-since-cutoff-ignores-tool-activities",
@@ -1781,6 +1811,32 @@
       "at": "2026-11-29T02:00:37Z",
       "event": "submit-for-review",
       "status": "awaiting_cloud_review"
+    },
+    {
+      "at": "2026-11-29T02:02:52Z",
+      "event": "record-finding",
+      "finding_id": "profile-repeat-read-bytes-stale-key",
+      "fixed_by": null,
+      "source": "review",
+      "status": "gate_passed"
+    },
+    {
+      "at": "2026-11-29T02:03:00Z",
+      "code_tree_sha256": "5ca62489b822cc6953b6b67843748d24dbded7883e57f34122c07c3e9313f651",
+      "event": "shard-passed",
+      "shard": "profile",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-11-29T02:03:10Z",
+      "event": "resolve-finding",
+      "finding_id": "profile-repeat-read-bytes-stale-key"
     }
   ],
   "issue_number": null,
@@ -1913,22 +1969,23 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "74053c3594195e98e4e33c23f5469baf44f9c2dd",
-      "passed_code_tree_sha256": "a09c6f9f1c390cfb6d59b5fd0d9a783347061eabbde20c726a35f2b5b3f8c56d",
+      "last_green_sha": "d6e9861f1bcc02121eb3a3fa2168b36dadcac37b",
+      "passed_code_tree_sha256": "5ca62489b822cc6953b6b67843748d24dbded7883e57f34122c07c3e9313f651",
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
         "policy_shas": {
           "admission": "f378220a75ea4bf9d93cadafca1ec1e78699874d",
           "integration": "28206d7835d795b86ac0c40e81e5895afc769a32",
-          "profile": "74053c3594195e98e4e33c23f5469baf44f9c2dd",
           "proofs": "8674f0a5ad5c2c71c9b2ef6dc10bee2950e1efaa",
           "receipts": "5800e686c9c7ec00539996d9ff591404401925fb",
           "supervision": "2fcfb4852d17276ecaba110691149d79d158d2be",
           "verification": "6812114c51321cf4a734da7f2df9e1d947ebd119"
         },
-        "sha256": "4ee2375e4848f0dfaf748ae58e9708aa73a7737e15b1bf4f5178cf01fdc769ab",
+        "sha256": "3ab54edaa083830f0e77c268d8efacbe2a385575df6427fa0d87638fccf4751e",
         "static_lint": {
+          "base_counts": {},
+          "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
           "head_counts": {},
           "warning_count": 0
         }
@@ -1936,7 +1993,7 @@
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "status": "passed",
-      "trusted_policy_pass_sha": "74053c3594195e98e4e33c23f5469baf44f9c2dd",
+      "trusted_policy_pass_sha": "d6e9861f1bcc02121eb3a3fa2168b36dadcac37b",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/profile"
     },
@@ -2127,7 +2184,7 @@
       "worktree_path": "/root/gate/wt/verification"
     }
   },
-  "status": "awaiting_cloud_review",
+  "status": "in_progress",
   "total_attempts": 0,
-  "updated_at": "2026-11-29T02:00:37Z"
+  "updated_at": "2026-11-29T02:03:10Z"
 }
