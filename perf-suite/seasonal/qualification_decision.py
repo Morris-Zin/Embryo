@@ -115,8 +115,15 @@ def cold_export_parity_ok(receipt, events):
     ):
         return False, 'stock CSV comparison window differs from the measured full-year export'
     digest = str(complete.get('sha256') or '')
-    if not re.fullmatch(r'[0-9a-f]{64}', digest) or (receipt.get('actual_csv') or {}).get('sha256') != digest:
+    actual_csv = receipt.get('actual_csv') or {}
+    if not re.fullmatch(r'[0-9a-f]{64}', digest) or actual_csv.get('sha256') != digest:
         return False, 'stock CSV comparison was run against a different candidate export'
+    if (
+        not complete.get('body_bytes') or not complete.get('row_count')
+        or actual_csv.get('bytes') != complete['body_bytes']
+        or actual_csv.get('data_rows') != complete['row_count']
+    ):
+        return False, 'stock CSV comparison byte or row counts differ from the measured download'
     return True, ''
 
 

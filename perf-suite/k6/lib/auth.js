@@ -281,6 +281,7 @@ export function getMethod(session, methodAndQuery, options = {}) {
     headers: authHeaders(session, options.headers || {}, options),
     redirects: 0,
     timeout: options.timeout || '60s',
+    ...(options.responseType ? { responseType: options.responseType } : {}),
     tags: tagsWithEndpointClass(options.tags || { name: methodAndQuery.split('?')[0], endpoint: methodAndQuery.split('?')[0] }, options),
   });
 }
