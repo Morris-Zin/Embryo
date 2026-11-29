@@ -1,7 +1,11 @@
 import json
+import shutil
+import subprocess
+import tempfile
 import unittest
 from contextlib import ExitStack, nullcontext
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -236,3 +240,361 @@ class TestSalePosting(unittest.TestCase):
 			sale_posting._payload_fingerprint(original),
 			sale_posting._payload_fingerprint(dict(original, printer_type="a4")),
 		)
+
+COUNTER_CORE_REGRESSION_JS = r""""use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+
+const sourcePath = process.argv[2];
+const scenario = process.argv[3];
+const source = fs.readFileSync(sourcePath, "utf8");
+const storageKey = "khitmee.counter.sale.cashier@example.test";
+const endpoint = "khitmee_ops.api.vouchers.submit_sale";
+const voucherNo = "ACC-SINV-2026-00042";
+const receipt = { voucher_no: voucherNo, receipt_payload: { voucher_no: voucherNo } };
+const original = { client_voucher_id: "original-sale-id", items: [{ item_code: "A", qty: 1 }] };
+const fixedMs = Date.parse("2026-11-29T09:00:00.000Z");
+
+async function flush(turns = 8) {
+	for (let index = 0; index < turns; index += 1) await new Promise(setImmediate);
+}
+
+class FakeEvent {
+	constructor(type, options = {}) {
+		this.type = type;
+		this.cancelable = Boolean(options.cancelable);
+		this.defaultPrevented = false;
+		this.target = null;
+	}
+	preventDefault() {
+		if (this.cancelable) this.defaultPrevented = true;
+	}
+}
+
+class FakeElement {
+	constructor(document, tagName) {
+		this.ownerDocument = document;
+		this.tagName = tagName.toUpperCase();
+		this.parentNode = null;
+		this.children = [];
+		this.childNodes = this.children;
+		this.attributes = {};
+		this.dataset = {};
+		this.listeners = {};
+		this.selectorNodes = {};
+		this.disabled = false;
+		this.hidden = false;
+		this.required = false;
+		this.value = "";
+		this.textContent = "";
+		this.id = "";
+	}
+	appendChild(node) {
+		if (node.parentNode) node.remove();
+		node.parentNode = this;
+		this.children.push(node);
+		return node;
+	}
+	insertBefore(node, reference) {
+		if (node.parentNode) node.remove();
+		node.parentNode = this;
+		const index = this.children.indexOf(reference);
+		if (index < 0) this.children.push(node);
+		else this.children.splice(index, 0, node);
+		return node;
+	}
+	remove() {
+		if (!this.parentNode) return;
+		const siblings = this.parentNode.children;
+		const index = siblings.indexOf(this);
+		if (index >= 0) siblings.splice(index, 1);
+		this.parentNode = null;
+	}
+	replaceChildren(...nodes) {
+		for (const child of this.children) child.parentNode = null;
+		this.children.length = 0;
+		for (const node of nodes) this.appendChild(node);
+	}
+	get firstChild() {
+		return this.children[0] || null;
+	}
+	get lastElementChild() {
+		return this.children[this.children.length - 1] || null;
+	}
+	setAttribute(name, value) {
+		this.attributes[name] = String(value);
+	}
+	getAttribute(name) {
+		return Object.prototype.hasOwnProperty.call(this.attributes, name) ? this.attributes[name] : null;
+	}
+	hasAttribute(name) {
+		return Object.prototype.hasOwnProperty.call(this.attributes, name);
+	}
+	removeAttribute(name) {
+		delete this.attributes[name];
+	}
+	addEventListener(type, listener) {
+		(this.listeners[type] ||= []).push(listener);
+	}
+	dispatchEvent(event) {
+		event.target ||= this;
+		for (const listener of this.listeners[event.type] || []) listener.call(this, event);
+		return !event.defaultPrevented;
+	}
+	querySelector(selector) {
+		return this.selectorNodes[selector] || null;
+	}
+	querySelectorAll(selector) {
+		if (this.id === "counter-form" && selector === "input, select, button") {
+			return ["warehouse", "item-search", "clear-lines", "submit-print"].map(id => this.ownerDocument.getElementById(id));
+		}
+		return [];
+	}
+	focus() {}
+	select() {}
+	set innerHTML(html) {
+		this.replaceChildren();
+		this.selectorNodes = {};
+		if (!html || !html.includes("line-item")) return;
+		const make = tag => new FakeElement(this.ownerDocument, tag);
+		this.selectorNodes = {
+			strong: make("strong"),
+			".line-item span": make("span"),
+			input: make("input"),
+			".line-uom": make("td"),
+			".line-rate": make("td"),
+			".line-amount": make("td"),
+		};
+	}
+	get innerHTML() {
+		return "";
+	}
+}
+
+class FakeDocument {
+	constructor() {
+		this.elements = new Map();
+		this.listeners = {};
+		for (const [id, tag] of [
+			["counter-form", "form"], ["warehouse", "select"], ["item-search", "input"],
+			["clear-lines", "button"], ["search-results", "div"], ["lines-body", "tbody"],
+			["subtotal", "span"], ["total-qty", "span"], ["status", "span"], ["submit-print", "button"],
+		]) {
+			const element = this.createElement(tag);
+			element.id = id;
+			this.elements.set(id, element);
+		}
+	}
+	createElement(tag) {
+		return new FakeElement(this, tag);
+	}
+	createDocumentFragment() {
+		return new FakeElement(this, "#fragment");
+	}
+	getElementById(id) {
+		return this.elements.get(id) || null;
+	}
+	querySelector() {
+		return null;
+	}
+	addEventListener(type, listener) {
+		(this.listeners[type] ||= []).push(listener);
+	}
+}
+
+function response(status, message, retryAfter) {
+	return {
+		status,
+		ok: status >= 200 && status < 300,
+		json: async () => ({ message }),
+		headers: { get: name => name.toLowerCase() === "retry-after" ? retryAfter || null : null },
+		statusText: "HTTP " + status,
+	};
+}
+
+function posted(id = original.client_voucher_id) {
+	return response(200, { status: "posted", client_voucher_id: id, voucher_no: voucherNo, receipt });
+}
+
+function createCounter({ stored = null, background = true, lookup, submit, print }) {
+	const document = new FakeDocument();
+	const storageMap = new Map(stored ? [[storageKey, JSON.stringify(stored)]] : []);
+	const sessionStorage = {
+		getItem: key => storageMap.get(key) ?? null,
+		setItem: (key, value) => storageMap.set(key, String(value)),
+		removeItem: key => storageMap.delete(key),
+	};
+	const fetches = [];
+	const delays = [];
+	let idCount = 0;
+	const fetch = async (relative, options) => {
+		const url = new URL(relative, "https://cashier.example.test");
+		if (url.pathname.endsWith(".get_counter_context")) {
+			return response(200, {
+				cashier_user: "cashier@example.test", background_sales_enabled: background,
+				warehouses: [], customers: [], modes_of_payment: [], print_token: null, print_endpoint: null,
+			});
+		}
+		if (url.pathname.endsWith(".search_items")) {
+			const code = url.searchParams.get("q");
+			return response(200, { items: [{ item_code: code, item_name: code, stock_uom: "Nos", rate: 10 }] });
+		}
+		const payload = options.body ? JSON.parse(options.body) : null;
+		const id = payload?.client_voucher_id ?? url.searchParams.get("client_voucher_id");
+		fetches.push({ method: options.method, id });
+		if (options.method === "GET") return lookup(id, storageMap.get(storageKey));
+		return submit(payload, storageMap.get(storageKey));
+	};
+	const window = {
+		crypto: { randomUUID: () => "generated-" + (++idCount) },
+		clearTimeout() {},
+		setTimeout(fn, delay) { delays.push(delay); queueMicrotask(fn); },
+		KhitmeePrintBridge: { printReceipt: print || (async () => ({ transport: "companion" })) },
+	};
+	class Clock extends Date { static now() { return fixedMs; } }
+	vm.runInNewContext(source, { window, document, sessionStorage, fetch, URLSearchParams, Date: Clock }, { filename: sourcePath });
+	window.KhitmeeCounterCore.createCounter({
+		mode: "sales", showRates: true, submitEndpoint: endpoint,
+		searchWarehouse: () => "WH", validate: () => ({ warehouse: "WH", customer: "CUST", price_list: "PL" }),
+	});
+	return {
+		fetches,
+		delays,
+		get idCount() { return idCount; },
+		get stored() { return storageMap.has(storageKey) ? JSON.parse(storageMap.get(storageKey)) : null; },
+		get status() { return document.getElementById("status").textContent; },
+		get rowCount() { return document.getElementById("lines-body").children.length; },
+		get clearDisabled() { return document.getElementById("clear-lines").disabled; },
+		submitForm() { document.getElementById("counter-form").dispatchEvent(new FakeEvent("submit", { cancelable: true })); },
+		async scan(code) {
+			const search = document.getElementById("item-search");
+			search.value = code;
+			const event = new FakeEvent("keydown", { cancelable: true });
+			event.key = "Enter";
+			search.dispatchEvent(event);
+			await flush();
+		},
+	};
+}
+
+async function recoveryScenario() {
+	const lookups = [];
+	const screen = createCounter({
+		stored: { payload: original, accepted: false },
+		lookup: id => {
+			lookups.push(id);
+			return lookups.length === 1 ? response(429, null, "3") : response(400, "controlled stop");
+		},
+		submit: () => { throw new Error("the recovered sale must not post a new request"); },
+	});
+	await flush();
+	assert.deepEqual(lookups, [original.client_voucher_id, original.client_voucher_id]);
+	assert.deepEqual(screen.stored, { payload: original, accepted: false });
+	assert.deepEqual(screen.delays, [3000]);
+	assert.equal(screen.idCount, 0);
+	assert.equal(screen.status, "controlled stop");
+	assert.equal(screen.clearDisabled, true);
+}
+
+async function syncPrintScenario() {
+	const posts = [];
+	let attempts = 0;
+	const screen = createCounter({
+		background: false,
+		lookup: () => { throw new Error("synchronous sale must use its existing replay endpoint"); },
+		submit: payload => { posts.push(payload); return response(200, receipt); },
+		print: async () => {
+			attempts += 1;
+			if (attempts === 1) throw new Error("companion rejected");
+			return { transport: "companion" };
+		},
+	});
+	await flush();
+	await screen.scan("SKU");
+	assert.equal(screen.rowCount, 1);
+	screen.submitForm();
+	await flush();
+	assert.match(screen.status, /posted\. Printing failed\. Press Submit to retry printing/);
+	assert.equal(screen.rowCount, 1);
+	screen.submitForm();
+	await flush();
+	assert.equal(attempts, 2);
+	assert.deepEqual(posts.map(payload => payload.client_voucher_id), ["generated-1", "generated-1"]);
+	assert.equal(screen.idCount, 1);
+	assert.equal(screen.rowCount, 0);
+}
+
+async function queuedPrintScenario() {
+	const pending = { payload: original, accepted: true };
+	let attempts = 0;
+	const screen = createCounter({
+		stored: pending,
+		lookup: () => posted(),
+		submit: () => { throw new Error("confirmed background sale must not post again"); },
+		print: async () => {
+			attempts += 1;
+			if (attempts === 1) throw new Error("companion rejected");
+			return { transport: "companion" };
+		},
+	});
+	await flush();
+	assert.match(screen.status, /posted\. Printing failed\. Press Submit to retry printing/);
+	assert.deepEqual(screen.stored, pending);
+	assert.equal(screen.clearDisabled, true);
+	screen.submitForm();
+	await flush();
+	assert.equal(attempts, 2);
+	assert.deepEqual(screen.fetches, [
+		{ method: "GET", id: original.client_voucher_id },
+		{ method: "GET", id: original.client_voucher_id },
+	]);
+	assert.equal(screen.idCount, 0);
+	assert.equal(screen.stored, null);
+}
+
+async function main() {
+	if (scenario === "recovery") await recoveryScenario();
+	else if (scenario === "sync-print") await syncPrintScenario();
+	else if (scenario === "queued-print") await queuedPrintScenario();
+	else throw new Error("unknown scenario: " + scenario);
+	console.log("PASS " + scenario);
+}
+
+main().catch(error => {
+	console.error(error && error.stack || error);
+	process.exit(1);
+});
+"""
+
+
+class TestCounterCoreRegression(unittest.TestCase):
+	def run_counter_scenario(self, scenario):
+		node = shutil.which("node")
+		self.assertIsNotNone(node, "Node.js is required to execute the counter core regression harness")
+		source = Path(__file__).resolve().parents[1] / "public" / "js" / "counter_core.js"
+		with tempfile.TemporaryDirectory() as directory:
+			harness = Path(directory) / "counter_core_regression.cjs"
+			harness.write_text(COUNTER_CORE_REGRESSION_JS, encoding="utf-8")
+			result = subprocess.run(
+				[node, str(harness), str(source), scenario],
+				capture_output=True,
+				text=True,
+				timeout=10,
+				check=False,
+			)
+		if result.returncode:
+			self.fail(
+				f"counter core scenario {scenario} failed with exit {result.returncode}\n"
+				f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+			)
+
+	def test_recovery_status_throttle_keeps_original_sale_identity(self):
+		self.run_counter_scenario("recovery")
+
+	def test_sync_print_rejection_keeps_basket_and_replays_sale_id(self):
+		self.run_counter_scenario("sync-print")
+
+	def test_queued_print_rejection_keeps_recovery_entry_and_replays_sale_id(self):
+		self.run_counter_scenario("queued-print")
