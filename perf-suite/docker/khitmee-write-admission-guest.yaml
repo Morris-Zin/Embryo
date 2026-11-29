@@ -21,6 +21,7 @@ services:
     environment:
       PYTHONPATH: /home/frappe/frappe-bench/apps/khitmee_ops
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}
+      GUNICORN_CMD_ARGS: ${COUNTER_READ_GUNICORN_ARGS:-}
       MALLOC_ARENA_MAX: "2"
       MALLOC_MMAP_THRESHOLD_: "1048576"
       MALLOC_TRIM_THRESHOLD_: "8388608"
