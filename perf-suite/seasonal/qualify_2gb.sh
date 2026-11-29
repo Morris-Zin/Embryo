@@ -486,6 +486,15 @@ cp -a "$PERF_ROOT/results/${RUN_ID}-attribution" "$ARTIFACT_DIR/attribution" 2>/
 
 python3 -B "$SCRIPT_DIR/foreign_load.py" --output "$ARTIFACT_DIR/foreign-load-end.json" >"$ARTIFACT_DIR/foreign-load-end.stdout" 2>&1 || true
 
+MEASURED_EXPORT_CSV=""
+if [[ -n "$STEADY_RATE" && "$PREFLIGHT_ONLY" != "1" ]]; then
+  if python3 -B "$SCRIPT_DIR/capture_export.py" --docker-dir "$DOCKER_DIR" --site "$SITE_NAME_VALUE" \
+    --k6-log "$ARTIFACT_DIR/k6.log" --output "$ARTIFACT_DIR/measured-export.csv" \
+    >"$ARTIFACT_DIR/measured-export.log" 2>&1; then
+    MEASURED_EXPORT_CSV="$ARTIFACT_DIR/measured-export.csv"
+  fi
+fi
+
 if [[ -n "$ORACLE_COMMAND" ]]; then
   echo "Running paired stock-oracle evidence command"
   set +e
@@ -493,6 +502,7 @@ if [[ -n "$ORACLE_COMMAND" ]]; then
   ORACLE_ARTIFACT_DIR="$ARTIFACT_DIR" \
   ORACLE_APP_COMMIT_SHA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("app_commit_sha", ""))' "$APP_TREE_METADATA" 2>/dev/null || true)" \
   ORACLE_FIXTURE_SHA256="$FIXTURE_SHA" \
+  ORACLE_CANDIDATE_CSV="$MEASURED_EXPORT_CSV" \
   bash -c "$ORACLE_COMMAND" >"$ARTIFACT_DIR/oracle-command.log" 2>&1
   ORACLE_STATUS=$?
   set -e

@@ -759,6 +759,36 @@ class QualifyEntryPointTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "counters reset"):
                 guest_resources.summarize(path, [start, end])
 
+    def test_captured_csv_must_match_the_measured_response_before_publication(self):
+        import hashlib
+        from unittest.mock import Mock, patch
+
+        import capture_export
+
+        csv_bytes = b"Invoice,Item\nINV-1,ITEM-1\n"
+        db = Mock(site_name="bench-loadtest.localhost")
+        db.query.return_value = [["424707e1-a0b3-44d8-8114-a083ca297f2f"]]
+        db.compose_base.return_value = ["docker", "compose"]
+        event = {
+            "event": "export_complete",
+            "cold_enqueue": True,
+            "export_log_name": "export-log-1",
+            "sha256": hashlib.sha256(csv_bytes).hexdigest(),
+            "body_bytes": len(csv_bytes),
+        }
+        with tempfile.TemporaryDirectory() as td:
+            log = Path(td) / "k6.log"
+            output = Path(td) / "measured-export.csv"
+            log.write_text("KHITMEE_SEASONAL_EVENT " + json.dumps(event) + "\n", encoding="utf-8")
+            with patch.object(capture_export.subprocess, "run", side_effect=lambda command, stdout, **kwargs: stdout.write(b"corrupt")):
+                with self.assertRaisesRegex(ValueError, "differs from the measured download"):
+                    capture_export.capture_export(db, log, output)
+            self.assertEqual(list(Path(td).iterdir()), [log])
+            with patch.object(capture_export.subprocess, "run", side_effect=lambda command, stdout, **kwargs: stdout.write(csv_bytes)) as run:
+                capture_export.capture_export(db, log, output)
+            self.assertEqual(output.read_bytes(), csv_bytes)
+            self.assertTrue(run.call_args.args[0][-1].endswith("/424707e1-a0b3-44d8-8114-a083ca297f2f.csv"))
+
     def test_windows_mount_materialization_uses_linux_modes_regresses_real_hash_mismatch(self):
         evidence = (ROOT / "fixtures" / "real" / "candidate-materialized-mode.txt").read_text(encoding="utf-8")
         self.assertIn("executable count: 0", evidence)
