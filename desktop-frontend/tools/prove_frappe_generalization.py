@@ -834,7 +834,7 @@ def run_save_probe(session: requests.Session, base: str, username: str, password
             {"type": "wait", "ms": 1200},
             {"type": "click", "label": docname},
             {"type": "wait", "ms": 1300},
-            {"type": "fill", "label": field["label"], "value": value, "settleMs": 500},
+            {"type": "fill", "label": field["label"], "value": value, "direct": True, "settleMs": 500},
             {"type": "click", "label": "Save"},
             {"type": "wait", "ms": 2200},
         ]
@@ -1034,6 +1034,29 @@ def main() -> int:
                 case["checks"]["secondTabCapture"] = True
                 case["checks"]["secondTabRendersExpectedField"] = True
 
+            reference_form = case_out / "oracle" / f"app-{slug}-{encoded_doc}" / "reference.png"
+            if not reference_form.exists():
+                candidates = list((case_out / "oracle").glob(f"app-{slug}-*/reference.png"))
+                reference_form = candidates[0] if candidates else reference_form
+            form_labels = tree_labels(formout / "element-tree.json")
+            try:
+                oracle_form_text = json.loads((reference_form.parent / "dom.json").read_text()).get("bodyText", "")
+            except Exception:
+                oracle_form_text = ""
+
+            if "Comments" in oracle_form_text or "Activity" in oracle_form_text:
+                bottomout = case_out / "form-bottom"
+                bottom_actions = [
+                    {"type": "scroll", "deltaY": -3500, "settleMs": 250},
+                    {"type": "scroll", "deltaY": -3500, "settleMs": 250},
+                    {"type": "scroll", "deltaY": -3500, "settleMs": 500},
+                ]
+                bottomresult = capture_native(port, base_cmd_screen, "scrolled-bottom", bottomout, bottom_actions)
+                case["checks"]["formBottomCapture"] = bottomresult.returncode == 0
+                form_labels.update(tree_labels(bottomout / "element-tree.json"))
+            else:
+                case["checks"]["formBottomCapture"] = True
+
             backout = case_out / "list-after-form-back"
             backresult = capture_native(
                 port,
@@ -1087,23 +1110,6 @@ def main() -> int:
             case["checks"]["formVisual"] = case["visual"]["form"].get("passed", False)
 
             list_labels = tree_labels(listout / "element-tree.json")
-            form_labels = tree_labels(formout / "element-tree.json")
-            try:
-                oracle_form_text = json.loads((reference_form.parent / "dom.json").read_text()).get("bodyText", "")
-            except Exception:
-                oracle_form_text = ""
-            if "Comments" in oracle_form_text or "Activity" in oracle_form_text:
-                bottomout = case_out / "form-bottom"
-                bottom_actions = [
-                    {"type": "scroll", "deltaY": -3500, "settleMs": 250},
-                    {"type": "scroll", "deltaY": -3500, "settleMs": 250},
-                    {"type": "scroll", "deltaY": -3500, "settleMs": 500},
-                ]
-                bottomresult = capture_native(port, base_cmd_screen, "scrolled-bottom", bottomout, bottom_actions)
-                case["checks"]["formBottomCapture"] = bottomresult.returncode == 0
-                form_labels.update(tree_labels(bottomout / "element-tree.json"))
-            else:
-                case["checks"]["formBottomCapture"] = True
             oracle_list_accessibility = oracle_list_access.read_text(errors="replace") if oracle_list_access.exists() else ""
             oracle_has_add = f'button "Add {doctype}"' in oracle_list_accessibility
             if tree_case:

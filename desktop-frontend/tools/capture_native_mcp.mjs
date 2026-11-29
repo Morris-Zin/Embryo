@@ -128,10 +128,14 @@ async function main() {
     }
     else if (action.type === 'fill') {
       const target = await findTarget(rootHandle, action);
-      await callTool('click_element', { elementHandle: target.handle });
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      for (const character of String(action.value ?? '')) {
-        await callTool('dispatch_key_event', { windowHandle, text: character, eventType: 'PressAndRelease' });
+      if (action.direct) {
+        await callTool('set_element_value', { elementHandle: target.handle, value: String(action.value ?? '') });
+      } else {
+        await callTool('click_element', { elementHandle: target.handle });
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        for (const character of String(action.value ?? '')) {
+          await callTool('dispatch_key_event', { windowHandle, text: character, eventType: 'PressAndRelease' });
+        }
       }
     } else if (action.type === 'scroll') {
       await callTool('dispatch_pointer_scroll', {

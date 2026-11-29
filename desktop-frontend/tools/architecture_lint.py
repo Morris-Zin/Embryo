@@ -121,6 +121,10 @@ def lint_frappe_generic_architecture() -> list[str]:
         errors.append("frappe.slint missing multi-child-table primitives")
     if "height: 44px" not in text:
         errors.append("frappe.slint missing original Frappe 44px child-table row geometry")
+    if "show-add-row" not in text or "show-add-multiple" not in text:
+        errors.append("frappe.slint missing generic child-grid action footer primitives")
+    if "show-dropdown" not in text:
+        errors.append("frappe.slint missing generic Select dropdown affordance")
     if "dashboard-border-y" not in text:
         errors.append("frappe.slint missing dashboard section border geometry required by original Frappe form dashboards")
     if "custom-actions" not in text:
@@ -144,6 +148,7 @@ def lint_frappe_generic_architecture() -> list[str]:
         "read_only_depends_on", "frappe_form_js_read_only_fields", "dashboard_border_y", "set_frappe_content_height",
         "append_frappe_child_table", "frappe_html_description_parts", "navigation_start", "value_text.split",
         "frappe_document_indicator", "frappe_relative_time", "FrappeSectionBreak", "field_read_only && is_multiline_control",
+        "frappe_html_description_height", "frappe_child_table_multiple_add", "column_width",
         "frappe_split_top_level", "frappe_array_member_search", "frappe_eval_in_list", "bounded_dependency_expressions_match_declarative_frappe_semantics"):
         if required not in main_text:
             errors.append(f"main.rs missing metadata-driven architecture hook {required}")

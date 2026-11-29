@@ -3058,6 +3058,23 @@ fn frappe_js_starts_keyword(text: &str, position: usize, keyword: &str) -> bool 
         && position.checked_sub(1).and_then(|before| text.as_bytes().get(before)).is_none_or(|byte| !byte.is_ascii_alphanumeric() && *byte != b'_' && *byte != b'$')
 }
 
+
+fn frappe_js_translation_literal(expression: &str) -> Option<String> {
+    let trimmed = expression.trim();
+    if !trimmed.starts_with("__") {
+        return None;
+    }
+    let open = trimmed.find('(')?;
+    let (arguments, _) = frappe_js_balanced_block(trimmed, open, '(', ')')?;
+    let first = frappe_js_split_top_level_commas(&arguments).into_iter().next()?;
+    let first = first.trim();
+    let quote = first.chars().next()?;
+    if quote != '\'' && quote != '"' {
+        return None;
+    }
+    first[1..].find(quote).map(|end| first[1..end + 1].to_owned())
+}
+
 fn frappe_scan_custom_actions(
     region: &str,
     functions: &std::collections::HashMap<String, String>,
@@ -3151,12 +3168,15 @@ fn frappe_scan_custom_actions(
             if let Some(open_offset) = region[position..].find('(') {
                 let open = position + open_offset;
                 if let Some((arguments, end)) = frappe_js_balanced_block(region, open, '(', ')') {
-                    if let Ok(label_re) = regex::Regex::new(r#"__\(\s*["']([^"']+)["']\s*\)"#) {
-                        if let Some(capture) = label_re.captures(&arguments) {
-                            let label = capture[1].to_owned();
-                            if !output.contains(&label) {
-                                output.push(label);
-                            }
+                    let parts = frappe_js_split_top_level_commas(&arguments);
+                    let label = parts.first().and_then(|part| frappe_js_translation_literal(part));
+                    let group = parts.get(2).and_then(|part| frappe_js_translation_literal(part));
+                    if let Some(mut label) = group.or(label) {
+                        if parts.get(2).and_then(|part| frappe_js_translation_literal(part)).is_some() {
+                            label.push_str("  ⌄");
+                        }
+                        if !output.contains(&label) {
+                            output.push(label);
                         }
                     }
                     position = end;
@@ -4719,6 +4739,30 @@ fn frappe_boot_user_can(boot: Option<&serde_json::Value>, permission: &str, doct
 }
 
 
+
+fn frappe_html_description_height(raw: &str, width: f32) -> f32 {
+    let mut height = 0.0f32;
+    let mut previous_margin = 0.0f32;
+    for (index, part) in frappe_html_description_parts(raw).iter().enumerate() {
+        let (line_height, margin_after, average_char_width) = frappe_html_part_metrics(&part.kind);
+        if index > 0 {
+            height += previous_margin;
+        }
+        let chars_per_line = (width / average_char_width).max(12.0) as usize;
+        height += frappe_text_line_count(&part.text, chars_per_line) * line_height;
+        previous_margin = margin_after;
+    }
+    height
+}
+
+fn frappe_child_table_multiple_add(metadata_payload: &serde_json::Value, table_fieldname: &str) -> bool {
+    let Some(meta) = frappe_meta_docs(metadata_payload).first() else { return false };
+    let js = meta.get("__js").and_then(|value| value.as_str()).unwrap_or_default();
+    let double_quoted = format!("get_field(\"{}\").grid.set_multiple_add", table_fieldname);
+    let single_quoted = format!("get_field('{}').grid.set_multiple_add", table_fieldname);
+    js.contains(&double_quoted) || js.contains(&single_quoted)
+}
+
 fn append_frappe_child_table(
     table: &serde_json::Value,
     table_y: f32,
@@ -4731,6 +4775,7 @@ fn append_frappe_child_table(
     child_columns: &mut Vec<FrappeChildColumn>,
     child_cells: &mut Vec<FrappeChildCell>,
     child_rows: &mut Vec<FrappeChildRow>,
+    default_currency_symbol: &str,
 ) -> f32 {
     let table_fieldname = table
         .get("fieldname")
@@ -4766,20 +4811,28 @@ fn append_frappe_child_table(
                     .get("fieldtype")
                     .and_then(|value| value.as_str())
                     .unwrap_or_default();
+                let precision = field
+                    .get("precision")
+                    .and_then(|value| value.as_str().and_then(|text| text.parse::<usize>().ok()).or_else(|| value.as_u64().map(|n| n as usize)))
+                    .unwrap_or(2);
+                let column_width = field
+                    .get("columns")
+                    .and_then(|value| value.as_str().and_then(|text| text.parse::<f32>().ok()).or_else(|| value.as_f64().map(|number| number as f32)))
+                    .unwrap_or(2.0)
+                    * 50.0;
                 Some((
                     fieldname,
                     label,
                     matches!(fieldtype, "Currency" | "Float" | "Int" | "Percent"),
-                    fieldtype == "Currency",
+                    fieldtype.to_owned(),
+                    precision,
+                    column_width,
                 ))
             })
-            .take(5)
             .collect::<Vec<_>>();
-        let selector_width = 44.0;
-        let number_width = 44.0;
-        let edit_width = 30.0;
+        let selector_width = 32.0;
+        let number_width = 40.0;
         let grid_x = child_x + selector_width + number_width;
-        let width_each = (child_width - selector_width - number_width - edit_width) / in_list.len().max(1) as f32;
         child_columns.push(FrappeChildColumn {
             label: "No.".into(),
             x: child_x + selector_width,
@@ -4787,14 +4840,16 @@ fn append_frappe_child_table(
             width: number_width,
             numeric: false,
         });
-        for (index, (_, label, numeric, _)) in in_list.iter().enumerate() {
+        let mut column_x = grid_x;
+        for (_, label, numeric, _, _, column_width) in in_list.iter() {
             child_columns.push(FrappeChildColumn {
                 label: label.clone().into(),
-                x: grid_x + width_each * index as f32,
+                x: column_x,
                 y: table_y,
-                width: width_each,
+                width: *column_width,
                 numeric: *numeric,
             });
+            column_x += *column_width;
         }
         if let Some(items) = document
             .get(table_fieldname)
@@ -4815,30 +4870,38 @@ fn append_frappe_child_table(
                     text: (row_index + 1).to_string().into(),
                     numeric: false,
                 });
-                for (column_index, (fieldname, _, numeric, currency)) in
-                    in_list.iter().enumerate()
-                {
+                let mut cell_x = grid_x;
+                for (fieldname, _, numeric, fieldtype, precision, column_width) in in_list.iter() {
                     child_cells.push(FrappeChildCell {
                         row_index: row_index as i32,
-                        x: grid_x + width_each * column_index as f32,
+                        x: cell_x,
                         y,
-                        width: width_each,
-                        text: frappe_scalar_text(item.get(fieldname), *currency).into(),
+                        width: *column_width,
+                        text: frappe_scalar_text_with_type(item.get(fieldname), fieldtype, *precision, default_currency_symbol).into(),
                         numeric: *numeric,
                     });
+                    cell_x += *column_width;
                 }
             }
         }
     }
     let height = 33.0 + row_count as f32 * 44.0;
+    let description = table.get("description").and_then(|value| value.as_str()).unwrap_or_default();
+    let desc_height = frappe_html_description_height(description, child_width);
+    let show_add_multiple = frappe_child_table_multiple_add(metadata_payload, table_fieldname);
     child_tables.push(FrappeChildTable {
         title: child_title.into(),
+        description: frappe_html_description_text(description).into(),
+        desc_height,
+        show_add_row: true,
+        show_add_multiple,
+        show_upload: show_add_multiple,
         x: child_x,
         y: table_y,
         width: child_width,
         height,
     });
-    table_y + height
+    table_y + height + 35.0
 }
 
 fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &str) {
@@ -5276,10 +5339,10 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
         if rendered_section_count > 0 {
             section_breaks.push(FrappeSectionBreak {
                 x: base_x - 29.0,
-                y: cursor_y + 4.5,
+                y: cursor_y,
                 width: content_width + 60.0,
             });
-            cursor_y += if section_label.is_some() { 12.0 } else { 17.0 };
+            cursor_y += 12.0;
         }
         rendered_section_count += 1;
         if let Some(label) = section_label {
@@ -5295,6 +5358,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
         let column_count = columns.len().max(1);
         let column_width = (content_width - column_gap * (column_count.saturating_sub(1) as f32)) / column_count as f32;
         let mut column_y = vec![cursor_y; column_count];
+        let mut column_last_type = vec![String::new(); column_count];
         for (column_index, column_fields) in columns.iter().enumerate() {
             let x = base_x + column_index as f32 * (column_width + column_gap);
             for field in column_fields {
@@ -5409,11 +5473,23 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                 });
                 let base_height = if fieldtype == "Check" { 40.5 } else { control_height + 43.0 };
                 column_y[column_index] += base_height + desc_height;
+                column_last_type[column_index] = fieldtype.to_owned();
             }
         }
-        cursor_y = column_y.iter().copied().fold(cursor_y, f32::max);
+        cursor_y = column_y
+            .iter()
+            .zip(column_last_type.iter())
+            .map(|(end_y, last_type)| end_y - if last_type == "Check" { 8.0 } else { 0.0 })
+            .fold(cursor_y, f32::max);
         for table in tables {
-            let table_y = cursor_y + 27.0;
+            let table_label = table.get("label").and_then(|value| value.as_str()).unwrap_or_default();
+            let visible_table_label = !table_label.trim().is_empty() && table_label != section_label.unwrap_or_default();
+            let table_description = table.get("description").and_then(|value| value.as_str()).unwrap_or_default();
+            let table_desc_height = frappe_html_description_height(table_description, child_width);
+            let table_y = cursor_y
+                + if visible_table_label { 27.0 } else { 0.0 }
+                + table_desc_height
+                + if table_desc_height > 0.0 { 10.0 } else { 0.0 };
             let table_end_y = append_frappe_child_table(
                 &table,
                 table_y,
@@ -5426,6 +5502,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                 &mut child_columns,
                 &mut child_cells,
                 &mut child_rows,
+                &frappe_currency_symbol_for_field(state, &client, boot.as_ref(), &document, &meta, "currency"),
             );
             cursor_y = table_end_y + 12.0;
         }
