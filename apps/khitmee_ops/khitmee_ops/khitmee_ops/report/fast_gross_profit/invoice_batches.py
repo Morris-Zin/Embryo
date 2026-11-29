@@ -1,16 +1,26 @@
 """Bounded Invoice report traversal shared by detail pages and CSV export."""
 
+from contextlib import nullcontext
+from contextvars import ContextVar
 from datetime import date
 
 from . import fast_gross_profit as fast
 
 INVOICE_PAGE_SIZE = 50
 INVOICE_KEY_BATCH_SIZE = 128
+EXPORT_INVOICE_BATCH_SIZE = 512
+EXPORT_TIMING = ContextVar("invoice_export_timing", default=None)
+
+
+def _query_invoice_keys(query, phase):
+	timing = EXPORT_TIMING.get()
+	with timing.measure(str(phase), "build", sql=True) if timing else nullcontext():
+		return query.run(as_dict=True)
 INVOICE_BATCH_ROWS = 2_000
 MAX_SINGLE_FAMILY_ROWS = 5_000
 
 
-def _invoice_keys(filters, invoice_ids, *, count_rows=False):
+def _invoice_keys(filters, invoice_ids, *, count_rows=False, batch_size=INVOICE_KEY_BATCH_SIZE):
 	from pypika.enums import Order
 	from pypika.functions import Cast, Coalesce, Count, Sum
 
@@ -58,14 +68,14 @@ def _invoice_keys(filters, invoice_ids, *, count_rows=False):
 						(posting_time < cursor.time_key)
 						| ((posting_time == cursor.time_key) & (name_key > Cast(cursor.name, "BINARY")))
 					)
-				rows = page.limit(INVOICE_KEY_BATCH_SIZE).run(as_dict=True)
+				rows = _query_invoice_keys(page.limit(batch_size), phase)
 				absorbed = set()
 				if phase == 0 and (originals := {row.return_against for row in rows if row.return_against}):
-					absorbed = {row.name for row in main_query.where(si.name.isin(sorted(originals))).run(as_dict=True)}
+					absorbed = {row.name for row in _query_invoice_keys(main_query.where(si.name.isin(sorted(originals))), phase)}
 				for row in rows:
 					if row.return_against not in absorbed:
 						yield phase, row.name, int(row.get("rendered_rows") or 0)
-				if len(rows) < INVOICE_KEY_BATCH_SIZE:
+				if len(rows) < batch_size:
 					break
 				cursor = rows[-1]
 
@@ -74,9 +84,11 @@ def _render_invoice_batch(filters, phase, names, *, export_scope=None):
 	row_limit = MAX_SINGLE_FAMILY_ROWS if len(names) == 1 else INVOICE_BATCH_ROWS
 	options = {} if export_scope is None else {"export_scope": export_scope}
 	try:
-		columns, data = fast.run_detail_gross_profit(
-			filters, invoice_ids=names, invoice_phase=phase, invoice_row_limit=row_limit, **options
-		)
+		timing = EXPORT_TIMING.get()
+		with timing.measure(str(phase), "build", sql=True) if timing else nullcontext():
+			columns, data = fast.run_detail_gross_profit(
+				filters, invoice_ids=names, invoice_phase=phase, invoice_row_limit=row_limit, **options
+			)
 	except fast.InvoiceBatchTooLarge:
 		if len(names) == 1:
 			raise fast.frappe.ValidationError(
@@ -84,6 +96,9 @@ def _render_invoice_batch(filters, phase, names, *, export_scope=None):
 			) from None
 	else:
 		data.pop()  # Batch Total is replaced by the export total or omitted for detail pages.
+		if timing:
+			timing.phase = str(phase)
+			timing.record_batch(len(names), len(data))
 		yield columns, data
 		return
 	middle = len(names) // 2
@@ -91,21 +106,22 @@ def _render_invoice_batch(filters, phase, names, *, export_scope=None):
 	yield from _render_invoice_batch(filters, phase, names[middle:], export_scope=export_scope)
 
 
-def iter_invoice_detail_batches(filters, *, invoice_ids=None, page=None, export_scope=None):
+def iter_invoice_detail_batches(filters, *, invoice_ids=None, page=None, export_scope=None, batch_size=None):
 	"""Yield complete invoice trees in the report's two-phase ordering."""
 	filters = fast._copy_report_filters(filters)
 	fast.validate_date_range(filters)
-	keys = _invoice_keys(filters, invoice_ids, count_rows=page is not None)
+	key_options = {} if batch_size is None else {"batch_size": batch_size}
+	keys = _invoice_keys(filters, invoice_ids, count_rows=page is not None, **key_options)
 	if page is not None:
 		yield from _read_invoice_page(filters, page, keys, invoice_ids)
 		return
-	yield from _render_selected_invoices(filters, keys, export_scope=export_scope)
+	yield from _render_selected_invoices(filters, keys, export_scope=export_scope, batch_size=batch_size or INVOICE_KEY_BATCH_SIZE)
 
 
-def _render_selected_invoices(filters, keys, *, export_scope=None):
+def _render_selected_invoices(filters, keys, *, export_scope=None, batch_size=INVOICE_KEY_BATCH_SIZE):
 	names, phase = [], 1
 	for next_phase, name, _ in keys:
-		if names and (next_phase != phase or len(names) >= INVOICE_KEY_BATCH_SIZE):
+		if names and (next_phase != phase or len(names) >= batch_size):
 			yield from _render_invoice_batch(filters, phase, names, export_scope=export_scope)
 			names = []
 		names.append(name)
