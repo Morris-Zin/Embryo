@@ -1698,10 +1698,12 @@ def verify_hidden_legacy_return_attribution(frappe):
         for detail, warehouse in (("LINE-1", "W1"), ("LINE-2", "W2"))
     ]
     generator._linked_return_match_conditions = "test predicate"
-    generator._read_restricted_linked_returns = lambda *_: [
-        frappe._dict(name="RET-TEST", return_against="SI-TEST", item_code="ITEM",
-                     qty=-1, base_amount=-25, hidden_return=True)
-    ]
+    generator._iter_stock_linked_returns = lambda: (
+        frappe._dict(name=name, return_against="SI-TEST", item_code="ITEM",
+                     qty=-1, base_amount=-25)
+        for name in ("RET-TEST",)
+    )
+    generator._visible_linked_return_names = lambda *_: set()
     generator.get_returned_invoice_items()
     generator.allocate_legacy_return_items()
     for row in reversed(generator.si_list):
@@ -1714,8 +1716,59 @@ def verify_hidden_legacy_return_attribution(frappe):
     return 1
 
 
+def verify_legacy_return_stock_order(frappe):
+    from uuid import uuid4
+
+    from erpnext.accounts.report.gross_profit.gross_profit import GrossProfitGenerator
+    from khitmee_ops.khitmee_ops.report.fast_gross_profit.fast_gross_profit import FastGrossProfitGenerator
+
+    parent = f"gp-order-{uuid4().hex}"
+    prices = ((f"{parent}-a", -10), (f"{parent}-z", -30))
+    filters = frappe._dict(company=COMPANY, group_by="Warehouse", from_date="2000-01-01", to_date="2000-01-01")
+
+    def amounts(generator_type):
+        generator = generator_type.__new__(generator_type)
+        generator.filters = filters
+        generator.currency_precision = 3
+        generator.si_list = [
+            frappe._dict(parent=parent, item_row=detail, item_code="ITEM", warehouse=warehouse,
+                         qty=10, base_amount=250, buying_amount=100, buying_rate=10)
+            for detail, warehouse in (("LINE-1", "W1"), ("LINE-2", "W2"))
+        ]
+        if generator_type is FastGrossProfitGenerator:
+            generator._linked_return_match_conditions = ""
+        generator.get_returned_invoice_items()
+        generator.allocate_legacy_return_items()
+        for row in reversed(generator.si_list):
+            generator.update_return_invoices(row, row.item_row)
+        return {row.warehouse: row.base_amount for row in generator.si_list}
+
+    for insertion_order in (prices, prices[::-1]):
+        frappe.db.sql("SAVEPOINT gp_legacy_insertion_order")
+        try:
+            for name, price in insertion_order:
+                frappe.db.sql("""
+                    INSERT INTO `tabSales Invoice` (name, company, docstatus, is_return, posting_date, return_against)
+                    VALUES (%s, %s, 1, 1, '2000-01-01', %s)
+                """, (name, COMPANY, parent))
+                frappe.db.sql("""
+                    INSERT INTO `tabSales Invoice Item` (name, parent, item_code, stock_qty, base_net_amount)
+                    VALUES (%s, %s, 'ITEM', -10, %s)
+                """, (name, name, price))
+
+            expected = amounts(GrossProfitGenerator)
+            actual = amounts(FastGrossProfitGenerator)
+            if sorted(expected.values()) != [220, 240] or actual != expected:
+                raise ParityFailure(f"legacy return Warehouse amounts differ from stock: {actual!r} vs {expected!r}")
+            emit("PARITY_GP_LEGACY_STOCK_ORDER", {"first_inserted_price": insertion_order[0][1], "warehouses": actual})
+        finally:
+            frappe.db.sql("ROLLBACK TO SAVEPOINT gp_legacy_insertion_order")
+    return 2
+
+
 def verify_linked_return_report_output(frappe):
     from erpnext.accounts.report.gross_profit.gross_profit import execute as stock_execute
+    from frappe.utils import cint, flt
     from khitmee_ops.khitmee_ops.report.fast_gross_profit.fast_gross_profit import run_detail_gross_profit
     from khitmee_ops.profit_summary.eligibility import restricted_sales_invoice_match_conditions
     from khitmee_ops.profit_summary.export_service import (
@@ -1726,7 +1779,8 @@ def verify_linked_return_report_output(frappe):
     )
 
     fixtures = frappe.db.sql("""
-        SELECT sale.name, sale.company, sale.posting_date AS from_date, ret.posting_date AS to_date
+        SELECT sale.name, sale.company, sale.posting_date AS from_date, ret.posting_date AS to_date,
+            source.warehouse, source.base_net_amount AS sale_amount, item.base_net_amount AS return_amount
         FROM `tabSales Invoice` ret
         JOIN `tabSales Invoice` sale ON sale.name = ret.return_against
         JOIN `tabSales Invoice Item` item ON item.parent = ret.name
@@ -1734,13 +1788,31 @@ def verify_linked_return_report_output(frappe):
         WHERE ret.docstatus = 1 AND ret.is_return = 1 AND sale.docstatus = 1
             AND sale.is_return = 0 AND sale.company = ret.company
             AND DATEDIFF(ret.posting_date, sale.posting_date) BETWEEN 0 AND 30
-            AND item.stock_qty < 0 AND item.sales_invoice_item IS NOT NULL
+            AND source.warehouse IS NOT NULL AND source.warehouse != ''
+            AND item.stock_qty < 0 AND source.stock_qty > ABS(item.stock_qty)
+            AND item.base_net_amount < 0 AND source.base_net_amount > ABS(item.base_net_amount)
+            AND NOT EXISTS (
+                SELECT 1 FROM `tabSales Invoice Item` sibling
+                WHERE sibling.parent = sale.name AND sibling.name != source.name
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM `tabSales Invoice` other
+                JOIN `tabSales Invoice Item` adjustment ON adjustment.parent = other.name
+                WHERE other.return_against = sale.name AND other.company = sale.company
+                    AND other.docstatus = 1 AND other.is_return = 1
+                    AND other.posting_date BETWEEN sale.posting_date AND ret.posting_date
+                    AND adjustment.name != item.name
+            )
         ORDER BY ret.posting_date DESC, ret.name
         LIMIT 1
     """, as_dict=True)
     if not fixtures:
         raise ParityFailure("linked-return Gross Profit fixture is missing")
     fixture = fixtures[0]
+    precision = cint(frappe.db.get_default("currency_precision")) or 3
+    expected_selling = flt(fixture.sale_amount, precision) + flt(fixture.return_amount, precision)
+    if expected_selling == flt(fixture.sale_amount, precision):
+        raise ParityFailure("linked-return fixture does not change the stock selling amount")
 
     cases = 0
     frappe.db.sql("SAVEPOINT gp_linked_return_actor")
@@ -1761,8 +1833,19 @@ def verify_linked_return_report_output(frappe):
                     include_returned_invoices=1,
                 )
                 stock_columns, stock_rows = stock_execute(frappe._dict(filters))
+                if mode == "Invoice":
+                    details = [row for row in stock_rows if row.get("indent") == 1]
+                else:
+                    details = stock_rows[:-1]
+                if not details:
+                    raise ParityFailure(f"{label}: stock emitted no detail row")
+                if mode == "Warehouse":
+                    fields = _column_fieldnames(stock_columns)
+                    selling, warehouse = fields.index("selling_amount"), fields.index("warehouse")
+                    if len(details) != 1 or details[0][warehouse] != fixture.warehouse or details[0][selling] != expected_selling:
+                        raise ParityFailure(f"{label}: source warehouse or post-return selling amount differs from fixture")
                 columns, rows = run_detail_gross_profit(filters)
-                if not stock_rows or (columns, rows) != (stock_columns, stock_rows):
+                if (columns, rows) != (stock_columns, stock_rows):
                     raise ParityFailure(f"{label}: rendered columns or rows (including Total) differ from stock")
                 with TemporaryDirectory() as directory:
                     expected = Path(directory) / "stock.csv"
@@ -1840,6 +1923,7 @@ def run_gp_parity(frappe, args):
 
     executed_cases = 0
     if getattr(args, "require_db", False):
+        executed_cases += verify_legacy_return_stock_order(frappe)
         executed_cases += verify_hidden_legacy_return_attribution(frappe)
         executed_cases += verify_linked_return_report_output(frappe)
     failed_cases = 0
