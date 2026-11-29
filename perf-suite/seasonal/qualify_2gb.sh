@@ -26,6 +26,7 @@ OWNER="seasonal_harness"
 APP_TREE="$REPO_ROOT"
 APP_REF=""
 PREFLIGHT_ONLY=0
+ORACLE_BEFORE_COMMAND=""
 ORACLE_COMMAND=""
 CGROUP_PARENT="/sys/fs/cgroup/khitmeeperf.slice"
 ENVIRONMENT_ATTESTATION=""
@@ -52,6 +53,7 @@ Options:
   --app-tree PATH                               Clean git checkout containing apps/khitmee_ops (default this checkout)
   --app-ref REF                                 Commit/ref inside --app-tree to deploy (default HEAD)
   --preflight                                   Run one idle end-to-end request of each class, then stop before load
+  --oracle-before-command CMD                   Capture the opening stock state after deployment and before load
   --oracle-command CMD                          Paired stock-oracle command; writes oracle-evidence.json in the artifact dir
                                                Steady receipts include app_commit_sha and fixture_sha256 from the oracle run
                                                Steady runs also require csv-export-verification.json from the issue-28 CSV verifier
@@ -98,6 +100,8 @@ while (($#)); do
     --app-ref) APP_REF="${2:?}"; shift 2 ;;
     --app-ref=*) APP_REF="${1#*=}"; shift ;;
     --preflight) PREFLIGHT_ONLY=1; shift ;;
+    --oracle-before-command) ORACLE_BEFORE_COMMAND="${2:?}"; shift 2 ;;
+    --oracle-before-command=*) ORACLE_BEFORE_COMMAND="${1#*=}"; shift ;;
     --oracle-command) ORACLE_COMMAND="${2:?}"; shift 2 ;;
     --oracle-command=*) ORACLE_COMMAND="${1#*=}"; shift ;;
     --cgroup-parent) CGROUP_PARENT="${2:?}"; shift 2 ;;
@@ -448,16 +452,37 @@ if grep -q $'\r' "$STATS_COLLECTOR_SOURCE"; then
   export STATS_COLLECTOR="$STATS_COLLECTOR_LF"
 fi
 
-if [[ -f "$ARTIFACT_DIR/lease-renew.failed" ]]; then
-  echo "INVALID: lease renewal failed before workload; exclusive host/perf use cannot be proven" >&2
-  exit 6
-fi
-
 echo "Attesting k6 load-generator placement"
 python3 -B "$SCRIPT_DIR/load_generator_attestation.py"   --runtime "$K6_RUNTIME"   --docker-host "${K6_DOCKER_HOST:-}"   --output "$ARTIFACT_DIR/load-generator-attestation.json"   >"$ARTIFACT_DIR/load-generator-attestation.stdout" 2>&1 || true
 
 echo "Validating owner host-environment attestation"
 python3 -B "$SCRIPT_DIR/environment_attestation.py"   --attestation "$ENVIRONMENT_ATTESTATION"   --guest-evidence "$ARTIFACT_DIR/guest-attestation-before.json"   --generator-evidence "$ARTIFACT_DIR/load-generator-attestation.json"   --output "$ARTIFACT_DIR/environment-attestation.json"   >"$ARTIFACT_DIR/environment-attestation.stdout" 2>&1 || true
+
+run_oracle_command() {
+  local artifact_prefix="$1" command="$2" candidate_csv="${3:-}"
+  local status=0
+  ORACLE_RUN_ID="$RUN_ID" \
+  ORACLE_ARTIFACT_DIR="$ARTIFACT_DIR" \
+  ORACLE_APP_COMMIT_SHA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("app_commit_sha", ""))' "$APP_TREE_METADATA" 2>/dev/null || true)" \
+  ORACLE_FIXTURE_SHA256="$FIXTURE_SHA" \
+  ORACLE_CANDIDATE_CSV="$candidate_csv" \
+  bash -c "$command" >"$ARTIFACT_DIR/$artifact_prefix.log" 2>&1 || status=$?
+  printf '%s\n' "$status" >"$ARTIFACT_DIR/$artifact_prefix.exit"
+  return "$status"
+}
+
+if [[ -n "$ORACLE_BEFORE_COMMAND" && "$PREFLIGHT_ONLY" != 1 ]]; then
+  echo "Capturing opening stock-oracle evidence"
+  if ! run_oracle_command oracle-before-command "$ORACLE_BEFORE_COMMAND"; then
+    echo "NO-GO: opening stock-oracle capture failed. See oracle-before-command.log for details." >&2
+    exit 4
+  fi
+fi
+
+if [[ -f "$ARTIFACT_DIR/lease-renew.failed" ]]; then
+  echo "INVALID: lease renewal failed before workload; exclusive host/perf use cannot be proven" >&2
+  exit 6
+fi
 
 K6_SCENARIO="seasonal"
 if [[ "$PREFLIGHT_ONLY" == "1" ]]; then
@@ -504,16 +529,7 @@ fi
 
 if [[ -n "$ORACLE_COMMAND" ]]; then
   echo "Running paired stock-oracle evidence command"
-  set +e
-  ORACLE_RUN_ID="$RUN_ID" \
-  ORACLE_ARTIFACT_DIR="$ARTIFACT_DIR" \
-  ORACLE_APP_COMMIT_SHA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("app_commit_sha", ""))' "$APP_TREE_METADATA" 2>/dev/null || true)" \
-  ORACLE_FIXTURE_SHA256="$FIXTURE_SHA" \
-  ORACLE_CANDIDATE_CSV="$MEASURED_EXPORT_CSV" \
-  bash -c "$ORACLE_COMMAND" >"$ARTIFACT_DIR/oracle-command.log" 2>&1
-  ORACLE_STATUS=$?
-  set -e
-  printf '%s\n' "$ORACLE_STATUS" >"$ARTIFACT_DIR/oracle-command.exit"
+  run_oracle_command oracle-command "$ORACLE_COMMAND" "$MEASURED_EXPORT_CSV" || true
 fi
 
 DECISION_ARGS=()
