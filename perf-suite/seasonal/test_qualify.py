@@ -710,6 +710,7 @@ class QualifyEntryPointTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             self.write_decision_artifact(root)
             artifact = Path(root)
+            (artifact / "oracle-before-command.exit").write_text("0\n")
             receipt_path = artifact / "oracle-evidence.json"
             receipt = json.loads(receipt_path.read_text())
             deployment = json.loads((artifact / "candidate-deployment.json").read_text())
@@ -727,6 +728,29 @@ class QualifyEntryPointTests(unittest.TestCase):
             receipt["fixture_sha256"] = fixture["fixture_sha256"]
             receipt_path.write_text(json.dumps(receipt))
             self.assertEqual(oracle_problems(), [])
+
+    def test_steady_oracle_requires_a_successful_opening_capture(self):
+        module = self.decision_module()
+        with tempfile.TemporaryDirectory() as root:
+            self.write_decision_artifact(root)
+            artifact = Path(root)
+            receipt_path = artifact / "oracle-evidence.json"
+            receipt = json.loads(receipt_path.read_text())
+            receipt["app_commit_sha"] = json.loads((artifact / "candidate-deployment.json").read_text())["app_commit_sha"]
+            receipt["fixture_sha256"] = json.loads((artifact / "fixture-restore.json").read_text())["fixture_sha256"]
+            receipt_path.write_text(json.dumps(receipt))
+            status = artifact / "oracle-before-command.exit"
+            for value in (None, "1\n", "0\n"):
+                with self.subTest(value=value):
+                    if value is not None:
+                        status.write_text(value)
+                    result = module.decide(artifact, 0, "run-1", "acceptance", steady_rate=100)
+                    self.assertEqual(result["oracle_evidence_ok"], value == "0\n")
+                    self.assertEqual(
+                        "opening stock-oracle capture command missing or exited nonzero"
+                        in result["qualification_evidence_problems"],
+                        value != "0\n",
+                    )
 
     def test_steady_export_comparison_must_cover_the_measured_csv_and_window(self):
         module = self.decision_module()
@@ -762,6 +786,7 @@ class QualifyEntryPointTests(unittest.TestCase):
             {**receipt, "expected_csv": {}},
             {**receipt, "filters": {**receipt["filters"], "company": "Other Company"}},
             {**receipt, "filters": {**receipt["filters"], "to_date": "2026-11-25"}},
+            {**receipt, "filters": {**receipt["filters"], "warehouse": "Other Warehouse"}},
         ):
             self.assertFalse(module.cold_export_parity_ok(bad_receipt, events)[0])
         self.assertFalse(module.cold_export_parity_ok(receipt, [*events, start])[0])

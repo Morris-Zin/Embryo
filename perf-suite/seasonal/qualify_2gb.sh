@@ -53,7 +53,8 @@ Options:
   --app-tree PATH                               Clean git checkout containing apps/khitmee_ops (default this checkout)
   --app-ref REF                                 Commit/ref inside --app-tree to deploy (default HEAD)
   --preflight                                   Run one idle end-to-end request of each class, then stop before load
-  --oracle-before-command CMD                   Capture the opening stock state after deployment and before load
+  --oracle-before-command CMD                   Capture opening stock state after deployment and before load
+                                               Required for a steady run to qualify
   --oracle-command CMD                          Paired stock-oracle command; writes oracle-evidence.json in the artifact dir
                                                Steady receipts include app_commit_sha and fixture_sha256 from the oracle run
                                                For steady runs, write the native export and its filters to

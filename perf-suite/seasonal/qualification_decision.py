@@ -34,6 +34,13 @@ def load_json(path):
         return {}
 
 
+def command_succeeded(path):
+    try:
+        return path.read_text(encoding='utf-8').strip() == '0'
+    except (OSError, ValueError):
+        return False
+
+
 def rows_by_service(proof):
     return {row.get('service'): row for row in proof.get('services') or [] if row.get('service')}
 
@@ -145,6 +152,8 @@ def cold_export_parity_ok(receipt, events):
         for key in ('from_date', 'to_date')
     ):
         return False, 'stock CSV comparison window differs from the measured full-year export'
+    if set(filters) != {'company', 'group_by', 'from_date', 'to_date'}:
+        return False, 'stock CSV comparison contains filters absent from the measured export'
     try:
         from_date = date.fromisoformat(filters['from_date'])
         to_date = date.fromisoformat(filters['to_date'])
@@ -232,10 +241,7 @@ def decide(artifact_dir, workload_exit, run_id, seasonal_profile, preflight=Fals
     lease_renewal_failed = (artifact / 'lease-renew.failed').exists()
     timing_valid = not (foreign_invalid or lease_renewal_failed)
 
-    try:
-        resource_after_exit_ok = (artifact / 'resource-proof-after.exit').read_text(encoding='utf-8').strip() == '0'
-    except Exception:
-        resource_after_exit_ok = False
+    resource_after_exit_ok = command_succeeded(artifact / 'resource-proof-after.exit')
     resource_measurement_ok = before.get('measurement_passed') is True and after.get('measurement_passed') is True and resource_after_exit_ok
     resource_budget_ok = before.get('within_budget') is True and after.get('within_budget') is True
     window = resource_window_comparison(before, after)
@@ -248,28 +254,23 @@ def decide(artifact_dir, workload_exit, run_id, seasonal_profile, preflight=Fals
     ) if guest_before and guest_after else False
     guest_attestation_ok = guest_ok and guest_stable
 
-    try:
-        oracle_command_ok = (artifact / 'oracle-command.exit').read_text(encoding='utf-8').strip() == '0'
-    except Exception:
-        oracle_command_ok = False
     steady = steady_rate is not None or bool(k6_config.get('steady_target_rate'))
     oracle_identity = {
         'app_commit_sha': candidate.get('app_commit_sha') or '',
         'fixture_sha256': fixture_restore.get('fixture_sha256') or '',
     } if steady else {}
     oracle_ok, oracle_problem = oracle_evidence_ok(oracle, run_id, **oracle_identity)
-    if not oracle_command_ok:
+    if not command_succeeded(artifact / 'oracle-command.exit'):
         oracle_ok = False
         oracle_problem = 'paired oracle command missing or exited nonzero'
+    elif steady and not command_succeeded(artifact / 'oracle-before-command.exit'):
+        oracle_ok = False
+        oracle_problem = 'opening stock-oracle capture command missing or exited nonzero'
     csv_parity_ok = None
     guest_resources = None
     guest_resource_problem = ''
     if k6_config.get('steady_target_rate'):
-        try:
-            csv_comparison_ok = (artifact / 'csv-export-verification.exit').read_text(encoding='utf-8').strip() == '0'
-        except (OSError, ValueError):
-            csv_comparison_ok = False
-        if csv_comparison_ok:
+        if command_succeeded(artifact / 'csv-export-verification.exit'):
             csv_parity_ok, csv_problem = cold_export_parity_ok(
                 load_json(artifact / 'csv-export-verification.json'), k6_events,
             )
