@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import sys
-import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,17 +23,28 @@ def iter_cargo_manifests():
     yield from sorted(ROOT.glob("crates/*/Cargo.toml"))
 
 
+def manifest_dependency_names(path: Path) -> set[str]:
+    names = set()
+    dependency_section = False
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("["):
+            section = line.strip("[]").strip().strip('"')
+            dependency_section = section == "dependencies" or section.endswith(".dependencies") or section in {"dev-dependencies", "build-dependencies"}
+            continue
+        if dependency_section:
+            match = line.split("=", 1)[0].strip().strip('"')
+            if match:
+                names.add(match)
+    return names
+
+
 def lint_dependencies() -> list[str]:
     errors = []
     for manifest in iter_cargo_manifests():
-        parsed = tomllib.loads(manifest.read_text(encoding="utf-8"))
-        sections = ["dependencies", "dev-dependencies", "build-dependencies"]
-        dependency_names = set()
-        for section in sections:
-            dependency_names.update(parsed.get(section, {}).keys())
-        for target in parsed.get("target", {}).values():
-            dependency_names.update(target.get("dependencies", {}).keys())
-        for dependency in dependency_names:
+        for dependency in manifest_dependency_names(manifest):
             lowered = dependency.lower()
             if any(part in lowered for part in FORBIDDEN_DEPENDENCY_PARTS):
                 errors.append(f"{manifest}: forbidden browser/loopback dependency '{dependency}'")
@@ -44,6 +54,21 @@ def lint_dependencies() -> list[str]:
         for part in FORBIDDEN_DEPENDENCY_PARTS:
             if f'name = "{part}' in lock_text or f'name = "{part}"' in lock_text:
                 errors.append(f"{lock}: forbidden dependency '{part}' appears in lockfile")
+    return errors
+
+
+def lint_design_token_centralization() -> list[str]:
+    errors = []
+    ui_dir = ROOT / "crates" / "khitmee-desktop" / "ui"
+    for path in sorted(ui_dir.glob("*.slint")):
+        if path.name == "theme.slint":
+            continue
+        for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if "#" in line and any(token in line for token in ("color", "background", "border", "#")):
+                import re
+                literals = re.findall(r"#[0-9a-fA-F]{3,8}\b", line)
+                if literals:
+                    errors.append(f"{path}:{line_number}: hard-coded color literal {', '.join(literals)} outside theme.slint")
     return errors
 
 
@@ -81,7 +106,7 @@ def lint_registry() -> list[str]:
 
 
 def main() -> int:
-    errors = lint_dependencies() + lint_registry()
+    errors = lint_dependencies() + lint_design_token_centralization() + lint_registry()
     if errors:
         for error in errors:
             print(f"architecture-lint: {error}", file=sys.stderr)

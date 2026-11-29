@@ -152,6 +152,18 @@ async function main() {
       element.accessibleExpanded = 'false';
     }
   }
+  const elementProperties = {};
+  for (const [index, element] of (tree.elements || []).entries()) {
+    if (!element.handle || !element.testableProperties?.length) continue;
+    elementProperties[JSON.stringify(element.handle) || String(index)] = {
+      element: {
+        accessibleRole: element.accessibleRole || null,
+        accessibleLabel: element.accessibleLabel || null,
+        typeNamesAndIds: element.typeNamesAndIds || [],
+      },
+      properties: { testableProperties: element.testableProperties },
+    };
+  }
   const screenshot = await callTool('take_screenshot', { windowHandle, imageMimeType: 'image/png' });
   const image = screenshot.content?.find((item) => item.type === 'image');
   if (!image?.data) throw new Error(`No PNG image in screenshot response: ${JSON.stringify(screenshot).slice(0, 1000)}`);
@@ -198,6 +210,13 @@ async function main() {
   await fs.writeFile(path.join(outDir, 'keyboard-results.json'), JSON.stringify({ shortcuts: keyboardResults }, null, 2) + String.fromCharCode(10));
   await fs.writeFile(path.join(outDir, 'window.json'), JSON.stringify(properties, null, 2) + '\n');
   await fs.writeFile(path.join(outDir, 'element-tree.json'), JSON.stringify(tree, null, 2) + '\n');
+  await fs.writeFile(path.join(outDir, 'element-properties.json'), JSON.stringify({
+    schemaVersion: 1,
+    screenId,
+    state: stateName,
+    capturedAt: new Date().toISOString(),
+    elements: elementProperties,
+  }, null, 2) + '\n');
   await fs.writeFile(path.join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
   console.log(`captured native Slint evidence into ${outDir}; elements=${manifest.elementCount}`);
 }

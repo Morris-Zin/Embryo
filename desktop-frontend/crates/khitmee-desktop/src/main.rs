@@ -93,6 +93,18 @@ impl ErpRuntimeConfig {
     }
 }
 
+
+fn tabular_bold_width_px(text: &str) -> f32 {
+    text.chars()
+        .map(|character| match character {
+            '0'..='9' => 13.359375,
+            '.' | ',' => 7.265625,
+            '-' => 7.953125,
+            _ => 13.359375,
+        })
+        .sum()
+}
+
 fn write_native_outcome(path: &str, client_voucher_id: &str, response: &serde_json::Value) {
     if let Some(parent) = std::path::Path::new(path).parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -561,15 +573,16 @@ fn refresh_voucher(app: &AppWindow, state: &PilotState) {
         .iter()
         .map(|line| line.qty * line.item.rate)
         .sum();
-    app.set_total_qty_text(qty(total_qty).into());
-    app.set_subtotal_text(
-        if app.get_current_screen() == 1 {
-            qty(total_qty)
-        } else {
-            money(subtotal)
-        }
-        .into(),
-    );
+    let total_qty_text = qty(total_qty);
+    let subtotal_text = if app.get_current_screen() == 1 {
+        qty(total_qty)
+    } else {
+        money(subtotal)
+    };
+    app.set_total_qty_width(tabular_bold_width_px(&total_qty_text));
+    app.set_subtotal_width(tabular_bold_width_px(&subtotal_text));
+    app.set_total_qty_text(total_qty_text.into());
+    app.set_subtotal_text(subtotal_text.into());
 }
 
 fn parse_invoice_rows(payload: &serde_json::Value) -> Vec<InvoiceSeed> {
@@ -1768,7 +1781,7 @@ fn load_catalog(
 fn load_catalog(
     catalog_rows: usize,
 ) -> Result<Vec<CatalogItem>, Box<dyn std::error::Error + Send + Sync>> {
-    fixture_catalog(catalog_rows)
+    load_fixture_catalog(catalog_rows)
 }
 
 fn label_model(rows: &[(String, String)]) -> ModelRc<SharedString> {

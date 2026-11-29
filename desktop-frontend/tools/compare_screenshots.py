@@ -22,6 +22,8 @@ def main() -> int:
     parser.add_argument("native")
     parser.add_argument("--report", required=True)
     parser.add_argument("--max-failed-pixel-ratio", type=float, default=0.0)
+    parser.add_argument("--min-mean-ssim", type=float)
+    parser.add_argument("--max-mean-absolute-channel-delta", type=float)
     args = parser.parse_args()
 
     reference = Path(args.reference)
@@ -84,6 +86,36 @@ def main() -> int:
                         nearEqualRatios=exact_or_near,
                         regionalFailedPixelRatio=regions,
                     )
+                    try:
+                        import numpy as np
+                        from scipy.ndimage import uniform_filter
+                    except ImportError as error:
+                        report["perceptualError"] = f"numpy/scipy are required for SSIM evidence: {error}"
+                        report["meanSsim"] = None
+                        report["meanAbsoluteChannelDelta"] = None
+                    else:
+                        left_gray = np.asarray(left.convert("L"), dtype=np.float64)
+                        right_gray = np.asarray(right.convert("L"), dtype=np.float64)
+                        window = 7
+                        mean_left = uniform_filter(left_gray, window)
+                        mean_right = uniform_filter(right_gray, window)
+                        mean_left_sq = uniform_filter(left_gray * left_gray, window)
+                        mean_right_sq = uniform_filter(right_gray * right_gray, window)
+                        mean_left_right = uniform_filter(left_gray * right_gray, window)
+                        var_left = mean_left_sq - mean_left * mean_left
+                        var_right = mean_right_sq - mean_right * mean_right
+                        covariance = mean_left_right - mean_left * mean_right
+                        c1 = (0.01 * 255) ** 2
+                        c2 = (0.03 * 255) ** 2
+                        ssim = ((2 * mean_left * mean_right + c1) * (2 * covariance + c2)) / ((mean_left * mean_left + mean_right * mean_right + c1) * (var_left + var_right + c2))
+                        rgb_delta = np.abs(np.asarray(left.convert("RGB"), dtype=np.float32) - np.asarray(right.convert("RGB"), dtype=np.float32))
+                        report.update(
+                            meanSsim=float(ssim.mean()),
+                            medianSsim=float(np.median(ssim)),
+                            meanAbsoluteChannelDelta=float(rgb_delta.mean()),
+                            minMeanSsim=args.min_mean_ssim,
+                            maxMeanAbsoluteChannelDelta=args.max_mean_absolute_channel_delta,
+                        )
                     if nonzero:
                         xs = [point[0] for point in nonzero]
                         ys = [point[1] for point in nonzero]
@@ -97,7 +129,15 @@ def main() -> int:
                     diff_path.parent.mkdir(parents=True, exist_ok=True)
                     diff.save(diff_path)
                     report["diffImage"] = str(diff_path)
-                    report["passed"] = ratio <= args.max_failed_pixel_ratio
+                    perceptual_mode = args.min_mean_ssim is not None or args.max_mean_absolute_channel_delta is not None
+                    if perceptual_mode:
+                        ssim_ok = args.min_mean_ssim is None or (report.get("meanSsim") is not None and report["meanSsim"] >= args.min_mean_ssim)
+                        delta_ok = args.max_mean_absolute_channel_delta is None or (report.get("meanAbsoluteChannelDelta") is not None and report["meanAbsoluteChannelDelta"] <= args.max_mean_absolute_channel_delta)
+                        report["comparisonMode"] = "cross-renderer-perceptual"
+                        report["passed"] = report["dimensionsMatch"] and ssim_ok and delta_ok
+                    else:
+                        report["comparisonMode"] = "exact-pixel"
+                        report["passed"] = ratio <= args.max_failed_pixel_ratio
 
     output = Path(args.report)
     output.parent.mkdir(parents=True, exist_ok=True)

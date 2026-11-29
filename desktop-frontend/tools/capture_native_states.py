@@ -21,7 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parent
-EXE = ROOT / "target" / "debug" / "khitmee-desktop.exe"
+DEFAULT_EXE = ROOT / "target" / "debug" / ("khitmee-desktop.exe" if sys.platform == "win32" else "khitmee-desktop")
 
 F2 = {"type":"probe-key","key":"F2","probeText":"KM","targetElementId":"item-search"}
 F9_EMPTY = {"type":"probe-key","key":"F9","expectText":"Add at least one item before submitting."}
@@ -60,7 +60,7 @@ def copy_catalog_template(worker_dir):
             shutil.copy2(source, worker_dir / source.name)
 
 
-def capture_one(index, screen, state, config):
+def capture_one(index, screen, state, config, exe):
     port = 49400 + index
     env = os.environ.copy()
     data_dir = Path(tempfile.gettempdir()) / f"khitmee-native-capture-{port}"
@@ -73,10 +73,11 @@ def capture_one(index, screen, state, config):
         "KHITMEE_CATALOG_ROWS": "10000",
         "KHITMEE_INVOICE_ROWS": "10000",
         "KHITMEE_NATIVE_DATA_DIR": str(data_dir),
+        "SLINT_BACKEND": os.environ.get("SLINT_BACKEND", "headless"),
     })
     if config.get("initial"):
         env["KHITMEE_INITIAL_SCREEN"] = config["initial"]
-    process = subprocess.Popen([str(EXE)], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    process = subprocess.Popen([str(exe)], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         deadline = time.time() + 35
         while time.time() < deadline and not ready(port):
@@ -101,20 +102,25 @@ def capture_one(index, screen, state, config):
 
 
 def main():
-    if not EXE.exists():
-        print(f"missing executable {EXE}; build khitmee-desktop first", file=sys.stderr)
+    exe = next((Path(value.split("=", 1)[1]).resolve() for value in sys.argv[1:] if value.startswith("--exe=")), DEFAULT_EXE)
+    if not exe.exists():
+        print(f"missing executable {exe}; build khitmee-desktop first", file=sys.stderr)
         return 2
-    subprocess.run(["taskkill.exe", "/F", "/IM", "khitmee-desktop.exe"], capture_output=True)
-    time.sleep(0.35)
-    workers = int(os.environ.get("KHITMEE_CAPTURE_WORKERS", "4"))
+    if sys.platform == "win32":
+        subprocess.run(["taskkill.exe", "/F", "/IM", "khitmee-desktop.exe"], capture_output=True)
+        time.sleep(0.35)
+    selected_screens = {value.split("=", 1)[1] for value in sys.argv[1:] if value.startswith("--screen=")}
+    state_items = [(screen, state, config) for (screen, state), config in states().items() if not selected_screens or screen in selected_screens]
+    workers = int(os.environ.get("KHITMEE_CAPTURE_WORKERS", "1"))
     failures = []
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [pool.submit(capture_one, index, screen, state, config) for index, ((screen, state), config) in enumerate(states().items())]
+        futures = [pool.submit(capture_one, index, screen, state, config, exe) for index, (screen, state, config) in enumerate(state_items)]
         for future in as_completed(futures):
             failure = future.result()
             if failure:
                 failures.append(failure)
-    subprocess.run(["taskkill.exe", "/F", "/IM", "khitmee-desktop.exe"], capture_output=True)
+    if sys.platform == "win32":
+        subprocess.run(["taskkill.exe", "/F", "/IM", "khitmee-desktop.exe"], capture_output=True)
     print(json.dumps({"passed": not failures, "failures": failures, "workers": workers}, indent=2))
     return 1 if failures else 0
 

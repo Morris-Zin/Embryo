@@ -6,7 +6,7 @@
 
 - `crates/khitmee-catalog/` — in-process SQLCipher catalog storage, DPAPI key protection and search indexing extracted from PR #8. The PR #8 loopback HTTP service and Tauri shell are not dependencies.
 - `crates/migration-core/` — machine-readable registry, evidence and acceptance-criteria types.
-- `crates/khitmee-desktop/` — Slint native pilot for sales voucher, item search and invoice-list workloads.
+- `crates/khitmee-desktop/` — Slint native pilot for sales voucher, item search and invoice-list workloads. Shared ERPNext-derived tokens live in `ui/theme.slint`; reusable primitives live in `ui/design-system.slint`. Screens must consume those shared tokens/components instead of re-declaring local styling.
 - `registry/` — generated migration registry plus explicit screen overrides and ownership scopes.
 - `tools/` — discovery, deterministic web capture, Slint MCP native capture, visual comparison, architectural lint, verification and performance harnesses.
 - `experiments/` — persistent framework and qualification records.
@@ -64,7 +64,7 @@ Native captures use the same state name and semantic action sequence, driven thr
 node desktop-frontend/tools/capture_native_mcp.mjs   --port 49272 --screen sales-voucher --state search-results   --actions '[{"type":"reset"},{"type":"fill","elementId":"item-search","value":"paracetamol"},{"type":"wait","ms":300}]'
 ```
 
-The verifier compares exact PNG bytes/pixels, dimensions, differing-pixel ratio and bounds; visible-control identity, role, label/text, accessibility state, geometry, and disabled state; behavioral keyboard outcomes; ERPNext business outcomes; and performance evidence. Exact screenshot matching is the default visual gate. Diagnostic metrics never soften a configured acceptance threshold. Missing evidence, empty structured evidence, unmatched states, mismatched dimensions, or missing behavioral keyboard results are failures.
+The verifier compares screenshot bytes/pixels, dimensions, differing-pixel ratio/bounds, regional differences, mean SSIM and mean absolute color delta; visible-control identity, role, label/text, accessibility state, geometry, disabled/expanded/value state, exposed component style; behavioral keyboard outcomes; ERPNext business outcomes; and performance evidence. Exact screenshot matching remains the default same-renderer visual gate. Cross-renderer browser/native states may explicitly opt into `cross-renderer-perceptual` acceptance in `registry/screens.json` because browser and native font rasterization cannot be byte-identical; that mode still fails missing dimensions, structural/layout regressions and color/typography/geometry mismatches, while exact pixel metrics remain in the report. Missing evidence, empty structured evidence, unmatched states, mismatched dimensions, or missing behavioral keyboard results are failures.
 
 Harness self-tests use synthetic evidence and must pass after every verifier change:
 
@@ -79,7 +79,7 @@ Screen agents own only their screen slice under `owner_scope`; shared edits belo
 - catalog storage/search: `desktop-frontend/crates/khitmee-catalog`
 - migration registry primitives: `desktop-frontend/crates/migration-core`
 - verification harnesses: `desktop-frontend/tools`
-- design tokens/widgets: the shared section of `crates/khitmee-desktop/ui/app.slint`
+- design tokens/widgets: `crates/khitmee-desktop/ui/theme.slint` and `crates/khitmee-desktop/ui/design-system.slint`
 
 A screen may move to `verified` only after all evidence kinds exist. Shared-component changes require rerun of every `regression-locked` screen.
 
