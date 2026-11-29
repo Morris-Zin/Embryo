@@ -435,7 +435,7 @@ class ProfileBudgetTest(unittest.TestCase):
         self.assertIn("upstream backend-server", template)
         for zone in ("adr4_cashier_write", "adr4_cashier_search", "adr4_general", "adr4_login_conn", "adr4_login_rate"):
             self.assertIn(zone, template)
-        self.assertIn("limit_conn adr4_cashier_write 2;", template)
+        self.assertEqual(2, template.count("include /tmp/khitmee-voucher-write-limit.inc;"))
         self.assertIn("limit_conn adr4_cashier_search 1;", template)
         self.assertIn("limit_conn adr4_general 1;", template)
         self.assertIn("limit_req zone=adr4_login_rate burst=6 nodelay;", template)
@@ -462,6 +462,30 @@ class ProfileBudgetTest(unittest.TestCase):
             "$upstream_pool",
         ):
             self.assertIn(variable, main_conf)
+
+    @unittest.skipUnless(sys.platform != "win32" and shutil.which("bash"), "needs POSIX bash")
+    def test_guest_voucher_write_cap_renders_default_and_override(self):
+        script = DOCKER_DIR.parent / "scripts" / "guest_nginx_entrypoint.sh"
+        template = (DOCKER_DIR / "nginx-frappe-guest.conf.template").read_text(encoding="utf-8")
+        include_directive = "include /tmp/khitmee-voucher-write-limit.inc;"
+        env = dict(os.environ)
+        env.pop("KHITMEE_VOUCHER_WRITE_CAP", None)
+        for override, expected in ((None, 2), ("3", 3)):
+            with self.subTest(override=override):
+                if override is not None:
+                    env["KHITMEE_VOUCHER_WRITE_CAP"] = override
+                include = subprocess.check_output(["bash", str(script), "--render"], env=env, text=True)
+                rendered = template.replace(include_directive, include.strip())
+                writes = re.findall(r"limit_conn adr4_cashier_write ([0-9]+);", rendered)
+                self.assertEqual([str(expected)] * 2, writes)
+                self.assertEqual(1, rendered.count("zone=adr4_cashier_write:1m"))
+                self.assertIn("limit_conn adr4_cashier_search 1;", rendered)
+        env["KHITMEE_VOUCHER_WRITE_CAP"] = "4"
+        rejected = subprocess.run(
+            ["bash", str(script), "--render"], env=env, capture_output=True, text=True, check=False
+        )
+        self.assertEqual(2, rejected.returncode)
+        self.assertEqual("", rejected.stdout)
 
     def test_guest_cgroup_scripts_cover_cpuset_limits_and_process_tree_membership(self):
         setup = (DOCKER_DIR.parent / "scripts" / "guest_cgroup_setup.sh").read_text(encoding="utf-8")

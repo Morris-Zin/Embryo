@@ -27,6 +27,7 @@ for an opt-in database A/B run. The default mariadb:11.8 image is unchanged.
 For --profile 2gb-guest, CASHIER_GUNICORN_WORKERS/CASHIER_GUNICORN_THREADS
 and GENERAL_GUNICORN_WORKERS may be exported or set in .env; ADR defaults are
 1x3 gthread cashier workers/threads and one sync general worker.
+KHITMEE_VOUCHER_WRITE_CAP defaults to 2. Set it to 3 for the ADR 0006 experiment.
 EOF_USAGE
 }
 
