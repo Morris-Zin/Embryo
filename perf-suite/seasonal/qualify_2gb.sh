@@ -178,7 +178,11 @@ lease_cli() {
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RUN_ID="qualify-${RUNTIME_PROFILE}-cap${WRITE_CAP}-${STEADY_RATE:-$SEASONAL_PROFILE_VALUE}-${STAMP}"
 ARTIFACT_DIR="$PERF_ROOT/results/${RUN_ID}"
-mkdir -p "$ARTIFACT_DIR"
+mkdir -p "$PERF_ROOT/results"
+if ! mkdir "$ARTIFACT_DIR"; then
+  echo "Could not create a fresh qualification evidence directory: $ARTIFACT_DIR" >&2
+  exit 2
+fi
 exec > >(tee -a "$ARTIFACT_DIR/qualify.log") 2>&1
 
 echo "[$STAMP] seasonal qualification run $RUN_ID"
