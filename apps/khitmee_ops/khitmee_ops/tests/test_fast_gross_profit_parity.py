@@ -4,6 +4,7 @@ import sqlite3
 import sys
 import types
 import unittest
+from contextlib import nullcontext
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -1221,8 +1222,7 @@ class TestPass3ReturnedInvoiceScoping(unittest.TestCase):
 		generator._scoped_invoice_ids = ("SI-1",)
 		generator._export_scope = scope
 
-		def run_returns(query):
-			self.assertEqual(query.wheres[1].value, ("return_against", ["SI-1"]))
+		def run_returns():
 			cursor = db.execute(
 				"""SELECT name, return_against, item_code, sales_invoice_item, stock_qty AS qty, base_net_amount AS base_amount
 				FROM `tabSales Invoice` JOIN `tabSales Invoice Item` ON parent = name
@@ -1230,25 +1230,19 @@ class TestPass3ReturnedInvoiceScoping(unittest.TestCase):
 				("SI-1",),
 			)
 			fields = [column[0] for column in cursor.description]
-			return [AttrDict(zip(fields, row, strict=True)) for row in cursor]
+			return (AttrDict(zip(fields, row, strict=True)) for row in cursor)
 
-		def scoped_sql(sql, params, as_dict=False):
-			self.assertEqual(params, ["Company", "2026-01-01", "2026-01-31", "SI-1"])
-			cursor = db.execute(sql.replace("%s", "?"), params)
-			fields = [column[0] for column in cursor.description]
-			rows = [AttrDict(zip(fields, row, strict=True)) for row in cursor]
-			self.assertEqual([(row.name, row.qty, row.base_amount) for row in rows if row.hidden_return], [
-				("RET-HIDDEN", -2, -50),
-			])
-			return rows
+		def scoped_sql(sql, params):
+			self.assertEqual(params, ["RET-HIDDEN", "RET-SHOWN"])
+			return [name for (name,) in db.execute(sql.replace("%s", "?"), params)]
 
 		generator.allocate_legacy_return_items = lambda: None
-		generator._run_invoice_query = run_returns
+		generator._iter_stock_linked_returns = run_returns
 		frappe_stub = types.SimpleNamespace(
 			_dict=AttrDict, qb=types.SimpleNamespace(DocType=FakeQBTable, from_=FakeQBQuery),
 			session=types.SimpleNamespace(user=actor),
 			permissions=types.SimpleNamespace(build_match_conditions=lambda doctype, user: predicate),
-			db=types.SimpleNamespace(sql=scoped_sql),
+			db=types.SimpleNamespace(sql_list=scoped_sql),
 		)
 		with patch.object(fast_gross_profit, "frappe", frappe_stub), patch.object(eligibility, "frappe", frappe_stub):
 			generator.get_returned_invoice_items()
@@ -1283,16 +1277,16 @@ class TestPass3ReturnedInvoiceScoping(unittest.TestCase):
 			with self.subTest(actor=actor):
 				self.assertEqual(self._lookup_linked_returns("Invoice", actor, predicate), stock)
 
-	def test_restricted_linked_return_detection_uses_one_query_per_256_parents(self):
+	def test_restricted_linked_return_visibility_uses_one_query_per_256_return_names(self):
 		generator = FastGrossProfitGenerator.__new__(FastGrossProfitGenerator)
 		generator.filters = AttrDict(company="Company", from_date="2026-01-01", to_date="2026-01-31")
 		parents = [f"SI-{index:04d}" for index in range(273)]
-		db = types.SimpleNamespace(sql=lambda *args, **kwargs: [])
+		db = types.SimpleNamespace(sql_list=lambda *args, **kwargs: [])
 		with patch.object(fast_gross_profit, "frappe", types.SimpleNamespace(db=db)), patch.object(
-			db, "sql", wraps=db.sql
+			db, "sql_list", wraps=db.sql_list
 		) as sql:
-			generator._read_restricted_linked_returns(parents, "owner = 'actor'", None)
-		self.assertEqual([call.args[1][3:] for call in sql.call_args_list], [parents[:256], parents[256:]])
+			generator._visible_linked_return_names(set(parents), "owner = 'actor'")
+		self.assertEqual([call.args[1] for call in sql.call_args_list], [parents[:256], parents[256:]])
 
 	def test_hidden_legacy_return_flags_only_the_line_with_a_different_fold(self):
 		generator = FastGrossProfitGenerator.__new__(FastGrossProfitGenerator)
@@ -1329,39 +1323,28 @@ class TestPass3ReturnedInvoiceScoping(unittest.TestCase):
 		self.assertEqual(generator.returned_invoices, {})
 		self.assertEqual(generator.legacy_returned_invoices, {})
 
-	def test_returned_invoice_query_is_scoped_to_selected_parent_invoices(self):
-		tables = {}
-		queries = []
+	def test_stock_return_query_has_only_stock_date_and_company_predicates(self):
+		query = FakeQBQuery(FakeQBTable("Sales Invoice"))
+		def run(**kwargs):
+			self.assertEqual(kwargs, {"as_dict": 1, "as_iterator": True})
+			return iter([AttrDict(name="R1", return_against="SI-1", item_code="ITEM"),
+				AttrDict(name="R2", return_against="OTHER", item_code="ITEM")])
 
-		def doc_type(name):
-			return tables.setdefault(name, FakeQBTable(name))
-
-		def from_(table):
-			query = FakeQBQuery(table)
-			queries.append(query)
-			return query
-
+		query.run = run
 		generator = FastGrossProfitGenerator.__new__(FastGrossProfitGenerator)
-		generator.si_list = [AttrDict(parent="SI-2"), AttrDict(parent="SI-1"), AttrDict(parent=None)]
+		generator.si_list = [AttrDict(parent="SI-1")]
 		generator.filters = AttrDict(company="Company", from_date="2026-01-01", to_date="2026-01-31")
-		generator._hints_enabled = lambda: True
 		generator._linked_return_match_conditions = ""
-		generator._run_invoice_query = lambda query: []
-
-		old_frappe = fast_gross_profit.frappe
-		fast_gross_profit.frappe = types.SimpleNamespace(
-			_dict=AttrDict,
-			qb=types.SimpleNamespace(DocType=doc_type, from_=from_),
-		)
-		try:
+		with patch.object(fast_gross_profit, "frappe", types.SimpleNamespace(
+			_dict=AttrDict, qb=types.SimpleNamespace(DocType=FakeQBTable, from_=lambda _: query),
+			db=types.SimpleNamespace(unbuffered_cursor=nullcontext),
+		)):
 			generator.get_returned_invoice_items()
-		finally:
-			fast_gross_profit.frappe = old_frappe
 
-		self.assertEqual(len(queries), 1)
-		self.assertEqual(queries[0].force_indexes, [SI_IDX])
-		self.assertEqual(queries[0].wheres[1].kind, "isin")
-		self.assertEqual(queries[0].wheres[1].value, ("return_against", ["SI-1", "SI-2"]))
+		self.assertEqual(query.force_indexes, [])
+		self.assertEqual(len(query.wheres), 2)
+		self.assertEqual(query.wheres[1].value, ("company", "Company"))
+		self.assertEqual(list(generator.legacy_returned_invoices), ["SI-1"])
 
 
 class TestFrozenContributionContracts(unittest.TestCase):
@@ -1617,102 +1600,29 @@ class TestTwoPhaseInvoiceOrdering(unittest.TestCase):
 
 
 class TestReturnedInvoiceContractFixes(unittest.TestCase):
-	def test_return_lookup_preserves_per_invoice_row_order_and_visibility_across_batch_sizes(self):
-		parents = [f"SI-{index:04d}" for index in range(260)]
-		db = sqlite3.connect(":memory:")
-		self.addCleanup(db.close)
-		db.executescript(
-			"""
-			CREATE TABLE invoice (name, customer, posting_order);
-			CREATE TABLE returned (name, return_against, item_code, sales_invoice_item, qty, base_amount);
-			INSERT INTO returned VALUES
-				('R1', 'SI-0000', 'ITEM', 'LINE-1', -1, -10.50),
-				('R2', 'SI-0000', 'ITEM', 'LINE-1', -2, -21.00),
-				('R3', 'SI-0000', 'ITEM', NULL, -1, -10.25),
-				('R4', 'SI-0259', 'ITEM', NULL, -1, -10.75),
-				('R5', 'SI-0259', 'ITEM', 'LINE-2', -2, -21.50);
-			"""
-		)
-		db.executemany(
-			"INSERT INTO invoice VALUES (?, ?, ?)",
-			[(name, "restricted" if index < 259 else "hidden", index) for index, name in enumerate(parents)],
-		)
-
-		def run_returns(parent_chunk):
-			placeholders = ", ".join("?" for _ in parent_chunk)
-			rows = db.execute(
-				f"SELECT * FROM returned WHERE return_against IN ({placeholders})",
-				parent_chunk,
-			)
-			fields = [description[0] for description in rows.description]
-			return [AttrDict(zip(fields, row)) for row in rows]
-
-		batched = fast_gross_profit.batched
-		for visibility, expected_parents in (("%", {"SI-0000", "SI-0259"}), ("restricted", {"SI-0000"})):
-			generator = FastGrossProfitGenerator.__new__(FastGrossProfitGenerator)
-			generator.si_list = [
-				AttrDict(parent=name)
-				for (name,) in db.execute(
-					"SELECT name FROM invoice WHERE customer LIKE ? ORDER BY posting_order DESC", (visibility,)
+	def test_legacy_returns_keep_stock_order_after_scope_and_visibility_filtering(self):
+		for prices in ((-10, -30), (-30, -10)):
+			with self.subTest(stock_order=prices):
+				generator = FastGrossProfitGenerator.__new__(FastGrossProfitGenerator)
+				generator.si_list = [AttrDict(parent="SI-1")]
+				generator._linked_return_match_conditions = "restricted"
+				rows = [
+					AttrDict(name="R1", return_against="SI-1", item_code="ITEM", base_amount=prices[0]),
+					AttrDict(name="OTHER", return_against="SI-2", item_code="ITEM", base_amount=-90),
+					AttrDict(name="HIDDEN", return_against="SI-1", item_code="ITEM", base_amount=-70),
+					AttrDict(name="R2", return_against="SI-1", item_code="ITEM", base_amount=prices[1]),
+				]
+				generator._iter_stock_linked_returns = lambda: (row for row in rows)
+				generator._visible_linked_return_names = lambda *_: {"R2", "R1"}
+				stock_order = []
+				generator.allocate_legacy_return_items = lambda: stock_order.extend(
+					row.name for row in generator.legacy_returned_invoices["SI-1"]["ITEM"]
 				)
-			]
-			generator._build_returned_invoice_query = tuple
-			generator._linked_return_match_conditions = ""
-			generator._run_invoice_query = run_returns
-			with patch.object(fast_gross_profit, "frappe", types.SimpleNamespace(_dict=AttrDict)):
-				baseline = None
-				for size in (len(parents), 16, 64, 256):
-					with self.subTest(visibility=visibility, size=size), patch.object(
-						fast_gross_profit, "batched", lambda values, _: batched(values, size)
-					):
-						generator.get_returned_invoice_items()
-						actual = (generator.returned_invoices, generator.legacy_returned_invoices)
-						if baseline is None:
-							baseline = actual
-						self.assertEqual(actual, baseline)
-						self.assertEqual(set(actual[0]), expected_parents)
-						self.assertEqual(set(actual[1]), expected_parents)
-						self.assertEqual([row.name for row in actual[0]["SI-0000"]["LINE-1"]], ["R1", "R2"])
-						self.assertEqual([row.name for row in actual[1]["SI-0000"]["ITEM"]], ["R3"])
-
-	def test_returned_invoice_parents_are_fetched_in_chunks_of_one_thousand(self):
-		queries = []
-
-		def doc_type(name):
-			return FakeQBTable(name)
-
-		def from_(table):
-			query = FakeQBQuery(table)
-			queries.append(query)
-			return query
-
-		generator = FastGrossProfitGenerator.__new__(FastGrossProfitGenerator)
-		generator.si_list = [AttrDict(parent=f"SI-{index:04d}") for index in range(1001)]
-		generator.filters = AttrDict(company="Company", from_date="2026-01-01", to_date="2026-01-31")
-		generator._hints_enabled = lambda: False
-		generator._linked_return_match_conditions = ""
-		generator._run_invoice_query = lambda query: []
-
-		old_frappe = fast_gross_profit.frappe
-		old_standard = fast_gross_profit.standard_gross_profit
-		fast_gross_profit.frappe = types.SimpleNamespace(
-			_dict=AttrDict,
-			qb=types.SimpleNamespace(DocType=doc_type, from_=from_),
-		)
-		fast_gross_profit.standard_gross_profit = types.SimpleNamespace(
-			build_match_conditions=lambda doctype: (_ for _ in ()).throw(
-				AssertionError("in-date return detail lookup must omit match conditions")
-			)
-		)
-		try:
-			generator.get_returned_invoice_items()
-		finally:
-			fast_gross_profit.frappe = old_frappe
-			fast_gross_profit.standard_gross_profit = old_standard
-
-		self.assertEqual(len(queries), 2)
-		self.assertEqual(len(queries[0].wheres[1].value[1]), 1000)
-		self.assertEqual(len(queries[1].wheres[1].value[1]), 1)
+				with patch.object(fast_gross_profit, "frappe", types.SimpleNamespace(_dict=AttrDict)):
+					generator.get_returned_invoice_items()
+				self.assertEqual(stock_order, ["R1", "HIDDEN", "R2"])
+				visible = generator.legacy_returned_invoices["SI-1"]["ITEM"]
+				self.assertEqual(tuple(row.base_amount for row in visible), prices)
 
 
 class TestPass3ChunkedVoucherSleProcessing(unittest.TestCase):

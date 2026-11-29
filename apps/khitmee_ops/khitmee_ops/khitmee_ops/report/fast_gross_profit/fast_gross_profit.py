@@ -8,6 +8,7 @@ import math
 import re
 import sys
 from collections import OrderedDict
+from contextlib import closing
 from typing import Literal, TypedDict
 
 try:
@@ -1914,15 +1915,14 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 			self._linked_dn_parent_invoices.update(invoice_chunk)
 		return sorted(parent for parent in self._linked_dn_parents if parent)
 
-	def _build_returned_invoice_query(self, parent_chunk):
+	def _iter_stock_linked_returns(self):
+		# Keep the v16 Gross Profit SELECT unchanged. An unordered result can
+		# change its legacy allocation when a predicate, hint or LIMIT is added.
 		si = frappe.qb.DocType("Sales Invoice")
 		si_item = frappe.qb.DocType("Sales Invoice Item")
-		invoice_query = frappe.qb.from_(si)
-		if self._hints_enabled():
-			invoice_query = invoice_query.force_index(SI_IDX)
-
 		query = (
-			invoice_query.inner_join(si_item)
+			frappe.qb.from_(si)
+			.inner_join(si_item)
 			.on(si.name == si_item.parent)
 			.select(
 				si.name,
@@ -1937,12 +1937,12 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 				& (si.is_return == 1)
 				& si.posting_date.between(self.filters.from_date, self.filters.to_date)
 			)
-			.where(si.return_against.isin(parent_chunk))
 		)
 
 		if self.filters.company:
 			query = query.where(si.company == self.filters.company)
-		return query
+		with frappe.db.unbuffered_cursor():
+			yield from query.run(as_dict=1, as_iterator=True)
 
 	def _get_linked_return_match_conditions(self):
 		if (scope := getattr(self, "_export_scope", None)) is not None:
@@ -1954,29 +1954,29 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 		return self._linked_return_match_conditions
 
 	def get_returned_invoice_items(self):
-		parents = sorted({row.parent for row in self.si_list if row.get("parent")})
-		if not parents:
-			self.returned_invoices = frappe._dict()
-			self.legacy_returned_invoices = frappe._dict()
-			return
-
-		match_conditions = self._get_linked_return_match_conditions()
-		row_limit = getattr(self, "_invoice_row_limit", None)
-		if match_conditions:
-			returned_invoices = self._read_restricted_linked_returns(parents, match_conditions, row_limit)
-		else:
-			returned_invoices = []
-			for parent_chunk in batched(parents, 1000):
-				query = self._build_returned_invoice_query(parent_chunk)
-				if row_limit is not None:
-					query = query.limit(row_limit - len(returned_invoices) + 1)
-				returned_invoices.extend(self._run_invoice_query(query) or [])
-				if row_limit is not None and len(returned_invoices) > row_limit:
-					raise InvoiceBatchTooLarge()
-
 		self.returned_invoices = frappe._dict()
 		self.legacy_returned_invoices = frappe._dict()
-		hidden = [inv for inv in returned_invoices if inv.get("hidden_return")]
+		parents = {row.parent for row in self.si_list if row.get("parent")}
+		if not parents:
+			return
+
+		returned_invoices = []
+		row_limit = getattr(self, "_invoice_row_limit", None)
+		with closing(self._iter_stock_linked_returns()) as stock_rows:
+			for inv in stock_rows:
+				if inv.return_against in parents:
+					returned_invoices.append(inv)
+					if row_limit is not None and len(returned_invoices) > row_limit:
+						raise InvoiceBatchTooLarge()
+
+		match_conditions = self._get_linked_return_match_conditions()
+		hidden = []
+		if match_conditions and returned_invoices:
+			visible = self._visible_linked_return_names({inv.name for inv in returned_invoices}, match_conditions)
+			for inv in returned_invoices:
+				if inv.name not in visible:
+					inv["hidden_return"] = True
+					hidden.append(inv)
 		if (scope := getattr(self, "_export_scope", None)) is not None:
 			scope.include(inv.name for inv in returned_invoices if not inv.get("hidden_return"))
 			scope.include_hidden(inv.name for inv in hidden)
@@ -2001,35 +2001,17 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 			inv.sales_invoice_item or inv.item_code, []
 		).append(inv)
 
-	def _read_restricted_linked_returns(self, parents, match_conditions, row_limit):
+	def _visible_linked_return_names(self, names, match_conditions):
 		from khitmee_ops.profit_summary.eligibility import SALES_INVOICE_SCOPE_BATCH_SIZE
 
-		# Limit each query by the parent batch. Hidden inputs stay in the comparison fold.
-		rows = []
-		limit_sql = "LIMIT %s" if row_limit is not None else ""
-		for chunk in batched(parents, SALES_INVOICE_SCOPE_BATCH_SIZE):
+		visible = set()
+		for chunk in batched(sorted(names), SALES_INVOICE_SCOPE_BATCH_SIZE):
 			placeholders = ", ".join(["%s"] * len(chunk))
-			params = [self.filters.company, self.filters.from_date, self.filters.to_date, *chunk]
-			if row_limit is not None:
-				params.append(row_limit - len(rows) + 1)
-			rows.extend(frappe.db.sql(
-				f"""
-			SELECT si.name, si.return_against, sii.item_code, sii.sales_invoice_item,
-				visible.name IS NULL AS hidden_return,
-				sii.stock_qty AS qty, sii.base_net_amount AS base_amount
-			FROM `tabSales Invoice` si
-			JOIN `tabSales Invoice Item` sii ON sii.parent = si.name
-			LEFT JOIN (SELECT name FROM `tabSales Invoice` WHERE ({match_conditions})) visible ON visible.name = si.name
-			WHERE si.company = %s AND si.docstatus = 1 AND si.is_return = 1
-				AND si.posting_date BETWEEN %s AND %s AND si.return_against IN ({placeholders})
-			{limit_sql}
-				""",
-				params,
-				as_dict=True,
+			visible.update(frappe.db.sql_list(
+				f"SELECT name FROM `tabSales Invoice` WHERE name IN ({placeholders}) AND ({match_conditions})",
+				chunk,
 			))
-			if row_limit is not None and len(rows) > row_limit:
-				raise InvoiceBatchTooLarge()
-		return rows
+		return visible
 
 	def _fold_linked_returns(self, row, sales_invoice_item):
 		full_returns = getattr(self, "_returns_with_hidden", None)
