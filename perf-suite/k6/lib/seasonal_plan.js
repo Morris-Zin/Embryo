@@ -170,6 +170,10 @@ export function seasonalSettings(env) {
     detailReportName: env.SEASONAL_DETAIL_REPORT || 'Fast Gross Profit',
     requireRetryEvidence: String(env.SEASONAL_REQUIRE_RETRY_EVIDENCE || '1').toLowerCase() !== '0',
     baselineOnly: String(env.SEASONAL_BASELINE_ONLY || '0').toLowerCase() === '1',
+    regularVouchersPerMinute: envNumber(env, 'SEASONAL_REGULAR_VOUCHERS_PER_MINUTE', 88),
+    backgroundSaleMinLines: Math.max(1, Math.floor(envNumber(env, 'SEASONAL_BACKGROUND_SALE_MIN_LINES', 100))),
+    saleStatusPollIntervalMs: Math.max(100, envNumber(env, 'SEASONAL_SALE_STATUS_POLL_INTERVAL_MS', 1000)),
+    saleStatusTimeoutMs: Math.max(1000, envNumber(env, 'SEASONAL_SALE_STATUS_TIMEOUT_MS', 45000)),
   };
 }
 
@@ -307,6 +311,20 @@ export function seasonalReportWindows(env, context) {
   return windows;
 }
 
+function ratioReduced(numerator, denominator) {
+  const divisor = gcd(numerator, denominator);
+  return [numerator / divisor, denominator / divisor];
+}
+
+function ratioMultiplied(left, right) {
+  return ratioReduced(left[0] * right[0], left[1] * right[1]);
+}
+
+function regularRateRatio(settings) {
+  const target = decimalToRatio(String(settings.regularVouchersPerMinute));
+  return ratioReduced(target[0], target[1] * 88);
+}
+
 export function buildSegments(settings) {
   const segments = [];
   let cursor = 0;
@@ -327,14 +345,16 @@ export function buildSegments(settings) {
     });
     cursor += durationSeconds;
   }
-  add('baseline', 'baseline', settings.baselineDuration, 1, 1, 0);
+  const baseRatio = regularRateRatio(settings);
+  add('baseline', 'baseline', settings.baselineDuration, baseRatio[0], baseRatio[1], 0);
   if (!settings.baselineOnly) {
-    add('margin', 'margin', settings.marginDuration, 5, 4, 0);
+    const marginRatio = ratioReduced(baseRatio[0] * 5, baseRatio[1] * 4);
+    add('margin', 'margin', settings.marginDuration, marginRatio[0], marginRatio[1], 0);
     settings.overloadMultipliers.forEach((multiplier, index) => {
-      const [num, den] = decimalToRatio(multiplier);
-      add(`overload_${index + 1}`, 'overload', settings.overloadStepDuration, num, den, multiplier);
+      const overloadRatio = ratioMultiplied(baseRatio, decimalToRatio(multiplier));
+      add(`overload_${index + 1}`, 'overload', settings.overloadStepDuration, overloadRatio[0], overloadRatio[1], multiplier);
     });
-    add('recovery', 'recovery', settings.recoveryDuration, 1, 1, 0);
+    add('recovery', 'recovery', settings.recoveryDuration, baseRatio[0], baseRatio[1], 0);
   }
   return { segments, totalDurationSeconds: cursor };
 }
@@ -714,6 +734,10 @@ export function publicPlanConfig(plan) {
     run_prefix: plan.runPrefix,
     managers_enabled: plan.settings.enableManagers,
     export_enabled: plan.settings.enableExport,
+    regular_vouchers_per_minute: plan.settings.regularVouchersPerMinute,
+    background_sale_min_lines: plan.settings.backgroundSaleMinLines,
+    sale_status_poll_interval_ms: plan.settings.saleStatusPollIntervalMs,
+    sale_status_timeout_ms: plan.settings.saleStatusTimeoutMs,
     actors: publicActors(plan.actors),
     report_windows: plan.reportWindows,
     total_duration_seconds: plan.totalDurationSeconds,

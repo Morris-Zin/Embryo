@@ -30,7 +30,7 @@ PROJECT = "khitmee-perf"
 # rejecting disjoint request-id streams or systematically unparsed app logs.
 MIN_JOIN_RATIO = 0.95
 HTTP_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
-EXPECTED_ENDPOINT_CLASSES = ["cashier_submit", "search", "login/bootstrap", "manager_summary", "manager_detail", "manager_export"]
+EXPECTED_ENDPOINT_CLASSES = ["cashier_submit", "cashier_status", "search", "login/bootstrap", "manager_summary", "manager_detail", "manager_export"]
 WINDOW_FILTER_TOLERANCE_SECONDS = 1.0
 
 
@@ -237,7 +237,7 @@ def join_rows(nginx_rows, gunicorn_rows):
 
 
 def endpoint_summary(joined):
-    classes = ["cashier_submit", "search", "login/bootstrap", "manager_summary", "manager_detail", "manager_export", "unclassified"]
+    classes = ["cashier_submit", "cashier_status", "search", "login/bootstrap", "manager_summary", "manager_detail", "manager_export", "unclassified"]
     result = {}
     for endpoint_class in classes:
         rows = [row for row in joined if (row.get("endpoint_class") or "unclassified") == endpoint_class]
@@ -363,6 +363,25 @@ def filter_rows_to_window(rows, measured_start, measured_end, tolerance_seconds=
         else:
             excluded += 1
     return scoped, excluded
+
+
+def required_endpoint_classes(k6_log, expected_counts):
+    """cashier_status is mandatory only for ADR-0008-aware runs.
+
+    Older real fixtures predate background posting and remain useful regression
+    fixtures for the join machinery.  New runs advertise background_sale_min_lines
+    in the public config; once present, a missing status-poll denominator fails closed.
+    """
+    required = [endpoint_class for endpoint_class in EXPECTED_ENDPOINT_CLASSES if endpoint_class != "cashier_status"]
+    background_enabled = False
+    try:
+        config = verify_run.parse_events(k6_log).get("config") or {}
+        background_enabled = int(config.get("background_sale_min_lines") or 0) >= 100
+    except Exception:
+        background_enabled = False
+    if background_enabled or int(expected_counts.get("cashier_status") or 0) > 0:
+        required.append("cashier_status")
+    return required
 
 
 def endpoint_coverage(joined, expected_counts, minimum_ratio=MIN_JOIN_RATIO, required_classes=()):
@@ -520,7 +539,7 @@ def cmd_finish(args):
     except Exception:
         k6_summary = {}
     expected_counts = k6_endpoint_counts(k6_summary)
-    coverage = endpoint_coverage(joined, expected_counts, required_classes=EXPECTED_ENDPOINT_CLASSES)
+    coverage = endpoint_coverage(joined, expected_counts, required_classes=required_endpoint_classes(args.k6_log, expected_counts))
     window = nginx_window_coverage(nginx_rows, measured_start, measured_end)
     coverage_problems = []
     if not expected_counts:

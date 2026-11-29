@@ -13,15 +13,20 @@ import math
 import sys
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "seasonal"))
 import verify_run  # noqa: E402
+import background_posting  # noqa: E402
 
 import evaluate_run as base  # noqa: E402
 
 SEARCH_P95_MS = 300.0
 SUBMIT_P95_MS = 1500.0
+LARGE_ACCEPTANCE_P95_MS = 1500.0
+LARGE_CONFIRMATION_P95_MS = 10000.0
+LARGE_BASKET_MIN_LINES = 100
 SUMMARY_P95_MS = 500.0
 DETAIL_FIRST_ROWS_P95_MS = 2000.0
 CORE_PHASES = ("baseline", "margin", "recovery")
@@ -153,7 +158,7 @@ def voucher_latency_gate(events):
             if voucher_type == "sale":
                 # Basket classes are independent acceptance populations. Pooling
                 # them lets the dominant 10-line class mask a slow 50-line class.
-                shapes = [(10, "sale/10-lines"), (50, "sale/50-lines"), (200, "sale/200-lines")]
+                shapes = [(10, "sale/10-lines"), (50, "sale/50-lines")]
             else:
                 shapes = [(50, voucher_type)]
             for line_count, group in shapes:
@@ -166,6 +171,88 @@ def voucher_latency_gate(events):
                 ]
                 rows.append({"phase": phase, "group": group, "count": len(durations), "p95": percentile(durations, 0.95)})
     return latency_gate("Cashier submit-to-confirmation p95", rows, SUBMIT_P95_MS)
+
+
+def large_basket_latency_gate(name, events, summary, metric_name, threshold_ms):
+    starts = background_posting.large_sale_start_events(events, LARGE_BASKET_MIN_LINES)
+    metric_rows = background_posting.large_basket_metric_rows(summary, metric_name, LARGE_BASKET_MIN_LINES)
+    line_counts = sorted({int(start.get("line_count") or 0) for start in starts.values()} | {row["line_count"] for row in metric_rows})
+    lookup = {(row["phase"], row["line_count"]): row for row in metric_rows}
+    rows = []
+    for phase in CORE_PHASES:
+        for line_count in line_counts:
+            row = lookup.get((phase, line_count), {"count": 0, "p95": None})
+            rows.append({"phase": phase, "group": f"sale/{line_count}-lines", "count": int(row.get("count") or 0), "p95": row.get("p95")})
+    if not rows:
+        rows = [{"phase": phase, "group": "sale/large", "count": 0, "p95": None} for phase in CORE_PHASES]
+    failures = []
+    parts = []
+    for row in rows:
+        parts.append(f"{row['phase']}/{row['group']}: {fmt_ms(row['p95'])} (n={row['count']})")
+        if row["count"] < 1 or row["p95"] is None or row["p95"] > threshold_ms:
+            failures.append(f"{row['phase']}/{row['group']}")
+    return Gate(
+        name,
+        "PASS" if not failures else "FAIL",
+        "; ".join(parts),
+        f"p95 <= {threshold_ms:.0f} ms for each large-basket class in baseline/margin/recovery",
+        "failed groups: " + ", ".join(failures) if failures else "",
+    )
+
+
+def background_terminal_correlation_gate(events, verification=None, require_ledger=False):
+    result = background_posting.correlate_background_sales(events, verification=verification, require_ledger=require_ledger, min_lines=LARGE_BASKET_MIN_LINES)
+    accepted = result["counts"].get("accepted", 0)
+    defects = list(result["defects"])
+    if not accepted:
+        defects.append({"kind": "acceptance_missing", "detail": "no large-sale acceptance events observed"})
+    status = "PASS" if accepted and not defects else "FAIL"
+    counts = result["counts"]
+    observed = (
+        f"accepted={accepted}, terminal={counts.get('terminal_events', 0)}, "
+        f"posted={counts.get('terminal_posted', 0)}, failed={counts.get('terminal_failed', 0)}, "
+        f"needs_review={counts.get('terminal_needs_review', 0)}, unresolved={counts.get('unresolved', 0)}"
+    )
+    detail = "; ".join(f"{d.get('kind')}:{d.get('client_voucher_id','')}" for d in defects[:8])
+    return Gate(
+        "Background posting terminal correlation",
+        status,
+        observed,
+        "every accepted large sale reaches exactly one terminal state with matching confirmation/receipt/ledger identity",
+        detail,
+    )
+
+
+def background_queue_gate(events):
+    report = background_posting.queue_report(events, events.get("config") if isinstance(events, dict) else None, LARGE_BASKET_MIN_LINES)
+    if not report["accepted"]:
+        return Gate("Background posting queue drain", "FAIL", "no large-sale acceptance evidence", "queue age/backlog/drain must be reported; no unresolved accepted requests")
+    failures = []
+    if report["unresolved"]:
+        failures.append(f"unresolved accepted requests={report['unresolved']}")
+    if report["drain_time_seconds"] is None:
+        failures.append("drain time could not be measured from scheduled_load_start/measured events")
+    observed = (
+        f"max queue age={report['max_queue_age_seconds'] if report['max_queue_age_seconds'] is not None else 'no data'}s, "
+        f"backlog peak={report['backlog_peak']}, slope={report['backlog_slope_per_minute']:.3f}/min, "
+        f"drain after load={report['drain_time_seconds'] if report['drain_time_seconds'] is not None else 'no data'}s"
+    )
+    return Gate(
+        "Background posting queue drain",
+        "PASS" if not failures else "FAIL",
+        observed,
+        "report queue age/backlog slope/drain; every accepted request terminal within measured window plus drain",
+        "; ".join(failures),
+    )
+
+
+def background_evidence_gates(events, summary, verification=None, require_ledger=False):
+    return [
+        large_basket_latency_gate("Large-basket acceptance p95", events, summary, "acceptance_latency", LARGE_ACCEPTANCE_P95_MS),
+        large_basket_latency_gate("Large-basket confirmation p95", events, summary, "confirmation_latency", LARGE_CONFIRMATION_P95_MS),
+        background_terminal_correlation_gate(events, verification=verification, require_ledger=require_ledger),
+        background_queue_gate(events),
+    ]
 
 
 def discovery_gate(events):
@@ -792,8 +879,11 @@ def overload_failure_gate(events):
     for event in events["events"]:
         if event.get("phase") != "overload":
             continue
-        if event.get("event") == "voucher_complete" and float(event.get("duration_ms") or 0) >= SUBMIT_P95_MS:
-            slow.append(event)
+        if event.get("event") == "voucher_complete":
+            large_sale = event.get("type") == "sale" and int(event.get("line_count") or 0) >= LARGE_BASKET_MIN_LINES
+            threshold = LARGE_CONFIRMATION_P95_MS if large_sale else SUBMIT_P95_MS
+            if float(event.get("duration_ms") or 0) >= threshold:
+                slow.append(event)
         if event.get("event") == "search_complete" and float(event.get("duration_ms") or 0) >= SEARCH_P95_MS:
             slow.append(event)
     if rejects or slow:
@@ -819,7 +909,13 @@ def recovery_gate(events):
         if event.get("phase") == "recovery" and event.get("event") in {"voucher_reject", "voucher_unknown", "search_reject"}
     ]
     rows = []
-    completes = [event for event in events["events"] if event.get("event") == "voucher_complete" and event.get("phase") == "recovery"]
+    completes = [
+        event
+        for event in events["events"]
+        if event.get("event") == "voucher_complete"
+        and event.get("phase") == "recovery"
+        and not (event.get("type") == "sale" and int(event.get("line_count") or 0) >= LARGE_BASKET_MIN_LINES)
+    ]
     searches = [event for event in events["events"] if event.get("event") == "search_complete" and event.get("phase") == "recovery"]
     rows.append({"phase": "recovery", "group": "vouchers", "count": len(completes), "p95": percentile([e.get("duration_ms") for e in completes], 0.95)})
     rows.append({"phase": "recovery", "group": "searches", "count": len(searches), "p95": percentile([e.get("duration_ms") for e in searches], 0.95)})
@@ -976,15 +1072,24 @@ def approved_margin_rate_gate(events):
         return Gate("Approved margin/recovery offered rates", "NO DATA", "missing phase config", "baseline/recovery 1x; margin 1.25x; overload >1x")
     failures = []
     observed = []
-    expected_scales = {"baseline": (1, 1), "margin": (5, 4), "recovery": (1, 1)}
+    configured_rate = config.get("regular_vouchers_per_minute", 88)
+    try:
+        base_scale = Fraction(str(configured_rate)) / Fraction(88, 1)
+    except (ValueError, ZeroDivisionError):
+        base_scale = Fraction(1, 1)
+    if base_scale <= 0:
+        base_scale = Fraction(1, 1)
+    expected_scales = {"baseline": base_scale, "margin": base_scale * Fraction(5, 4), "recovery": base_scale}
     for segment in segments:
         name = str(segment.get("name") or "")
         phase = str(segment.get("phase") or name)
         num, den = scale_ratio(segment)
         scale = num / den
-        if phase in expected_scales and (num, den) != expected_scales[phase]:
-            failures.append(f"{name}: scale {num}/{den}, expected {expected_scales[phase][0]}/{expected_scales[phase][1]}")
-        if phase == "overload" and scale <= 1:
+        actual_ratio = Fraction(num, den)
+        if phase in expected_scales and actual_ratio != expected_scales[phase]:
+            expected_ratio = expected_scales[phase]
+            failures.append(f"{name}: scale {num}/{den}, expected {expected_ratio.numerator}/{expected_ratio.denominator}")
+        if phase == "overload" and actual_ratio <= base_scale:
             failures.append(f"{name}: overload scale {scale:g} is not above baseline")
         rates = {
             "regular": rate_per_minute(segment.get("regular_rate")),
@@ -1013,7 +1118,7 @@ def approved_margin_rate_gate(events):
         "Approved margin/recovery offered rates",
         "PASS" if not failures else "FAIL",
         "; ".join(observed),
-        "exact 1x baseline/recovery, 1.25x margin, >1x overload offered rates",
+        f"baseline/recovery {configured_rate}/min, margin 1.25x baseline, overload above baseline",
         "; ".join(failures[:10]),
     )
 
@@ -1024,6 +1129,10 @@ CASHIER_REQUIRED_GATE_NAMES = frozenset({
     "Approved per-minute voucher mix",
     "Approved margin/recovery offered rates",
     "Cashier submit-to-confirmation p95",
+    "Large-basket acceptance p95",
+    "Large-basket confirmation p95",
+    "Background posting terminal correlation",
+    "Background posting queue drain",
     "Six-shop hot-stock contention",
     "Cashier search p95",
     "Independent database correctness",
@@ -1284,6 +1393,7 @@ def evaluate_events(events, k6_summary, *, cashier_only=False):
             per_minute_mix_gate(indexed),
             approved_margin_rate_gate(indexed),
             voucher_latency_gate(indexed),
+            *background_evidence_gates(indexed, summary),
             contention_gate(indexed),
         ]
     )
@@ -1385,7 +1495,7 @@ def render_attribution(lines, attribution):
         "|---|---:|---:|---:|---:|---:|",
     ])
     classes = attribution.get("endpoint_classes") or {}
-    for endpoint_class in ("cashier_submit", "search", "login/bootstrap", "manager_summary", "manager_detail", "manager_export", "unclassified"):
+    for endpoint_class in ("cashier_submit", "cashier_status", "search", "login/bootstrap", "manager_summary", "manager_detail", "manager_export", "unclassified"):
         row = classes.get(endpoint_class)
         if not row:
             continue
@@ -1485,6 +1595,7 @@ def evaluate(args):
     gates.append(per_minute_mix_gate(events))
     gates.append(approved_margin_rate_gate(events))
     gates.append(voucher_latency_gate(events))
+    gates.extend(background_evidence_gates(events, summary, verification=verification, require_ledger=True))
     gates.append(contention_gate(events))
     searches = successful_events(events, "search_complete")
     search_rows = []

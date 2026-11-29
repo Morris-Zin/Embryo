@@ -1,0 +1,134 @@
+{
+  "metrics": {
+    "acceptance_latency{phase:baseline,segment:baseline,voucher_type:sale,line_count:200}": {
+      "contains": "time",
+      "thresholds": {},
+      "type": "trend",
+      "values": {
+        "avg": 644.0,
+        "count": 4,
+        "max": 1104.0,
+        "med": 552.0,
+        "min": 10,
+        "p(90)": 828.0,
+        "p(95)": 920
+      }
+    },
+    "acceptance_latency{phase:margin,segment:margin,voucher_type:sale,line_count:200}": {
+      "contains": "time",
+      "thresholds": {},
+      "type": "trend",
+      "values": {
+        "avg": 1043.0,
+        "count": 4,
+        "max": 1788.0,
+        "med": 894.0,
+        "min": 10,
+        "p(90)": 1341.0,
+        "p(95)": 1490
+      }
+    },
+    "acceptance_latency{phase:recovery,segment:recovery,voucher_type:sale,line_count:200}": {
+      "contains": "time",
+      "thresholds": {},
+      "type": "trend",
+      "values": {
+        "avg": 644.0,
+        "count": 4,
+        "max": 1104.0,
+        "med": 552.0,
+        "min": 10,
+        "p(90)": 828.0,
+        "p(95)": 920
+      }
+    },
+    "confirmation_latency{phase:baseline,segment:baseline,voucher_type:sale,line_count:200}": {
+      "contains": "time",
+      "thresholds": {},
+      "type": "trend",
+      "values": {
+        "avg": 4760.0,
+        "count": 4,
+        "max": 8160.0,
+        "med": 4080.0,
+        "min": 10,
+        "p(90)": 6120.0,
+        "p(95)": 6800
+      }
+    },
+    "confirmation_latency{phase:margin,segment:margin,voucher_type:sale,line_count:200}": {
+      "contains": "time",
+      "thresholds": {},
+      "type": "trend",
+      "values": {
+        "avg": 6965.0,
+        "count": 4,
+        "max": 11940.0,
+        "med": 5970.0,
+        "min": 10,
+        "p(90)": 8955.0,
+        "p(95)": 9950
+      }
+    },
+    "confirmation_latency{phase:recovery,segment:recovery,voucher_type:sale,line_count:200}": {
+      "contains": "time",
+      "thresholds": {},
+      "type": "trend",
+      "values": {
+        "avg": 4760.0,
+        "count": 4,
+        "max": 8160.0,
+        "med": 4080.0,
+        "min": 10,
+        "p(90)": 6120.0,
+        "p(95)": 6800
+      }
+    },
+    "http_reqs{endpoint_class:cashier_status}": {
+      "contains": "events",
+      "thresholds": {},
+      "type": "counter",
+      "values": {
+        "count": 8,
+        "rate": 0.13333333333333333
+      }
+    },
+    "sale_status_polls{phase:baseline,segment:baseline,voucher_type:sale,line_count:200}": {
+      "contains": "events",
+      "thresholds": {},
+      "type": "counter",
+      "values": {
+        "count": 8,
+        "rate": 0.13333333333333333
+      }
+    },
+    "sale_terminal_failure{phase:baseline,segment:baseline,voucher_type:sale,line_count:200,terminal_status:failed,error_code:stock_unavailable}": {
+      "contains": "events",
+      "thresholds": {},
+      "type": "counter",
+      "values": {
+        "count": 1,
+        "rate": 0.016666666666666666
+      }
+    },
+    "sale_terminal_failure{phase:baseline,segment:baseline,voucher_type:sale,line_count:200,terminal_status:needs_review,error_code:needs_review}": {
+      "contains": "events",
+      "thresholds": {},
+      "type": "counter",
+      "values": {
+        "count": 1,
+        "rate": 0.016666666666666666
+      }
+    }
+  },
+  "root_group": {
+    "checks": {},
+    "groups": {},
+    "id": "",
+    "name": "",
+    "path": ""
+  },
+  "setup_data": {
+    "cashier_discovery": true
+  }
+}

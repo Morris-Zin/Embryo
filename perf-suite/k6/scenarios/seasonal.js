@@ -44,13 +44,15 @@ function arrivalScenario(segment, execName, rate, preAllocatedVUs, maxVUs) {
 function buildScenarios() {
   const scenarios = {};
   plan.segments.forEach((segment) => {
-    scenarios[`${segment.name}_vouchers`] = arrivalScenario(
+    const voucherScenario = arrivalScenario(
       segment,
       'voucherWorker',
       segment.regularRate,
       settings.voucherPreAllocatedVus,
       settings.voucherMaxVus
     );
+    voucherScenario.gracefulStop = formatDurationSeconds(Math.ceil(settings.saleStatusTimeoutMs / 1000) + 15);
+    scenarios[`${segment.name}_vouchers`] = voucherScenario;
     scenarios[`${segment.name}_contention`] = arrivalScenario(segment, 'contentionWorker', segment.contentionRate, 1, 2);
     scenarios[`${segment.name}_searches`] = arrivalScenario(
       segment,
@@ -114,11 +116,18 @@ function endpointAttributionThresholds() {
   // k6 materializes tagged submetrics only when a threshold references them.
   // These non-failing counts make the load generator's own per-class HTTP
   // request totals available in the exported summary for attribution coverage.
-  const classes = ['cashier_submit', 'search', 'login/bootstrap', 'manager_summary', 'manager_detail', 'manager_export', 'unclassified'];
+  const classes = ['cashier_submit', 'cashier_status', 'search', 'login/bootstrap', 'manager_summary', 'manager_detail', 'manager_export', 'unclassified'];
   const thresholds = {};
   classes.forEach((endpointClass) => {
     thresholds[`http_reqs{endpoint_class:${endpointClass}}`] = ['count>=0'];
   });
+  thresholds['sale_status_polls{voucher_type:sale,line_count:200}'] = ['count>=0'];
+  thresholds['sale_status_unresolved{voucher_type:sale,line_count:200}'] = ['count>=0'];
+  ['stock_unavailable', 'terms_changed', 'access_denied', 'period_closed', 'validation_failed', 'needs_review', 'unknown'].forEach((code) => {
+    thresholds[`sale_terminal_failure{terminal_status:failed,error_code:${code}}`] = ['count>=0'];
+  });
+  thresholds['sale_terminal_failure{terminal_status:needs_review,error_code:needs_review}'] = ['count>=0'];
+  thresholds['sale_terminal_failure{terminal_status:needs_review,error_code:unknown}'] = ['count>=0'];
   return thresholds;
 }
 
@@ -130,7 +139,8 @@ function phaseThresholds() {
     thresholds[`submit_duration{phase:${phase},voucher_type:transfer}`] = ['p(95)<1500'];
     thresholds[`submit_duration{phase:${phase},voucher_type:purchase_receipt}`] = ['p(95)<1500'];
     thresholds[`submit_duration{phase:${phase},voucher_type:purchase_invoice}`] = ['p(95)<1500'];
-    thresholds[`submit_duration{phase:${phase},voucher_type:sale,line_count:200}`] = ['p(95)<1500'];
+    thresholds[`acceptance_latency{phase:${phase},voucher_type:sale,line_count:200}`] = ['p(95)<=1500'];
+    thresholds[`confirmation_latency{phase:${phase},voucher_type:sale,line_count:200}`] = ['p(95)<=10000'];
     if (settings.enableManagers) {
       thresholds[`seasonal_detail_first_rows_duration{phase:${phase}}`] = ['p(95)<2000'];
       // Manager errors are tagged by endpoint class and phase. Core phases have
@@ -358,6 +368,7 @@ export function setup() {
   if (!performCashierDiscovery(setupSession, plan)) {
     throw new Error('cashier discovery failed against the real login/search path; refusing to start voucher mutation');
   }
+  logSeasonalEvent({ event: 'scheduled_load_start', total_duration_seconds: plan.totalDurationSeconds });
   return { cashier_discovery: true };
 }
 
