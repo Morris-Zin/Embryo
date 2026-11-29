@@ -1,0 +1,256 @@
+name: Autoloop Stack Reconcile
+run-name: "Autoloop Stack Reconcile PR #${{ github.event.pull_request.number || inputs.pr }}"
+
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] trusted default-branch code only; no candidate execution or write token use
+    types:
+      - closed
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Merged parent PR number"
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || inputs.pr || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  autoloop-stack-reconcile:
+    name: autoloop-stack-reconcile
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request_target' && github.event.pull_request.merged == true)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout trusted default branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      # v1 is evidence-only: discovery and doctor run here, but this job never pushes,
+      # retargets, edits a PR, or refreshes a branch.
+      - name: Discover dependent PRs and run advisory doctor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PARENT_PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+          import urllib.parse
+          import urllib.request
+
+          JSON_BLOCK_RE = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
+
+          parent_text = (os.environ.get("PARENT_PR_NUMBER") or "").strip()
+          repo_slug = (os.environ.get("REPO_SLUG") or "").strip()
+          token = (os.environ.get("GH_TOKEN") or "").strip()
+          if not parent_text.isdigit() or int(parent_text) <= 0:
+              print(f"ERROR: invalid parent PR number {parent_text!r}", file=sys.stderr)
+              sys.exit(3)
+          if not repo_slug or "/" not in repo_slug:
+              print(f"ERROR: invalid repository slug {repo_slug!r}", file=sys.stderr)
+              sys.exit(3)
+          if not token:
+              print("ERROR: GH_TOKEN is unavailable", file=sys.stderr)
+              sys.exit(3)
+          parent_pr = int(parent_text)
+
+
+          def api_get(path, params):
+              query = urllib.parse.urlencode(params)
+              request = urllib.request.Request(
+                  f"https://api.github.com{path}?{query}",
+                  headers={
+                      "Accept": "application/vnd.github+json",
+                      "Authorization": f"Bearer {token}",
+                      "User-Agent": "autoloop-stack-reconcile",
+                      "X-GitHub-Api-Version": "2022-11-28",
+                  },
+              )
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  return json.loads(response.read().decode("utf-8"))
+
+
+          def open_pull_requests():
+              for page in range(1, 21):
+                  batch = api_get(
+                      f"/repos/{repo_slug}/pulls",
+                      {"state": "open", "per_page": 100, "page": page},
+                  )
+                  if not isinstance(batch, list):
+                      raise RuntimeError("GitHub pulls API returned a non-list payload")
+                  yield from batch
+                  if len(batch) < 100:
+                      return
+              raise RuntimeError("GitHub pulls API pagination exceeded 20 pages")
+
+
+          def json_objects_from_body(body):
+              seen = set()
+              for match in JSON_BLOCK_RE.finditer(body or ""):
+                  raw = match.group(1)
+                  try:
+                      obj = json.loads(raw)
+                  except json.JSONDecodeError:
+                      continue
+                  marker = raw.strip()
+                  if marker not in seen:
+                      seen.add(marker)
+                      yield obj
+              stripped = (body or "").strip()
+              if stripped.startswith("{") and stripped.endswith("}"):
+                  try:
+                      obj = json.loads(stripped)
+                  except json.JSONDecodeError:
+                      return
+                  if stripped not in seen:
+                      yield obj
+
+
+          def walk(value):
+              if isinstance(value, dict):
+                  yield value
+                  for item in value.values():
+                      yield from walk(item)
+              elif isinstance(value, list):
+                  for item in value:
+                      yield from walk(item)
+
+
+          def stack_candidates(obj):
+              for node in walk(obj):
+                  for key in ("stack", "stack_contract"):
+                      candidate = node.get(key)
+                      if isinstance(candidate, dict):
+                          yield candidate
+                  if isinstance(node.get("parent"), dict) and "final_target_ref" in node:
+                      yield node
+
+
+          def parent_pr_number(candidate):
+              parent = candidate.get("parent")
+              if not isinstance(parent, dict):
+                  return None
+              value = parent.get("pr_number", parent.get("pr"))
+              return value if type(value) is int else None
+
+
+          def declared_stack_dependency(body, wanted_parent):
+              for obj in json_objects_from_body(body):
+                  for candidate in stack_candidates(obj):
+                      if parent_pr_number(candidate) == wanted_parent:
+                          return candidate
+              return None
+
+
+          children = []
+          for pull in open_pull_requests():
+              number = pull.get("number")
+              if type(number) is not int or number == parent_pr:
+                  continue
+              candidate = declared_stack_dependency(str(pull.get("body") or ""), parent_pr)
+              if candidate is not None:
+                  children.append(
+                      {
+                          "pr": number,
+                          "title": str(pull.get("title") or ""),
+                          "run_id": str(candidate.get("run_id") or ""),
+                          "url": str(pull.get("html_url") or ""),
+                      }
+                  )
+
+          results = []
+          for child in sorted(children, key=lambda item: item["pr"]):
+              command = [
+                  sys.executable,
+                  "-B",
+                  "tools/autoloop/cli.py",
+                  "doctor",
+                  "--pr",
+                  str(child["pr"]),
+                  "--stage",
+                  "review",
+                  "--json",
+              ]
+              try:
+                  proc = subprocess.run(
+                      command,
+                      capture_output=True,
+                      text=True,
+                      timeout=120,
+                      check=False,
+                  )
+                  child_result = {
+                      **child,
+                      "doctor_exit": proc.returncode,
+                      "doctor_stdout": proc.stdout,
+                      "doctor_stderr": proc.stderr,
+                  }
+              except (OSError, subprocess.TimeoutExpired) as exc:
+                  child_result = {
+                      **child,
+                      "doctor_exit": 3,
+                      "doctor_stdout": "",
+                      "doctor_stderr": f"{type(exc).__name__}: {exc}",
+                  }
+              results.append(child_result)
+
+          lines = [
+              "## Autoloop stack reconciliation (advisory)",
+              "",
+              f"Parent PR: `#{parent_pr}`",
+              "",
+              "This workflow is read-only in v1: it does not push, retarget, edit PRs, or refresh branches.",
+              "",
+          ]
+          if not results:
+              lines.append(f"No open PR body or embedded stack contract declares PR #{parent_pr} as its parent.")
+          else:
+              lines.extend([
+                  "| Child PR | Run | Doctor exit | Suggested refresh command |",
+                  "|---|---|---:|---|",
+              ])
+              for item in results:
+                  run_id = item["run_id"] or "<child-run-id>"
+                  refresh = f"`python tools/autoloop/cli.py refresh-base --run-id {run_id} --stack`"
+                  label = f"[#{item['pr']}]({item['url']})" if item["url"] else f"#{item['pr']}"
+                  lines.append(f"| {label} | `{run_id}` | {item['doctor_exit']} | {refresh} |")
+              lines.extend(["", "### Doctor outcomes", ""])
+              for item in results:
+                  status = "unparsed"
+                  try:
+                      report = json.loads(item["doctor_stdout"])
+                      if isinstance(report, dict):
+                          status = str(report.get("status") or report.get("verdict") or "reported")
+                  except json.JSONDecodeError:
+                      pass
+                  lines.append(f"- PR #{item['pr']}: doctor exit `{item['doctor_exit']}`, status `{status}`")
+                  stderr = item["doctor_stderr"].strip()
+                  if stderr:
+                      lines.append(f"  - stderr tail: `{stderr[-300:].replace('`', chr(39))}`")
+
+          summary = "\n".join(lines) + "\n"
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              Path(summary_path).write_text(summary, encoding="utf-8")
+          else:
+              print(summary)
+          PY

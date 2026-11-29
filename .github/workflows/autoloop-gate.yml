@@ -115,6 +115,82 @@ jobs:
             --main-ref "origin/${DEFAULT_BRANCH}" \
             --github-output "${GITHUB_OUTPUT}"
 
+      # ADR 0010 v1: doctor is evidence-only here and must not alter the legacy gate.
+      - name: Run advisory stack doctor (pre-review)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -u
+          OUT="/tmp/autoloop-doctor-pre-review.json"
+          ERR="/tmp/autoloop-doctor-pre-review.stderr"
+          set +e
+          python -B tools/autoloop/cli.py doctor --pr "${PR_NUMBER}" --stage pre_review --json >"${OUT}" 2>"${ERR}"
+          STATUS=$?
+          set -e
+          if [ ! -s "${OUT}" ]; then
+            python - "${OUT}" "${STATUS}" <<'PY'
+          import json
+          import sys
+
+          path, status = sys.argv[1], int(sys.argv[2])
+          with open(path, "w", encoding="utf-8", newline="\n") as handle:
+              json.dump({"stage": "pre_review", "status": "error", "exit_code": status}, handle, indent=2, sort_keys=True)
+              handle.write("\n")
+          PY
+          fi
+          python - "${OUT}" "${ERR}" "${STATUS}" >> "${GITHUB_STEP_SUMMARY}" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          out_path, err_path, status = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
+          print("## Autoloop doctor (advisory)")
+          print()
+          print(f"- stage: `pre_review`")
+          print(f"- exit code: `{status}`")
+          try:
+              report = json.loads(out_path.read_text(encoding="utf-8"))
+              findings = report.get("findings") if isinstance(report, dict) else None
+              if isinstance(findings, list):
+                  print(f"- findings: `{len(findings)}`")
+                  for item in findings[:10]:
+                      if isinstance(item, dict):
+                          print(
+                              "- `{}` {}: {}".format(
+                                  item.get("check_id", "unknown"),
+                                  item.get("status", "unknown"),
+                                  item.get("repair", ""),
+                              )
+                          )
+              elif isinstance(report, dict):
+                  print(f"- status: `{report.get('status', 'unknown')}`")
+          except (OSError, json.JSONDecodeError):
+              print("- report: unparsable JSON (see artifact)")
+          stderr = err_path.read_text(encoding="utf-8", errors="replace").strip() if err_path.is_file() else ""
+          if stderr:
+              print()
+              print("```text")
+              print(stderr[-2000:])
+              print("```")
+          print()
+          print("This step is advisory in ADR 0010 phase 1 and does not change the required gate verdict.")
+          PY
+          exit 0
+
+      - name: Upload advisory doctor report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        continue-on-error: true
+        with:
+          name: autoloop-doctor-pre-review-pr-${{ github.event.pull_request.number }}
+          path: /tmp/autoloop-doctor-pre-review.json
+          retention-days: 7
+          if-no-files-found: warn
+
   autoloop-candidate-checks:
     name: autoloop-candidate-checks
     needs: autoloop-preflight
