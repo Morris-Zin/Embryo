@@ -154,7 +154,7 @@ def build_sinks(records: list[UsageRecord], activities: list[ToolActivity]) -> l
                 "tokens": None,
                 "cost": None,
                 "cost_records": 0,
-                "tool_output_bytes": read_output.get(key, 0),
+                "tool_output_bytes": read_output.get((provider, session, digest), 0),
                 "reads": count,
                 "extra_reads": count - 1,
                 "session_count": 1,
