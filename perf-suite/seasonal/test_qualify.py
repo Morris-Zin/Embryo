@@ -1871,5 +1871,52 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
         self.assertIn("header_mismatch", {row["kind"] for row in header_result["mismatches"]})
 
 
+class FreshStockCsvTests(unittest.TestCase):
+    def test_fresh_stock_csv_receipt_accepts_reordering_but_rejects_a_missing_duplicate(self):
+        import csv_export_compare
+        from hashlib import sha256
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            stock = root / "stock.csv"
+            candidate = root / "measured-export.csv"
+            filters = root / "stock-filters.json"
+            output = root / "csv-export-verification.json"
+            filters.write_text(json.dumps({
+                "company": "Khit Me Distribution",
+                "from_date": "2025-11-30",
+                "to_date": "2026-11-29",
+                "group_by": "Invoice",
+            }), encoding="utf-8")
+            header = b"Item,Amount\r\n"
+            detail = b'"Item\r\nname",1.234\r\n'
+            other = b"Total Care,2.00\r\n"
+            stock.write_bytes(header + detail + other + detail + b"Total,4.468\r\n")
+            candidate.write_bytes(header + other + detail + detail + b"Total,4.469\r\n")
+            args = [
+                "--stock", str(stock), "--candidate", str(candidate),
+                "--stock-filters", str(filters), "--output", str(output),
+            ]
+            self.assertEqual(csv_export_compare.main(args), 0)
+            receipt = json.loads(output.read_text(encoding="utf-8"))
+            self.assertTrue(receipt["passed"])
+            self.assertFalse(receipt["exact_bytes"])
+            self.assertEqual(receipt["expected_csv"]["sha256"], sha256(stock.read_bytes()).hexdigest())
+            self.assertEqual(receipt["actual_csv"], {
+                "sha256": sha256(candidate.read_bytes()).hexdigest(),
+                "bytes": len(candidate.read_bytes()),
+                "data_rows": 4,
+            })
+
+            candidate.write_bytes(header + other + detail + b"Total,4.469\r\n")
+            self.assertEqual(csv_export_compare.main(args), 1)
+            receipt = json.loads(output.read_text(encoding="utf-8"))
+            self.assertFalse(receipt["passed"])
+            self.assertFalse(receipt["row_count_exact"])
+            self.assertEqual(receipt["logical_comparison"]["mismatches"], [
+                {"kind": "detail_rows_missing", "rows": [["Item\r\nname", "1.234"]], "count": 1},
+            ])
+
+
 if __name__ == "__main__":
     unittest.main()
