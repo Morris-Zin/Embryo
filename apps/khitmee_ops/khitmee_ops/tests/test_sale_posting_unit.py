@@ -1,12 +1,13 @@
 import json
 import unittest
+from contextlib import ExitStack, nullcontext
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from khitmee_ops.tests import test_vouchers_unit  # Install the bench doubles first.
 
-from khitmee_ops.api import sale_posting, vouchers
+from khitmee_ops.api import invoice_series, sale_posting, vouchers
 
 
 class TestSalePosting(unittest.TestCase):
@@ -74,6 +75,37 @@ class TestSalePosting(unittest.TestCase):
 			replay.assert_called_once()
 			permission.assert_not_called()
 
+	def test_sync_conflicts_replay_without_rolling_back_outer_writes_when_routing_is_off(self):
+		doc = SimpleNamespace(doctype="Sales Invoice", name="SI-ORIGINAL")
+		line = {"item_code": "SKU", "qty": 1, "uom": "Nos", "rate": None}
+		binding = SimpleNamespace(reference_doctype="Sales Invoice", reference_name=doc.name)
+		for acquire in (None, Mock()):
+			with (
+				self.subTest(redis_contention=acquire is None),
+				patch.object(sale_posting, "enabled", return_value=False),
+				patch.object(sale_posting, "request_for_key", return_value=None) as queued,
+				patch.object(vouchers, "_check_sale_permissions"),
+				patch.object(vouchers, "_check_voucher_read_permission"),
+				patch.object(vouchers, "_validate_items", return_value=[line]),
+				patch.object(vouchers, "_prepare_sale_metadata"),
+				patch.object(vouchers, "_lookup_idempotency", side_effect=[None, binding]),
+				patch.object(vouchers, "_acquire_idempotency_lock", return_value=acquire),
+				patch.object(vouchers, "_reserve_idempotency_key", return_value=False),
+				patch.object(vouchers, "_verify_replay"),
+				patch.object(vouchers, "_load_idempotent_document", return_value=doc) as load,
+				patch.object(vouchers, "_create_sales_invoice") as create,
+				patch.object(vouchers, "_sale_response", return_value={"voucher_no": doc.name}),
+				patch.object(vouchers.frappe.db, "transaction_writes", 1, create=True),
+				patch.object(vouchers.frappe.db, "rollback", create=True) as rollback,
+			):
+				self.assertEqual(
+					vouchers.submit_sale("same", "W", "C", "PL", json.dumps([line])), {"voucher_no": doc.name}
+				)
+				load.assert_called_once_with(binding, for_update=True)
+				queued.assert_called_once()
+				create.assert_not_called()
+				rollback.assert_not_called()
+
 	def test_queue_wake_references_only_the_committed_request(self):
 		with patch.object(sale_posting.frappe, "enqueue", create=True) as enqueue:
 			sale_posting._wake("request")
@@ -112,6 +144,80 @@ class TestSalePosting(unittest.TestCase):
 			self.assertEqual(sale_posting._record_failure("id", "expired", "validation_failed"), 0)
 			rollback.assert_called_once()
 			update.assert_not_called()
+
+	def test_terms_failure_rolls_back_native_number_even_with_independent_series_enabled(self):
+		payload = {
+			"client_voucher_id": "sale-key", "warehouse": "W", "customer": "C", "price_list": "PL",
+			"company": "Company",
+			"items": [{"item_code": "SKU", "qty": 1, "uom": "Nos"}], "payment_mode": None,
+			"override_rate": False,
+		}
+		request = SimpleNamespace(name="request", site="test", cashier="cashier", payload=json.dumps(payload))
+		business_date = datetime(2026, 11, 29)
+		row = SimpleNamespace(
+			status="posting", claim_token="token", idempotency_key="key", cashier="cashier",
+			business_date=business_date,
+		)
+		doc = test_vouchers_unit.FakeSalesInvoice()
+		meta = dict(company="Company", company_currency=None, customer_currency=None,
+		            price_list_currency=None, stock_pairs=())
+		pending, committed, inserted = {}, {"series": 41}, []
+
+		def insert():
+			pending["series"] = committed["series"] + 1
+			doc.name = inserted_name = f"ACC-SINV-2026-{pending['series']:05d}"
+			pending["invoice"] = inserted_name
+			inserted.append(inserted_name)
+
+		record_failure = Mock(return_value=0)
+		reserve = Mock(wraps=invoice_series.counter_series_reservation)
+		doubles = (
+			patch.object(vouchers.frappe, "conf", {invoice_series.FLAG: True}, create=True),
+			patch.object(vouchers.frappe, "local", SimpleNamespace(site="test"), create=True),
+			patch.object(vouchers.frappe, "set_user", create=True),
+			patch.object(vouchers.frappe, "logger", create=True),
+			patch.object(vouchers.frappe.db, "db_type", "mariadb", create=True),
+			patch.object(vouchers.frappe.db, "rollback", side_effect=pending.clear, create=True),
+			patch.object(vouchers.frappe.db, "commit", side_effect=lambda: committed.update(pending), create=True),
+			patch.object(sale_posting, "_claim", return_value=(request, "token")),
+			patch.object(sale_posting, "_locked", return_value=row),
+			patch.object(sale_posting, "_ready", return_value=False),
+			patch.object(sale_posting, "_binding", return_value=None),
+			patch.object(sale_posting, "_unbound", return_value=True),
+			patch.object(sale_posting, "_record_failure", record_failure),
+			patch.object(sale_posting, "_update"),
+			patch.object(sale_posting, "dispatch_pending_sales"),
+			patch.object(sale_posting, "_verify_actor"),
+			patch.object(sale_posting, "get_datetime", side_effect=lambda value: value),
+			patch.object(vouchers, "nowdate", return_value=str(business_date.date())),
+			patch.object(vouchers, "_check_sale_permissions"),
+			patch.object(vouchers, "_validate_items"),
+			patch.object(vouchers, "_validate_warehouse", return_value=SimpleNamespace(company="Company")),
+			patch.object(vouchers, "_validate_sale_inputs"),
+			patch.object(vouchers, "_prepare_sale_metadata", return_value=meta),
+			patch.object(vouchers, "lock_stock_coordinates", return_value={"pairs": (), "bins": ()}),
+			patch.object(vouchers, "cache_locked_item_links", return_value=nullcontext()),
+			patch.object(vouchers, "voucher_transaction_read_cache", return_value=nullcontext()),
+			patch.object(vouchers, "proven_empty_future_sle_fastpath", return_value=nullcontext()),
+			patch.object(vouchers, "counter_series_reservation", reserve),
+			patch.object(invoice_series, "install_series_dispatchers"),
+			patch.object(vouchers.frappe, "get_doc", return_value=doc),
+			patch.object(doc, "insert", side_effect=insert),
+			patch.object(vouchers, "_bind_reservation"),
+			patch.object(sale_posting, "_validate_terms", side_effect=[sale_posting.PostingFailed("terms_changed"), None]),
+		)
+		with ExitStack() as stack:
+			for double in doubles:
+				stack.enter_context(double)
+			sale_posting.post_next_sale("request")
+			reserve.assert_not_called()
+			record_failure.assert_called_once_with("request", "token", "terms_changed")
+			self.assertEqual(pending, {})
+			self.assertEqual(committed, {"series": 41})
+			sale_posting.post_next_sale("request")
+
+		self.assertEqual(inserted, ["ACC-SINV-2026-00042"] * 2)
+		self.assertEqual(committed, {"series": 42, "invoice": inserted[-1]})
 
 	def test_terms_fingerprint_preserves_row_order_and_normalizes_decimal_display(self):
 		sale = {

@@ -1,5 +1,6 @@
 import random
 import time
+from contextlib import nullcontext
 
 import frappe
 from frappe import _
@@ -548,6 +549,7 @@ def _create_sales_invoice(
 	prepared=None,
 	fresh_snapshot=True,
 	check_scope=None,
+	allow_independent_series=True,
 ):
 	if prepared is None:
 		prepared = _prepare_sale_metadata(warehouse, customer, price_list, payment_mode, cleaned_items)
@@ -625,7 +627,10 @@ def _create_sales_invoice(
 		# Cancellation and repost can write SLEs before taking a Bin lock
 		# in either protocol. Leave the absence proof off until qualified.
 		proven_empty_future_sle_fastpath(doc, lock_result["pairs"], enabled=False),
-		counter_series_reservation(doc, client_voucher_id, fresh_snapshot=fresh_snapshot),
+		(
+			counter_series_reservation(doc, client_voucher_id, fresh_snapshot=fresh_snapshot)
+			if allow_independent_series else nullcontext()
+		),
 	):
 		doc.insert()
 	return doc
@@ -754,7 +759,8 @@ def submit_sale(
 		"override_rate": override_rate, "items": cleaned_items}
 	if queued:
 		return sale_posting.replay(queued, fingerprint, sale, displayed_terms, corrects_client_voucher_id)
-	if sale_posting.enabled() and len(cleaned_items) >= 100:
+	background_enabled = sale_posting.enabled()
+	if background_enabled and len(cleaned_items) >= 100:
 		return sale_posting.accept(key, fingerprint, sale, displayed_terms, corrects_client_voucher_id)
 
 	def queued_on_conflict():
@@ -781,7 +787,7 @@ def submit_sale(
 				fresh_snapshot=fresh_snapshot,
 			),
 			prepare=lambda: _prepare_sale_metadata(warehouse, customer, price_list, payment_mode, cleaned_items),
-			on_conflict=queued_on_conflict,
+			on_conflict=queued_on_conflict if background_enabled else None,
 		)
 	)
 	if isinstance(doc, dict):
