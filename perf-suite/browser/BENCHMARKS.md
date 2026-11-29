@@ -130,3 +130,5 @@ Cross-browser validation now includes Firefox 159 in addition to Chrome: `conten
 Regression coverage added automated checks for subtotal/total quantity after repeat scan, manual quantity edit, row removal, and reset; wrapped-row vertical centering and table roles; autocomplete/footer overlap and internal scrolling; and customer IDs containing quotes.
 
 Post-fix 200-line scan-build evidence on the same stack remained strong: 144.89 ms script, 159.11 ms layout, 304.00 ms script+layout, 604 DOM mutation records, 3 layout passes/row, and a 54.25 ms automation-floor-limited scan median. These counters indicate that the correctness hardening did not reverse the fifth-iteration layout/paint win; exact paint comparison should be regenerated during final release qualification rather than inferred from this focused run.
+
+Post-fix sustained memory also remained stable over 400 scan/clear operations: JS heap grew from 2,219,704 B to 2,617,204 B (+390,764 B) during bounded-cache warm-up, was flat within 5,444 B over cycles 32-40, and DOM node growth was +3.
