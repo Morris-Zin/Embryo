@@ -358,6 +358,114 @@ def free_port() -> int:
         return sock.getsockname()[1]
 
 
+
+def generated_field_value(field: dict, probe: str) -> object:
+    fieldtype = field.get("fieldtype")
+    if fieldtype == "Select":
+        options = (field.get("options") or "").splitlines()
+        return next((line.strip() for line in options if line.strip()), "")
+    if fieldtype == "Check":
+        return 0
+    if fieldtype in {"Int", "Long Int"}:
+        return 1
+    if fieldtype in {"Float", "Currency", "Percent", "Duration"}:
+        return 1
+    if fieldtype == "Date":
+        return time.strftime("%Y-%m-%d")
+    if fieldtype in {"Datetime", "Time"}:
+        return time.strftime("%Y-%m-%d %H:%M:%S") if fieldtype == "Datetime" else "12:00:00"
+    return probe
+
+
+def prepare_save_probe(session: requests.Session, base: str, seed: int) -> dict:
+    response = session.get(
+        base + "/api/resource/DocType",
+        params={"fields": json.dumps(["name", "istable", "issingle"]), "limit_page_length": 0, "order_by": "name"},
+        timeout=30,
+    )
+    response.raise_for_status()
+    candidates = [d["name"] for d in response.json()["data"] if not d.get("istable") and not d.get("issingle")]
+    random.Random(seed + 991).shuffle(candidates)
+    probe = f"Native Save Probe {seed}"
+    errors = []
+    for doctype in candidates[:260]:
+        try:
+            docs = metadata_docs(session, base, doctype)
+            meta = root_meta(docs, doctype)
+            fields = meta.get("fields", [])
+            if any(field.get("fieldtype") in TABLE_TYPES for field in fields):
+                continue
+            visible = [f for f in fields if f.get("fieldtype") not in LAYOUT_TYPES and not f.get("hidden")]
+            if any(f.get("fieldtype") not in SUPPORTED_FIELD_TYPES for f in visible):
+                continue
+            editable = next((
+                f for f in visible
+                if f.get("fieldtype") in {"Data", "Small Text", "Text"}
+                and not f.get("reqd") and not f.get("read_only") and not f.get("set_only_once") and not f.get("is_virtual")
+                and f.get("fieldname") not in {"naming_series", "amended_from"}
+                and f.get("label")
+            ), None)
+            if not editable:
+                continue
+            required = [f for f in visible if f.get("reqd")]
+            if any(f.get("fieldtype") in {"Link", "Dynamic Link", "Attach", "Attach Image"} for f in required):
+                continue
+            payload = {f["fieldname"]: generated_field_value(f, probe + " " + f["fieldname"]) for f in required if f.get("fieldname")}
+            response = session.post(base + "/api/resource/" + urllib.parse.quote(doctype, safe=""), json=payload, timeout=15)
+            if not response.ok:
+                errors.append({"doctype": doctype, "error": response.text[:240]})
+                continue
+            data = response.json().get("data", {})
+            return {"doctype": doctype, "document": data.get("name"), "field": editable, "createPayload": payload, "errors": errors[-5:]}
+        except Exception as error:
+            errors.append({"doctype": doctype, "error": str(error)[:240]})
+    return {"passed": False, "error": "no dynamically created simple metadata-supported document", "errors": errors[-10:]}
+
+
+def run_save_probe(session: requests.Session, base: str, username: str, password: str, exe: Path, probe: dict, out: Path) -> dict:
+    doctype = probe["doctype"]
+    docname = probe["document"]
+    field = probe["field"]
+    value = f"Native generic save proof {time.time_ns()}"
+    port = free_port()
+    proc = native_process(exe, base, username, password, doctype, port)
+    try:
+        deadline = time.time() + 8
+        while time.time() < deadline and not ready(port):
+            if proc.poll() is not None:
+                return {"passed": False, "error": "native process exited", **probe}
+            time.sleep(0.1)
+        actions = [
+            {"type": "wait", "ms": 1200},
+            {"type": "click", "label": docname},
+            {"type": "wait", "ms": 1300},
+            {"type": "fill", "label": field["label"], "value": value, "settleMs": 500},
+            {"type": "click", "label": "Save"},
+            {"type": "wait", "ms": 2200},
+        ]
+        result = capture_native(port, "frappe-list", "save-probe", out, actions)
+        remote = session.get(
+            base + "/api/resource/" + urllib.parse.quote(doctype, safe="") + "/" + urllib.parse.quote(docname, safe=""),
+            timeout=10,
+        ).json().get("data", {})
+        return {
+            "passed": result.returncode == 0 and remote.get(field["fieldname"]) == value,
+            "capturePassed": result.returncode == 0,
+            "serverValueMatches": remote.get(field["fieldname"]) == value,
+            "doctype": doctype,
+            "document": docname,
+            "fieldname": field["fieldname"],
+            "expectedValue": value,
+            "actualValue": remote.get(field["fieldname"]),
+        }
+    finally:
+        proc.kill()
+        try:
+            proc.wait(timeout=2)
+        except Exception:
+            pass
+        session.delete(base + "/api/resource/" + urllib.parse.quote(doctype, safe="") + "/" + urllib.parse.quote(docname, safe=""), timeout=10)
+
 def mutation_round_trip(session: requests.Session, base: str, username: str, password: str, exe: Path, case: dict, out: Path, port: int) -> dict:
     doctype = case["doctype"]
     try:
@@ -578,9 +686,14 @@ def main() -> int:
         if mutation.get("passed") or mutation.get("error") != "no mutable scalar field":
             break
 
+    save_probe_seed = prepare_save_probe(session, base, seed)
+    save_probe = {"passed": False, "error": save_probe_seed.get("error", "no save probe candidate"), "errors": save_probe_seed.get("errors", [])}
+    if save_probe_seed.get("document"):
+        save_probe = run_save_probe(session, base, username, password, exe, save_probe_seed, out / "save-probe")
+
     renderer_hash_after = source_fingerprint()
     report = {
-        "passed": bool(results) and all(c["passed"] for c in results) and mutation.get("passed") and frozen_hash == renderer_hash_after,
+        "passed": bool(results) and all(c["passed"] for c in results) and mutation.get("passed") and save_probe.get("passed") and frozen_hash == renderer_hash_after,
         "seed": seed,
         "holdoutSizeRequested": size,
         "rendererFrozenSha256": frozen_hash,
@@ -594,9 +707,10 @@ def main() -> int:
         "coverageSummary": coverage_summary,
         "coverage": coverage,
         "metadataMutation": mutation,
+        "genericSaveProbe": save_probe,
     }
     (out / "generalization-report.json").write_text(json.dumps(report, indent=2))
-    print(json.dumps({k: report[k] for k in ["passed", "seed", "rendererUnchangedDuringEvaluation", "coverageSummary", "metadataMutation"]}, indent=2))
+    print(json.dumps({k: report[k] for k in ["passed", "seed", "rendererUnchangedDuringEvaluation", "coverageSummary", "metadataMutation", "genericSaveProbe"]}, indent=2))
     print("holdouts:")
     for case in results:
         checks = case.get("checks", {})
