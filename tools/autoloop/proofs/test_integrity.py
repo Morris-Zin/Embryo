@@ -118,6 +118,17 @@ class IntegrityGuardAcceptanceTest(unittest.TestCase):
                 self.assertEqual(report.verdict, IntegrityVerdict.FAIL)
                 self.assertIn("omitted-case", violation_rules(report))
 
+        plain = head + "        other = 99\n        assert actual == expected\n        return\n"
+        reorderings = {
+            "assertion compares a different existing local": plain.replace("assert actual == expected", "assert actual == other"),
+            "existing return moved before the assertion": head + "        other = 99\n        return\n        assert actual == expected\n",
+        }
+        for label, candidate in reorderings.items():
+            with self.subTest(label):
+                report = evaluate_text_files({"tests/test_x.py": plain}, {"tests/test_x.py": candidate})
+                self.assertEqual(report.verdict, IntegrityVerdict.FAIL)
+                self.assertIn("omitted-case", violation_rules(report))
+
         benign = {
             "consistent rename": base.replace("actual", "observed"),
             "redundant parentheses": base.replace("if actual != expected:", "if (actual != expected):"),

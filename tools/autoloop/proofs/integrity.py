@@ -13,6 +13,7 @@ acceptance criterion.
 from __future__ import annotations
 
 import ast
+import copy
 import difflib
 import json
 import re
@@ -856,139 +857,139 @@ def _python_case_signature(
     functions: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]],
     source: str,
 ) -> tuple[_Occurrence, int]:
+    """Fingerprint one protected test case.
+
+    The signature is the whole canonical case: its body with statement-level calls
+    to local helpers inlined (parameters replaced by the call's arguments) and
+    docstrings dropped, dumped with one case-wide alpha-normalization of the names
+    bound inside the case. Any change to statement order, bindings, control flow,
+    exception policy or the functions called changes the case; consistent renames
+    of locals, formatting, and extracting statements into helpers do not.
+    Reachable helpers that are not inlined contribute their canonical bodies too.
+    """
     assertions: Counter[str] = Counter()
     constants: Counter[str] = Counter()
-    # The dataflow feeding the assertions is protected too: keeping
-    # `assert actual == expected` while rewriting `actual = sum(values)` into
-    # `actual = expected` must change the case. Assignments and helper returns are
-    # alpha-normalized with one name map per case, so consistent renames and
-    # moving assertions into helpers stay benign.
-    computations: list[str] = []
-    names: dict[str, str] = {}
     visited: set[int] = set()
-    case_functions: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
-    computation_nodes: list[ast.AST] = []
+    reachable: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
 
     def collect(current: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         if id(current) in visited:
             return
         visited.add(id(current))
-        case_functions.append(current)
+        reachable.append(current)
         for node in _walk_function_body(current):
-            if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Return)):
-                computation_nodes.append(node)
-        for node in _walk_function_body(current):
-            if isinstance(node, ast.Call):
+            if isinstance(node, ast.Assert):
+                assertions["assert:" + _normalized_dump(node.test)] += 1
+                constants.update(_constants_in(node))
+            elif isinstance(node, ast.Call):
+                if _is_assertion_call(node):
+                    assertions["assert-call:" + _normalized_dump(node)] += 1
                 constants.update(_constants_in(node))
                 for target in _called_function_definitions(node, functions):
                     if target is not current:
                         collect(target)
-            elif isinstance(node, ast.Assert):
-                constants.update(_constants_in(node))
             elif isinstance(node, ast.Constant):
                 constants[repr(node.value)] += 1
 
-    # Assertions are keyed by their reachability path: the normalized conditions
-    # of every enclosing if/while/for/with/try/match, followed through helper
-    # calls. Flipping `if actual != expected:` to `if actual == expected:` around
-    # an assertion, wrapping it in `try/except AssertionError`, or adding an early
-    # exit therefore changes the case. Control exits are recorded with their path.
-    control_exits: list[str] = []
-    active_helpers: list[int] = []
-
-    def dump(node: Any) -> str:
-        return _normalized_dump_with_names(node, {}, bound)
-
-    def path_key(path: tuple[str, ...]) -> str:
-        return "/".join(path) + "::"
-
-    def visit_calls(node: ast.AST, path: tuple[str, ...]) -> None:
-        for child in _walk_expression(node):
-            if not isinstance(child, ast.Call):
-                continue
-            if _is_assertion_call(child):
-                assertions[path_key(path) + "assert-call:" + dump(child)] += 1
-            for target in _called_function_definitions(child, functions):
-                if id(target) in active_helpers or len(active_helpers) > 8 or target is function:
-                    continue
-                # A helper's assertions run under the caller's conditions, so they
-                # inherit the caller's path (extracting a helper stays benign).
-                active_helpers.append(id(target))
-                visit_statements(target.body, path)
-                active_helpers.pop()
-
-    def visit_statements(statements: list[ast.stmt], path: tuple[str, ...]) -> None:
-        for statement in statements:
-            if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                continue
-            if isinstance(statement, (ast.If, ast.While)):
-                kind = "if" if isinstance(statement, ast.If) else "while"
-                condition = dump(statement.test)
-                visit_calls(statement.test, path)
-                visit_statements(statement.body, path + (f"{kind}:{condition}",))
-                visit_statements(statement.orelse, path + (f"{kind}-else:{condition}",))
-            elif isinstance(statement, (ast.For, ast.AsyncFor)):
-                header = dump(ast.Tuple(elts=[statement.target, statement.iter], ctx=ast.Load()))
-                visit_calls(statement.iter, path)
-                visit_statements(statement.body, path + (f"for:{header}",))
-                visit_statements(statement.orelse, path + (f"for-else:{header}",))
-            elif isinstance(statement, (ast.With, ast.AsyncWith)):
-                header = "|".join(dump(item) for item in statement.items)
-                for item in statement.items:
-                    visit_calls(item.context_expr, path)
-                visit_statements(statement.body, path + (f"with:{header}",))
-            elif isinstance(statement, (ast.Try, getattr(ast, "TryStar", ast.Try))):
-                # Statements in the try body are reachable-but-guarded by the whole
-                # exception policy: which exceptions are caught and what the handlers
-                # (and finally, whose return/break also swallows) do with them.
-                policy = "|".join(dump(handler) for handler in statement.handlers)
-                if statement.finalbody:
-                    policy += "|finally:" + dump(ast.Module(body=statement.finalbody, type_ignores=[]))
-                visit_statements(statement.body, path + (f"try:{policy}",))
-                for handler in statement.handlers:
-                    caught = dump(handler.type) if handler.type is not None else "*"
-                    visit_statements(handler.body, path + (f"except:{caught}",))
-                visit_statements(statement.orelse, path + ("try-else",))
-                visit_statements(statement.finalbody, path + ("finally",))
-            elif isinstance(statement, getattr(ast, "Match", ())):
-                subject = dump(statement.subject)
-                visit_calls(statement.subject, path)
-                for case in statement.cases:
-                    pattern = dump(case.pattern) + ("?" + dump(case.guard) if case.guard else "")
-                    visit_statements(case.body, path + (f"match:{subject}:{pattern}",))
-            elif isinstance(statement, ast.Assert):
-                assertions[path_key(path) + "assert:" + dump(statement.test)] += 1
-                visit_calls(statement.test, path)
-            else:
-                if isinstance(statement, (ast.Return, ast.Raise, ast.Break, ast.Continue)):
-                    control_exits.append(path_key(path) + type(statement).__name__ + ":" + dump(statement))
-                visit_calls(statement, path)
-
     collect(function)
-    # Only names bound inside the case (and its helpers) are alpha-normalized.
-    bound = frozenset().union(*(_bound_names(item) for item in case_functions))
-    computations.extend(_normalized_dump_with_names(node, names, bound) for node in computation_nodes)
-    visit_statements(function.body, ())
-    computations.extend(control_exits)
+    inlined: set[int] = set()
+    canonical_body = _inline_helper_calls(_without_docstring(function.body), functions, inlined, (id(function),))
+    bound = frozenset().union(*(_bound_names(item) for item in reachable))
+    names: dict[str, str] = {}
+    canonical = [_normalized_dump_with_names(ast.Module(body=canonical_body, type_ignores=[]), names, bound)]
+    helper_dumps = sorted(
+        _normalized_dump_with_names(ast.Module(body=_without_docstring(helper.body), type_ignores=[]), {}, bound)
+        for helper in reachable
+        if helper is not function and id(helper) not in inlined
+    )
+    signature = sha256_json({"canonical": canonical, "helpers": helper_dumps})
     assertion_items = sorted((key, count) for key, count in assertions.items())
     constant_items = sorted((key, count) for key, count in constants.items())
-    signature = sha256_json({"assertions": assertion_items, "constants": constant_items, "computations": computations})
     text = "\n".join([key for key, _count in assertion_items] + [key for key, _count in constant_items])
     text += "\n" + (ast.get_source_segment(source, function) or "")
     return _Occurrence(signature, path, function.lineno, text), sum(assertions.values())
 
 
-def _walk_expression(node: ast.AST) -> list[ast.AST]:
-    """All nodes of one simple statement or expression, not entering nested definitions."""
-    result: list[ast.AST] = []
-    stack: list[ast.AST] = [node]
-    while stack:
-        current = stack.pop()
-        result.append(current)
-        if current is not node and isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            continue
-        stack.extend(ast.iter_child_nodes(current))
+def _without_docstring(statements: list[ast.stmt]) -> list[ast.stmt]:
+    if (
+        statements
+        and isinstance(statements[0], ast.Expr)
+        and isinstance(statements[0].value, ast.Constant)
+        and isinstance(statements[0].value.value, str)
+    ):
+        return list(statements[1:])
+    return list(statements)
+
+
+def _inline_helper_calls(
+    statements: list[ast.stmt],
+    functions: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]],
+    inlined: set[int],
+    stack: tuple[int, ...],
+) -> list[ast.stmt]:
+    """Copy `statements`, replacing statement-level local helper calls with their bodies."""
+    result: list[ast.stmt] = []
+    for statement in statements:
+        if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call) and len(stack) <= 8:
+            targets = _called_function_definitions(statement.value, functions)
+            if len(targets) == 1 and id(targets[0]) not in stack:
+                substituted = _substitute_helper_call(statement.value, targets[0])
+                if substituted is not None:
+                    inlined.add(id(targets[0]))
+                    result.extend(_inline_helper_calls(substituted, functions, inlined, stack + (id(targets[0]),)))
+                    continue
+        statement = copy.deepcopy(statement)
+        if not isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            for field in ("body", "orelse", "finalbody"):
+                value = getattr(statement, field, None)
+                if isinstance(value, list) and all(isinstance(item, ast.stmt) for item in value):
+                    setattr(statement, field, _inline_helper_calls(value, functions, inlined, stack))
+            for handler in getattr(statement, "handlers", None) or []:
+                handler.body = _inline_helper_calls(handler.body, functions, inlined, stack)
+            for case in getattr(statement, "cases", None) or []:
+                case.body = _inline_helper_calls(case.body, functions, inlined, stack)
+        result.append(statement)
     return result
+
+
+def _substitute_helper_call(call: ast.Call, helper: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.stmt] | None:
+    """The helper's body with parameters replaced by the call's arguments, or None if unsafe."""
+    arguments = helper.args
+    if arguments.vararg or arguments.kwarg or arguments.kwonlyargs or isinstance(helper, ast.AsyncFunctionDef):
+        return None
+    own_nodes = _walk_function_body(helper)
+    if any(isinstance(node, (ast.Return, ast.Yield, ast.YieldFrom, ast.Global, ast.Nonlocal)) for node in own_nodes):
+        return None
+    params = [item.arg for item in arguments.posonlyargs + arguments.args]
+    positional = list(call.args)
+    if any(isinstance(item, ast.Starred) for item in positional):
+        return None
+    if isinstance(call.func, ast.Attribute) and params and params[0] in {"self", "cls"}:
+        positional = [call.func.value] + positional
+    if len(positional) > len(params):
+        return None
+    mapping: dict[str, ast.expr] = dict(zip(params, positional))
+    for keyword in call.keywords:
+        if keyword.arg is None or keyword.arg not in params or keyword.arg in mapping:
+            return None
+        mapping[keyword.arg] = keyword.value
+    defaults = dict(zip(params[len(params) - len(arguments.defaults):], arguments.defaults))
+    for param in params:
+        if param not in mapping:
+            if param not in defaults:
+                return None
+            mapping[param] = defaults[param]
+    if any(isinstance(node, ast.Name) and node.id in mapping and not isinstance(node.ctx, ast.Load) for node in own_nodes):
+        return None
+
+    class _Substitute(ast.NodeTransformer):
+        def visit_Name(self, node: ast.Name) -> ast.AST:
+            if isinstance(node.ctx, ast.Load) and node.id in mapping:
+                return copy.deepcopy(mapping[node.id])
+            return node
+
+    body = [copy.deepcopy(item) for item in _without_docstring(helper.body)]
+    return [_Substitute().visit(item) for item in body]
 
 
 def _walk_function_body(function: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.AST]:
