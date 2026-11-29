@@ -133,6 +133,30 @@ def _save_run_unlocked(repo: Path, run_id: str, state: dict[str, Any]) -> None:
     atomic_write_json(_run_file(repo, run_id), state)
 
 
+def enumerate_stack_evidence_keys(state: dict[str, Any]) -> tuple[str, ...]:
+    """Enumerate active evidence that a stack-aware refresh may carry forward.
+
+    The keys are deliberately small and stable for lifecycle planning:
+    ``code-review:<stage>`` for passing review verdicts, ``finding:<id>`` for
+    resolved findings, and ``shard:<id>`` for tree-bound shard pass evidence.
+    Base-dependent safeguards, external checks, final integrity, SHA-bound
+    attestations and owner labels are not included here because ADR 0010 never
+    carries them across a refresh.
+    """
+    keys: list[str] = []
+    for review in state.get("reviews") or []:
+        stage = (review or {}).get("stage")
+        if (review or {}).get("verdict") == "pass" and isinstance(stage, str) and stage:
+            keys.append(f"code-review:{stage}")
+    for finding_id, finding in (state.get("findings") or {}).items():
+        if (finding or {}).get("status") in ("fixed_pending_review", "closed_needs_safeguard", "safeguarded"):
+            keys.append(f"finding:{finding_id}")
+    for shard_id, shard in (state.get("shards") or {}).items():
+        if (shard or {}).get("passed_code_tree_sha256") or (shard or {}).get("has_passed_individually"):
+            keys.append(f"shard:{shard_id}")
+    return tuple(sorted(dict.fromkeys(keys)))
+
+
 def _limits_from_repo(repo: Path) -> dict[str, int]:
     defaults = {
         "max_worker_strikes": DEFAULT_MAX_WORKER_STRIKES,
