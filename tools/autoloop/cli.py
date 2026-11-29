@@ -1694,7 +1694,7 @@ def main(argv: list[str] | None = None) -> int:
     except DoctorError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 3
-    except Exception as exc:  # noqa: BLE001 - the CLI boundary converts every unexpected failure to exit 1
+    except Exception as exc:  # the CLI boundary converts every unexpected failure to exit 1
         print(f"ERROR: {exc}", file=sys.stderr)
         return EXIT_ERROR
 
