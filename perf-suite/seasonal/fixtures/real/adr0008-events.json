@@ -75,7 +75,8 @@
       "server_attempts": 1,
       "status": "posting",
       "type": "sale",
-      "warehouse": "Shop 1"
+      "warehouse": "Shop 1",
+      "pending_age_observed": true
     },
     {
       "accepted_at": "2026-04-29T10:00:02Z",
@@ -103,7 +104,8 @@
       "terminal_status": "posted",
       "type": "sale",
       "voucher_no": "SINV-0000",
-      "warehouse": "Shop 1"
+      "warehouse": "Shop 1",
+      "pending_age_observed": true
     },
     {
       "acceptance_latency_ms": 900,
@@ -202,7 +204,8 @@
       "server_attempts": 1,
       "status": "posting",
       "type": "sale",
-      "warehouse": "Shop 1"
+      "warehouse": "Shop 1",
+      "pending_age_observed": true
     },
     {
       "accepted_at": "2026-04-29T10:00:03Z",
@@ -230,7 +233,8 @@
       "terminal_status": "posted",
       "type": "sale",
       "voucher_no": "SINV-0001",
-      "warehouse": "Shop 1"
+      "warehouse": "Shop 1",
+      "pending_age_observed": true
     },
     {
       "acceptance_latency_ms": 901,
@@ -329,7 +333,8 @@
       "server_attempts": 1,
       "status": "posting",
       "type": "sale",
-      "warehouse": "Shop 1"
+      "warehouse": "Shop 1",
+      "pending_age_observed": true
     },
     {
       "accepted_at": "2026-04-29T10:00:04Z",
@@ -357,7 +362,8 @@
       "terminal_status": "failed",
       "type": "sale",
       "voucher_no": "",
-      "warehouse": "Shop 1"
+      "warehouse": "Shop 1",
+      "pending_age_observed": true
     },
     {
       "acceptance_latency_ms": 902,

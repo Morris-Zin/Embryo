@@ -373,7 +373,7 @@ def queue_report(events, config=None, min_lines=LARGE_BASKET_MIN_LINES):
     queue_age_measurements = 0
     for event in polls + terminals:
         value = event.get("pending_age_seconds")
-        if valid_queue_age(value):
+        if event.get("pending_age_observed") is True and valid_queue_age(value):
             queue_ages.append(float(value))
             queue_age_measurements += 1
             if event.get("client_voucher_id"):

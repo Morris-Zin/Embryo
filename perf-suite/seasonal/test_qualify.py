@@ -1376,6 +1376,26 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
         spec.loader.exec_module(module)
         return module
 
+    def complete_large_latency_events(self):
+        import copy
+        events = copy.deepcopy(self.fixture("adr0008-events.json")["events"])
+        for phase in ("margin", "recovery"):
+            for index in range(4):
+                client_id = f"K6S-test-{phase}-large-{index}"
+                events.append({
+                    "event": "voucher_start", "type": "sale", "phase": phase, "segment": phase, "line_count": 200,
+                    "client_voucher_id": client_id,
+                })
+                events.append({
+                    "event": "sale_accepted", "type": "sale", "phase": phase, "segment": phase, "line_count": 200,
+                    "client_voucher_id": client_id, "acceptance_observed": True, "acceptance_latency_ms": 500.0,
+                })
+                events.append({
+                    "event": "sale_terminal", "type": "sale", "phase": phase, "segment": phase, "line_count": 200,
+                    "client_voucher_id": client_id, "terminal_status": "posted", "confirmation_latency_ms": 1000.0,
+                })
+        return events
+
     def test_real_shaped_tagged_metric_parsing_and_terminal_counts(self):
         import background_posting
         summary = self.fixture("adr0008-k6-summary.json")
@@ -1394,7 +1414,7 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
 
     def test_large_basket_sla_verdict_is_inclusive_and_fails_closed_when_missing(self):
         evaluator = self.evaluator_module()
-        events = self.fixture("adr0008-events.json")["events"]
+        events = self.complete_large_latency_events()
         summary = self.fixture("adr0008-k6-summary.json")
         gate = evaluator.large_basket_latency_gate("Large-basket acceptance p95", {"events": events}, summary, "acceptance_latency", 1500.0)
         self.assertEqual(gate.status, "PASS", gate)
@@ -1458,6 +1478,38 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
         self.assertEqual(confirmation_gate.status, "FAIL", confirmation_gate)
         self.assertIn("confirmation", confirmation_gate.detail)
 
+    def test_large_basket_latency_gates_fail_metric_only_phase_groups(self):
+        evaluator = self.evaluator_module()
+        events = [event for event in self.complete_large_latency_events() if event.get("phase") != "margin"]
+        summary = self.fixture("adr0008-k6-summary.json")
+        for gate_name, metric_name, threshold in (
+            ("Large-basket acceptance p95", "acceptance_latency", 1500.0),
+            ("Large-basket confirmation p95", "confirmation_latency", 10000.0),
+        ):
+            gate = evaluator.large_basket_latency_gate(gate_name, {"events": events}, summary, metric_name, threshold)
+            self.assertEqual(gate.status, "FAIL", gate)
+            self.assertIn("margin", gate.detail)
+            self.assertIn("without events", gate.detail)
+
+    def test_large_basket_latency_gates_fail_plan_expected_group_without_events(self):
+        evaluator = self.evaluator_module()
+        config = {
+            "phases": [{
+                "name": "baseline", "phase": "baseline", "duration_seconds": 60,
+                "arrival_bounds": {"regular_iterations": {"minimum": 1}},
+                "template_iterations_per_block": 1,
+                "voucher_template": [[0, "sale_large"]],
+            }]
+        }
+        summary = {"metrics": {}}
+        for gate_name, metric_name, threshold in (
+            ("Large-basket acceptance p95", "acceptance_latency", 1500.0),
+            ("Large-basket confirmation p95", "confirmation_latency", 10000.0),
+        ):
+            gate = evaluator.large_basket_latency_gate(gate_name, {"events": [], "config": config}, summary, metric_name, threshold)
+            self.assertEqual(gate.status, "FAIL", gate)
+            self.assertIn("plan-expected large-sale group has no events", gate.detail)
+
     def test_contract_shaped_acceptance_terminal_receipt_correlation(self):
         import background_posting
         events = self.fixture("adr0008-events.json")["events"]
@@ -1509,6 +1561,29 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
                 event.pop("pending_age_seconds", None)
         report = background_posting.queue_report({"events": events})
         self.assertIsNone(report["max_queue_age_seconds"])
+        gate = evaluator.background_queue_gate({"events": events})
+        self.assertEqual(gate.status, "FAIL", gate)
+        self.assertIn("queue-age", gate.detail)
+
+    def test_background_queue_gate_rejects_defaulted_zero_without_provenance(self):
+        import copy
+        evaluator = self.evaluator_module()
+        events = copy.deepcopy(self.fixture("adr0008-events.json")["events"])
+        for event in events:
+            if event.get("event") in {"sale_status_poll", "sale_terminal"}:
+                event["pending_age_seconds"] = 0
+                event["pending_age_observed"] = False
+        gate = evaluator.background_queue_gate({"events": events})
+        self.assertEqual(gate.status, "FAIL", gate)
+        self.assertIn("queue-age", gate.detail)
+
+    def test_background_queue_gate_treats_unprovenanced_numeric_age_as_unknown(self):
+        import copy
+        evaluator = self.evaluator_module()
+        events = copy.deepcopy(self.fixture("adr0008-events.json")["events"])
+        for event in events:
+            if event.get("event") in {"sale_status_poll", "sale_terminal"}:
+                event.pop("pending_age_observed", None)
         gate = evaluator.background_queue_gate({"events": events})
         self.assertEqual(gate.status, "FAIL", gate)
         self.assertIn("queue-age", gate.detail)
