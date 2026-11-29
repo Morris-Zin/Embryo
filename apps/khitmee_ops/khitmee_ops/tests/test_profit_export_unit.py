@@ -935,7 +935,7 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 		fixture = {name: (phase, lines) for phase, name, lines in invoices}
 		groups = []
 
-		def fetch(filters, *, invoice_ids, invoice_phase, invoice_row_limit):
+		def fetch_wider_batch(filters, *, invoice_ids, invoice_phase, invoice_row_limit):
 			rows = []
 			for name in invoice_ids:
 				phase, lines = fixture[name]
@@ -952,13 +952,13 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 			groups.append(tuple(invoice_ids))
 			return columns, [*rows, {"sales_invoice": "Total"}]
 
-		def keys(*args, **kwargs):
+		def wider_batch_keys(*args, **kwargs):
 			yield from ((phase, name, 0) for phase, name, _ in invoices)
 
 		legacy_path = Path(self.tempdir) / "legacy.csv"
 		wider_path = Path(self.tempdir) / "wider.csv"
-		with patch.object(invoice_batches, "_invoice_keys", side_effect=keys), patch.object(
-			fast_gross_profit, "run_detail_gross_profit", side_effect=fetch
+		with patch.object(invoice_batches, "_invoice_keys", side_effect=wider_batch_keys), patch.object(
+			fast_gross_profit, "run_detail_gross_profit", side_effect=fetch_wider_batch
 		), patch.object(fast_gross_profit, "validate_date_range"), patch.object(
 			fast_gross_profit, "invoice_total_row",
 			side_effect=lambda filters, selling, buying: {
@@ -976,14 +976,15 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 		self.assertEqual(wider_path.read_bytes(), legacy_path.read_bytes())
 
 	def test_export_timing_counts_buffered_sql_and_stream_fetch_once(self):
-		class Database:
-			def sql(self):
-				return self._return_as_iterator()
+		def buffered_query(self):
+			return self._return_as_iterator()
 
-			def _return_as_iterator(self):
-				yield 1
+		def stream_query_rows(self):
+			yield 1
 
-		db = Database()
+		db = types.SimpleNamespace()
+		db.sql = types.MethodType(buffered_query, db)
+		db._return_as_iterator = types.MethodType(stream_query_rows, db)
 		timing = export_service._InvoiceExportTiming(db)
 		with timing.measure("1", "build", sql=True):
 			self.assertEqual(list(db.sql()), [1])
