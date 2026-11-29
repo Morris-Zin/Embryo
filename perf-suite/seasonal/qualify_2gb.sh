@@ -58,6 +58,7 @@ Options:
   --oracle-before-command CMD                   Capture opening stock state after deployment and before load
                                                Required for a steady run to qualify
   --oracle-command CMD                          Paired stock-oracle command; writes oracle-evidence.json in the artifact dir
+                                                Steady evidence must report order_scope=source-ledger-matched
                                                Steady receipts include app_commit_sha and fixture_sha256 from the oracle run
                                                For steady runs, write the native export and its filters to
                                                ORACLE_STOCK_CSV and ORACLE_STOCK_CSV_FILTERS for comparison
