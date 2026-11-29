@@ -241,11 +241,19 @@ def inventory_checkpoints(
     run_id: str,
     trusted_target_sha: str,
     pinned_parent_sha: str | None = None,
+    pinned_parent_run_id: str | None = None,
 ) -> CheckpointInventory:
     """Inventory every path under the runs directory at ``head_sha``.
 
     Each non-B entry must equal (path, mode, blob) the trusted target tip or the
     verified pinned parent head, including expected presence/absence.
+
+    ADR 0010: a parent may contribute ordinary code but cannot introduce an
+    unauthenticated checkpoint. A checkpoint that exists only in the parent pin
+    (absent from the trusted target) is trusted solely at the path of the parent
+    run named by the owner-authenticated stack contract (``pinned_parent_run_id``).
+    Any other parent-only entry is an unexplained addition. Default None trusts no
+    parent-only checkpoint (fail closed).
     """
 
     expected_path = expected_checkpoint_path(run_id)
@@ -258,7 +266,17 @@ def inventory_checkpoints(
     }
     target = _tree_entries(repo, trusted_target_sha)
     parent = _tree_entries(repo, pinned_parent_sha) if pinned_parent_sha is not None else {}
+    parent_checkpoint = (
+        _raw_path_bytes(expected_checkpoint_path(pinned_parent_run_id)) if pinned_parent_run_id else None
+    )
+    # Target deletions are judged against the full parent tree first, so a parent
+    # checkpoint the target removed must stay absent even if it is untrusted.
     target_deleted = _target_deleted_parent_paths(repo, trusted_target_sha, pinned_parent_sha, target, parent)
+    parent = {
+        path: entry
+        for path, entry in parent.items()
+        if path in target or (parent_checkpoint is not None and path == parent_checkpoint)
+    }
 
     deltas: list[CheckpointDelta] = []
     inherited: set[str] = set()
@@ -648,6 +666,7 @@ def build_stack_proof(
         run_id=contract.run_id,
         trusted_target_sha=resolved_base,
         pinned_parent_sha=parent_head_sha,
+        pinned_parent_run_id=contract.parent.run_id if contract.parent is not None else None,
     )
     scoped_changes = compute_scoped_changes(
         repo,

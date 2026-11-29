@@ -190,6 +190,7 @@ class StackGitShapeTests(unittest.TestCase):
             run_id="run-b",
             trusted_target_sha=self.main_sha,
             pinned_parent_sha=self.a_tip,
+            pinned_parent_run_id="run-a",
         )
 
     def _commit_worktree(self, message: str) -> str:
@@ -239,6 +240,40 @@ class StackGitShapeTests(unittest.TestCase):
         delta = next(delta for delta in inventory.deltas if delta.path == ".autoloop/runs/run-x.json")
         self.assertEqual(delta.kind, "added")
         self.assertIsNone(delta.trusted_source)
+
+    def test_parent_introduced_unauthenticated_checkpoint_is_delta(self) -> None:
+        # Codex P1: a declared parent must not smuggle a checkpoint for a run the
+        # owner-authenticated stack contract never named.
+        _git(self.repo, "checkout", "branch-a")
+        _write_lf(self.repo / ".autoloop/runs/fabricated.json", '{"run_id":"fabricated"}\n')
+        parent_tip = self._commit_worktree("parent fabricates an unauthenticated checkpoint")
+        _git(self.repo, "checkout", "branch-b")
+        _git(self.repo, "merge", "--no-ff", "branch-a", "-m", "integrate fabricated parent")
+        head = _git(self.repo, "rev-parse", "HEAD")
+        inventory = inventory_checkpoints(
+            self.repo,
+            head,
+            run_id="run-b",
+            trusted_target_sha=self.main_sha,
+            pinned_parent_sha=parent_tip,
+            pinned_parent_run_id="run-a",
+        )
+        self.assertFalse(inventory.ok)
+        delta = next(delta for delta in inventory.deltas if delta.path == ".autoloop/runs/fabricated.json")
+        self.assertEqual(delta.kind, "added")
+        self.assertIn(".autoloop/runs/run-a.json", inventory.inherited)
+
+    def test_parent_only_checkpoint_untrusted_without_declared_parent_run(self) -> None:
+        # Fail closed: without an authenticated parent run id no parent-only checkpoint is trusted.
+        inventory = inventory_checkpoints(
+            self.repo,
+            self.head_b,
+            run_id="run-b",
+            trusted_target_sha=self.main_sha,
+            pinned_parent_sha=self.a_tip,
+        )
+        self.assertFalse(inventory.ok)
+        self.assertIn(".autoloop/runs/run-a.json", {delta.path for delta in inventory.deltas})
 
     def test_symlink_under_runs_is_unsafe_type(self) -> None:
         blob = _git(self.repo, "hash-object", "-w", "--stdin", input_text="run-a.json\n")
@@ -755,7 +790,7 @@ class GuardIntegrationTests(unittest.TestCase):
         values.update(kwargs)
         return verify_pr_integrity(self.repo, **values)
 
-    def _code_hash_cli(self, algorithm: str, run_id: str, rev: str, *, target_sha: str | None = None, parent_sha: str | None = None, scope_anchor_sha: str | None = None) -> dict:
+    def _code_hash_cli(self, algorithm: str, run_id: str, rev: str, *, target_sha: str | None = None, parent_sha: str | None = None, scope_anchor_sha: str | None = None, parent_run_id: str | None = None) -> dict:
         cmd = [
             sys.executable,
             str(REPO_ROOT / "tools/autoloop/cli.py"),
@@ -773,6 +808,8 @@ class GuardIntegrationTests(unittest.TestCase):
             cmd.extend(["--trusted-target-sha", target_sha])
         if parent_sha is not None:
             cmd.extend(["--pinned-parent-sha", parent_sha])
+        if parent_run_id is not None:
+            cmd.extend(["--pinned-parent-run-id", parent_run_id])
         if scope_anchor_sha is not None:
             cmd.extend(["--scope-anchor-sha", scope_anchor_sha])
         proc = subprocess.run(cmd, capture_output=True, check=False, text=True)
@@ -898,7 +935,9 @@ class GuardIntegrationTests(unittest.TestCase):
             target_sha=self.main_sha,
             parent_sha=a_tip,
             scope_anchor_sha=result["scope_anchor_sha"],
+            parent_run_id=result["pinned_parent_run_id"],
         )
+        self.assertEqual(result["pinned_parent_run_id"], "run-a")
         self.assertEqual(stacked["sha256"], result["code_tree_sha256"])
         self.assertEqual(stacked["algorithm"], "stack-v1")
 

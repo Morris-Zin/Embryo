@@ -639,4 +639,5 @@ class AddedTest(unittest.TestCase):
             self.assertIn("JSONDecodeError", result.pop(f"shadow_{target}")["shadow_error"])
         self.assertEqual(result.pop("tree_hash_algorithm"), "legacy")
         self.assertIsNone(result.pop("pinned_parent_sha"))
+        self.assertIsNone(result.pop("pinned_parent_run_id"))
         self.assertEqual(result, json.loads(expected.stdout))

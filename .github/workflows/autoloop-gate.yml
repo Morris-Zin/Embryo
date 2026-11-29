@@ -36,6 +36,7 @@ jobs:
       code_tree_sha256: ${{ steps.gate.outputs.code_tree_sha256 }}
       tree_hash_algorithm: ${{ steps.gate.outputs.tree_hash_algorithm }}
       pinned_parent_sha: ${{ steps.gate.outputs.pinned_parent_sha }}
+      pinned_parent_run_id: ${{ steps.gate.outputs.pinned_parent_run_id }}
       scope_anchor_sha: ${{ steps.gate.outputs.scope_anchor_sha }}
       shard_checks_b64: ${{ steps.gate.outputs.shard_checks_b64 }}
       shard_checks_sha256: ${{ steps.gate.outputs.shard_checks_sha256 }}
@@ -106,6 +107,7 @@ jobs:
             echo "code_tree_sha256=" >> "$GITHUB_OUTPUT"
             echo "tree_hash_algorithm=" >> "$GITHUB_OUTPUT"
             echo "pinned_parent_sha=" >> "$GITHUB_OUTPUT"
+            echo "pinned_parent_run_id=" >> "$GITHUB_OUTPUT"
             echo "shard_checks_b64=W10=" >> "$GITHUB_OUTPUT"
             echo "shard_checks_sha256=4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945" >> "$GITHUB_OUTPUT"
             echo "shard_matrix_json=[]" >> "$GITHUB_OUTPUT"
@@ -305,6 +307,7 @@ jobs:
           CODE_TREE_SHA256: ${{ needs.autoloop-preflight.outputs.code_tree_sha256 }}
           TREE_HASH_ALGORITHM: ${{ needs.autoloop-preflight.outputs.tree_hash_algorithm }}
           PINNED_PARENT_SHA: ${{ needs.autoloop-preflight.outputs.pinned_parent_sha }}
+          PINNED_PARENT_RUN_ID: ${{ needs.autoloop-preflight.outputs.pinned_parent_run_id }}
           SCOPE_ANCHOR_SHA: ${{ needs.autoloop-preflight.outputs.scope_anchor_sha }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
@@ -354,6 +357,7 @@ jobs:
           if legacy_rollout_fallback:
               algorithm = "legacy"
           pinned_parent_sha = (os.environ.get("PINNED_PARENT_SHA") or "").strip()
+          pinned_parent_run_id = (os.environ.get("PINNED_PARENT_RUN_ID") or "").strip()
           scope_anchor_sha = (os.environ.get("SCOPE_ANCHOR_SHA") or "").strip()
           base_sha = (os.environ.get("BASE_SHA") or "").strip()
           if algorithm not in ("legacy", "stack-v1"):
@@ -386,6 +390,8 @@ jobs:
                   hash_cmd.extend(["--trusted-target-sha", base_sha])
                   if pinned_parent_sha:
                       hash_cmd.extend(["--pinned-parent-sha", pinned_parent_sha])
+                  if pinned_parent_run_id:
+                      hash_cmd.extend(["--pinned-parent-run-id", pinned_parent_run_id])
                   if scope_anchor_sha:
                       hash_cmd.extend(["--scope-anchor-sha", scope_anchor_sha])
               hash_proc = subprocess.run(hash_cmd, capture_output=True, check=False, text=True)

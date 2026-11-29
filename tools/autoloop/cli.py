@@ -830,6 +830,7 @@ def _default_review_code_tree_sha256(repo: Path, run_id: str) -> str:
         run_id=run_id,
         trusted_target_sha=run["base_sha"],
         pinned_parent_sha=stack_contract.parent.reviewed_head_sha if stack_contract.parent else None,
+        pinned_parent_run_id=stack_contract.parent.run_id if stack_contract.parent else None,
     )
     if not inventory.ok:
         raise GuardError("checkpoint.inventory is not clean; refusing to infer stacked review hash")
@@ -1298,6 +1299,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_hash.add_argument("--rev", required=True)
     p_hash.add_argument("--trusted-target-sha", default=None)
     p_hash.add_argument("--pinned-parent-sha", default=None)
+    p_hash.add_argument("--pinned-parent-run-id", default=None)
     p_hash.add_argument("--scope-anchor-sha", default=None)
 
     # lease
@@ -1732,6 +1734,7 @@ def main(argv: list[str] | None = None) -> int:
                     handle.write(f"code_tree_sha256={result.get('code_tree_sha256') or ''}\n")
                     handle.write(f"tree_hash_algorithm={result.get('tree_hash_algorithm') or 'legacy'}\n")
                     handle.write(f"pinned_parent_sha={result.get('pinned_parent_sha') or ''}\n")
+                    handle.write(f"pinned_parent_run_id={result.get('pinned_parent_run_id') or ''}\n")
                     if "scope_anchor_sha" in result:
                         handle.write(f"scope_anchor_sha={result.get('scope_anchor_sha') or ''}\n")
                     handle.write(f"shard_checks_b64={shard_b64}\n")
@@ -1756,6 +1759,7 @@ def main(argv: list[str] | None = None) -> int:
                     run_id=args.run_id,
                     trusted_target_sha=args.trusted_target_sha,
                     pinned_parent_sha=args.pinned_parent_sha or None,
+                    pinned_parent_run_id=args.pinned_parent_run_id or None,
                 )
                 if not inventory.ok:
                     raise GuardError("code-hash stack-v1 checkpoint inventory is not clean")
