@@ -512,9 +512,14 @@ function terminalErrorFields(message) {
 }
 
 function finiteNumberOrNull(value) {
-  if (value === undefined || value === null || value === '') return null;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
+  // Evidence must be an actual numeric observation. Number() would coerce false,
+  // whitespace-only strings and [] to 0 and fabricate a measured queue age.
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string' && /^\s*[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?\s*$/.test(value)) {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  }
+  return null;
 }
 
 function saleStatusEnvelope(response, built) {
