@@ -38,8 +38,11 @@ if sale_posting:
     expected_services["sale-posting"] = {"memory_mib": 256, "weight": 100, "shares": 1024}
 
 if write_admission:
-    expected_services["db"]["memory_mib"] = 480
-    expected_services["cashier"]["memory_mib"] = 272
+    expected_services["db"]["memory_mib"] = 544
+    expected_services["cashier"]["memory_mib"] = 240
+    expected_services["backend"]["memory_mib"] = 208
+    expected_services["scheduler"]["memory_mib"] = 88
+    expected_services["frontend"]["memory_mib"] = 16
     expected_services["sale-posting"]["memory_mib"] = 192
     expected_services["counter-read"] = {"memory_mib": 224, "weight": 100, "shares": 1024}
 
