@@ -32,7 +32,7 @@ class T3StateAdapterTest(unittest.TestCase):
             con.execute("insert into orchestration_v2_projection_provider_threads values (?,?,?,?,?)", ("provider-thread-1", "thread-1", "codex", "provider-session-1", json.dumps(provider_thread_payload)))
             con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?)", ("run-1", "thread-1", 1, "codex", json.dumps({"modelSelection": {"model": "gpt-test"}})))
             con.execute("insert into orchestration_v2_projection_run_attempts values (?,?,?,?,?)", ("attempt-1", "run-1", 2, "codex", "{}"))
-            usage = {"tokenUsage": {"inputTokens": 100, "cachedInputTokens": 70, "outputTokens": 30, "reasoningOutputTokens": 5, "usedTokens": 130, "updatedAt": "2026-11-28T01:00:01Z"}}
+            usage = {"nativeTurnRef": {"nativeId": "native-turn-1"}, "tokenUsage": {"inputTokens": 100, "cachedInputTokens": 70, "outputTokens": 30, "reasoningOutputTokens": 5, "usedTokens": 130, "updatedAt": "2026-11-28T01:00:01Z"}}
             con.execute(
                 "insert into orchestration_v2_projection_provider_turns values (?,?,?,?,?,?,?,?)",
                 ("turn-1", "thread-1", "provider-thread-1", "attempt-1", 4, "2026-11-27T23:59:00Z", "2026-11-27T23:59:30Z", json.dumps(usage)),
@@ -51,6 +51,7 @@ class T3StateAdapterTest(unittest.TestCase):
         record = scan.records[0]
         self.assertEqual(record.provider, "codex")
         self.assertEqual(record.native_session_id, "codex-session-1")
+        self.assertEqual(record.native_turn_id, "native-turn-1")
         self.assertEqual(record.run, "run-1")
         self.assertEqual(record.shard, "profile")
         self.assertEqual(record.retry, 1)

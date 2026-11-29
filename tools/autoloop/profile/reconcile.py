@@ -70,7 +70,7 @@ def chronological_key(record: UsageRecord, sequence: int) -> tuple[bool, float, 
     return (parsed is None, parsed.timestamp() if parsed is not None else 0.0, sequence)
 
 
-def select_codex_detail_match(record: UsageRecord, candidates: list[UsageRecord], sequences: dict[int, int]) -> UsageRecord | None:
+def select_detailed_match(record: UsageRecord, candidates: list[UsageRecord], sequences: dict[int, int]) -> UsageRecord | None:
     ordered = sorted(candidates, key=lambda detail: chronological_key(detail, sequences.get(id(detail), 0)))
     if record.native_request_id:
         for detail in ordered:
@@ -228,12 +228,6 @@ def reconcile_scan(scan: ScanResult) -> ScanResult:
         key = session_key(detailed)
         if key is not None and detailed.source in DETAILED_SOURCES and detailed.has_usage():
             detailed_by_session.setdefault(key, []).append(detailed)
-    provider_log_usage_keys = {
-        key
-        for key, record in ((session_key(record), record) for record in scan.records)
-        if key is not None and record.source == "t3_provider_log" and record.has_usage()
-    }
-
     sequences = {id(record): index for index, record in enumerate(scan.records)}
     overlap_decisions: dict[int, str] = {}
     assigned_detail_ids: set[int] = set()
@@ -250,7 +244,7 @@ def reconcile_scan(scan: ScanResult) -> ScanResult:
                 continue
             decision = classify_provider_overlap(provider_record, remaining)
             if decision == "overlap":
-                match = select_codex_detail_match(provider_record, remaining, sequences)
+                match = select_detailed_match(provider_record, remaining, sequences)
                 if match is not None:
                     assigned_detail_ids.add(id(match))
                 else:
@@ -258,6 +252,32 @@ def reconcile_scan(scan: ScanResult) -> ScanResult:
             overlap_decisions[id(provider_record)] = decision
         else:
             overlap_decisions[id(provider_record)] = classify_provider_overlap(provider_record, detailed_records)
+
+    finer_by_session: dict[tuple[str, str], list[UsageRecord]] = {}
+    for finer in scan.records:
+        key = session_key(finer)
+        if key is not None and finer.source in DETAILED_SOURCES | {"t3_provider_log"} and finer.has_usage():
+            finer_by_session.setdefault(key, []).append(finer)
+
+    t3_overlap_decisions: dict[int, str] = {}
+    assigned_finer_ids: set[int] = set()
+    t3_items = [(index, record) for index, record in enumerate(scan.records) if record.source == "t3_state" and record.has_usage()]
+    for _index, t3_record in sorted(t3_items, key=lambda item: chronological_key(item[1], item[0])):
+        key = session_key(t3_record)
+        if key is None or key not in finer_by_session:
+            continue
+        remaining = [finer for finer in finer_by_session[key] if id(finer) not in assigned_finer_ids]
+        if not remaining:
+            t3_overlap_decisions[id(t3_record)] = "unmatched"
+            continue
+        decision = classify_provider_overlap(t3_record, remaining)
+        if decision == "overlap":
+            match = select_detailed_match(t3_record, remaining, sequences)
+            if match is not None:
+                assigned_finer_ids.add(id(match))
+            else:
+                decision = "unresolved"
+        t3_overlap_decisions[id(t3_record)] = decision
 
     kept: list[UsageRecord] = []
     dropped = Counter()
@@ -267,9 +287,16 @@ def reconcile_scan(scan: ScanResult) -> ScanResult:
     seen: set[tuple[str, str]] = set()
     for record in scan.records:
         key = session_key(record)
-        if record.source == "t3_state" and key is not None and (key in detailed_by_session or key in provider_log_usage_keys):
-            dropped["t3_state_shadowed_by_finer_usage"] += 1
-            continue
+        if record.source == "t3_state" and key is not None:
+            t3_overlap = t3_overlap_decisions.get(id(record))
+            if t3_overlap == "overlap":
+                dropped["t3_state_shadowed_by_finer_usage"] += 1
+                continue
+            if t3_overlap == "unresolved":
+                unresolved_overlap += 1
+                unresolved_tokens += record.raw_measured_tokens() or 0
+                record.coverage = "unresolved_overlap"
+                record.unknowns["overlap"] = "overlap_with_finer_usage_could_not_be_decided"
         if record.source == "t3_provider_log" and key is not None and key in detailed_by_session:
             overlap = overlap_decisions.get(id(record), "unmatched")
             if overlap == "overlap":
@@ -311,7 +338,7 @@ def reconcile_scan(scan: ScanResult) -> ScanResult:
             ScanNotice(
                 "all",
                 "reconcile",
-                f"{unresolved_overlap} provider-log records have unresolved coverage against detailed usage; {unresolved_tokens} tokens excluded from measured totals",
+                f"{unresolved_overlap} usage records have unresolved coverage against finer usage; {unresolved_tokens} tokens excluded from measured totals",
                 "warning",
             )
         )

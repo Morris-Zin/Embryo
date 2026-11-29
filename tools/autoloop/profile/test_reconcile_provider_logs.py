@@ -25,6 +25,7 @@ class ReconcileTest(unittest.TestCase):
             reasoning=3,
             inclusion={"reasoning_in_output": True},
             native_request_id="msg-1",
+            native_turn_id="turn-1",
         )
         turn = UsageRecord(
             provider="claude",
@@ -47,9 +48,12 @@ class ReconcileTest(unittest.TestCase):
             record_id="t3-state:turn-1",
             granularity="turn_snapshot",
             native_session_id="session-1",
-            uncached_input=1000,
-            cached_input=2000,
-            output=800,
+            native_turn_id="turn-1",
+            uncached_input=10,
+            cached_input=20,
+            cache_write=5,
+            output=8,
+            reasoning=3,
         )
         scan = ScanResult(records=[detailed, turn, snapshot])
         reconcile_scan(scan)
@@ -309,6 +313,79 @@ class ReconcileTest(unittest.TestCase):
         ambiguous = ScanResult(activities=[timeless_detailed, timeless_t3])
         reconcile_scan(ambiguous)
         self.assertEqual(timeless_t3.coverage, "unresolved_overlap")
+        self.assertTrue(any("unresolved coverage" in notice.message for notice in ambiguous.notices))
+
+    def test_t3_snapshot_second_turn_survives_partial_detailed_coverage(self) -> None:
+        detailed = UsageRecord(
+            provider="codex",
+            source="codex_rollout",
+            record_id="detailed-12",
+            granularity="request",
+            native_session_id="session-1",
+            native_turn_id="turn-1",
+            output=12,
+        )
+        overlapping = UsageRecord(
+            provider="codex",
+            source="t3_state",
+            record_id="t3-turn-1",
+            granularity="turn_snapshot",
+            native_session_id="session-1",
+            native_turn_id="turn-1",
+            output=12,
+        )
+        unmatched = UsageRecord(
+            provider="codex",
+            source="t3_state",
+            record_id="t3-turn-2",
+            granularity="turn_snapshot",
+            native_session_id="session-1",
+            native_turn_id="turn-2",
+            output=23,
+        )
+        scan = ScanResult(records=[detailed, overlapping, unmatched])
+        reconcile_scan(scan)
+
+        self.assertEqual({record.record_id for record in scan.records}, {"detailed-12", "t3-turn-2"})
+        self.assertEqual(sum(record.measured_tokens() or 0 for record in scan.records), 35)
+
+    def test_t3_snapshot_one_to_one_and_ambiguous_same_turn(self) -> None:
+        detailed = UsageRecord(
+            provider="codex",
+            source="codex_rollout",
+            record_id="detailed-12",
+            granularity="request",
+            native_session_id="session-1",
+            native_turn_id="turn-1",
+            output=12,
+        )
+        duplicates = [
+            UsageRecord(
+                provider="codex",
+                source="t3_state",
+                record_id=f"t3-duplicate-{index}",
+                granularity="turn_snapshot",
+                native_session_id="session-1",
+                native_turn_id="turn-1",
+                output=12,
+            )
+            for index in (1, 2)
+        ]
+        scan = ScanResult(records=[detailed, *duplicates])
+        reconcile_scan(scan)
+        self.assertEqual(len(scan.records), 2)
+        self.assertEqual(sum(record.measured_tokens() or 0 for record in scan.records), 24)
+
+        ambiguous_detail = UsageRecord(
+            provider="codex", source="codex_rollout", record_id="detailed-amb", granularity="request", native_session_id="session-2", native_turn_id="turn-1", output=12
+        )
+        ambiguous_t3 = UsageRecord(
+            provider="codex", source="t3_state", record_id="t3-amb", granularity="turn_snapshot", native_session_id="session-2", native_turn_id="turn-1", output=23
+        )
+        ambiguous = ScanResult(records=[ambiguous_detail, ambiguous_t3])
+        reconcile_scan(ambiguous)
+        self.assertEqual(ambiguous_t3.coverage, "unresolved_overlap")
+        self.assertIsNone(ambiguous_t3.measured_tokens())
         self.assertTrue(any("unresolved coverage" in notice.message for notice in ambiguous.notices))
 
 
