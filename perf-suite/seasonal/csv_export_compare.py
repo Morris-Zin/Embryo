@@ -22,6 +22,8 @@ import sqlite3
 from tempfile import TemporaryDirectory
 
 COMPARISON_MODE = "headers exact; detail rows order-insensitive multiset; final Total rows at currency precision"
+# The pinned stock report's effective precision is recorded in stock_oracle_reference.py.
+PINNED_EXPORT_CURRENCY_PRECISION = 3
 
 
 def parse_csv_text(text):
@@ -226,6 +228,7 @@ def main(argv=None):
     parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--stock-filters", type=Path, required=True, help="JSON filters captured by the stock report runner")
     parser.add_argument("--output", type=Path, required=True, help="Path for csv-export-verification.json")
+    parser.add_argument("--currency-precision", type=int, default=PINNED_EXPORT_CURRENCY_PRECISION)
     args = parser.parse_args(argv)
     if args.stock.samefile(args.candidate):
         parser.error("stock and candidate must be independent CSV files")
@@ -236,7 +239,9 @@ def main(argv=None):
         or not all(filters.get(key) for key in ("company", "from_date", "to_date"))
     ):
         parser.error("stock filters must identify the company, date range and Invoice grouping")
-    receipt = compare_csv_files(args.stock, args.candidate, filters, scratch_dir=args.output.parent)
+    receipt = compare_csv_files(
+        args.stock, args.candidate, filters, args.currency_precision, scratch_dir=args.output.parent,
+    )
     args.output.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     return 0 if receipt["passed"] else 1
 
