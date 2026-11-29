@@ -43,6 +43,8 @@ import threading
 import frappe
 from frappe.utils import cint
 
+from khitmee_ops.api.stock_locks import LEGACY_ITEM_LINK_FIELDS
+
 FUTURE_SLE_UNION_BATCH_SIZE = 50
 READ_CACHE_BATCH_SIZE = 500
 
@@ -171,6 +173,7 @@ class FutureSleFastpathContext:
 class VoucherReadCacheContext:
 	active: bool
 	document: object = None
+	legacy_item_links: object = None
 	reads: dict = field(default_factory=dict)
 	locked_bin_names: dict = field(default_factory=dict)
 	schema_fields: dict = field(default_factory=dict)
@@ -185,7 +188,22 @@ class VoucherReadCacheContext:
 
 
 class CounterSalesInvoiceStatusMixin:
-	"""Skip native child quantity updates with no source links on counter sales."""
+	"""Narrow extensions to the native Sales Invoice controller."""
+
+	def _validate_links(self):
+		validate_links = super()._validate_links
+		ctx = getattr(_READ_CACHE_STATE, "context", None)
+		if ctx is None or ctx.document is not self or ctx.legacy_item_links is None:
+			return validate_links()
+
+		from frappe.model.document import Document
+
+		seed = ctx.legacy_item_links
+		ctx.legacy_item_links = None
+		if getattr(validate_links, "__func__", None) is not Document._validate_links:
+			return validate_links()
+		with seed.reuse():
+			return validate_links()
 
 	def _update_children(self, args, update_modified):
 		update_children = super()._update_children
@@ -737,25 +755,13 @@ def _prepare_schema_filter_cache():
 
 
 @contextmanager
-def cache_locked_item_links(item_link_rows):
-	"""Seed Frappe's positive, transaction-local Link validation cache.
-
-	The caller passes rows read under a retained Item lock after resetting the
-	advisory snapshot. Frappe still runs link validation, fetches these exact
-	fields, preserves canonical names, and invalidates its own cache on writes.
-	"""
-	cache = getattr(frappe.db, "value_cache", None)
-	if not item_link_rows or not isinstance(cache, defaultdict):
-		yield
-		return
-	fields = ("name", "has_batch_no", "has_serial_no")
-	items = cache["Item"]
+def _cache_item_link_projection(items, rows, fields):
 	created = []
 	try:
-		for name, batch, serial in item_link_rows:
-			values = items[name]
+		for row in rows:
+			values = items[row[0]]
 			if fields not in values:
-				result = [frappe._dict(name=name, has_batch_no=batch, has_serial_no=serial)]
+				result = [frappe._dict(zip(fields, row, strict=True))]
 				values[fields] = result
 				created.append((values, result))
 		yield
@@ -763,6 +769,51 @@ def cache_locked_item_links(item_link_rows):
 		for values, result in created:
 			if values.get(fields) is result:
 				del values[fields]
+
+
+@contextmanager
+def cache_locked_item_links(item_link_rows):
+	"""Seed ADR 0003's existing positive, transaction-local SLE Link cache."""
+	cache = getattr(frappe.db, "value_cache", None)
+	if not item_link_rows or not isinstance(cache, defaultdict):
+		yield
+		return
+	with _cache_item_link_projection(cache["Item"], item_link_rows, ("name", "has_batch_no", "has_serial_no")):
+		yield
+
+
+@dataclass(frozen=True)
+class LegacyItemLinkSeed:
+	db: object
+	items: object
+	writes: int
+	rows: tuple
+
+	@classmethod
+	def capture(cls, rows):
+		db = frappe.db
+		cache = getattr(db, "value_cache", None)
+		writes = getattr(db, "transaction_writes", None)
+		if rows and isinstance(cache, defaultdict) and isinstance(writes, int) and writes > 0:
+			return cls(db, cache["Item"], writes, tuple(rows))
+		return None
+
+	@contextmanager
+	def reuse(self):
+		db = frappe.db
+		# The locked read precedes the first snapshot read. Any subsequent
+		# write, even one from raw SQL, may have changed Item visibility.
+		# Native document edits and rollback (including savepoints) also
+		# detach this bucket. Never re-seed on a later validation pass.
+		if (
+			db is not self.db
+			or db.transaction_writes != self.writes
+			or db.value_cache.get("Item") is not self.items
+		):
+			yield
+			return
+		with _cache_item_link_projection(self.items, self.rows, LEGACY_ITEM_LINK_FIELDS):
+			yield
 
 
 _READ_CACHE_TARGETS = (
@@ -836,7 +887,8 @@ def _ensure_read_cache_dispatchers_installed():
 
 @contextmanager
 def voucher_transaction_read_cache(
-	doc=None, *, item_codes=None, locked_pairs=None, locked_bins=(), enabled=True, fresh_snapshot=True
+	doc=None, *, item_codes=None, locked_pairs=None, locked_bins=(), enabled=True, fresh_snapshot=True,
+	legacy_item_links=None,
 ):
 	"""Thread-local single-transaction read-metadata cache around voucher `doc.insert()`."""
 	if not enabled:
@@ -856,6 +908,7 @@ def voucher_transaction_read_cache(
 	ctx = VoucherReadCacheContext(
 		active=True,
 		document=doc,
+		legacy_item_links=legacy_item_links,
 		schema_fields=(
 			_prepare_schema_filter_cache()
 			if doctype == "Sales Invoice" and fresh_snapshot and callable(getattr(frappe, "get_meta", None))

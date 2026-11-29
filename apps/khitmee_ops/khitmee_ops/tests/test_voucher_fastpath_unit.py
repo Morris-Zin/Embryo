@@ -590,6 +590,53 @@ class TestVoucherTransactionReadCache(unittest.TestCase):
 			self.assertEqual(dispatch(children, {"reqd": True}), children)
 		self.assertEqual(upstream.call_count, 4)
 
+	def test_legacy_item_link_seed_is_ephemeral_and_preserves_native_values(self):
+		cache = defaultdict(lambda: defaultdict(dict))
+		fields = ("name", "image", "grant_commission")
+		cache["Item"]["NATIVE"][fields] = []
+		db = SimpleNamespace(value_cache=cache, transaction_writes=1)
+		with (
+			patch.object(voucher_fastpath.frappe, "db", db),
+			patch.object(voucher_fastpath.frappe, "_dict", dict, create=True),
+		):
+			seed = voucher_fastpath.LegacyItemLinkSeed.capture([
+				("LOCKED", "/files/item.png", 1),
+				("NATIVE", None, 0),
+			])
+			with seed.reuse():
+				self.assertEqual(cache["Item"]["LOCKED"][fields], [
+					{"name": "LOCKED", "image": "/files/item.png", "grant_commission": 1},
+				])
+				self.assertEqual(cache["Item"]["NATIVE"][fields], [])
+			self.assertNotIn(fields, cache["Item"]["LOCKED"])
+			self.assertIn(fields, cache["Item"]["NATIVE"])
+
+	def test_legacy_item_link_seed_falls_back_after_a_same_transaction_edit(self):
+		cache = defaultdict(lambda: defaultdict(dict))
+		db = SimpleNamespace(value_cache=cache, transaction_writes=1)
+		with patch.object(voucher_fastpath.frappe, "db", db):
+			seed = voucher_fastpath.LegacyItemLinkSeed.capture([("ITEM", "old.png", 0)])
+			db.transaction_writes += 1  # A raw UPDATE need not clear the Frappe bucket.
+			with seed.reuse():
+				self.assertFalse(cache["Item"])
+
+	def test_legacy_item_link_seed_discards_rolled_back_attempt(self):
+		cache = defaultdict(lambda: defaultdict(dict))
+		db = SimpleNamespace(value_cache=cache, transaction_writes=1)
+		with (
+			patch.object(voucher_fastpath.frappe, "db", db),
+			patch.object(voucher_fastpath.frappe, "_dict", dict, create=True),
+		):
+			aborted = voucher_fastpath.LegacyItemLinkSeed.capture([("ITEM", "old.png", 0)])
+			cache.clear()
+			# Retry reaches the same write count on the same connection.
+			successor = voucher_fastpath.LegacyItemLinkSeed.capture([("ITEM", "new.png", 1)])
+			with aborted.reuse():
+				self.assertFalse(cache["Item"])
+			with successor.reuse():
+				fields = ("name", "image", "grant_commission")
+				self.assertEqual(cache["Item"]["ITEM"][fields][0]["image"], "new.png")
+
 	def test_counter_status_updates_skip_only_null_source_links(self):
 		calls = Mock()
 

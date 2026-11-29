@@ -794,6 +794,22 @@ class TestPass3IdempotencyAndDeadlockCorrectness(unittest.TestCase):
 
 
 class TestPermissionDeduplication(unittest.TestCase):
+	def test_legacy_item_link_candidate_cannot_bypass_denied_item_permission(self):
+		def permission(doctype, **kwargs):
+			if doctype == "Item" and kwargs.get("doc") == "DENIED":
+				raise PermissionError("DENIED")
+			return True
+
+		with (
+			patch.object(vouchers.frappe, "conf", {"khitmee_legacy_item_link_cache": 1}, create=True),
+			patch.object(vouchers.frappe, "has_permission", side_effect=permission),
+			patch.object(vouchers, "_item_permission_restrictions_active", return_value=True),
+			patch.object(vouchers, "_execute_with_deadlock_retry") as submit,
+		):
+			with self.assertRaisesRegex(PermissionError, "DENIED"):
+				vouchers.submit_sale("denied", "WH", "CUST", "Standard", json.dumps([{"item_code": "DENIED", "qty": 1}]))
+			submit.assert_not_called()
+
 	def test_validate_items_checks_permissions_once_per_unique_item_code(self):
 		with (
 			patch.object(vouchers, "_item_permission_restrictions_active", return_value=True),

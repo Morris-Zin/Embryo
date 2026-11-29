@@ -18,6 +18,7 @@ LOCK_BATCH_SIZE = 500
 _TXN_LOCK_STATE = threading.local()
 _ORDINARY_VALUATION = {"FIFO", "Moving Average"}
 _ITEM_TRAITS = "item.is_stock_item, item.has_serial_no, item.has_batch_no, item.allow_negative_stock, item.valuation_method"
+LEGACY_ITEM_LINK_FIELDS = ("name", "image", "grant_commission")
 
 
 class StockLockRestart(RuntimeError):
@@ -291,18 +292,19 @@ def _row_value(row, key, index):
 	return row[index]
 
 
-def lock_items(item_codes):
+def lock_items(item_codes, *, link_rows=None):
 	"""Acquire deterministic sorted FOR UPDATE locks on existing tabItem rows."""
 	ordered = ordered_item_codes(item_codes)
 	if not ordered:
 		return []
 
 	locked = []
+	projection = ", ".join(LEGACY_ITEM_LINK_FIELDS) if link_rows is not None else "name"
 	for chunk in batched(ordered, LOCK_BATCH_SIZE):
 		placeholders = ", ".join(["%s"] * len(chunk))
 		rows = frappe.db.sql(
 			f"""
-			SELECT name
+			SELECT {projection}
 			FROM `tabItem`
 			WHERE name IN ({placeholders})
 			ORDER BY name
@@ -312,6 +314,8 @@ def lock_items(item_codes):
 		)
 		for row in rows or ():
 			locked.append(_row_value(row, "name", 0))
+			if link_rows is not None:
+				link_rows.append(row)
 	return locked
 
 
@@ -438,7 +442,9 @@ def _lock_stock_adr0003(pairs, item_codes, *, require_prelocked, ordinary_sale, 
 	return acquire_stock_plan(plan_stock_locks(pairs, items, ordinary_sale=ordinary_sale, company=company))
 
 
-def lock_stock_coordinates(pairs, item_codes=None, *, require_prelocked=False, ordinary_sale=False, company=None):
+def lock_stock_coordinates(
+	pairs, item_codes=None, *, require_prelocked=False, ordinary_sale=False, company=None, capture_item_links=False
+):
 	"""Acquire sorted tabItem locks followed by sorted existing tabBin locks.
 
 	Re-entrant within a single transaction: if the current transaction already
@@ -471,7 +477,10 @@ def lock_stock_coordinates(pairs, item_codes=None, *, require_prelocked=False, o
 			frappe.ValidationError,
 		)
 
-	locked_items = lock_items(ordered_items)
+	item_link_rows = (
+		[] if capture_item_links and not state["registered"] and not state["items"] and not state["pairs"] else None
+	)
+	locked_items = lock_items(ordered_items, link_rows=item_link_rows)
 	locked_bins = lock_existing_bins(ordered_pairs)
 
 	_register_txn_cleanup(state)
@@ -483,6 +492,7 @@ def lock_stock_coordinates(pairs, item_codes=None, *, require_prelocked=False, o
 		"items": locked_items,
 		"bins": locked_bins,
 		"pairs": ordered_pairs,
+		**({"legacy_item_link_rows": item_link_rows} if state["registered"] and item_link_rows else {}),
 	}
 
 
