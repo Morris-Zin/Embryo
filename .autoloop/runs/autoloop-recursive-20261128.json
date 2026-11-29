@@ -755,9 +755,17 @@
       "fix_summary": "Unreachable or advisory-only in the shadow-only release: enforce mode, --check-cache, red-proof and explicit admission refuse (3a75e38), legacy decisions stay authoritative, and fault injection on every shadow hook matches the 37313d9 oracle (21e7465). Deferred to Phase 2b issue #22; must be fixed before any of these paths is enabled.",
       "opened_at": "2026-11-28T18:02:34Z",
       "resolved_at": "2026-11-28T18:20:03Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_admission_never_creates_host_lease_files_in_shadow",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:32Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_admission_never_creates_host_lease_files_in_shadow proves shadow admission creates no host leases and explicit admission refuses before consuming production lease authority.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/cli.py:193 admission registration discards the run's retry limits; a 1-strike run gets another reservation.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -767,10 +775,18 @@
       "fix_summary": "28206d7: explicitly invoked advisory commands exit nonzero with a clear stderr error on invalid input; legacy fault-injection stays byte-identical.",
       "opened_at": "2026-11-29T01:59:23Z",
       "resolved_at": "2026-11-29T01:59:24Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_direct_advisory_commands_reject_invalid_input",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:32Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_direct_advisory_commands_reject_invalid_input covers the scenario: tools/autoloop/cli.py run_shadow turned an invalid profile option or unknown review-next run ID into JSON and exited 0.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "shard": "integration",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/cli.py run_shadow turned an invalid profile option or unknown review-next run ID into JSON and exited 0.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -780,9 +796,17 @@
       "fix_summary": "Unreachable or advisory-only in the shadow-only release: enforce mode, --check-cache, red-proof and explicit admission refuse (3a75e38), legacy decisions stay authoritative, and fault injection on every shadow hook matches the 37313d9 oracle (21e7465). Deferred to Phase 2b issue #22; must be fixed before any of these paths is enabled.",
       "opened_at": "2026-11-28T18:02:33Z",
       "resolved_at": "2026-11-28T18:20:03Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:32Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/verification/predicate.py:77 approvals checked only at merge/policy; a review_submission approval requirement passes with none.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -792,9 +816,17 @@
       "fix_summary": "Unreachable or advisory-only in the shadow-only release: enforce mode, --check-cache, red-proof and explicit admission refuse (3a75e38), legacy decisions stay authoritative, and fault injection on every shadow hook matches the 37313d9 oracle (21e7465). Deferred to Phase 2b issue #22; must be fixed before any of these paths is enabled.",
       "opened_at": "2026-11-28T18:02:34Z",
       "resolved_at": "2026-11-28T18:20:03Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_cache_and_red_proof_refuse_before_any_work",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:32Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_cache_and_red_proof_refuse_before_any_work proves --check-cache and red-proof refuse before doing any work, keeping the vulnerable execution path unreachable in the shadow-only release.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/verification/cache.py:198 conflicting valid receipts for one key leave the first PASS entry usable after the disagreement is detected.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -804,9 +836,17 @@
       "fix_summary": "Unreachable or advisory-only in the shadow-only release: enforce mode, --check-cache, red-proof and explicit admission refuse (3a75e38), legacy decisions stay authoritative, and fault injection on every shadow hook matches the 37313d9 oracle (21e7465). Deferred to Phase 2b issue #22; must be fixed before any of these paths is enabled.",
       "opened_at": "2026-11-28T18:02:33Z",
       "resolved_at": "2026-11-28T18:20:02Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:32Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/verification/predicate.py:915 cached evidence needs only nonempty origin IDs; a revoked cache origin is accepted until snapshot expiry.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -816,9 +856,17 @@
       "fix_summary": "Unreachable or advisory-only in the shadow-only release: enforce mode, --check-cache, red-proof and explicit admission refuse (3a75e38), legacy decisions stay authoritative, and fault injection on every shadow hook matches the 37313d9 oracle (21e7465). Deferred to Phase 2b issue #22; must be fixed before any of these paths is enabled.",
       "opened_at": "2026-11-28T18:02:34Z",
       "resolved_at": "2026-11-28T18:20:03Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:32Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/guard.py:569 trusted manifest built from the candidate diff marks new protected paths expected-absent, so unauthorized new tests pass the unmanifested-addition guard.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -828,9 +876,17 @@
       "fix_summary": "Unreachable or advisory-only in the shadow-only release: enforce mode, --check-cache, red-proof and explicit admission refuse (3a75e38), legacy decisions stay authoritative, and fault injection on every shadow hook matches the 37313d9 oracle (21e7465). Deferred to Phase 2b issue #22; must be fixed before any of these paths is enabled.",
       "opened_at": "2026-11-28T18:02:34Z",
       "resolved_at": "2026-11-28T18:20:03Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_cache_and_red_proof_refuse_before_any_work",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:32Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_cache_and_red_proof_refuse_before_any_work proves --check-cache and red-proof refuse before doing any work, keeping the vulnerable execution path unreachable in the shadow-only release.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/cli.py:260 Windows interpreter fingerprint omits pythonXY._pth; a warm compile check can PASS when a fresh interpreter cannot start.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -840,9 +896,17 @@
       "fix_summary": "Unreachable or advisory-only in the shadow-only release: enforce mode, --check-cache, red-proof and explicit admission refuse (3a75e38), legacy decisions stay authoritative, and fault injection on every shadow hook matches the 37313d9 oracle (21e7465). Deferred to Phase 2b issue #22; must be fixed before any of these paths is enabled.",
       "opened_at": "2026-11-28T18:02:34Z",
       "resolved_at": "2026-11-28T18:20:03Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:32Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/receipts/__init__.py:263 settlement never checks the current contract revision/base; a pre-refresh worker can settle afterwards as current publication.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -852,9 +916,17 @@
       "fix_summary": "Unreachable or advisory-only in the shadow-only release: enforce mode, --check-cache, red-proof and explicit admission refuse (3a75e38), legacy decisions stay authoritative, and fault injection on every shadow hook matches the 37313d9 oracle (21e7465). Deferred to Phase 2b issue #22; must be fixed before any of these paths is enabled.",
       "opened_at": "2026-11-28T18:02:35Z",
       "resolved_at": "2026-11-28T18:20:04Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_cache_and_red_proof_refuse_before_any_work",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:32Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_cache_and_red_proof_refuse_before_any_work proves --check-cache and red-proof refuse before doing any work, keeping the vulnerable execution path unreachable in the shadow-only release.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/proofs/redproof.py:357 any nonzero exit counts as NO-GO including signal termination; a gate that prints the diagnostic then crashes satisfies the repaired arm.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -864,9 +936,17 @@
       "fix_summary": "Unreachable or advisory-only in the shadow-only release: enforce mode, --check-cache, red-proof and explicit admission refuse (3a75e38), legacy decisions stay authoritative, and fault injection on every shadow hook matches the 37313d9 oracle (21e7465). Deferred to Phase 2b issue #22; must be fixed before any of these paths is enabled.",
       "opened_at": "2026-11-28T18:02:33Z",
       "resolved_at": "2026-11-28T18:20:02Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:32Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/state.py:640 failed enforced merge recheck persists ready_to_merge alongside the failed decision after approval revocation.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -876,9 +956,17 @@
       "fix_summary": "Unreachable or advisory-only in the shadow-only release: enforce mode, --check-cache, red-proof and explicit admission refuse (3a75e38), legacy decisions stay authoritative, and fault injection on every shadow hook matches the 37313d9 oracle (21e7465). Deferred to Phase 2b issue #22; must be fixed before any of these paths is enabled.",
       "opened_at": "2026-11-28T18:02:35Z",
       "resolved_at": "2026-11-28T18:20:04Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:33Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/guard.py:555 non-source extensions skipped and fixtures/oracles never classified; editing expected totals in a JSON fixture produces no violation.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -888,9 +976,17 @@
       "fix_summary": "Unreachable or advisory-only in the shadow-only release: enforce mode, --check-cache, red-proof and explicit admission refuse (3a75e38), legacy decisions stay authoritative, and fault injection on every shadow hook matches the 37313d9 oracle (21e7465). Deferred to Phase 2b issue #22; must be fixed before any of these paths is enabled.",
       "opened_at": "2026-11-28T18:02:33Z",
       "resolved_at": "2026-11-28T18:20:02Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:33Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/guard.py:893 every frozen command becomes a deterministic CheckRequirement; a cached completion can satisfy a live parity check.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -900,10 +996,18 @@
       "opened_at": "2026-11-29T05:10:47Z",
       "resolved_at": "2026-11-29T05:10:56Z",
       "reviewer": "chatgpt-codex-connector@af6a242",
+      "safeguard": {
+        "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_changing_assertion_reachability_is_flagged",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:33Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_changing_assertion_reachability_is_flagged covers the scenario: tools/autoloop/proofs/integrity.py assertions are alpha-normalized with a fresh name map, so changing `assert actual == expected` to `assert actual == other` (other an existing local) makes a failing test pass while evaluate_integrity returns PASS.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/proofs/integrity.py assertions are alpha-normalized with a fresh name map, so changing `assert actual == expected` to `assert actual == other` (other an existing local) makes a failing test pass while evaluate_integrity returns PASS.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -913,10 +1017,18 @@
       "opened_at": "2026-11-29T05:40:31Z",
       "resolved_at": "2026-11-29T05:40:40Z",
       "reviewer": "chatgpt-codex-connector@62086f3",
+      "safeguard": {
+        "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_case_boundary_changes_are_flagged",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:33Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_case_boundary_changes_are_flagged covers the scenario: tools/autoloop/proofs/integrity.py dependency closure seeds only from test parameters and explicit references, so an autouse fixture that sets the oracle (EXPECTED = 100 -> 99) can be changed while evaluate_integrity reports PASS.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/proofs/integrity.py dependency closure seeds only from test parameters and explicit references, so an autouse fixture that sets the oracle (EXPECTED = 100 -> 99) can be changed while evaluate_integrity reports PASS.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -926,10 +1038,18 @@
       "opened_at": "2026-11-29T05:18:35Z",
       "resolved_at": "2026-11-29T05:18:44Z",
       "reviewer": "chatgpt-codex-connector@e62edca",
+      "safeguard": {
+        "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_case_boundary_changes_are_flagged",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:33Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_case_boundary_changes_are_flagged covers the scenario: tools/autoloop/proofs/integrity.py the case signature hashes only the function body, so dropping the failing input from @pytest.mark.parametrize(\"value\", [99, 100]) (to [100]) removes coverage while evaluate_integrity returns PASS.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/proofs/integrity.py the case signature hashes only the function body, so dropping the failing input from @pytest.mark.parametrize(\"value\", [99, 100]) (to [100]) removes coverage while evaluate_integrity returns PASS.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -939,10 +1059,18 @@
       "opened_at": "2026-11-29T04:55:55Z",
       "resolved_at": "2026-11-29T04:56:04Z",
       "reviewer": "chatgpt-codex-connector@8e7bd0f",
+      "safeguard": {
+        "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_changing_assertion_reachability_is_flagged",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:33Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_changing_assertion_reachability_is_flagged covers the scenario: tools/autoloop/proofs/integrity.py protected case signature omits the control flow enclosing assertions: changing `if actual != expected: assert actual == expected` to `if actual == expected:` makes a failing test pass without executing the assertion, yet evaluate_integrity returns PASS.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/proofs/integrity.py protected case signature omits the control flow enclosing assertions: changing `if actual != expected: assert actual == expected` to `if actual == expected:` makes a failing test pass without executing the assertion, yet evaluate_integrity returns PASS.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -952,10 +1080,18 @@
       "opened_at": "2026-11-29T04:50:13Z",
       "resolved_at": "2026-11-29T04:50:22Z",
       "reviewer": "chatgpt-codex-connector@1737824",
+      "safeguard": {
+        "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_replacing_computation_under_test_is_flagged",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:33Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_replacing_computation_under_test_is_flagged covers the scenario: tools/autoloop/proofs/integrity.py:884 the protected case signature covers only assertions and constants.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/proofs/integrity.py:884 the protected case signature covers only assertions and constants; replacing `actual = sum(values)` with `actual = expected` (test goes from failing to passing) leaves the signature unchanged and evaluate_integrity returns PASS.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -965,10 +1101,18 @@
       "opened_at": "2026-11-29T05:04:19Z",
       "resolved_at": "2026-11-29T05:04:27Z",
       "reviewer": "chatgpt-codex-connector@242c2f9",
+      "safeguard": {
+        "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_changing_assertion_reachability_is_flagged",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:33Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_changing_assertion_reachability_is_flagged covers the scenario: tools/autoloop/proofs/integrity.py try-body statements get a bare 'try' path, so changing an existing `except ValueError: pass` to `except AssertionError: pass` around a failing assertion makes the test pass while evaluate_integrity returns PASS (also: the case normalizer alpha-renamed free names, so ValueError/AssertionError and sum/max normalized identically).",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/proofs/integrity.py try-body statements get a bare 'try' path, so changing an existing `except ValueError: pass` to `except AssertionError: pass` around a failing assertion makes the test pass while evaluate_integrity returns PASS (also: the case normalizer alpha-renamed free names, so ValueError/AssertionError and sum/max normalized identically).",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -978,10 +1122,18 @@
       "opened_at": "2026-11-29T05:10:47Z",
       "resolved_at": "2026-11-29T05:10:56Z",
       "reviewer": "chatgpt-codex-connector@af6a242",
+      "safeguard": {
+        "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_changing_assertion_reachability_is_flagged",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:34Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_changing_assertion_reachability_is_flagged covers the scenario: tools/autoloop/proofs/integrity.py moving an existing unconditional `return` from after an assertion to before it keeps the recorded path and assertion signature, so the now-unreachable assertion yields PASS.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/proofs/integrity.py moving an existing unconditional `return` from after an assertion to before it keeps the recorded path and assertion signature, so the now-unreachable assertion yields PASS.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -991,10 +1143,18 @@
       "opened_at": "2026-11-29T05:32:34Z",
       "resolved_at": "2026-11-29T05:32:42Z",
       "reviewer": "chatgpt-codex-connector@a8c9240",
+      "safeguard": {
+        "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_case_boundary_changes_are_flagged",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:34Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_case_boundary_changes_are_flagged covers the scenario: tools/autoloop/proofs/integrity.py fixtures are fingerprinted but the helpers they call are not, so a test whose oracle comes from a fixture calling a helper can be weakened by editing the helper while evaluate_integrity reports PASS.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/proofs/integrity.py fixtures are fingerprinted but the helpers they call are not, so a test whose oracle comes from a fixture calling a helper can be weakened by editing the helper while evaluate_integrity reports PASS.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1004,10 +1164,18 @@
       "opened_at": "2026-11-29T05:54:28Z",
       "resolved_at": "2026-11-29T05:54:36Z",
       "reviewer": "chatgpt-codex-connector@ea8e29a",
+      "safeguard": {
+        "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_case_boundary_changes_are_flagged",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:34Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_case_boundary_changes_are_flagged covers the scenario: tools/autoloop/proofs/integrity.py helpers called inside an expression are fingerprinted by body only, so changing a helper default (def oracle(expected=100) -> 99) turns assert 99 == oracle() into a passing test while evaluate_integrity reports PASS.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/proofs/integrity.py helpers called inside an expression are fingerprinted by body only, so changing a helper default (def oracle(expected=100) -> 99) turns assert 99 == oracle() into a passing test while evaluate_integrity reports PASS.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1017,10 +1185,18 @@
       "opened_at": "2026-11-29T06:00:05Z",
       "resolved_at": "2026-11-29T06:00:13Z",
       "reviewer": "chatgpt-codex-connector@e14fe4a",
+      "safeguard": {
+        "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_case_boundary_changes_are_flagged",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:34Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_case_boundary_changes_are_flagged covers the scenario: tools/autoloop/proofs/integrity.py inlining a statement-called decorated helper drops its decorators and excludes its full fingerprint, so changing @enabled(True) to @enabled(False) switches off the helper's assertion while evaluate_integrity reports PASS.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/proofs/integrity.py inlining a statement-called decorated helper drops its decorators and excludes its full fingerprint, so changing @enabled(True) to @enabled(False) switches off the helper's assertion while evaluate_integrity reports PASS.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1030,10 +1206,18 @@
       "opened_at": "2026-11-29T05:40:31Z",
       "resolved_at": "2026-11-29T05:40:40Z",
       "reviewer": "chatgpt-codex-connector@62086f3",
+      "safeguard": {
+        "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_case_boundary_changes_are_flagged",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:34Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_case_boundary_changes_are_flagged covers the scenario: tools/autoloop/proofs/integrity.py the closure follows functions only, so a module-local oracle class (class Oracle: expected = 100) referenced by the test can be changed to 99 while evaluate_integrity reports PASS.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/proofs/integrity.py the closure follows functions only, so a module-local oracle class (class Oracle: expected = 100) referenced by the test can be changed to 99 while evaluate_integrity reports PASS.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1043,10 +1227,18 @@
       "opened_at": "2026-11-29T05:23:55Z",
       "resolved_at": "2026-11-29T05:24:04Z",
       "reviewer": "chatgpt-codex-connector@82831d0",
+      "safeguard": {
+        "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_case_boundary_changes_are_flagged",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:34Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_case_boundary_changes_are_flagged covers the scenario: tools/autoloop/proofs/integrity.py case signatures exclude module scope: changing module-level `EXPECTED = 100` to 99 makes `actual = 99.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/proofs/integrity.py case signatures exclude module scope: changing module-level `EXPECTED = 100` to 99 makes `actual = 99; assert actual == EXPECTED` pass while evaluate_integrity reports PASS.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1056,10 +1248,18 @@
       "opened_at": "2026-11-29T06:05:13Z",
       "resolved_at": "2026-11-29T06:05:20Z",
       "reviewer": "chatgpt-codex-connector@5fb3a25",
+      "safeguard": {
+        "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_case_boundary_changes_are_flagged",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:34Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_case_boundary_changes_are_flagged covers the scenario: tools/autoloop/proofs/integrity.py module-level setup_function/setup_module (and unittest setUpModule) run implicitly but are not closure roots, so a hook installing the oracle can be changed while evaluate_integrity reports PASS.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/proofs/integrity.py module-level setup_function/setup_module (and unittest setUpModule) run implicitly but are not closure roots, so a hook installing the oracle can be changed while evaluate_integrity reports PASS.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1069,9 +1269,17 @@
       "fix_summary": "3a75e38: advisory integrity scan exception-isolated; a 400-digit literal leaves the legacy check exit unchanged. Root-cause float conversion tracked in #22.",
       "opened_at": "2026-11-28T18:02:32Z",
       "resolved_at": "2026-11-28T18:20:01Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_integrity_integer_overflow_does_not_abort_the_frozen_check",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:35Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_integrity_integer_overflow_does_not_abort_the_frozen_check covers the scenario: tools/autoloop/proofs/integrity.py:985 advisory scanner converts ints to float.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/proofs/integrity.py:985 advisory scanner converts ints to float; a 400-digit literal raises OverflowError uncaught by advise_test_integrity and the default check exits before the legacy gate.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1081,10 +1289,18 @@
       "opened_at": "2026-11-29T05:48:19Z",
       "resolved_at": "2026-11-29T05:48:29Z",
       "reviewer": "chatgpt-codex-connector@ad0e814",
+      "safeguard": {
+        "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_case_boundary_changes_are_flagged",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:35Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_case_boundary_changes_are_flagged covers the scenario: tools/autoloop/proofs/integrity.py fixtures selected by string (@pytest.mark.usefixtures(\"install_expected\")) are not in the case closure, so changing the fixture that installs the oracle makes a failing test pass while evaluate_integrity reports PASS.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/proofs/integrity.py fixtures selected by string (@pytest.mark.usefixtures(\"install_expected\")) are not in the case closure, so changing the fixture that installs the oracle makes a failing test pass while evaluate_integrity reports PASS.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1094,9 +1310,17 @@
       "fix_summary": "3a75e38+21e7465: every shadow/advisory computation and write is exception-isolated and recorded as shadow_error; legacy transition saved before advisory writes; verification=null still saves the shard transition.",
       "opened_at": "2026-11-28T18:02:32Z",
       "resolved_at": "2026-11-28T18:20:01Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_malformed_decision_and_shadow_write_failure_preserve_legacy_save",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:35Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_malformed_decision_and_shadow_write_failure_preserve_legacy_save covers the scenario: tools/autoloop/state.py:577 advisory result written outside the exception handler assuming verification is a dict.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/state.py:577 advisory result written outside the exception handler assuming verification is a dict; verification=null raises TypeError before the shard transition is saved.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1106,9 +1330,17 @@
       "fix_summary": "Unreachable or advisory-only in the shadow-only release: enforce mode, --check-cache, red-proof and explicit admission refuse (3a75e38), legacy decisions stay authoritative, and fault injection on every shadow hook matches the 37313d9 oracle (21e7465). Deferred to Phase 2b issue #22; must be fixed before any of these paths is enabled.",
       "opened_at": "2026-11-28T18:02:33Z",
       "resolved_at": "2026-11-28T18:20:02Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:35Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/state.py:589 current-base check accepts an unsuccessful show-ref; stale-base evidence passes after upstream advances.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1118,9 +1350,17 @@
       "fix_summary": "3a75e38: verification mode only from frozen trusted contract or explicit CLI, and shadow regardless; checkpoint verification_mode=enforce leaves legacy outcome unchanged (regression reproduced on 80cb46f, passes now).",
       "opened_at": "2026-11-28T18:02:32Z",
       "resolved_at": "2026-11-28T18:20:01Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_mutable_checkpoint_enforcement_is_ignored",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:35Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_mutable_checkpoint_enforcement_is_ignored covers the scenario: tools/autoloop/state.py:557 checkpoint verification_mode=enforce turns on enforcement without contract revision or CLI opt-in.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/state.py:557 checkpoint verification_mode=enforce turns on enforcement without contract revision or CLI opt-in; a passing legacy check fails.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1130,9 +1370,17 @@
       "fix_summary": "Unreachable or advisory-only in the shadow-only release: enforce mode, --check-cache, red-proof and explicit admission refuse (3a75e38), legacy decisions stay authoritative, and fault injection on every shadow hook matches the 37313d9 oracle (21e7465). Deferred to Phase 2b issue #22; must be fixed before any of these paths is enabled.",
       "opened_at": "2026-11-28T18:02:34Z",
       "resolved_at": "2026-11-28T18:20:03Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:35Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/receipts/__init__.py:85 repo identity from origin spelling; github.com vs ssh.github.com:443 clones get separate ledgers and both can consume full caps.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1142,9 +1390,17 @@
       "fix_summary": "Unreachable or advisory-only in the shadow-only release: enforce mode, --check-cache, red-proof and explicit admission refuse (3a75e38), legacy decisions stay authoritative, and fault injection on every shadow hook matches the 37313d9 oracle (21e7465). Deferred to Phase 2b issue #22; must be fixed before any of these paths is enabled.",
       "opened_at": "2026-11-28T18:02:33Z",
       "resolved_at": "2026-11-28T18:20:03Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:36Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/verification/predicate.py:536 safeguard membership checked one way; a finding binding two safeguard digests passes with one.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1154,10 +1410,18 @@
       "fix_summary": "PR #21 body now states the shadow-only release and that enforce, --check-cache and red-proof refuse until Phase 2b (#22).",
       "opened_at": "2026-11-29T01:59:24Z",
       "resolved_at": "2026-11-29T01:59:24Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:39Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "The features the PR summary over-advertised (enforce, check cache, red-proof) refuse at the CLI before running or writing; the PR body now states the release is shadow-only.",
+        "why_not_static": "Whether a disabled mode is reachable is runtime CLI behavior; a lint rule cannot prove the refusal path executes before any work."
+      },
       "severity": "P2",
       "shard": "rdocs",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "PR #21 summary described enforce, cache reuse and red-proof execution although require_phase2b refuses each at the CLI.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1167,9 +1431,17 @@
       "fix_summary": "Unreachable or advisory-only in the shadow-only release: enforce mode, --check-cache, red-proof and explicit admission refuse (3a75e38), legacy decisions stay authoritative, and fault injection on every shadow hook matches the 37313d9 oracle (21e7465). Deferred to Phase 2b issue #22; must be fixed before any of these paths is enabled.",
       "opened_at": "2026-11-28T18:02:35Z",
       "resolved_at": "2026-11-28T18:20:04Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_cache_and_red_proof_refuse_before_any_work",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:36Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_cache_and_red_proof_refuse_before_any_work proves --check-cache and red-proof refuse before doing any work, keeping the vulnerable execution path unreachable in the shadow-only release.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/proofs/redproof.py:394 product-fix mode does not run both product versions against one frozen oracle; changing gate inputs yields PASS.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1179,10 +1451,18 @@
       "opened_at": "2026-11-29T04:22:37Z",
       "resolved_at": "2026-11-29T04:22:46Z",
       "reviewer": "chatgpt-codex-connector@cf5ca73-finding-still-present-at-5fcc066",
+      "safeguard": {
+        "artifact": "tools/autoloop/profile/test_reconcile_provider_logs.py::ReconcileTest::test_duplicate_activity_observations_count_once",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:36Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_duplicate_activity_observations_count_once covers the scenario: tools/autoloop/profile/reconcile.py activities are never deduplicated by (source, activity_id).",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/profile/reconcile.py activities are never deduplicated by (source, activity_id); a rollout scanned from multiple files or a repeated transcript tool-result row keeps every copy, so one 10-byte read reports 20 bytes and invents a repeated-file-read sink, and duplicate copies consume extra one-to-one overlap matches.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1192,10 +1472,18 @@
       "fix_summary": "0c30735: suppression requires native call identity, or timestamp tolerance plus tool name, identical read-path set and matching bytes; otherwise measured (2 activities / 33 B); uncorroborated indistinguishable -> unresolved_overlap; native_call_id captured for Claude, Codex and T3.",
       "opened_at": "2026-11-29T02:28:04Z",
       "resolved_at": "2026-11-29T02:28:16Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/profile/test_reconcile_provider_logs.py::ReconcileTest::test_uncorroborated_indistinguishable_activity_is_unresolved",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:36Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_uncorroborated_indistinguishable_activity_is_unresolved covers the scenario: tools/autoloop/profile/reconcile.py timestamp-only matching (introduced by 96b5077) suppressed distinct tool calls finishing within 10 ms (file A 10 B + file B 23 B reconciled to 10 B).",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "shard": "profile",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/profile/reconcile.py timestamp-only matching (introduced by 96b5077) suppressed distinct tool calls finishing within 10 ms (file A 10 B + file B 23 B reconciled to 10 B).",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1205,10 +1493,18 @@
       "opened_at": "2026-11-29T04:19:07Z",
       "resolved_at": "2026-11-29T04:19:21Z",
       "reviewer": "chatgpt-codex-connector@447a3db-finding-still-present-at-cf5ca73",
+      "safeguard": {
+        "artifact": "tools/autoloop/profile/test_reconcile_provider_logs.py::ReconcileTest::test_conflicting_native_call_ids_are_never_merged_by_content",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:36Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_conflicting_native_call_ids_are_never_merged_by_content covers the scenario: tools/autoloop/profile/reconcile.py:176 activities with known but different native_call_id values fall through to timestamp/content matching.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/profile/reconcile.py:176 activities with known but different native_call_id values fall through to timestamp/content matching; two reads of one file with equal sizes within 5 s (call-1, call-2, 10 B each) reconcile to one activity / 10 B instead of 20 B and lose the repeated-read sink.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1218,10 +1514,18 @@
       "opened_at": "2026-11-29T04:08:56Z",
       "resolved_at": "2026-11-29T04:09:09Z",
       "reviewer": "chatgpt-codex-connector@75af0b8",
+      "safeguard": {
+        "artifact": "tools/autoloop/profile/test_reconcile_provider_logs.py::ReconcileTest::test_duplicate_detailed_rows_do_not_consume_extra_overlap_matches",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:36Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_duplicate_detailed_rows_do_not_consume_extra_overlap_matches covers the scenario: tools/autoloop/profile/reconcile.py:388 duplicate usage rows (same source and record_id) join one-to-one overlap matching before deduplication, so a second copy consumes a provider-log match for a separate request: 2 copies of a 12-token detailed request + provider records for it and another 12-token request reconcile to 12 tokens instead of 24.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/profile/reconcile.py:388 duplicate usage rows (same source and record_id) join one-to-one overlap matching before deduplication, so a second copy consumes a provider-log match for a separate request: 2 copies of a 12-token detailed request + provider records for it and another 12-token request reconcile to 12 tokens instead of 24.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1231,10 +1535,18 @@
       "fix_summary": "74053c3: deterministic one-to-one assignment (timestamp then sequence); 1 detailed + 2 provider -> 1 suppressed 1 kept; 2 + 2 -> both suppressed.",
       "opened_at": "2026-11-29T01:59:24Z",
       "resolved_at": "2026-11-29T01:59:24Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/profile/test_reconcile_provider_logs.py::ReconcileTest::test_identical_codex_provider_updates_assign_one_to_one",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:36Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_identical_codex_provider_updates_assign_one_to_one covers the scenario: tools/autoloop/profile/reconcile.py classify_provider_overlap let one Codex response suppress several identical-shape provider updates, under-counting usage.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "shard": "profile",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/profile/reconcile.py classify_provider_overlap let one Codex response suppress several identical-shape provider updates, under-counting usage.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1244,10 +1556,18 @@
       "opened_at": "2026-11-29T04:16:41Z",
       "resolved_at": "2026-11-29T04:16:56Z",
       "reviewer": "chatgpt-codex-connector@447a3db",
+      "safeguard": {
+        "artifact": "tools/autoloop/profile/test_reconcile_provider_logs.py::ReconcileTest::test_project_membership_from_rollout_survives_project_filter_without_t3_state",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:37Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_project_membership_from_rollout_survives_project_filter_without_t3_state covers the scenario: tools/autoloop/profile/reconcile.py:424 session metadata (project_hit) is built only from t3_state.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/profile/reconcile.py:424 session metadata (project_hit) is built only from t3_state; when the T3 DB lacks a session that a rollout/transcript places in the project, provider-log records and activities never inherit project_hit and the default project filter deletes their unmatched usage (12-token rollout + unmatched 23-token provider request reports 12, not 35).",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1257,10 +1577,18 @@
       "opened_at": "2026-11-28T18:02:32Z",
       "resolved_at": "2026-11-28T18:20:04Z",
       "reviewer": "chatgpt-codex-connector@4899b85",
+      "safeguard": {
+        "artifact": "tools/autoloop/profile/test_reconcile_provider_logs.py::ReconcileTest::test_provider_log_second_request_survives_partial_detailed_coverage",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:37Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_provider_log_second_request_survives_partial_detailed_coverage covers the scenario: tools/autoloop/profile/reconcile.py:115 any detailed usage for a session discards or strips all provider-log usage for that session, including requests absent from the detailed source.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/profile/reconcile.py:115 any detailed usage for a session discards or strips all provider-log usage for that session, including requests absent from the detailed source; 12 + 23 tokens reconcile to 12, understating the efficiency baseline.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1270,10 +1598,18 @@
       "fix_summary": "d6e9861: each repeated-read row looks up output bytes with its own (provider, session, digest); regression 2x10B + 2x30B reports 20 and 60.",
       "opened_at": "2026-11-29T02:02:52Z",
       "resolved_at": "2026-11-29T02:03:10Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/profile/test_report.py::RepeatedReadSinkTests::test_output_bytes_are_attributed_to_each_repeated_read_group",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:37Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_output_bytes_are_attributed_to_each_repeated_read_group covers the scenario: tools/autoloop/profile/report.py:157 repeated-read sinks used the stale loop key, so every group reported the last group's output bytes (20/60 reported as 60/60).",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "shard": "profile",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/profile/report.py:157 repeated-read sinks used the stale loop key, so every group reported the last group's output bytes (20/60 reported as 60/60).",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1283,10 +1619,18 @@
       "opened_at": "2026-11-29T04:35:01Z",
       "resolved_at": "2026-11-29T04:35:09Z",
       "reviewer": "chatgpt-codex-connector@66bc74f",
+      "safeguard": {
+        "artifact": "tools/autoloop/profile/test_read_paths.py::ExtractReadPathsTest::test_option_values_and_operands",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:37Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_option_values_and_operands covers the scenario: tools/autoloop/profile/util.py extract_read_paths skips option flags but not their values: `head -n 50 src/a.py` records '50' as the read path and stops, so reads of two different files with head -n 50 hash identically and invent a repeated_file_read sink.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/profile/util.py extract_read_paths skips option flags but not their values: `head -n 50 src/a.py` records '50' as the read path and stops, so reads of two different files with head -n 50 hash identically and invent a repeated_file_read sink.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1296,10 +1640,18 @@
       "opened_at": "2026-11-29T04:40:45Z",
       "resolved_at": "2026-11-29T04:40:52Z",
       "reviewer": "chatgpt-codex-connector@5450b05",
+      "safeguard": {
+        "artifact": "tools/autoloop/profile/test_read_paths.py::ExtractReadPathsTest::test_echoed_reader_names_are_not_repeated_reads",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:37Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_echoed_reader_names_are_not_repeated_reads covers the scenario: tools/autoloop/profile/util.py extract_read_paths matches reader names at any word, so `echo cat src/a.py` yields a read hash for src/a.py.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/profile/util.py extract_read_paths matches reader names at any word, so `echo cat src/a.py` yields a read hash for src/a.py; two such activities create a repeated_file_read sink with no file read.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1309,10 +1661,18 @@
       "opened_at": "2026-11-28T18:02:32Z",
       "resolved_at": "2026-11-28T18:20:04Z",
       "reviewer": "chatgpt-codex-connector@4899b85",
+      "safeguard": {
+        "artifact": "tools/autoloop/profile/test_codex_adapter.py::CodexRolloutAdapterTest::test_old_tool_rollout_contributes_no_windowed_activities",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:37Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_old_tool_rollout_contributes_no_windowed_activities covers the scenario: tools/autoloop/profile/codex.py:129 tool activities from older rollouts are appended without is_since (Claude tool-result branch too), so activity counts, output-byte sinks and repeated-read stats include history while tokens are window-filtered.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/profile/codex.py:129 tool activities from older rollouts are appended without is_since (Claude tool-result branch too), so activity counts, output-byte sinks and repeated-read stats include history while tokens are window-filtered.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1322,10 +1682,18 @@
       "fix_summary": "96b5077: per-activity one-to-one overlap matching; unmatched T3 activities kept (2 activities / 33 B); ambiguous -> unresolved_overlap.",
       "opened_at": "2026-11-29T02:14:49Z",
       "resolved_at": "2026-11-29T02:15:10Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/profile/test_reconcile_provider_logs.py::ReconcileTest::test_t3_tool_activity_second_call_survives_partial_detailed_coverage",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:37Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_t3_tool_activity_second_call_survives_partial_detailed_coverage covers the scenario: tools/autoloop/profile/reconcile.py:162 session-level predicate discarded every T3 tool activity when a detailed source covered only some calls (10+23 B reconciled to 10 B).",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "shard": "profile",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/profile/reconcile.py:162 session-level predicate discarded every T3 tool activity when a detailed source covered only some calls (10+23 B reconciled to 10 B).",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1335,10 +1703,18 @@
       "fix_summary": "96b5077: cutoff applied to the effective emitted observation time; SQL prefilter no longer drops boundary-crossing turns; regression for a 23:59 start updated after midnight.",
       "opened_at": "2026-11-29T02:14:49Z",
       "resolved_at": "2026-11-29T02:15:11Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/profile/test_t3_state.py::T3StateAdapterTest::test_turn_snapshot_and_tool_activity_fixture",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:38Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_turn_snapshot_and_tool_activity_fixture covers the scenario: tools/autoloop/profile/t3_state.py:116 SQL prefilter and is_since used turn start while observed_at is tokenUsage.updatedAt, dropping boundary-crossing usage.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "shard": "profile",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/profile/t3_state.py:116 SQL prefilter and is_since used turn start while observed_at is tokenUsage.updatedAt, dropping boundary-crossing usage.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1348,10 +1724,18 @@
       "fix_summary": "8148de0: one-to-one per-turn matching using nativeTurnRef.nativeId; unmatched snapshots measured (35 tokens); ambiguous -> unresolved_overlap.",
       "opened_at": "2026-11-29T02:14:49Z",
       "resolved_at": "2026-11-29T02:15:11Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/profile/test_reconcile_provider_logs.py::ReconcileTest::test_t3_snapshot_second_turn_survives_partial_detailed_coverage",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:38Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_t3_snapshot_second_turn_survives_partial_detailed_coverage covers the scenario: tools/autoloop/profile/reconcile.py:213 T3 usage snapshots dropped for a whole session when a finer source covered only part of it (12+23 tokens reconciled to 12).",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "shard": "profile",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/profile/reconcile.py:213 T3 usage snapshots dropped for a whole session when a finer source covered only part of it (12+23 tokens reconciled to 12).",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1361,10 +1745,18 @@
       "opened_at": "2026-11-29T04:28:58Z",
       "resolved_at": "2026-11-29T04:29:05Z",
       "reviewer": "chatgpt-codex-connector@1647e41",
+      "safeguard": {
+        "artifact": "tools/autoloop/profile/test_claude_adapter.py::ClaudeTranscriptAdapterTest::test_writes_are_not_read_evidence_but_reads_are",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:38Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_writes_are_not_read_evidence_but_reads_are covers the scenario: tools/autoloop/profile/common.py:57 tool_read_hashes treats file_path/path arguments as read evidence regardless of tool, so two Claude Write calls to one file create a repeated_file_read sink (2 reads, 1 extra) and write acknowledgements are attributed as read-output bytes.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/profile/common.py:57 tool_read_hashes treats file_path/path arguments as read evidence regardless of tool, so two Claude Write calls to one file create a repeated_file_read sink (2 reads, 1 extra) and write acknowledgements are attributed as read-output bytes.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1374,11 +1766,20 @@
       "opened_at": "2026-11-29T06:15:23Z",
       "resolved_at": "2026-11-29T06:15:32Z",
       "reviewer": "gpt-6.2-astra@842b7a0-p1-only",
+      "safeguard": {
+        "artifact": "tools/autoloop/receipts/test_broker.py::BrokerTests::test_unreadable_receipt_ledger_degrades_to_the_legacy_report",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:38Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_unreadable_receipt_ledger_degrades_to_the_legacy_report covers the scenario: tools/autoloop/routing.py:134 unconditionally reads the host receipt ledger after loading the legacy attempt log.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/routing.py:134 unconditionally reads the host receipt ledger after loading the legacy attempt log; on a shared Linux host a mode-0600 receipt mutex created by another account makes acquire_mutex raise PermissionError, so the legacy routing-report command errors instead of reporting the valid attempts it loaded."
+      "status": "safeguarded",
+      "summary": "tools/autoloop/routing.py:134 unconditionally reads the host receipt ledger after loading the legacy attempt log; on a shared Linux host a mode-0600 receipt mutex created by another account makes acquire_mutex raise PermissionError, so the legacy routing-report command errors instead of reporting the valid attempts it loaded.",
+      "verified_at": "2026-11-29T06:24:23Z"
     },
     "red-proof-executes-unbound-files": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -1386,9 +1787,17 @@
       "fix_summary": "Unreachable or advisory-only in the shadow-only release: enforce mode, --check-cache, red-proof and explicit admission refuse (3a75e38), legacy decisions stay authoritative, and fault injection on every shadow hook matches the 37313d9 oracle (21e7465). Deferred to Phase 2b issue #22; must be fixed before any of these paths is enabled.",
       "opened_at": "2026-11-28T18:02:35Z",
       "resolved_at": "2026-11-28T18:20:04Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_cache_and_red_proof_refuse_before_any_work",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:38Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_cache_and_red_proof_refuse_before_any_work proves --check-cache and red-proof refuse before doing any work, keeping the vulnerable execution path unreachable in the shadow-only release.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/cli.py:1006 red-proof hashes the git head but runs gates/fixtures from filesystem paths; uncommitted repairs PASS attributed to a defective commit.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1398,9 +1807,17 @@
       "fix_summary": "Unreachable or advisory-only in the shadow-only release: enforce mode, --check-cache, red-proof and explicit admission refuse (3a75e38), legacy decisions stay authoritative, and fault injection on every shadow hook matches the 37313d9 oracle (21e7465). Deferred to Phase 2b issue #22; must be fixed before any of these paths is enabled.",
       "opened_at": "2026-11-28T18:02:33Z",
       "resolved_at": "2026-11-28T18:20:02Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:38Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/guard.py:898 cloud+deep review requirements collapse to one Boolean; ReviewEvidence lacks stage and verdict so one (even rejecting) review satisfies merge.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1410,9 +1827,17 @@
       "fix_summary": "3a75e38: automatic admission hook never touches the host lease store; explicit admission commands refuse in the shadow-only release; test asserts no lease files created.",
       "opened_at": "2026-11-28T18:02:32Z",
       "resolved_at": "2026-11-28T18:20:01Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_admission_never_creates_host_lease_files_in_shadow",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:38Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_admission_never_creates_host_lease_files_in_shadow covers the scenario: tools/autoloop/admission/__init__.py:352 shadow reservation acquires the real host resource lease.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/admission/__init__.py:352 shadow reservation acquires the real host resource lease; existing timing callers get LeaseConflictError and a crash can leave the lease until TTL.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1422,9 +1847,17 @@
       "fix_summary": "Unreachable or advisory-only in the shadow-only release: enforce mode, --check-cache, red-proof and explicit admission refuse (3a75e38), legacy decisions stay authoritative, and fault injection on every shadow hook matches the 37313d9 oracle (21e7465). Deferred to Phase 2b issue #22; must be fixed before any of these paths is enabled.",
       "opened_at": "2026-11-28T18:02:32Z",
       "resolved_at": "2026-11-28T18:20:01Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:39Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/state.py:922 record_all_shards_pass/record_shard_pass skip verification when the optional argument is omitted even for an enforce-mode contract.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1434,10 +1867,18 @@
       "fix_summary": "43f046c: record/resolve/reopen applied in one chronological pass (timestamp, then index); reopened finding imports as open and next_action iterates.",
       "opened_at": "2026-11-29T02:14:50Z",
       "resolved_at": "2026-11-29T02:15:11Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/supervision/test_supervision.py::ImportProjectionTest::test_record_resolve_reopen_projects_reopened_finding_as_open",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:39Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_record_resolve_reopen_projects_reopened_finding_as_open covers the scenario: tools/autoloop/supervision/importer.py:184 separate resolution pass reapplied an old resolution after a reopening, so next_action returned PASS for a reopened blocker.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P2",
       "shard": "supervision",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/supervision/importer.py:184 separate resolution pass reapplied an old resolution after a reopening, so next_action returned PASS for a reopened blocker.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1447,9 +1888,17 @@
       "fix_summary": "Unreachable or advisory-only in the shadow-only release: enforce mode, --check-cache, red-proof and explicit admission refuse (3a75e38), legacy decisions stay authoritative, and fault injection on every shadow hook matches the 37313d9 oracle (21e7465). Deferred to Phase 2b issue #22; must be fixed before any of these paths is enabled.",
       "opened_at": "2026-11-28T18:02:35Z",
       "resolved_at": "2026-11-28T18:20:04Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:39Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/proofs/integrity.py:867 assertions counted without reachability; an early return before them still PASSes the guard.",
       "verified_at": "2026-11-29T06:11:31Z"
     },
@@ -1459,9 +1908,17 @@
       "fix_summary": "Unreachable or advisory-only in the shadow-only release: enforce mode, --check-cache, red-proof and explicit admission refuse (3a75e38), legacy decisions stay authoritative, and fault injection on every shadow hook matches the 37313d9 oracle (21e7465). Deferred to Phase 2b issue #22; must be fixed before any of these paths is enabled.",
       "opened_at": "2026-11-28T18:02:33Z",
       "resolved_at": "2026-11-28T18:20:02Z",
+      "safeguard": {
+        "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-11-29T06:43:39Z",
+        "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+        "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+        "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "closed_needs_safeguard",
+      "status": "safeguarded",
       "summary": "tools/autoloop/guard.py:931 signed tooling compared with observed tooling only at shard/integrated gates; an obsolete overlay passes at review submission and merge.",
       "verified_at": "2026-11-29T06:11:31Z"
     }
@@ -3240,6 +3697,419 @@
       "at": "2026-11-29T06:16:15Z",
       "event": "submit-for-review",
       "status": "awaiting_cloud_review"
+    },
+    {
+      "at": "2026-11-29T06:24:23Z",
+      "event": "record-review",
+      "stage": "cloud",
+      "status": "awaiting_deep_review",
+      "verdict": "pass"
+    },
+    {
+      "at": "2026-11-29T06:25:10Z",
+      "event": "record-review",
+      "stage": "deep",
+      "status": "safeguard_pending",
+      "verdict": "pass"
+    },
+    {
+      "at": "2026-11-29T06:43:32Z",
+      "event": "record-safeguard",
+      "finding_id": "admission-ignores-run-retry-ceiling",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:32Z",
+      "event": "record-safeguard",
+      "finding_id": "advisory-commands-succeed-on-invalid-input",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:32Z",
+      "event": "record-safeguard",
+      "finding_id": "approval-obligations-skipped",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:32Z",
+      "event": "record-safeguard",
+      "finding_id": "cache-retains-pass-after-conflicting-execution",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:32Z",
+      "event": "record-safeguard",
+      "finding_id": "cached-origin-revocation-lost-at-verification",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:32Z",
+      "event": "record-safeguard",
+      "finding_id": "candidate-diff-authorizes-protected-additions",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:32Z",
+      "event": "record-safeguard",
+      "finding_id": "compile-cache-omits-runtime-inputs",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:32Z",
+      "event": "record-safeguard",
+      "finding_id": "contract-refresh-does-not-fence-publication",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:32Z",
+      "event": "record-safeguard",
+      "finding_id": "crashed-red-proof-gate-counts-as-rejection",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:32Z",
+      "event": "record-safeguard",
+      "finding_id": "failed-recheck-retains-merge-ready-status",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:33Z",
+      "event": "record-safeguard",
+      "finding_id": "fixture-only-changes-escape-integrity-scan",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:33Z",
+      "event": "record-safeguard",
+      "finding_id": "frozen-live-checks-classified-as-deterministic",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:33Z",
+      "event": "record-safeguard",
+      "finding_id": "integrity-assertion-bindings-normalized-independently",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:33Z",
+      "event": "record-safeguard",
+      "finding_id": "integrity-autouse-fixtures-not-in-closure",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:33Z",
+      "event": "record-safeguard",
+      "finding_id": "integrity-case-boundary-not-protected",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:33Z",
+      "event": "record-safeguard",
+      "finding_id": "integrity-case-signature-ignores-control-flow",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:33Z",
+      "event": "record-safeguard",
+      "finding_id": "integrity-case-signature-ignores-dataflow",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:33Z",
+      "event": "record-safeguard",
+      "finding_id": "integrity-case-signature-ignores-exception-policy",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:34Z",
+      "event": "record-safeguard",
+      "finding_id": "integrity-exit-ordering-not-recorded",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:34Z",
+      "event": "record-safeguard",
+      "finding_id": "integrity-fixture-helpers-not-traversed",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:34Z",
+      "event": "record-safeguard",
+      "finding_id": "integrity-helper-signatures-not-fingerprinted",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:34Z",
+      "event": "record-safeguard",
+      "finding_id": "integrity-inlining-drops-helper-decorators",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:34Z",
+      "event": "record-safeguard",
+      "finding_id": "integrity-module-local-classes-not-in-closure",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:34Z",
+      "event": "record-safeguard",
+      "finding_id": "integrity-module-scope-not-protected",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:34Z",
+      "event": "record-safeguard",
+      "finding_id": "integrity-module-setup-hooks-not-in-closure",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:35Z",
+      "event": "record-safeguard",
+      "finding_id": "integrity-overflow-aborts-legacy-check",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:35Z",
+      "event": "record-safeguard",
+      "finding_id": "integrity-string-selected-fixtures-not-in-closure",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:35Z",
+      "event": "record-safeguard",
+      "finding_id": "malformed-shadow-result-blocks-transition",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:35Z",
+      "event": "record-safeguard",
+      "finding_id": "missing-base-ref-passes-enforcement",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:35Z",
+      "event": "record-safeguard",
+      "finding_id": "mutable-checkpoint-enables-enforcement",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:35Z",
+      "event": "record-safeguard",
+      "finding_id": "origin-aliases-split-broker-authority",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:36Z",
+      "event": "record-safeguard",
+      "finding_id": "partial-safeguard-evidence-passes",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:36Z",
+      "event": "record-safeguard",
+      "finding_id": "product-fix-can-change-the-oracle",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:36Z",
+      "event": "record-safeguard",
+      "finding_id": "profile-activities-not-deduplicated",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:36Z",
+      "event": "record-safeguard",
+      "finding_id": "profile-activity-suppressed-on-timestamp-only",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:36Z",
+      "event": "record-safeguard",
+      "finding_id": "profile-conflicting-native-call-ids-merged",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:36Z",
+      "event": "record-safeguard",
+      "finding_id": "profile-dedup-before-overlap-assignment",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:36Z",
+      "event": "record-safeguard",
+      "finding_id": "profile-overlap-matching-not-one-to-one",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:37Z",
+      "event": "record-safeguard",
+      "finding_id": "profile-project-membership-from-detailed-sessions",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:37Z",
+      "event": "record-safeguard",
+      "finding_id": "profile-reconcile-drops-uncovered-requests",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:37Z",
+      "event": "record-safeguard",
+      "finding_id": "profile-repeat-read-bytes-stale-key",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:37Z",
+      "event": "record-safeguard",
+      "finding_id": "profile-shell-option-values-taken-as-paths",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:37Z",
+      "event": "record-safeguard",
+      "finding_id": "profile-shell-readers-outside-command-position",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:37Z",
+      "event": "record-safeguard",
+      "finding_id": "profile-since-cutoff-ignores-tool-activities",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:37Z",
+      "event": "record-safeguard",
+      "finding_id": "profile-t3-activities-session-suppressed",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:38Z",
+      "event": "record-safeguard",
+      "finding_id": "profile-t3-usage-cutoff-wrong-timestamp",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:38Z",
+      "event": "record-safeguard",
+      "finding_id": "profile-t3-usage-session-suppressed",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:38Z",
+      "event": "record-safeguard",
+      "finding_id": "profile-write-paths-counted-as-reads",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:38Z",
+      "event": "record-safeguard",
+      "finding_id": "receipt-lock-permissions-break-routing-report",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:38Z",
+      "event": "record-safeguard",
+      "finding_id": "red-proof-executes-unbound-files",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:38Z",
+      "event": "record-safeguard",
+      "finding_id": "review-stages-collapse-to-one-record",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:38Z",
+      "event": "record-safeguard",
+      "finding_id": "shadow-admission-holds-production-leases",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:39Z",
+      "event": "record-safeguard",
+      "finding_id": "state-api-skips-frozen-enforcement",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:39Z",
+      "event": "record-safeguard",
+      "finding_id": "supervision-reopen-replayed-out-of-order",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:39Z",
+      "event": "record-safeguard",
+      "finding_id": "unreachable-assertions-count-as-active",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:39Z",
+      "event": "record-safeguard",
+      "finding_id": "wrong-tooling-accepted-at-merge",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-11-29T06:43:39Z",
+      "event": "record-safeguard",
+      "finding_id": "pr-summary-lists-disabled-features",
+      "layer": "layer_4_runtime_test",
+      "status": "ready_to_merge"
     }
   ],
   "issue_number": null,
@@ -3487,10 +4357,544 @@
       "reviewer": "gpt-6.2-astra@842b7a0-p1-only",
       "stage": "deep",
       "verdict": "reject"
+    },
+    {
+      "at": "2026-11-29T06:24:23Z",
+      "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
+      "code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "contract_revision": 2,
+      "oracle_mismatch_ids": [],
+      "reviewer": "chatgpt-codex-connector@d9775c2",
+      "stage": "cloud",
+      "verdict": "pass"
+    },
+    {
+      "at": "2026-11-29T06:25:10Z",
+      "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
+      "code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "contract_revision": 2,
+      "oracle_mismatch_ids": [],
+      "reviewer": "gpt-6.2-astra@d9775c2-p1-only-delta",
+      "stage": "deep",
+      "verdict": "pass"
     }
   ],
   "run_id": "autoloop-recursive-20261128",
-  "safeguards": [],
+  "safeguards": [
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_admission_never_creates_host_lease_files_in_shadow",
+      "finding_id": "admission-ignores-run-retry-ceiling",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:32Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_admission_never_creates_host_lease_files_in_shadow proves shadow admission creates no host leases and explicit admission refuses before consuming production lease authority.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_direct_advisory_commands_reject_invalid_input",
+      "finding_id": "advisory-commands-succeed-on-invalid-input",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:32Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_direct_advisory_commands_reject_invalid_input covers the scenario: tools/autoloop/cli.py run_shadow turned an invalid profile option or unknown review-next run ID into JSON and exited 0.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+      "finding_id": "approval-obligations-skipped",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:32Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_cache_and_red_proof_refuse_before_any_work",
+      "finding_id": "cache-retains-pass-after-conflicting-execution",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:32Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_cache_and_red_proof_refuse_before_any_work proves --check-cache and red-proof refuse before doing any work, keeping the vulnerable execution path unreachable in the shadow-only release.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+      "finding_id": "cached-origin-revocation-lost-at-verification",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:32Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+      "finding_id": "candidate-diff-authorizes-protected-additions",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:32Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_cache_and_red_proof_refuse_before_any_work",
+      "finding_id": "compile-cache-omits-runtime-inputs",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:32Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_cache_and_red_proof_refuse_before_any_work proves --check-cache and red-proof refuse before doing any work, keeping the vulnerable execution path unreachable in the shadow-only release.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+      "finding_id": "contract-refresh-does-not-fence-publication",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:32Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_cache_and_red_proof_refuse_before_any_work",
+      "finding_id": "crashed-red-proof-gate-counts-as-rejection",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:32Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_cache_and_red_proof_refuse_before_any_work proves --check-cache and red-proof refuse before doing any work, keeping the vulnerable execution path unreachable in the shadow-only release.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+      "finding_id": "failed-recheck-retains-merge-ready-status",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:32Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+      "finding_id": "fixture-only-changes-escape-integrity-scan",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:33Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+      "finding_id": "frozen-live-checks-classified-as-deterministic",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:33Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_changing_assertion_reachability_is_flagged",
+      "finding_id": "integrity-assertion-bindings-normalized-independently",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:33Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_changing_assertion_reachability_is_flagged covers the scenario: tools/autoloop/proofs/integrity.py assertions are alpha-normalized with a fresh name map, so changing `assert actual == expected` to `assert actual == other` (other an existing local) makes a failing test pass while evaluate_integrity returns PASS.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_case_boundary_changes_are_flagged",
+      "finding_id": "integrity-autouse-fixtures-not-in-closure",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:33Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_case_boundary_changes_are_flagged covers the scenario: tools/autoloop/proofs/integrity.py dependency closure seeds only from test parameters and explicit references, so an autouse fixture that sets the oracle (EXPECTED = 100 -> 99) can be changed while evaluate_integrity reports PASS.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_case_boundary_changes_are_flagged",
+      "finding_id": "integrity-case-boundary-not-protected",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:33Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_case_boundary_changes_are_flagged covers the scenario: tools/autoloop/proofs/integrity.py the case signature hashes only the function body, so dropping the failing input from @pytest.mark.parametrize(\"value\", [99, 100]) (to [100]) removes coverage while evaluate_integrity returns PASS.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_changing_assertion_reachability_is_flagged",
+      "finding_id": "integrity-case-signature-ignores-control-flow",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:33Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_changing_assertion_reachability_is_flagged covers the scenario: tools/autoloop/proofs/integrity.py protected case signature omits the control flow enclosing assertions: changing `if actual != expected: assert actual == expected` to `if actual == expected:` makes a failing test pass without executing the assertion, yet evaluate_integrity returns PASS.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_replacing_computation_under_test_is_flagged",
+      "finding_id": "integrity-case-signature-ignores-dataflow",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:33Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_replacing_computation_under_test_is_flagged covers the scenario: tools/autoloop/proofs/integrity.py:884 the protected case signature covers only assertions and constants.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_changing_assertion_reachability_is_flagged",
+      "finding_id": "integrity-case-signature-ignores-exception-policy",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:33Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_changing_assertion_reachability_is_flagged covers the scenario: tools/autoloop/proofs/integrity.py try-body statements get a bare 'try' path, so changing an existing `except ValueError: pass` to `except AssertionError: pass` around a failing assertion makes the test pass while evaluate_integrity returns PASS (also: the case normalizer alpha-renamed free names, so ValueError/AssertionError and sum/max normalized identically).",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_changing_assertion_reachability_is_flagged",
+      "finding_id": "integrity-exit-ordering-not-recorded",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:34Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_changing_assertion_reachability_is_flagged covers the scenario: tools/autoloop/proofs/integrity.py moving an existing unconditional `return` from after an assertion to before it keeps the recorded path and assertion signature, so the now-unreachable assertion yields PASS.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_case_boundary_changes_are_flagged",
+      "finding_id": "integrity-fixture-helpers-not-traversed",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:34Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_case_boundary_changes_are_flagged covers the scenario: tools/autoloop/proofs/integrity.py fixtures are fingerprinted but the helpers they call are not, so a test whose oracle comes from a fixture calling a helper can be weakened by editing the helper while evaluate_integrity reports PASS.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_case_boundary_changes_are_flagged",
+      "finding_id": "integrity-helper-signatures-not-fingerprinted",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:34Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_case_boundary_changes_are_flagged covers the scenario: tools/autoloop/proofs/integrity.py helpers called inside an expression are fingerprinted by body only, so changing a helper default (def oracle(expected=100) -> 99) turns assert 99 == oracle() into a passing test while evaluate_integrity reports PASS.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_case_boundary_changes_are_flagged",
+      "finding_id": "integrity-inlining-drops-helper-decorators",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:34Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_case_boundary_changes_are_flagged covers the scenario: tools/autoloop/proofs/integrity.py inlining a statement-called decorated helper drops its decorators and excludes its full fingerprint, so changing @enabled(True) to @enabled(False) switches off the helper's assertion while evaluate_integrity reports PASS.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_case_boundary_changes_are_flagged",
+      "finding_id": "integrity-module-local-classes-not-in-closure",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:34Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_case_boundary_changes_are_flagged covers the scenario: tools/autoloop/proofs/integrity.py the closure follows functions only, so a module-local oracle class (class Oracle: expected = 100) referenced by the test can be changed to 99 while evaluate_integrity reports PASS.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_case_boundary_changes_are_flagged",
+      "finding_id": "integrity-module-scope-not-protected",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:34Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_case_boundary_changes_are_flagged covers the scenario: tools/autoloop/proofs/integrity.py case signatures exclude module scope: changing module-level `EXPECTED = 100` to 99 makes `actual = 99.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_case_boundary_changes_are_flagged",
+      "finding_id": "integrity-module-setup-hooks-not-in-closure",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:34Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_case_boundary_changes_are_flagged covers the scenario: tools/autoloop/proofs/integrity.py module-level setup_function/setup_module (and unittest setUpModule) run implicitly but are not closure roots, so a hook installing the oracle can be changed while evaluate_integrity reports PASS.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_integrity_integer_overflow_does_not_abort_the_frozen_check",
+      "finding_id": "integrity-overflow-aborts-legacy-check",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:35Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_integrity_integer_overflow_does_not_abort_the_frozen_check covers the scenario: tools/autoloop/proofs/integrity.py:985 advisory scanner converts ints to float.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/proofs/test_integrity.py::IntegrityGuardAcceptanceTest::test_case_boundary_changes_are_flagged",
+      "finding_id": "integrity-string-selected-fixtures-not-in-closure",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:35Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_case_boundary_changes_are_flagged covers the scenario: tools/autoloop/proofs/integrity.py fixtures selected by string (@pytest.mark.usefixtures(\"install_expected\")) are not in the case closure, so changing the fixture that installs the oracle makes a failing test pass while evaluate_integrity reports PASS.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_malformed_decision_and_shadow_write_failure_preserve_legacy_save",
+      "finding_id": "malformed-shadow-result-blocks-transition",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:35Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_malformed_decision_and_shadow_write_failure_preserve_legacy_save covers the scenario: tools/autoloop/state.py:577 advisory result written outside the exception handler assuming verification is a dict.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+      "finding_id": "missing-base-ref-passes-enforcement",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:35Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_mutable_checkpoint_enforcement_is_ignored",
+      "finding_id": "mutable-checkpoint-enables-enforcement",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:35Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_mutable_checkpoint_enforcement_is_ignored covers the scenario: tools/autoloop/state.py:557 checkpoint verification_mode=enforce turns on enforcement without contract revision or CLI opt-in.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+      "finding_id": "origin-aliases-split-broker-authority",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:35Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+      "finding_id": "partial-safeguard-evidence-passes",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:36Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_cache_and_red_proof_refuse_before_any_work",
+      "finding_id": "product-fix-can-change-the-oracle",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:36Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_cache_and_red_proof_refuse_before_any_work proves --check-cache and red-proof refuse before doing any work, keeping the vulnerable execution path unreachable in the shadow-only release.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/profile/test_reconcile_provider_logs.py::ReconcileTest::test_duplicate_activity_observations_count_once",
+      "finding_id": "profile-activities-not-deduplicated",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:36Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_duplicate_activity_observations_count_once covers the scenario: tools/autoloop/profile/reconcile.py activities are never deduplicated by (source, activity_id).",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/profile/test_reconcile_provider_logs.py::ReconcileTest::test_uncorroborated_indistinguishable_activity_is_unresolved",
+      "finding_id": "profile-activity-suppressed-on-timestamp-only",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:36Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_uncorroborated_indistinguishable_activity_is_unresolved covers the scenario: tools/autoloop/profile/reconcile.py timestamp-only matching (introduced by 96b5077) suppressed distinct tool calls finishing within 10 ms (file A 10 B + file B 23 B reconciled to 10 B).",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/profile/test_reconcile_provider_logs.py::ReconcileTest::test_conflicting_native_call_ids_are_never_merged_by_content",
+      "finding_id": "profile-conflicting-native-call-ids-merged",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:36Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_conflicting_native_call_ids_are_never_merged_by_content covers the scenario: tools/autoloop/profile/reconcile.py:176 activities with known but different native_call_id values fall through to timestamp/content matching.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/profile/test_reconcile_provider_logs.py::ReconcileTest::test_duplicate_detailed_rows_do_not_consume_extra_overlap_matches",
+      "finding_id": "profile-dedup-before-overlap-assignment",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:36Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_duplicate_detailed_rows_do_not_consume_extra_overlap_matches covers the scenario: tools/autoloop/profile/reconcile.py:388 duplicate usage rows (same source and record_id) join one-to-one overlap matching before deduplication, so a second copy consumes a provider-log match for a separate request: 2 copies of a 12-token detailed request + provider records for it and another 12-token request reconcile to 12 tokens instead of 24.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/profile/test_reconcile_provider_logs.py::ReconcileTest::test_identical_codex_provider_updates_assign_one_to_one",
+      "finding_id": "profile-overlap-matching-not-one-to-one",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:36Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_identical_codex_provider_updates_assign_one_to_one covers the scenario: tools/autoloop/profile/reconcile.py classify_provider_overlap let one Codex response suppress several identical-shape provider updates, under-counting usage.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/profile/test_reconcile_provider_logs.py::ReconcileTest::test_project_membership_from_rollout_survives_project_filter_without_t3_state",
+      "finding_id": "profile-project-membership-from-detailed-sessions",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:37Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_project_membership_from_rollout_survives_project_filter_without_t3_state covers the scenario: tools/autoloop/profile/reconcile.py:424 session metadata (project_hit) is built only from t3_state.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/profile/test_reconcile_provider_logs.py::ReconcileTest::test_provider_log_second_request_survives_partial_detailed_coverage",
+      "finding_id": "profile-reconcile-drops-uncovered-requests",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:37Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_provider_log_second_request_survives_partial_detailed_coverage covers the scenario: tools/autoloop/profile/reconcile.py:115 any detailed usage for a session discards or strips all provider-log usage for that session, including requests absent from the detailed source.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/profile/test_report.py::RepeatedReadSinkTests::test_output_bytes_are_attributed_to_each_repeated_read_group",
+      "finding_id": "profile-repeat-read-bytes-stale-key",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:37Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_output_bytes_are_attributed_to_each_repeated_read_group covers the scenario: tools/autoloop/profile/report.py:157 repeated-read sinks used the stale loop key, so every group reported the last group's output bytes (20/60 reported as 60/60).",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/profile/test_read_paths.py::ExtractReadPathsTest::test_option_values_and_operands",
+      "finding_id": "profile-shell-option-values-taken-as-paths",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:37Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_option_values_and_operands covers the scenario: tools/autoloop/profile/util.py extract_read_paths skips option flags but not their values: `head -n 50 src/a.py` records '50' as the read path and stops, so reads of two different files with head -n 50 hash identically and invent a repeated_file_read sink.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/profile/test_read_paths.py::ExtractReadPathsTest::test_echoed_reader_names_are_not_repeated_reads",
+      "finding_id": "profile-shell-readers-outside-command-position",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:37Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_echoed_reader_names_are_not_repeated_reads covers the scenario: tools/autoloop/profile/util.py extract_read_paths matches reader names at any word, so `echo cat src/a.py` yields a read hash for src/a.py.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/profile/test_codex_adapter.py::CodexRolloutAdapterTest::test_old_tool_rollout_contributes_no_windowed_activities",
+      "finding_id": "profile-since-cutoff-ignores-tool-activities",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:37Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_old_tool_rollout_contributes_no_windowed_activities covers the scenario: tools/autoloop/profile/codex.py:129 tool activities from older rollouts are appended without is_since (Claude tool-result branch too), so activity counts, output-byte sinks and repeated-read stats include history while tokens are window-filtered.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/profile/test_reconcile_provider_logs.py::ReconcileTest::test_t3_tool_activity_second_call_survives_partial_detailed_coverage",
+      "finding_id": "profile-t3-activities-session-suppressed",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:37Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_t3_tool_activity_second_call_survives_partial_detailed_coverage covers the scenario: tools/autoloop/profile/reconcile.py:162 session-level predicate discarded every T3 tool activity when a detailed source covered only some calls (10+23 B reconciled to 10 B).",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/profile/test_t3_state.py::T3StateAdapterTest::test_turn_snapshot_and_tool_activity_fixture",
+      "finding_id": "profile-t3-usage-cutoff-wrong-timestamp",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:38Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_turn_snapshot_and_tool_activity_fixture covers the scenario: tools/autoloop/profile/t3_state.py:116 SQL prefilter and is_since used turn start while observed_at is tokenUsage.updatedAt, dropping boundary-crossing usage.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/profile/test_reconcile_provider_logs.py::ReconcileTest::test_t3_snapshot_second_turn_survives_partial_detailed_coverage",
+      "finding_id": "profile-t3-usage-session-suppressed",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:38Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_t3_snapshot_second_turn_survives_partial_detailed_coverage covers the scenario: tools/autoloop/profile/reconcile.py:213 T3 usage snapshots dropped for a whole session when a finer source covered only part of it (12+23 tokens reconciled to 12).",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/profile/test_claude_adapter.py::ClaudeTranscriptAdapterTest::test_writes_are_not_read_evidence_but_reads_are",
+      "finding_id": "profile-write-paths-counted-as-reads",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:38Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_writes_are_not_read_evidence_but_reads_are covers the scenario: tools/autoloop/profile/common.py:57 tool_read_hashes treats file_path/path arguments as read evidence regardless of tool, so two Claude Write calls to one file create a repeated_file_read sink (2 reads, 1 extra) and write acknowledgements are attributed as read-output bytes.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/receipts/test_broker.py::BrokerTests::test_unreadable_receipt_ledger_degrades_to_the_legacy_report",
+      "finding_id": "receipt-lock-permissions-break-routing-report",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:38Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_unreadable_receipt_ledger_degrades_to_the_legacy_report covers the scenario: tools/autoloop/routing.py:134 unconditionally reads the host receipt ledger after loading the legacy attempt log.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_cache_and_red_proof_refuse_before_any_work",
+      "finding_id": "red-proof-executes-unbound-files",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:38Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_cache_and_red_proof_refuse_before_any_work proves --check-cache and red-proof refuse before doing any work, keeping the vulnerable execution path unreachable in the shadow-only release.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+      "finding_id": "review-stages-collapse-to-one-record",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:38Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_admission_never_creates_host_lease_files_in_shadow",
+      "finding_id": "shadow-admission-holds-production-leases",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:38Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_admission_never_creates_host_lease_files_in_shadow covers the scenario: tools/autoloop/admission/__init__.py:352 shadow reservation acquires the real host resource lease.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+      "finding_id": "state-api-skips-frozen-enforcement",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:39Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/supervision/test_supervision.py::ImportProjectionTest::test_record_resolve_reopen_projects_reopened_finding_as_open",
+      "finding_id": "supervision-reopen-replayed-out-of-order",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:39Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_record_resolve_reopen_projects_reopened_finding_as_open covers the scenario: tools/autoloop/supervision/importer.py:184 separate resolution pass reapplied an old resolution after a reopening, so next_action returned PASS for a reopened blocker.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+      "finding_id": "unreachable-assertions-count-as-active",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:39Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+      "finding_id": "wrong-tooling-accepted-at-merge",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:39Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "Regression test test_enforcement_requests_refuse_before_running_or_writing proves enforce-mode requests refuse before running or writing, keeping the vulnerable verification path unreachable in the shadow-only release.",
+      "why_not_static": "No registered lint rule can express this cross-module runtime/state contract; the test exercises the regression scenario directly."
+    },
+    {
+      "artifact": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests::test_enforcement_requests_refuse_before_running_or_writing",
+      "finding_id": "pr-summary-lists-disabled-features",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-11-29T06:43:39Z",
+      "safeguard_code_tree_sha256": "cfd3094fee24545d4347863c260b8eca35eaca94beb66f2fd0bfd91b8d597516",
+      "summary": "The features the PR summary over-advertised (enforce, check cache, red-proof) refuse at the CLI before running or writing; the PR body now states the release is shadow-only.",
+      "why_not_static": "Whether a disabled mode is reachable is runtime CLI behavior; a lint rule cannot prove the refusal path executes before any work."
+    }
+  ],
   "schema_version": 1,
   "shards": {
     "admission": {
@@ -3748,7 +5152,7 @@
       "worktree_path": "/root/gate/wt/verification"
     }
   },
-  "status": "awaiting_cloud_review",
+  "status": "ready_to_merge",
   "total_attempts": 0,
-  "updated_at": "2026-11-29T06:16:15Z"
+  "updated_at": "2026-11-29T06:43:39Z"
 }
