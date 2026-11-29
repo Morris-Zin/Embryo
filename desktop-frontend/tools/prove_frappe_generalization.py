@@ -498,10 +498,15 @@ def select_holdouts(session: requests.Session, base: str, seed: int, size: int) 
         if len(selected) >= size:
             break
         rows = rest_list(session, base, candidate["name"], limit=1, order_by="creation desc")
-        if rows:
-            selected.append({**candidate, "document": rows[0]["name"]})
-        else:
+        if not rows:
             skipped.append({"doctype": candidate["name"], "reason": "no readable document rows"})
+            continue
+        docs = metadata_docs(session, base, candidate["name"])
+        analysis = analyze_metadata(docs, candidate["name"])
+        if not analysis.get("metadataDeclarativelySupported") or analysis.get("exactBehaviorBlockedByImperativeJs"):
+            skipped.append({"doctype": candidate["name"], "reason": "outside declarative metadata-supported holdout boundary"})
+            continue
+        selected.append({**candidate, "document": rows[0]["name"]})
     return selected, skipped
 
 

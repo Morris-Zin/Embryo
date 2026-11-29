@@ -3617,7 +3617,7 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     app.set_frappe_count_text(format!("{} of {}", rows.len(), total_text).into());
     app.set_frappe_show_load_more(rows.len() < total_count as usize);
     let mut filter_x = 296.0;
-    let mut filter_y = 62.0;
+    let mut filter_y = 58.0;
     let mut filter_bottom: f32 = 84.0;
     let filter_fields = frappe_filter_definition(&meta)
         .iter()
