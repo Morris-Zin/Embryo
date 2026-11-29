@@ -85,8 +85,12 @@ if [[ "$general_line" != *"upstream_name=general"* ]]; then
   echo "General route did not reach the general pool according to nginx" >&2
   exit 1
 fi
-if [[ "$cashier_line" != *"upstream_name=cashier"* ]]; then
-  echo "Cashier route did not reach the cashier pool according to nginx" >&2
+expected_search_pool=cashier
+if [[ "${EXPECT_WRITE_ADMISSION:-0}" == "1" ]]; then
+  expected_search_pool=counter-read
+fi
+if [[ "$cashier_line " != *"upstream_name=$expected_search_pool "* ]]; then
+  echo "Cashier search did not reach $expected_search_pool according to nginx" >&2
   exit 1
 fi
 

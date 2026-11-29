@@ -178,7 +178,7 @@ def merge_service(base: dict, override: dict) -> dict:
     return merged
 
 
-def load_profile(profile_name: str) -> dict[str, dict]:
+def load_profile(profile_name: str, *overlays: str) -> dict[str, dict]:
     paths = [
         DOCKER_DIR / "compose.base.yaml",
         DOCKER_DIR / f"profile-{profile_name}.yaml",
@@ -189,6 +189,7 @@ def load_profile(profile_name: str) -> dict[str, dict]:
     guest_ops_overlay = DOCKER_DIR / "khitmee-ops-guest.yaml"
     if profile_name == "2gb-guest" and guest_ops_overlay.is_file():
         paths.append(guest_ops_overlay)
+    paths.extend(DOCKER_DIR / overlay for overlay in overlays)
     services: dict[str, dict] = {}
     for path in paths:
         for name, service in parse_compose_services(path).items():
@@ -435,6 +436,58 @@ class ProfileBudgetTest(unittest.TestCase):
         self.assertEqual(1984, sum(GUEST_MEMORY_MIB.values()) - GUEST_MEMORY_MIB["configurator"] + 256)
         self.assertNotIn("ports:", contents)
 
+    def test_write_admission_overlay_keeps_guest_ceiling_and_control_is_opt_in(self):
+        posting = "khitmee-sale-posting-guest.yaml"
+        control = load_profile("2gb-guest", posting)
+        candidate = load_profile("2gb-guest", posting, "khitmee-write-admission-guest.yaml")
+        self.assertNotIn("counter-read", control)
+        self.assertNotIn("KHITMEE_WRITE_ADMISSION_EXPERIMENT", control["frontend"]["environment"])
+        self.assertEqual("1", candidate["frontend"]["environment"]["KHITMEE_WRITE_ADMISSION_EXPERIMENT"])
+        self.assertEqual(control["frontend"]["environment"]["KHITMEE_VOUCHER_WRITE_CAP"],
+                         candidate["frontend"]["environment"]["KHITMEE_VOUCHER_WRITE_CAP"])
+        expected = dict(GUEST_MEMORY_MIB, db=480, cashier=272, **{"sale-posting": 192, "counter-read": 224})
+        actual = {name: memory_mib(candidate[name]["mem_limit"]) for name in expected}
+        self.assertEqual(expected, actual)
+        self.assertEqual(1936, sum(actual.values()) - actual["configurator"])
+        self.assertEqual(2000, sum(actual.values()))
+        read = candidate["counter-read"]
+        self.assertEqual("khitmeeperf.slice", read["cgroup_parent"])
+        self.assertEqual("1024", read["cpu_shares"])
+        self.assertEqual(candidate["cashier"]["image"], read["image"])
+        self.assertEqual(candidate["cashier"]["environment"]["PYTHONPATH"], read["environment"]["PYTHONPATH"])
+        for arg in ("--workers=1", "--threads=2", "--worker-class=gthread", "--preload", "frappe.app:application"):
+            self.assertIn(arg, read["command"])
+        self.assertEqual(control["cashier"]["command"], candidate["cashier"]["command"])
+        self.assertEqual(control["db"]["command"], candidate["db"]["command"])
+
+    def test_write_admission_routes_separate_counter_reads_and_export_from_writes(self):
+        template = (DOCKER_DIR / "nginx-frappe-guest.conf.template").read_text(encoding="utf8")
+        http = (DOCKER_DIR / "nginx-admission-http.conf").read_text(encoding="utf8")
+        server = (DOCKER_DIR / "nginx-admission-server.conf").read_text(encoding="utf8")
+        entrypoint = (DOCKER_DIR.parent / "scripts" / "guest_nginx_entrypoint.sh").read_text(encoding="utf8")
+        for route in ("search_items {", "get_sale_status {", "(Receipt|Invoice)"):
+            block = template.split(route, 1)[1].split("\n\t}", 1)[0]
+            self.assertIn("limit_except GET HEAD", block)
+            self.assertIn("include /tmp/khitmee-counter-read.inc;", block)
+            self.assertNotIn("khitmee-voucher-write-limit.inc", block)
+        self.assertIn("proxy_pass http://cashier-server;", entrypoint)
+        self.assertIn("proxy_pass http://counter-read-server;", entrypoint)
+        self.assertIn("limit_conn adr9_counter_read 2;", entrypoint)
+        self.assertIn("limit_conn adr9_recovery 1;", entrypoint)
+        self.assertIn("server counter-read:8000", http)
+        self.assertIn("zone=adr9_export_poll:1m rate=4r/s;", http)
+        self.assertIn("enqueue_profit_csv_export", server)
+        self.assertIn("download_profit_csv_export", server)
+        self.assertIn("limit_except POST", server)
+        self.assertIn("limit_except GET HEAD", server)
+        self.assertEqual(2, server.count("limit_conn adr9_export 1;"))
+        self.assertEqual(2, server.count('try_files "" @export_backend;'))
+        self.assertIn("limit_req zone=adr9_export_poll burst=4 nodelay;", server)
+        self.assertNotIn("khitmee-voucher-write-limit.inc", server)
+        export_backend = template.split("location @export_backend {", 1)[1].split("\n\t}", 1)[0]
+        self.assertIn("proxy_pass http://backend-server;", export_backend)
+        self.assertNotIn("adr4_general", export_backend)
+
     def test_guest_nginx_implements_adr0004_classes_routes_and_observability(self):
         template = (DOCKER_DIR / "nginx-frappe-guest.conf.template").read_text(encoding="utf-8")
         main_conf = (DOCKER_DIR / "nginx-guest.conf").read_text(encoding="utf-8")
@@ -542,7 +595,7 @@ class ProfileBudgetTest(unittest.TestCase):
         self.assertEqual("384m", migration["backend"].get("mem_limit"))
         routes = (DOCKER_DIR.parent / "scripts" / "check_guest_routes.sh").read_text(encoding="utf-8")
         self.assertIn("upstream_name=general", routes)
-        self.assertIn("upstream_name=cashier", routes)
+        self.assertIn("expected_search_pool=cashier", routes)
         down = (DOCKER_DIR.parent / "scripts" / "down.sh").read_text(encoding="utf-8")
         self.assertIn("profile-2gb-guest.yaml", down)
         self.assertIn("cashier:", overlay)
