@@ -470,6 +470,20 @@ class AddedTest(unittest.TestCase):
         self.assertIsInstance(json.loads(result.stdout), dict)
         self.assertEqual(self.checkpoint(repo).read_bytes(), before)
 
+    def test_direct_advisory_commands_reject_invalid_input(self):
+        repo, _ = self.fixture("invalid-advisory")
+        before = self.checkpoint(repo).read_bytes()
+        for args, diagnostic in (
+            (("profile", "--unknown-option"), "unrecognized arguments: --unknown-option"),
+            (("review-next", "--run-id", "missing-run"), "run 'missing-run' does not exist"),
+        ):
+            with self.subTest(command=args[0]):
+                result = self.command(repo, *args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(diagnostic, result.stderr)
+                self.assertEqual(result.stdout, "")
+        self.assertEqual(self.checkpoint(repo).read_bytes(), before)
+
     def test_cache_and_red_proof_refuse_before_any_work(self):
         repo, _ = self.fixture("deferred", checks=(COMPILE,))
         before = self.checkpoint(repo).read_bytes()
@@ -584,8 +598,9 @@ class AddedTest(unittest.TestCase):
                 if stage == "profile":
                     checkpoint = self.checkpoint(repo).read_bytes()
                     code, output, error = self.in_process(repo, "profile")
-                    self.assertEqual(code, 0)
-                    self.assertIn("profile fixture", json.loads(output)["shadow_error"])
+                    self.assertNotEqual(code, 0)
+                    self.assertIn("ERROR: profile fixture", error)
+                    self.assertEqual(output, "")
                     self.assertEqual(self.checkpoint(repo).read_bytes(), checkpoint)
                     with patch("autoloop.profile.__main__.build_parser", side_effect=OverflowError("profile CLI setup")):
                         self.compare_in_process(repo, args)

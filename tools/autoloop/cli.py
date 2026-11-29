@@ -1016,39 +1016,24 @@ def main(argv: list[str] | None = None) -> int:
         if run_id := getattr(args, "run_id", None):
             refuse_local_enforcement(repo, run_id)
         if cmd == "profile":
-            def advise_profile() -> int:
-                from autoloop.profile.__main__ import main as profile_main
+            from autoloop.profile.__main__ import main as profile_main
 
-                try:
-                    return profile_main(remaining)
-                except SystemExit as exc:
-                    if exc.code == 0:  # The profiler's own --help.
-                        return EXIT_OK
-                    raise
-
-            result = run_shadow("profile", advise_profile)
-            if isinstance(result, dict):
-                _emit(result)
-                return EXIT_OK
-            return result
+            return profile_main(remaining)
         elif cmd == "review-next":
-            def advise_review() -> dict[str, Any]:
-                from autoloop.supervision import import_run_state, next_action
+            from autoloop.supervision import import_run_state, next_action
 
-                state = load_run(repo, args.run_id)
-                imported = import_run_state(state)
-                shards = tuple(state.get("shards", {}).values())
-                hashes = {shard.get("passed_code_tree_sha256") for shard in shards}
-                checks_valid = (
-                    len(hashes) == 1 and None not in hashes
-                    and all(shard["status"] == "passed" for shard in shards)
-                    and not state.get("pending_contract_amendments")
-                )
-                contract = {**(state.get("review_supervision") or {}), "checks_valid": checks_valid}
-                action = next_action(imported.findings, imported.history, state.get("review_budget"), contract)
-                return json.loads(json.dumps(action.to_dict()))
-
-            _emit(run_shadow("review supervision", advise_review))
+            state = load_run(repo, args.run_id)
+            imported = import_run_state(state)
+            shards = tuple(state.get("shards", {}).values())
+            hashes = {shard.get("passed_code_tree_sha256") for shard in shards}
+            checks_valid = (
+                len(hashes) == 1 and None not in hashes
+                and all(shard["status"] == "passed" for shard in shards)
+                and not state.get("pending_contract_amendments")
+            )
+            contract = {**(state.get("review_supervision") or {}), "checks_valid": checks_valid}
+            action = next_action(imported.findings, imported.history, state.get("review_budget"), contract)
+            _emit(action.to_dict())
         elif cmd == "red-proof":
             from autoloop.proofs import ProofMode, ProofVerdict, RedProofSpec, run_red_proof, write_proof_record
 
