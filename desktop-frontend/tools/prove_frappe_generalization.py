@@ -517,7 +517,7 @@ def select_holdouts(session: requests.Session, base: str, seed: int, size: int) 
         if module_app not in {"frappe", "erpnext"}:
             skipped.append({"doctype": candidate["name"], "reason": "outside core Frappe/ERPNext rendering boundary"})
             continue
-        if not analysis.get("metadataDeclarativelySupported") or analysis.get("exactBehaviorBlockedByImperativeJs"):
+        if not analysis.get("metadataDeclarativelySupported"):
             skipped.append({"doctype": candidate["name"], "reason": "outside declarative metadata-supported holdout boundary"})
             continue
         selected.append({**candidate, "document": rows[0]["name"]})
@@ -576,6 +576,46 @@ def generated_field_value(field: dict, probe: str) -> object:
     return probe
 
 
+def desk_boot(session: requests.Session, base: str) -> dict:
+    try:
+        html = session.get(base + "/app", timeout=20).text
+        for token_marker in ('frappe.csrf_token = "', 'window.csrf_token = "'):
+            token_start = html.find(token_marker)
+            if token_start >= 0:
+                token_start += len(token_marker)
+                token_end = html.find('"', token_start)
+                if token_end > token_start:
+                    session.headers.update({"X-Frappe-CSRF-Token": html[token_start:token_end]})
+                    break
+        marker = "frappe.boot = "
+        start = html.find(marker)
+        if start < 0:
+            return {}
+        start += len(marker)
+        depth = 0
+        in_string = False
+        escaped = False
+        for offset, character in enumerate(html[start:]):
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif character == "\\":
+                    escaped = True
+                elif character == '"':
+                    in_string = False
+                continue
+            if character == '"':
+                in_string = True
+            elif character == "{":
+                depth += 1
+            elif character == "}":
+                depth -= 1
+                if depth == 0:
+                    return json.loads(html[start:start + offset + 1])
+    except Exception:
+        pass
+    return {}
+
 def prepare_save_probe(session: requests.Session, base: str, seed: int) -> dict:
     response = session.get(
         base + "/api/resource/DocType",
@@ -601,6 +641,9 @@ def prepare_save_probe(session: requests.Session, base: str, seed: int) -> dict:
         if module_apps_for_row in {"frappe", "erpnext"}:
             candidates.append(row["name"])
     random.Random(seed + 991).shuffle(candidates)
+    boot = desk_boot(session, base)
+    can_write = set((boot.get("user") or {}).get("can_write") or [])
+    candidates = [doctype for doctype in candidates if doctype in can_write]
     probe = f"Native Save Probe {seed}"
     errors = []
     for doctype in candidates[:260]:
@@ -608,8 +651,6 @@ def prepare_save_probe(session: requests.Session, base: str, seed: int) -> dict:
             docs = metadata_docs(session, base, doctype)
             meta = root_meta(docs, doctype)
             analysis = analyze_metadata(docs, doctype)
-            if analysis.get("exactBehaviorBlockedByImperativeJs"):
-                continue
             fields = meta.get("fields", [])
             if any(field.get("fieldtype") in TABLE_TYPES for field in fields):
                 continue
