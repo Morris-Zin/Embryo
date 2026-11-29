@@ -51,8 +51,13 @@ class Gate:
 
 
 def percentile(values, quantile):
-    values = sorted(float(value) for value in values if value is not None)
-    if not values:
+    if not values or any(type(value) not in (int, float) for value in values):
+        return None
+    try:
+        values = sorted(float(value) for value in values)
+    except OverflowError:
+        return None
+    if any(not math.isfinite(value) or value < 0 for value in values):
         return None
     index = max(0, min(len(values) - 1, math.ceil(len(values) * quantile) - 1))
     return values[index]
@@ -177,13 +182,9 @@ def voucher_latency_gate(events, scheduled=False):
                     and event.get("type") == voucher_type
                     and int(event.get("line_count") or 0) == line_count
                 ]
-                complete = all(
-                    type(value) in (int, float) and background_posting.valid_nonnegative_number(value)
-                    for value in durations
-                )
                 rows.append({
                     "phase": phase, "group": group, "count": len(durations),
-                    "p95": percentile(durations, 0.95) if complete else None,
+                    "p95": percentile(durations, 0.95),
                 })
     name = "Cashier scheduled-to-confirmation p95" if scheduled else "Cashier submit-to-confirmation p95"
     return latency_gate(name, rows, SUBMIT_P95_MS)
@@ -1671,8 +1672,8 @@ def login_lifecycle(events):
     rows = events.get("events") or []
     begins = [event for event in rows if event.get("event") == "auth_login_begin"]
     ends = [event for event in rows if event.get("event") == "auth_login_end"]
-    login_http = [event.get("login_http_ms") for event in ends]
-    bootstrap = [event.get("bootstrap_ms") for event in ends]
+    login_http = [event["login_http_ms"] for event in ends if event.get("login_http_ms") is not None]
+    bootstrap = [event["bootstrap_ms"] for event in ends if event.get("bootstrap_ms") is not None]
     total = [sum(values) for values in zip(
         [event.get("login_http_ms") or 0 for event in ends],
         [event.get("bootstrap_ms") or 0 for event in ends],
@@ -1681,8 +1682,8 @@ def login_lifecycle(events):
         "begin_count": len(begins),
         "end_count": len(ends),
         "failed_or_incomplete_count": max(0, len(begins) - len(ends)),
-        "login_http_ms": {"total": sum(v or 0 for v in login_http), "p50": percentile(login_http, 0.50), "p95": percentile(login_http, 0.95)},
-        "bootstrap_ms": {"total": sum(v or 0 for v in bootstrap), "p50": percentile(bootstrap, 0.50), "p95": percentile(bootstrap, 0.95)},
+        "login_http_ms": {"total": sum(login_http), "p50": percentile(login_http, 0.50), "p95": percentile(login_http, 0.95)},
+        "bootstrap_ms": {"total": sum(bootstrap), "p50": percentile(bootstrap, 0.50), "p95": percentile(bootstrap, 0.95)},
         "combined_ms": {"total": sum(total), "p50": percentile(total, 0.50), "p95": percentile(total, 0.95)},
         "session_lifecycle": "one authenticated SID/CSRF pair per active k6 VU actor; cached across iterations until that client is reinitialized or login fails",
     }

@@ -476,6 +476,21 @@ class SeasonalEvaluatorTests(unittest.TestCase):
                 self.assertIn("reject", gate.detail + gate.observed)
                 self.assertIn("100", gate.detail + gate.observed)
 
+    def test_manager_latency_rejects_an_invalid_sample_alongside_valid_samples(self):
+        cases = (
+            ("manager_summary", "duration_ms", evaluate_seasonal.summary_gate),
+            ("manager_detail", "first_50_duration_ms", evaluate_seasonal.detail_gate),
+        )
+        for kind, field, score in cases:
+            events = self.manager_core_events()
+            self.assertEqual(score(events_bundle(events), True).status, "PASS")
+            observed = next(event for event in events if event["event"] == kind)
+            for value in (None, -1, float("inf"), float("nan"), True, "100", 10**400):
+                with self.subTest(kind=kind, value=value):
+                    malformed = {**observed, field: value}
+                    gate = score(events_bundle([*events, malformed]), True)
+                    self.assertEqual(gate.status, "FAIL", gate)
+
     def test_normal_manager_core_phases_pass_reliability_and_latency(self):
         bundle = events_bundle(self.manager_core_events())
         self.assertEqual(evaluate_seasonal.summary_gate(bundle, True).status, "PASS")
