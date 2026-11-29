@@ -1,8 +1,12 @@
 import { AboutSlint, CheckBox, ComboBox, LineEdit, ListView } from "std-widgets.slint";
-import "fonts/Inter-VariableFont.ttf";
+import "fonts/Inter-400.ttf";
+import "fonts/Inter-420.ttf";
+import "fonts/Inter-500.ttf";
+import "fonts/Inter-600.ttf";
+import "fonts/Inter-700.ttf";
 import { Design } from "theme.slint";
 import { BrowserButton, NavPill, PanelBox, PrintRadio } from "design-system.slint";
-import { FrappeChildCell, FrappeChildColumn, FrappeField, FrappeFormTab, FrappeFormView, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeNavItem, FrappeSection } from "frappe.slint";
+import { FrappeChildCell, FrappeChildColumn, FrappeField, FrappeFormTab, FrappeFormView, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeNavItem, FrappeDockItem, FrappeSection } from "frappe.slint";
 
 export struct CatalogChoice {
     item-code: string,
@@ -1435,6 +1439,7 @@ export component AppWindow inherits Window {
     in property <string> frappe-document-name: "";
     in property <string> frappe-status-text: "";
     in property <[FrappeNavItem]> frappe-nav-items: [];
+    in property <[FrappeDockItem]> frappe-dock-items: [];
     in property <[FrappeListColumn]> frappe-list-columns: [];
     in property <[FrappeListRow]> frappe-list-rows: [];
     in property <[FrappeListCell]> frappe-list-cells: [];
@@ -1594,6 +1599,7 @@ export component AppWindow inherits Window {
         add-label: root.frappe-add-label;
         count-text: root.frappe-count-text;
         nav-items: root.frappe-nav-items;
+        dock-items: root.frappe-dock-items;
         columns: root.frappe-list-columns;
         rows: root.frappe-list-rows;
         cells: root.frappe-list-cells;
@@ -1617,6 +1623,7 @@ export component AppWindow inherits Window {
         document-name: root.frappe-document-name;
         status-text: root.frappe-status-text;
         nav-items: root.frappe-nav-items;
+        dock-items: root.frappe-dock-items;
         tabs: root.frappe-form-tabs;
         sections: root.frappe-form-sections;
         fields: root.frappe-form-fields;

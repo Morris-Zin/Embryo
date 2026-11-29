@@ -127,6 +127,18 @@ impl ErpClient {
         )
     }
 
+    pub fn asset_text(&self, path: &str) -> ErpResult<String> {
+        let path = path.trim_start_matches('/');
+        let response = self.client.get(format!("{}/{}", self.base_url, path)).send()?;
+        if !response.status().is_success() {
+            return Err(Box::new(ErpError(format!(
+                "ERP asset {path} failed with HTTP {}",
+                response.status()
+            ))));
+        }
+        Ok(response.text()?)
+    }
+
     pub fn doctype_metadata(&self, doctype: &str) -> ErpResult<Value> {
         self.post_method(
             "frappe.desk.form.load.getdoctype",

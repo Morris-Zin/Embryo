@@ -11,6 +11,7 @@ export global FrappeTokens {
     out property <color> text: #525252;
     out property <color> border: #ededed;
     out property <color> muted-bg: #f8f8f8;
+    out property <color> control-bg: #f3f3f3;
     out property <color> subtle-line: #f0f0f0;
     out property <color> focus: #76bef9;
     out property <color> placeholder: #999999;
@@ -36,6 +37,8 @@ export global FrappeTokens {
     out property <color> info-banner-bg: #eaf5fe;
     out property <color> info-banner-border: #d7edfb;
     out property <color> info-banner-text: #1c8ad8;
+    out property <color> avatar-bg: #c9efd4;
+    out property <color> checkbox-border: #999999;
 }
 
 export struct FrappeNavItem {
@@ -43,6 +46,15 @@ export struct FrappeNavItem {
     active: bool,
     level: int,
     section: bool,
+    icon: image,
+}
+
+export struct FrappeDockItem {
+    label: string,
+    active: bool,
+    utility: bool,
+    slot: int,
+    icon: image,
 }
 
 export struct FrappeListColumn {
@@ -57,6 +69,8 @@ export struct FrappeFilterField {
     y: length,
     width: length,
     value: string,
+    has-operator: bool,
+    operator-icon: image,
 }
 
 export struct FrappeListRow {
@@ -65,6 +79,8 @@ export struct FrappeListRow {
     status: string,
     modified-text: string,
     comment-count: string,
+    comment-icon: image,
+    like-icon: image,
 }
 
 export struct FrappeListCell {
@@ -128,14 +144,15 @@ component FrappeInput inherits Rectangle {
     in property <string> accessible-name;
     in property <bool> enabled: true;
     in property <bool> read-only: false;
+    in property <bool> filled: false;
     out property <bool> has-focus: input.has-focus;
     callback edited(string);
     callback accepted(string);
 
-    border-radius: 6px;
-    border-width: 1px;
+    border-radius: root.filled ? 8px : 6px;
+    border-width: root.filled ? 0px : 1px;
     border-color: input.has-focus ? FrappeTokens.focus : FrappeTokens.border;
-    background: read-only ? FrappeTokens.muted-bg : FrappeTokens.surface;
+    background: root.filled ? FrappeTokens.control-bg : (read-only ? FrappeTokens.muted-bg : FrappeTokens.surface);
     forward-focus: input;
     accessible-role: text-input;
     accessible-label: root.accessible-name != "" ? root.accessible-name : root.placeholder-text;
@@ -149,7 +166,7 @@ component FrappeInput inherits Rectangle {
         read-only: root.read-only;
         color: FrappeTokens.text-strong;
         font-family: "Inter";
-        font-size: 13px;
+        font-size: 14px;
         font-weight: 420;
         vertical-alignment: center;
         accessible-role: none;
@@ -163,7 +180,7 @@ component FrappeInput inherits Rectangle {
         text: root.placeholder-text;
         color: FrappeTokens.placeholder;
         font-family: "Inter";
-        font-size: 13px;
+        font-size: 14px;
         font-weight: 420;
         vertical-alignment: center;
         overflow: elide;
@@ -202,10 +219,10 @@ component FrappeButton inherits Rectangle {
     in property <bool> primary: false;
     callback clicked;
     height: 28px;
-    border-radius: 6px;
-    background: primary ? FrappeTokens.text-strong : FrappeTokens.muted-bg;
-    border-width: primary ? 0px : 1px;
-    border-color: FrappeTokens.border;
+    border-radius: 8px;
+    background: primary ? FrappeTokens.text-strong : FrappeTokens.control-bg;
+    border-width: 0px;
+    border-color: transparent;
     accessible-role: button;
     accessible-label: text;
     accessible-enabled: true;
@@ -214,8 +231,8 @@ component FrappeButton inherits Rectangle {
         text: root.text;
         color: primary ? FrappeTokens.surface : FrappeTokens.text;
         font-family: "Inter";
-        font-size: 13px;
-        font-weight: 500;
+        font-size: 14px;
+        font-weight: 420;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -224,18 +241,36 @@ component FrappeButton inherits Rectangle {
 export component FrappeShell inherits Rectangle {
     in property <string> module-title;
     in property <[FrappeNavItem]> nav-items;
+    in property <[FrappeDockItem]> dock-items;
     in property <int> content-mode: 0;
     in property <string> title;
     callback nav-selected(int);
     background: FrappeTokens.surface;
 
-    Rectangle { x: 0px; y: 0px; width: 57px; height: root.height; background: FrappeTokens.surface; border-color: FrappeTokens.subtle-line; border-width: 1px; }
+    Rectangle { x: 0px; y: 0px; width: 57px; height: root.height; background: FrappeTokens.muted-bg; }
+    Rectangle { x: 56px; y: 0px; width: 1px; height: root.height; background: FrappeTokens.border; }
     Rectangle { x: 12px; y: 12px; width: 28px; height: 28px; border-radius: 7px; background: FrappeTokens.brand; }
     Text { x: 12px; y: 12px; width: 28px; height: 28px; text: "E"; color: FrappeTokens.surface; font-size: 15px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-    Rectangle { x: 57px; y: 0px; width: 215px; height: root.height; background: FrappeTokens.muted-bg; border-color: FrappeTokens.subtle-line; border-width: 1px; }
-    Text { x: 72px; y: 12px; width: 175px; height: 28px; text: root.module-title; color: FrappeTokens.text; font-family: "Inter"; font-size: 14px; font-weight: 500; vertical-alignment: center; }
+    for dock-item in root.dock-items: Rectangle {
+        x: dock-item.utility ? 14px : 11px;
+        y: dock-item.utility ? 61px + dock-item.slot * 30px : 178px + dock-item.slot * 38px;
+        width: dock-item.utility ? 28px : 34px;
+        height: dock-item.utility ? 28px : 34px;
+        border-radius: 8px;
+        background: dock-item.active ? FrappeTokens.surface : transparent;
+        border-width: dock-item.active ? 1px : 0px;
+        border-color: FrappeTokens.border;
+        accessible-role: button;
+        accessible-label: dock-item.label;
+        Image { x: dock-item.utility ? 6px : 6px; y: 6px; width: dock-item.utility ? 16px : 22px; height: dock-item.utility ? 16px : 22px; source: dock-item.icon; }
+    }
+    Rectangle { x: 14px; y: root.height - 43px; width: 28px; height: 28px; border-radius: 14px; background: FrappeTokens.avatar-bg; }
+    Text { x: 14px; y: root.height - 43px; width: 28px; height: 28px; text: "A"; color: FrappeTokens.text-strong; font-size: 13px; font-weight: 500; horizontal-alignment: center; vertical-alignment: center; }
+    Rectangle { x: 57px; y: 0px; width: 224px; height: root.height; background: FrappeTokens.muted-bg; }
+    Rectangle { x: 280px; y: 0px; width: 1px; height: root.height; background: FrappeTokens.border; }
+    Text { x: 73px; y: 4px; width: 175px; height: 40px; text: root.module-title; color: FrappeTokens.text; font-family: "Inter"; font-size: 14px; font-weight: 500; vertical-alignment: center; }
     for item[index] in root.nav-items: Rectangle {
-        x: 64px; y: 50px + index * 30px; width: 200px; height: 28px;
+        x: 65px; y: 50px + index * 30px; width: 207px; height: 28px;
         border-radius: 6px;
         background: item.active ? FrappeTokens.surface : transparent;
         border-width: item.active ? 1px : 0px;
@@ -244,11 +279,14 @@ export component FrappeShell inherits Rectangle {
         accessible-label: item.label;
         accessible-enabled: true;
         TouchArea { clicked => { root.nav-selected(index); } }
-        Text { x: item.level == 1 ? 31px : 24px; width: item.level == 1 ? 161px : 168px; height: 28px; text: item.label; color: item.active ? FrappeTokens.text-strong : FrappeTokens.text; font-family: "Inter"; font-size: 13px; font-weight: item.active || item.section ? 500 : 420; vertical-alignment: center; overflow: elide; }
+        Image { x: 8px; y: 6px; width: 16px; height: 16px; source: item.icon; }
+        Text { x: item.level == 1 ? 39px : 32px; width: item.level == 1 ? 152px : 167px; height: 28px; text: item.label; color: item.active ? FrappeTokens.text-strong : FrappeTokens.text; font-family: "Inter"; font-size: 14px; font-weight: item.active || item.section ? 500 : 420; vertical-alignment: center; overflow: elide; }
+        if item.section: Text { x: 185px; width: 14px; height: 28px; text: "›"; color: FrappeTokens.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
     }
-    Rectangle { x: 272px; y: 0px; width: root.width - 272px; height: 48px; background: FrappeTokens.surface; border-color: FrappeTokens.border; border-width: 1px; }
-    Text { x: 296px; y: 12px; width: 430px; height: 24px; text: root.title; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 15px; font-weight: 600; vertical-alignment: center; overflow: elide; }
-    Rectangle { x: 272px; y: 48px; width: root.width - 272px; height: root.height - 48px; background: FrappeTokens.surface; }
+    Rectangle { x: 281px; y: 0px; width: root.width - 281px; height: 49px; background: FrappeTokens.surface; }
+    Rectangle { x: 281px; y: 48px; width: root.width - 281px; height: 1px; background: FrappeTokens.border; }
+    Text { x: 298px; y: 12px; width: 430px; height: 24px; text: root.title; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 16px; font-weight: 500; vertical-alignment: center; overflow: elide; }
+    Rectangle { x: 281px; y: 48px; width: root.width - 281px; height: root.height - 49px; background: FrappeTokens.surface; }
     @children
 }
 
@@ -258,6 +296,7 @@ export component FrappeListView inherits Rectangle {
     in property <string> add-label;
     in property <string> count-text;
     in property <[FrappeNavItem]> nav-items;
+    in property <[FrappeDockItem]> dock-items;
     in property <[FrappeListColumn]> columns;
     in property <[FrappeListRow]> rows;
     in property <[FrappeListCell]> cells;
@@ -265,6 +304,7 @@ export component FrappeListView inherits Rectangle {
     in-out property <string> filter-text;
     in property <bool> show-load-more: false;
     in property <length> table-top: 102px;
+    property <length> add-action-width: max(90px, 62px + root.add-label.character-count * 7px);
     property <length> content-width: max(520px, root.width - 321px);
     property <length> row-inset: 7px;
     property <length> right-rail-width: 138px;
@@ -287,52 +327,67 @@ export component FrappeListView inherits Rectangle {
         module-title: root.module-title;
         title: root.doctype-title;
         nav-items: root.nav-items;
+        dock-items: root.dock-items;
         nav-selected(index) => { root.nav-selected(index); }
 
-        FrappeButton { x: parent.width - 210px; y: 10px; width: 190px; text: "+ " + root.add-label; primary: true; }
-        FrappeButton { x: parent.width - 405px; y: 10px; width: 115px; text: "List View  ⌄"; }
-        FrappeButton { x: parent.width - 282px; y: 10px; width: 28px; text: "↻"; }
-        FrappeButton { x: parent.width - 248px; y: 10px; width: 28px; text: "⋯"; }
+        add-action := FrappeButton { x: parent.width - 25px - root.add-action-width; y: 10px; width: root.add-action-width; text: "+ " + root.add-label; primary: true; }
+        more-action := FrappeButton { x: add-action.x - 38px; y: 10px; width: 28px; text: "⋯"; }
+        refresh-action := FrappeButton { x: more-action.x - 38px; y: 10px; width: 28px; text: "↻"; }
+        list-action := FrappeButton { x: refresh-action.x - 136px; y: 10px; width: 126px; text: "☰  List View  ⌄"; }
 
         Rectangle { x: 296px; y: 62px; width: parent.width - 330px; height: 54px; background: FrappeTokens.surface; }
         for filter in root.filters: FrappeInput {
             x: filter.x; y: filter.y; width: filter.width; height: 28px;
+            filled: true;
             placeholder-text: filter.label;
             text: filter.value;
             edited(value) => { root.filter-field-edited(filter.key, value); }
         }
-        Rectangle { x: 296px; y: root.table-top; width: root.content-width; height: 30px; border-radius: 6px; background: FrappeTokens.muted-bg; }
-        Rectangle { x: 311px; y: root.table-top + 8px; width: 14px; height: 14px; border-radius: 3px; border-width: 1px; border-color: FrappeTokens.disabled-text; background: FrappeTokens.surface; }
+        for filter in root.filters: Rectangle {
+            visible: filter.has-operator;
+            x: filter.x + filter.width; y: filter.y; width: 33px; height: 28px;
+            background: FrappeTokens.control-bg;
+            border-radius: 8px;
+            Image { x: 9px; y: 6px; width: 16px; height: 16px; source: filter.operator-icon; }
+        }
+        FrappeButton { x: parent.width - 259px; y: 62px; width: 76px; text: "Filter"; }
+        Rectangle { x: parent.width - 173px; y: 62px; width: 148px; height: 28px; border-radius: 6px; border-width: 1px; border-color: FrappeTokens.border; background: FrappeTokens.surface; }
+        Rectangle { x: parent.width - 173px; y: 62px; width: 28px; height: 28px; border-width: 1px; border-color: FrappeTokens.border; }
+        Text { x: parent.width - 173px; y: 62px; width: 28px; height: 28px; text: "↓"; color: FrappeTokens.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+        Text { x: parent.width - 145px; y: 62px; width: 118px; height: 28px; text: "Created On  ⌄"; color: FrappeTokens.text; font-family: "Inter"; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
+        Rectangle { x: 296px; y: root.table-top; width: root.content-width; height: 30px; border-radius: 8px; background: FrappeTokens.control-bg; }
+        Rectangle { x: 311px; y: root.table-top + 8px; width: 14px; height: 14px; border-radius: 3px; border-width: 1px; border-color: FrappeTokens.checkbox-border; background: FrappeTokens.surface; }
         for column[index] in root.columns: Rectangle {
             x: 296px + root.column-x(index); y: root.table-top; width: root.column-width; height: 30px;
             accessible-role: button;
             accessible-label: column.label;
             accessible-enabled: true;
             TouchArea { clicked => { root.sort-column(index); } }
-            Text { x: index == 0 ? 30px : 0px; width: parent.width - (index == 0 ? 30px : 0px); height: 30px; text: column.label; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; font-weight: 420; vertical-alignment: center; horizontal-alignment: column.numeric ? right : left; overflow: elide; }
+            Text { x: index == 0 ? 30px : 0px; width: parent.width - (index == 0 ? 30px : 0px); height: 30px; text: column.label; color: FrappeTokens.text; font-family: "Inter"; font-size: 14px; font-weight: 400; vertical-alignment: center; horizontal-alignment: column.numeric ? right : left; overflow: elide; }
         }
         Text { x: 296px + root.content-width - root.right-rail-width + 10px; y: root.table-top + 4px; width: root.right-rail-width - 20px; height: 20px; text: root.count-text; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; horizontal-alignment: right; }
 
         list-scroll := Flickable {
             x: 296px; y: root.table-top + 30px; width: root.content-width; height: root.height - (root.table-top + 80px);
             content-width: self.width;
-            content-height: max(self.height, root.rows.length * 40px);
+            content-height: max(self.height, root.rows.length * 41px);
             for row[row-index] in root.rows: Rectangle {
-                x: root.row-inset; y: row-index * 40px; width: root.row-width; height: 40px;
-                border-color: FrappeTokens.subtle-line;
-                border-width: 1px;
-                Rectangle { x: 8px; y: 13px; width: 14px; height: 14px; border-radius: 3px; border-width: 1px; border-color: FrappeTokens.disabled-text; background: FrappeTokens.surface; }
+                x: root.row-inset; y: row-index * 41px; width: root.row-width; height: 41px;
+                Rectangle { x: 0px; y: 40px; width: parent.width; height: 1px; background: FrappeTokens.subtle-line; }
+                Rectangle { x: 8px; y: 13px; width: 14px; height: 14px; border-radius: 4px; border-width: 1px; border-color: FrappeTokens.checkbox-border; background: FrappeTokens.surface; }
                 accessible-role: list-item;
                 accessible-label: row.name;
                 accessible-enabled: true;
                 TouchArea { clicked => { root.open-row(row.name); } }
                 Text { x: parent.width - 118px; y: 11px; width: 34px; height: 18px; text: row.modified-text; color: FrappeTokens.text; font-family: "Inter"; font-size: 12px; horizontal-alignment: right; }
-                Text { x: parent.width - 77px; y: 10px; width: 38px; height: 18px; text: "◌ " + row.comment-count; color: FrappeTokens.text; font-family: "Inter"; font-size: 12px; horizontal-alignment: center; }
-                Text { x: parent.width - 34px; y: 10px; width: 20px; height: 18px; text: "♡"; color: FrappeTokens.text; font-size: 14px; horizontal-alignment: center; }
+                Image { x: parent.width - 78px; y: 12px; width: 16px; height: 16px; source: row.comment-icon; }
+                Text { x: parent.width - 55px; y: 9px; width: 18px; height: 21px; text: row.comment-count; color: FrappeTokens.text; font-family: "Inter"; font-size: 14px; vertical-alignment: center; }
+                Text { x: parent.width - 37px; y: 9px; width: 8px; height: 21px; text: "·"; color: FrappeTokens.text; font-family: "Inter"; font-size: 14px; vertical-alignment: center; }
+                Image { x: parent.width - 26px; y: 13px; width: 16px; height: 16px; source: row.like-icon; }
             }
             for cell in root.cells: Rectangle {
                 x: root.column-x(cell.column-index) + (cell.column-index == 0 ? 30px : 1px);
-                y: cell.row-index * 40px + (cell.pill ? 8px : 9px);
+                y: cell.row-index * 41px + (cell.pill ? 8px : 9px);
                 width: cell.pill ? min(root.column-width - 2px, 76px) : root.column-width - (cell.column-index == 0 ? 30px : 2px);
                 height: cell.pill ? 22px : 20px;
                 border-radius: cell.pill ? 5px : 0px;
@@ -344,18 +399,23 @@ export component FrappeListView inherits Rectangle {
                     width: parent.width - (cell.pill ? 14px : 0px);
                     height: parent.height;
                     text: cell.text;
-                    color: cell.pill ? (cell.pill-theme == "blue" ? FrappeTokens.status-blue-text : cell.pill-theme == "green" ? FrappeTokens.status-green-text : cell.pill-theme == "red" ? FrappeTokens.status-red-text : cell.pill-theme == "amber" ? FrappeTokens.status-amber-text : FrappeTokens.text) : cell.strong ? FrappeTokens.text-strong : FrappeTokens.text;
+                    color: cell.pill ? (cell.pill-theme == "blue" ? FrappeTokens.status-blue-text : cell.pill-theme == "green" ? FrappeTokens.status-green-text : cell.pill-theme == "red" ? FrappeTokens.status-red-text : cell.pill-theme == "amber" ? FrappeTokens.status-amber-text : FrappeTokens.text) : (cell.strong ? FrappeTokens.text-strong : FrappeTokens.text);
                     font-family: "Inter";
-                    font-size: 13px;
-                    font-weight: cell.strong ? 500 : 420;
+                    font-size: 14px;
+                    font-weight: cell.strong ? 600 : 420;
                     horizontal-alignment: cell.numeric ? right : left;
                     vertical-alignment: center;
                     overflow: elide;
                 }
             }
         }
-        Text { x: 310px; y: root.height - 36px; width: 170px; height: 24px; text: "20    100    500    2500"; color: FrappeTokens.text; font-family: "Inter"; font-size: 12px; vertical-alignment: center; }
-        if root.show-load-more: FrappeButton { x: parent.width - 130px; y: root.height - 42px; width: 104px; text: "Load More"; clicked => { root.load-more(); } }
+        Rectangle { x: 296px; y: root.height - 35px; width: 181px; height: 28px; border-radius: 8px; background: FrappeTokens.control-bg; }
+        Rectangle { x: 297px; y: root.height - 34px; width: 34px; height: 26px; border-radius: 7px; background: FrappeTokens.surface; }
+        Text { x: 297px; y: root.height - 34px; width: 34px; height: 26px; text: "20"; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 13px; font-weight: 400; horizontal-alignment: center; vertical-alignment: center; }
+        Text { x: 335px; y: root.height - 34px; width: 40px; height: 26px; text: "100"; color: FrappeTokens.disabled-border; font-family: "Inter"; font-size: 13px; font-weight: 400; horizontal-alignment: center; vertical-alignment: center; }
+        Text { x: 378px; y: root.height - 34px; width: 43px; height: 26px; text: "500"; color: FrappeTokens.disabled-border; font-family: "Inter"; font-size: 13px; font-weight: 400; horizontal-alignment: center; vertical-alignment: center; }
+        Text { x: 425px; y: root.height - 34px; width: 51px; height: 26px; text: "2500"; color: FrappeTokens.disabled-border; font-family: "Inter"; font-size: 13px; font-weight: 400; horizontal-alignment: center; vertical-alignment: center; }
+        if root.show-load-more: FrappeButton { x: parent.width - 116px; y: root.height - 35px; width: 91px; text: "Load More"; clicked => { root.load-more(); } }
     }
 }
 
@@ -366,6 +426,7 @@ export component FrappeFormView inherits Rectangle {
     in property <string> document-name;
     in property <string> status-text;
     in property <[FrappeNavItem]> nav-items;
+    in property <[FrappeDockItem]> dock-items;
     in property <[FrappeFormTab]> tabs;
     in property <[FrappeSection]> sections;
     in property <[FrappeField]> fields;
@@ -395,6 +456,7 @@ export component FrappeFormView inherits Rectangle {
         module-title: root.module-title;
         title: root.doctype-title + " / " + root.document-title;
         nav-items: root.nav-items;
+        dock-items: root.dock-items;
         nav-selected(index) => { root.nav-selected(index); }
 
         if root.show-submit-banner: Rectangle {

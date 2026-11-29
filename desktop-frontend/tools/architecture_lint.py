@@ -101,10 +101,13 @@ def lint_frappe_generic_architecture() -> list[str]:
     for forbidden in ("Sales Invoice", "Stock Entry", "Khit Customer", "ACC-SINV", "MAT-STE"):
         if forbidden in text:
             errors.append(f"frappe.slint contains doctype/data-specific literal {forbidden!r}")
+    for forbidden in ("row-index * 40px", "cell.row-index * 40px", "root.rows.length * 40px"):
+        if forbidden in text:
+            errors.append(f"frappe.slint contains obsolete detached 40px row pitch {forbidden!r}; Frappe rows use shared 41px pitch")
     for required in ("FrappeListView", "FrappeFormView", "FrappeNavItem", "FrappeField", "FrappeChildColumn"):
         if required not in text:
             errors.append(f"frappe.slint missing reusable primitive {required}")
-    for required in ("function column-x", "level-left-width", "right-rail-width", "row-inset"):
+    for required in ("function column-x", "level-left-width", "right-rail-width", "row-inset", "row-index * 41px", "cell.row-index * 41px"):
         if required not in text:
             errors.append(f"frappe.slint missing shared Frappe list flex geometry primitive {required}")
     main_rs = ROOT / "crates" / "khitmee-desktop" / "src" / "main.rs"

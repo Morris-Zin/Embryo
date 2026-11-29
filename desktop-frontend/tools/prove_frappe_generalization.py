@@ -182,7 +182,8 @@ def list_geometry_guard_self_test() -> dict:
         return {"elements": [
             {"accessibleRole": "Button", "accessibleLabel": "ID", "absolutePosition": {"x": header_x, "y": 102}, "size": {"width": 400, "height": 30}},
             {"accessibleRole": "Text", "accessibleLabel": "ID", "absolutePosition": {"x": text_x, "y": 102}, "size": {"width": 370, "height": 30}},
-            {"accessibleRole": "ListItem", "accessibleLabel": "DOC-1", "absolutePosition": {"x": row_x, "y": 132}, "size": {"width": 845, "height": 40}},
+            {"accessibleRole": "ListItem", "accessibleLabel": "DOC-1", "absolutePosition": {"x": row_x, "y": 132}, "size": {"width": 845, "height": 41}},
+            {"accessibleRole": "ListItem", "accessibleLabel": "DOC-2", "absolutePosition": {"x": row_x, "y": 173}, "size": {"width": 845, "height": 41}},
         ]}
 
     results = {}
@@ -220,8 +221,11 @@ def list_geometry_checks(path: Path, first_label: str) -> dict:
     hh = float(header.get("size", {}).get("height", 0))
     texts = [e for e in elements if e.get("accessibleRole") == "Text" and e.get("accessibleLabel") == first_label]
     text = min(texts, key=lambda e: abs(float(e.get("absolutePosition", {}).get("y", -99999)) - hy), default=None)
-    rows = [e for e in elements if e.get("accessibleRole") == "ListItem"]
-    row = min(rows, key=lambda e: float(e.get("absolutePosition", {}).get("y", 999999)), default=None)
+    rows = sorted(
+        [e for e in elements if e.get("accessibleRole") == "ListItem"],
+        key=lambda e: float(e.get("absolutePosition", {}).get("y", 999999)),
+    )
+    row = rows[0] if rows else None
     if text is None or row is None:
         return {"passed": False, "error": "missing first column text or first row in accessibility tree"}
     tx = float(text.get("absolutePosition", {}).get("x", -99999))
@@ -235,6 +239,7 @@ def list_geometry_checks(path: Path, first_label: str) -> dict:
         "firstSubjectInset": tx - hx,
         "headerTextYOffset": ty - hy,
         "rowTopAfterHeader": ry - (hy + hh),
+        "rowPitch": (float(rows[1].get("absolutePosition", {}).get("y", 0)) - ry) if len(rows) > 1 else None,
     }
     failures = []
     if abs(hx - rx) > 1.0:
@@ -245,6 +250,8 @@ def list_geometry_checks(path: Path, first_label: str) -> dict:
         failures.append("first header text is vertically detached from its column hit target")
     if not (-1.0 <= ry - (hy + hh) <= 2.0):
         failures.append("first row does not start at the shared header bottom edge")
+    if len(rows) > 1 and abs(details["rowPitch"] - 41.0) > 1.0:
+        failures.append("list row pitch does not follow Frappe's shared 41px row geometry")
     return {"passed": not failures, "failures": failures, "measured": details}
 
 

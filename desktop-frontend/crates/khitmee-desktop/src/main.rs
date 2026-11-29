@@ -50,6 +50,8 @@ struct PilotState {
     frappe_active_doctype: usize,
     frappe_metadata: HashMap<String, serde_json::Value>,
     frappe_boot: Option<serde_json::Value>,
+    frappe_icon_sprites: HashMap<String, String>,
+    frappe_icon_cache: HashMap<String, slint::Image>,
     frappe_nav_targets: Vec<Option<String>>,
     frappe_filter: String,
     frappe_filters: HashMap<String, String>,
@@ -2028,11 +2030,175 @@ fn frappe_sidebar_title(boot: Option<&serde_json::Value>, shell: &str) -> String
         .to_owned()
 }
 
-fn frappe_sidebar_nav_items(
+fn frappe_svg_attr<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
+    let needle = format!("{key}=\"");
+    let start = tag.find(&needle)? + needle.len();
+    let end = tag[start..].find('"')? + start;
+    Some(&tag[start..end])
+}
+
+fn frappe_standalone_icon_svg(sprite: &str, icon_name: &str) -> Option<String> {
+    let id = format!("id=\"icon-{icon_name}\"");
+    let id_position = sprite.find(&id)?;
+    let symbol_start = sprite[..id_position].rfind("<symbol")?;
+    let open_end = sprite[symbol_start..].find('>')? + symbol_start;
+    let close_start = sprite[open_end..].find("</symbol>")? + open_end;
+    let open_tag = &sprite[symbol_start..=open_end];
+    let view_box = frappe_svg_attr(open_tag, "viewBox").unwrap_or("0 0 24 24");
+    let inner = &sprite[open_end + 1..close_start];
+    let inner = inner
+        .replace("currentColor", "#4c5a67")
+        .replace("class=\"soft-body\"", "fill=\"#4c5a67\" fill-opacity=\"0.1\" stroke=\"none\"")
+        .replace("class=\"soft-layer\"", "fill=\"#4c5a67\" fill-opacity=\"0.1\" stroke=\"none\"")
+        .replace("class=\"soft-accent\"", "fill=\"#4c5a67\" fill-opacity=\"0.5\" stroke=\"none\"")
+        .replace("class=\"soft-accent-line\"", "stroke-opacity=\"0.5\"");
+    Some(format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{view_box}\" fill=\"none\" stroke=\"#4c5a67\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\">{inner}</svg>"
+    ))
+}
+
+fn frappe_icon_sprite(state: &mut PilotState, client: &ErpClient, path: &str) -> Option<String> {
+    if !state.frappe_icon_sprites.contains_key(path) {
+        if let Ok(sprite) = client.asset_text(path) {
+            state.frappe_icon_sprites.insert(path.to_owned(), sprite);
+        }
+    }
+    state.frappe_icon_sprites.get(path).cloned()
+}
+
+fn frappe_icon_image(
+    state: &mut PilotState,
+    client: &ErpClient,
+    app_name: &str,
+    icon_name: Option<&str>,
+) -> slint::Image {
+    let Some(icon_name) = icon_name.map(str::trim).filter(|value| !value.is_empty()) else {
+        return slint::Image::default();
+    };
+    let cache_key = format!("{app_name}:{icon_name}");
+    if let Some(image) = state.frappe_icon_cache.get(&cache_key) {
+        return image.clone();
+    }
+    let soft = icon_name.ends_with("-soft");
+    let mut paths = if soft {
+        vec![
+            format!("assets/{app_name}/icons/module-icons.svg"),
+            "assets/frappe/icons/module-icons.svg".to_owned(),
+        ]
+    } else {
+        vec![
+            "assets/frappe/icons/lucide/icons.svg".to_owned(),
+            "assets/frappe/icons/lucide.svg".to_owned(),
+            format!("assets/{app_name}/icons/module-icons.svg"),
+            "assets/frappe/icons/module-icons.svg".to_owned(),
+        ]
+    };
+    paths.dedup();
+    let mut image = slint::Image::default();
+    for path in paths {
+        let Some(sprite) = frappe_icon_sprite(state, client, &path) else {
+            continue;
+        };
+        if let Some(svg) = frappe_standalone_icon_svg(&sprite, icon_name) {
+            if let Ok(loaded) = slint::Image::load_from_svg_data(svg.as_bytes()) {
+                image = loaded;
+                break;
+            }
+        }
+    }
+    state.frappe_icon_cache.insert(cache_key, image.clone());
+    image
+}
+
+fn frappe_app_for_shell(boot: Option<&serde_json::Value>, module: &str) -> String {
+    let Some(dock) = boot
+        .and_then(|boot| boot.get("dock"))
+        .and_then(|value| value.as_object())
+    else {
+        return "erpnext".to_owned();
+    };
+    for (app, items) in dock {
+        if items.as_array().is_some_and(|items| {
+            items.iter().any(|item| {
+                item.get("link_to").and_then(|value| value.as_str()) == Some(module)
+                    && item.get("hidden").and_then(|value| value.as_i64()).unwrap_or(0) == 0
+            })
+        }) {
+            return app.clone();
+        }
+    }
+    if dock.contains_key("erpnext") {
+        "erpnext".to_owned()
+    } else {
+        dock.keys().next().cloned().unwrap_or_else(|| "frappe".to_owned())
+    }
+}
+
+fn frappe_dock_items(
+    boot: Option<&serde_json::Value>,
+    module: &str,
+    state: &mut PilotState,
+    client: &ErpClient,
+) -> Vec<FrappeDockItem> {
+    let app_name = frappe_app_for_shell(boot, module);
+    let mut rows = Vec::new();
+    for (slot, label, icon) in [
+        (0usize, "Search", "search"),
+        (1, "Notifications", "bell"),
+        (2, "Flow", "flow"),
+    ] {
+        rows.push(FrappeDockItem {
+            label: label.into(),
+            active: false,
+            utility: true,
+            slot: slot as i32,
+            icon: frappe_icon_image(state, client, "frappe", Some(icon)),
+        });
+    }
+    let items = boot
+        .and_then(|boot| boot.get("dock"))
+        .and_then(|dock| dock.get(&app_name))
+        .and_then(|items| items.as_array())
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    rows.extend(
+        items
+            .iter()
+            .filter(|item| item.get("hidden").and_then(|value| value.as_i64()).unwrap_or(0) == 0)
+            .enumerate()
+            .map(|(slot, item)| {
+                let label = item
+                    .get("title")
+                    .and_then(|value| value.as_str())
+                    .or_else(|| item.get("link_to").and_then(|value| value.as_str()))
+                    .unwrap_or_default();
+                let link_to = item.get("link_to").and_then(|value| value.as_str()).unwrap_or_default();
+                FrappeDockItem {
+                    label: label.into(),
+                    active: link_to == module,
+                    utility: false,
+                    slot: slot as i32,
+                    icon: frappe_icon_image(
+                        state,
+                        client,
+                        &app_name,
+                        item.get("icon").and_then(|value| value.as_str()),
+                    ),
+                }
+            }),
+    );
+    rows
+}
+
+fn frappe_sidebar_nav_items<F>(
     boot: Option<&serde_json::Value>,
     module: &str,
     active_doctype: &str,
-) -> Vec<(FrappeNavItem, Option<String>)> {
+    mut icon_image: F,
+) -> Vec<(FrappeNavItem, Option<String>)>
+where
+    F: FnMut(Option<&str>) -> slint::Image,
+{
     let Some(items) = boot
         .and_then(|boot| boot.get("module_sidebars"))
         .and_then(|sidebars| sidebars.get(module))
@@ -2080,6 +2246,7 @@ fn frappe_sidebar_nav_items(
                     active: false,
                     level: 0,
                     section: true,
+                    icon: icon_image(item.get("icon").and_then(|value| value.as_str())),
                 },
                 None,
             ));
@@ -2107,6 +2274,7 @@ fn frappe_sidebar_nav_items(
                             active: link_to == active_doctype,
                             level: 1,
                             section: false,
+                            icon: icon_image(child.get("icon").and_then(|value| value.as_str())),
                         },
                         Some(link_to.to_owned()),
                     ));
@@ -2133,6 +2301,7 @@ fn frappe_sidebar_nav_items(
                     active: link_to == active_doctype,
                     level: 0,
                     section: false,
+                    icon: icon_image(item.get("icon").and_then(|value| value.as_str())),
                 },
                 target,
             ));
@@ -2182,6 +2351,68 @@ fn frappe_boolish(value: Option<&serde_json::Value>) -> bool {
     value.and_then(|value| value.as_i64()).unwrap_or(0) != 0
 }
 
+fn frappe_grouped_number(number: f64, precision: usize) -> String {
+    let normalized = if number == 0.0 { 0.0 } else { number };
+    let raw = format!("{normalized:.precision$}");
+    let negative = raw.starts_with('-');
+    let unsigned = raw.trim_start_matches('-');
+    let (integer, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    let mut grouped = String::new();
+    for (index, ch) in integer.chars().enumerate() {
+        let remaining = integer.len() - index;
+        if index > 0 && remaining % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(ch);
+    }
+    if negative {
+        grouped.insert(0, '-');
+    }
+    if precision > 0 && !fraction.is_empty() {
+        grouped.push('.');
+        grouped.push_str(fraction);
+    }
+    grouped
+}
+
+fn frappe_scalar_text_with_type(
+    value: Option<&serde_json::Value>,
+    fieldtype: &str,
+    precision: usize,
+) -> String {
+    let Some(value) = value else {
+        return String::new();
+    };
+    if value.is_null() {
+        return String::new();
+    }
+    if let Some(number) = value.as_f64() {
+        let normalized = if number == 0.0 { 0.0 } else { number };
+        return match fieldtype {
+            "Int" | "Long Int" => frappe_grouped_number(normalized, 0),
+            "Currency" => format!("$ {}", frappe_grouped_number(normalized, precision.max(2))),
+            "Float" | "Duration" => {
+                let effective_precision = if normalized.fract().abs() < f64::EPSILON {
+                    0
+                } else {
+                    precision.max(2)
+                };
+                frappe_grouped_number(normalized, effective_precision)
+            }
+            "Percent" => {
+                let effective_precision = if normalized.fract().abs() < f64::EPSILON {
+                    0
+                } else {
+                    precision.max(2)
+                };
+                format!("{}%", frappe_grouped_number(normalized, effective_precision))
+            }
+            _ => frappe_scalar_text(Some(value), false),
+        };
+    }
+    frappe_scalar_text(Some(value), fieldtype == "Currency")
+}
+
 fn frappe_scalar_text(value: Option<&serde_json::Value>, currency: bool) -> String {
     let Some(value) = value else {
         return String::new();
@@ -2208,8 +2439,26 @@ fn frappe_scalar_text(value: Option<&serde_json::Value>, currency: bool) -> Stri
     value.to_string()
 }
 
-fn frappe_filter_definition(meta: &serde_json::Value) -> Vec<(String, String)> {
-    let mut filters = vec![("name".to_owned(), "ID".to_owned())];
+fn frappe_field_type_and_precision(meta: &serde_json::Value, fieldname: &str) -> (String, usize) {
+    let Some(field) = frappe_fields(meta).iter().find(|field| {
+        field.get("fieldname").and_then(|value| value.as_str()) == Some(fieldname)
+    }) else {
+        return (String::new(), 2);
+    };
+    let fieldtype = field
+        .get("fieldtype")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default()
+        .to_owned();
+    let precision = field
+        .get("precision")
+        .and_then(|value| value.as_str().and_then(|text| text.parse::<usize>().ok()).or_else(|| value.as_u64().map(|n| n as usize)))
+        .unwrap_or(2);
+    (fieldtype, precision)
+}
+
+fn frappe_filter_definition(meta: &serde_json::Value) -> Vec<(String, String, String)> {
+    let mut filters = vec![("name".to_owned(), "ID".to_owned(), "Data".to_owned())];
     let title_field = meta
         .get("title_field")
         .and_then(|value| value.as_str())
@@ -2222,7 +2471,7 @@ fn frappe_filter_definition(meta: &serde_json::Value) -> Vec<(String, String)> {
         if !is_title && !frappe_boolish(field.get("in_standard_filter")) {
             continue;
         }
-        if filters.iter().any(|(existing, _)| existing == fieldname) {
+        if filters.iter().any(|(existing, _, _)| existing == fieldname) {
             continue;
         }
         filters.push((
@@ -2231,6 +2480,11 @@ fn frappe_filter_definition(meta: &serde_json::Value) -> Vec<(String, String)> {
                 .get("label")
                 .and_then(|value| value.as_str())
                 .unwrap_or(fieldname)
+                .to_owned(),
+            field
+                .get("fieldtype")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
                 .to_owned(),
         ));
     }
@@ -2446,8 +2700,10 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                 .unwrap_or(0)
                 .to_string()
                 .into(),
+            comment_icon: frappe_icon_image(state, &client, "frappe", Some("message-circle")),
+            like_icon: frappe_icon_image(state, &client, "frappe", Some("heart")),
         });
-        for (column_index, (fieldname, _, numeric, currency)) in
+        for (column_index, (fieldname, _, numeric, _currency)) in
             definition.iter().enumerate()
         {
             let status_value = key_index("status")
@@ -2495,7 +2751,10 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                         }
                     }
                 } else {
-                    frappe_scalar_text(value, *currency).into()
+                    {
+                        let (typed_fieldtype, precision) = frappe_field_type_and_precision(&meta, fieldname);
+                        frappe_scalar_text_with_type(value, &typed_fieldtype, precision).into()
+                    }
                 },
                 numeric: *numeric,
                 strong: column_index == 0,
@@ -2529,14 +2788,14 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     app.set_frappe_count_text(format!("{} of {}", rows.len(), total_text).into());
     app.set_frappe_show_load_more(rows.len() < total_count as usize);
     let mut filter_x = 296.0;
-    let mut filter_y = 56.0;
+    let mut filter_y = 62.0;
     let mut filter_bottom: f32 = 84.0;
     let filter_fields = frappe_filter_definition(&meta)
         .iter()
-        .map(|(key, label)| {
+        .map(|(key, label, fieldtype)| {
             if filter_x + 170.0 > 880.0 {
                 filter_x = 296.0;
-                filter_y += 42.0;
+                filter_y += 44.0;
             }
             filter_bottom = filter_bottom.max(filter_y + 28.0);
             let field = FrappeFilterField {
@@ -2544,13 +2803,15 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                 label: label.clone().into(),
                 x: filter_x,
                 y: filter_y,
-                width: 140.0,
+                width: if matches!(fieldtype.as_str(), "Data" | "Read Only" | "Small Text" | "Text") { 107.0 } else { 140.0 },
                 value: state
                     .frappe_filters
                     .get(key)
                     .cloned()
                     .unwrap_or_default()
                     .into(),
+                has_operator: matches!(fieldtype.as_str(), "Data" | "Read Only" | "Small Text" | "Text"),
+                operator_icon: frappe_icon_image(state, &client, "frappe", Some("equal-approximately")),
             };
             filter_x += 150.0;
             field
@@ -2569,8 +2830,19 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         state.frappe_filter_signature = filter_signature;
         app.set_frappe_filter_fields(slint_model(filter_fields));
     }
-    app.set_frappe_table_top(filter_bottom + 18.0);
-    let sidebar_items = frappe_sidebar_nav_items(boot.as_ref(), &module, &doctype);
+    app.set_frappe_table_top(filter_bottom + 13.0);
+    let sidebar_items = {
+        let app_name = frappe_app_for_shell(boot.as_ref(), &module);
+        frappe_sidebar_nav_items(boot.as_ref(), &module, &doctype, |icon_name| {
+            frappe_icon_image(state, &client, &app_name, icon_name)
+        })
+    };
+    app.set_frappe_dock_items(slint_model(frappe_dock_items(
+        boot.as_ref(),
+        &module,
+        state,
+        &client,
+    )));
     let nav_rows = if sidebar_items.is_empty() {
         state
             .frappe_doctypes
@@ -2583,6 +2855,7 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                         active: index == state.frappe_active_doctype,
                         level: 0,
                         section: false,
+                        icon: slint::Image::default(),
                     },
                     Some(label.clone()),
                 )
@@ -3282,7 +3555,18 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
         .collect::<String>()
         .to_uppercase();
     app.set_frappe_avatar_text(avatar_text.into());
-    let sidebar_items = frappe_sidebar_nav_items(boot.as_ref(), &module, &doctype);
+    let sidebar_items = {
+        let app_name = frappe_app_for_shell(boot.as_ref(), &module);
+        frappe_sidebar_nav_items(boot.as_ref(), &module, &doctype, |icon_name| {
+            frappe_icon_image(state, &client, &app_name, icon_name)
+        })
+    };
+    app.set_frappe_dock_items(slint_model(frappe_dock_items(
+        boot.as_ref(),
+        &module,
+        state,
+        &client,
+    )));
     let nav_rows = if sidebar_items.is_empty() {
         state
             .frappe_doctypes
@@ -3295,6 +3579,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                         active: index == state.frappe_active_doctype,
                         level: 0,
                         section: false,
+                        icon: slint::Image::default(),
                     },
                     Some(label.clone()),
                 )
@@ -3389,6 +3674,8 @@ fn main() -> Result<(), slint::PlatformError> {
         frappe_active_doctype: 0,
         frappe_metadata: HashMap::new(),
         frappe_boot: None,
+        frappe_icon_sprites: HashMap::new(),
+        frappe_icon_cache: HashMap::new(),
         frappe_nav_targets: Vec::new(),
         frappe_filter: String::new(),
         frappe_filters: HashMap::new(),
