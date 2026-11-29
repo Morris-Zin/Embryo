@@ -2201,6 +2201,37 @@ fn frappe_sidebar_nav_items<F>(
 where
     F: FnMut(Option<&str>) -> slint::Image,
 {
+    // Frappe renders promotional app-switch banners at the end of CRM/Support
+    // sidebars for System Managers (frappe/ui/sidebar/sidebar.js). The label
+    // depends on whether the companion app is installed, read from boot apps_data.
+    let promo_label = {
+        let roles: Vec<&str> = boot
+            .and_then(|boot| boot.get("user"))
+            .and_then(|user| user.get("roles"))
+            .and_then(|roles| roles.as_array())
+            .map(|roles| roles.iter().filter_map(|role| role.as_str()).collect())
+            .unwrap_or_default();
+        let is_system_manager = roles.iter().any(|role| *role == "System Manager") || roles.is_empty();
+        let suggestions_disabled = boot
+            .and_then(|boot| boot.get("defaults"))
+            .and_then(|defaults| defaults.get("disable_product_suggestion"))
+            .and_then(|value| value.as_str().map(|text| text == "1").or_else(|| value.as_i64().map(|number| number != 0)))
+            .unwrap_or(false);
+        let app_installed = |name: &str| boot
+            .and_then(|boot| boot.get("apps_data"))
+            .and_then(|apps_data| apps_data.get("apps"))
+            .and_then(|apps| apps.as_array())
+            .is_some_and(|apps| apps.iter().any(|app| app.get("name").and_then(|value| value.as_str()) == Some(name)));
+        if !is_system_manager || suggestions_disabled {
+            None
+        } else if module == "CRM" {
+            Some(if app_installed("crm") { "Switch to CRM" } else { "Switch to Frappe CRM" })
+        } else if module == "Support" {
+            Some("Switch to Helpdesk")
+        } else {
+            None
+        }
+    };
     let Some(items) = boot
         .and_then(|boot| boot.get("module_sidebars"))
         .and_then(|sidebars| sidebars.get(module))
@@ -2254,9 +2285,6 @@ where
             ));
             if expanded {
                 for child in &items[index + 1..child_index] {
-                    if child.get("link_type").and_then(|value| value.as_str()) != Some("DocType") {
-                        continue;
-                    }
                     let child_label = child
                         .get("label")
                         .and_then(|value| value.as_str())
@@ -2267,18 +2295,19 @@ where
                         .get("link_to")
                         .and_then(|value| value.as_str())
                         .unwrap_or_default();
-                    if child_label.is_empty() || link_to.is_empty() {
+                    if child_label.is_empty() {
                         continue;
                     }
+                    let is_doctype_link = child.get("link_type").and_then(|value| value.as_str()) == Some("DocType") && !link_to.is_empty();
                     rows.push((
                         FrappeNavItem {
                             label: child_label.into(),
-                            active: link_to == active_doctype,
+                            active: is_doctype_link && link_to == active_doctype,
                             level: 1,
                             section: false,
                             icon: icon_image(child.get("icon").and_then(|value| value.as_str())),
                         },
-                        Some(link_to.to_owned()),
+                        if is_doctype_link { Some(link_to.to_owned()) } else { None },
                     ));
                 }
             }
@@ -2309,6 +2338,18 @@ where
             ));
         }
         index += 1;
+    }
+    if let Some(promo) = promo_label {
+        rows.push((
+            FrappeNavItem {
+                label: promo.into(),
+                active: false,
+                level: 0,
+                section: false,
+                icon: slint::Image::default(),
+            },
+            None,
+        ));
     }
     rows
 }
