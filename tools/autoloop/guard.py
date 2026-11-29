@@ -1794,8 +1794,19 @@ def load_verified_local_contract(
     if run_data.get("contract_sha256") != contract_sha256(contract):
         raise GuardError("run checkpoint contract_sha256 does not match FrozenContractV1")
     refuse_enforcement(contract.get("verification_mode"))
-    if run_data.get("base_branch", "main") != contract.get("base_branch", "main"):
-        raise GuardError("run checkpoint base_branch does not match FrozenContractV1")
+    run_base_branch = run_data.get("base_branch", "main")
+    frozen_base_branch = contract.get("base_branch", "main")
+    if run_base_branch != frozen_base_branch:
+        # ADR 0010: an authenticated stack contract pre-authorizes retargeting to its
+        # final_target_ref (same rule as verify_pr_integrity); legacy runs stay exact.
+        from autoloop.stack_model import decode_stack_contract
+
+        local_stack = decode_stack_contract(contract.get("stack"))
+        run_ref = str(run_base_branch or "")
+        if not run_ref.startswith("refs/heads/"):
+            run_ref = f"refs/heads/{run_ref}"
+        if local_stack is None or run_ref != local_stack.final_target_ref:
+            raise GuardError("run checkpoint base_branch does not match FrozenContractV1")
     if run_data.get("oracle_mismatches", {}) != contract.get("oracle_mismatches", {}):
         raise GuardError("run checkpoint oracle mismatches do not match FrozenContractV1")
     if run_data.get("dropped_shards", []) != contract.get("dropped_shards", []):
@@ -1904,6 +1915,9 @@ def verify_untampered(
                 run_id=run_id,
                 trusted_target_sha=base_sha,
                 pinned_parent_sha=pinned_parent_sha,
+                pinned_parent_run_id=(
+                    stack_contract.parent.run_id if stack_contract.parent is not None else None
+                ),
             )
         except (GuardError, StackProofError) as exc:
             raise GuardError(f"checkpoint.inventory: unable to inventory stacked checkpoints: {exc}") from exc
@@ -2051,6 +2065,9 @@ def verify_untampered(
         result["checkpoint_inventory"] = asdict(stack_inventory)
         result["scope_anchor_sha"] = scope_anchor_sha
         result["pinned_parent_sha"] = pinned_parent_sha
+        result["pinned_parent_run_id"] = (
+            stack_contract.parent.run_id if stack_contract.parent is not None else None
+        )
     return result
 
 
@@ -2489,6 +2506,9 @@ def verify_pr_integrity(
                 pinned_parent_sha=(
                     stack_contract.parent.reviewed_head_sha if stack_contract.parent is not None else None
                 ),
+                pinned_parent_run_id=(
+                    stack_contract.parent.run_id if stack_contract.parent is not None else None
+                ),
             )
         except (GuardError, StackProofError) as exc:
             raise GuardError(f"checkpoint.inventory: unable to inventory stacked checkpoints: {exc}") from exc
@@ -2637,6 +2657,11 @@ def verify_pr_integrity(
             "tree_hash_algorithm": "stack-v1" if stack_contract is not None else "legacy",
             "pinned_parent_sha": (
                 stack_contract.parent.reviewed_head_sha
+                if stack_contract is not None and stack_contract.parent is not None
+                else None
+            ),
+            "pinned_parent_run_id": (
+                stack_contract.parent.run_id
                 if stack_contract is not None and stack_contract.parent is not None
                 else None
             ),
