@@ -210,10 +210,19 @@ def decide(artifact_dir, workload_exit, run_id, seasonal_profile, preflight=Fals
         oracle_ok = False
         oracle_problem = 'paired oracle command missing or exited nonzero'
     csv_parity_ok = None
+    guest_resources = None
+    guest_resource_problem = ''
     if k6_config.get('steady_target_rate'):
         csv_parity_ok, csv_problem = cold_export_parity_ok(
             load_json(artifact / 'csv-export-verification.json'), k6_events,
         )
+        from guest_resources import summarize as summarize_guest_resources
+        try:
+            guest_resources = summarize_guest_resources(artifact / 'guest-resources.jsonl', k6_events)
+            if any(guest_resources[key] for key in ('peak_swap_bytes', 'oom_events', 'oom_kills')):
+                guest_resource_problem = 'parent cgroup recorded swap or OOM during the steady run'
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            guest_resource_problem = f'parent cgroup resource samples invalid: {exc}'
     acceptance_ok, acceptance_problems = acceptance_config_ok(k6_config)
     acceptance_profile_ok = seasonal_profile == 'acceptance' and not preflight and acceptance_ok
     managers_enabled = k6_config.get('managers_enabled') is True
@@ -238,6 +247,8 @@ def decide(artifact_dir, workload_exit, run_id, seasonal_profile, preflight=Fals
         evidence_problems.append(oracle_problem)
     if csv_parity_ok is False:
         evidence_problems.append(csv_problem)
+    if guest_resource_problem:
+        evidence_problems.append(guest_resource_problem)
     load_generator_ok = load_generator.get('schema_version') == 'seasonal-load-generator-attestation-v1' and load_generator.get('passed') is True and load_generator.get('off_guest') is True
     if not load_generator_ok:
         evidence_problems.append('off-guest k6 load-generator attestation missing, failed, or diagnostic only')
@@ -327,6 +338,7 @@ def decide(artifact_dir, workload_exit, run_id, seasonal_profile, preflight=Fals
         'guest_attestation_ok': guest_attestation_ok,
         'oracle_evidence_ok': oracle_ok,
         'cold_export_parity_ok': csv_parity_ok,
+        'guest_resources': guest_resources,
         'load_generator_ok': load_generator_ok,
         'load_generator_attestation': load_generator.get('attestation'),
         'load_generator_endpoint': load_generator.get('generator_endpoint'),

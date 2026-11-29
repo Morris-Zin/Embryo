@@ -209,6 +209,7 @@ echo "Candidate app tree evidence: $APP_TREE_METADATA"
 PERF_LEASE_TOKEN=""
 TIMING_LEASE_TOKEN=""
 RENEW_PID=""
+GUEST_SAMPLER_PID=""
 TEMP_SCRIPT_PATHS=()
 
 run_bash_script() {
@@ -229,8 +230,17 @@ run_bash_script() {
   fi
 }
 
+stop_guest_sampler() {
+  if [[ -n "$GUEST_SAMPLER_PID" ]]; then
+    kill "$GUEST_SAMPLER_PID" >/dev/null 2>&1 || true
+    wait "$GUEST_SAMPLER_PID" >/dev/null 2>&1 || true
+    GUEST_SAMPLER_PID=""
+  fi
+}
+
 cleanup() {
   status=$?
+  stop_guest_sampler
   if [[ -n "$RENEW_PID" ]]; then
     kill "$RENEW_PID" >/dev/null 2>&1 || true
     wait "$RENEW_PID" >/dev/null 2>&1 || true
@@ -449,10 +459,16 @@ if [[ "$PREFLIGHT_ONLY" == "1" ]]; then
 else
   echo "Running seasonal $SEASONAL_PROFILE_VALUE workload"
 fi
+if [[ -n "$STEADY_RATE" ]]; then
+  python3 -B "$SCRIPT_DIR/guest_resources.py" --parent "$CGROUP_PARENT" \
+    >"$ARTIFACT_DIR/guest-resources.jsonl" 2>"$ARTIFACT_DIR/guest-resources.stderr" &
+  GUEST_SAMPLER_PID=$!
+fi
 set +e
 run_bash_script "$PERF_ROOT/k6/run_k6.sh" "$K6_SCENARIO" | tee "$ARTIFACT_DIR/workload.log"
 WORKLOAD_STATUS=${PIPESTATUS[0]}
 set -e
+stop_guest_sampler
 
 set +e
 python3 -B "$SCRIPT_DIR/resource_proof.py" --runtime-profile "$RUNTIME_PROFILE" --output "$ARTIFACT_DIR/resource-proof-after.json"
