@@ -1,22 +1,40 @@
 # Handoff: make the Khitmee backend run the whole system on 2 vCPU / 2 GiB
 
-Read this first, then work in the order of **Attack plan**. Every number below is
-measured on the pinned fixture. Evidence paths are listed so you can check rather
-than re-derive.
+Read this first, then work through **Hypotheses to test first** in order. Every number
+below is measured on the pinned fixture. The key figures are reproduced here, so this
+file stands alone.
+
+The evidence paths (`E:\...`, `C:\...`) are local artifacts on the owner's Windows
+machine, not in git. On another machine, treat them as provenance and reproduce with
+the tools under **Tools**. Work that isn't on `main` yet is on these origin branches:
+
+- `shard/docs` (`fb945f6`): **ADR 0009** (`docs/adr/0009-write-admission-capacity.md`). It is not on `main` yet; read it with `git show origin/shard/docs:docs/adr/0009-write-admission-capacity.md`.
+- `shard/runtime_profile` (`883d2a3`, `d6416f4`): the ADR 0009 runtime. Run notes are in `perf-suite/docker/adr0009-write-admission.md` on that branch.
+- `shard/report_paths` (`bc61fb7`): faster full-year export batching.
+- `shard/seasonal_harness` (`5d8964d`): overload-segment metric tags.
 
 ## The goal and what "done" means
 
-- **Acceptance:** a 1-hour seasonal run on a capped **2 vCPU / 2 GiB** guest.
-  - 100 vouchers/min baseline and 125/min margin, with manager traffic.
-  - A **cold** full-year Gross Profit export generated *during* the run.
-  - The script is `perf-suite/seasonal/qualify_2gb.sh`; the protocol is in ADR 0004 and ADR 0006.
-- **Budgets:**
-  - small and medium sales (10 and 50 lines) p95 ≤ 1.5 s;
-  - large baskets (≥ 100 lines, background posting) p95 ≤ 1.5 s to acceptance and ≤ 10 s to confirmation;
-  - search p95 ≤ 300 ms;
-  - no 429s at the target rate;
-  - no swap, no OOM;
-  - the export completes and matches stock under the issue #28 rule (detail rows as a multiset, totals at currency precision).
+- **Acceptance**, per ADR 0004 step 5 and ADR 0003, on a capped **2 vCPU / 2 GiB** guest:
+  - **five independent restored full hours at each of 100 and 125 mixed vouchers/min** (6,000 and 7,500 scheduled);
+  - off-guest load generation, with the exact mix (80% sales, 75/20/5 basket mix) and timestamps;
+  - no accumulating backlog, drops, target-rate rejections, duplicates, unresolved outcomes, restarts or OOMs;
+  - the seasonal overload and recovery checks, run separately from the steady hours;
+  - a **cold, verified full-year Gross Profit export in every run**, generated during the run.
+
+  A short smoke, the offline gate or a subset percentile cannot qualify either rate. The runner is `perf-suite/seasonal/qualify_2gb.sh`.
+- **Budgets,** in every run and every basket class:
+  - cashier p95 < 1.5 s;
+  - search p95 < 300 ms;
+  - both warm manager summaries < 500 ms;
+  - first detail page < 2 s.
+
+  Publish each class's sample count and p95, including scheduled-to-confirmation and submit-to-confirmation.
+- **Large baskets:** background posting (ADR 0008) is **default-off** and stays off in the restored default; it stopped NO-GO.
+  - If a qualification candidate enables it, that candidate must state so. Baskets at or above the 100-line cutoff are then graded on p95 ≤ 1.5 s to durable acceptance and ≤ 10 s to committed confirmation.
+  - Otherwise every basket class, 200-line included, is graded on the < 1.5 s cashier budget.
+  - The owner's conditional relaxation of the 200-line class to ≤ 4.0 s applies only as recorded in ADR 0006.
+- **Export parity:** the seasonal evaluator's export gate (`perf-suite/k6/evaluate_seasonal.py`, `export_gate`) only checks that the export completed. Prove parity separately for each run: compare the exported CSV with stock using `perf-suite/seasonal/csv_export_compare.py`, under the issue #28 rule (headers exact, detail rows as a multiset, totals at currency precision). Also run the paired stock-oracle checks and `python tools/perf_parity.py --require-db`.
 - **Hard rules:**
   - exact stock-ERPNext parity (`python tools/perf_parity.py --require-db` must pass);
   - **no monkey-patching** of ERPNext or Frappe core (`tools/fast_check.py` guardrail);
@@ -75,7 +93,9 @@ than re-derive.
 
 1. **H1, export: query shape, not Python, is the cost.**
    - Run a quiet cold benchmark of `bc61fb7` with phase timing.
-   - If the SQL phase still dominates, capture `performance_schema` statement digests or the slow log for that run. Then `EXPLAIN ANALYZE` the top 5 statements and look for missing composite indexes, for example on SLE `(voucher_type, voucher_no)`, `(posting_date, ...)` and Sales Invoice Item `(parent)`, and for filesort or temporary-table plans.
+   - If the SQL phase still dominates, capture `performance_schema` statement digests or the slow log for that run.
+  - Then run MariaDB's **`ANALYZE FORMAT=JSON <statement>`** on the top 5 statements. MariaDB has no `EXPLAIN ANALYZE`; `ANALYZE` executes the statement and reports actual rows and time. Use plain `EXPLAIN` where executing the statement is too costly.
+  - Look for missing composite indexes, for example on SLE `(voucher_type, voucher_no)`, `(posting_date, ...)` and Sales Invoice Item `(parent)`, and for filesort or temporary-table plans.
    - Add indexes as patches in `khitmee_ops`; that's supported, with no core patching.
    - **Expected gain:** 5–20× on the SQL phase. **Stop rule:** if a full-year cold export can't reach about 10 min idle, the next lever is one streaming pass with a server-side cursor over joined SLE and SII rows instead of per-batch preloads.
 2. **H2, admission:** run the ADR 0009 balanced pairs (control vs. the read pool at cap 2, then cap 3) at 100 and 125/min.
@@ -124,7 +144,7 @@ than re-derive.
 
 ## Start here
 
-1. Read ADR 0006–0009 in `docs/adr/` and this file.
+1. Read ADR 0006–0008 in `docs/adr/`, ADR 0009 from `origin/shard/docs` (see above), and this file.
 2. Merge-test `shard/report_paths` `bc61fb7` on a clone of `main`, then run H1's quiet cold export with timing plus py-spy and `pt-query-digest`.
 3. In parallel, offline: integrate ADR 0009 (`shard/runtime_profile`) and the seasonal tag fix (`shard/seasonal_harness` `5d8964d`), then run H2's pairs once the guest is free.
 4. Report every experiment as a before/after table against the budgets above, with the parity result. A latency gain that breaks parity is a failure.
