@@ -6,7 +6,7 @@ import "fonts/Inter-600.ttf";
 import "fonts/Inter-700.ttf";
 import { Design } from "theme.slint";
 import { BrowserButton, NavPill, PanelBox, PrintRadio } from "design-system.slint";
-import { FrappeChildCell, FrappeChildColumn, FrappeField, FrappeFormTab, FrappeFormView, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection } from "frappe.slint";
+import { FrappeChildCell, FrappeChildColumn, FrappeChildRow, FrappeField, FrappeFormTab, FrappeFormView, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection } from "frappe.slint";
 
 export struct CatalogChoice {
     item-code: string,
@@ -1452,6 +1452,8 @@ export component AppWindow inherits Window {
     in property <[FrappeField]> frappe-form-fields: [];
     in property <[FrappeChildColumn]> frappe-child-columns: [];
     in property <[FrappeChildCell]> frappe-child-cells: [];
+    in property <[FrappeChildRow]> frappe-child-rows: [];
+    in property <string> frappe-child-title;
     in property <length> frappe-child-x: 310px;
     in property <length> frappe-child-y: 500px;
     in property <length> frappe-child-width: 560px;
@@ -1467,6 +1469,7 @@ export component AppWindow inherits Window {
     in-out property <string> frappe-filter-text: "";
     in property <bool> frappe-show-load-more: false;
     in property <bool> frappe-show-add: true;
+    in property <int> frappe-active-filter-count: 0;
     in property <length> frappe-table-top: 102px;
 
     callback warehouse-selected(string);
@@ -1615,6 +1618,7 @@ export component AppWindow inherits Window {
         filter-text <=> root.frappe-filter-text;
         show-load-more: root.frappe-show-load-more;
         show-add: root.frappe-show-add;
+        active-filter-count: root.frappe-active-filter-count;
         table-top: root.frappe-table-top;
         nav-selected(index) => { root.frappe-nav-selected(index); }
         filter-edited(text) => { root.frappe-filter-edited(text); }
@@ -1652,6 +1656,8 @@ export component AppWindow inherits Window {
         fields: root.frappe-form-fields;
         child-columns: root.frappe-child-columns;
         child-cells: root.frappe-child-cells;
+        child-rows: root.frappe-child-rows;
+        child-title: root.frappe-child-title;
         child-x: root.frappe-child-x;
         child-y: root.frappe-child-y;
         child-width: root.frappe-child-width;

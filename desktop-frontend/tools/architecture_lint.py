@@ -113,7 +113,15 @@ def lint_frappe_generic_architecture() -> list[str]:
     main_rs = ROOT / "crates" / "khitmee-desktop" / "src" / "main.rs"
     main_text = main_rs.read_text(encoding="utf-8") if main_rs.exists() else ""
     for required in ("doctype_metadata", "document_list", "get_document", "frappe_list_definition", "frappe_depends_visible", "frappe_meta_is_tree", "append_frappe_tree_nodes", "is_root", "frappe_metadata_width", "frappe_boot_user_can",
-        "frappe_currency_symbol_for_field", "hide_empty_read_only_fields", "set_frappe_show_add"):
+        "frappe_currency_symbol_for_field",
+        "frappe_parse_list_js",
+        "frappe_execute_list_formatter",
+        "frappe_tab_has_visible_content",
+        "active_filter_count",
+        "frappe_child_rows",
+        "frappe_form_js_disables_form",
+        "frappe_form_js_hidden_fields",
+        "frappe_meta_is_tree_view", "hide_empty_read_only_fields", "set_frappe_show_add"):
         if required not in main_text:
             errors.append(f"main.rs missing metadata-driven architecture hook {required}")
     if re_search := __import__("re").search(r"frappe_(?:form|list)_(?:sales_invoice|stock_entry)", main_text):

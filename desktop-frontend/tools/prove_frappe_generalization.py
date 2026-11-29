@@ -84,14 +84,18 @@ def route_name(doctype: str) -> str:
     return doctype.lower().replace(" ", "-").replace("_", "-")
 
 
-def metadata_docs(session: requests.Session, base: str, doctype: str) -> list[dict]:
+def metadata_payload(session: requests.Session, base: str, doctype: str) -> dict:
     response = session.post(
         base + "/api/method/frappe.desk.form.load.getdoctype",
         json={"doctype": doctype},
         timeout=20,
     )
     response.raise_for_status()
-    payload = response.json()
+    return response.json()
+
+
+def metadata_docs(session: requests.Session, base: str, doctype: str) -> list[dict]:
+    payload = metadata_payload(session, base, doctype)
     return payload.get("docs") or payload.get("message", {}).get("docs") or []
 
 
@@ -167,6 +171,27 @@ def tree_labels(path: Path) -> set[str]:
     except Exception:
         return set()
     return {str(e.get("accessibleLabel")) for e in tree.get("elements", []) if e.get("accessibleLabel")}
+
+
+def oracle_sidebar_labels(accessibility_path: Path) -> list[str]:
+    if not accessibility_path.exists():
+        return []
+    labels = []
+    in_sidebar = False
+    for line in accessibility_path.read_text(errors="replace").splitlines():
+        if 'button "Sidebar Menu"' in line:
+            in_sidebar = True
+            continue
+        if in_sidebar and 'button "Collapse sidebar"' in line:
+            break
+        if not in_sidebar:
+            continue
+        match = re.search(r'- (?:link|text)(?: "([^"]+)")?', line)
+        if match and match.group(1):
+            label = match.group(1).strip()
+            if label and label not in labels:
+                labels.append(label)
+    return labels
 
 
 def structure_checks(labels: set[str], required: list[str]) -> dict:
@@ -374,7 +399,16 @@ def capture_reference(base: str, username: str, password: str, routes: list[str]
 
 
 def is_tree_meta(meta: dict) -> bool:
-    return meta.get("default_view") == "Tree" or bool(meta.get("is_tree"))
+    return meta.get("default_view") == "Tree"
+
+
+def is_tree_view(payload: dict, meta: dict) -> bool:
+    last_view = (payload.get("user_settings") or {}).get("last_view")
+    if last_view == "Tree":
+        return True
+    if last_view:
+        return False
+    return is_tree_meta(meta)
 
 
 def frappe_scrub(value: str) -> str:
@@ -561,7 +595,15 @@ def prepare_save_probe(session: requests.Session, base: str, seed: int) -> dict:
                 errors.append({"doctype": doctype, "error": response.text[:240]})
                 continue
             data = response.json().get("data", {})
-            return {"doctype": doctype, "document": data.get("name"), "field": editable, "createPayload": payload, "errors": errors[-5:]}
+            created_name = data.get("name")
+            verify = session.get(
+                base + "/api/resource/" + urllib.parse.quote(doctype, safe="") + "/" + urllib.parse.quote(str(created_name), safe=""),
+                timeout=10,
+            )
+            if not created_name or not verify.ok or not verify.json().get("data"):
+                errors.append({"doctype": doctype, "error": "create response did not produce a retrievable document"})
+                continue
+            return {"doctype": doctype, "document": created_name, "field": editable, "createPayload": payload, "errors": errors[-5:]}
         except Exception as error:
             errors.append({"doctype": doctype, "error": str(error)[:240]})
     return {"passed": False, "error": "no dynamically created simple metadata-supported document", "errors": errors[-10:]}
@@ -703,10 +745,11 @@ def main() -> int:
         port = 49800 + index
         proc = None
         try:
-            docs = metadata_docs(session, base, doctype)
+            payload = metadata_payload(session, base, doctype)
+            docs = payload.get("docs") or []
             analysis = analyze_metadata(docs, doctype)
             root = root_meta(docs, doctype)
-            tree_case = is_tree_meta(root)
+            tree_case = is_tree_view(payload, root)
             case["viewArchitecture"] = "tree" if tree_case else "list"
             case["metadataAnalysis"] = analysis
             case["behaviorBoundary"] = {
@@ -738,7 +781,10 @@ def main() -> int:
                 case["checks"]["treeHasVisibleNodes"] = listtext.count('"accessibleRole": "ListItem"') > 1
             else:
                 case["checks"]["listContainsDocument"] = docname in listtext
-            case["checks"]["genericSidebarPresent"] = doctype in listtext and "Home" in listtext
+            oracle_list_access = case_out / "oracle" / f"app-{slug}" / "accessibility.txt"
+            oracle_sidebar_required = oracle_sidebar_labels(oracle_list_access)
+            case["oracleSidebarLabels"] = oracle_sidebar_required
+            case["checks"]["genericSidebarPresent"] = doctype in listtext and all(label in listtext for label in oracle_sidebar_required)
 
             formout = case_out / "form-opened-from-list"
             if tree_case:
@@ -831,7 +877,12 @@ def main() -> int:
                 oracle_form_text = json.loads((reference_form.parent / "dom.json").read_text()).get("bodyText", "")
             except Exception:
                 oracle_form_text = ""
-            list_required = ([doctype, f"Add {doctype}", docname] + [label for _, label in list_definition]) if not tree_case else [doctype, f"Add {doctype}", "Tree View", "Expand/Collapse"]
+            oracle_list_accessibility = oracle_list_access.read_text(errors="replace") if oracle_list_access.exists() else ""
+            oracle_has_add = f'button "Add {doctype}"' in oracle_list_accessibility
+            if tree_case:
+                list_required = [doctype, "Tree View", "Expand/Collapse"] + ([f"Add {doctype}"] if oracle_has_add else [])
+            else:
+                list_required = [doctype, docname] + ([f"Add {doctype}"] if oracle_has_add else []) + [label for _, label in list_definition]
             form_required = [text for text in [docname, "Comments", "Activity"] if text in oracle_form_text]
             if expectations and expectations[0]["label"] in oracle_form_text:
                 form_required.append(expectations[0]["label"])

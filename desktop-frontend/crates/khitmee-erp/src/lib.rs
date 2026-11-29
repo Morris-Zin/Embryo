@@ -152,6 +152,10 @@ impl ErpClient {
             .filter(|(_, value)| !value.trim().is_empty())
             .map(|(field, value)| json!([doctype, field, "like", format!("%{}%", value.trim())]))
             .collect::<Vec<_>>());
+        self.document_count_raw(doctype, filters)
+    }
+
+    pub fn document_count_raw(&self, doctype: &str, filters: Value) -> ErpResult<i64> {
         let payload = self.post_method(
             "frappe.desk.reportview.get_count",
             &json!({ "doctype": doctype, "filters": filters }),
@@ -168,15 +172,27 @@ impl ErpClient {
         limit: usize,
         order_by: &str,
     ) -> ErpResult<Value> {
-        let fields = std::iter::once("name".to_owned())
-            .chain(fieldnames.iter().cloned())
-            .map(|field| format!("`tab{}`.`{}`", doctype, field))
-            .collect::<Vec<_>>();
         let filters = json!(filters
             .iter()
             .filter(|(_, value)| !value.trim().is_empty())
             .map(|(field, value)| json!([doctype, field, "like", format!("%{}%", value.trim())]))
             .collect::<Vec<_>>());
+        self.document_list_raw(doctype, fieldnames, filters, start, limit, order_by)
+    }
+
+    pub fn document_list_raw(
+        &self,
+        doctype: &str,
+        fieldnames: &[String],
+        filters: Value,
+        start: usize,
+        limit: usize,
+        order_by: &str,
+    ) -> ErpResult<Value> {
+        let fields = std::iter::once("name".to_owned())
+            .chain(fieldnames.iter().cloned())
+            .map(|field| format!("`tab{}`.`{}`", doctype, field))
+            .collect::<Vec<_>>();
         self.post_method(
             "frappe.desk.reportview.get",
             &json!({
