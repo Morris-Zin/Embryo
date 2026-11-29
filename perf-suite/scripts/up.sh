@@ -17,6 +17,8 @@ The script never targets the live khitmee-erpnext project.
 Options:
   --profile PROFILE   Memory profile: 2gb, 2gb-adr, 2gb-guest, or 4gb (default: 2gb)
   --with-khitmee-ops  Sync and mount apps/khitmee_ops, then install it on the site
+  --with-sale-posting  Run one dedicated sale consumer on 2gb-guest with khitmee_ops.
+                       The site routing flag stays independent for draining accepted work.
   --with-optimus      Install the Optimus profiler app into the isolated bench
   --with-binlog       Enable MariaDB ROW binlogging for CDC overhead experiments
   --skip-asset-precompress  Skip optional static gzip precompression for API-only benchmark runs
@@ -34,6 +36,7 @@ EOF_USAGE
 PROFILE="$DEFAULT_PROFILE"
 WITH_KHITMEE_OPS=0
 WITH_OPTIMUS=0
+WITH_SALE_POSTING=0
 WITH_BINLOG=0
 SKIP_ASSET_PRECOMPRESS=0
 
@@ -50,6 +53,10 @@ while (($#)); do
       ;;
     --with-khitmee-ops)
       WITH_KHITMEE_OPS=1
+      shift
+      ;;
+    --with-sale-posting)
+      WITH_SALE_POSTING=1
       shift
       ;;
     --with-optimus)
@@ -83,6 +90,11 @@ case "$PROFILE" in
     exit 2
     ;;
 esac
+
+if [[ "$WITH_SALE_POSTING" == "1" && ( "$PROFILE" != "2gb-guest" || "$WITH_KHITMEE_OPS" != "1" ) ]]; then
+  echo "--with-sale-posting requires --profile 2gb-guest and --with-khitmee-ops" >&2
+  exit 2
+fi
 
 if [[ "$WITH_BINLOG" == "1" && "$PROFILE" != "2gb" ]]; then
   echo "--with-binlog currently mirrors only the 2gb MariaDB command; use --profile 2gb" >&2
@@ -179,6 +191,10 @@ if [[ "$WITH_KHITMEE_OPS" == "1" ]]; then
   if [[ "$PROFILE" == "2gb-guest" ]]; then
     COMPOSE_FILE_ARGS+=( -f "$DOCKER_DIR/khitmee-ops-guest.yaml" )
   fi
+fi
+
+if [[ "$WITH_SALE_POSTING" == "1" ]]; then
+  COMPOSE_FILE_ARGS+=( -f "$DOCKER_DIR/khitmee-sale-posting-guest.yaml" )
 fi
 
 if [[ "$WITH_BINLOG" == "1" ]]; then
@@ -558,6 +574,35 @@ if [[ "$WITH_KHITMEE_OPS" == "1" ]]; then
   ensure_khitmee_ops_database_objects
 fi
 
+if [[ "$WITH_SALE_POSTING" == "1" ]]; then
+  queue_config_changed="$(compose exec -T backend /home/frappe/frappe-bench/env/bin/python - <<'PY'
+import json
+from pathlib import Path
+
+path = Path("sites/common_site_config.json")
+config = json.loads(path.read_text())
+workers = config.setdefault("workers", {})
+settings = workers.setdefault("sale-posting", {})
+if settings.get("timeout") == 120:
+    print(0)
+else:
+    settings["timeout"] = 120
+    updated = path.with_suffix(".sale-posting.tmp")
+    updated.write_text(json.dumps(config, indent=1) + chr(10))
+    updated.chmod(path.stat().st_mode & 0o777)
+    updated.replace(path)
+    print(1)
+PY
+)"
+  if [[ "$queue_config_changed" == "1" ]]; then
+    compose restart backend cashier queue scheduler
+  fi
+  # Recreate to discard app modules retained by older consumers.
+  compose up -d --no-deps --force-recreate sale-posting
+  wait_for_service_running sale-posting 120
+  compose exec -T sale-posting /home/frappe/frappe-bench/env/bin/python -c "import khitmee_ops" < /dev/null
+fi
+
 if [[ "$WITH_OPTIMUS" == "1" ]]; then
   for service in "${python_services[@]}"; do
     echo "Installing Optimus Python code and requirements in isolated service $service..."
@@ -619,7 +664,7 @@ warmup_read_only_http
 
 if [[ "$PROFILE" == "2gb-guest" ]]; then
   echo "Verifying whole-guest cgroup limits and container process membership..."
-  bash "$SCRIPT_DIR/verify_guest_cgroup.sh"
+  EXPECT_SALE_POSTING="$WITH_SALE_POSTING" bash "$SCRIPT_DIR/verify_guest_cgroup.sh"
 fi
 
 echo "$PROJECT_NAME is healthy at http://127.0.0.1:${PERF_HTTP_PORT} (site: $SITE_NAME, profile: $PROFILE)."
