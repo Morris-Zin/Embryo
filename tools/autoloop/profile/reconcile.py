@@ -65,6 +65,30 @@ def classify_provider_overlap(record: UsageRecord, detailed_records: list[UsageR
     return "unresolved"
 
 
+def chronological_key(record: UsageRecord, sequence: int) -> tuple[bool, float, int]:
+    parsed = parse_time(record.observed_at)
+    return (parsed is None, parsed.timestamp() if parsed is not None else 0.0, sequence)
+
+
+def select_codex_detail_match(record: UsageRecord, candidates: list[UsageRecord], sequences: dict[int, int]) -> UsageRecord | None:
+    ordered = sorted(candidates, key=lambda detail: chronological_key(detail, sequences.get(id(detail), 0)))
+    if record.native_request_id:
+        for detail in ordered:
+            if detail.native_request_id == record.native_request_id:
+                return detail
+        return None
+    shape = token_shape(record)
+    if record.native_turn_id:
+        for detail in ordered:
+            if detail.native_turn_id == record.native_turn_id and token_shape(detail) == shape:
+                return detail
+        return None
+    for detail in ordered:
+        if token_shape(detail) == shape and same_timestamp(record.observed_at, detail.observed_at):
+            return detail
+    return None
+
+
 def reconcile_scan(scan: ScanResult) -> ScanResult:
     metadata: dict[tuple[str, str], dict[str, object]] = {}
     for record in scan.records:
@@ -151,6 +175,31 @@ def reconcile_scan(scan: ScanResult) -> ScanResult:
         if key is not None and record.source == "t3_provider_log" and record.has_usage()
     }
 
+    sequences = {id(record): index for index, record in enumerate(scan.records)}
+    overlap_decisions: dict[int, str] = {}
+    assigned_detail_ids: set[int] = set()
+    provider_items = [(index, record) for index, record in enumerate(scan.records) if record.source == "t3_provider_log"]
+    for _index, provider_record in sorted(provider_items, key=lambda item: chronological_key(item[1], item[0])):
+        key = session_key(provider_record)
+        if key is None or key not in detailed_by_session:
+            continue
+        detailed_records = detailed_by_session[key]
+        if provider_record.provider == "codex":
+            remaining = [detail for detail in detailed_records if id(detail) not in assigned_detail_ids]
+            if not remaining:
+                overlap_decisions[id(provider_record)] = "unmatched"
+                continue
+            decision = classify_provider_overlap(provider_record, remaining)
+            if decision == "overlap":
+                match = select_codex_detail_match(provider_record, remaining, sequences)
+                if match is not None:
+                    assigned_detail_ids.add(id(match))
+                else:
+                    decision = "unresolved"
+            overlap_decisions[id(provider_record)] = decision
+        else:
+            overlap_decisions[id(provider_record)] = classify_provider_overlap(provider_record, detailed_records)
+
     kept: list[UsageRecord] = []
     dropped = Counter()
     cost_only = 0
@@ -163,7 +212,7 @@ def reconcile_scan(scan: ScanResult) -> ScanResult:
             dropped["t3_state_shadowed_by_finer_usage"] += 1
             continue
         if record.source == "t3_provider_log" and key is not None and key in detailed_by_session:
-            overlap = classify_provider_overlap(record, detailed_by_session[key])
+            overlap = overlap_decisions.get(id(record), "unmatched")
             if overlap == "overlap":
                 if record.provider == "claude" and record.cost is not None:
                     for field_name in TOKEN_FIELDS:
