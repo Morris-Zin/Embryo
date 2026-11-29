@@ -528,7 +528,35 @@ def _prepare_sale_metadata(warehouse, customer, price_list, payment_mode, cleane
 		"stock_pairs": pairs,
 		"stock_plan": plan,
 		"capture_item_links": capture_item_links,
+		"prepare_payload_before_stock_lock": cint(
+			(getattr(frappe, "conf", None) or {}).get("khitmee_prepare_sale_payload_before_stock_lock")
+		),
 	}
+
+
+def _sale_invoice_payload(meta, warehouse, customer, price_list, invoice_items, payment_mode):
+	company_currency = meta["company_currency"]
+	customer_currency = meta["customer_currency"]
+	price_list_currency = meta["price_list_currency"]
+	payload = {
+		"doctype": "Sales Invoice",
+		"customer": customer,
+		"company": meta["company"],
+		"posting_date": None,
+		"posting_time": None,
+		"set_posting_time": 1,
+		"update_stock": 1,
+		"set_warehouse": warehouse,
+		"selling_price_list": price_list,
+		"is_pos": 1 if payment_mode else 0,
+		"items": invoice_items,
+		"payments": [{"mode_of_payment": payment_mode, "amount": 0}] if payment_mode else [],
+	}
+	if customer_currency or company_currency:
+		payload["currency"] = customer_currency or company_currency
+	if price_list_currency or company_currency:
+		payload["price_list_currency"] = price_list_currency or company_currency
+	return payload
 
 
 def _create_sales_invoice(
@@ -547,11 +575,6 @@ def _create_sales_invoice(
 		# The preflight opened a read snapshot before we acquired stock locks.
 		fresh_snapshot = False
 	meta = prepared
-	company = meta["company"]
-	company_currency = meta["company_currency"]
-	customer_currency = meta["customer_currency"]
-	price_list_currency = meta["price_list_currency"]
-
 	invoice_items = []
 	for row in cleaned_items:
 		item = {
@@ -564,6 +587,11 @@ def _create_sales_invoice(
 			item["rate"] = row["rate"]
 		invoice_items.append(item)
 
+	invoice_payload = item_codes = None
+	if meta.get("prepare_payload_before_stock_lock"):
+		invoice_payload = _sale_invoice_payload(meta, warehouse, customer, price_list, invoice_items, payment_mode)
+		item_codes = [row["item_code"] for row in cleaned_items]
+
 	plan = meta.get("stock_plan")
 	if plan is not None:
 		lock_result = acquire_stock_plan(plan, fresh_snapshot=fresh_snapshot)
@@ -575,24 +603,10 @@ def _create_sales_invoice(
 	posting_date = nowdate()
 	posting_time = nowtime()
 
-	invoice_payload = {
-		"doctype": "Sales Invoice",
-		"customer": customer,
-		"company": company,
-		"posting_date": posting_date,
-		"posting_time": posting_time,
-		"set_posting_time": 1,
-		"update_stock": 1,
-		"set_warehouse": warehouse,
-		"selling_price_list": price_list,
-		"is_pos": 1 if payment_mode else 0,
-		"items": invoice_items,
-		"payments": [{"mode_of_payment": payment_mode, "amount": 0}] if payment_mode else [],
-	}
-	if customer_currency or company_currency:
-		invoice_payload["currency"] = customer_currency or company_currency
-	if price_list_currency or company_currency:
-		invoice_payload["price_list_currency"] = price_list_currency or company_currency
+	if invoice_payload is None:
+		invoice_payload = _sale_invoice_payload(meta, warehouse, customer, price_list, invoice_items, payment_mode)
+	invoice_payload["posting_date"] = posting_date
+	invoice_payload["posting_time"] = posting_time
 	doc = frappe.get_doc(invoice_payload)
 	doc.flags.ignore_pos_profile = True
 	doc.flags.khitmee_stock_prelocked = True
@@ -602,7 +616,8 @@ def _create_sales_invoice(
 		doc.flags.ignore_pricing_rule = True
 
 	doc.docstatus = 1
-	item_codes = [row["item_code"] for row in cleaned_items]
+	if item_codes is None:
+		item_codes = [row["item_code"] for row in cleaned_items]
 	with (
 		cache_locked_item_links(lock_result.get("item_link_rows") if fresh_snapshot else ()),
 		voucher_transaction_read_cache(

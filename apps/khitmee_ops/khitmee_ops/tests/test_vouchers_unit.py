@@ -365,8 +365,18 @@ class TestSinglePassVoucherSubmit(unittest.TestCase):
 		self.assertIn("calculate_taxes_and_totals", doc.events)
 
 	def test_posting_timestamp_is_captured_strictly_after_lock_acquisition(self):
+		for early_payload in (False, True):
+			with self.subTest(early_payload=early_payload):
+				self._assert_sale_lock_and_timestamp_order(early_payload)
+
+	def _assert_sale_lock_and_timestamp_order(self, early_payload):
 		events = []
 		doc = FakeSalesInvoice(payable_total=100)
+		build_payload = vouchers._sale_invoice_payload
+
+		def prepare_payload(*args):
+			events.append("payload")
+			return build_payload(*args)
 
 		def record_lock(pairs, item_codes=None):
 			events.append("lock")
@@ -381,12 +391,19 @@ class TestSinglePassVoucherSubmit(unittest.TestCase):
 			return "12:00:00"
 
 		with (
+			patch.object(
+				vouchers.frappe,
+				"conf",
+				{"khitmee_prepare_sale_payload_before_stock_lock": early_payload},
+				create=True,
+			),
+			patch.object(vouchers, "_sale_invoice_payload", side_effect=prepare_payload),
 			patch.object(vouchers, "_validate_warehouse", return_value=SimpleNamespace(company="Company")),
 			patch.object(vouchers, "_validate_sale_inputs", return_value=None),
 			patch.object(vouchers, "lock_stock_coordinates", side_effect=record_lock),
 			patch.object(vouchers, "nowdate", side_effect=record_nowdate),
 			patch.object(vouchers, "nowtime", side_effect=record_nowtime),
-			patch.object(vouchers.frappe, "get_doc", return_value=doc),
+			patch.object(vouchers.frappe, "get_doc", return_value=doc) as get_doc,
 		):
 			vouchers._create_sales_invoice(
 				"client-1",
@@ -398,7 +415,11 @@ class TestSinglePassVoucherSubmit(unittest.TestCase):
 				False,
 			)
 
-		self.assertEqual(events, ["lock", "nowdate", "nowtime"])
+		expected = ["lock", "nowdate", "nowtime"]
+		expected.insert(0 if early_payload else len(expected), "payload")
+		self.assertEqual(events, expected)
+		payload = get_doc.call_args.args[0]
+		self.assertEqual((payload["posting_date"], payload["posting_time"]), ("2026-11-28", "12:00:00"))
 
 	def test_run_idempotent_rolls_back_pre_lock_snapshot_before_reserving(self):
 		events = []
