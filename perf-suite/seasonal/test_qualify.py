@@ -702,31 +702,39 @@ class QualifyEntryPointTests(unittest.TestCase):
     def test_steady_export_comparison_must_cover_the_measured_csv_and_window(self):
         module = self.decision_module()
         digest = "a" * 64
-        start = {"event": "export_start", "export_cycle": "cold-1"}
+        start = {"event": "export_start", "export_cycle": "cold-1", "at": "2026-11-29T15:00:01Z"}
         complete = {
             "event": "export_complete", "export_cycle": "cold-1", "sha256": digest,
             "cold_enqueue": True, "body_bytes": 1234, "row_count": 50,
             "window_scope": "full_year", "window_from_date": "2025-11-27", "window_to_date": "2026-11-26",
+            "at": "2026-11-29T15:45:00Z",
         }
+        scheduled = {"event": "scheduled_load_start", "at": "2026-11-29T15:00:00Z"}
+        measured_end = {"event": "measured_window_end", "at": "2026-11-29T16:00:30Z"}
+        events = [scheduled, start, complete, measured_end]
         receipt = {
             "schema_version": "original-export-csv-verification-v1",
             "passed": True, "header_exact": True, "row_count_exact": True,
             "logical_comparison": {"passed": True}, "actual_csv": {"sha256": digest, "bytes": 1234, "data_rows": 50},
             "filters": {"group_by": "Invoice", "from_date": "2025-11-27", "to_date": "2026-11-26"},
         }
-        self.assertEqual(module.cold_export_parity_ok(receipt, [start, complete]), (True, ""))
+        self.assertEqual(module.cold_export_parity_ok(receipt, events), (True, ""))
         for bad_receipt in (
             {},
             {**receipt, "logical_comparison": {"passed": False}},
             {**receipt, "actual_csv": {"sha256": "b" * 64}},
             {**receipt, "filters": {**receipt["filters"], "to_date": "2026-11-25"}},
         ):
-            self.assertFalse(module.cold_export_parity_ok(bad_receipt, [start, complete])[0])
-        self.assertFalse(module.cold_export_parity_ok(receipt, [start, complete, start])[0])
-        self.assertFalse(module.cold_export_parity_ok(receipt, [start, {**complete, "export_cycle": "warm"}])[0])
-        self.assertFalse(module.cold_export_parity_ok(receipt, [start, {**complete, "cold_enqueue": False}])[0])
-        self.assertFalse(module.cold_export_parity_ok(receipt, [start, {**complete, "body_bytes": 1233}])[0])
-        self.assertFalse(module.cold_export_parity_ok(receipt, [start, {**complete, "row_count": 49}])[0])
+            self.assertFalse(module.cold_export_parity_ok(bad_receipt, events)[0])
+        self.assertFalse(module.cold_export_parity_ok(receipt, [*events, start])[0])
+        for overrides in (
+            {"export_cycle": "warm"}, {"cold_enqueue": False}, {"body_bytes": 1233}, {"row_count": 49},
+            {"at": "2026-11-29T16:00:01Z"},
+        ):
+            self.assertFalse(module.cold_export_parity_ok(receipt, [scheduled, start, {**complete, **overrides}, measured_end])[0])
+        early = {**start, "at": "2026-11-29T14:59:59Z"}
+        self.assertFalse(module.cold_export_parity_ok(receipt, [scheduled, early, complete, measured_end])[0])
+        self.assertFalse(module.cold_export_parity_ok(receipt, [start, complete, measured_end])[0])
 
     def test_requested_steady_rate_cannot_be_qualified_by_legacy_workload_evidence(self):
         module = self.decision_module()
