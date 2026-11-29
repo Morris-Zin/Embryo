@@ -233,18 +233,23 @@ def tab_expectations(meta: dict, doc: dict) -> list[dict]:
     labels.extend((f.get("label") or "Details") for f in explicit_tabs)
     grouped: list[dict] = []
     tab_index = 0
+    section_hidden = False
     for field in fields:
         if field.get("fieldtype") == "Tab Break":
             label = field.get("label") or "Details"
             tab_index = labels.index(label) if label in labels else tab_index + 1
+            section_hidden = False
+            continue
+        if field.get("fieldtype") == "Section Break":
+            section_hidden = bool(field.get("hidden")) or not python_depends_visible(field.get("depends_on"), doc)
             continue
         if len(grouped) <= tab_index:
             grouped.extend({} for _ in range(tab_index + 1 - len(grouped)))
-        if field.get("hidden") or not python_depends_visible(field.get("depends_on"), doc):
+        if section_hidden or field.get("hidden") or not python_depends_visible(field.get("depends_on"), doc):
             continue
         if field.get("fieldtype") in SUPPORTED_FIELD_TYPES and field.get("label") and not grouped[tab_index].get("label"):
             grouped[tab_index] = {"label": field.get("label"), "fieldname": field.get("fieldname")}
-    return [{"tab": label, **grouped[index]} for index, label in enumerate(labels) if index < len(grouped) and grouped[index].get("label")]
+    return [{"tab": label, **(grouped[index] if index < len(grouped) else {})} for index, label in enumerate(labels)]
 
 
 def capture_reference(base: str, username: str, password: str, routes: list[str], out: Path) -> bool:
@@ -493,7 +498,7 @@ def main() -> int:
                 result = capture_native(port, base_cmd_screen, "second-tab", tabout, actions)
                 tabtext = (tabout / "element-tree.json").read_text() if (tabout / "element-tree.json").exists() else ""
                 case["checks"]["secondTabCapture"] = result.returncode == 0
-                case["checks"]["secondTabRendersExpectedField"] = second["label"] in tabtext
+                case["checks"]["secondTabRendersExpectedField"] = (not second.get("label")) or second["label"] in tabtext
             else:
                 case["checks"]["secondTabCapture"] = True
                 case["checks"]["secondTabRendersExpectedField"] = True
@@ -509,14 +514,6 @@ def main() -> int:
             backtext = (backout / "element-tree.json").read_text() if (backout / "element-tree.json").exists() else ""
             case["checks"]["backToListCapture"] = backresult.returncode == 0
             case["checks"]["backToListRestoresRows"] = docname in backtext
-
-            filterout = case_out / "filter"
-            filter_actions = [{"type": "wait", "ms": 1800}, {"type": "fill", "label": "ID", "value": docname, "settleMs": 1000}]
-            result = capture_native(port, base_cmd_screen, "filtered", filterout, filter_actions)
-            filtertext = (filterout / "element-tree.json").read_text() if (filterout / "element-tree.json").exists() else ""
-            case["checks"]["filterCapture"] = result.returncode == 0
-            case["checks"]["filterContainsDocument"] = docname in filtertext
-            case["checks"]["filterNarrowsRows"] = 0 < filtertext.count('"accessibleRole": "ListItem"') <= 2
 
             list_definition = declarative_list_definition(root_meta(docs, doctype))
             first_sort_field, first_sort_label = list_definition[0]
@@ -534,6 +531,14 @@ def main() -> int:
             case["checks"]["sortCapture"] = result.returncode == 0
             case["checks"]["sortOrdersFirstColumn"] = bool(expected_rows and visible_names and visible_names[0] == expected_rows[0].get("name"))
             case["sortEvidence"] = {"field": first_sort_field, "label": first_sort_label, "expectedFirst": expected_rows[0].get("name") if expected_rows else None, "visibleFirst": visible_names[0] if visible_names else None}
+
+            filterout = case_out / "filter"
+            filter_actions = [{"type": "wait", "ms": 1800}, {"type": "fill", "label": "ID", "value": docname, "settleMs": 1000}]
+            result = capture_native(port, base_cmd_screen, "filtered", filterout, filter_actions)
+            filtertext = (filterout / "element-tree.json").read_text() if (filterout / "element-tree.json").exists() else ""
+            case["checks"]["filterCapture"] = result.returncode == 0
+            case["checks"]["filterContainsDocument"] = docname in filtertext
+            case["checks"]["filterNarrowsRows"] = 0 < filtertext.count('"accessibleRole": "ListItem"') <= 2
 
             reference_list = case_out / "oracle" / f"app-{slug}" / "reference.png"
             reference_form = case_out / "oracle" / f"app-{slug}-{encoded_doc}" / "reference.png"
