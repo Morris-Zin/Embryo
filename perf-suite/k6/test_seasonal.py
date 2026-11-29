@@ -877,6 +877,24 @@ class SeasonalPlanNodeTests(unittest.TestCase):
             "paymentMode": "Cash",
         }
 
+    def test_queue_age_parser_never_fabricates_a_zero(self):
+        node = shutil.which("node") or shutil.which("node.exe")
+        if not node:
+            self.skipTest("node is unavailable")
+        source = (ROOT / "lib/seasonal_runtime.js").read_text(encoding="utf-8")
+        start = source.index("function finiteNumberOrNull(value) {")
+        end = source.index("\n}\n", start) + 2
+        script = source[start:end] + """
+const cases = [false, true, '', '   ', [], [0], {}, null, undefined, NaN, Infinity, 'abc', '1e', 0, 3.5, '7', ' 2.25 ', '-1'];
+console.log(JSON.stringify(cases.map((value) => finiteNumberOrNull(value))));
+"""
+        result = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            json.loads(result.stdout),
+            [None, None, None, None, None, None, None, None, None, None, None, None, None, 0, 3.5, 7, 2.25, -1],
+        )
+
     def test_plan_mix_and_exact_200_line_baskets(self):
         node = shutil.which("node") or shutil.which("node.exe")
         if not node:
