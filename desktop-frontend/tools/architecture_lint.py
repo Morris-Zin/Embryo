@@ -131,7 +131,7 @@ def lint_frappe_generic_architecture() -> list[str]:
         "frappe_form_js_hidden_fields",
         "frappe_meta_is_tree_view", "hide_empty_read_only_fields", "set_frappe_show_add",
         "frappe_custom_action_labels", "frappe_scan_custom_actions", "set_frappe_custom_actions",
-        "read_only_depends_on", "frappe_form_js_read_only_fields", "dashboard_border_y"):
+        "read_only_depends_on", "frappe_form_js_read_only_fields", "dashboard_border_y", "set_frappe_content_height"):
         if required not in main_text:
             errors.append(f"main.rs missing metadata-driven architecture hook {required}")
     if re_search := __import__("re").search(r"frappe_(?:form|list)_(?:sales_invoice|stock_entry)", main_text):
@@ -141,7 +141,7 @@ def lint_frappe_generic_architecture() -> list[str]:
             errors.append(f"main.rs contains detached absolute list geometry {forbidden!r}; list geometry must be computed by the shared Slint row primitives")
     proof = ROOT / "tools" / "prove_frappe_generalization.py"
     proof_text = proof.read_text(encoding="utf-8") if proof.exists() else ""
-    for required in ("tree_ancestor_chain", "is_tree_meta", "treeShellPresent", "backToTreeRestoresNode"):
+    for required in ("tree_ancestor_chain", "is_tree_meta", "treeShellPresent", "backToTreeRestoresNode", "port = free_port()"):
         if required not in proof_text:
             errors.append(f"prove_frappe_generalization.py missing generic tree-view verification hook {required}")
     begin = main_text.find("// BEGIN GENERIC FRAPPE RENDERER")

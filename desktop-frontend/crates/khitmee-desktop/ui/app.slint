@@ -1462,6 +1462,7 @@ export component AppWindow inherits Window {
     in property <length> frappe-child-y: 500px;
     in property <length> frappe-child-width: 560px;
     in property <length> frappe-activity-y: 120px;
+    in property <length> frappe-content-height: 1400px;
     in property <string> frappe-modified-text: "";
     in property <string> frappe-created-text: "";
     in property <string> frappe-avatar-text: "";
@@ -1670,6 +1671,7 @@ export component AppWindow inherits Window {
         child-y: root.frappe-child-y;
         child-width: root.frappe-child-width;
         activity-y: root.frappe-activity-y;
+        form-content-height: root.frappe-content-height;
         modified-text: root.frappe-modified-text;
         created-text: root.frappe-created-text;
         avatar-text: root.frappe-avatar-text;

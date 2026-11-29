@@ -608,7 +608,7 @@ def first_mutable_scalar(meta: dict, doc: dict | None = None) -> dict | None:
     autoname = meta.get("autoname") or ""
     autoname_target = autoname[6:] if autoname.startswith("field:") else ""
     js_hidden = form_js_hidden_fields(meta, doc or {})
-    for field in meta.get("fields", []):
+    for field in sorted(meta.get("fields", []), key=lambda item: item.get("idx") or 0):
         if field.get("fieldname") == autoname_target or field.get("fieldname") in js_hidden:
             continue
         if field.get("fieldtype") in SUPPORTED_FIELD_TYPES and field.get("fieldtype") != "Check" and not field.get("hidden") and field.get("label"):
@@ -894,7 +894,10 @@ def main() -> int:
         safe_slug = re.sub(r"[^a-z0-9-]+", "-", slug).strip("-") or f"case-{index}"
         case_out = out / safe_slug
         case_out.mkdir(parents=True, exist_ok=True)
-        port = 49800 + index
+        # Use a currently free ephemeral port rather than deterministic evidence-index
+        # ports. A stale native process from an interrupted proof must never be
+        # mistaken for the newly requested randomized holdout renderer.
+        port = free_port()
         proc = None
         try:
             payload = metadata_payload(session, base, doctype)
@@ -1032,7 +1035,9 @@ def main() -> int:
             oracle_list_accessibility = oracle_list_access.read_text(errors="replace") if oracle_list_access.exists() else ""
             oracle_has_add = f'button "Add {doctype}"' in oracle_list_accessibility
             if tree_case:
-                list_required = [doctype, "Tree View", "Expand/Collapse"] + ([f"Add {doctype}"] if oracle_has_add else [])
+                list_required = ["Tree View", "Expand/Collapse"] + ([f"Add {doctype}"] if oracle_has_add else [])
+                if re.search(rf"(?<![A-Za-z0-9]){re.escape(doctype)}(?![A-Za-z0-9])", oracle_list_accessibility):
+                    list_required.insert(0, doctype)
             else:
                 list_required = [doctype, docname] + ([f"Add {doctype}"] if oracle_has_add else []) + [label for _, label in list_definition]
             form_required = [text for text in [docname, "Comments", "Activity"] if text in oracle_form_text]

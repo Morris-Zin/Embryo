@@ -2427,6 +2427,46 @@ fn frappe_user_datetime_text(value: Option<&serde_json::Value>, user_time_zone: 
     Some(utc.with_timezone(&zone).format("%Y-%m-%d %H:%M:%S").to_string())
 }
 
+
+fn frappe_html_description_text(raw: &str) -> String {
+    if !raw.contains('<') {
+        return raw.to_owned();
+    }
+    let mut out = String::new();
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '<' {
+            out.push(ch);
+            continue;
+        }
+        let mut tag = String::new();
+        while let Some(next) = chars.next() {
+            if next == '>' { break; }
+            tag.push(next);
+        }
+        let normalized = tag.trim().trim_start_matches('/').split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+        if matches!(normalized.as_str(), "br" | "p" | "pre" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "div") && !out.ends_with('\n') && !out.is_empty() {
+            out.push('\n');
+        }
+    }
+    out.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .trim()
+        .to_owned()
+}
+
+fn frappe_text_line_count(text: &str, chars_per_line: usize) -> f32 {
+    if text.trim().is_empty() {
+        return 0.0;
+    }
+    text.lines()
+        .map(|line| (line.chars().count().max(1) as f32 / chars_per_line.max(1) as f32).ceil())
+        .sum()
+}
+
 fn frappe_scalar_text_with_type(
     value: Option<&serde_json::Value>,
     fieldtype: &str,
@@ -4791,11 +4831,8 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                     column_width
                 };
                 let chars_per_line = (effective_description_width / 6.5).max(12.0) as usize;
-                let description_lines = if description.trim().is_empty() {
-                    0.0
-                } else {
-                    (description.chars().count() as f32 / chars_per_line as f32).ceil()
-                };
+                let rendered_description = frappe_html_description_text(description);
+                let description_lines = frappe_text_line_count(&rendered_description, chars_per_line);
                 let desc_height = description_lines * 18.0;
                 fields.push(FrappeField {
                     key: fieldname.into(),
@@ -4827,20 +4864,28 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                     height: match fieldtype {
                         "Small Text" => 150.0,
                         "Text" | "Long Text" | "Text Editor" | "Markdown Editor" | "HTML Editor" => 300.0,
-                        "Code" | "JSON" => 120.0,
+                        "Code" | "JSON" => 300.0,
                         _ => 28.0,
                     },
                     required: frappe_boolish(field.get("reqd")),
                     checked,
                     read_only: frappe_field_is_read_only(field, fieldtype, &document, form_read_only, &form_js_read_only_fields),
                     input_max_width: column_count == 1 && !matches!(fieldtype, "Small Text" | "Text" | "Long Text" | "Text Editor" | "Markdown Editor" | "HTML Editor" | "Code" | "JSON"),
-                    description: description.into(),
+                    description: rendered_description.into(),
                     desc_height,
+                    code_gutter: if matches!(fieldtype, "Code" | "JSON") {
+                        let value_text = frappe_scalar_text(document.get(fieldname), false);
+                        let lines = value_text.lines().count().max(1).min(30);
+                        (1..=lines).map(|line| line.to_string()).collect::<Vec<_>>().join("\n").into()
+                    } else {
+                        "".into()
+                    },
+                    description_monospace: metadata_description.contains("<pre") || metadata_description.contains("<code"),
                 });
                 let control_height = match fieldtype {
                     "Small Text" => 150.0,
                     "Text" | "Long Text" | "Text Editor" | "Markdown Editor" | "HTML Editor" => 300.0,
-                    "Code" | "JSON" => 120.0,
+                    "Code" | "JSON" => 300.0,
                     _ => 28.0,
                 };
                 let base_height = if fieldtype == "Check" { 40.5 } else { control_height + 43.0 };
@@ -4998,6 +5043,8 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
         if tabs.is_empty() { 72.0 } else { 112.0 }
     };
     app.set_frappe_activity_y(activity_y);
+    let content_top = (if tabs.is_empty() { 48.0 } else { 90.0 }) + form_banner_offset;
+    app.set_frappe_content_height((activity_y + 220.0 - content_top).max(640.0));
     app.set_frappe_modified_text(frappe_relative_time(document.get("modified")).into());
     app.set_frappe_created_text(frappe_relative_time(document.get("creation")).into());
     let image_field = meta
