@@ -8,7 +8,8 @@ import math
 import re
 import sys
 from collections import OrderedDict
-from contextlib import closing
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
 from typing import Literal, TypedDict
 
 try:
@@ -1568,6 +1569,21 @@ _BaseGrossProfitGenerator = (
 )
 
 
+# The worker installs this cache inside its repeatable-read snapshot. Keep the
+# return index bounded independently of the size of the requested window.
+_EXPORT_PRELOADS = ContextVar("profit_export_preloads", default=None)
+_EXPORT_RETURN_CACHE_ROWS = 32_768
+
+
+@contextmanager
+def invoice_export_preloads():
+	token = _EXPORT_PRELOADS.set({})
+	try:
+		yield
+	finally:
+		_EXPORT_PRELOADS.reset(token)
+
+
 class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 	"""Gross Profit generator with bounded SLE and Packed Item reads.
 
@@ -1944,6 +1960,31 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 		with frappe.db.unbuffered_cursor():
 			yield from query.run(as_dict=1, as_iterator=True)
 
+	def _scoped_stock_linked_returns(self, parents):
+		preloads = _EXPORT_PRELOADS.get()
+		if preloads is not None:
+			if "linked_returns" not in preloads:
+				by_parent = {}
+				with closing(self._iter_stock_linked_returns()) as stock_rows:
+					for index, inv in enumerate(stock_rows):
+						if index == _EXPORT_RETURN_CACHE_ROWS:
+							by_parent = None
+							break
+						if inv.return_against:
+							by_parent.setdefault(inv.return_against, []).append(inv)
+				preloads["linked_returns"] = by_parent
+			if (by_parent := preloads["linked_returns"]) is not None:
+				for parent in parents:
+					# Allocation mutates each row. Only the per-parent subsequence
+					# is significant to stock; no return can cross invoice families.
+					for inv in by_parent.get(parent, ()):
+						yield frappe._dict(inv.copy())
+				return
+		with closing(self._iter_stock_linked_returns()) as stock_rows:
+			for inv in stock_rows:
+				if inv.return_against in parents:
+					yield inv
+
 	def _get_linked_return_match_conditions(self):
 		if (scope := getattr(self, "_export_scope", None)) is not None:
 			return scope.match_conditions
@@ -1962,12 +2003,11 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 
 		returned_invoices = []
 		row_limit = getattr(self, "_invoice_row_limit", None)
-		with closing(self._iter_stock_linked_returns()) as stock_rows:
+		with closing(self._scoped_stock_linked_returns(parents)) as stock_rows:
 			for inv in stock_rows:
-				if inv.return_against in parents:
-					returned_invoices.append(inv)
-					if row_limit is not None and len(returned_invoices) > row_limit:
-						raise InvoiceBatchTooLarge()
+				returned_invoices.append(inv)
+				if row_limit is not None and len(returned_invoices) > row_limit:
+					raise InvoiceBatchTooLarge()
 
 		match_conditions = self._get_linked_return_match_conditions()
 		hidden = []
@@ -2433,7 +2473,13 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 		return buying_amount
 
 	def load_non_stock_items(self):
-		self.non_stock_items = set(frappe.get_all("Item", filters={"is_stock_item": 0}, pluck="name"))
+		preloads = _EXPORT_PRELOADS.get()
+		if preloads is not None and "non_stock_items" in preloads:
+			self.non_stock_items = preloads["non_stock_items"]
+		else:
+			self.non_stock_items = set(frappe.get_all("Item", filters={"is_stock_item": 0}, pluck="name"))
+			if preloads is not None:
+				preloads["non_stock_items"] = self.non_stock_items
 
 	def _collect_stock_ledger_keys(self):
 		keys = []
@@ -2714,6 +2760,9 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 					self.average_buying_rate[candidate["key"]] = flt(fallback_rate)
 
 	def _has_active_repost_item_valuations(self):
+		preloads = _EXPORT_PRELOADS.get()
+		if preloads is not None and "active_repost" in preloads:
+			return preloads["active_repost"]
 		if self._active_repost_item_valuations is None:
 			self._active_repost_item_valuations = bool(
 				frappe.db.sql(
@@ -2721,6 +2770,8 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 					"WHERE status NOT IN ('Completed', 'Skipped') LIMIT 1"
 				)
 			)
+		if preloads is not None:
+			preloads["active_repost"] = self._active_repost_item_valuations
 		return self._active_repost_item_valuations
 
 	def _drop_pair_matches(self, pair):
