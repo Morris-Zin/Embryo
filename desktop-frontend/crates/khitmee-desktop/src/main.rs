@@ -2706,7 +2706,16 @@ fn frappe_field_supported(fieldtype: &str) -> bool {
         "Data"
             | "Small Text"
             | "Text"
+            | "Long Text"
             | "Text Editor"
+            | "Markdown Editor"
+            | "HTML Editor"
+            | "Code"
+            | "JSON"
+            | "Autocomplete"
+            | "Password"
+            | "Color"
+            | "Barcode"
             | "Link"
             | "Dynamic Link"
             | "Select"
@@ -2717,6 +2726,8 @@ fn frappe_field_supported(fieldtype: &str) -> bool {
             | "Currency"
             | "Float"
             | "Int"
+            | "Long Int"
+            | "Duration"
             | "Percent"
             | "Read Only"
             | "Attach"
@@ -3081,7 +3092,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                     x,
                     y,
                     width: column_width,
-                    height: 28.0,
+                    height: if matches!(fieldtype, "Small Text" | "Text" | "Long Text" | "Text Editor" | "Markdown Editor" | "HTML Editor" | "Code" | "JSON") { 70.0 } else { 28.0 },
                     required: frappe_boolish(field.get("reqd")),
                     checked,
                     read_only: document
@@ -3097,7 +3108,8 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                 } else {
                     (description.chars().count() as f32 / chars_per_line as f32).ceil().min(4.0)
                 };
-                let base_height = if fieldtype == "Check" { 32.0 } else { 64.0 };
+                let multiline = matches!(fieldtype, "Small Text" | "Text" | "Long Text" | "Text Editor" | "Markdown Editor" | "HTML Editor" | "Code" | "JSON");
+                let base_height = if fieldtype == "Check" { 32.0 } else if multiline { 106.0 } else { 64.0 };
                 column_y[column_index] += base_height + description_lines * 14.0;
             }
         }

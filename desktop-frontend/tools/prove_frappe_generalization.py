@@ -35,9 +35,14 @@ REPO = ROOT.parent
 MIN_SSIM = 0.85
 MAX_PIXEL_RATIO = 0.08
 SUPPORTED_FIELD_TYPES = {
-    "Data", "Small Text", "Text", "Text Editor", "Link", "Dynamic Link", "Select",
-    "Date", "Datetime", "Time", "Check", "Currency", "Float", "Int", "Percent",
+    "Data", "Small Text", "Text", "Long Text", "Text Editor", "Markdown Editor", "HTML Editor",
+    "Code", "JSON", "Autocomplete", "Password", "Color", "Barcode", "Link", "Dynamic Link", "Select",
+    "Date", "Datetime", "Time", "Check", "Currency", "Float", "Int", "Long Int", "Duration", "Percent",
     "Read Only", "Attach", "Attach Image",
+}
+APPROXIMATED_FIELD_TYPES = {
+    "Text Editor", "Markdown Editor", "HTML Editor", "Code", "Autocomplete",
+    "Password", "Color", "Barcode",
 }
 LAYOUT_TYPES = {"Tab Break", "Section Break", "Column Break", "Fold", "Page Break"}
 TABLE_TYPES = {"Table", "Table MultiSelect"}
@@ -139,6 +144,7 @@ def analyze_metadata(docs: list[dict], doctype: str) -> dict:
         "visibleScalarCount": len(visible_scalars),
         "supportedVisibleScalarCount": sum(1 for f in visible_scalars if f.get("fieldtype") in SUPPORTED_FIELD_TYPES),
         "unsupportedVisibleFieldTypes": unsupported,
+        "approximatedVisibleFieldTypes": sorted({f.get("fieldtype", "") for f in visible_scalars if f.get("fieldtype") in APPROXIMATED_FIELD_TYPES}),
         "dependsOnCount": len(depended),
         "unparseableDependsOn": unparseable,
         "tabCount": sum(1 for f in fields if f.get("fieldtype") == "Tab Break"),
@@ -677,6 +683,8 @@ def main() -> int:
         "metadataDeclarativelySupportedCount": sum(1 for row in coverage if row.get("metadataDeclarativelySupported")),
         "exactBehaviorBlockedByImperativeJsCount": sum(1 for row in coverage if row.get("exactBehaviorBlockedByImperativeJs")),
         "unsupportedVisibleFieldTypes": sorted({t for row in coverage for t in row.get("unsupportedVisibleFieldTypes", [])}),
+        "approximatedVisibleFieldTypes": sorted({t for row in coverage for t in row.get("approximatedVisibleFieldTypes", [])}),
+        "controlFidelityBoundary": "plain native text primitives are used for these approximated controls; rich-text editors, autocomplete dropdowns, color pickers, barcode scanners and password strength UX are not yet exact Frappe control reproductions",
     }
     mutation = {"passed": False, "error": "no holdouts selected"}
     for mutation_case in selected:
