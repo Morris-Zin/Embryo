@@ -461,6 +461,28 @@ class QualifyEntryPointTests(unittest.TestCase):
         self.assertEqual(row["endpoint_class"], "cashier_submit")
         self.assertEqual(row["service_ms"], 401.73)
 
+    def test_gunicorn_decoded_pipe_in_path_keeps_request_id(self):
+        spec = importlib.util.spec_from_file_location("attribution", ROOT / "attribution.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as td:
+            log = Path(td) / "gunicorn.log"
+            # %(U)s is decoded, so /api/resource/Item/A%7CB is logged with a literal pipe;
+            # the second line also carries a Docker Compose service prefix.
+            log.write_text(
+                "r1|search|GET|/api/resource/Item/A|B|limit=1|200|100000|<42>" + chr(10)
+                + "cashier-1  | r2|cashier_submit|POST|/api/method/a|b|c||201|2500|<7>" + chr(10)
+            )
+            rows = module.parse_gunicorn_log(log)
+        self.assertEqual(set(rows), {"r1", "r2"})
+        self.assertEqual(rows["r1"]["endpoint_class"], "search")
+        self.assertEqual(rows["r1"]["path"], "/api/resource/Item/A|B")
+        self.assertEqual(rows["r1"]["query"], "limit=1")
+        self.assertEqual(rows["r1"]["service_ms"], 100.0)
+        self.assertEqual(rows["r2"]["endpoint_class"], "cashier_submit")
+        self.assertEqual(rows["r2"]["path"], "/api/method/a|b|c")
+        self.assertEqual(rows["r2"]["pid"], 7)
+
     def test_real_k6_summary_direct_counter_shape_is_attribution_denominator(self):
         spec = importlib.util.spec_from_file_location("attribution", ROOT / "attribution.py")
         module = importlib.util.module_from_spec(spec)

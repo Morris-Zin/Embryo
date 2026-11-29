@@ -29,6 +29,7 @@ PROJECT = "khitmee-perf"
 # record. This allows a small amount of infrastructure/probe noise while
 # rejecting disjoint request-id streams or systematically unparsed app logs.
 MIN_JOIN_RATIO = 0.95
+HTTP_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 EXPECTED_ENDPOINT_CLASSES = ["cashier_submit", "search", "login/bootstrap", "manager_summary", "manager_detail", "manager_export"]
 WINDOW_FILTER_TOLERANCE_SECONDS = 1.0
 
@@ -173,10 +174,25 @@ def parse_gunicorn_log(path):
         parts = line.strip().split("|")
         if len(parts) < 8:
             continue
-        # Pipe is the access-format delimiter and is percent-encoded inside URLs.
-        # Resource paths may contain literal spaces, so do not use whitespace-free
-        # regex atoms here; keep the final eight fields as the access record.
-        request_id, endpoint_class, method, path_part, query, status, duration_usec, pid = parts[-8:]
+        # Format: request_id|endpoint_class|method|path|query|status|duration|pid.
+        # Gunicorn logs %(U)s decoded, so a %7C in a resource name becomes a literal
+        # pipe inside the path field; the raw query, status, duration and pid stay
+        # pipe-free. A Docker/Compose prefix ("svc-1  | ") may precede the record.
+        # Anchor on both ends: the leftmost HTTP-method field (after the request id
+        # and endpoint class) on the left, the final four fields on the right, and
+        # keep everything between as the path.
+        query, status, duration_usec, pid = parts[-4:]
+        method_index = next(
+            (index for index in range(2, len(parts) - 4) if parts[index] in HTTP_METHODS),
+            None,
+        )
+        if method_index is None:
+            continue
+        request_id_field = parts[method_index - 2].split()
+        request_id = request_id_field[-1] if request_id_field else ""
+        endpoint_class = parts[method_index - 1]
+        method = parts[method_index]
+        path_part = "|".join(parts[method_index + 1:-4])
         if request_id in ("-", ""):
             continue
         try:

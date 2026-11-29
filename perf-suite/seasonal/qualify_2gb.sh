@@ -149,12 +149,21 @@ echo "Artifacts: $ARTIFACT_DIR"
 
 APP_TREE_METADATA="$ARTIFACT_DIR/app-tree.json"
 APP_TREE_MATERIALIZED="$ARTIFACT_DIR/app-tree-materialized"
+APP_TREE_MATERIALIZED_PARENT=""
+remove_materialized_tree() {
+  if [[ -n "$APP_TREE_MATERIALIZED_PARENT" && "$APP_TREE_MATERIALIZED_PARENT" == /tmp/khitmee-seasonal-app-tree.* ]]; then
+    rm -rf -- "$APP_TREE_MATERIALIZED_PARENT" >/dev/null 2>&1 || true
+  fi
+}
 if [[ "$REPO_ROOT" == /mnt/* ]]; then
   # Windows-mounted filesystems report every extracted regular file as executable.
   # Materialize the git archive on a Linux filesystem instead; deploy_candidate copies
   # those mode bits onto the ext4-backed /srv bind source before hashing the mount.
   APP_TREE_MATERIALIZED_PARENT="$(mktemp -d /tmp/khitmee-seasonal-app-tree.XXXXXX)"
   APP_TREE_MATERIALIZED="$APP_TREE_MATERIALIZED_PARENT/tree"
+  # Remove it even if validation fails before the main cleanup trap is installed;
+  # cleanup() below replaces this trap and removes it too.
+  trap remove_materialized_tree EXIT INT TERM
 fi
 APP_REF_ARGS=()
 if [[ -n "$APP_REF" ]]; then
@@ -213,6 +222,7 @@ cleanup() {
     rm -f "${TEMP_SCRIPT_PATHS[@]}" >/dev/null 2>&1 || true
   fi
   rm -f "$PERF_ROOT/scripts/."*.lf-tmp.$$ "$PERF_ROOT/k6/."*.lf-tmp.$$ >/dev/null 2>&1 || true
+  remove_materialized_tree
   exit "$status"
 }
 trap cleanup EXIT INT TERM
