@@ -349,24 +349,6 @@
     ],
     "shard:docs": [
       {
-        "at": "2026-11-28T12:51:56Z",
-        "head_sha": "561c1a7fac1d370349f5186745c6c972990603bd",
-        "passed": true,
-        "steps": {
-          "docs #1: python -B tools/autoloop/cli.py lint": 0.34,
-          "fast_check.py": 3.475,
-          "fast_check.py/autoloop_lint": 2.049,
-          "fast_check.py/bash": 0.476,
-          "fast_check.py/compose": 0.534,
-          "fast_check.py/guardrails": 1.032,
-          "fast_check.py/javascript": 0.065,
-          "fast_check.py/knip": 1.063,
-          "fast_check.py/python": 3.375,
-          "fast_check.py/ruff_and_dev_deps": 0.058,
-          "fast_check.py/zizmor_workflows": 0.296
-        }
-      },
-      {
         "at": "2026-11-28T14:22:02Z",
         "head_sha": "561c1a7fac1d370349f5186745c6c972990603bd",
         "passed": true,
@@ -436,6 +418,24 @@
           "fast_check.py/python": 1.824,
           "fast_check.py/ruff_and_dev_deps": 0.071,
           "fast_check.py/zizmor_workflows": 0.362
+        }
+      },
+      {
+        "at": "2026-11-29T01:56:07Z",
+        "head_sha": "5bb8a997b9ccfa98f82fd1923e5c7319ef094be9",
+        "passed": true,
+        "steps": {
+          "docs #1: python -B tools/autoloop/cli.py lint": 0.327,
+          "fast_check.py": 2.945,
+          "fast_check.py/autoloop_lint": 2.742,
+          "fast_check.py/bash": 0.081,
+          "fast_check.py/compose": 0.308,
+          "fast_check.py/guardrails": 2.839,
+          "fast_check.py/javascript": 0.24,
+          "fast_check.py/knip": 2.268,
+          "fast_check.py/python": 2.119,
+          "fast_check.py/ruff_and_dev_deps": 0.165,
+          "fast_check.py/zizmor_workflows": 0.433
         }
       }
     ],
@@ -623,24 +623,6 @@
     ],
     "shard:seasonal_harness": [
       {
-        "at": "2026-11-28T16:07:31Z",
-        "head_sha": "4a70a515a0ba2d325177f071525b315a51a02f9b",
-        "passed": true,
-        "steps": {
-          "fast_check.py": 2.675,
-          "fast_check.py/autoloop_lint": 2.587,
-          "fast_check.py/bash": 0.084,
-          "fast_check.py/compose": 0.269,
-          "fast_check.py/guardrails": 2.502,
-          "fast_check.py/javascript": 0.217,
-          "fast_check.py/knip": 2.019,
-          "fast_check.py/python": 2.125,
-          "fast_check.py/ruff_and_dev_deps": 0.123,
-          "fast_check.py/zizmor_workflows": 0.361,
-          "seasonal_harness #1: python -B -m unittest discover -s perf-suite/k6 -p test_*.py": 0.252
-        }
-      },
-      {
         "at": "2026-11-28T17:00:32Z",
         "head_sha": "2160506c02c592fca87cfa36cd035009e4339df0",
         "passed": true,
@@ -710,6 +692,24 @@
           "fast_check.py/ruff_and_dev_deps": 0.09,
           "fast_check.py/zizmor_workflows": 0.302,
           "seasonal_harness #1: python -B -m unittest discover -s perf-suite/k6 -p test_*.py": 0.279
+        }
+      },
+      {
+        "at": "2026-11-29T01:56:12Z",
+        "head_sha": "9700946a772df9b813cf135ed69a9b2de9a05635",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 2.931,
+          "fast_check.py/autoloop_lint": 2.701,
+          "fast_check.py/bash": 0.156,
+          "fast_check.py/compose": 0.191,
+          "fast_check.py/guardrails": 2.833,
+          "fast_check.py/javascript": 0.059,
+          "fast_check.py/knip": 1.269,
+          "fast_check.py/python": 2.086,
+          "fast_check.py/ruff_and_dev_deps": 0.058,
+          "fast_check.py/zizmor_workflows": 0.302,
+          "seasonal_harness #1: python -B -m unittest discover -s perf-suite/k6 -p test_*.py": 0.299
         }
       }
     ],
@@ -857,8 +857,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "perf-suite/seasonal/attribution.py:444 CSV fieldnames omit time which every parsed row now carries; DictWriter raises ValueError on the first row so a real run cannot write attribution-summary.json."
+      "status": "closed_needs_safeguard",
+      "summary": "perf-suite/seasonal/attribution.py:444 CSV fieldnames omit time which every parsed row now carries; DictWriter raises ValueError on the first row so a real run cannot write attribution-summary.json.",
+      "verified_at": "2026-11-28T18:08:37Z"
     },
     "base-startup-removes-candidate-from-bench-app-list": {
       "evidence": "Astra deep review round 4 of PR #19 @5952d43",
@@ -1038,8 +1039,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "apps/khitmee_ops/khitmee_ops/profit_summary/export_service.py:583 failure flag set only after reconnect returns with a pre-reconnect timestamp; a stalled heartbeat socket lets raise_if_failed keep succeeding past the 90s deadline and the export publishes."
+      "status": "closed_needs_safeguard",
+      "summary": "apps/khitmee_ops/khitmee_ops/profit_summary/export_service.py:583 failure flag set only after reconnect returns with a pre-reconnect timestamp; a stalled heartbeat socket lets raise_if_failed keep succeeding past the 90s deadline and the export publishes.",
+      "verified_at": "2026-11-28T18:08:37Z"
     },
     "invalid-owner-attestation-passes-schema-gate": {
       "finding_id": "invalid-owner-attestation-passes-schema-gate",
@@ -1050,8 +1052,9 @@
       "severity": "P1",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "perf-suite/seasonal/environment_attestation.py:43 coerces owner and attested_at to strings; owner: true and attested_at: 'x' pass schema and can qualify."
+      "status": "closed_needs_safeguard",
+      "summary": "perf-suite/seasonal/environment_attestation.py:43 coerces owner and attested_at to strings; owner: true and attested_at: 'x' pass schema and can qualify.",
+      "verified_at": "2026-11-28T18:08:37Z"
     },
     "invoice-cap-counts-unrelated-packed-items": {
       "evidence": "Astra deep review of PR #19 @5c04ede",
@@ -1086,8 +1089,9 @@
       "severity": "P1",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "perf-suite/seasonal/attribution.py:278 reads counters only from metric.values but run_k6.sh uses --summary-export (count directly on metric); all denominators become zero and endpoint_coverage skips them, so 10 of 1000 logged search requests can pass."
+      "status": "closed_needs_safeguard",
+      "summary": "perf-suite/seasonal/attribution.py:278 reads counters only from metric.values but run_k6.sh uses --summary-export (count directly on metric); all denominators become zero and endpoint_coverage skips them, so 10 of 1000 logged search requests can pass.",
+      "verified_at": "2026-11-28T18:08:37Z"
     },
     "k6-detail-page-signature-lacks-ids": {
       "evidence": "Codex PR #19 thread PRRT_kwDOV8jMGc69EVmj",
@@ -1170,8 +1174,9 @@
       "severity": "P1",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "perf-suite/k6/scenarios/seasonal.js:204 re-derives phase in the exception handler; a margin-phase manager timeout landing after overload starts is tagged overload and excluded from the zero-reject gate."
+      "status": "closed_needs_safeguard",
+      "summary": "perf-suite/k6/scenarios/seasonal.js:204 re-derives phase in the exception handler; a margin-phase manager timeout landing after overload starts is tagged overload and excluded from the zero-reject gate.",
+      "verified_at": "2026-11-28T18:08:37Z"
     },
     "manager-gates-ignore-rejected-requests": {
       "finding_id": "manager-gates-ignore-rejected-requests",
@@ -1257,8 +1262,9 @@
       "severity": "P1",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "perf-suite/seasonal/attribution.py:454 counts every joined container-log row before the window check and without restricting request IDs to this run; late same-class requests from another run lift coverage to 95%."
+      "status": "closed_needs_safeguard",
+      "summary": "perf-suite/seasonal/attribution.py:454 counts every joined container-log row before the window check and without restricting request IDs to this run; late same-class requests from another run lift coverage to 95%.",
+      "verified_at": "2026-11-28T18:08:37Z"
     },
     "oversized-guest-passes-memory-attestation": {
       "finding_id": "oversized-guest-passes-memory-attestation",
@@ -1501,8 +1507,9 @@
       "severity": "P1",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "perf-suite/seasonal/qualification_decision.py:196 accepts environment result on passed+attestation only; environment_attestation.py without --enforce-generator yields qualifying values even when guest and generator are declared the same host."
+      "status": "closed_needs_safeguard",
+      "summary": "perf-suite/seasonal/qualification_decision.py:196 accepts environment result on passed+attestation only; environment_attestation.py without --enforce-generator yields qualifying values even when guest and generator are declared the same host.",
+      "verified_at": "2026-11-28T18:08:37Z"
     },
     "visible-memory-does-not-prove-assigned-memory": {
       "evidence": "Astra deep review round 4 of PR #19 @5952d43",
@@ -1525,8 +1532,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "perf-suite/seasonal/attribution.py:340 json.loads on raw text after the event marker; default k6 console output wraps it in an escaped msg field with source=console, so both window markers drop and complete runs fail window coverage."
+      "status": "closed_needs_safeguard",
+      "summary": "perf-suite/seasonal/attribution.py:340 json.loads on raw text after the event marker; default k6 console output wraps it in an escaped msg field with source=console, so both window markers drop and complete runs fail window coverage.",
+      "verified_at": "2026-11-28T18:08:37Z"
     },
     "wsl-scripts-lf": {
       "evidence": "git commit 89eaa8563e469435e202b59a19da7016a0758ae4",
@@ -3729,6 +3737,13 @@
       "at": "2026-11-28T18:04:32Z",
       "event": "submit-for-review",
       "status": "awaiting_cloud_review"
+    },
+    {
+      "at": "2026-11-28T18:08:37Z",
+      "event": "record-review",
+      "stage": "cloud",
+      "status": "awaiting_deep_review",
+      "verdict": "pass"
     }
   ],
   "issue_number": null,
@@ -3822,6 +3837,16 @@
       "reviewer": "codex gpt-6.2-astra high round5 @a060cac",
       "stage": "deep",
       "verdict": "reject"
+    },
+    {
+      "at": "2026-11-28T18:08:37Z",
+      "base_sha": "4d94c718987dafedf87938c56a51f0bba4e5d9f8",
+      "code_tree_sha256": "70d386d8c37631744b70c1719acfe9d979f0a2c419ab6348c04d4650daba2a21",
+      "contract_revision": 7,
+      "oracle_mismatch_ids": [],
+      "reviewer": "chatgpt-codex-connector@ce6293f",
+      "stage": "cloud",
+      "verdict": "pass"
     }
   ],
   "run_id": "backend-2gb-proof-20261128",
@@ -4083,7 +4108,7 @@
       "worktree_path": "/root/gate/wt/verify_tooling"
     }
   },
-  "status": "awaiting_cloud_review",
+  "status": "awaiting_deep_review",
   "total_attempts": 0,
-  "updated_at": "2026-11-28T18:04:32Z"
+  "updated_at": "2026-11-29T01:56:12Z"
 }
