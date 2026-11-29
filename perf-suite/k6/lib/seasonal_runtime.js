@@ -115,13 +115,6 @@ function canonicalHash(value) {
   return crypto.sha256(canonicalJson(value), 'hex');
 }
 
-function responseBodyText(response) {
-  if (!response || response.body === undefined || response.body === null) {
-    return '';
-  }
-  return String(response.body);
-}
-
 function metricTags(work) {
   return {
     phase: String(work.phase || 'unknown'),
@@ -1845,11 +1838,24 @@ function headerValue(response, wanted) {
 }
 
 function csvEvidence(body) {
-  const rowCount = body ? Math.max(0, body.split(/\r?\n/).filter((line) => line.length > 0).length - 1) : 0;
+  const bytes = new Uint8Array(body || 0);
+  let records = 0;
+  let quoted = false;
+  for (let index = 0; index < bytes.length; index += 1) {
+    const byte = bytes[index];
+    if (byte === 34) {
+      quoted = !quoted;
+    } else if (byte === 10 && !quoted) {
+      records += 1;
+    }
+  }
+  if (bytes.length && bytes[bytes.length - 1] !== 10) {
+    records += 1;
+  }
   return {
-    rowCount,
-    bodyLength: body.length,
-    sha256: body ? crypto.sha256(body, 'hex') : '',
+    rowCount: quoted ? 0 : Math.max(0, records - 1),
+    bodyLength: bytes.length,
+    sha256: bytes.length ? crypto.sha256(body, 'hex') : '',
   };
 }
 
@@ -1934,7 +1940,7 @@ export function performExportCycle(session, plan, phase) {
   let downloadResponse = getMethod(
     session,
     downloadQuery,
-    { timeout: '180s', tags: { name: 'seasonal_export_status', endpoint: 'seasonal_export_status' } }
+    { timeout: '180s', responseType: 'binary', tags: { name: 'seasonal_export_status', endpoint: 'seasonal_export_status' } }
   );
   const initialStatus = downloadResponse ? downloadResponse.status : 0;
   logSeasonalEvent({
@@ -1953,7 +1959,7 @@ export function performExportCycle(session, plan, phase) {
     downloadResponse = getMethod(
       session,
       downloadQuery,
-      { timeout: '180s', tags: { name: 'seasonal_export_download', endpoint: 'seasonal_export_download' } }
+      { timeout: '180s', responseType: 'binary', tags: { name: 'seasonal_export_download', endpoint: 'seasonal_export_download' } }
     );
     if (downloadResponse && downloadResponse.status === 200) {
       break;
@@ -1970,8 +1976,7 @@ export function performExportCycle(session, plan, phase) {
     return reject(`export ${exportLogName} did not become downloadable within ${timeoutSeconds}s`, { export_log_name: exportLogName });
   }
 
-  const body = responseBodyText(downloadResponse);
-  const evidence = csvEvidence(body);
+  const evidence = csvEvidence(downloadResponse.body);
   const contentType = headerValue(downloadResponse, 'content-type').toLowerCase();
   const disposition = headerValue(downloadResponse, 'content-disposition').toLowerCase();
   const downloadOk =
