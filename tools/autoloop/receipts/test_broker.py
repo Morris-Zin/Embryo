@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -331,6 +332,19 @@ class BrokerTests(unittest.TestCase):
             self.assertEqual(rows["model"]["first_attempt_acceptance"], 2 / 3)
             self.assertEqual(rows["model"]["eventual_acceptance"], 1)
             self.assertEqual(log.read_text(encoding="utf-8"), line + line)
+
+    def test_unreadable_receipt_ledger_degrades_to_the_legacy_report(self):
+        log = self.root / "attempts.jsonl"
+        record_attempt(self.repo, log, task_id="manual", attempt=1, task_class="implementation",
+                       model="model", disposition="accepted", checks_passed=True, cost=2)
+        foreign_lock = PermissionError(13, "Permission denied", "/var/lib/autoloop/receipts/.lock")
+        with (patch("autoloop.routing._receipt_attempts", side_effect=foreign_lock),
+              patch("sys.stderr", new_callable=io.StringIO) as stderr):
+            report = routing_report(self.repo, log)
+        rows = {row["model"]: row for row in report["routes"]}
+        self.assertEqual(rows["model"]["attempts"], 1)
+        self.assertEqual(rows["model"]["spend"], 2)
+        self.assertIn("skipped the receipt ledger: PermissionError", stderr.getvalue())
 
     def test_authority_rejects_wsl_fallback_and_worktree_local_roots(self):
         with (patch("autoloop.receipts._is_wsl", return_value=True),

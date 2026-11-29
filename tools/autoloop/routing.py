@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import os
+import sys
 from collections import defaultdict
 from pathlib import Path
 from statistics import median
@@ -131,7 +132,13 @@ def routing_report(repo: Path, override: Path | None) -> dict[str, Any]:
                 digest = hashlib.sha256(json.dumps(record, sort_keys=True).encode("ascii")).hexdigest()
                 historical.setdefault(digest, record)
             attempts = list(historical.values())
-    attempts.extend(_receipt_attempts(repo))
+    # The host receipt ledger is an additive, shadow-era source. It must never
+    # break the legacy report: an unreadable or foreign-owned ledger (for example
+    # a mode-0600 lock created by another account) degrades to the legacy log.
+    try:
+        attempts.extend(_receipt_attempts(repo))
+    except Exception as exc:  # isolate the shadow source completely
+        print(f"WARN: routing-report skipped the receipt ledger: {type(exc).__name__}: {exc}", file=sys.stderr)
     first_acceptance = {}
     by_route = defaultdict(list)
     for row in attempts:
