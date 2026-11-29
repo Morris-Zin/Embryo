@@ -82,6 +82,31 @@
           "supervision #7: python -B -m unittest discover -t tools -p test_*.py -s tools/autoloop/supervision": 0.064,
           "verification #8: python -B -m unittest discover -t tools -p test_*.py -s tools/autoloop/verification": 1.145
         }
+      },
+      {
+        "at": "2026-11-29T02:03:41Z",
+        "head_sha": "3785d227228d470c30d66b1560e5575401e548e9",
+        "passed": true,
+        "steps": {
+          "admission #1: python -B -m unittest discover -t tools -p test_*.py -s tools/autoloop/admission": 0.565,
+          "fast_check.py": 9.146,
+          "fast_check.py/autoloop_lint": 5.861,
+          "fast_check.py/bash": 0.181,
+          "fast_check.py/compose": 0.206,
+          "fast_check.py/guardrails": 4.443,
+          "fast_check.py/javascript": 0.066,
+          "fast_check.py/knip": 1.303,
+          "fast_check.py/python": 9.026,
+          "fast_check.py/ruff_and_dev_deps": 0.08,
+          "fast_check.py/zizmor_workflows": 0.317,
+          "integration #2: python -B -m unittest discover -t tools -p test_*.py -s tools/autoloop/integration_tests": 14.103,
+          "profile #3: python -B -m unittest discover -t tools -p test_*.py -s tools/autoloop/profile": 0.096,
+          "proofs #4: python -B -m unittest discover -t tools -p test_*.py -s tools/autoloop/proofs": 1.412,
+          "rdocs #5: python -B tools/autoloop/cli.py lint": 1.338,
+          "receipts #6: python -B -m unittest discover -t tools -p test_*.py -s tools/autoloop/receipts": 1.009,
+          "supervision #7: python -B -m unittest discover -t tools -p test_*.py -s tools/autoloop/supervision": 0.059,
+          "verification #8: python -B -m unittest discover -t tools -p test_*.py -s tools/autoloop/verification": 1.13
+        }
       }
     ],
     "shard:admission": [
@@ -1837,12 +1862,23 @@
       "at": "2026-11-29T02:03:10Z",
       "event": "resolve-finding",
       "finding_id": "profile-repeat-read-bytes-stale-key"
+    },
+    {
+      "at": "2026-11-29T02:03:41Z",
+      "code_tree_sha256": "af5503b29f7d8f5c09047b06edff944fe5056da778fa438819de2862d0a0a0d3",
+      "event": "all-shards-passed",
+      "status": "gate_passed"
+    },
+    {
+      "at": "2026-11-29T02:03:41Z",
+      "event": "submit-for-review",
+      "status": "awaiting_cloud_review"
     }
   ],
   "issue_number": null,
   "last_integrated_branch": "feat/autoloop-recursive",
   "last_integrated_detached": false,
-  "last_integrated_sha": "eab520dc2e458cf16129214a82071b1574b29dc5",
+  "last_integrated_sha": "3785d227228d470c30d66b1560e5575401e548e9",
   "last_integrated_worktree": "/root/gate/Recur",
   "limits": {
     "max_replan_count": 1,
@@ -1892,20 +1928,20 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "f378220a75ea4bf9d93cadafca1ec1e78699874d",
-      "passed_code_tree_sha256": "a09c6f9f1c390cfb6d59b5fd0d9a783347061eabbde20c726a35f2b5b3f8c56d",
+      "passed_code_tree_sha256": "af5503b29f7d8f5c09047b06edff944fe5056da778fa438819de2862d0a0a0d3",
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
         "policy_shas": {
           "admission": "f378220a75ea4bf9d93cadafca1ec1e78699874d",
           "integration": "28206d7835d795b86ac0c40e81e5895afc769a32",
-          "profile": "74053c3594195e98e4e33c23f5469baf44f9c2dd",
+          "profile": "d6e9861f1bcc02121eb3a3fa2168b36dadcac37b",
           "proofs": "8674f0a5ad5c2c71c9b2ef6dc10bee2950e1efaa",
           "receipts": "5800e686c9c7ec00539996d9ff591404401925fb",
           "supervision": "2fcfb4852d17276ecaba110691149d79d158d2be",
           "verification": "6812114c51321cf4a734da7f2df9e1d947ebd119"
         },
-        "sha256": "4ee2375e4848f0dfaf748ae58e9708aa73a7737e15b1bf4f5178cf01fdc769ab",
+        "sha256": "05439e5ee2a056c1e29383cb07274a2ecbe1e5e51a1458892b4a0e37f8a698bf",
         "static_lint": {
           "head_counts": {},
           "warning_count": 0
@@ -1933,20 +1969,20 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "28206d7835d795b86ac0c40e81e5895afc769a32",
-      "passed_code_tree_sha256": "a09c6f9f1c390cfb6d59b5fd0d9a783347061eabbde20c726a35f2b5b3f8c56d",
+      "passed_code_tree_sha256": "af5503b29f7d8f5c09047b06edff944fe5056da778fa438819de2862d0a0a0d3",
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
         "policy_shas": {
           "admission": "f378220a75ea4bf9d93cadafca1ec1e78699874d",
           "integration": "28206d7835d795b86ac0c40e81e5895afc769a32",
-          "profile": "74053c3594195e98e4e33c23f5469baf44f9c2dd",
+          "profile": "d6e9861f1bcc02121eb3a3fa2168b36dadcac37b",
           "proofs": "8674f0a5ad5c2c71c9b2ef6dc10bee2950e1efaa",
           "receipts": "5800e686c9c7ec00539996d9ff591404401925fb",
           "supervision": "2fcfb4852d17276ecaba110691149d79d158d2be",
           "verification": "6812114c51321cf4a734da7f2df9e1d947ebd119"
         },
-        "sha256": "4ee2375e4848f0dfaf748ae58e9708aa73a7737e15b1bf4f5178cf01fdc769ab",
+        "sha256": "05439e5ee2a056c1e29383cb07274a2ecbe1e5e51a1458892b4a0e37f8a698bf",
         "static_lint": {
           "head_counts": {},
           "warning_count": 0
@@ -1970,22 +2006,21 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "d6e9861f1bcc02121eb3a3fa2168b36dadcac37b",
-      "passed_code_tree_sha256": "5ca62489b822cc6953b6b67843748d24dbded7883e57f34122c07c3e9313f651",
+      "passed_code_tree_sha256": "af5503b29f7d8f5c09047b06edff944fe5056da778fa438819de2862d0a0a0d3",
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
         "policy_shas": {
           "admission": "f378220a75ea4bf9d93cadafca1ec1e78699874d",
           "integration": "28206d7835d795b86ac0c40e81e5895afc769a32",
+          "profile": "d6e9861f1bcc02121eb3a3fa2168b36dadcac37b",
           "proofs": "8674f0a5ad5c2c71c9b2ef6dc10bee2950e1efaa",
           "receipts": "5800e686c9c7ec00539996d9ff591404401925fb",
           "supervision": "2fcfb4852d17276ecaba110691149d79d158d2be",
           "verification": "6812114c51321cf4a734da7f2df9e1d947ebd119"
         },
-        "sha256": "3ab54edaa083830f0e77c268d8efacbe2a385575df6427fa0d87638fccf4751e",
+        "sha256": "05439e5ee2a056c1e29383cb07274a2ecbe1e5e51a1458892b4a0e37f8a698bf",
         "static_lint": {
-          "base_counts": {},
-          "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
           "head_counts": {},
           "warning_count": 0
         }
@@ -2008,20 +2043,20 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "8674f0a5ad5c2c71c9b2ef6dc10bee2950e1efaa",
-      "passed_code_tree_sha256": "a09c6f9f1c390cfb6d59b5fd0d9a783347061eabbde20c726a35f2b5b3f8c56d",
+      "passed_code_tree_sha256": "af5503b29f7d8f5c09047b06edff944fe5056da778fa438819de2862d0a0a0d3",
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
         "policy_shas": {
           "admission": "f378220a75ea4bf9d93cadafca1ec1e78699874d",
           "integration": "28206d7835d795b86ac0c40e81e5895afc769a32",
-          "profile": "74053c3594195e98e4e33c23f5469baf44f9c2dd",
+          "profile": "d6e9861f1bcc02121eb3a3fa2168b36dadcac37b",
           "proofs": "8674f0a5ad5c2c71c9b2ef6dc10bee2950e1efaa",
           "receipts": "5800e686c9c7ec00539996d9ff591404401925fb",
           "supervision": "2fcfb4852d17276ecaba110691149d79d158d2be",
           "verification": "6812114c51321cf4a734da7f2df9e1d947ebd119"
         },
-        "sha256": "4ee2375e4848f0dfaf748ae58e9708aa73a7737e15b1bf4f5178cf01fdc769ab",
+        "sha256": "05439e5ee2a056c1e29383cb07274a2ecbe1e5e51a1458892b4a0e37f8a698bf",
         "static_lint": {
           "head_counts": {},
           "warning_count": 0
@@ -2045,20 +2080,20 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "17a77d8809ed0aa28c32fc5db459b898ef63cf41",
-      "passed_code_tree_sha256": "a09c6f9f1c390cfb6d59b5fd0d9a783347061eabbde20c726a35f2b5b3f8c56d",
+      "passed_code_tree_sha256": "af5503b29f7d8f5c09047b06edff944fe5056da778fa438819de2862d0a0a0d3",
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
         "policy_shas": {
           "admission": "f378220a75ea4bf9d93cadafca1ec1e78699874d",
           "integration": "28206d7835d795b86ac0c40e81e5895afc769a32",
-          "profile": "74053c3594195e98e4e33c23f5469baf44f9c2dd",
+          "profile": "d6e9861f1bcc02121eb3a3fa2168b36dadcac37b",
           "proofs": "8674f0a5ad5c2c71c9b2ef6dc10bee2950e1efaa",
           "receipts": "5800e686c9c7ec00539996d9ff591404401925fb",
           "supervision": "2fcfb4852d17276ecaba110691149d79d158d2be",
           "verification": "6812114c51321cf4a734da7f2df9e1d947ebd119"
         },
-        "sha256": "4ee2375e4848f0dfaf748ae58e9708aa73a7737e15b1bf4f5178cf01fdc769ab",
+        "sha256": "05439e5ee2a056c1e29383cb07274a2ecbe1e5e51a1458892b4a0e37f8a698bf",
         "static_lint": {
           "head_counts": {},
           "warning_count": 0
@@ -2083,20 +2118,20 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "5800e686c9c7ec00539996d9ff591404401925fb",
-      "passed_code_tree_sha256": "a09c6f9f1c390cfb6d59b5fd0d9a783347061eabbde20c726a35f2b5b3f8c56d",
+      "passed_code_tree_sha256": "af5503b29f7d8f5c09047b06edff944fe5056da778fa438819de2862d0a0a0d3",
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
         "policy_shas": {
           "admission": "f378220a75ea4bf9d93cadafca1ec1e78699874d",
           "integration": "28206d7835d795b86ac0c40e81e5895afc769a32",
-          "profile": "74053c3594195e98e4e33c23f5469baf44f9c2dd",
+          "profile": "d6e9861f1bcc02121eb3a3fa2168b36dadcac37b",
           "proofs": "8674f0a5ad5c2c71c9b2ef6dc10bee2950e1efaa",
           "receipts": "5800e686c9c7ec00539996d9ff591404401925fb",
           "supervision": "2fcfb4852d17276ecaba110691149d79d158d2be",
           "verification": "6812114c51321cf4a734da7f2df9e1d947ebd119"
         },
-        "sha256": "4ee2375e4848f0dfaf748ae58e9708aa73a7737e15b1bf4f5178cf01fdc769ab",
+        "sha256": "05439e5ee2a056c1e29383cb07274a2ecbe1e5e51a1458892b4a0e37f8a698bf",
         "static_lint": {
           "head_counts": {},
           "warning_count": 0
@@ -2120,20 +2155,20 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "2fcfb4852d17276ecaba110691149d79d158d2be",
-      "passed_code_tree_sha256": "a09c6f9f1c390cfb6d59b5fd0d9a783347061eabbde20c726a35f2b5b3f8c56d",
+      "passed_code_tree_sha256": "af5503b29f7d8f5c09047b06edff944fe5056da778fa438819de2862d0a0a0d3",
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
         "policy_shas": {
           "admission": "f378220a75ea4bf9d93cadafca1ec1e78699874d",
           "integration": "28206d7835d795b86ac0c40e81e5895afc769a32",
-          "profile": "74053c3594195e98e4e33c23f5469baf44f9c2dd",
+          "profile": "d6e9861f1bcc02121eb3a3fa2168b36dadcac37b",
           "proofs": "8674f0a5ad5c2c71c9b2ef6dc10bee2950e1efaa",
           "receipts": "5800e686c9c7ec00539996d9ff591404401925fb",
           "supervision": "2fcfb4852d17276ecaba110691149d79d158d2be",
           "verification": "6812114c51321cf4a734da7f2df9e1d947ebd119"
         },
-        "sha256": "4ee2375e4848f0dfaf748ae58e9708aa73a7737e15b1bf4f5178cf01fdc769ab",
+        "sha256": "05439e5ee2a056c1e29383cb07274a2ecbe1e5e51a1458892b4a0e37f8a698bf",
         "static_lint": {
           "head_counts": {},
           "warning_count": 0
@@ -2157,20 +2192,20 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "6812114c51321cf4a734da7f2df9e1d947ebd119",
-      "passed_code_tree_sha256": "a09c6f9f1c390cfb6d59b5fd0d9a783347061eabbde20c726a35f2b5b3f8c56d",
+      "passed_code_tree_sha256": "af5503b29f7d8f5c09047b06edff944fe5056da778fa438819de2862d0a0a0d3",
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
         "policy_shas": {
           "admission": "f378220a75ea4bf9d93cadafca1ec1e78699874d",
           "integration": "28206d7835d795b86ac0c40e81e5895afc769a32",
-          "profile": "74053c3594195e98e4e33c23f5469baf44f9c2dd",
+          "profile": "d6e9861f1bcc02121eb3a3fa2168b36dadcac37b",
           "proofs": "8674f0a5ad5c2c71c9b2ef6dc10bee2950e1efaa",
           "receipts": "5800e686c9c7ec00539996d9ff591404401925fb",
           "supervision": "2fcfb4852d17276ecaba110691149d79d158d2be",
           "verification": "6812114c51321cf4a734da7f2df9e1d947ebd119"
         },
-        "sha256": "4ee2375e4848f0dfaf748ae58e9708aa73a7737e15b1bf4f5178cf01fdc769ab",
+        "sha256": "05439e5ee2a056c1e29383cb07274a2ecbe1e5e51a1458892b4a0e37f8a698bf",
         "static_lint": {
           "head_counts": {},
           "warning_count": 0
@@ -2184,7 +2219,7 @@
       "worktree_path": "/root/gate/wt/verification"
     }
   },
-  "status": "in_progress",
+  "status": "awaiting_cloud_review",
   "total_attempts": 0,
-  "updated_at": "2026-11-29T02:03:10Z"
+  "updated_at": "2026-11-29T02:03:41Z"
 }
