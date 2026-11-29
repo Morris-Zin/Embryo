@@ -254,6 +254,7 @@ export component FrappeListView inherits Rectangle {
     in property <[FrappeFilterField]> filters;
     in-out property <string> filter-text;
     in property <bool> show-load-more: false;
+    in property <length> table-top: 102px;
     callback nav-selected(int);
     callback filter-edited(string);
     callback filter-field-edited(string, string);
@@ -281,9 +282,9 @@ export component FrappeListView inherits Rectangle {
             text: filter.value;
             edited(value) => { root.filter-field-edited(filter.key, value); }
         }
-        Rectangle { x: 310px; y: 117px; width: 13px; height: 13px; border-radius: 3px; border-width: 1px; border-color: FrappeTokens.disabled-text; background: FrappeTokens.surface; }
+        Rectangle { x: 310px; y: root.table-top + 15px; width: 13px; height: 13px; border-radius: 3px; border-width: 1px; border-color: FrappeTokens.disabled-text; background: FrappeTokens.surface; }
         for column[index] in root.columns: Rectangle {
-            x: column.x; y: 102px; width: column.width; height: 30px;
+            x: column.x; y: root.table-top; width: column.width; height: 30px;
             background: FrappeTokens.muted-bg;
             border-color: FrappeTokens.border;
             border-width: 1px;
@@ -293,14 +294,14 @@ export component FrappeListView inherits Rectangle {
             TouchArea { clicked => { root.sort-column(index); } }
             Text { x: 8px; width: parent.width - 16px; height: 30px; text: column.label; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; font-weight: 420; vertical-alignment: center; horizontal-alignment: column.numeric ? right : left; overflow: elide; }
         }
-        Text { x: parent.width - 135px; y: 106px; width: 105px; height: 20px; text: root.count-text; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; horizontal-alignment: right; }
+        Text { x: parent.width - 135px; y: root.table-top + 4px; width: 105px; height: 20px; text: root.count-text; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; horizontal-alignment: right; }
 
         list-scroll := Flickable {
-            x: 296px; y: 132px; width: parent.width - 326px; height: root.height - 188px;
+            x: 296px; y: root.table-top + 30px; width: parent.width - 326px; height: root.height - 188px;
             content-width: self.width;
             content-height: max(self.height, root.rows.length * 40px);
-            for row in root.rows: Rectangle {
-                x: 0px; y: row.y - 132px; width: parent.width; height: 40px;
+            for row[row-index] in root.rows: Rectangle {
+                x: 0px; y: row-index * 40px; width: parent.width; height: 40px;
                 border-color: FrappeTokens.subtle-line;
                 border-width: 1px;
                 Rectangle { x: 14px; y: 14px; width: 13px; height: 13px; border-radius: 3px; border-width: 1px; border-color: FrappeTokens.disabled-text; background: FrappeTokens.surface; }

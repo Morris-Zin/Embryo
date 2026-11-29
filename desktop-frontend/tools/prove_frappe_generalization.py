@@ -419,6 +419,9 @@ def prepare_save_probe(session: requests.Session, base: str, seed: int) -> dict:
         try:
             docs = metadata_docs(session, base, doctype)
             meta = root_meta(docs, doctype)
+            analysis = analyze_metadata(docs, doctype)
+            if analysis.get("exactBehaviorBlockedByImperativeJs"):
+                continue
             fields = meta.get("fields", [])
             if any(field.get("fieldtype") in TABLE_TYPES for field in fields):
                 continue
