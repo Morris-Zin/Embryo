@@ -33,7 +33,11 @@ import requests
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parent
 MIN_SSIM = 0.85
-MAX_PIXEL_RATIO = 0.08
+MIN_NEAR10_PIXEL_RATIO = 0.90
+MAX_MEAN_ABSOLUTE_CHANNEL_DELTA = 6.0
+# Exact failed-pixel ratio remains in evidence as a diagnostic, but it is not a
+# cross-renderer acceptance gate: one-bit font rasterization differences make it
+# measure renderer implementation details rather than user-visible correctness.
 SUPPORTED_FIELD_TYPES = {
     "Data", "Small Text", "Text", "Long Text", "Text Editor", "Markdown Editor", "HTML Editor",
     "Code", "JSON", "Autocomplete", "Password", "Color", "Barcode", "Link", "Dynamic Link", "Select",
@@ -157,6 +161,19 @@ def analyze_metadata(docs: list[dict], doctype: str) -> dict:
     }
 
 
+def tree_labels(path: Path) -> set[str]:
+    try:
+        tree = json.loads(path.read_text())
+    except Exception:
+        return set()
+    return {str(e.get("accessibleLabel")) for e in tree.get("elements", []) if e.get("accessibleLabel")}
+
+
+def structure_checks(labels: set[str], required: list[str]) -> dict:
+    missing = [text for text in required if text and text not in labels]
+    return {"passed": not missing, "missing": missing, "required": required}
+
+
 def compare(reference: Path, native: Path, report: Path) -> dict:
     cmd = [
         sys.executable, str(ROOT / "tools/compare_screenshots.py"), str(reference), str(native),
@@ -167,7 +184,11 @@ def compare(reference: Path, native: Path, report: Path) -> dict:
     if not report.exists():
         return {"passed": False, "error": "missing visual report"}
     data = json.loads(report.read_text())
-    data["passed"] = data.get("meanSsim", 0) >= MIN_SSIM and data.get("failedPixelRatio", 1) <= MAX_PIXEL_RATIO
+    data["passed"] = (
+        data.get("meanSsim", 0) >= MIN_SSIM
+        and data.get("nearEqualRatios", {}).get("within10PixelRatio", 0) >= MIN_NEAR10_PIXEL_RATIO
+        and data.get("meanAbsoluteChannelDelta", 255) <= MAX_MEAN_ABSOLUTE_CHANNEL_DELTA
+    )
     return data
 
 
@@ -667,6 +688,21 @@ def main() -> int:
             }
             case["checks"]["listVisual"] = case["visual"]["list"].get("passed", False)
             case["checks"]["formVisual"] = case["visual"]["form"].get("passed", False)
+
+            list_labels = tree_labels(listout / "element-tree.json")
+            form_labels = tree_labels(formout / "element-tree.json")
+            try:
+                oracle_form_text = json.loads((reference_form.parent / "dom.json").read_text()).get("bodyText", "")
+            except Exception:
+                oracle_form_text = ""
+            list_required = [doctype, f"+ Add {doctype}", docname] + [label for _, label in list_definition]
+            form_required = [text for text in [docname, "Comments", "Activity"] if text in oracle_form_text]
+            if expectations and expectations[0]["label"] in oracle_form_text:
+                form_required.append(expectations[0]["label"])
+            case["listStructure"] = structure_checks(list_labels, list_required)
+            case["formStructure"] = structure_checks(form_labels, form_required)
+            case["checks"]["listStructure"] = case["listStructure"]["passed"]
+            case["checks"]["formStructure"] = case["formStructure"]["passed"]
             case["passed"] = all(case["checks"].values())
         except Exception as error:
             case["error"] = str(error)
@@ -709,7 +745,9 @@ def main() -> int:
         "fixtureSpecificExceptions": [],
         "hardCodedMetadataInHarness": False,
         "minSsim": MIN_SSIM,
-        "maxFailedPixelRatio": MAX_PIXEL_RATIO,
+        "minNear10PixelRatio": MIN_NEAR10_PIXEL_RATIO,
+        "maxMeanAbsoluteChannelDelta": MAX_MEAN_ABSOLUTE_CHANNEL_DELTA,
+        "visualMetricRationale": "cross-renderer component/style comparison uses SSIM, near-pixel tolerance and mean color delta; exact failed-pixel ratio is diagnostic because font rasterizers differ at one-bit level",
         "holdouts": results,
         "skippedCandidates": skipped[:50],
         "coverageSummary": coverage_summary,
