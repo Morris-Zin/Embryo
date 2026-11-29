@@ -17,6 +17,7 @@ the tools under **Tools**. Work that isn't on `main` yet is on these origin bran
 
 - **Acceptance**, per ADR 0004 step 5 and ADR 0003, on a capped **2 vCPU / 2 GiB** guest:
   - **five independent restored full hours at each of 100 and 125 mixed vouchers/min** (6,000 and 7,500 scheduled);
+  - each rate is its own full hour: set `SEASONAL_REGULAR_VOUCHERS_PER_MINUTE=100` for one run and `=125` for the other. The acceptance preset's margin segment is 1.25× the baseline but is not a full hour, so it cannot stand in for the 125/min hour;
   - off-guest load generation, with the exact mix (80% sales, 75/20/5 basket mix) and timestamps;
   - no accumulating backlog, drops, target-rate rejections, duplicates, unresolved outcomes, restarts or OOMs;
   - the seasonal overload and recovery checks, run separately from the steady hours;
@@ -32,6 +33,7 @@ the tools under **Tools**. Work that isn't on `main` yet is on these origin bran
   Publish each class's sample count and p95, including scheduled-to-confirmation and submit-to-confirmation.
 - **Large baskets:** background posting (ADR 0008) is **default-off** and stays off in the restored default; it stopped NO-GO.
   - If a qualification candidate enables it, that candidate must state so. Baskets at or above the 100-line cutoff are then graded on p95 ≤ 1.5 s to durable acceptance and ≤ 10 s to committed confirmation.
+  - Enabling it in production also needs **ADR 0008's decision gates passed, the owner's explicit sign-off, and issues #29 and #31 fixed** (counter recovery behavior).
   - Otherwise every basket class, 200-line included, is graded on the < 1.5 s cashier budget.
   - The owner's conditional relaxation of the 200-line class to ≤ 4.0 s applies only as recorded in ADR 0006.
 - **Export parity:** the seasonal evaluator's export gate (`perf-suite/k6/evaluate_seasonal.py`, `export_gate`) only checks that the export completed. Prove parity separately for each run: compare the exported CSV with stock using `perf-suite/seasonal/csv_export_compare.py`, under the issue #28 rule (headers exact, detail rows as a multiset, totals at currency precision). Also run the paired stock-oracle checks and `python tools/perf_parity.py --require-db`.
@@ -93,7 +95,8 @@ the tools under **Tools**. Work that isn't on `main` yet is on these origin bran
 
 1. **H1, export: query shape, not Python, is the cost.**
    - Run a quiet cold benchmark of `bc61fb7` with phase timing.
-   - If the SQL phase still dominates, capture `performance_schema` statement digests or the slow log for that run.
+   - If the SQL phase still dominates, rank statements by total time with `pt-query-digest` or the `performance_schema` digest tables.
+   - Digests are normalized (literals replaced by `?`), so take **executable** text from the slow log (`long_query_time=0`, `log_slow_verbosity=query_plan,explain` for the run) or from `performance_schema.events_statements_history_long.SQL_TEXT`, with history enabled.
   - Then run MariaDB's **`ANALYZE FORMAT=JSON <statement>`** on the top 5 statements. MariaDB has no `EXPLAIN ANALYZE`; `ANALYZE` executes the statement and reports actual rows and time. Use plain `EXPLAIN` where executing the statement is too costly.
   - Look for missing composite indexes, for example on SLE `(voucher_type, voucher_no)`, `(posting_date, ...)` and Sales Invoice Item `(parent)`, and for filesort or temporary-table plans.
    - Add indexes as patches in `khitmee_ops`; that's supported, with no core patching.
