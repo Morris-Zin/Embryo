@@ -337,6 +337,36 @@ def _bind_declared_stack_contract(fixture: Incident21Fixture) -> tuple[RecordedS
     return client, published
 
 
+def _bind_declared_incident_17_19_stack_contract(
+    fixture: Incident1719Fixture,
+) -> tuple[Incident1719GitHubClient, dict, str]:
+    _run_cli(
+        fixture.repo,
+        "request-contract-change",
+        "--run-id", B_RUN,
+        "--reason", "declare the authenticated stacked parent for the incident shape",
+        "--stack-parent-pr", "17",
+        "--stack-parent-sha", fixture.a_head_sha,
+        "--stack-parent-run", A_RUN,
+        "--stack-final-target", "refs/heads/main",
+    )
+    _run_cli(fixture.repo, "resolve-contract-change", "--run-id", B_RUN, "--decision", "approve")
+    published = _run_cli(fixture.repo, "publish-contract", "--run-id", B_RUN)
+    run_state = load_run(fixture.repo, B_RUN)
+    run_state["base_sha"] = fixture.pr_base_sha
+    run_state["base_branch"] = "main"
+    run_state["head_sha"] = fixture.b_head_sha
+    if len(run_state.get("shards") or {}) == 1:
+        next(iter(run_state["shards"].values()))["last_green_sha"] = fixture.b_head_sha
+    atomic_write_json(fixture.repo / fixture.b_checkpoint_path, run_state)
+    bound_head = _commit_checkpoint(
+        fixture.repo, fixture.b_checkpoint_path, "publish incident B stack contract checkpoint"
+    )
+    client = Incident1719GitHubClient(fixture, published["comment_markdown"])
+    client.pr19_head_sha = bound_head
+    return client, published, bound_head
+
+
 def _stack_impl_ready() -> bool:
     """True once shard 2/3 bodies replace the frozen NotImplementedError stubs."""
 
@@ -486,6 +516,97 @@ class StackAcceptanceTests(unittest.TestCase):
                     _git(fixture.repo, "cat-file", "-e", f"{refreshed_head}:{path}")
 
 
+    def test_check_incident_17_19_open_parent_matches_trusted_preflight_evidence(self):
+        fixture = build_incident_17_19(self.root / "check-open-parent-17-19")
+        client, _published, _bound_head = _bind_declared_incident_17_19_stack_contract(fixture)
+
+        _run_cli(fixture.repo, "start-shard", "--run-id", B_RUN, "--shard", "b")
+        checked = _run_cli(
+            fixture.repo, "check", "--run-id", B_RUN, "--shard", "b", "--skip-fast-check"
+        )
+        self.assertEqual(checked["status"], "gate_passed")
+        self.assertEqual(checked["tooling"]["tree_hash_algorithm"], "stack-v1")
+        inventory_evidence = checked["tooling"]["checkpoint_inventory"]
+        self.assertEqual(inventory_evidence["active_path"], fixture.b_checkpoint_path)
+        self.assertIn(fixture.a_checkpoint_path, inventory_evidence["inherited"])
+
+        evidence_head = _commit_checkpoint(
+            fixture.repo, fixture.b_checkpoint_path, "record passing shard evidence"
+        )
+        client.pr19_head_sha = evidence_head
+        preflight = verify_pr_integrity(
+            fixture.repo,
+            base_sha=fixture.pr_base_sha,
+            head_sha=evidence_head,
+            pr_number=19,
+            pr_author=OWNER,
+            pr_labels=["autoloop"],
+            base_branch="main",
+            github_client=client,
+            mode="preflight",
+        )
+        self.assertEqual(preflight["tree_hash_algorithm"], "stack-v1")
+        self.assertEqual(preflight["scope_anchor_sha"], fixture.a_head_sha)
+        self.assertEqual(checked["code_tree_sha256"], preflight["code_tree_sha256"])
+        self.assertEqual(
+            load_run(fixture.repo, B_RUN)["shards"]["b"]["passed_code_tree_sha256"],
+            preflight["code_tree_sha256"],
+        )
+
+    def test_check_incident_17_19_open_parent_rejects_out_of_scope_b_edit(self):
+        fixture = build_incident_17_19(self.root / "check-open-parent-out-of-scope")
+        _client, _published, _bound_head = _bind_declared_incident_17_19_stack_contract(fixture)
+        (fixture.repo / "src" / "evil_b.py").write_text(
+            "def evil_b():\n    return 'outside scope'\n", encoding="utf-8", newline="\n"
+        )
+        _git(fixture.repo, "add", "src/evil_b.py")
+        _git(fixture.repo, "commit", "-m", "B edits outside its shard scope")
+
+        _run_cli(fixture.repo, "start-shard", "--run-id", B_RUN, "--shard", "b")
+        status, _stdout, stderr = _run_cli_status(
+            fixture.repo, "check", "--run-id", B_RUN, "--shard", "b", "--skip-fast-check"
+        )
+        self.assertNotEqual(status, 0)
+        self.assertIn("outside allowed_paths", stderr)
+        self.assertIn("src/evil_b.py", stderr)
+        self.assertNotIn("src/a.py", stderr)
+        self.assertNotIn(fixture.a_checkpoint_path, stderr)
+
+    def test_check_incident_17_19_open_parent_rejects_tampered_parent_checkpoint(self):
+        fixture = build_incident_17_19(self.root / "check-open-parent-tampered-checkpoint")
+        _client, _published, _bound_head = _bind_declared_incident_17_19_stack_contract(fixture)
+        (fixture.repo / fixture.a_checkpoint_path).write_text(
+            '{"run_id":"A","tampered":true}\n', encoding="utf-8", newline="\n"
+        )
+        _git(fixture.repo, "add", fixture.a_checkpoint_path)
+        _git(fixture.repo, "commit", "-m", "tamper inherited parent checkpoint")
+
+        _run_cli(fixture.repo, "start-shard", "--run-id", B_RUN, "--shard", "b")
+        status, _stdout, stderr = _run_cli_status(
+            fixture.repo, "check", "--run-id", B_RUN, "--shard", "b", "--skip-fast-check"
+        )
+        self.assertNotEqual(status, 0)
+        self.assertIn("checkpoint.inventory", stderr)
+        self.assertIn(fixture.a_checkpoint_path, stderr)
+
+    def test_check_incident_17_19_legacy_contract_keeps_main_scope_failure(self):
+        fixture = build_incident_17_19(self.root / "check-open-parent-legacy")
+        run_state = load_run(fixture.repo, B_RUN)
+        run_state["base_sha"] = fixture.pr_base_sha
+        run_state["base_branch"] = "main"
+        atomic_write_json(fixture.repo / fixture.b_checkpoint_path, run_state)
+        _commit_checkpoint(fixture.repo, fixture.b_checkpoint_path, "bind legacy checkpoint to main")
+
+        _run_cli(fixture.repo, "start-shard", "--run-id", B_RUN, "--shard", "b")
+        status, _stdout, stderr = _run_cli_status(
+            fixture.repo, "check", "--run-id", B_RUN, "--shard", "b", "--skip-fast-check"
+        )
+        self.assertNotEqual(status, 0)
+        self.assertIn(
+            "changes outside allowed_paths: .autoloop/runs/A.json, src/a.py",
+            stderr,
+        )
+
     def test_refresh_incident_17_19_preserves_preintegration_scoped_delta(self):
         fixture = build_incident_17_19(self.root / "refresh-17-19")
         _run_cli(
@@ -613,6 +734,15 @@ class StackAcceptanceTests(unittest.TestCase):
                 repo = fixture.repo
 
                 client, published = _bind_declared_stack_contract(fixture)
+                run_state = load_run(repo, B_RUN)
+                run_state["base_sha"] = fixture.initial_main_sha
+                run_state["base_branch"] = "main"
+                atomic_write_json(repo / fixture.b_checkpoint_path, run_state)
+                client.pr22_base_ref = "main"
+                client.pr22_base_sha = fixture.initial_main_sha
+                client.pr22_head_sha = _commit_checkpoint(
+                    repo, fixture.b_checkpoint_path, "bind B to main before the parent lands"
+                )
 
                 _run_cli(repo, "start-shard", "--run-id", B_RUN, "--shard", "b")
                 checked = _run_cli(
@@ -633,6 +763,8 @@ class StackAcceptanceTests(unittest.TestCase):
 
                 submitted = _run_cli(repo, "submit-for-review", "--run-id", B_RUN, client=client)
                 self.assertEqual(submitted["status"], "awaiting_cloud_review")
+                self.assertEqual(client.pr22_base_ref, "main")
+                self.assertTrue(client.parent_open)
                 code_hash = load_run(repo, B_RUN)["shards"]["b"]["passed_code_tree_sha256"]
                 _run_cli(
                     repo, "record-review", "--run-id", B_RUN, "--stage", "cloud",

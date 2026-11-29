@@ -1873,6 +1873,70 @@ def verify_untampered(
     mb_target = git_merge_base(target_repo, base_sha, head_sha)
     target_diff = git_diff_tree_entries(target_repo, mb_target, head_sha)
 
+    stack_contract = None
+    stack_inventory = None
+    scope_anchor_sha = None
+    pinned_parent_sha = None
+    scope_diff_entries: list[Any] | tuple[Any, ...] = target_diff
+    if contract.get("stack") is not None:
+        from autoloop.stack_model import FindingStage, StackModelError, decode_stack_contract
+        from autoloop.stack_proof import (
+            StackProofError,
+            compute_scoped_changes,
+            compute_stack_code_tree_sha256,
+            inventory_checkpoints,
+            predicate_checkpoint,
+            scope_anchor_for_base,
+        )
+
+        try:
+            stack_contract = decode_stack_contract(contract.get("stack"))
+        except StackModelError as exc:
+            raise GuardError(f"malformed stack contract for run {run_id!r}: {exc}") from exc
+    if stack_contract is not None:
+        pinned_parent_sha = (
+            stack_contract.parent.reviewed_head_sha if stack_contract.parent is not None else None
+        )
+        try:
+            stack_inventory = inventory_checkpoints(
+                target_repo,
+                head_sha,
+                run_id=run_id,
+                trusted_target_sha=base_sha,
+                pinned_parent_sha=pinned_parent_sha,
+            )
+        except (GuardError, StackProofError) as exc:
+            raise GuardError(f"checkpoint.inventory: unable to inventory stacked checkpoints: {exc}") from exc
+        blocking_inventory = [
+            finding for finding in predicate_checkpoint(stack_inventory)
+            if finding.is_blocking_at(FindingStage.PRE_REVIEW)
+        ]
+        if blocking_inventory:
+            finding = blocking_inventory[0]
+            raise GuardError(
+                f"{finding.check_id}: {finding.repair} "
+                f"(observed={finding.observed!r}, expected={finding.expected!r})"
+            )
+        base_branch = str(run_data.get("base_branch") or contract.get("base_branch") or "main")
+        live_base_ref = base_branch if base_branch.startswith("refs/") else f"refs/heads/{base_branch}"
+        try:
+            scope_anchor_sha = scope_anchor_for_base(
+                stack_contract,
+                base_ref=live_base_ref,
+                base_sha=base_sha,
+                head_sha=head_sha,
+                repo=target_repo,
+            )
+            scope_diff_entries = compute_scoped_changes(
+                target_repo,
+                scope_anchor_sha,
+                head_sha,
+                run_id=run_id,
+                parent_head_sha=pinned_parent_sha,
+            )
+        except (GuardError, StackProofError) as exc:
+            raise GuardError(f"scope.paths: unable to attribute stacked changes: {exc}") from exc
+
     # Mode bans
     mode_errors = check_tree_modes(target_diff)
     head_entries = git_ls_tree(target_repo, head_sha)
@@ -1898,8 +1962,8 @@ def verify_untampered(
 
     if contract.get("dropped_shards"):
         # A local comparison override cannot restore previously removed scope.
-        scope_diff = target_diff
-        if base_ref and run_data.get("base_sha") != base_sha:
+        scope_diff = scope_diff_entries
+        if stack_contract is None and base_ref and run_data.get("base_sha") != base_sha:
             scope_base = git_merge_base(target_repo, run_data["base_sha"], head_sha)
             scope_diff = git_diff_tree_entries(target_repo, scope_base, head_sha)
         dropped = _dropped_scope_changes(scope_diff, contract, run_id, shard_id=shard_id)
@@ -1909,7 +1973,7 @@ def verify_untampered(
     policy_globs = [*(config.get("critical_policy_globs") or []), *EXTRA_SKILL_POLICY_GLOBS]
     outside: list[str] = []
     policy_touched: list[str] = []
-    for entry in target_diff:
+    for entry in scope_diff_entries:
         if matches_any_glob(entry.path, policy_globs):
             policy_touched.append(entry.path)
         if is_framework_metadata_path(entry.path, run_id):
@@ -1948,16 +2012,31 @@ def verify_untampered(
             "; ".join(f"{v.rule_id}:{v.path}:{v.line}:{v.message}" for v in violations[:5])
         )
 
-    return {
+    if stack_contract is not None:
+        assert stack_inventory is not None
+        try:
+            code_tree_sha256 = compute_stack_code_tree_sha256(
+                target_repo,
+                head_sha,
+                run_id=run_id,
+                inventory=stack_inventory,
+                scoped_changes=tuple(scope_diff_entries),
+            )
+        except StackProofError as exc:
+            raise GuardError(f"review.identity: unable to compute stack code tree hash: {exc}") from exc
+    else:
+        code_tree_sha256 = compute_code_tree_sha256(
+            target_repo, head_sha, run_id=run_id, tree_entries=head_entries
+        )
+
+    result = {
         "ok": True,
         "run_id": run_id,
         "shard_id": shard_id,
         "base_sha": base_sha,
         "head_sha": head_sha,
-        "code_tree_sha256": compute_code_tree_sha256(
-            target_repo, head_sha, run_id=run_id, tree_entries=head_entries
-        ),
-        "changed_files": [e.path for e in target_diff],
+        "code_tree_sha256": code_tree_sha256,
+        "changed_files": [e.path for e in scope_diff_entries],
         "worktree": str(target_repo),
         "contract_shards": {
             sid_k: {
@@ -1967,6 +2046,12 @@ def verify_untampered(
             for sid_k, cshard_k in sorted(contract_shards_map.items())
         },
     }
+    if stack_contract is not None:
+        result["tree_hash_algorithm"] = "stack-v1"
+        result["checkpoint_inventory"] = asdict(stack_inventory)
+        result["scope_anchor_sha"] = scope_anchor_sha
+        result["pinned_parent_sha"] = pinned_parent_sha
+    return result
 
 
 def verify_pr_integrity(

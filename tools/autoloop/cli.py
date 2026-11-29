@@ -919,47 +919,17 @@ def _run_legacy_check(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
         try:
             verified = verify_with_trusted_tooling(
                 snapshot, worktree, repo, args.run_id, shard_id=args.shard, base_ref=args.base_ref, head_sha=requested,
-                lint_base_sha=run["base_sha"],
+                lint_base_sha=run["base_sha"], uses_stack_contract=contract.get("stack") is not None,
             )
             head = verified["head_sha"]
             stack_contract = decode_stack_contract(contract.get("stack"))
             if stack_contract is not None:
-                from autoloop.stack_proof import (
-                    compute_scoped_changes,
-                    compute_stack_code_tree_sha256,
-                    inventory_checkpoints,
-                    scope_anchor_for_base,
-                )
-
-                inventory = inventory_checkpoints(
-                    worktree,
-                    head,
-                    run_id=args.run_id,
-                    trusted_target_sha=run["base_sha"],
-                    pinned_parent_sha=stack_contract.parent.reviewed_head_sha if stack_contract.parent else None,
-                )
-                if not inventory.ok:
-                    raise GuardError("checkpoint.inventory is not clean; refusing to record stack check evidence")
-                scope_anchor_sha = scope_anchor_for_base(
-                    stack_contract,
-                    base_ref=f"refs/heads/{run.get('base_branch') or 'main'}",
-                    base_sha=run["base_sha"],
-                    head_sha=head,
-                    repo=worktree,
-                )
-                scoped_changes = compute_scoped_changes(
-                    worktree,
-                    scope_anchor_sha,
-                    head,
-                    run_id=args.run_id,
-                    parent_head_sha=stack_contract.parent.reviewed_head_sha if stack_contract.parent else None,
-                )
-                verified["code_tree_sha256"] = compute_stack_code_tree_sha256(
-                    worktree, head, run_id=args.run_id, inventory=inventory, scoped_changes=scoped_changes
-                )
-                verified["tree_hash_algorithm"] = "stack-v1"
+                if verified.get("tree_hash_algorithm") != "stack-v1" or not isinstance(
+                    verified.get("checkpoint_inventory"), dict
+                ):
+                    raise GuardError("trusted stack verification did not return stack-v1 evidence")
                 tooling["tree_hash_algorithm"] = "stack-v1"
-                tooling["checkpoint_inventory"] = asdict(inventory)
+                tooling["checkpoint_inventory"] = verified["checkpoint_inventory"]
             tooling["static_lint"] = verified["static_lint"]
             stage = "check"
             if args.check_cache:
