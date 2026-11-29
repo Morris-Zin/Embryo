@@ -1990,6 +1990,7 @@ def verify_pr_integrity(
     shadow_evidence_path: Path | None = None,
     shadow_legacy_outcomes: dict[str, bool] | None = None,
     report_legacy_integration: Callable[[bool], None] | None = None,
+    parent_landing: Any = None,
 ) -> dict[str, Any]:
     """V3 trusted PR integrity verifier (read-only over Git blobs, zero candidate code execution)."""
     if mode not in ("preflight", "finalize"):
@@ -2210,55 +2211,107 @@ def verify_pr_integrity(
         raise GuardError(
             "enrollment stickiness violation: .autoloop/runs/<id>.json was deleted in a later push"
         )
-    if len(present_run_paths) != 1:
+
+    def _load_contract_for_run(candidate_run_id: str, candidate_run_data: dict[str, Any]) -> dict[str, Any] | None:
+        candidate_contract: dict[str, Any] | None = None
+        candidate_issue_number = candidate_run_data.get("issue_number")
+        if github_client is not None:
+            search_comments: list[dict[str, Any]] = []
+            if candidate_issue_number is not None:
+                inum = int(candidate_issue_number)
+                if inum not in issue_comments_cache and inum != int(pr_number):
+                    issue_comments_cache[inum] = github_client.get_issue_comments_graphql(inum)
+            for cached_num in sorted(issue_comments_cache):
+                search_comments.extend(issue_comments_cache[cached_num])
+            search_comments.extend(pr_comments)
+            candidate_contract = parse_latest_owner_contract(search_comments, trusted_owners, run_id=candidate_run_id)
+        elif trusted_contracts_dir is not None:
+            rev = int(candidate_run_data.get("contract_revision") or 0)
+            cand = trusted_contracts_dir / f"{candidate_run_id}.rev{rev}.json"
+            if not cand.is_file():
+                cand = trusted_contracts_dir / f"{candidate_run_id}.json"
+            assert_safe_local_path(trusted_contracts_dir, cand, allow_missing_leaf=False)
+            try:
+                cand.relative_to(repo)
+                in_repo = True
+            except ValueError:
+                in_repo = False
+            if in_repo:
+                assert_safe_local_path(repo, cand, allow_missing_leaf=False)
+            if cand.is_file():
+                candidate_contract = json.loads(cand.read_text(encoding="utf-8"))
+        return candidate_contract
+
+    # A stacked branch legitimately carries both its own checkpoint and verified
+    # parent checkpoints. Identify the active run by the owner-authenticated
+    # contract before applying the legacy cardinality rule. All scan errors are
+    # suppressed here: if no valid stack contract is found, the legacy path
+    # below remains the byte-for-byte parity oracle.
+    stack_candidates: list[tuple[str, str, dict[str, Any], dict[str, Any]]] = []
+    if github_client is not None or trusted_contracts_dir is not None:
+        from autoloop.stack_model import decode_stack_contract
+
+        def _scan_stack_candidate(candidate_run_path: str) -> tuple[str, str, dict[str, Any], dict[str, Any]] | None:
+            candidate_match = RUN_FILE_RE.match(candidate_run_path)
+            if candidate_match is None:
+                return None
+            candidate_run_id = candidate_match.group(1)
+            try:
+                candidate_blob = _read_head_blob(candidate_run_path)
+                if candidate_blob is None:
+                    return None
+                candidate_run_data = json.loads(candidate_blob.decode("utf-8"))
+                if not isinstance(candidate_run_data, dict) or candidate_run_data.get("run_id") != candidate_run_id:
+                    return None
+                candidate_contract = _load_contract_for_run(candidate_run_id, candidate_run_data)
+                if not isinstance(candidate_contract, dict):
+                    return None
+                if candidate_contract.get("pr_number") is None or int(candidate_contract["pr_number"]) != int(pr_number):
+                    return None
+                if decode_stack_contract(candidate_contract.get("stack")) is None:
+                    return None
+                return (candidate_run_path, candidate_run_id, candidate_run_data, candidate_contract)
+            except (GuardError, ValueError, TypeError, OSError):
+                return None
+
+        for candidate_run_path in present_run_paths:
+            scanned = _scan_stack_candidate(candidate_run_path)
+            if scanned is not None:
+                stack_candidates.append(scanned)
+
+    if len(stack_candidates) > 1:
+        raise GuardError("ambiguous stacked PR: multiple owner-authenticated stack contracts match this PR")
+    stack_selection = stack_candidates[0] if stack_candidates else None
+
+    if stack_selection is None and len(present_run_paths) != 1:
         raise GuardError(
             f"enrolled PR must have exactly one active run checkpoint in head_sha (found {present_run_paths})"
         )
 
-    run_path = present_run_paths[0]
-    match = RUN_FILE_RE.match(run_path)
-    assert match is not None
-    run_id = match.group(1)
+    preloaded_contract: dict[str, Any] | None = None
+    if stack_selection is not None:
+        run_path, run_id, run_data, preloaded_contract = stack_selection
+    else:
+        run_path = present_run_paths[0]
+        match = RUN_FILE_RE.match(run_path)
+        assert match is not None
+        run_id = match.group(1)
 
-    run_blob = _read_head_blob(run_path)
-    if run_blob is None:
-        raise GuardError(f"missing run checkpoint blob {run_path} at {resolved_head}")
-    try:
-        run_data = json.loads(run_blob.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise GuardError(f"invalid run checkpoint JSON {run_path}: {exc}") from exc
+        run_blob = _read_head_blob(run_path)
+        if run_blob is None:
+            raise GuardError(f"missing run checkpoint blob {run_path} at {resolved_head}")
+        try:
+            run_data = json.loads(run_blob.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise GuardError(f"invalid run checkpoint JSON {run_path}: {exc}") from exc
 
     if run_data.get("run_id") != run_id:
         raise GuardError(f"run_id mismatch in {run_path}: got {run_data.get('run_id')!r}")
 
-    issue_number = run_data.get("issue_number")
     # Load authoritative FrozenContractV1 across ALL discovered issues + explicit issue_number + PR comments
-    contract: dict[str, Any] | None = None
-    if github_client is not None:
-        search_comments: list[dict[str, Any]] = []
-        if issue_number is not None:
-            inum = int(issue_number)
-            if inum not in issue_comments_cache and inum != int(pr_number):
-                issue_comments_cache[inum] = github_client.get_issue_comments_graphql(inum)
-        for cached_num in sorted(issue_comments_cache):
-            search_comments.extend(issue_comments_cache[cached_num])
-        search_comments.extend(pr_comments)
-        contract = parse_latest_owner_contract(search_comments, trusted_owners, run_id=run_id)
-    elif trusted_contracts_dir is not None:
-        rev = int(run_data.get("contract_revision") or 0)
-        cand = trusted_contracts_dir / f"{run_id}.rev{rev}.json"
-        if not cand.is_file():
-            cand = trusted_contracts_dir / f"{run_id}.json"
-        assert_safe_local_path(trusted_contracts_dir, cand, allow_missing_leaf=False)
-        try:
-            cand.relative_to(repo)
-            in_repo = True
-        except ValueError:
-            in_repo = False
-        if in_repo:
-            assert_safe_local_path(repo, cand, allow_missing_leaf=False)
-        if cand.is_file():
-            contract = json.loads(cand.read_text(encoding="utf-8"))
+    contract: dict[str, Any] | None = preloaded_contract
+    if contract is None:
+        contract = _load_contract_for_run(run_id, run_data)
 
     if contract is None:
         raise GuardError(f"no owner-authenticated FrozenContractV1 found for run {run_id!r}")
@@ -2286,9 +2339,65 @@ def verify_pr_integrity(
             f"PR binding mismatch: run checkpoint bound to PR #{run_data['pr_number']}, got PR #{pr_number}"
         )
 
+    from autoloop.stack_model import (
+        FindingStage,
+        StackModelError,
+        decode_stack_contract,
+    )
+    from autoloop.stack_proof import (
+        StackProofError,
+        compute_scoped_changes,
+        compute_stack_code_tree_sha256,
+        inventory_checkpoints,
+        predicate_base,
+        predicate_checkpoint,
+    )
+
+    try:
+        stack_contract = decode_stack_contract(contract.get("stack"))
+    except StackModelError as exc:
+        raise GuardError(f"malformed stack contract for run {run_id!r}: {exc}") from exc
+
+    def _raise_blocking_stack_findings(findings: list[Any], at_stage: FindingStage) -> None:
+        for finding in findings:
+            if finding.is_blocking_at(at_stage):
+                raise GuardError(
+                    f"{finding.check_id}: {finding.repair} "
+                    f"(observed={finding.observed!r}, expected={finding.expected!r})"
+                )
+
+    stack_inventory = None
+    if stack_contract is not None:
+        if stack_contract.run_id != run_id or int(stack_contract.pr_number) != int(pr_number):
+            raise GuardError("stack contract identity does not match the active run and PR binding")
+        try:
+            stack_inventory = inventory_checkpoints(
+                repo,
+                resolved_head,
+                run_id=run_id,
+                trusted_target_sha=resolved_base,
+                pinned_parent_sha=(
+                    stack_contract.parent.reviewed_head_sha if stack_contract.parent is not None else None
+                ),
+            )
+        except (GuardError, StackProofError) as exc:
+            raise GuardError(f"checkpoint.inventory: unable to inventory stacked checkpoints: {exc}") from exc
+        _raise_blocking_stack_findings(predicate_checkpoint(stack_inventory), FindingStage.PRE_REVIEW)
+
     # Base-movement / PR retarget invalidation
     run_base_sha = run_data.get("base_sha")
-    if not run_base_sha or run_base_sha != resolved_base:
+    if stack_contract is not None:
+        base_ref_for_predicate = base_branch or str(config.get("default_branch") or "main")
+        base_findings = predicate_base(
+            stack_contract,
+            pr_base_ref=base_ref_for_predicate,
+            pr_base_sha=resolved_base,
+            run_base_sha=run_base_sha,
+            parent=parent_landing,
+        )
+        base_stage = FindingStage.REVIEW if mode == "preflight" else FindingStage.FINAL
+        _raise_blocking_stack_findings(base_findings, base_stage)
+    elif not run_base_sha or run_base_sha != resolved_base:
         raise GuardError(
             f"base_sha moved or retargeted: evidence bound to {run_base_sha!r}, PR base is {resolved_base!r}"
         )
@@ -2318,13 +2427,34 @@ def verify_pr_integrity(
         active_paths.extend(c_allowed)
         shard_checks_payload.append({"shard_id": sid, "checks": list(cshard.get("checks") or [])})
 
-    # Check PR-introduced scope (mb_target..head_sha) against allowed_paths + strict metadata
-    dropped = _dropped_scope_changes(target_diff, contract, run_id)
+    # Check PR-introduced scope against allowed_paths + strict metadata. Stacked
+    # contracts use the independently attributed B delta; legacy contracts keep
+    # the historical mb_target..head diff byte-for-byte.
+    scope_diff_entries: list[Any] | tuple[Any, ...] = target_diff
+    if stack_contract is not None:
+        if stack_contract.parent is not None:
+            scope_anchor_sha = stack_contract.parent.reviewed_head_sha
+            parent_head_sha = stack_contract.parent.reviewed_head_sha
+        else:
+            scope_anchor_sha = mb_target
+            parent_head_sha = None
+        try:
+            scope_diff_entries = compute_scoped_changes(
+                repo,
+                scope_anchor_sha,
+                resolved_head,
+                run_id=run_id,
+                parent_head_sha=parent_head_sha,
+            )
+        except (GuardError, StackProofError) as exc:
+            raise GuardError(f"scope.paths: unable to attribute stacked changes: {exc}") from exc
+
+    dropped = _dropped_scope_changes(scope_diff_entries, contract, run_id)
     if dropped:
         raise GuardError(f"PR modifies paths outside FrozenContractV1 allowed_paths (dropped shard scope): {', '.join(dropped[:10])}")
     all_allowed_paths = [*(contract.get("allowed_paths") or []), *active_paths]
     outside_scope: list[str] = []
-    for entry in target_diff:
+    for entry in scope_diff_entries:
         if is_framework_metadata_path(entry.path, run_id):
             continue
         if not matches_any_glob(entry.path, all_allowed_paths):
@@ -2335,9 +2465,21 @@ def verify_pr_integrity(
         )
 
     # Compute authoritative code_tree_sha256
-    actual_code_hash = compute_code_tree_sha256(
-        repo, resolved_head, run_id=run_id, tree_entries=head_entries_cached
-    )
+    if stack_contract is not None:
+        assert stack_inventory is not None
+        try:
+            actual_code_hash = compute_stack_code_tree_sha256(
+                repo,
+                resolved_head,
+                run_id=run_id,
+                inventory=stack_inventory,
+            )
+        except StackProofError as exc:
+            raise GuardError(f"review.identity: unable to compute stack code tree hash: {exc}") from exc
+    else:
+        actual_code_hash = compute_code_tree_sha256(
+            repo, resolved_head, run_id=run_id, tree_entries=head_entries_cached
+        )
 
     if run_data.get("pending_contract_amendments"):
         raise GuardError("enrolled PR has unresolved contract amendment requests")
@@ -2451,7 +2593,7 @@ def verify_pr_integrity(
     if unsafeguarded:
         raise GuardError(f"enrolled PR has unsafeguarded findings: {', '.join(sorted(unsafeguarded))}")
 
-    changed_pr_paths = {e.path for e in target_diff}
+    changed_pr_paths = {e.path for e in scope_diff_entries}
     for fid, fdata in sorted(findings.items()):
         _verify_safeguard_artifact(
             repo,
