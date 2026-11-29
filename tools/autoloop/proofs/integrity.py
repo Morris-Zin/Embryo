@@ -809,7 +809,9 @@ def _extract_python_semantics(path: str, text: str, model: _SemanticModel) -> No
                 if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     enclosing_classes[id(child)] = node
     for function in [item for items in functions.values() for item in items if item.name.startswith("test")]:
-        case, assertion_count = _python_case_signature(path, function, functions, text, enclosing_classes.get(id(function)))
+        case, assertion_count = _python_case_signature(
+            path, function, functions, text, enclosing_classes.get(id(function)), tree
+        )
         model.cases[case.key].append(case)
         if assertion_count == 0:
             model.vacuous_cases.append(case)
@@ -863,6 +865,7 @@ def _python_case_signature(
     functions: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]],
     source: str,
     enclosing_class: ast.ClassDef | None = None,
+    module: ast.Module | None = None,
 ) -> tuple[_Occurrence, int]:
     """Fingerprint one protected test case.
 
@@ -878,7 +881,9 @@ def _python_case_signature(
     (parametrize inputs, defaults), its enclosing class's decorators, class-level
     attributes and setUp/tearDown family, and pytest fixtures named by its
     parameters. Dropping a parametrized input or changing fixture data therefore
-    changes the case.
+    changes the case. Module scope is part of every case in the file: top-level
+    imports, constants and other non-definition statements, base classes defined
+    in the module, and module functions the case references by name.
     """
     assertions: Counter[str] = Counter()
     constants: Counter[str] = Counter()
@@ -921,7 +926,7 @@ def _python_case_signature(
         {
             "canonical": canonical,
             "helpers": helper_dumps,
-            "context": _case_context_dumps(function, functions, enclosing_class),
+            "context": _case_context_dumps(function, functions, enclosing_class, module, reachable),
         }
     )
     assertion_items = sorted((key, count) for key, count in assertions.items())
@@ -963,28 +968,69 @@ def _function_dump(function: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
     )
 
 
+def _class_context_dumps(cls: ast.ClassDef, label: str) -> list[str]:
+    class_statements = [
+        statement
+        for statement in _without_docstring(cls.body)
+        if not isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+    ]
+    dumps = [
+        f"{label}:"
+        + _normalized_dump_with_names(
+            [_case_decorators(cls.decorator_list), cls.bases, cls.keywords, ast.Module(body=class_statements, type_ignores=[])],
+            {},
+            frozenset(),
+        )
+    ]
+    for member in cls.body:
+        if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) and member.name in _CASE_SETUP_METHODS:
+            dumps.append(f"{label}-setup:{member.name}:" + _function_dump(member))
+    return dumps
+
+
 def _case_context_dumps(
     function: ast.FunctionDef | ast.AsyncFunctionDef,
     functions: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]],
     enclosing_class: ast.ClassDef | None,
+    module: ast.Module | None = None,
+    reachable: list[ast.FunctionDef | ast.AsyncFunctionDef] | None = None,
 ) -> list[str]:
     """Canonical dumps of everything outside the test body that shapes the case."""
     context: list[str] = []
-    if enclosing_class is not None:
-        class_statements = [
+    if module is not None:
+        module_statements = [
             statement
-            for statement in _without_docstring(enclosing_class.body)
+            for statement in _without_docstring(module.body)
             if not isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
         ]
-        context.append(
-            "class:"
-            + _normalized_dump_with_names(
-                [_case_decorators(enclosing_class.decorator_list), enclosing_class.bases, ast.Module(body=class_statements, type_ignores=[])], {}, frozenset()
-            )
-        )
-        for member in enclosing_class.body:
-            if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) and member.name in _CASE_SETUP_METHODS:
-                context.append(f"setup:{member.name}:" + _function_dump(member))
+        context.append("module:" + _normalized_dump_with_names(ast.Module(body=module_statements, type_ignores=[]), {}, frozenset()))
+        module_classes = {node.name: node for node in module.body if isinstance(node, ast.ClassDef)}
+        pending_bases = [base for base in (enclosing_class.bases if enclosing_class is not None else [])]
+        seen_classes: set[str] = set()
+        while pending_bases and len(seen_classes) < 16:
+            chain = _call_chain(pending_bases.pop(0))
+            base_class = module_classes.get(chain[-1]) if chain else None
+            if base_class is None or base_class.name in seen_classes or base_class is enclosing_class:
+                continue
+            seen_classes.add(base_class.name)
+            context.extend(_class_context_dumps(base_class, f"base:{base_class.name}"))
+            pending_bases.extend(base_class.bases)
+        reachable_ids = {id(item) for item in (reachable or [function])}
+        referenced = {
+            node.id
+            for item in (reachable or [function])
+            for node in _walk_function_body(item)
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+        }
+        module_functions = {
+            node.name: node for node in module.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        }
+        for name in sorted(referenced):
+            candidate = module_functions.get(name)
+            if candidate is not None and id(candidate) not in reachable_ids:
+                context.append(f"referenced:{name}:" + _function_dump(candidate))
+    if enclosing_class is not None:
+        context.extend(_class_context_dumps(enclosing_class, "class"))
     seen: set[int] = set()
     pending = [item.arg for item in function.args.posonlyargs + function.args.args + function.args.kwonlyargs]
     while pending and len(seen) < 32:

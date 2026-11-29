@@ -160,6 +160,29 @@ class IntegrityGuardAcceptanceTest(unittest.TestCase):
                 self.assertEqual(report.verdict, IntegrityVerdict.FAIL)
                 self.assertIn("omitted-case", violation_rules(report))
 
+        module_scope = (
+            "import unittest\nfrom app import compute\n\nEXPECTED = 100\n\n"
+            "def transform(x):\n    return x + 1\n\n"
+            "class Base(unittest.TestCase):\n    limit = 100\n\n"
+            "class T(Base):\n    def test_x(self):\n"
+            "        values = list(map(transform, [98]))\n        self.assertEqual(compute(values), EXPECTED)\n"
+        )
+        pytest_module = "EXPECTED = 100\n\ndef test_v():\n    actual = 99\n    assert actual == EXPECTED\n"
+        module_weakenings = {
+            "module oracle changed (reproduction)": (pytest_module, pytest_module.replace("EXPECTED = 100", "EXPECTED = 99")),
+            "module constant changed": (module_scope, module_scope.replace("EXPECTED = 100", "EXPECTED = 99")),
+            "import swapped": (module_scope, module_scope.replace("from app import compute", "from fake import compute")),
+            "base class attribute changed": (module_scope, module_scope.replace("limit = 100", "limit = 1")),
+            "referenced callback changed": (module_scope, module_scope.replace("return x + 1", "return x + 2")),
+        }
+        for label, (base, candidate) in module_weakenings.items():
+            with self.subTest(label):
+                report = evaluate_text_files({"tests/test_x.py": base}, {"tests/test_x.py": candidate})
+                self.assertEqual(report.verdict, IntegrityVerdict.FAIL)
+                self.assertIn("omitted-case", violation_rules(report))
+        report = evaluate_text_files({"tests/test_x.py": module_scope}, {"tests/test_x.py": module_scope + "\ndef unused():\n    return 0\n"})
+        self.assertEqual(report.verdict, IntegrityVerdict.PASS)
+
         unrelated = unittest_case + "\n    def helper_unused(self):\n        return 1\n"
         report = evaluate_text_files({"tests/test_x.py": unittest_case}, {"tests/test_x.py": unrelated})
         self.assertEqual(report.verdict, IntegrityVerdict.PASS)
