@@ -269,6 +269,9 @@ def decide(
     elif steady and not command_succeeded(artifact / 'oracle-before-command.exit'):
         oracle_ok = False
         oracle_problem = 'opening stock-oracle capture command missing or exited nonzero'
+    elif steady and oracle_ok and oracle.get('order_scope') != 'source-ledger-matched':
+        oracle_ok = False
+        oracle_problem = 'oracle evidence must use source-ledger-matched native posting order'
     csv_parity_ok = None
     guest_resources = None
     guest_resource_problem = ''

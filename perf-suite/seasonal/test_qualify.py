@@ -713,6 +713,7 @@ class QualifyEntryPointTests(unittest.TestCase):
             (artifact / "oracle-before-command.exit").write_text("0\n")
             receipt_path = artifact / "oracle-evidence.json"
             receipt = json.loads(receipt_path.read_text())
+            receipt["order_scope"] = "source-ledger-matched"
             deployment = json.loads((artifact / "candidate-deployment.json").read_text())
             fixture = json.loads((artifact / "fixture-restore.json").read_text())
 
@@ -738,6 +739,7 @@ class QualifyEntryPointTests(unittest.TestCase):
             receipt = json.loads(receipt_path.read_text())
             receipt["app_commit_sha"] = json.loads((artifact / "candidate-deployment.json").read_text())["app_commit_sha"]
             receipt["fixture_sha256"] = json.loads((artifact / "fixture-restore.json").read_text())["fixture_sha256"]
+            receipt["order_scope"] = "source-ledger-matched"
             receipt_path.write_text(json.dumps(receipt))
             status = artifact / "oracle-before-command.exit"
             for value in (None, "1\n", "0\n"):
@@ -751,6 +753,24 @@ class QualifyEntryPointTests(unittest.TestCase):
                         in result["qualification_evidence_problems"],
                         value != "0\n",
                     )
+
+    def test_steady_oracle_rejects_serial_diagnostic_order(self):
+        module = self.decision_module()
+        with tempfile.TemporaryDirectory() as root:
+            self.write_decision_artifact(root)
+            artifact = Path(root)
+            (artifact / "oracle-before-command.exit").write_text("0\n")
+            receipt_path = artifact / "oracle-evidence.json"
+            receipt = json.loads(receipt_path.read_text())
+            receipt["app_commit_sha"] = json.loads((artifact / "candidate-deployment.json").read_text())["app_commit_sha"]
+            receipt["fixture_sha256"] = json.loads((artifact / "fixture-restore.json").read_text())["fixture_sha256"]
+            for scope in (None, "explicit-serial-diagnostic", "source-ledger-matched"):
+                with self.subTest(scope=scope):
+                    if scope is not None:
+                        receipt["order_scope"] = scope
+                    receipt_path.write_text(json.dumps(receipt))
+                    decision = module.decide(artifact, 0, "run-1", "acceptance", steady_rate=100)
+                    self.assertEqual(decision["oracle_evidence_ok"], scope == "source-ledger-matched")
 
     def test_adr0006_amendment_requires_matching_operator_and_workload_evidence(self):
         module = self.decision_module()
