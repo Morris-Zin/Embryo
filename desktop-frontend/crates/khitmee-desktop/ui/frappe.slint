@@ -1,4 +1,4 @@
-import "fonts/InterVariable.ttf";
+import "fonts/Inter-VariableFont.ttf";
 import { Design } from "theme.slint";
 
 // Generic original-Frappe desk/list/form primitives. Doctype identity, labels,
@@ -132,6 +132,28 @@ export struct FrappeField {
     input-max-width: bool,
     description: string,
     desc-height: length,
+}
+
+export struct FrappeCustomAction {
+    label: string,
+    x: length,
+    width: length,
+}
+
+export struct FrappeDashboardGroup {
+    label: string,
+    x: length,
+    y: length,
+    width: length,
+}
+
+export struct FrappeDashboardLink {
+    text: string,
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    show-add: bool,
 }
 
 export struct FrappeChildColumn {
@@ -624,6 +646,10 @@ export component FrappeFormView inherits Rectangle {
     in property <[FrappeNavItem]> nav-items;
     in property <[FrappeDockItem]> dock-items;
     in property <[FrappeFormTab]> tabs;
+    in property <[FrappeDashboardGroup]> dashboard-groups;
+    in property <[FrappeDashboardLink]> dashboard-links;
+    in property <[FrappeCustomAction]> custom-actions;
+    in property <length> dashboard-border-y: 0px;
     in property <[FrappeSection]> sections;
     in property <[FrappeField]> fields;
     in property <[FrappeChildColumn]> child-columns;
@@ -654,7 +680,7 @@ export component FrappeFormView inherits Rectangle {
         width: root.width;
         height: root.height;
         module-title: root.module-title;
-        title: root.doctype-title + " / " + root.document-title;
+        title: root.custom-actions.length > 0 ? "" : root.doctype-title + " / " + root.document-title;
         nav-items: root.nav-items;
         dock-items: root.dock-items;
         nav-selected(index) => { root.nav-selected(index); }
@@ -696,6 +722,45 @@ export component FrappeFormView inherits Rectangle {
             x: 296px; y: root.content-top; width: root.show-sidebar ? 590px : 859px; height: root.height - root.content-top - 10px;
             content-width: self.width;
             content-height: 1400px;
+            if root.dashboard-border-y > 0px: Rectangle {
+                x: 0px; y: root.dashboard-border-y - root.content-top; width: form-scroll.width; height: 1px; background: FrappeTokens.border;
+            }
+            for group in root.dashboard-groups: Text {
+                x: group.x - 296px; y: group.y - root.content-top; width: group.width; height: 18px;
+                text: group.label;
+                accessible-role: text;
+                accessible-label: group.label;
+                color: FrappeTokens.text-strong;
+                font-family: "Inter";
+                font-size: 13px;
+                font-weight: 500;
+                vertical-alignment: center;
+            }
+            for dashlink in root.dashboard-links: Rectangle {
+                x: dashlink.x - 296px; y: dashlink.y - root.content-top; width: dashlink.width; height: dashlink.height;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: FrappeTokens.border;
+                background: FrappeTokens.surface;
+                Text {
+                    x: 8px; y: 0px; width: parent.width - (dashlink.show-add ? 50px : 24px); height: parent.height;
+                    text: dashlink.text;
+                    accessible-role: button;
+                    accessible-label: dashlink.text;
+                    color: FrappeTokens.text-strong;
+                    font-family: "Inter";
+                    font-size: 13px;
+                    font-weight: 420;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+                if dashlink.show-add: Rectangle {
+                    x: parent.width - 27px; y: (parent.height - 22px) / 2; width: 22px; height: 22px;
+                    border-radius: 5px;
+                    background: FrappeTokens.control-bg;
+                    Text { x: 0px; y: 0px; width: parent.width; height: parent.height; text: "+"; color: FrappeTokens.text; font-size: 15px; horizontal-alignment: center; vertical-alignment: center; }
+                }
+            }
             for section in root.sections: Text {
                 x: section.x - 296px; y: section.y - root.content-top; width: section.width; height: 28px;
                 text: section.label;
@@ -772,6 +837,12 @@ export component FrappeFormView inherits Rectangle {
             Text { x: 475px; y: root.activity-y + 92px - root.content-top; width: 96px; height: 18px; text: "+ New Email"; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 12px; horizontal-alignment: center; }
             Text { x: 25px; y: root.activity-y + 134px - root.content-top; width: 480px; height: 22px; text: "•   You created this · " + root.created-text; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 13px; }
             Text { x: 25px; y: root.activity-y + 164px - root.content-top; width: 480px; height: 22px; text: "•   You last edited this · " + root.modified-text; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 13px; }
+        }
+        for action in root.custom-actions: Rectangle {
+            x: action.x; y: 10px; width: action.width; height: 28px;
+            border-radius: 6px; background: FrappeTokens.control-bg;
+            accessible-role: button; accessible-label: action.label;
+            Text { width: parent.width; height: parent.height; text: action.label; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 13px; font-weight: 420; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
         }
         FrappeButton { x: parent.width - 185px; y: 10px; width: 28px; text: "‹"; clicked => { root.back-to-list(); } }
         FrappeButton { x: parent.width - 150px; y: 10px; width: 28px; text: "›"; }

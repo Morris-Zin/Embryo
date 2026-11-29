@@ -378,7 +378,12 @@ def tab_expectations(meta: dict, doc: dict) -> list[dict]:
             continue
         if len(grouped) <= tab_index:
             grouped.extend({} for _ in range(tab_index + 1 - len(grouped)))
-        if section_hidden or field.get("hidden") or not python_depends_visible(field.get("depends_on"), doc):
+        autoname = meta.get("autoname") or ""
+        autoname_target = autoname[6:] if autoname.startswith("field:") else ""
+        fieldname = field.get("fieldname")
+        saved_autoname_target = bool(autoname_target and fieldname == autoname_target and doc.get(autoname_target))
+        cleanup_hidden = (fieldname == "amended_from" and not doc.get("amended_from")) or (fieldname == "naming_series" and autoname == "naming_series:")
+        if section_hidden or field.get("hidden") or saved_autoname_target or cleanup_hidden or not python_depends_visible(field.get("depends_on"), doc):
             continue
         if field.get("fieldtype") in SUPPORTED_FIELD_TYPES and field.get("label") and not grouped[tab_index].get("label"):
             grouped[tab_index] = {"label": field.get("label"), "fieldname": field.get("fieldname")}
@@ -540,11 +545,71 @@ def all_coverage(session: requests.Session, base: str, doctypes: list[dict], wor
         return list(pool.map(one, candidates))
 
 
-def first_mutable_scalar(meta: dict) -> dict | None:
+def split_js_arguments(text: str) -> list[str]:
+    parts = []
+    start = 0
+    depth = 0
+    quote = None
+    escaped = False
+    for index, character in enumerate(text):
+        if quote:
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == quote:
+                quote = None
+            continue
+        if character in {'"', "'", '`'}:
+            quote = character
+        elif character in "([{":
+            depth += 1
+        elif character in ")]}":
+            depth -= 1
+        elif character == "," and depth == 0:
+            parts.append(text[start:index].strip())
+            start = index + 1
+    parts.append(text[start:].strip())
+    return parts
+
+
+def simple_doc_js_truthy(expression: str, doc: dict) -> bool | None:
+    expression = expression.strip().replace("frm.doc.", "doc.")
+    if expression in {"true", "1"}:
+        return True
+    if expression in {"false", "0", "null", "undefined"}:
+        return False
+    if expression.startswith("!"):
+        value = simple_doc_js_truthy(expression[1:], doc)
+        return None if value is None else not value
+    match = re.fullmatch(r"doc\.([A-Za-z_][A-Za-z0-9_]*)", expression)
+    if match:
+        if match.group(1) == "__islocal":
+            return False
+        return bool(doc.get(match.group(1)))
+    return None
+
+
+def form_js_hidden_fields(meta: dict, doc: dict) -> set[str]:
+    js = meta.get("__js") or ""
+    hidden = set()
+    for match in re.finditer(r"frm\.toggle_display\((.*?)\)", js, re.S):
+        parts = split_js_arguments(match.group(1))
+        if len(parts) < 2:
+            continue
+        target = parts[0].strip().strip('"\'')
+        visible = simple_doc_js_truthy(parts[1], doc)
+        if visible is False and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", target):
+            hidden.add(target)
+    return hidden
+
+
+def first_mutable_scalar(meta: dict, doc: dict | None = None) -> dict | None:
     autoname = meta.get("autoname") or ""
     autoname_target = autoname[6:] if autoname.startswith("field:") else ""
+    js_hidden = form_js_hidden_fields(meta, doc or {})
     for field in meta.get("fields", []):
-        if field.get("fieldname") == autoname_target:
+        if field.get("fieldname") == autoname_target or field.get("fieldname") in js_hidden:
             continue
         if field.get("fieldtype") in SUPPORTED_FIELD_TYPES and field.get("fieldtype") != "Check" and not field.get("hidden") and field.get("label"):
             return field
@@ -743,7 +808,11 @@ def mutation_round_trip(session: requests.Session, base: str, username: str, pas
     try:
         docs = metadata_docs(session, base, doctype)
         meta = root_meta(docs, doctype)
-        field = first_mutable_scalar(meta)
+        document = session.get(
+            base + "/api/resource/" + urllib.parse.quote(doctype, safe="") + "/" + urllib.parse.quote(case["document"], safe=""),
+            timeout=10,
+        ).json().get("data", {})
+        field = first_mutable_scalar(meta, document)
         if not field:
             return {"passed": False, "error": "no mutable scalar field"}
         original = field.get("label")
@@ -967,7 +1036,7 @@ def main() -> int:
             else:
                 list_required = [doctype, docname] + ([f"Add {doctype}"] if oracle_has_add else []) + [label for _, label in list_definition]
             form_required = [text for text in [docname, "Comments", "Activity"] if text in oracle_form_text]
-            if expectations and expectations[0]["label"] in oracle_form_text:
+            if expectations and expectations[0].get("label") and expectations[0].get("label") in oracle_form_text:
                 form_required.append(expectations[0]["label"])
             case["listStructure"] = structure_checks(list_labels, list_required)
             if not tree_case:

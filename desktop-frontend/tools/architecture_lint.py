@@ -107,10 +107,14 @@ def lint_frappe_generic_architecture() -> list[str]:
     for required in ("FrappeListView", "FrappeTreeView", "FrappeTreeNode", "FrappeFormView", "FrappeNavItem", "FrappeField", "FrappeChildColumn"):
         if required not in text:
             errors.append(f"frappe.slint missing reusable primitive {required}")
-    if 'import "fonts/InterVariable.ttf";' not in text or not (frappe_ui.parent / "fonts" / "InterVariable.ttf").exists():
+    if 'import "fonts/Inter-VariableFont.ttf";' not in text or not (frappe_ui.parent / "fonts" / "Inter-VariableFont.ttf").exists():
         errors.append("frappe.slint must embed the original Frappe Inter variable font; system fallback fonts invalidate visual parity")
     if "desc-height" not in text:
         errors.append("frappe.slint missing description-height geometry propagation for metadata descriptions")
+    if "dashboard-border-y" not in text:
+        errors.append("frappe.slint missing dashboard section border geometry required by original Frappe form dashboards")
+    if "custom-actions" not in text:
+        errors.append("frappe.slint missing bounded custom-action primitives for interpreted declarative subsets of form JavaScript")
     for required in ("function column-x", "level-left-width", "right-rail-width", "row-inset", "row-index * 41px", "cell.row-index * 41px", "width-at", "natural-row-width", "right-rail-x"):
         if required not in text:
             errors.append(f"frappe.slint missing shared Frappe list flex geometry primitive {required}")
@@ -125,7 +129,9 @@ def lint_frappe_generic_architecture() -> list[str]:
         "frappe_child_rows",
         "frappe_form_js_disables_form",
         "frappe_form_js_hidden_fields",
-        "frappe_meta_is_tree_view", "hide_empty_read_only_fields", "set_frappe_show_add"):
+        "frappe_meta_is_tree_view", "hide_empty_read_only_fields", "set_frappe_show_add",
+        "frappe_custom_action_labels", "frappe_scan_custom_actions", "set_frappe_custom_actions",
+        "read_only_depends_on", "frappe_form_js_read_only_fields", "dashboard_border_y"):
         if required not in main_text:
             errors.append(f"main.rs missing metadata-driven architecture hook {required}")
     if re_search := __import__("re").search(r"frappe_(?:form|list)_(?:sales_invoice|stock_entry)", main_text):
