@@ -1462,8 +1462,11 @@ export component AppWindow inherits Window {
     in property <bool> frappe-show-avatar: false;
     in property <bool> frappe-show-submit-banner: false;
     in property <string> frappe-primary-action-text: "Save";
+    in property <bool> frappe-show-primary-action: true;
+    in property <bool> frappe-show-form-sidebar: true;
     in-out property <string> frappe-filter-text: "";
     in property <bool> frappe-show-load-more: false;
+    in property <bool> frappe-show-add: true;
     in property <length> frappe-table-top: 102px;
 
     callback warehouse-selected(string);
@@ -1611,6 +1614,7 @@ export component AppWindow inherits Window {
         filters: root.frappe-filter-fields;
         filter-text <=> root.frappe-filter-text;
         show-load-more: root.frappe-show-load-more;
+        show-add: root.frappe-show-add;
         table-top: root.frappe-table-top;
         nav-selected(index) => { root.frappe-nav-selected(index); }
         filter-edited(text) => { root.frappe-filter-edited(text); }
@@ -1658,6 +1662,8 @@ export component AppWindow inherits Window {
         show-avatar: root.frappe-show-avatar;
         show-submit-banner: root.frappe-show-submit-banner;
         primary-action-text: root.frappe-primary-action-text;
+        show-primary-action: root.frappe-show-primary-action;
+        show-sidebar: root.frappe-show-form-sidebar;
         nav-selected(index) => { root.frappe-nav-selected(index); }
         tab-selected(index) => { root.frappe-tab-selected(index); }
         back-to-list => { root.frappe-back-to-list(); }

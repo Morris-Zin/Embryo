@@ -107,12 +107,12 @@ def lint_frappe_generic_architecture() -> list[str]:
     for required in ("FrappeListView", "FrappeTreeView", "FrappeTreeNode", "FrappeFormView", "FrappeNavItem", "FrappeField", "FrappeChildColumn"):
         if required not in text:
             errors.append(f"frappe.slint missing reusable primitive {required}")
-    for required in ("function column-x", "level-left-width", "right-rail-width", "row-inset", "row-index * 41px", "cell.row-index * 41px"):
+    for required in ("function column-x", "level-left-width", "right-rail-width", "row-inset", "row-index * 41px", "cell.row-index * 41px", "width-at", "natural-row-width", "right-rail-x"):
         if required not in text:
             errors.append(f"frappe.slint missing shared Frappe list flex geometry primitive {required}")
     main_rs = ROOT / "crates" / "khitmee-desktop" / "src" / "main.rs"
     main_text = main_rs.read_text(encoding="utf-8") if main_rs.exists() else ""
-    for required in ("doctype_metadata", "document_list", "get_document", "frappe_list_definition", "frappe_depends_visible", "frappe_meta_is_tree", "append_frappe_tree_nodes", "is_root"):
+    for required in ("doctype_metadata", "document_list", "get_document", "frappe_list_definition", "frappe_depends_visible", "frappe_meta_is_tree", "append_frappe_tree_nodes", "is_root", "frappe_metadata_width", "frappe_boot_user_can", "hide_empty_read_only_fields", "set_frappe_show_add"):
         if required not in main_text:
             errors.append(f"main.rs missing metadata-driven architecture hook {required}")
     if re_search := __import__("re").search(r"frappe_(?:form|list)_(?:sales_invoice|stock_entry)", main_text):

@@ -1165,9 +1165,12 @@ def rule_frappe_list_shared_flex_geometry(file_map: FileMap) -> list[Violation]:
         line = ui[: ui.find(token)].count("\n") + 1 if token in ui else 1
         if token in ui:
             violations.append(_v(rule_id, ui_path, line, f"obsolete detached 40px row pitch {token!r}; Frappe rows use shared 41px pitch"))
-    for token in ("function column-x", "level-left-width", "right-rail-width", "row-inset", "row-index * 41px", "cell.row-index * 41px"):
+    for token in ("function column-x", "level-left-width", "right-rail-width", "row-inset", "row-index * 41px", "cell.row-index * 41px", "width-at", "natural-row-width", "right-rail-x"):
         if token not in ui:
             violations.append(_v(rule_id, ui_path, 1, f"missing shared list flex geometry primitive {token!r}"))
+    for token in ("frappe_metadata_width", "frappe_boot_user_can", "hide_empty_read_only_fields", "set_frappe_show_add"):
+        if token not in main:
+            violations.append(_v(rule_id, main_path, 1, f"missing generic list/form permission or width hook {token!r}"))
     return violations
 
 def rule_frappe_tree_view_metadata_architecture(file_map: FileMap) -> list[Violation]:

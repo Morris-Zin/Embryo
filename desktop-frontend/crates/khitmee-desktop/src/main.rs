@@ -2376,6 +2376,15 @@ fn frappe_grouped_number(number: f64, precision: usize) -> String {
     grouped
 }
 
+
+fn frappe_user_datetime_text(value: Option<&serde_json::Value>, user_time_zone: &str) -> Option<String> {
+    let raw = value?.as_str()?;
+    let naive = chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S").ok()?;
+    let zone: chrono_tz::Tz = user_time_zone.parse().ok()?;
+    let utc = chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(naive, chrono::Utc);
+    Some(utc.with_timezone(&zone).format("%Y-%m-%d %H:%M:%S").to_string())
+}
+
 fn frappe_scalar_text_with_type(
     value: Option<&serde_json::Value>,
     fieldtype: &str,
@@ -2492,14 +2501,27 @@ fn frappe_filter_definition(meta: &serde_json::Value) -> Vec<(String, String, St
     filters
 }
 
-fn frappe_list_definition(meta: &serde_json::Value) -> Vec<(String, String, bool, bool)> {
+
+fn frappe_metadata_width(field: &serde_json::Value) -> f32 {
+    field
+        .get("width")
+        .and_then(|value| value.as_str())
+        .and_then(|text| {
+            let digits: String = text.chars().take_while(|character| character.is_ascii_digit()).collect();
+            digits.parse::<f32>().ok()
+        })
+        .map(|width| width.clamp(50.0, 400.0))
+        .unwrap_or(0.0)
+}
+
+fn frappe_list_definition(meta: &serde_json::Value) -> Vec<(String, String, bool, bool, f32)> {
     let fields = frappe_fields(meta);
     let title_field = meta
         .get("title_field")
         .and_then(|value| value.as_str())
         .filter(|value| !value.trim().is_empty())
         .unwrap_or("name");
-    let mut selected: Vec<(String, String, bool, bool)> = Vec::new();
+    let mut selected: Vec<(String, String, bool, bool, f32)> = Vec::new();
     if title_field != "name" {
         if let Some(field) = fields.iter().find(|field| {
             field.get("fieldname").and_then(|value| value.as_str()) == Some(title_field)
@@ -2513,11 +2535,12 @@ fn frappe_list_definition(meta: &serde_json::Value) -> Vec<(String, String, bool
                     .to_owned(),
                 false,
                 false,
+                0.0,
             ));
         }
     }
     if selected.is_empty() {
-        selected.push(("name".to_owned(), "ID".to_owned(), false, false));
+        selected.push(("name".to_owned(), "ID".to_owned(), false, false, 0.0));
     }
     let has_indicator = frappe_boolish(meta.get("is_submittable"))
         || fields.iter().any(|field| {
@@ -2527,7 +2550,7 @@ fn frappe_list_definition(meta: &serde_json::Value) -> Vec<(String, String, bool
             )
         });
     if has_indicator {
-        selected.push(("_status".to_owned(), "Status".to_owned(), false, false));
+        selected.push(("_status".to_owned(), "Status".to_owned(), false, false, 0.0));
     }
     for field in fields {
         if !frappe_boolish(field.get("in_list_view")) {
@@ -2539,7 +2562,7 @@ fn frappe_list_definition(meta: &serde_json::Value) -> Vec<(String, String, bool
         if matches!(fieldname, "name" | "status" | "docstatus")
             || selected
                 .iter()
-                .any(|(existing, _, _, _)| existing == fieldname)
+                .any(|(existing, _, _, _, _)| existing == fieldname)
         {
             continue;
         }
@@ -2556,14 +2579,15 @@ fn frappe_list_definition(meta: &serde_json::Value) -> Vec<(String, String, bool
                 .to_owned(),
             matches!(fieldtype, "Currency" | "Float" | "Int" | "Percent"),
             fieldtype == "Currency",
+            frappe_metadata_width(field),
         ));
     }
     if title_field != "name"
         && !selected
             .iter()
-            .any(|(existing, _, _, _)| existing == "name")
+            .any(|(existing, _, _, _, _)| existing == "name")
     {
-        selected.push(("name".to_owned(), "ID".to_owned(), false, false));
+        selected.push(("name".to_owned(), "ID".to_owned(), false, false, 0.0));
     }
     selected
 }
@@ -2751,6 +2775,10 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         app.set_frappe_module_title(frappe_sidebar_title(boot.as_ref(), &module).into());
         app.set_frappe_doctype_title(doctype.clone().into());
         app.set_frappe_add_label(format!("Add {doctype}").into());
+        app.set_frappe_show_add(
+            frappe_boot_user_can(boot.as_ref(), "can_create", &doctype)
+                || frappe_boot_user_can(boot.as_ref(), "in_create", &doctype),
+        );
         let sidebar_items = {
             let app_name = frappe_app_for_shell(boot.as_ref(), &module);
             frappe_sidebar_nav_items(boot.as_ref(), &module, &doctype, |icon_name| {
@@ -2794,12 +2822,12 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     let definition = frappe_list_definition(&meta);
     state.frappe_list_fields = definition
         .iter()
-        .map(|(fieldname, _, _, _)| fieldname.clone())
+        .map(|(fieldname, _, _, _, _)| fieldname.clone())
         .collect();
     let fieldnames = definition
         .iter()
-        .filter(|(fieldname, _, _, _)| !matches!(fieldname.as_str(), "name" | "_status"))
-        .map(|(fieldname, _, _, _)| fieldname.clone())
+        .filter(|(fieldname, _, _, _, _)| !matches!(fieldname.as_str(), "name" | "_status"))
+        .map(|(fieldname, _, _, _, _)| fieldname.clone())
         .collect::<Vec<_>>();
     let mut query_fieldnames = fieldnames.clone();
     // Frappe list views always fetch the standard document fields before adding
@@ -2812,7 +2840,7 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     }
     if definition
         .iter()
-        .any(|(fieldname, _, _, _)| fieldname == "_status")
+        .any(|(fieldname, _, _, _, _)| fieldname == "_status")
     {
         let status_source = if frappe_fields(&meta)
             .iter()
@@ -2876,9 +2904,10 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         .unwrap_or_default();
     let columns = definition
         .iter()
-        .map(|(_, label, numeric, _)| FrappeListColumn {
+        .map(|(_, label, numeric, _, width)| FrappeListColumn {
             label: label.clone().into(),
             numeric: *numeric,
+            width: *width,
         })
         .collect::<Vec<_>>();
     let mut rows = Vec::new();
@@ -2913,7 +2942,7 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
             comment_icon: frappe_icon_image(state, &client, "frappe", Some("message-circle")),
             like_icon: frappe_icon_image(state, &client, "frappe", Some("heart")),
         });
-        for (column_index, (fieldname, _, numeric, _currency)) in
+        for (column_index, (fieldname, _, numeric, _currency, _width)) in
             definition.iter().enumerate()
         {
             let status_value = key_index("status")
@@ -2984,6 +3013,9 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     app.set_frappe_module_title(frappe_sidebar_title(boot.as_ref(), &module).into());
     app.set_frappe_doctype_title(doctype.clone().into());
     app.set_frappe_add_label(format!("Add {doctype}").into());
+    let list_can_create = frappe_boot_user_can(boot.as_ref(), "can_create", &doctype)
+        || frappe_boot_user_can(boot.as_ref(), "in_create", &doctype);
+    app.set_frappe_show_add(list_can_create);
     let total_count = client
         .document_count(
             &doctype,
@@ -3327,6 +3359,14 @@ fn frappe_relative_time(value: Option<&serde_json::Value>) -> String {
     }
 }
 
+
+fn frappe_boot_user_can(boot: Option<&serde_json::Value>, permission: &str, doctype: &str) -> bool {
+    boot.and_then(|boot| boot.get("user"))
+        .and_then(|user| user.get(permission))
+        .and_then(|values| values.as_array())
+        .is_some_and(|values| values.iter().any(|value| value.as_str() == Some(doctype)))
+}
+
 fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &str) {
     let doctype = active_frappe_doctype(state).to_owned();
     let Some(client) = live_erp_client(state) else {
@@ -3357,10 +3397,29 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
     } else {
         fetched_document
     };
+    let boot = frappe_boot_for(state, &client);
+    let form_can_write = frappe_boot_user_can(boot.as_ref(), "can_write", &doctype);
+    let form_read_only = !form_can_write
+        || document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) != 0;
+    let hide_empty_read_only_fields = client
+        .get_document("System Settings", "System Settings")
+        .ok()
+        .and_then(|settings| settings.get("hide_empty_read_only_fields").and_then(|value| value.as_i64()))
+        .unwrap_or(1)
+        != 0;
+    let user_time_zone = boot
+        .as_ref()
+        .and_then(|boot| boot.get("time_zone"))
+        .and_then(|zone| zone.get("user"))
+        .and_then(|zone| zone.as_str())
+        .unwrap_or_default();
+    let single_column_form = frappe_boolish(meta.get("hide_toolbar"));
     let show_submit_banner = frappe_boolish(meta.get("is_submittable"))
         && document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) == 0;
     app.set_frappe_show_submit_banner(show_submit_banner);
     app.set_frappe_primary_action_text(if show_submit_banner { "Submit" } else { "Save" }.into());
+    app.set_frappe_show_primary_action(form_can_write);
+    app.set_frappe_show_form_sidebar(!single_column_form);
     let form_banner_offset = if show_submit_banner { 42.0 } else { 0.0 };
     let mut tabs: Vec<FrappeFormTab> = Vec::new();
     let has_tabbed_layout = frappe_fields(&meta).iter().any(|field| {
@@ -3404,9 +3463,9 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
         tab.active = index == active_tab;
     }
 
-    let base_x = 310.0;
-    let content_width = 548.0;
-    let column_gap = 28.0;
+    let base_x = if single_column_form { 311.0 } else { 310.0 };
+    let content_width = if single_column_form { 829.0 } else { 548.0 };
+    let column_gap = if single_column_form { 30.0 } else { 28.0 };
 
     // Mirror Frappe's Layout pipeline declaratively: fields are first grouped into
     // Tab -> Section -> Column structures, and only then measured/rendered. The
@@ -3498,10 +3557,21 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
             && frappe_scalar_text(document.get("amended_from"), false).is_empty())
             || (fieldname_for_cleanup == "naming_series"
                 && meta.get("autoname").and_then(|value| value.as_str()) == Some("naming_series:"));
+        let field_read_only = form_read_only
+            || frappe_boolish(field.get("read_only"))
+            || fieldtype == "Read Only";
+        let empty_read_only_hidden = hide_empty_read_only_fields
+            && field_read_only
+            && !matches!(fieldtype, "HTML" | "Image" | "Button" | "Geolocation" | "Vue Component" | "Check")
+            && field
+                .get("fieldname")
+                .and_then(|value| value.as_str())
+                .is_some_and(|fieldname| frappe_scalar_text(document.get(fieldname), false).is_empty());
         if section_hidden
             || frappe_boolish(field.get("hidden"))
             || is_saved_autoname_target
             || hidden_by_frappe_cleanup
+            || empty_read_only_hidden
             || !frappe_depends_visible(&field, &document)
             || !frappe_field_supported(fieldtype)
         {
@@ -3530,8 +3600,9 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
     let mut sections = Vec::new();
     let mut fields = Vec::new();
     let mut table_field: Option<serde_json::Value> = None;
-    let mut cursor_y = (if tabs.is_empty() { 72.0 } else { 123.0 }) + form_banner_offset;
+    let mut cursor_y = (if tabs.is_empty() { 61.0 } else { 112.0 }) + form_banner_offset;
     let mut child_y = cursor_y;
+    let mut rendered_section_count = 0usize;
     for (section_meta, columns, table) in layout_sections {
         let hidden = section_meta
             .as_ref()
@@ -3539,6 +3610,10 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
         if hidden {
             continue;
         }
+        if rendered_section_count > 0 {
+            cursor_y += 12.0;
+        }
+        rendered_section_count += 1;
         if let Some(label) = section_meta
             .as_ref()
             .and_then(|section| section.get("label"))
@@ -3570,16 +3645,33 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                     .get("label")
                     .and_then(|value| value.as_str())
                     .unwrap_or(fieldname);
-                let description = field
+                let metadata_description = field
                     .get("description")
                     .and_then(|value| value.as_str())
                     .unwrap_or_default();
+                let timezone_description = matches!(fieldtype, "Time" | "Datetime") && !user_time_zone.is_empty();
+                let description = if metadata_description.trim().is_empty() && timezone_description {
+                    user_time_zone
+                } else {
+                    metadata_description
+                };
                 let checked = matches!(document.get(fieldname), Some(serde_json::Value::Number(number)) if number.as_i64().unwrap_or(0) != 0)
                     || document.get(fieldname).and_then(|value| value.as_bool()) == Some(true);
                 fields.push(FrappeField {
                     key: fieldname.into(),
                     label: label.into(),
-                    value: frappe_scalar_text(document.get(fieldname), fieldtype == "Currency").into(),
+                    value: {
+                        if fieldtype == "Datetime" {
+                            if let Some(converted) = frappe_user_datetime_text(document.get(fieldname), user_time_zone) {
+                                converted.into()
+                            } else {
+                                frappe_scalar_text(document.get(fieldname), false).into()
+                            }
+                        } else {
+                            let precision = field.get("precision").and_then(|value| value.as_i64()).unwrap_or(2).max(0) as usize;
+                            frappe_scalar_text_with_type(document.get(fieldname), fieldtype, precision).into()
+                        }
+                    },
                     fieldtype: fieldtype.into(),
                     x,
                     y,
@@ -3587,11 +3679,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                     height: if matches!(fieldtype, "Small Text" | "Text" | "Long Text" | "Text Editor" | "Markdown Editor" | "HTML Editor" | "Code" | "JSON") { 70.0 } else { 28.0 },
                     required: frappe_boolish(field.get("reqd")),
                     checked,
-                    read_only: document
-                        .get("docstatus")
-                        .and_then(|value| value.as_i64())
-                        .unwrap_or(0)
-                        != 0,
+                    read_only: form_read_only || frappe_boolish(field.get("read_only")) || fieldtype == "Read Only",
                     description: description.into(),
                 });
                 let chars_per_line = (column_width / 6.5).max(12.0) as usize;
@@ -3601,8 +3689,8 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                     (description.chars().count() as f32 / chars_per_line as f32).ceil().min(4.0)
                 };
                 let multiline = matches!(fieldtype, "Small Text" | "Text" | "Long Text" | "Text Editor" | "Markdown Editor" | "HTML Editor" | "Code" | "JSON");
-                let base_height = if fieldtype == "Check" { 32.0 } else if multiline { 106.0 } else { 64.0 };
-                column_y[column_index] += base_height + description_lines * 14.0;
+                let base_height = if fieldtype == "Check" { 40.5 } else if multiline { 106.0 } else { 71.0 };
+                column_y[column_index] += base_height + description_lines * 25.0;
             }
         }
         cursor_y = column_y.iter().copied().fold(cursor_y, f32::max);
@@ -3618,7 +3706,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
     let mut child_columns = Vec::new();
     let mut child_cells = Vec::new();
     let child_x = base_x;
-    let child_width = 560.0;
+    let child_width = content_width;
     if let Some(table) = table_field {
         let table_fieldname = table
             .get("fieldname")
@@ -3724,7 +3812,6 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
         .get("module")
         .and_then(|value| value.as_str())
         .unwrap_or("Desk");
-    let boot = frappe_boot_for(state, &client);
     let module = frappe_shell_for_doctype(boot.as_ref(), &doctype, metadata_module);
     app.set_frappe_module_title(frappe_sidebar_title(boot.as_ref(), &module).into());
     app.set_frappe_doctype_title(doctype.clone().into());
