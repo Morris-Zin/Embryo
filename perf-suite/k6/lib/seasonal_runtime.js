@@ -2010,7 +2010,7 @@ export function performExportCycle(session, plan, phase) {
     row_count: evidence.rowCount,
     sha256: evidence.sha256,
     hash_algorithm: 'sha256',
-    hash_canonicalization: 'raw-export-response-text-v1',
+    hash_canonicalization: 'raw-export-response-bytes-v1',
     observation_id: execution.scenario.name + '/' + execution.scenario.iterationInTest,
     content_type: contentType,
   });
