@@ -3057,17 +3057,23 @@ fn frappe_custom_action_labels(meta: &serde_json::Value, document: &serde_json::
 }
 
 fn frappe_custom_action_width(label: &str) -> f32 {
-    label.chars().map(|character| {
-        if character.is_uppercase() {
-            10.5
-        } else if character == ' ' {
-            3.8
-        } else if character == '/' {
-            5.0
-        } else {
-            6.8
-        }
-    }).sum::<f32>() + 24.0
+    label.chars().map(|character| match character {
+        ' ' => 4.0,
+        '/' => 5.0,
+        'i' | 'j' | 'l' | 'I' => 3.0,
+        't' | 'r' | 'f' => 5.0,
+        's' => 7.0,
+        'a' | 'c' | 'd' | 'h' | 'k' | 'n' | 'u' | 'v' | 'x' | 'y' | 'z' => 8.0,
+        'e' | 'p' | 'b' | 'g' | 'q' => 9.0,
+        'm' | 'w' => 11.0,
+        'L' => 7.0,
+        'A' | 'B' | 'E' | 'F' | 'J' | 'K' | 'P' | 'R' | 'S' | 'X' | 'Y' | 'Z' => 9.0,
+        'C' | 'D' | 'G' | 'H' | 'N' | 'T' | 'U' | 'V' => 10.0,
+        'O' | 'Q' => 11.0,
+        'M' => 12.0,
+        'W' => 14.0,
+        _ => 8.0,
+    }).sum::<f32>() + 20.0
 }
 
 fn frappe_js_property_block<'a>(text: &'a str, property: &str, open: char, close: char) -> Option<String> {
