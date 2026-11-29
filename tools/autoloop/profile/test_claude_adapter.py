@@ -71,6 +71,37 @@ class ClaudeTranscriptAdapterTest(unittest.TestCase):
         self.assertEqual(len(activity.read_path_hashes), 1)
         self.assertTrue(any("duplicate streamed usage rows collapsed" in notice.message for notice in scan.notices))
 
+    def test_writes_are_not_read_evidence_but_reads_are(self) -> None:
+        from autoloop.profile.report import build_sinks
+
+        def tool_turn(tool_id: str, name: str, tool_input: dict, second: int) -> list[dict]:
+            return [
+                {
+                    "type": "assistant",
+                    "timestamp": f"2026-11-28T01:00:{second:02d}Z",
+                    "sessionId": "claude-session-w",
+                    "requestId": f"req-{tool_id}",
+                    "cwd": r"E:\Khitmee-ERPNext",
+                    "message": {"id": f"msg-{tool_id}", "model": "claude-test", "content": [{"type": "tool_use", "id": tool_id, "name": name, "input": tool_input}], "usage": {"input_tokens": 1, "output_tokens": 1}},
+                },
+                {"type": "user", "timestamp": f"2026-11-28T01:00:{second + 1:02d}Z", "sessionId": "claude-session-w", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tool_id, "content": "ok"}]}},
+            ]
+
+        def repeated_reads(rows: list[dict]) -> list[dict]:
+            with tempfile.TemporaryDirectory() as tmp:
+                transcript = Path(tmp) / "claude-session-w.jsonl"
+                transcript.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+                scan = read_claude_transcripts(Path(tmp), "2026-11-28", "Khitmee-ERPNext")
+            return [row for row in build_sinks(scan.records, scan.activities) if row["kind"] == "repeated_file_read"]
+
+        writes = tool_turn("w1", "Write", {"file_path": "src/a.py", "content": "x"}, 0) + tool_turn("w2", "Edit", {"file_path": "src/a.py", "old_string": "x", "new_string": "y"}, 10)
+        self.assertEqual(repeated_reads(writes), [])
+
+        reads = tool_turn("r1", "Read", {"file_path": "src/a.py"}, 0) + tool_turn("r2", "Read", {"file_path": "src/a.py"}, 10)
+        repeated = repeated_reads(reads)
+        self.assertEqual(len(repeated), 1)
+        self.assertEqual(repeated[0]["reads"], 2)
+
     def test_old_tool_results_contribute_no_windowed_activities(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

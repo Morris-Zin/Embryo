@@ -222,7 +222,7 @@ def read_t3_state(db_path: object, since: str, project_filter: str | None = None
                 tool_name=str(payload.get("toolName") or item_type),
                 input_bytes=payload_bytes(tool_input),
                 output_bytes=payload_bytes(output_value),
-                read_path_hashes=tool_read_hashes(tool_input),
+                read_path_hashes=tool_read_hashes(tool_input, payload.get("toolName") or item_type),
                 project_hit=bool(thread_meta.get("project_hit")) or project_text_hit(project_filter, thread_meta.get("worktree")),
             )
             result.activities.append(activity)
