@@ -116,12 +116,54 @@ def depends_parseable(expression: str | None) -> bool:
     expr = expression.strip()
     if expr.startswith("eval:"):
         expr = expr[5:]
-    expr = re.sub(r"\s+", "", expr)
-    if not expr or re.search(r"\bin\b|in_list|frappe\.|\[|\?|=", expr.replace("==", "").replace("!=", "").replace(">=", "").replace("<=", "")):
+    expr = expr.strip().rstrip(";").strip()
+    if not expr or "frappe." in expr:
         return False
-    atoms = re.split(r"\|\||&&", expr)
-    atom_re = re.compile(r"^\(?!?(?:doc\.)?[A-Za-z_][A-Za-z0-9_]*\)?(?:\s*(?:==|!=|>=|<=|>|<)\s*[\w'\"().:/ -]+)?$")
-    return all(atom_re.match(atom or "") for atom in atoms if atom)
+    token_re = re.compile(
+        r"\s*(?:(===|!==|==|!=|>=|<=|&&|\|\||>|<)|([A-Za-z_$][A-Za-z0-9_$]*)|(-?[0-9]+(?:\.[0-9]+)?)|('(?:\\.|[^'])*'|\"(?:\\.|[^\"])*\")|([()\[\],.!?]))"
+    )
+    tokens = []
+    pos = 0
+    while pos < len(expr):
+        match = token_re.match(expr, pos)
+        if not match:
+            return False
+        if match.group(1):
+            tokens.append(("op", match.group(1)))
+        elif match.group(2):
+            tokens.append(("ident", match.group(2)))
+        elif match.group(3):
+            tokens.append(("num", match.group(3)))
+        elif match.group(4):
+            tokens.append(("str", match.group(4)))
+        else:
+            tokens.append(("punct", match.group(5)))
+        pos = match.end()
+    if pos != len(expr):
+        return False
+    root_identifiers = {"doc", "in_list", "true", "false", "null", "undefined"}
+    for index, (kind, value) in enumerate(tokens):
+        if kind == "ident" and not (index > 0 and tokens[index - 1] == ("punct", ".")) and value not in root_identifiers:
+            return False
+    for index, (kind, value) in enumerate(tokens[:-1]):
+        if kind == "ident" and value not in {"in_list", "includes", "indexOf"} and tokens[index + 1] == ("punct", "("):
+            return False
+    depth = 0
+    array_depth = 0
+    for kind, value in tokens:
+        if kind != "punct":
+            continue
+        if value == "(":
+            depth += 1
+        elif value == ")":
+            depth -= 1
+        elif value == "[":
+            array_depth += 1
+        elif value == "]":
+            array_depth -= 1
+        if depth < 0 or array_depth < 0:
+            return False
+    return depth == 0 and array_depth == 0
 
 
 def meaningful_js_size(value: str | None) -> int:

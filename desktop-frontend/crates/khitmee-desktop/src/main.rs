@@ -4026,54 +4026,279 @@ fn frappe_compare_text(value: Option<&serde_json::Value>) -> String {
     }
 }
 
-fn frappe_condition_atom(atom: &str, doc: &serde_json::Value) -> bool {
-    let atom = atom.trim().trim_matches('(').trim_matches(')').trim();
-    if let Some(field) = atom.strip_prefix("!doc.") {
-        return !frappe_truthy(doc.get(field.trim()));
+fn frappe_split_top_level<'a>(expression: &'a str, operator: &str) -> Vec<&'a str> {
+    let chars = expression.char_indices().collect::<Vec<_>>();
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut quote = None;
+    let mut start = 0usize;
+    let mut index = 0usize;
+    while index < chars.len() {
+        let (byte, ch) = chars[index];
+        if let Some(active_quote) = quote {
+            if ch == '\\' {
+                index += 2;
+                continue;
+            }
+            if ch == active_quote {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        match ch {
+            '\'' | '"' => quote = Some(ch),
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            _ if depth == 0 && expression[byte..].starts_with(operator) => {
+                parts.push(expression[start..byte].trim());
+                start = byte + operator.len();
+                index += operator.chars().count();
+                continue;
+            }
+            _ => {}
+        }
+        index += 1;
     }
-    for operator in ["==", "!=", ">=", "<=", ">", "<"] {
-        if let Some((left, right)) = atom.split_once(operator) {
-            let left = left
-                .trim()
-                .trim_start_matches("doc.")
-                .trim_matches(|c| c == '(' || c == ')');
-            let right = right
-                .trim()
-                .trim_matches('\'')
-                .trim_matches('"')
-                .trim_matches(|c| c == '(' || c == ')');
-            let actual = frappe_compare_text(doc.get(left));
-            let ordering = actual
-                .parse::<f64>()
-                .ok()
-                .partial_cmp(&right.parse::<f64>().ok());
+    parts.push(expression[start..].trim());
+    parts
+}
+
+fn frappe_strip_outer_parens(mut expression: &str) -> &str {
+    loop {
+        let trimmed = expression.trim();
+        if !(trimmed.starts_with('(') && trimmed.ends_with(')')) {
+            return trimmed;
+        }
+        let mut depth = 0i32;
+        let mut quote = None;
+        let mut balanced_outer = true;
+        for (index, ch) in trimmed.char_indices() {
+            if let Some(active_quote) = quote {
+                if ch == active_quote {
+                    quote = None;
+                }
+                continue;
+            }
+            match ch {
+                '\'' | '"' => quote = Some(ch),
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 && index != trimmed.len() - 1 {
+                        balanced_outer = false;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !balanced_outer || depth != 0 {
+            return trimmed;
+        }
+        expression = trimmed[1..trimmed.len() - 1].trim();
+    }
+}
+
+fn frappe_matching_bracket_end(expression: &str, open: char, close: char) -> Option<usize> {
+    if !expression.starts_with(open) {
+        return None;
+    }
+    let mut depth = 0i32;
+    let mut quote = None;
+    for (index, ch) in expression.char_indices() {
+        if let Some(active_quote) = quote {
+            if ch == active_quote {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '\'' | '"' => quote = Some(ch),
+            c if c == open => depth += 1,
+            c if c == close => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn frappe_array_values(expression: &str, doc: &serde_json::Value) -> Option<Vec<serde_json::Value>> {
+    let end = frappe_matching_bracket_end(expression, '[', ']')?;
+    if end != expression.len() - 1 {
+        return None;
+    }
+    let inner = &expression[1..end];
+    if inner.trim().is_empty() {
+        return Some(Vec::new());
+    }
+    Some(frappe_split_top_level(inner, ",")
+        .into_iter()
+        .map(|part| frappe_condition_value(part, doc))
+        .collect())
+}
+
+fn frappe_array_member_search(expression: &str, doc: &serde_json::Value) -> Option<serde_json::Value> {
+    let end = frappe_matching_bracket_end(expression, '[', ']')?;
+    let inner = &expression[1..end];
+    let values = if inner.trim().is_empty() {
+        Vec::new()
+    } else {
+        frappe_split_top_level(inner, ",")
+            .into_iter()
+            .map(|part| frappe_condition_value(part, doc))
+            .collect::<Vec<_>>()
+    };
+    let suffix = &expression[end + 1..];
+    for (method, returns_index) in [(".includes(", false), (".indexOf(", true)] {
+        if let Some(argument) = suffix.strip_prefix(method).and_then(|value| value.strip_suffix(')')) {
+            let needle = frappe_condition_value(argument, doc);
+            let position = values.iter().position(|value| frappe_condition_equal(value, &needle, false));
+            return Some(if returns_index {
+                serde_json::json!(position.map(|index| index as i64).unwrap_or(-1))
+            } else {
+                serde_json::Value::Bool(position.is_some())
+            });
+        }
+    }
+    None
+}
+
+fn frappe_condition_value(expression: &str, doc: &serde_json::Value) -> serde_json::Value {
+    let expression = frappe_strip_outer_parens(expression).trim().trim_end_matches(';').trim();
+    if let Some(text) = expression.strip_prefix('\'').and_then(|value| value.strip_suffix('\''))
+        .or_else(|| expression.strip_prefix('"').and_then(|value| value.strip_suffix('"')))
+    {
+        return serde_json::Value::String(text.to_owned());
+    }
+    if expression == "true" {
+        return serde_json::Value::Bool(true);
+    }
+    if expression == "false" {
+        return serde_json::Value::Bool(false);
+    }
+    if expression == "null" || expression == "undefined" || expression.is_empty() {
+        return serde_json::Value::Null;
+    }
+    if let Ok(number) = expression.parse::<f64>() {
+        return serde_json::json!(number);
+    }
+    if expression.starts_with('[') {
+        if let Some(result) = frappe_array_member_search(expression, doc) {
+            return result;
+        }
+        if let Some(values) = frappe_array_values(expression, doc) {
+            return serde_json::Value::Array(values);
+        }
+        return serde_json::Value::Null;
+    }
+    let Some(path) = expression.strip_prefix("doc.") else {
+        return serde_json::Value::Null;
+    };
+    let mut value = doc.clone();
+    for part in path.replace("?.", ".").split('.') {
+        if part == "length" {
+            let length = match &value {
+                serde_json::Value::Array(items) => items.len(),
+                serde_json::Value::String(text) => text.chars().count(),
+                _ => 0,
+            };
+            value = serde_json::json!(length);
+        } else {
+            value = value.get(part).cloned().unwrap_or(serde_json::Value::Null);
+        }
+    }
+    value
+}
+
+fn frappe_condition_equal(left: &serde_json::Value, right: &serde_json::Value, strict: bool) -> bool {
+    if strict && std::mem::discriminant(left) != std::mem::discriminant(right) {
+        return false;
+    }
+    let numeric = |value: &serde_json::Value| match value {
+        serde_json::Value::Number(number) => number.as_f64(),
+        serde_json::Value::Bool(flag) => Some(if *flag { 1.0 } else { 0.0 }),
+        serde_json::Value::String(text) => text.trim().parse::<f64>().ok(),
+        _ => None,
+    };
+    if let (Some(left), Some(right)) = (numeric(left), numeric(right)) {
+        return (left - right).abs() < f64::EPSILON;
+    }
+    frappe_compare_text(Some(left)) == frappe_compare_text(Some(right))
+}
+
+fn frappe_eval_in_list(expression: &str, doc: &serde_json::Value) -> Option<bool> {
+    let inner = expression.strip_prefix("in_list(")?.strip_suffix(')')?;
+    let parts = frappe_split_top_level(inner, ",");
+    if parts.len() != 2 {
+        return None;
+    }
+    let list_text = parts[0].trim().strip_prefix('[')?.strip_suffix(']')?;
+    let values = frappe_split_top_level(list_text, ",")
+        .into_iter()
+        .filter(|part| !part.trim().is_empty())
+        .map(|part| frappe_condition_value(part, doc))
+        .collect::<Vec<_>>();
+    let needle = frappe_condition_value(parts[1], doc);
+    Some(values.iter().any(|value| frappe_condition_equal(value, &needle, false)))
+}
+
+fn frappe_eval_condition_expression(expression: &str, doc: &serde_json::Value) -> bool {
+    let expression = frappe_strip_outer_parens(expression).trim().trim_end_matches(';').trim();
+    if expression.is_empty() {
+        return false;
+    }
+    let alternatives = frappe_split_top_level(expression, "||");
+    if alternatives.len() > 1 {
+        return alternatives.iter().any(|part| frappe_eval_condition_expression(part, doc));
+    }
+    let requirements = frappe_split_top_level(expression, "&&");
+    if requirements.len() > 1 {
+        return requirements.iter().all(|part| frappe_eval_condition_expression(part, doc));
+    }
+    if let Some(inner) = expression.strip_prefix('!') {
+        if !inner.trim_start().starts_with('=') {
+            return !frappe_eval_condition_expression(inner, doc);
+        }
+    }
+    if expression.starts_with("in_list(") && expression.ends_with(')') {
+        return frappe_eval_in_list(expression, doc).unwrap_or(false);
+    }
+    for operator in ["===", "!==", "==", "!=", ">=", "<=", ">", "<"] {
+        let parts = frappe_split_top_level(expression, operator);
+        if parts.len() == 2 {
+            let left = frappe_condition_value(parts[0], doc);
+            let right = frappe_condition_value(parts[1], doc);
+            let equal = frappe_condition_equal(&left, &right, matches!(operator, "===" | "!=="));
             return match operator {
-                "==" => actual == right,
-                "!=" => actual != right,
-                ">" => ordering == Some(std::cmp::Ordering::Greater),
-                "<" => ordering == Some(std::cmp::Ordering::Less),
-                ">=" => matches!(
-                    ordering,
-                    Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal)
-                ),
-                "<=" => matches!(
-                    ordering,
-                    Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-                ),
-                _ => false,
+                "==" | "===" => equal,
+                "!=" | "!==" => !equal,
+                _ => {
+                    let numeric = |value: &serde_json::Value| match value {
+                        serde_json::Value::Number(number) => number.as_f64(),
+                        serde_json::Value::Bool(flag) => Some(if *flag { 1.0 } else { 0.0 }),
+                        serde_json::Value::String(text) => text.trim().parse::<f64>().ok(),
+                        _ => None,
+                    };
+                    let (Some(left), Some(right)) = (numeric(&left), numeric(&right)) else {
+                        return false;
+                    };
+                    match operator {
+                        ">" => left > right,
+                        "<" => left < right,
+                        ">=" => left >= right,
+                        _ => left <= right,
+                    }
+                }
             };
         }
     }
-    let field = atom
-        .trim_start_matches("doc.")
-        .trim_matches(|c| c == '(' || c == ')');
-    if field == "true" {
-        return true;
-    }
-    if field == "false" {
-        return false;
-    }
-    frappe_truthy(doc.get(field))
+    frappe_truthy(Some(&frappe_condition_value(expression, doc)))
 }
 
 fn frappe_depends_visible(field: &serde_json::Value, doc: &serde_json::Value) -> bool {
@@ -4084,12 +4309,8 @@ fn frappe_depends_visible(field: &serde_json::Value, doc: &serde_json::Value) ->
     else {
         return true;
     };
-    let expression = expression.trim().trim_start_matches("eval:");
-    expression.split("||").any(|required| {
-        required
-            .split("&&")
-            .all(|atom| frappe_condition_atom(atom, doc))
-    })
+    let expression = expression.trim().trim_start_matches("eval:").trim();
+    frappe_eval_condition_expression(expression, doc)
 }
 
 fn frappe_field_supported(fieldtype: &str) -> bool {
@@ -6373,5 +6594,30 @@ mod frappe_architecture_tests {
         let meta = json!({"__js": js});
         let labels = frappe_custom_action_labels(&meta, &json!({"is_group": 0}));
         assert_eq!(labels, vec!["Update Name", "Convert to Group", "Chart", "Budget"]);
+    }
+}
+
+#[cfg(test)]
+mod frappe_condition_tests {
+    use super::*;
+
+    #[test]
+    fn bounded_dependency_expressions_match_declarative_frappe_semantics() {
+        let doc = serde_json::json!({
+            "docstatus": 0,
+            "asset_items": [{"name": "row"}],
+            "created_through_portal": 1,
+            "frequency": "Monthly",
+            "repeat_on_last_day": 0,
+            "rule": "Round Robin",
+            "report_type": "Script Report"
+        });
+        assert!(frappe_eval_condition_expression("doc.docstatus == 0 || (doc.service_items && doc.service_items.length)", &doc));
+        assert!(frappe_eval_condition_expression("doc.docstatus == 0 || (doc.asset_items && doc.asset_items.length)", &doc));
+        assert!(frappe_eval_condition_expression("doc.created_through_portal === 1", &doc));
+        assert!(frappe_eval_condition_expression("in_list(['Round Robin', \"Load Balancing\"], doc.rule)", &doc));
+        assert!(frappe_eval_condition_expression("doc.report_type !== 'Report Builder'", &doc));
+        assert!(frappe_eval_condition_expression("doc.frequency === 'Monthly' && !doc.repeat_on_last_day", &doc));
+        assert!(!frappe_eval_condition_expression("doc.frequency === 'Weekly'", &doc));
     }
 }
