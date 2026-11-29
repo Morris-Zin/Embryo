@@ -10,6 +10,33 @@ from khitmee_ops.api import sale_posting, vouchers
 
 
 class TestSalePosting(unittest.TestCase):
+	def test_historical_sync_replay_does_not_require_new_displayed_terms(self):
+		binding = SimpleNamespace(
+			request_fingerprint="same", reference_doctype="Sales Invoice", reference_name="old"
+		)
+		with (
+			patch.object(sale_posting, "_verify_actor"),
+			patch.object(vouchers, "_lookup_idempotency", return_value=binding),
+			patch.object(vouchers, "_load_idempotent_document", return_value=object()),
+			patch.object(vouchers, "_sale_response", return_value={"voucher_no": "old"}),
+			patch.object(vouchers, "_prepare_sale_metadata") as prepare,
+		):
+			self.assertEqual(
+				sale_posting.accept("key", "same", {"printer_type": "voucher"}, None, None),
+				{"voucher_no": "old"},
+			)
+		prepare.assert_not_called()
+
+	def test_conflicting_queue_replay_without_original_terms_is_rejected(self):
+		row = SimpleNamespace(request_fingerprint="same", payload_fingerprint="original")
+		sale = {"items": [{"item_code": "SKU"}], "override_rate": False}
+		with (
+			patch.object(sale_posting, "_verify_actor"),
+			patch.object(sale_posting, "_conflict", return_value={"conflict": True}) as conflict,
+		):
+			self.assertEqual(sale_posting.replay(row, "same", sale, None, None), {"conflict": True})
+		conflict.assert_called_once()
+
 	def test_threshold_applies_to_validated_rows_including_duplicate_codes(self):
 		line = {"item_code": "SKU", "qty": 1, "uom": "Nos"}
 		with (

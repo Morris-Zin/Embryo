@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import frappe
 from frappe import _
-from frappe.utils import cint, nowdate
+from frappe.utils import cint
 
 from khitmee_ops.api.payloads import idempotency_key, normalize_client_voucher_id
 
@@ -69,27 +69,22 @@ def _decimal(value):
 
 
 def _displayed_terms(terms, count):
-	try:
-		terms = frappe.parse_json(terms) if isinstance(terms, str) else terms
-		if not isinstance(terms, dict):
-			raise ValueError("Expected an object")
-		rates, amounts = terms.get("rates"), terms.get("amounts")
-		if (
-			not isinstance(rates, list)
-			or not isinstance(amounts, list)
-			or len(rates) != count
-			or len(amounts) != count
-		):
-			raise ValueError("Every row needs a rate and amount")
-		return {
-			"rates": [_decimal(x) for x in rates],
-			"amounts": [_decimal(x) for x in amounts],
-			"total": _decimal(terms.get("total")),
-		}
-	except (TypeError, ValueError):
-		frappe.throw(
-			_("Include the displayed rate and amount for each item and the displayed payable total.")
-		)
+	terms = frappe.parse_json(terms) if isinstance(terms, str) else terms
+	if not isinstance(terms, dict):
+		raise ValueError("Expected an object")
+	rates, amounts = terms.get("rates"), terms.get("amounts")
+	if (
+		not isinstance(rates, list)
+		or not isinstance(amounts, list)
+		or len(rates) != count
+		or len(amounts) != count
+	):
+		raise ValueError("Every row needs a rate and amount")
+	return {
+		"rates": [_decimal(x) for x in rates],
+		"amounts": [_decimal(x) for x in amounts],
+		"total": _decimal(terms.get("total")),
+	}
 
 
 def _payload_json(value):
@@ -181,8 +176,11 @@ def replay(row, fingerprint, sale, terms, corrects):
 	_verify_actor(frappe.session.user)
 	if row.request_fingerprint != fingerprint:
 		return _conflict()
-	payload = _request_payload(sale, terms, corrects)
-	if row.payload_fingerprint != _payload_fingerprint(payload):
+	try:
+		matches = row.payload_fingerprint == _payload_fingerprint(_request_payload(sale, terms, corrects))
+	except (TypeError, ValueError):
+		matches = False
+	if not matches:
 		return _conflict()
 	return _status(row, replay=True)
 
@@ -274,17 +272,22 @@ def _update(row, status_value, **fields):
 
 
 def accept(key, fingerprint, sale, displayed_terms, corrects):
-	from frappe.model.naming import getseries
-
 	from khitmee_ops.api import vouchers
 
 	actor = frappe.session.user
 	_verify_actor(actor)
+	if (existing := vouchers._lookup_idempotency(key)) and existing.reference_name:
+		return _historical_receipt(existing, fingerprint, sale["printer_type"])
 	meta = vouchers._prepare_sale_metadata(
 		sale["warehouse"], sale["customer"], sale["price_list"], sale["payment_mode"], sale["items"]
 	)
-	payload = _request_payload(sale, displayed_terms, corrects)
-	payload_fingerprint = _payload_fingerprint(payload)
+	try:
+		payload = _request_payload(sale, displayed_terms, corrects)
+		payload_fingerprint = _payload_fingerprint(payload)
+	except (TypeError, ValueError):
+		frappe.throw(
+			_("Include the displayed rate and amount for each item and the displayed payable total.")
+		)
 	correction = None
 	if corrects:
 		correction = request_for_key(idempotency_key("sale", corrects, user=actor))
@@ -297,14 +300,10 @@ def accept(key, fingerprint, sale, displayed_terms, corrects):
 		frappe.db.rollback()
 		if row := request_for_key(key):
 			return replay(row, fingerprint, sale, displayed_terms, corrects)
-		existing = vouchers._lookup_idempotency(key)
-		if existing and existing.request_fingerprint != fingerprint:
-			return _conflict()
-		if existing and existing.reference_name and (doc := vouchers._load_idempotent_document(existing)):
-			return vouchers._sale_response(doc, sale["printer_type"])
-		_response(409)
-		return {"error": {"code": "needs_review", "message": _(FAILURES["needs_review"])}}
+		return _historical_receipt(vouchers._lookup_idempotency(key), fingerprint, sale["printer_type"])
 	# The independent admission series serializes this check without locking pending request rows.
+	from frappe.model.naming import getseries
+
 	sequence = getseries("KHM-SALE-ACCEPT-", 20)
 	accepted = now_datetime()
 	count, oldest = frappe.db.sql(
@@ -337,7 +336,7 @@ def accept(key, fingerprint, sale, displayed_terms, corrects):
 			"status": "pending",
 			"acceptance_sequence": sequence,
 			"accepted_at": accepted,
-			"business_date": nowdate(),
+			"business_date": accepted.date().isoformat(),
 			"payload": _payload_json(payload),
 			"corrects_request": correction.name if correction else None,
 			"audit": _payload_json(
@@ -355,6 +354,18 @@ def accept(key, fingerprint, sale, displayed_terms, corrects):
 	).insert(ignore_permissions=True)
 	_wake(row.name)
 	return _status(row, replay=True)
+
+
+def _historical_receipt(existing, fingerprint, printer_type):
+	from khitmee_ops.api import vouchers
+
+	if existing and existing.request_fingerprint != fingerprint:
+		return _conflict()
+	if existing and existing.reference_doctype == "Sales Invoice" and existing.reference_name:
+		if doc := vouchers._load_idempotent_document(existing):
+			return vouchers._sale_response(doc, printer_type)
+	_response(409)
+	return {"error": {"code": "needs_review", "message": _(FAILURES["needs_review"])}}
 
 
 def _oldest():
