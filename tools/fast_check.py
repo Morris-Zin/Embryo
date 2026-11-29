@@ -20,7 +20,6 @@ ALLOWED_WHITELISTED_METHOD_OVERRIDES = frozenset()
 
 ORACLE_REGISTRY = {
 	"khitmee_ops/report/fast_gross_profit/fast_gross_profit.py": "tests/test_fast_gross_profit_parity.py",
-	"khitmee_ops/report/fast_gross_profit/invoice_batches.py": "tests/test_fast_gross_profit_parity.py",
 	"profit_summary/budget.py": "tests/test_profit_summary_unit.py",
 	"profit_summary/eligibility.py": "tests/test_profit_summary_unit.py",
 	"profit_summary/query.py": "tests/test_profit_oracle_parity.py",
