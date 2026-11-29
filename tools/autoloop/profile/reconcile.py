@@ -205,6 +205,22 @@ def reconcile_scan(scan: ScanResult) -> ScanResult:
             if not entry.get(field_name) and getattr(record, field_name):
                 entry[field_name] = getattr(record, field_name)
 
+    # Project membership is a session fact. When the T3 database is unavailable or
+    # lacks a session, a rollout or transcript can still place it in the project;
+    # propagate that to same-provider/session records and activities so the project
+    # filter does not silently delete their otherwise unmatched usage.
+    detailed_project_keys: set[tuple[str, str]] = set()
+    for record in scan.records:
+        key = session_key(record)
+        if key is not None and record.source in DETAILED_SOURCES and record.project_hit:
+            detailed_project_keys.add(key)
+    for activity in scan.activities:
+        if activity.native_session_id and activity.source in DETAILED_SOURCES and activity.project_hit:
+            detailed_project_keys.add((activity.provider, activity.native_session_id))
+    for key in detailed_project_keys:
+        entry = metadata.setdefault(key, {"project_hit": False, "_retry_values": set(), "_run_values": set()})
+        entry["project_hit"] = True
+
     for record in scan.records:
         if record.source == "t3_state":
             continue
