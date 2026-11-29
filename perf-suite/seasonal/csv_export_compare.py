@@ -79,6 +79,26 @@ class CsvScan:
     data_rows: int
     malformed_row_indexes: list
     totals: list
+    file_identity: dict | None = None
+
+
+class HashingReader(io.RawIOBase):
+    """Hash the exact bytes delivered to the CSV decoder."""
+
+    def __init__(self, raw):
+        super().__init__()
+        self.raw = raw
+        self.digest = hashlib.sha256()
+        self.byte_count = 0
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        count = self.raw.readinto(buffer)
+        self.digest.update(memoryview(buffer)[:count])
+        self.byte_count += count
+        return count
 
 
 def scan_csv(handle, currency_precision, add_detail, expected_width=None):
@@ -105,16 +125,17 @@ def scan_csv(handle, currency_precision, add_detail, expected_width=None):
     return CsvScan(header, data_rows, malformed, totals)
 
 
-def file_identity(path, data_rows):
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-        return {
-            "sha256": digest.hexdigest(),
-            "bytes": handle.tell(),
-            "data_rows": data_rows,
+def scan_csv_file(path, currency_precision, add_detail, expected_width=None):
+    with path.open("rb", buffering=0) as raw:
+        reader = HashingReader(raw)
+        with io.TextIOWrapper(io.BufferedReader(reader), encoding="utf-8", newline="") as handle:
+            scan = scan_csv(handle, currency_precision, add_detail, expected_width)
+        scan.file_identity = {
+            "sha256": reader.digest.hexdigest(),
+            "bytes": reader.byte_count,
+            "data_rows": scan.data_rows,
         }
+        return scan
 
 
 def compare_scans(stock, candidate, detail_mismatches, currency_precision):
@@ -173,12 +194,10 @@ def compare_file_rows(database, stock_path, candidate_path, currency_precision):
         "INSERT INTO details VALUES (?, ?) "
         "ON CONFLICT(row) DO UPDATE SET delta = delta + excluded.delta"
     )
-    with stock_path.open(encoding="utf-8", newline="") as handle:
-        stock = scan_csv(handle, currency_precision, lambda row: database.execute(upsert, (row, 1)))
-    with candidate_path.open(encoding="utf-8", newline="") as handle:
-        candidate = scan_csv(
-            handle, currency_precision, lambda row: database.execute(upsert, (row, -1)), len(stock.header or []),
-        )
+    stock = scan_csv_file(stock_path, currency_precision, lambda row: database.execute(upsert, (row, 1)))
+    candidate = scan_csv_file(
+        candidate_path, currency_precision, lambda row: database.execute(upsert, (row, -1)), len(stock.header or []),
+    )
     detail_mismatches = []
     for kind, predicate in (("detail_rows_missing", "delta > 0"), ("detail_rows_extra", "delta < 0")):
         count = database.execute(f"SELECT SUM(ABS(delta)) FROM details WHERE {predicate}").fetchone()[0]
@@ -189,11 +208,12 @@ def compare_file_rows(database, stock_path, candidate_path, currency_precision):
 
 
 def compare_csv_files(stock_path, candidate_path, filters, currency_precision=2, *, scratch_dir=None):
+    if stock_path.samefile(candidate_path):
+        raise ValueError("stock and candidate must be independent CSV files")
     with TemporaryDirectory(prefix=".csv-compare-", dir=scratch_dir) as scratch:
         with closing(sqlite3.connect(Path(scratch) / "detail-counts.db")) as database:
             stock, candidate, detail_mismatches = compare_file_rows(database, stock_path, candidate_path, currency_precision)
-    stock_file = file_identity(stock_path, stock.data_rows)
-    candidate_file = file_identity(candidate_path, candidate.data_rows)
+    stock_file, candidate_file = stock.file_identity, candidate.file_identity
     header_exact = bool(stock.header) and candidate.header == stock.header
     row_count_exact = stock.data_rows > 0 and candidate.data_rows == stock.data_rows
     comparison = compare_scans(stock, candidate, detail_mismatches, currency_precision)

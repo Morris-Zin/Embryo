@@ -1880,6 +1880,42 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
 
 
 class FreshStockCsvTests(unittest.TestCase):
+    def test_receipt_records_the_parsed_bytes_even_if_path_is_replaced(self):
+        import csv_export_compare
+        from hashlib import sha256
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            stock = root / "stock.csv"
+            candidate = root / "measured.csv"
+            replacement = root / "replacement.csv"
+            compared_bytes = b"Item,Amount\r\nItem A,1\r\nTotal,1\r\n"
+            stock.write_bytes(compared_bytes)
+            candidate.write_bytes(compared_bytes)
+            replacement.write_bytes(b"Item,Amount\r\nItem B,2\r\nTotal,2\r\n")
+            compare_rows = csv_export_compare.compare_file_rows
+
+            def compare_then_replace(*args):
+                result = compare_rows(*args)
+                replacement.replace(candidate)
+                return result
+
+            with patch.object(csv_export_compare, "compare_file_rows", side_effect=compare_then_replace):
+                receipt = csv_export_compare.compare_csv_files(stock, candidate, {})
+            self.assertTrue(receipt["passed"])
+            self.assertEqual(receipt["actual_csv"]["sha256"], sha256(compared_bytes).hexdigest())
+            self.assertNotEqual(receipt["actual_csv"]["sha256"], sha256(candidate.read_bytes()).hexdigest())
+
+    def test_programmatic_comparison_rejects_a_shared_input(self):
+        import csv_export_compare
+
+        with tempfile.TemporaryDirectory() as td:
+            stock = Path(td) / "stock.csv"
+            stock.write_text("Item,Amount\nItem A,1\nTotal,1\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "independent CSV"):
+                csv_export_compare.compare_csv_files(stock, stock, {})
+
     def test_fresh_stock_csv_receipt_accepts_reordering_but_rejects_a_missing_duplicate(self):
         import csv_export_compare
         from hashlib import sha256
