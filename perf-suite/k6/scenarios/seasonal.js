@@ -184,7 +184,10 @@ export const options = {
   setupTimeout: '60s',
   teardownTimeout: '30s',
   scenarios: buildScenarios(),
-  thresholds: Object.assign(endpointAttributionThresholds(), phaseThresholds(), largeSaleLatencyThresholds()),
+  thresholds: {
+    ...Object.assign(endpointAttributionThresholds(), phaseThresholds()),
+    ...largeSaleLatencyThresholds(),
+  },
 };
 
 let session;

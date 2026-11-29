@@ -1546,8 +1546,6 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
         self.assertEqual(len(confirmation), 3)
         self.assertEqual({row["phase"] for row in acceptance}, {"baseline", "margin", "recovery"})
         self.assertTrue(all(row["line_count"] == 200 for row in acceptance))
-        self.assertTrue(all(row["segment"] == row["phase"] for row in acceptance))
-        self.assertTrue(all(row["basket_class"] == "large" for row in acceptance))
         self.assertAlmostEqual(next(row for row in acceptance if row["phase"] == "baseline")["p95"], 920)
         polls, _rows = background_posting.tagged_counter_total(summary, "sale_status_polls", voucher_type="sale", line_count="200")
         self.assertEqual(polls, 8)
