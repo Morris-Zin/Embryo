@@ -102,6 +102,8 @@ def cold_export_parity_ok(receipt, events):
     start, complete = starts[0], completions[0]
     if not start.get('export_cycle') or start['export_cycle'] != complete.get('export_cycle'):
         return False, 'cold export completion does not match the export started in the workload'
+    if complete.get('cold_enqueue') is not True:
+        return False, 'the measured export did not enqueue a new job'
     if receipt.get('schema_version') != 'original-export-csv-verification-v1' or not all(
         receipt.get(key) is True for key in ('passed', 'header_exact', 'row_count_exact')
     ) or (receipt.get('logical_comparison') or {}).get('passed') is not True:

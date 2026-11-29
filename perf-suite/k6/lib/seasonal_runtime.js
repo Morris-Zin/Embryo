@@ -1923,6 +1923,10 @@ export function performExportCycle(session, plan, phase) {
   if (!responseOk(enqueueResponse) || !exportLogName) {
     return reject(`export enqueue failed or returned no export_log_name (HTTP ${enqueueResponse ? enqueueResponse.status : 0})`);
   }
+  const coldEnqueue = enqueueMessage.deduplicated === false && enqueueMessage.status === 'Queued';
+  if (settings.steadyTargetRate && !coldEnqueue) {
+    return reject('steady qualification requires a newly queued export', { export_log_name: exportLogName });
+  }
 
   const timeoutSeconds = Number(__ENV.SEASONAL_EXPORT_TIMEOUT_SECONDS || 600);
   const deadline = Date.now() + timeoutSeconds * 1000;
@@ -1990,6 +1994,7 @@ export function performExportCycle(session, plan, phase) {
     segment: phase.name,
     export_cycle: exportId,
     export_log_name: exportLogName,
+    cold_enqueue: coldEnqueue,
     actor: 'export_requester',
     actor_user: session.user,
     window_scope: windowEventFields(plan, true).window_scope,
