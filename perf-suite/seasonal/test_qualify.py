@@ -1599,6 +1599,14 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
     def fixture(self, name):
         return json.loads((ROOT / "fixtures" / "real" / name).read_text(encoding="utf-8"))
 
+    def modern_large_sale_summary(self):
+        summary = self.fixture("adr0008-k6-summary.json")
+        summary["metrics"] = {
+            key.replace("line_count:200}", "line_count:200,basket_class:large}"): metric
+            for key, metric in summary["metrics"].items()
+        }
+        return summary
+
     def evaluator_module(self):
         import sys
         k6_dir = str((ROOT.parent / "k6").resolve())
@@ -1648,7 +1656,7 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
     def test_large_basket_sla_verdict_is_inclusive_and_fails_closed_when_missing(self):
         evaluator = self.evaluator_module()
         events = self.complete_large_latency_events()
-        summary = self.fixture("adr0008-k6-summary.json")
+        summary = self.modern_large_sale_summary()
         gate = evaluator.large_basket_latency_gate("Large-basket acceptance p95", {"events": events}, summary, "acceptance_latency", 1500.0)
         self.assertEqual(gate.status, "PASS", gate)
         for metric in summary["metrics"].values():
@@ -1714,7 +1722,7 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
     def test_large_basket_latency_gates_fail_metric_only_phase_groups(self):
         evaluator = self.evaluator_module()
         events = [event for event in self.complete_large_latency_events() if event.get("phase") != "margin"]
-        summary = self.fixture("adr0008-k6-summary.json")
+        summary = self.modern_large_sale_summary()
         for gate_name, metric_name, threshold in (
             ("Large-basket acceptance p95", "acceptance_latency", 1500.0),
             ("Large-basket confirmation p95", "confirmation_latency", 10000.0),
@@ -1730,7 +1738,7 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
         for event in events:
             if event.get("client_voucher_id") == "K6S-test-margin-large-0":
                 event["segment"] = "first"
-        summary = self.fixture("adr0008-k6-summary.json")
+        summary = self.modern_large_sale_summary()
         for metric_name, threshold in (("acceptance_latency", 1500.0), ("confirmation_latency", 10000.0)):
             remaining_key = f"{metric_name}{{phase:margin,segment:margin,voucher_type:sale,line_count:200,basket_class:large}}"
             first_key = remaining_key.replace("segment:margin", "segment:first")
@@ -1741,7 +1749,7 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
                 "Large-basket latency", {"events": events}, summary, metric_name, threshold,
             )
             self.assertEqual(gate.status, "PASS", gate)
-            for invalid in (threshold + 1, float("nan")):
+            for invalid in (threshold + 1, None, -1, float("nan"), float("inf"), True, "100", 10**400):
                 first_values["p(95)"] = invalid
                 gate = evaluator.large_basket_latency_gate(
                     "Large-basket latency", {"events": events}, summary, metric_name, threshold,
@@ -1758,7 +1766,6 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
             self.assertIn("duplicate large-sale metric group", gate.detail)
 
     def test_large_basket_latency_gates_reconcile_overload_groups(self):
-        import copy
         evaluator = self.evaluator_module()
         events = self.complete_large_latency_events()
         client_id = "K6S-test-overload-large-0"
@@ -1767,7 +1774,7 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
             {"event": "sale_accepted", "type": "sale", "phase": "overload", "segment": "overload_1", "line_count": 200, "client_voucher_id": client_id, "acceptance_observed": True, "acceptance_latency_ms": 500.0},
             {"event": "sale_terminal", "type": "sale", "phase": "overload", "segment": "overload_1", "line_count": 200, "client_voucher_id": client_id, "terminal_status": "posted", "confirmation_latency_ms": 1000.0},
         ])
-        summary = copy.deepcopy(self.fixture("adr0008-k6-summary.json"))
+        summary = self.modern_large_sale_summary()
         for metric_name, p95 in (("acceptance_latency", 500.0), ("confirmation_latency", 1000.0)):
             summary["metrics"][f"{metric_name}{{phase:overload,segment:overload_1,voucher_type:sale,line_count:200,basket_class:large}}"] = {
                 "type": "trend", "values": {"count": 1, "p(95)": p95}
@@ -1780,7 +1787,6 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
             self.assertEqual(gate.status, "PASS", gate)
 
     def test_large_basket_latency_gates_fail_when_overload_samples_lack_basket_tag(self):
-        import copy
         evaluator = self.evaluator_module()
         events = self.complete_large_latency_events()
         client_id = "K6S-test-overload-large-0"
@@ -1790,7 +1796,7 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
             {"event": "sale_terminal", "type": "sale", "phase": "overload", "segment": "overload_1", "line_count": 200, "client_voucher_id": client_id, "terminal_status": "posted", "confirmation_latency_ms": 1000.0},
         ])
         for metric_name, threshold in (("acceptance_latency", 1500.0), ("confirmation_latency", 10000.0)):
-            summary = copy.deepcopy(self.fixture("adr0008-k6-summary.json"))
+            summary = self.modern_large_sale_summary()
             untagged_key = f"{metric_name}{{phase:overload,segment:overload_1,voucher_type:sale,line_count:200}}"
             summary["metrics"][untagged_key] = {"type": "trend", "values": {"count": 1, "p(95)": 500.0}}
             gate = evaluator.large_basket_latency_gate("Large-basket latency", {"events": events}, summary, metric_name, threshold)
