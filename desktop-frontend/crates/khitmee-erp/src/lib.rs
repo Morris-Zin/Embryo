@@ -169,10 +169,23 @@ impl ErpClient {
     }
 
     pub fn get_document(&self, doctype: &str, name: &str) -> ErpResult<Value> {
-        self.post_method(
-            "frappe.client.get",
-            &json!({ "doctype": doctype, "name": name }),
-        )
+        let response = self
+            .client
+            .get(format!(
+                "{}/api/resource/{}/{}",
+                self.base_url,
+                percent_encode(doctype),
+                percent_encode(name)
+            ))
+            .send()?;
+        let status = response.status();
+        let body = response
+            .json::<Value>()
+            .unwrap_or_else(|_| json!({"error": "non-json ERP response"}));
+        if !status.is_success() {
+            return Err(Box::new(ErpError(compact_error(&body))));
+        }
+        Ok(body.get("data").cloned().unwrap_or(body))
     }
 
     pub fn sales_invoice_list(
@@ -329,6 +342,17 @@ impl ErpClient {
         )
     }
 }
+
+fn percent_encode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (byte as char).to_string(),
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
 
 fn compact_error(body: &Value) -> String {
     for key in ["_error_message", "exception", "message"] {
