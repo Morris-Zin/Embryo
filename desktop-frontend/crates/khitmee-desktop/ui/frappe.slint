@@ -721,6 +721,7 @@ export component FrappeFormView inherits Rectangle {
     in property <string> primary-action-text: "Save";
     in property <bool> show-primary-action: true;
     in property <bool> show-sidebar: true;
+    property <length> sidebar-compact: root.document-name == root.document-title ? -25px : 0px;
     property <length> banner-offset: root.show-submit-banner || root.banner-text != "" ? 42px : 0px;
     property <length> content-top: (root.tabs.length > 0 ? 90px : 48px) + root.banner-offset;
     callback nav-selected(int);
@@ -776,28 +777,28 @@ export component FrappeFormView inherits Rectangle {
         Text { visible: root.show-sidebar; x: 912px; y: 58px + (root.show-avatar ? 110px : 0px); width: 178px; text: root.document-title; accessible-role: text; accessible-label: root.document-title; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 16px; font-weight: 600; overflow: elide; }
         Text { visible: root.show-sidebar; x: 912px; y: 94px + (root.show-avatar ? 110px : 0px); width: 235px; text: root.document-name == root.document-title ? "" : root.document-name; accessible-role: text; accessible-label: root.document-name; color: FrappeTokens.disabled-border; font-family: "Inter"; font-size: 13px; overflow: elide; }
         Image { visible: root.show-sidebar; x: 1098px; y: 68px + (root.show-avatar ? 110px : 0px); width: 16px; height: 16px; source: root.edit-icon; }
-        Rectangle { visible: root.show-sidebar; x: 897px; y: 132px + (root.show-avatar ? 126px : 0px); width: 283px; height: 1px; background: FrappeTokens.border; }
+        Rectangle { visible: root.show-sidebar; x: 897px; y: 132px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 283px; height: 1px; background: FrappeTokens.border; }
         Image { visible: root.show-sidebar; x: 1120px; y: 68px + (root.show-avatar ? 110px : 0px); width: 16px; height: 16px; source: root.print-icon; }
         Image { visible: root.show-sidebar; x: 1142px; y: 68px + (root.show-avatar ? 110px : 0px); width: 16px; height: 16px; source: root.like-icon; }
-        Image { visible: root.show-sidebar; x: 912px; y: 154px + (root.show-avatar ? 126px : 0px); width: 15px; height: 15px; source: root.assign-icon; }
-        Image { visible: root.show-sidebar; x: 912px; y: 197px + (root.show-avatar ? 126px : 0px); width: 15px; height: 15px; source: root.attachment-icon; }
-        Image { visible: root.show-sidebar; x: 912px; y: 240px + (root.show-avatar ? 126px : 0px); width: 15px; height: 15px; source: root.tag-icon; }
-        Image { visible: root.show-sidebar; x: 912px; y: 283px + (root.show-avatar ? 126px : 0px); width: 15px; height: 15px; source: root.share-icon; }
+        Image { visible: root.show-sidebar; x: 912px; y: 154px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 15px; height: 15px; source: root.assign-icon; }
+        Image { visible: root.show-sidebar; x: 912px; y: 197px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 15px; height: 15px; source: root.attachment-icon; }
+        Image { visible: root.show-sidebar; x: 912px; y: 240px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 15px; height: 15px; source: root.tag-icon; }
+        Image { visible: root.show-sidebar; x: 912px; y: 283px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 15px; height: 15px; source: root.share-icon; }
         if root.show-avatar: Rectangle { visible: root.show-sidebar; x: 910px; y: 58px; width: 80px; height: 80px; border-radius: 8px; background: FrappeTokens.muted-bg; }
         if root.show-avatar: Text { visible: root.show-sidebar; x: 910px; y: 58px; width: 80px; height: 80px; text: root.avatar-text; color: FrappeTokens.disabled-border; font-family: "Inter"; font-size: 30px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
-        Text { visible: root.show-sidebar; x: 934px; y: 152px + (root.show-avatar ? 126px : 0px); width: 120px; height: 20px; text: "Assign"; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; }
-        Text { visible: root.show-sidebar; x: 1138px; y: 150px + (root.show-avatar ? 126px : 0px); width: 20px; height: 20px; text: "+"; color: FrappeTokens.text; font-size: 16px; horizontal-alignment: center; }
-        Text { visible: root.show-sidebar; x: 934px; y: 195px + (root.show-avatar ? 126px : 0px); width: 120px; height: 20px; text: "Attachments"; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; }
-        Text { visible: root.show-sidebar; x: 1138px; y: 193px + (root.show-avatar ? 126px : 0px); width: 20px; height: 20px; text: "+"; color: FrappeTokens.text; font-size: 16px; horizontal-alignment: center; }
-        Text { visible: root.show-sidebar; x: 934px; y: 238px + (root.show-avatar ? 126px : 0px); width: 120px; height: 20px; text: "Tags"; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; }
-        Text { visible: root.show-sidebar; x: 1138px; y: 236px + (root.show-avatar ? 126px : 0px); width: 20px; height: 20px; text: "+"; color: FrappeTokens.text; font-size: 16px; horizontal-alignment: center; }
-        Text { visible: root.show-sidebar; x: 934px; y: 281px + (root.show-avatar ? 126px : 0px); width: 120px; height: 20px; text: "Share"; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; }
-        Text { visible: root.show-sidebar; x: 1138px; y: 279px + (root.show-avatar ? 126px : 0px); width: 20px; height: 20px; text: "+"; color: FrappeTokens.text; font-size: 16px; horizontal-alignment: center; }
-        Rectangle { visible: root.show-sidebar; x: 897px; y: 295px + (root.show-avatar ? 126px : 0px); width: 283px; height: 1px; background: FrappeTokens.border; }
-        Text { visible: root.show-sidebar; x: 912px; y: 315px + (root.show-avatar ? 126px : 0px); width: 220px; height: 20px; text: "Last Edited By You"; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 13px; font-weight: 500; }
-        Text { visible: root.show-sidebar; x: 912px; y: 338px + (root.show-avatar ? 126px : 0px); width: 220px; height: 20px; text: root.modified-text; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; }
-        Text { visible: root.show-sidebar; x: 912px; y: 376px + (root.show-avatar ? 126px : 0px); width: 220px; height: 20px; text: "Created By You"; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 13px; font-weight: 500; }
-        Text { visible: root.show-sidebar; x: 912px; y: 399px + (root.show-avatar ? 126px : 0px); width: 220px; height: 20px; text: root.created-text; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; }
+        Text { visible: root.show-sidebar; x: 934px; y: 152px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 120px; height: 20px; text: "Assign"; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; }
+        Text { visible: root.show-sidebar; x: 1138px; y: 150px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 20px; height: 20px; text: "+"; color: FrappeTokens.text; font-size: 16px; horizontal-alignment: center; }
+        Text { visible: root.show-sidebar; x: 934px; y: 195px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 120px; height: 20px; text: "Attachments"; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; }
+        Text { visible: root.show-sidebar; x: 1138px; y: 193px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 20px; height: 20px; text: "+"; color: FrappeTokens.text; font-size: 16px; horizontal-alignment: center; }
+        Text { visible: root.show-sidebar; x: 934px; y: 238px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 120px; height: 20px; text: "Tags"; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; }
+        Text { visible: root.show-sidebar; x: 1138px; y: 236px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 20px; height: 20px; text: "+"; color: FrappeTokens.text; font-size: 16px; horizontal-alignment: center; }
+        Text { visible: root.show-sidebar; x: 934px; y: 281px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 120px; height: 20px; text: "Share"; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; }
+        Text { visible: root.show-sidebar; x: 1138px; y: 279px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 20px; height: 20px; text: "+"; color: FrappeTokens.text; font-size: 16px; horizontal-alignment: center; }
+        Rectangle { visible: root.show-sidebar; x: 897px; y: 295px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 283px; height: 1px; background: FrappeTokens.border; }
+        Text { visible: root.show-sidebar; x: 912px; y: 315px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 220px; height: 20px; text: "Last Edited By You"; color: FrappeTokens.disabled-border; font-family: "Inter"; font-size: 13px; font-weight: 420; }
+        Text { visible: root.show-sidebar; x: 912px; y: 338px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 220px; height: 20px; text: root.modified-text; color: FrappeTokens.disabled-border; font-family: "Inter"; font-size: 13px; font-weight: 420; }
+        Text { visible: root.show-sidebar; x: 912px; y: 376px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 220px; height: 20px; text: "Created By You"; color: FrappeTokens.disabled-border; font-family: "Inter"; font-size: 13px; font-weight: 420; }
+        Text { visible: root.show-sidebar; x: 912px; y: 399px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 220px; height: 20px; text: root.created-text; color: FrappeTokens.disabled-border; font-family: "Inter"; font-size: 13px; font-weight: 420; }
 
         form-scroll := Flickable {
             x: 296px; y: root.content-top; width: root.show-sidebar ? 590px : 859px; height: root.height - root.content-top - 10px;
