@@ -834,7 +834,7 @@ def run_save_probe(session: requests.Session, base: str, username: str, password
             {"type": "wait", "ms": 1200},
             {"type": "click", "label": docname},
             {"type": "wait", "ms": 1300},
-            {"type": "fill", "label": field["label"], "value": value, "direct": True, "settleMs": 500},
+            {"type": "fill", "label": field["label"], "value": value, "settleMs": 500},
             {"type": "click", "label": "Save"},
             {"type": "wait", "ms": 2200},
         ]
