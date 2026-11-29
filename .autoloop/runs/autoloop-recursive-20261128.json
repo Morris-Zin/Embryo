@@ -558,6 +558,24 @@
           "fast_check.py/zizmor_workflows": 0.332,
           "receipts #1: python -B -m unittest discover -t tools -p test_*.py -s tools/autoloop/receipts": 1.047
         }
+      },
+      {
+        "at": "2026-11-29T06:15:32Z",
+        "head_sha": "03749afa01dea25f5e5768f16ba49d0ea0c13d01",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 4.48,
+          "fast_check.py/autoloop_lint": 3.455,
+          "fast_check.py/bash": 0.149,
+          "fast_check.py/compose": 0.206,
+          "fast_check.py/guardrails": 1.82,
+          "fast_check.py/javascript": 0.157,
+          "fast_check.py/knip": 2.38,
+          "fast_check.py/python": 4.396,
+          "fast_check.py/ruff_and_dev_deps": 0.084,
+          "fast_check.py/zizmor_workflows": 0.314,
+          "receipts #1: python -B -m unittest discover -t tools -p test_*.py -s tools/autoloop/receipts": 1.173
+        }
       }
     ],
     "shard:supervision": [
@@ -739,8 +757,9 @@
       "resolved_at": "2026-11-28T18:20:03Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/cli.py:193 admission registration discards the run's retry limits; a 1-strike run gets another reservation."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/cli.py:193 admission registration discards the run's retry limits; a 1-strike run gets another reservation.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "advisory-commands-succeed-on-invalid-input": {
       "evidence": "Devin Review PR #21 r4728288017",
@@ -751,8 +770,9 @@
       "severity": "P2",
       "shard": "integration",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/cli.py run_shadow turned an invalid profile option or unknown review-next run ID into JSON and exited 0."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/cli.py run_shadow turned an invalid profile option or unknown review-next run ID into JSON and exited 0.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "approval-obligations-skipped": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -762,8 +782,9 @@
       "resolved_at": "2026-11-28T18:20:03Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/verification/predicate.py:77 approvals checked only at merge/policy; a review_submission approval requirement passes with none."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/verification/predicate.py:77 approvals checked only at merge/policy; a review_submission approval requirement passes with none.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "cache-retains-pass-after-conflicting-execution": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -773,8 +794,9 @@
       "resolved_at": "2026-11-28T18:20:03Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/verification/cache.py:198 conflicting valid receipts for one key leave the first PASS entry usable after the disagreement is detected."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/verification/cache.py:198 conflicting valid receipts for one key leave the first PASS entry usable after the disagreement is detected.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "cached-origin-revocation-lost-at-verification": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -784,8 +806,9 @@
       "resolved_at": "2026-11-28T18:20:02Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/verification/predicate.py:915 cached evidence needs only nonempty origin IDs; a revoked cache origin is accepted until snapshot expiry."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/verification/predicate.py:915 cached evidence needs only nonempty origin IDs; a revoked cache origin is accepted until snapshot expiry.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "candidate-diff-authorizes-protected-additions": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -795,8 +818,9 @@
       "resolved_at": "2026-11-28T18:20:03Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/guard.py:569 trusted manifest built from the candidate diff marks new protected paths expected-absent, so unauthorized new tests pass the unmanifested-addition guard."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/guard.py:569 trusted manifest built from the candidate diff marks new protected paths expected-absent, so unauthorized new tests pass the unmanifested-addition guard.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "compile-cache-omits-runtime-inputs": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -806,8 +830,9 @@
       "resolved_at": "2026-11-28T18:20:03Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/cli.py:260 Windows interpreter fingerprint omits pythonXY._pth; a warm compile check can PASS when a fresh interpreter cannot start."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/cli.py:260 Windows interpreter fingerprint omits pythonXY._pth; a warm compile check can PASS when a fresh interpreter cannot start.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "contract-refresh-does-not-fence-publication": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -817,8 +842,9 @@
       "resolved_at": "2026-11-28T18:20:03Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/receipts/__init__.py:263 settlement never checks the current contract revision/base; a pre-refresh worker can settle afterwards as current publication."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/receipts/__init__.py:263 settlement never checks the current contract revision/base; a pre-refresh worker can settle afterwards as current publication.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "crashed-red-proof-gate-counts-as-rejection": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -828,8 +854,9 @@
       "resolved_at": "2026-11-28T18:20:04Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/proofs/redproof.py:357 any nonzero exit counts as NO-GO including signal termination; a gate that prints the diagnostic then crashes satisfies the repaired arm."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/proofs/redproof.py:357 any nonzero exit counts as NO-GO including signal termination; a gate that prints the diagnostic then crashes satisfies the repaired arm.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "failed-recheck-retains-merge-ready-status": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -839,8 +866,9 @@
       "resolved_at": "2026-11-28T18:20:02Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/state.py:640 failed enforced merge recheck persists ready_to_merge alongside the failed decision after approval revocation."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/state.py:640 failed enforced merge recheck persists ready_to_merge alongside the failed decision after approval revocation.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "fixture-only-changes-escape-integrity-scan": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -850,8 +878,9 @@
       "resolved_at": "2026-11-28T18:20:04Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/guard.py:555 non-source extensions skipped and fixtures/oracles never classified; editing expected totals in a JSON fixture produces no violation."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/guard.py:555 non-source extensions skipped and fixtures/oracles never classified; editing expected totals in a JSON fixture produces no violation.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "frozen-live-checks-classified-as-deterministic": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -861,8 +890,9 @@
       "resolved_at": "2026-11-28T18:20:02Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/guard.py:893 every frozen command becomes a deterministic CheckRequirement; a cached completion can satisfy a live parity check."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/guard.py:893 every frozen command becomes a deterministic CheckRequirement; a cached completion can satisfy a live parity check.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "integrity-assertion-bindings-normalized-independently": {
       "finding_id": "integrity-assertion-bindings-normalized-independently",
@@ -873,8 +903,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/proofs/integrity.py assertions are alpha-normalized with a fresh name map, so changing `assert actual == expected` to `assert actual == other` (other an existing local) makes a failing test pass while evaluate_integrity returns PASS."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/proofs/integrity.py assertions are alpha-normalized with a fresh name map, so changing `assert actual == expected` to `assert actual == other` (other an existing local) makes a failing test pass while evaluate_integrity returns PASS.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "integrity-autouse-fixtures-not-in-closure": {
       "finding_id": "integrity-autouse-fixtures-not-in-closure",
@@ -885,8 +916,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/proofs/integrity.py dependency closure seeds only from test parameters and explicit references, so an autouse fixture that sets the oracle (EXPECTED = 100 -> 99) can be changed while evaluate_integrity reports PASS."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/proofs/integrity.py dependency closure seeds only from test parameters and explicit references, so an autouse fixture that sets the oracle (EXPECTED = 100 -> 99) can be changed while evaluate_integrity reports PASS.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "integrity-case-boundary-not-protected": {
       "finding_id": "integrity-case-boundary-not-protected",
@@ -897,8 +929,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/proofs/integrity.py the case signature hashes only the function body, so dropping the failing input from @pytest.mark.parametrize(\"value\", [99, 100]) (to [100]) removes coverage while evaluate_integrity returns PASS."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/proofs/integrity.py the case signature hashes only the function body, so dropping the failing input from @pytest.mark.parametrize(\"value\", [99, 100]) (to [100]) removes coverage while evaluate_integrity returns PASS.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "integrity-case-signature-ignores-control-flow": {
       "finding_id": "integrity-case-signature-ignores-control-flow",
@@ -909,8 +942,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/proofs/integrity.py protected case signature omits the control flow enclosing assertions: changing `if actual != expected: assert actual == expected` to `if actual == expected:` makes a failing test pass without executing the assertion, yet evaluate_integrity returns PASS."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/proofs/integrity.py protected case signature omits the control flow enclosing assertions: changing `if actual != expected: assert actual == expected` to `if actual == expected:` makes a failing test pass without executing the assertion, yet evaluate_integrity returns PASS.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "integrity-case-signature-ignores-dataflow": {
       "finding_id": "integrity-case-signature-ignores-dataflow",
@@ -921,8 +955,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/proofs/integrity.py:884 the protected case signature covers only assertions and constants; replacing `actual = sum(values)` with `actual = expected` (test goes from failing to passing) leaves the signature unchanged and evaluate_integrity returns PASS."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/proofs/integrity.py:884 the protected case signature covers only assertions and constants; replacing `actual = sum(values)` with `actual = expected` (test goes from failing to passing) leaves the signature unchanged and evaluate_integrity returns PASS.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "integrity-case-signature-ignores-exception-policy": {
       "finding_id": "integrity-case-signature-ignores-exception-policy",
@@ -933,8 +968,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/proofs/integrity.py try-body statements get a bare 'try' path, so changing an existing `except ValueError: pass` to `except AssertionError: pass` around a failing assertion makes the test pass while evaluate_integrity returns PASS (also: the case normalizer alpha-renamed free names, so ValueError/AssertionError and sum/max normalized identically)."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/proofs/integrity.py try-body statements get a bare 'try' path, so changing an existing `except ValueError: pass` to `except AssertionError: pass` around a failing assertion makes the test pass while evaluate_integrity returns PASS (also: the case normalizer alpha-renamed free names, so ValueError/AssertionError and sum/max normalized identically).",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "integrity-exit-ordering-not-recorded": {
       "finding_id": "integrity-exit-ordering-not-recorded",
@@ -945,8 +981,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/proofs/integrity.py moving an existing unconditional `return` from after an assertion to before it keeps the recorded path and assertion signature, so the now-unreachable assertion yields PASS."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/proofs/integrity.py moving an existing unconditional `return` from after an assertion to before it keeps the recorded path and assertion signature, so the now-unreachable assertion yields PASS.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "integrity-fixture-helpers-not-traversed": {
       "finding_id": "integrity-fixture-helpers-not-traversed",
@@ -957,8 +994,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/proofs/integrity.py fixtures are fingerprinted but the helpers they call are not, so a test whose oracle comes from a fixture calling a helper can be weakened by editing the helper while evaluate_integrity reports PASS."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/proofs/integrity.py fixtures are fingerprinted but the helpers they call are not, so a test whose oracle comes from a fixture calling a helper can be weakened by editing the helper while evaluate_integrity reports PASS.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "integrity-helper-signatures-not-fingerprinted": {
       "finding_id": "integrity-helper-signatures-not-fingerprinted",
@@ -969,8 +1007,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/proofs/integrity.py helpers called inside an expression are fingerprinted by body only, so changing a helper default (def oracle(expected=100) -> 99) turns assert 99 == oracle() into a passing test while evaluate_integrity reports PASS."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/proofs/integrity.py helpers called inside an expression are fingerprinted by body only, so changing a helper default (def oracle(expected=100) -> 99) turns assert 99 == oracle() into a passing test while evaluate_integrity reports PASS.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "integrity-inlining-drops-helper-decorators": {
       "finding_id": "integrity-inlining-drops-helper-decorators",
@@ -981,8 +1020,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/proofs/integrity.py inlining a statement-called decorated helper drops its decorators and excludes its full fingerprint, so changing @enabled(True) to @enabled(False) switches off the helper's assertion while evaluate_integrity reports PASS."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/proofs/integrity.py inlining a statement-called decorated helper drops its decorators and excludes its full fingerprint, so changing @enabled(True) to @enabled(False) switches off the helper's assertion while evaluate_integrity reports PASS.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "integrity-module-local-classes-not-in-closure": {
       "finding_id": "integrity-module-local-classes-not-in-closure",
@@ -993,8 +1033,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/proofs/integrity.py the closure follows functions only, so a module-local oracle class (class Oracle: expected = 100) referenced by the test can be changed to 99 while evaluate_integrity reports PASS."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/proofs/integrity.py the closure follows functions only, so a module-local oracle class (class Oracle: expected = 100) referenced by the test can be changed to 99 while evaluate_integrity reports PASS.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "integrity-module-scope-not-protected": {
       "finding_id": "integrity-module-scope-not-protected",
@@ -1005,8 +1046,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/proofs/integrity.py case signatures exclude module scope: changing module-level `EXPECTED = 100` to 99 makes `actual = 99; assert actual == EXPECTED` pass while evaluate_integrity reports PASS."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/proofs/integrity.py case signatures exclude module scope: changing module-level `EXPECTED = 100` to 99 makes `actual = 99; assert actual == EXPECTED` pass while evaluate_integrity reports PASS.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "integrity-module-setup-hooks-not-in-closure": {
       "finding_id": "integrity-module-setup-hooks-not-in-closure",
@@ -1017,8 +1059,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/proofs/integrity.py module-level setup_function/setup_module (and unittest setUpModule) run implicitly but are not closure roots, so a hook installing the oracle can be changed while evaluate_integrity reports PASS."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/proofs/integrity.py module-level setup_function/setup_module (and unittest setUpModule) run implicitly but are not closure roots, so a hook installing the oracle can be changed while evaluate_integrity reports PASS.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "integrity-overflow-aborts-legacy-check": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -1028,8 +1071,9 @@
       "resolved_at": "2026-11-28T18:20:01Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/proofs/integrity.py:985 advisory scanner converts ints to float; a 400-digit literal raises OverflowError uncaught by advise_test_integrity and the default check exits before the legacy gate."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/proofs/integrity.py:985 advisory scanner converts ints to float; a 400-digit literal raises OverflowError uncaught by advise_test_integrity and the default check exits before the legacy gate.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "integrity-string-selected-fixtures-not-in-closure": {
       "finding_id": "integrity-string-selected-fixtures-not-in-closure",
@@ -1040,8 +1084,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/proofs/integrity.py fixtures selected by string (@pytest.mark.usefixtures(\"install_expected\")) are not in the case closure, so changing the fixture that installs the oracle makes a failing test pass while evaluate_integrity reports PASS."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/proofs/integrity.py fixtures selected by string (@pytest.mark.usefixtures(\"install_expected\")) are not in the case closure, so changing the fixture that installs the oracle makes a failing test pass while evaluate_integrity reports PASS.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "malformed-shadow-result-blocks-transition": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -1051,8 +1096,9 @@
       "resolved_at": "2026-11-28T18:20:01Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/state.py:577 advisory result written outside the exception handler assuming verification is a dict; verification=null raises TypeError before the shard transition is saved."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/state.py:577 advisory result written outside the exception handler assuming verification is a dict; verification=null raises TypeError before the shard transition is saved.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "missing-base-ref-passes-enforcement": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -1062,8 +1108,9 @@
       "resolved_at": "2026-11-28T18:20:02Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/state.py:589 current-base check accepts an unsuccessful show-ref; stale-base evidence passes after upstream advances."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/state.py:589 current-base check accepts an unsuccessful show-ref; stale-base evidence passes after upstream advances.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "mutable-checkpoint-enables-enforcement": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -1073,8 +1120,9 @@
       "resolved_at": "2026-11-28T18:20:01Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/state.py:557 checkpoint verification_mode=enforce turns on enforcement without contract revision or CLI opt-in; a passing legacy check fails."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/state.py:557 checkpoint verification_mode=enforce turns on enforcement without contract revision or CLI opt-in; a passing legacy check fails.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "origin-aliases-split-broker-authority": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -1084,8 +1132,9 @@
       "resolved_at": "2026-11-28T18:20:03Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/receipts/__init__.py:85 repo identity from origin spelling; github.com vs ssh.github.com:443 clones get separate ledgers and both can consume full caps."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/receipts/__init__.py:85 repo identity from origin spelling; github.com vs ssh.github.com:443 clones get separate ledgers and both can consume full caps.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "partial-safeguard-evidence-passes": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -1095,8 +1144,9 @@
       "resolved_at": "2026-11-28T18:20:03Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/verification/predicate.py:536 safeguard membership checked one way; a finding binding two safeguard digests passes with one."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/verification/predicate.py:536 safeguard membership checked one way; a finding binding two safeguard digests passes with one.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "pr-summary-lists-disabled-features": {
       "evidence": "Devin Review PR #21 r4728288057",
@@ -1107,8 +1157,9 @@
       "severity": "P2",
       "shard": "rdocs",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "PR #21 summary described enforce, cache reuse and red-proof execution although require_phase2b refuses each at the CLI."
+      "status": "closed_needs_safeguard",
+      "summary": "PR #21 summary described enforce, cache reuse and red-proof execution although require_phase2b refuses each at the CLI.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "product-fix-can-change-the-oracle": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -1118,8 +1169,9 @@
       "resolved_at": "2026-11-28T18:20:04Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/proofs/redproof.py:394 product-fix mode does not run both product versions against one frozen oracle; changing gate inputs yields PASS."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/proofs/redproof.py:394 product-fix mode does not run both product versions against one frozen oracle; changing gate inputs yields PASS.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "profile-activities-not-deduplicated": {
       "finding_id": "profile-activities-not-deduplicated",
@@ -1130,8 +1182,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/profile/reconcile.py activities are never deduplicated by (source, activity_id); a rollout scanned from multiple files or a repeated transcript tool-result row keeps every copy, so one 10-byte read reports 20 bytes and invents a repeated-file-read sink, and duplicate copies consume extra one-to-one overlap matches."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/profile/reconcile.py activities are never deduplicated by (source, activity_id); a rollout scanned from multiple files or a repeated transcript tool-result row keeps every copy, so one 10-byte read reports 20 bytes and invents a repeated-file-read sink, and duplicate copies consume extra one-to-one overlap matches.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "profile-activity-suppressed-on-timestamp-only": {
       "evidence": "Codex review PR #21 r4729700858 @e0d6e13",
@@ -1142,8 +1195,9 @@
       "severity": "P2",
       "shard": "profile",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/profile/reconcile.py timestamp-only matching (introduced by 96b5077) suppressed distinct tool calls finishing within 10 ms (file A 10 B + file B 23 B reconciled to 10 B)."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/profile/reconcile.py timestamp-only matching (introduced by 96b5077) suppressed distinct tool calls finishing within 10 ms (file A 10 B + file B 23 B reconciled to 10 B).",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "profile-conflicting-native-call-ids-merged": {
       "finding_id": "profile-conflicting-native-call-ids-merged",
@@ -1154,8 +1208,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/profile/reconcile.py:176 activities with known but different native_call_id values fall through to timestamp/content matching; two reads of one file with equal sizes within 5 s (call-1, call-2, 10 B each) reconcile to one activity / 10 B instead of 20 B and lose the repeated-read sink."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/profile/reconcile.py:176 activities with known but different native_call_id values fall through to timestamp/content matching; two reads of one file with equal sizes within 5 s (call-1, call-2, 10 B each) reconcile to one activity / 10 B instead of 20 B and lose the repeated-read sink.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "profile-dedup-before-overlap-assignment": {
       "finding_id": "profile-dedup-before-overlap-assignment",
@@ -1166,8 +1221,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/profile/reconcile.py:388 duplicate usage rows (same source and record_id) join one-to-one overlap matching before deduplication, so a second copy consumes a provider-log match for a separate request: 2 copies of a 12-token detailed request + provider records for it and another 12-token request reconcile to 12 tokens instead of 24."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/profile/reconcile.py:388 duplicate usage rows (same source and record_id) join one-to-one overlap matching before deduplication, so a second copy consumes a provider-log match for a separate request: 2 copies of a 12-token detailed request + provider records for it and another 12-token request reconcile to 12 tokens instead of 24.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "profile-overlap-matching-not-one-to-one": {
       "evidence": "Devin Review PR #21 r4728288086",
@@ -1178,8 +1234,9 @@
       "severity": "P2",
       "shard": "profile",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/profile/reconcile.py classify_provider_overlap let one Codex response suppress several identical-shape provider updates, under-counting usage."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/profile/reconcile.py classify_provider_overlap let one Codex response suppress several identical-shape provider updates, under-counting usage.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "profile-project-membership-from-detailed-sessions": {
       "finding_id": "profile-project-membership-from-detailed-sessions",
@@ -1190,8 +1247,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/profile/reconcile.py:424 session metadata (project_hit) is built only from t3_state; when the T3 DB lacks a session that a rollout/transcript places in the project, provider-log records and activities never inherit project_hit and the default project filter deletes their unmatched usage (12-token rollout + unmatched 23-token provider request reports 12, not 35)."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/profile/reconcile.py:424 session metadata (project_hit) is built only from t3_state; when the T3 DB lacks a session that a rollout/transcript places in the project, provider-log records and activities never inherit project_hit and the default project filter deletes their unmatched usage (12-token rollout + unmatched 23-token provider request reports 12, not 35).",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "profile-reconcile-drops-uncovered-requests": {
       "finding_id": "profile-reconcile-drops-uncovered-requests",
@@ -1202,8 +1260,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/profile/reconcile.py:115 any detailed usage for a session discards or strips all provider-log usage for that session, including requests absent from the detailed source; 12 + 23 tokens reconcile to 12, understating the efficiency baseline."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/profile/reconcile.py:115 any detailed usage for a session discards or strips all provider-log usage for that session, including requests absent from the detailed source; 12 + 23 tokens reconcile to 12, understating the efficiency baseline.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "profile-repeat-read-bytes-stale-key": {
       "evidence": "Codex review PR #21 r4728290753 @b78d402",
@@ -1214,8 +1273,9 @@
       "severity": "P2",
       "shard": "profile",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/profile/report.py:157 repeated-read sinks used the stale loop key, so every group reported the last group's output bytes (20/60 reported as 60/60)."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/profile/report.py:157 repeated-read sinks used the stale loop key, so every group reported the last group's output bytes (20/60 reported as 60/60).",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "profile-shell-option-values-taken-as-paths": {
       "finding_id": "profile-shell-option-values-taken-as-paths",
@@ -1226,8 +1286,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/profile/util.py extract_read_paths skips option flags but not their values: `head -n 50 src/a.py` records '50' as the read path and stops, so reads of two different files with head -n 50 hash identically and invent a repeated_file_read sink."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/profile/util.py extract_read_paths skips option flags but not their values: `head -n 50 src/a.py` records '50' as the read path and stops, so reads of two different files with head -n 50 hash identically and invent a repeated_file_read sink.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "profile-shell-readers-outside-command-position": {
       "finding_id": "profile-shell-readers-outside-command-position",
@@ -1238,8 +1299,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/profile/util.py extract_read_paths matches reader names at any word, so `echo cat src/a.py` yields a read hash for src/a.py; two such activities create a repeated_file_read sink with no file read."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/profile/util.py extract_read_paths matches reader names at any word, so `echo cat src/a.py` yields a read hash for src/a.py; two such activities create a repeated_file_read sink with no file read.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "profile-since-cutoff-ignores-tool-activities": {
       "finding_id": "profile-since-cutoff-ignores-tool-activities",
@@ -1250,8 +1312,9 @@
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/profile/codex.py:129 tool activities from older rollouts are appended without is_since (Claude tool-result branch too), so activity counts, output-byte sinks and repeated-read stats include history while tokens are window-filtered."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/profile/codex.py:129 tool activities from older rollouts are appended without is_since (Claude tool-result branch too), so activity counts, output-byte sinks and repeated-read stats include history while tokens are window-filtered.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "profile-t3-activities-session-suppressed": {
       "evidence": "Codex review PR #21 r4729663274 @f5b4fda",
@@ -1262,8 +1325,9 @@
       "severity": "P2",
       "shard": "profile",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/profile/reconcile.py:162 session-level predicate discarded every T3 tool activity when a detailed source covered only some calls (10+23 B reconciled to 10 B)."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/profile/reconcile.py:162 session-level predicate discarded every T3 tool activity when a detailed source covered only some calls (10+23 B reconciled to 10 B).",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "profile-t3-usage-cutoff-wrong-timestamp": {
       "evidence": "Codex review PR #21 r4729663275 @f5b4fda",
@@ -1274,8 +1338,9 @@
       "severity": "P2",
       "shard": "profile",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/profile/t3_state.py:116 SQL prefilter and is_since used turn start while observed_at is tokenUsage.updatedAt, dropping boundary-crossing usage."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/profile/t3_state.py:116 SQL prefilter and is_since used turn start while observed_at is tokenUsage.updatedAt, dropping boundary-crossing usage.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "profile-t3-usage-session-suppressed": {
       "evidence": "Codex review PR #21 r4729669644 @f5f00ba",
@@ -1286,8 +1351,9 @@
       "severity": "P2",
       "shard": "profile",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/profile/reconcile.py:213 T3 usage snapshots dropped for a whole session when a finer source covered only part of it (12+23 tokens reconciled to 12)."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/profile/reconcile.py:213 T3 usage snapshots dropped for a whole session when a finer source covered only part of it (12+23 tokens reconciled to 12).",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "profile-write-paths-counted-as-reads": {
       "finding_id": "profile-write-paths-counted-as-reads",
@@ -1298,8 +1364,21 @@
       "severity": "P2",
       "source": "review",
       "stage": "cloud",
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/profile/common.py:57 tool_read_hashes treats file_path/path arguments as read evidence regardless of tool, so two Claude Write calls to one file create a repeated_file_read sink (2 reads, 1 extra) and write acknowledgements are attributed as read-output bytes.",
+      "verified_at": "2026-11-29T06:11:31Z"
+    },
+    "receipt-lock-permissions-break-routing-report": {
+      "finding_id": "receipt-lock-permissions-break-routing-report",
+      "fix_summary": "03749af: receipt-ledger read in routing-report isolated; any failure warns on stderr and the report is built from the legacy log alone; red/green PermissionError regression.",
+      "opened_at": "2026-11-29T06:15:23Z",
+      "resolved_at": "2026-11-29T06:15:32Z",
+      "reviewer": "gpt-6.2-astra@842b7a0-p1-only",
+      "severity": "P1",
+      "source": "review",
+      "stage": "deep",
       "status": "fixed_pending_review",
-      "summary": "tools/autoloop/profile/common.py:57 tool_read_hashes treats file_path/path arguments as read evidence regardless of tool, so two Claude Write calls to one file create a repeated_file_read sink (2 reads, 1 extra) and write acknowledgements are attributed as read-output bytes."
+      "summary": "tools/autoloop/routing.py:134 unconditionally reads the host receipt ledger after loading the legacy attempt log; on a shared Linux host a mode-0600 receipt mutex created by another account makes acquire_mutex raise PermissionError, so the legacy routing-report command errors instead of reporting the valid attempts it loaded."
     },
     "red-proof-executes-unbound-files": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -1309,8 +1388,9 @@
       "resolved_at": "2026-11-28T18:20:04Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/cli.py:1006 red-proof hashes the git head but runs gates/fixtures from filesystem paths; uncommitted repairs PASS attributed to a defective commit."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/cli.py:1006 red-proof hashes the git head but runs gates/fixtures from filesystem paths; uncommitted repairs PASS attributed to a defective commit.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "review-stages-collapse-to-one-record": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -1320,8 +1400,9 @@
       "resolved_at": "2026-11-28T18:20:02Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/guard.py:898 cloud+deep review requirements collapse to one Boolean; ReviewEvidence lacks stage and verdict so one (even rejecting) review satisfies merge."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/guard.py:898 cloud+deep review requirements collapse to one Boolean; ReviewEvidence lacks stage and verdict so one (even rejecting) review satisfies merge.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "shadow-admission-holds-production-leases": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -1331,8 +1412,9 @@
       "resolved_at": "2026-11-28T18:20:01Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/admission/__init__.py:352 shadow reservation acquires the real host resource lease; existing timing callers get LeaseConflictError and a crash can leave the lease until TTL."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/admission/__init__.py:352 shadow reservation acquires the real host resource lease; existing timing callers get LeaseConflictError and a crash can leave the lease until TTL.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "state-api-skips-frozen-enforcement": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -1342,8 +1424,9 @@
       "resolved_at": "2026-11-28T18:20:01Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/state.py:922 record_all_shards_pass/record_shard_pass skip verification when the optional argument is omitted even for an enforce-mode contract."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/state.py:922 record_all_shards_pass/record_shard_pass skip verification when the optional argument is omitted even for an enforce-mode contract.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "supervision-reopen-replayed-out-of-order": {
       "evidence": "Codex review PR #21 r4729669648 @f5f00ba",
@@ -1354,8 +1437,9 @@
       "severity": "P2",
       "shard": "supervision",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/supervision/importer.py:184 separate resolution pass reapplied an old resolution after a reopening, so next_action returned PASS for a reopened blocker."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/supervision/importer.py:184 separate resolution pass reapplied an old resolution after a reopening, so next_action returned PASS for a reopened blocker.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "unreachable-assertions-count-as-active": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -1365,8 +1449,9 @@
       "resolved_at": "2026-11-28T18:20:04Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/proofs/integrity.py:867 assertions counted without reachability; an early return before them still PASSes the guard."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/proofs/integrity.py:867 assertions counted without reachability; an early return before them still PASSes the guard.",
+      "verified_at": "2026-11-29T06:11:31Z"
     },
     "wrong-tooling-accepted-at-merge": {
       "evidence": "Astra deep review of PR #21 @4899b85",
@@ -1376,8 +1461,9 @@
       "resolved_at": "2026-11-28T18:20:02Z",
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "tools/autoloop/guard.py:931 signed tooling compared with observed tooling only at shard/integrated gates; an obsolete overlay passes at review submission and merge."
+      "status": "closed_needs_safeguard",
+      "summary": "tools/autoloop/guard.py:931 signed tooling compared with observed tooling only at shard/integrated gates; an obsolete overlay passes at review submission and merge.",
+      "verified_at": "2026-11-29T06:11:31Z"
     }
   },
   "goal": "ADR 0005 Phases 0-2: make autoloop measurably more capable per token via a deterministic evidence spine (token profiling, delegation receipts with generation fencing, admission/budgets, one verify predicate with content-addressed check cache, red-proof safeguards, deterministic review supervisor), shadow mode first; zero recurring model tokens",
@@ -3111,6 +3197,38 @@
       "at": "2026-11-29T06:05:46Z",
       "event": "submit-for-review",
       "status": "awaiting_cloud_review"
+    },
+    {
+      "at": "2026-11-29T06:11:31Z",
+      "event": "record-review",
+      "stage": "cloud",
+      "status": "awaiting_deep_review",
+      "verdict": "pass"
+    },
+    {
+      "at": "2026-11-29T06:15:23Z",
+      "event": "record-review",
+      "stage": "deep",
+      "status": "in_progress",
+      "verdict": "reject"
+    },
+    {
+      "at": "2026-11-29T06:15:32Z",
+      "code_tree_sha256": "025cdc7152fff9c402e4ee3657e9f5495b43f6aca4cf80cb194f9d89ca2d2c1d",
+      "event": "shard-passed",
+      "shard": "receipts",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-11-29T06:15:32Z",
+      "event": "resolve-finding",
+      "finding_id": "receipt-lock-permissions-break-routing-report"
     }
   ],
   "issue_number": null,
@@ -3338,6 +3456,26 @@
       "reviewer": "chatgpt-codex-connector@5fb3a25",
       "stage": "cloud",
       "verdict": "reject"
+    },
+    {
+      "at": "2026-11-29T06:11:31Z",
+      "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
+      "code_tree_sha256": "6d30029413f1cd5f2a37197d1fe7419f463c4ec5c182af95eedf5f34d2bb260e",
+      "contract_revision": 2,
+      "oracle_mismatch_ids": [],
+      "reviewer": "chatgpt-codex-connector@842b7a0 (1 P2 deferred to #27 per owner triage rule)",
+      "stage": "cloud",
+      "verdict": "pass"
+    },
+    {
+      "at": "2026-11-29T06:15:23Z",
+      "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
+      "code_tree_sha256": "6d30029413f1cd5f2a37197d1fe7419f463c4ec5c182af95eedf5f34d2bb260e",
+      "contract_revision": 2,
+      "oracle_mismatch_ids": [],
+      "reviewer": "gpt-6.2-astra@842b7a0-p1-only",
+      "stage": "deep",
+      "verdict": "reject"
     }
   ],
   "run_id": "autoloop-recursive-20261128",
@@ -3356,7 +3494,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "f378220a75ea4bf9d93cadafca1ec1e78699874d",
-      "passed_code_tree_sha256": "6d30029413f1cd5f2a37197d1fe7419f463c4ec5c182af95eedf5f34d2bb260e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
@@ -3371,7 +3509,7 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "f378220a75ea4bf9d93cadafca1ec1e78699874d",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/admission"
@@ -3391,7 +3529,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "28206d7835d795b86ac0c40e81e5895afc769a32",
-      "passed_code_tree_sha256": "6d30029413f1cd5f2a37197d1fe7419f463c4ec5c182af95eedf5f34d2bb260e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
@@ -3406,7 +3544,7 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "28206d7835d795b86ac0c40e81e5895afc769a32",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/integration"
@@ -3422,7 +3560,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "94e7ddbe7e3f30e8745867dc76a5b2887782ad0d",
-      "passed_code_tree_sha256": "6d30029413f1cd5f2a37197d1fe7419f463c4ec5c182af95eedf5f34d2bb260e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
@@ -3437,7 +3575,7 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "94e7ddbe7e3f30e8745867dc76a5b2887782ad0d",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/profile"
@@ -3453,7 +3591,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "4121b1331113911aeb1112fcb85910577bc9bd23",
-      "passed_code_tree_sha256": "6d30029413f1cd5f2a37197d1fe7419f463c4ec5c182af95eedf5f34d2bb260e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
@@ -3468,7 +3606,7 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "4121b1331113911aeb1112fcb85910577bc9bd23",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/proofs"
@@ -3484,7 +3622,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "17a77d8809ed0aa28c32fc5db459b898ef63cf41",
-      "passed_code_tree_sha256": "6d30029413f1cd5f2a37197d1fe7419f463c4ec5c182af95eedf5f34d2bb260e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
@@ -3499,7 +3637,7 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "17a77d8809ed0aa28c32fc5db459b898ef63cf41",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/rdocs"
@@ -3515,16 +3653,16 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "5800e686c9c7ec00539996d9ff591404401925fb",
-      "passed_code_tree_sha256": "6d30029413f1cd5f2a37197d1fe7419f463c4ec5c182af95eedf5f34d2bb260e",
+      "last_green_sha": "03749afa01dea25f5e5768f16ba49d0ea0c13d01",
+      "passed_code_tree_sha256": "025cdc7152fff9c402e4ee3657e9f5495b43f6aca4cf80cb194f9d89ca2d2c1d",
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
-        "policy_shas": {
-          "proofs": "4121b1331113911aeb1112fcb85910577bc9bd23"
-        },
-        "sha256": "033bd9acc97ced09931b20c987599577417aa727599ea4b50ce61c3b5732bccd",
+        "policy_shas": {},
+        "sha256": "5cba0756412a71bbe712cac4a78d0c93870f1df40c4b5714ca06d14bccb54351",
         "static_lint": {
+          "base_counts": {},
+          "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
           "head_counts": {},
           "warning_count": 0
         }
@@ -3532,7 +3670,7 @@
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "status": "passed",
-      "trusted_policy_pass_sha": "5800e686c9c7ec00539996d9ff591404401925fb",
+      "trusted_policy_pass_sha": "03749afa01dea25f5e5768f16ba49d0ea0c13d01",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/receipts"
     },
@@ -3547,7 +3685,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "43f046ce93d1c5e155ba463f24084f7495f92bf2",
-      "passed_code_tree_sha256": "6d30029413f1cd5f2a37197d1fe7419f463c4ec5c182af95eedf5f34d2bb260e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
@@ -3562,7 +3700,7 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "43f046ce93d1c5e155ba463f24084f7495f92bf2",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/supervision"
@@ -3578,7 +3716,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "6812114c51321cf4a734da7f2df9e1d947ebd119",
-      "passed_code_tree_sha256": "6d30029413f1cd5f2a37197d1fe7419f463c4ec5c182af95eedf5f34d2bb260e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "0e5ab4a23da80728b6e82f0bf1b60d91206af78b",
         "fast_check_ran": true,
@@ -3593,13 +3731,13 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "6812114c51321cf4a734da7f2df9e1d947ebd119",
       "worker_strikes": 0,
       "worktree_path": "/root/gate/wt/verification"
     }
   },
-  "status": "awaiting_cloud_review",
+  "status": "in_progress",
   "total_attempts": 0,
-  "updated_at": "2026-11-29T06:05:46Z"
+  "updated_at": "2026-11-29T06:15:32Z"
 }
