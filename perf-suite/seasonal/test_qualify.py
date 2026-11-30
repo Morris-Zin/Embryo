@@ -943,6 +943,16 @@ class QualifyEntryPointTests(unittest.TestCase):
             })
             with self.assertRaisesRegex(ValueError, "do not cover"):
                 guest_resources.summarize(path, [start, {**end, "at": "1970-01-01T00:00:16Z"}])
+            for field, value in (
+                ("at", float("nan")), ("at", True), ("memory_bytes", -1),
+                ("memory_bytes", float("inf")), ("swap_bytes", -1), ("cpu_usec", 1002000.5),
+                ("oom", -1), ("oom_kill", False),
+            ):
+                with self.subTest(field=field, value=value):
+                    invalid = [*samples[:2], {**samples[2], field: value}, *samples[3:]]
+                    path.write_text("".join(json.dumps(row) + "\n" for row in invalid), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, field):
+                        guest_resources.summarize(path, [start, end])
             samples[2]["cpu_usec"] = 1000
             path.write_text("".join(json.dumps(row) + "\n" for row in samples), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "counters reset"):
