@@ -419,9 +419,79 @@ export component FrappeListView inherits Rectangle {
     property <length> right-rail-width: 138px;
     property <length> row-width: root.content-width - 2 * root.row-inset;
     property <length> level-left-width: root.row-width - root.right-rail-width;
-    property <length> column-width: min(400px, max(50px, (root.level-left-width - 15px * max(1, root.columns.length)) / max(1, root.columns.length)));
+    // oracle flex contract (apply_column_widths / list.scss): columns pinned by
+    // declarative DocField.width metadata render fixed (`flex: 0 0 <width>px`);
+    // unpinned columns share the remaining level width equally (`flex: 1`).
+    property <length> fixed-width-sum:
+            + (root.columns.length > 0 && root.columns[0].width > 0px ? root.columns[0].width : 0px)
+            + + (root.columns.length > 1 && root.columns[1].width > 0px ? root.columns[1].width : 0px)
+            + + (root.columns.length > 2 && root.columns[2].width > 0px ? root.columns[2].width : 0px)
+            + + (root.columns.length > 3 && root.columns[3].width > 0px ? root.columns[3].width : 0px)
+            + + (root.columns.length > 4 && root.columns[4].width > 0px ? root.columns[4].width : 0px)
+            + + (root.columns.length > 5 && root.columns[5].width > 0px ? root.columns[5].width : 0px)
+            + + (root.columns.length > 6 && root.columns[6].width > 0px ? root.columns[6].width : 0px)
+            + + (root.columns.length > 7 && root.columns[7].width > 0px ? root.columns[7].width : 0px)
+            + + (root.columns.length > 8 && root.columns[8].width > 0px ? root.columns[8].width : 0px)
+            + + (root.columns.length > 9 && root.columns[9].width > 0px ? root.columns[9].width : 0px)
+            + + (root.columns.length > 10 && root.columns[10].width > 0px ? root.columns[10].width : 0px)
+            + + (root.columns.length > 11 && root.columns[11].width > 0px ? root.columns[11].width : 0px)
+            + + (root.columns.length > 12 && root.columns[12].width > 0px ? root.columns[12].width : 0px)
+            + + (root.columns.length > 13 && root.columns[13].width > 0px ? root.columns[13].width : 0px)
+            + + (root.columns.length > 14 && root.columns[14].width > 0px ? root.columns[14].width : 0px)
+            + + (root.columns.length > 15 && root.columns[15].width > 0px ? root.columns[15].width : 0px)
+            + + (root.columns.length > 16 && root.columns[16].width > 0px ? root.columns[16].width : 0px)
+            + + (root.columns.length > 17 && root.columns[17].width > 0px ? root.columns[17].width : 0px)
+            + + (root.columns.length > 18 && root.columns[18].width > 0px ? root.columns[18].width : 0px)
+            + + (root.columns.length > 19 && root.columns[19].width > 0px ? root.columns[19].width : 0px);
+    property <int> flex-column-count: 0
+            + (root.columns.length > 0 && root.columns[0].width <= 0px ? 1 : 0)
+            + + (root.columns.length > 1 && root.columns[1].width <= 0px ? 1 : 0)
+            + + (root.columns.length > 2 && root.columns[2].width <= 0px ? 1 : 0)
+            + + (root.columns.length > 3 && root.columns[3].width <= 0px ? 1 : 0)
+            + + (root.columns.length > 4 && root.columns[4].width <= 0px ? 1 : 0)
+            + + (root.columns.length > 5 && root.columns[5].width <= 0px ? 1 : 0)
+            + + (root.columns.length > 6 && root.columns[6].width <= 0px ? 1 : 0)
+            + + (root.columns.length > 7 && root.columns[7].width <= 0px ? 1 : 0)
+            + + (root.columns.length > 8 && root.columns[8].width <= 0px ? 1 : 0)
+            + + (root.columns.length > 9 && root.columns[9].width <= 0px ? 1 : 0)
+            + + (root.columns.length > 10 && root.columns[10].width <= 0px ? 1 : 0)
+            + + (root.columns.length > 11 && root.columns[11].width <= 0px ? 1 : 0)
+            + + (root.columns.length > 12 && root.columns[12].width <= 0px ? 1 : 0)
+            + + (root.columns.length > 13 && root.columns[13].width <= 0px ? 1 : 0)
+            + + (root.columns.length > 14 && root.columns[14].width <= 0px ? 1 : 0)
+            + + (root.columns.length > 15 && root.columns[15].width <= 0px ? 1 : 0)
+            + + (root.columns.length > 16 && root.columns[16].width <= 0px ? 1 : 0)
+            + + (root.columns.length > 17 && root.columns[17].width <= 0px ? 1 : 0)
+            + + (root.columns.length > 18 && root.columns[18].width <= 0px ? 1 : 0)
+            + + (root.columns.length > 19 && root.columns[19].width <= 0px ? 1 : 0);
+    property <length> column-width: min(400px, max(50px, (root.level-left-width - root.fixed-width-sum - 15px * max(1, root.columns.length)) / max(1, root.flex-column-count)));
+    // oracle dense-list behavior: when the natural column widths exceed the
+    // level width the columns compress proportionally with ellipsis truncation
+    // (dense financial rows squeeze into view) instead of overflowing.
+    property <length> natural-sum:
+            (root.columns.length > 0 ? (root.columns[0].width > 0px ? root.columns[0].width : root.column-width) : 0px)
+            + (root.columns.length > 1 ? (root.columns[1].width > 0px ? root.columns[1].width : root.column-width) : 0px)
+            + (root.columns.length > 2 ? (root.columns[2].width > 0px ? root.columns[2].width : root.column-width) : 0px)
+            + (root.columns.length > 3 ? (root.columns[3].width > 0px ? root.columns[3].width : root.column-width) : 0px)
+            + (root.columns.length > 4 ? (root.columns[4].width > 0px ? root.columns[4].width : root.column-width) : 0px)
+            + (root.columns.length > 5 ? (root.columns[5].width > 0px ? root.columns[5].width : root.column-width) : 0px)
+            + (root.columns.length > 6 ? (root.columns[6].width > 0px ? root.columns[6].width : root.column-width) : 0px)
+            + (root.columns.length > 7 ? (root.columns[7].width > 0px ? root.columns[7].width : root.column-width) : 0px)
+            + (root.columns.length > 8 ? (root.columns[8].width > 0px ? root.columns[8].width : root.column-width) : 0px)
+            + (root.columns.length > 9 ? (root.columns[9].width > 0px ? root.columns[9].width : root.column-width) : 0px)
+            + (root.columns.length > 10 ? (root.columns[10].width > 0px ? root.columns[10].width : root.column-width) : 0px)
+            + (root.columns.length > 11 ? (root.columns[11].width > 0px ? root.columns[11].width : root.column-width) : 0px)
+            + (root.columns.length > 12 ? (root.columns[12].width > 0px ? root.columns[12].width : root.column-width) : 0px)
+            + (root.columns.length > 13 ? (root.columns[13].width > 0px ? root.columns[13].width : root.column-width) : 0px)
+            + (root.columns.length > 14 ? (root.columns[14].width > 0px ? root.columns[14].width : root.column-width) : 0px)
+            + (root.columns.length > 15 ? (root.columns[15].width > 0px ? root.columns[15].width : root.column-width) : 0px)
+            + (root.columns.length > 16 ? (root.columns[16].width > 0px ? root.columns[16].width : root.column-width) : 0px)
+            + (root.columns.length > 17 ? (root.columns[17].width > 0px ? root.columns[17].width : root.column-width) : 0px)
+            + (root.columns.length > 18 ? (root.columns[18].width > 0px ? root.columns[18].width : root.column-width) : 0px)
+            + (root.columns.length > 19 ? (root.columns[19].width > 0px ? root.columns[19].width : root.column-width) : 0px);
+    property <float> fit-scale: root.natural-sum + 15px * max(1, root.columns.length) > root.level-left-width && root.natural-sum > 0px ? (root.level-left-width - 15px * max(1, root.columns.length)) / root.natural-sum : 1.0;
     function width-at(index: int) -> length {
-        return index < root.columns.length && root.columns[index].width > 0px ? root.columns[index].width : root.column-width;
+        return (index < root.columns.length && root.columns[index].width > 0px ? min(400px, max(50px, root.columns[index].width)) : root.column-width) * root.fit-scale;
     }
     property <length> natural-left-width:
             + (root.columns.length > 0 ? root.width-at(0) : 0px)

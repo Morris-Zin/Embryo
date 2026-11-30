@@ -4173,6 +4173,17 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     app.set_frappe_nav_items(slint_model(
         nav_rows.into_iter().map(|(item, _)| item).collect(),
     ));
+    // oracle architecture: DocField.width declarative metadata pins a column as
+    // fixed flex-basis (`cint(col.df.width)` -> `flex: 0 0 <width>px`, clamped
+    // 50..400 in apply_column_widths); unpinned columns share the remaining
+    // level width equally. The width string is already carried on the column
+    // model from the DocType metadata; clamp it the same way here.
+    let mut columns = columns;
+    for column in columns.iter_mut() {
+        if column.width > 0.0 {
+            column.width = column.width.clamp(50.0, 400.0);
+        }
+    }
     app.set_frappe_list_columns(slint_model(columns));
     app.set_frappe_list_rows(slint_model(rows));
     app.set_frappe_list_cells(slint_model(cells));
