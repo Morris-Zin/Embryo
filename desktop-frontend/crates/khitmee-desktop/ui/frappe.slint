@@ -476,7 +476,7 @@ export component FrappeListView inherits Rectangle {
         refresh-action := FrappeButton { x: more-action.x - 38px; y: 10px; width: 28px; text: "↻"; }
         list-action := FrappeButton { x: refresh-action.x - 136px; y: 10px; width: 126px; text: "☰  List View  ⌄"; }
 
-        Rectangle { x: 296px; y: 58px; width: parent.width - 330px; height: 54px; background: FrappeTokens.surface; }
+        Rectangle { x: 296px; y: 62px; width: parent.width - 330px; height: 54px; background: FrappeTokens.surface; }
         for filter in root.filters: FrappeInput {
             visible: !filter.is-check;
             x: filter.x; y: filter.y; width: filter.width; height: 28px;
@@ -505,13 +505,13 @@ export component FrappeListView inherits Rectangle {
             border-radius: 8px;
             Image { x: 9px; y: 6px; width: 16px; height: 16px; source: filter.operator-icon; }
         }
-        filter-button := FrappeButton { x: parent.width - 259px; y: 58px; width: 76px; text: "Filter"; }
+        filter-button := FrappeButton { x: parent.width - 259px; y: 62px; width: 76px; text: "Filter"; }
         if root.active-filter-count > 0: Rectangle { x: filter-button.x + 52px; y: 67px; width: 18px; height: 18px; border-radius: 9px; background: FrappeTokens.muted-bg; }
         if root.active-filter-count > 0: Text { x: filter-button.x + 52px; y: 67px; width: 18px; height: 18px; text: root.active-filter-count; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 11px; font-weight: 500; horizontal-alignment: center; vertical-alignment: center; accessible-role: text; accessible-label: root.active-filter-count; }
-        Rectangle { x: parent.width - 173px; y: 58px; width: 148px; height: 28px; border-radius: 6px; border-width: 1px; border-color: FrappeTokens.border; background: FrappeTokens.surface; }
-        Rectangle { x: parent.width - 173px; y: 58px; width: 28px; height: 28px; border-width: 1px; border-color: FrappeTokens.border; }
-        Text { x: parent.width - 173px; y: 58px; width: 28px; height: 28px; text: "↓"; color: FrappeTokens.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
-        Text { x: parent.width - 145px; y: 58px; width: 118px; height: 28px; text: "Created On  ⌄"; color: FrappeTokens.text; font-family: "Inter"; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
+        Rectangle { x: parent.width - 173px; y: 62px; width: 148px; height: 28px; border-radius: 6px; border-width: 1px; border-color: FrappeTokens.border; background: FrappeTokens.surface; }
+        Rectangle { x: parent.width - 173px; y: 62px; width: 28px; height: 28px; border-width: 1px; border-color: FrappeTokens.border; }
+        Text { x: parent.width - 173px; y: 62px; width: 28px; height: 28px; text: "↓"; color: FrappeTokens.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+        Text { x: parent.width - 145px; y: 62px; width: 118px; height: 28px; text: "Created On  ⌄"; color: FrappeTokens.text; font-family: "Inter"; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
         Rectangle { x: 296px; y: root.table-top; width: root.natural-row-width; height: 30px; border-radius: 8px; background: FrappeTokens.control-bg; }
         Rectangle { x: 311px; y: root.table-top + 8px; width: 14px; height: 14px; border-radius: 3px; border-width: 1px; border-color: FrappeTokens.checkbox-border; background: FrappeTokens.surface; }
         for column[index] in root.columns: Rectangle {
@@ -621,11 +621,11 @@ export component FrappeTreeView inherits Rectangle {
         view-action := FrappeButton { x: refresh-action.x - 76px; y: 10px; width: 68px; text: "View  ⌄"; }
         tree-action := FrappeButton { x: view-action.x - 142px; y: 10px; width: 134px; text: "☷  Tree View  ⌄"; accessible-name: "Tree View"; }
 
-        FrappeInput { x: 296px; y: 58px; width: 209px; height: 28px; filled: true; placeholder-text: "ID"; }
-        if root.company != "": FrappeInput { x: 517px; y: 58px; width: 209px; height: 28px; filled: true; text: root.company; read-only: true; }
+        FrappeInput { x: 296px; y: 62px; width: 209px; height: 28px; filled: true; placeholder-text: "ID"; }
+        if root.company != "": FrappeInput { x: 517px; y: 62px; width: 209px; height: 28px; filled: true; text: root.company; read-only: true; }
         Rectangle { x: 738px; y: 68px; width: 14px; height: 14px; border-radius: 3px; border-width: 1px; border-color: FrappeTokens.checkbox-border; background: FrappeTokens.surface; }
-        Text { x: 760px; y: 58px; width: 220px; height: 28px; text: "Show all (including disabled)"; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 13px; font-weight: 500; vertical-alignment: center; }
-        FrappeButton { x: parent.width - 180px; y: 58px; width: 154px; text: "Expand/Collapse  ⌄"; accessible-name: "Expand/Collapse"; }
+        Text { x: 760px; y: 62px; width: 220px; height: 28px; text: "Show all (including disabled)"; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 13px; font-weight: 500; vertical-alignment: center; }
+        FrappeButton { x: parent.width - 180px; y: 62px; width: 154px; text: "Expand/Collapse  ⌄"; accessible-name: "Expand/Collapse"; }
         Rectangle { x: 296px; y: 110px; width: parent.width - 321px; height: 1px; background: FrappeTokens.subtle-line; }
 
         tree-scroll := Flickable {
@@ -766,7 +766,7 @@ export component FrappeFormView inherits Rectangle {
         }
         if root.tabs.length > 0: Rectangle { x: 296px; y: 48px + root.banner-offset; width: parent.width - 296px; height: 42px; border-color: FrappeTokens.border; border-width: 1px; }
         for tab[index] in root.tabs: Rectangle {
-            x: tab.x - 296px + 296px; y: 58px + root.banner-offset; width: tab.width; height: 30px;
+            x: tab.x - 296px + 296px; y: 62px + root.banner-offset; width: tab.width; height: 30px;
             border-color: tab.active ? FrappeTokens.text-strong : transparent;
             border-width: tab.active ? 2px : 0px;
             accessible-role: AccessibleRole.tab;
@@ -775,7 +775,7 @@ export component FrappeFormView inherits Rectangle {
             Text { width: parent.width; height: 24px; text: tab.label; color: tab.active ? FrappeTokens.text-strong : FrappeTokens.text; font-family: "Inter"; font-size: 13px; font-weight: tab.active ? 500 : 420; horizontal-alignment: center; }
         }
         Rectangle { visible: root.show-sidebar; x: 897px; y: 48px; width: 283px; height: root.height - 48px; background: FrappeTokens.surface; border-color: FrappeTokens.border; border-width: 1px; }
-        Text { visible: root.show-sidebar; x: 912px; y: 58px + (root.show-avatar ? 110px : 0px); width: 178px; text: root.document-title; accessible-role: text; accessible-label: root.document-title; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 16px; font-weight: 600; overflow: elide; }
+        Text { visible: root.show-sidebar; x: 912px; y: 62px + (root.show-avatar ? 110px : 0px); width: 178px; text: root.document-title; accessible-role: text; accessible-label: root.document-title; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 16px; font-weight: 600; overflow: elide; }
         Text { visible: root.show-sidebar; x: 912px; y: 94px + (root.show-avatar ? 110px : 0px); width: 235px; text: root.document-name == root.document-title ? "" : root.document-name; accessible-role: text; accessible-label: root.document-name; color: FrappeTokens.disabled-border; font-family: "Inter"; font-size: 13px; overflow: elide; }
         Image { visible: root.show-sidebar; x: 1098px; y: 68px + (root.show-avatar ? 110px : 0px); width: 16px; height: 16px; source: root.edit-icon; }
         Rectangle { visible: root.show-sidebar; x: 897px; y: 132px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 283px; height: 1px; background: FrappeTokens.border; }
@@ -785,8 +785,8 @@ export component FrappeFormView inherits Rectangle {
         Image { visible: root.show-sidebar; x: 912px; y: 197px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 15px; height: 15px; source: root.attachment-icon; }
         Image { visible: root.show-sidebar; x: 912px; y: 240px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 15px; height: 15px; source: root.tag-icon; }
         Image { visible: root.show-sidebar; x: 912px; y: 283px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 15px; height: 15px; source: root.share-icon; }
-        if root.show-avatar: Rectangle { visible: root.show-sidebar; x: 910px; y: 58px; width: 80px; height: 80px; border-radius: 8px; background: FrappeTokens.muted-bg; }
-        if root.show-avatar: Text { visible: root.show-sidebar; x: 910px; y: 58px; width: 80px; height: 80px; text: root.avatar-text; color: FrappeTokens.disabled-border; font-family: "Inter"; font-size: 30px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+        if root.show-avatar: Rectangle { visible: root.show-sidebar; x: 910px; y: 62px; width: 80px; height: 80px; border-radius: 8px; background: FrappeTokens.muted-bg; }
+        if root.show-avatar: Text { visible: root.show-sidebar; x: 910px; y: 62px; width: 80px; height: 80px; text: root.avatar-text; color: FrappeTokens.disabled-border; font-family: "Inter"; font-size: 30px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
         Text { visible: root.show-sidebar; x: 934px; y: 152px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 120px; height: 20px; text: "Assign"; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; }
         Text { visible: root.show-sidebar; x: 1138px; y: 150px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 20px; height: 20px; text: "+"; color: FrappeTokens.text; font-size: 16px; horizontal-alignment: center; }
         Text { visible: root.show-sidebar; x: 934px; y: 195px + (root.show-avatar ? 126px : 0px) + root.sidebar-compact; width: 120px; height: 20px; text: "Attachments"; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; }

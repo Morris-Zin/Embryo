@@ -4091,14 +4091,14 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     app.set_frappe_count_text(format!("{} of {}", rows.len(), total_text).into());
     app.set_frappe_show_load_more(rows.len() < total_count as usize);
     let mut filter_x = 296.0;
-    let mut filter_y = 58.0;
+    let mut filter_y = 62.0;
     let mut filter_bottom: f32 = 84.0;
     let filter_fields = frappe_filter_definition(&meta)
         .iter()
         .map(|(key, label, fieldtype)| {
             if filter_x + 170.0 > 880.0 {
                 filter_x = 296.0;
-                filter_y += 44.0;
+                filter_y += 39.5;
             }
             filter_bottom = filter_bottom.max(filter_y + 28.0);
             let field = FrappeFilterField {
@@ -4135,7 +4135,7 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         state.frappe_filter_signature = filter_signature;
         app.set_frappe_filter_fields(slint_model(filter_fields));
     }
-    app.set_frappe_table_top(filter_bottom + 17.0);
+    app.set_frappe_table_top(filter_bottom + 17.5);
     let sidebar_items = {
         let app_name = frappe_app_for_shell(boot.as_ref(), &module);
         frappe_sidebar_nav_items(boot.as_ref(), &module, &doctype, |icon_name| {
