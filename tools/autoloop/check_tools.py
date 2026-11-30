@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 import concurrent.futures
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import runpy
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import types
 from threading import current_thread
 from time import monotonic
 from typing import Any
@@ -35,12 +37,13 @@ def _adapter_args(action: str, tooling: Path, worktree: Path) -> list[str]:
 def verify_with_trusted_tooling(
     tooling: Path, worktree: Path, repo: Path, run_id: str, *,
     shard_id: str | None, base_ref: str | None, head_sha: str, lint_base_sha: str,
+    uses_stack_contract: bool = False,
 ) -> dict[str, Any]:
     from autoloop.guard import GuardError
 
     request = {
         "run_id": run_id, "shard_id": shard_id, "base_ref": base_ref, "head_ref": head_sha,
-        "lint_base_sha": lint_base_sha,
+        "lint_base_sha": lint_base_sha, "uses_stack_contract": uses_stack_contract,
     }
     proc = subprocess.run(
         [*_adapter_args("verify", tooling, worktree), str(repo)], cwd=tooling,
@@ -172,6 +175,50 @@ def _trusted_modules(tooling: Path):
     return guard, static_rules
 
 
+def _load_coordinator_module(fullname: str, path: Path) -> None:
+    spec = importlib.util.spec_from_file_location(fullname, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load trusted coordinator module {fullname}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[fullname] = module
+    spec.loader.exec_module(module)
+    package_name, _, module_name = fullname.rpartition(".")
+    package = sys.modules.get(package_name)
+    if package is not None:
+        setattr(package, module_name, module)
+
+
+def _ensure_stack_proof_importable() -> None:
+    try:
+        importlib.import_module("autoloop.stack_model")
+        importlib.import_module("autoloop.stack_proof")
+        return
+    except ModuleNotFoundError as exc:
+        if exc.name not in {
+            "autoloop.stack_model",
+            "autoloop.stack_proof",
+            "autoloop.verification",
+            "autoloop.verification.digests",
+            "autoloop.verification.schemas",
+        }:
+            raise
+
+    package = sys.modules.get("autoloop")
+    coordinator_dir = Path(__file__).resolve().parent
+    if package is None or not (coordinator_dir / "stack_proof.py").is_file():
+        raise ImportError("trusted stack resolver is unavailable")
+    verification_name = "autoloop.verification"
+    if verification_name not in sys.modules:
+        verification = types.ModuleType(verification_name)
+        verification.__path__ = [str(coordinator_dir / "verification")]
+        sys.modules[verification_name] = verification
+        setattr(package, "verification", verification)
+    for name in ("stack_model", "stack_proof"):
+        fullname = f"autoloop.{name}"
+        if fullname not in sys.modules:
+            _load_coordinator_module(fullname, coordinator_dir / f"{name}.py")
+
+
 def _shard_lint_violations(violations, base_counts, changed_paths):
     counts = Counter(violation.rule_id for violation in violations)
     increased = {rule for rule, count in counts.items() if count > base_counts.get(rule, 0)}
@@ -191,6 +238,8 @@ def _format_violation(violation) -> str:
 def verify_checked_tree(guard, target: Path, repo: Path, request: dict[str, Any]) -> dict[str, Any]:
     guard.assert_clean_worktree_for_check(target, run_id=request["run_id"])
     lint_base_sha = request.pop("lint_base_sha")
+    if request.pop("uses_stack_contract", False):
+        _ensure_stack_proof_importable()
     if request["shard_id"] is None:
         result = guard.verify_untampered(repo, git_repo=target, **request)
         return {**result, "static_lint": {"head_counts": {}, "warning_count": 0}, "lint_scope": None}
