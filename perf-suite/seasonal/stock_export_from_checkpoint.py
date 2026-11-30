@@ -63,7 +63,7 @@ def write_stock_export(checkpoint_path, complete, fixture_sha, output, filters_o
             require(count == expected_rows, "native stock artifact row count mismatch")
             rows_hash.update(b"]")
             require(rows_hash.hexdigest() == checkpoint.get("rows_sha256"), "native stock rows sha256 mismatch")
-        filters_path.write_text(json.dumps(filters, indent=2) + "\n", encoding="utf-8")
+        filters_path.write_text(json.dumps({**filters, "actor_user": actor}, indent=2) + "\n", encoding="utf-8")
         csv_path.chmod(0o600)
         filters_path.chmod(0o600)
         csv_path.replace(output)

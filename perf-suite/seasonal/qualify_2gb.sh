@@ -61,7 +61,7 @@ Options:
                                                 Steady evidence must report order_scope=source-ledger-matched
                                                Steady receipts include app_commit_sha and fixture_sha256 from the oracle run
                                                For steady runs, write the native export and its filters to
-                                               ORACLE_STOCK_CSV and ORACLE_STOCK_CSV_FILTERS for comparison
+                                               ORACLE_STOCK_CSV and ORACLE_STOCK_CSV_FILTERS (filters and actor_user)
                                                Use stock_export_from_checkpoint.py with a fresh native detail checkpoint
   --cgroup-parent PATH                          ADR parent cgroup to attest (default /sys/fs/cgroup/khitmeeperf.slice)
   --environment-attestation PATH                Owner-attested host environment JSON

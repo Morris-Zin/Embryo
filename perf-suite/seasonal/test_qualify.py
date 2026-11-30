@@ -803,12 +803,13 @@ class QualifyEntryPointTests(unittest.TestCase):
     def test_steady_export_comparison_must_cover_the_measured_csv_and_window(self):
         module = self.decision_module()
         digest = "a" * 64
-        start = {"event": "export_start", "export_cycle": "cold-1", "at": "2026-11-29T15:00:01Z"}
+        actor = "exporter@example.invalid"
+        start = {"event": "export_start", "export_cycle": "cold-1", "actor_user": actor, "at": "2026-11-29T15:00:01Z"}
         complete = {
             "event": "export_complete", "export_cycle": "cold-1", "sha256": digest,
             "cold_enqueue": True, "body_bytes": 1234, "row_count": 50, "company": "Khit Me Distribution",
             "window_scope": "full_year", "window_from_date": "2025-11-27", "window_to_date": "2026-11-26",
-            "at": "2026-11-29T15:45:00Z",
+            "actor_user": actor, "at": "2026-11-29T15:45:00Z",
         }
         scheduled = {"event": "scheduled_load_start", "at": "2026-11-29T15:00:00Z"}
         measured_start = {"event": "measured_window_start", "at": "2026-11-29T14:59:55Z"}
@@ -817,6 +818,7 @@ class QualifyEntryPointTests(unittest.TestCase):
         receipt = {
             "schema_version": "original-export-csv-verification-v1",
             "passed": True, "header_exact": True, "row_count_exact": True,
+            "stock_actor_user": actor,
             "logical_comparison": {"passed": True, "currency_precision": 3},
             "actual_csv": {"sha256": digest, "bytes": 1234, "data_rows": 50},
             "expected_csv": {"sha256": "b" * 64, "bytes": 1230, "data_rows": 50},
@@ -832,6 +834,8 @@ class QualifyEntryPointTests(unittest.TestCase):
             {**receipt, "logical_comparison": {"passed": True, "currency_precision": 2}},
             {**receipt, "actual_csv": {"sha256": "b" * 64}},
             {**receipt, "expected_csv": {}},
+            {**receipt, "stock_actor_user": ""},
+            {**receipt, "stock_actor_user": "other@example.invalid"},
             {**receipt, "filters": {**receipt["filters"], "company": "Other Company"}},
             {**receipt, "filters": {**receipt["filters"], "to_date": "2026-11-25"}},
             {**receipt, "filters": {**receipt["filters"], "warehouse": "Other Warehouse"}},
@@ -840,7 +844,7 @@ class QualifyEntryPointTests(unittest.TestCase):
         self.assertFalse(module.cold_export_parity_ok(receipt, [*events, start])[0])
         for overrides in (
             {"export_cycle": "warm"}, {"cold_enqueue": False}, {"body_bytes": 1233}, {"row_count": 49},
-            {"at": "2026-11-29T16:00:01Z"},
+            {"at": "2026-11-29T16:00:01Z"}, {"actor_user": "other@example.invalid"},
         ):
             self.assertFalse(module.cold_export_parity_ok(receipt, [measured_start, scheduled, start, {**complete, **overrides}, measured_end])[0])
         early = {**start, "at": "2026-11-29T14:59:59Z"}
@@ -2096,6 +2100,7 @@ class FreshStockCsvTests(unittest.TestCase):
                 "from_date": "2025-11-30",
                 "to_date": "2026-11-29",
                 "group_by": "Invoice",
+                "actor_user": "exporter@example.invalid",
             }), encoding="utf-8")
             header = b"Item,Amount\r\n"
             detail = b'"Item\r\nname",1.234\r\n'
@@ -2115,6 +2120,8 @@ class FreshStockCsvTests(unittest.TestCase):
             receipt = json.loads(output.read_text(encoding="utf-8"))
             self.assertTrue(receipt["passed"])
             self.assertFalse(receipt["exact_bytes"])
+            self.assertEqual(receipt["stock_actor_user"], "exporter@example.invalid")
+            self.assertNotIn("actor_user", receipt["filters"])
             self.assertEqual(receipt["expected_csv"]["sha256"], sha256(stock.read_bytes()).hexdigest())
             self.assertEqual(receipt["actual_csv"], {
                 "sha256": sha256(candidate.read_bytes()).hexdigest(),

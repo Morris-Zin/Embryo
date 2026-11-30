@@ -144,6 +144,12 @@ def cold_export_parity_ok(receipt, events):
         return False, 'missing or failing issue-28 stock CSV comparison receipt'
     if comparison.get('currency_precision') != PINNED_EXPORT_CURRENCY_PRECISION:
         return False, 'stock CSV comparison did not use the pinned currency precision'
+    actor = complete.get('actor_user')
+    if (
+        not isinstance(actor, str) or not actor.strip()
+        or actor != start.get('actor_user') or actor != receipt.get('stock_actor_user')
+    ):
+        return False, 'stock CSV actor differs from the measured export or is missing'
     filters = receipt.get('filters') or {}
     if not complete.get('company') or filters.get('company') != complete['company']:
         return False, 'stock CSV comparison company differs from the measured export'
