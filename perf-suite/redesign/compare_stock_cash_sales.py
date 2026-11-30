@@ -80,7 +80,7 @@ def compare(capture, kernel):
             "median_kernel_round_trip_ms": statistics.median(row["kernel_round_trip_ms"] for row in group),
         }
     return {
-        "scope": "synthetic plain same-currency cash sales with uniform item valuation",
+        "scope": "synthetic plain same-currency cash sales with multiple FIFO cost layers",
         "committed": len(results),
         "insufficient_stock_rejections": len(cases) - 1 - len(results),
         "identical_kernel_replays": len(accepted),

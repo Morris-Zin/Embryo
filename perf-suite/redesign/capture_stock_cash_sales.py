@@ -10,7 +10,6 @@ from decimal import Decimal
 import frappe
 from frappe.utils import nowdate, nowtime
 
-
 COMPANY = "Khit Me Distribution"
 WAREHOUSE = "Shop 2 - KMD"
 CUSTOMER = "KM-CUST-0001"
@@ -33,6 +32,18 @@ def integer(value, scale=1):
     return int(exact)
 
 
+def positive_layers(encoded):
+    layers = []
+    for qty, rate in json.loads(encoded or "[]"):
+        if not qty:
+            continue
+        qty, cost = integer(qty), integer(rate, 100)
+        if min(qty, cost) <= 0:
+            raise ValueError("Expected positive FIFO opening layers")
+        layers.append({"qty": qty, "cost_cents": cost})
+    return layers
+
+
 def initial_items():
     prices = defaultdict(list)
     for row in frappe.db.get_all(
@@ -44,10 +55,11 @@ def initial_items():
         prices[row.item_code].append(row)
     items = frappe.db.sql(
         """
-        SELECT b.item_code, b.actual_qty, b.valuation_rate
+        SELECT b.item_code, b.actual_qty
         FROM `tabBin` b JOIN `tabItem` i ON i.name = b.item_code
         WHERE b.warehouse = %s AND b.item_code LIKE %s AND b.actual_qty >= 30 AND i.stock_uom = 'Nos'
           AND i.disabled = 0 AND i.is_stock_item = 1 AND i.has_batch_no = 0 AND i.has_serial_no = 0
+          AND i.valuation_method = 'FIFO'
         ORDER BY b.item_code
         """,
         (WAREHOUSE, ITEM_PREFIX + "%"),
@@ -74,17 +86,16 @@ def initial_items():
         )[0]
         try:
             qty = integer(item.actual_qty)
-            cost = integer(item.valuation_rate, 100)
             value = integer(latest.stock_value, 100)
             rate = integer(price.price_list_rate, 100)
-            layers = json.loads(latest.stock_queue or "[]")
-            uniform_cost = not layers or all(integer(layer[1], 100) == cost for layer in layers if layer[0])
+            layers = positive_layers(latest.stock_queue)
         except (ValueError, IndexError):
             continue
-        if uniform_cost and qty == latest.qty_after_transaction and qty * cost == value and min(rate, cost) > 0:
-            opening.append({"item_code": item.item_code, "qty": qty, "rate_cents": rate, "cost_cents": cost})
-    if len(opening) < 200:
-        raise RuntimeError(f"Expected 200 eligible opening items, found {len(opening)}")
+        if (rate > 0 and qty == latest.qty_after_transaction == sum(layer["qty"] for layer in layers)
+                and value == sum(layer["qty"] * layer["cost_cents"] for layer in layers)):
+            opening.append({"item_code": item.item_code, "rate_cents": rate, "layers": layers})
+    if len(opening) != 205 or any(len(item["layers"]) != 3 for item in opening):
+        raise RuntimeError(f"Expected 205 eligible items with three FIFO layers, found {len(opening)} items")
     return opening
 
 
@@ -92,11 +103,9 @@ def prepare_fixture():
     item_group = frappe.db.get_value("Item", "KM-00001", "item_group")
     if not item_group:
         raise RuntimeError("Expected the seasonal Item Group on the disposable clone")
-    stock_rows = []
     for index in range(205):
         code = f"{ITEM_PREFIX}{index:03}"
         price_cents = 125 + 17 * index
-        cost_cents = 65 + 11 * index
         frappe.get_doc({
             "doctype": "Item", "item_code": code, "item_name": code, "item_group": item_group,
             "stock_uom": "Nos", "is_stock_item": 1, "valuation_method": "FIFO",
@@ -105,16 +114,18 @@ def prepare_fixture():
             "doctype": "Item Price", "item_code": code, "price_list": PRICE_LIST,
             "uom": "Nos", "price_list_rate": price_cents / 100,
         }).insert()
-        stock_rows.append({
-            "item_code": code, "qty": 100, "t_warehouse": WAREHOUSE, "uom": "Nos",
-            "basic_rate": cost_cents / 100, "set_basic_rate_manually": 1,
+    for quantity, cost_change in [(7, 0), (11, 49), (35, 17)]:
+        stock_rows = [{
+            "item_code": f"{ITEM_PREFIX}{index:03}", "qty": quantity, "t_warehouse": WAREHOUSE,
+            "uom": "Nos", "basic_rate": (65 + 11 * index + cost_change) / 100,
+            "set_basic_rate_manually": 1,
+        } for index in range(205)]
+        stock_entry = frappe.get_doc({
+            "doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "purpose": "Material Receipt",
+            "company": COMPANY, "to_warehouse": WAREHOUSE, "items": stock_rows,
         })
-    stock_entry = frappe.get_doc({
-        "doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "purpose": "Material Receipt",
-        "company": COMPANY, "to_warehouse": WAREHOUSE, "items": stock_rows,
-    })
-    stock_entry.insert()
-    stock_entry.submit()
+        stock_entry.insert()
+        stock_entry.submit()
     frappe.db.commit()
 
 
@@ -155,7 +166,7 @@ def projection(doc):
         "Stock Ledger Entry",
         filters={"voucher_type": "Sales Invoice", "voucher_no": doc.name, "is_cancelled": 0},
         fields=["voucher_detail_no", "item_code", "warehouse", "actual_qty",
-                "qty_after_transaction", "stock_value_difference", "stock_value"],
+                "qty_after_transaction", "stock_value_difference", "stock_value", "stock_queue"],
     )
     by_detail = {m.voucher_detail_no: m for m in movements}
     if len(doc.items) != len(movements) or len(by_detail) != len(movements):
@@ -180,6 +191,7 @@ def projection(doc):
             "item_code": item.item_code, "qty_delta": integer(movement.actual_qty),
             "qty_after": qty_after, "value_delta_cents": integer(movement.stock_value_difference, 100),
             "value_after_cents": value_after,
+            "layers_after": positive_layers(movement.stock_queue),
         })
     journal = frappe.db.get_all(
         "GL Entry",
@@ -210,15 +222,21 @@ def run():
         prepare_fixture()
         opening = initial_items()
         randomizer = random.Random(81623)
-        codes = [item["item_code"] for item in opening]
+        codes = [item["item_code"] for item in opening[2:]]
         print(json.dumps({"type": "seed", "data": {
             "warehouse": WAREHOUSE, "actors": [ACTOR], "items": opening,
         }}), flush=True)
         frappe.set_user(ACTOR)
         for index, size in enumerate((10, 50, 200) * 4):
+            forced = []
+            if index == 0:
+                forced.append({"item_code": opening[0]["item_code"], "qty": 9})
+            elif index == 1:
+                forced.append({"item_code": opening[1]["item_code"], "qty": 53})
             lines = [
-                {"item_code": code, "qty": randomizer.randint(1, 3)} for code in randomizer.sample(codes, size)
-            ]
+                {"item_code": code, "qty": randomizer.randint(1, 3)}
+                for code in randomizer.sample(codes, size - len(forced))
+            ] + forced
             sale = {
                 "actor": ACTOR, "client_id": f"redesign-{index:03}", "warehouse": WAREHOUSE,
                 "customer": CUSTOMER, "lines": lines,
@@ -233,7 +251,7 @@ def run():
                 "native_wall_ms": wall_ms, "native_cpu_ms": cpu_ms,
                 "native_peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
             }), flush=True)
-        oversell = {"item_code": opening[-1]["item_code"], "qty": opening[-1]["qty"] + 1}
+        oversell = {"item_code": opening[1]["item_code"], "qty": 1}
         lines = [{"item_code": opening[0]["item_code"], "qty": 1}, oversell]
         try:
             post_sale(lines)

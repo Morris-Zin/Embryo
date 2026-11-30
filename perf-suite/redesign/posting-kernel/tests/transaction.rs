@@ -1,4 +1,6 @@
-use khitmee_posting_kernel::{Opening, OpeningItem, PostingError, Sale, SaleLine, Store};
+use khitmee_posting_kernel::{
+    Opening, OpeningItem, PostingError, Sale, SaleLine, StockLayer, Store,
+};
 use proptest::prelude::*;
 use std::sync::{Arc, Barrier};
 use tempfile::tempdir;
@@ -10,9 +12,11 @@ fn fixture(qty: i64) -> Opening {
         items: (0..2)
             .map(|i| OpeningItem {
                 item_code: i.to_string(),
-                qty,
                 rate_cents: 125 + i,
-                cost_cents: 83 + i,
+                layers: vec![StockLayer {
+                    qty,
+                    cost_cents: 83 + i,
+                }],
             })
             .collect(),
     }
@@ -87,12 +91,55 @@ proptest! {
             }
         }
     }
+
+    #[test]
+    fn fifo_matches_individual_unit_costs(
+        initial in prop::collection::vec((1_usize..6, 1_i64..10000), 1..9),
+        quantities in prop::collection::vec(1_usize..10, 1..25),
+    ) {
+        let mut store = Store::open(":memory:").unwrap();
+        let mut opening = fixture(1);
+        opening.items[0].layers = initial.iter().map(|&(qty, cost_cents)| {
+            StockLayer { qty: qty as i64, cost_cents }
+        }).collect();
+        store.seed(&opening).unwrap();
+        let unit_costs: Vec<_> = initial.into_iter().flat_map(|(n, cost)| vec![cost; n]).collect();
+        let mut offset = 0;
+        for (index, qty) in quantities.into_iter().enumerate() {
+            let result = store.submit(&sale("one", &index.to_string(), [qty as i64, 0]));
+            if offset + qty > unit_costs.len() {
+                prop_assert!(matches!(result, Err(PostingError::InsufficientStock(_))));
+                continue;
+            }
+            let next = offset + qty;
+            let receipt = result.unwrap();
+            let movement = &receipt.stock[0];
+            prop_assert_eq!(movement.value_delta_cents, -unit_costs[offset..next].iter().sum::<i64>());
+            prop_assert_eq!(movement.value_after_cents, unit_costs[next..].iter().sum::<i64>());
+            prop_assert_eq!(movement.qty_after, (unit_costs.len() - next) as i64);
+            let actual_remaining: Vec<_> = movement.layers_after.iter()
+                .flat_map(|layer| vec![layer.cost_cents; layer.qty as usize]).collect();
+            prop_assert_eq!(actual_remaining.as_slice(), &unit_costs[next..]);
+            offset = next;
+        }
+    }
 }
 
 #[test]
 fn failed_final_line_rolls_back_every_prior_line_and_preserves_sequence() {
     let mut store = Store::open(":memory:").unwrap();
-    store.seed(&fixture(10)).unwrap();
+    let mut opening = fixture(10);
+    opening.items[0].layers = vec![
+        StockLayer {
+            qty: 2,
+            cost_cents: 47,
+        },
+        StockLayer {
+            qty: 8,
+            cost_cents: 113,
+        },
+    ];
+    store.seed(&opening).unwrap();
     assert!(matches!(
         store.submit(&sale("one", "request", [9, 11])),
         Err(PostingError::InsufficientStock(_))
@@ -100,6 +147,8 @@ fn failed_final_line_rolls_back_every_prior_line_and_preserves_sequence() {
     let receipt = store.submit(&sale("one", "request", [10, 10])).unwrap();
     assert_eq!(receipt.sequence, 1);
     assert!(receipt.stock.iter().all(|row| row.qty_after == 0));
+    assert_eq!(receipt.stock[0].value_delta_cents, -998);
+    assert!(receipt.stock[0].layers_after.is_empty());
 }
 
 #[test]

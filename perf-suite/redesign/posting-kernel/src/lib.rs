@@ -23,6 +23,8 @@ pub enum PostingError {
     InsufficientStock(String),
     #[error("amount is outside the supported range")]
     Overflow,
+    #[error("stored inventory does not match its FIFO layers")]
+    InventoryState,
     #[error(transparent)]
     Database(#[from] rusqlite::Error),
     #[error(transparent)]
@@ -41,8 +43,14 @@ pub struct Opening {
 #[serde(deny_unknown_fields)]
 pub struct OpeningItem {
     pub item_code: String,
-    pub qty: i64,
     pub rate_cents: i64,
+    pub layers: Vec<StockLayer>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct StockLayer {
+    pub qty: i64,
     pub cost_cents: i64,
 }
 
@@ -88,6 +96,7 @@ pub struct StockMovement {
     pub qty_after: i64,
     pub value_delta_cents: i64,
     pub value_after_cents: i64,
+    pub layers_after: Vec<StockLayer>,
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -124,12 +133,13 @@ impl Store {
                  actor TEXT NOT NULL,
                  PRIMARY KEY (warehouse, actor)
              ) WITHOUT ROWID;
-             CREATE TABLE IF NOT EXISTS bin (
+             CREATE TABLE IF NOT EXISTS fifo_bin (
                  warehouse TEXT NOT NULL REFERENCES warehouse,
                  item_code TEXT NOT NULL,
                  qty INTEGER NOT NULL CHECK(qty >= 0),
                  rate_cents INTEGER NOT NULL CHECK(rate_cents > 0),
-                 cost_cents INTEGER NOT NULL CHECK(cost_cents > 0),
+                 value_cents INTEGER NOT NULL CHECK(value_cents >= 0),
+                 layers TEXT NOT NULL,
                  PRIMARY KEY (warehouse, item_code)
              ) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS committed_sale (
@@ -139,8 +149,16 @@ impl Store {
                  input TEXT NOT NULL,
                  receipt TEXT NOT NULL,
                  UNIQUE(actor, client_id)
-             );",
+            );",
         )?;
+        let old_schema: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'bin')",
+            [],
+            |row| row.get(0),
+        )?;
+        if old_schema {
+            return Err(PostingError::InventoryState);
+        }
         Ok(Self(conn))
     }
 
@@ -160,22 +178,37 @@ impl Store {
                 }
                 insert_grant.execute(params![opening.warehouse, actor])?;
             }
-            let mut insert_bin = tx.prepare_cached("INSERT INTO bin VALUES (?, ?, ?, ?, ?)")?;
+            let mut insert_bin =
+                tx.prepare_cached("INSERT INTO fifo_bin VALUES (?, ?, ?, ?, ?, ?)")?;
             for item in &opening.items {
-                if item.item_code.is_empty()
-                    || item.qty <= 0
-                    || item.rate_cents <= 0
-                    || item.cost_cents <= 0
-                {
+                if item.item_code.is_empty() || item.rate_cents <= 0 || item.layers.is_empty() {
                     return Err(PostingError::InvalidInput);
                 }
-                multiply(item.qty, item.cost_cents)?;
+                let (qty, value) =
+                    item.layers
+                        .iter()
+                        .try_fold((0_i64, 0_i64), |totals, layer| {
+                            if layer.qty <= 0 || layer.cost_cents <= 0 {
+                                return Err(PostingError::InvalidInput);
+                            }
+                            Ok((
+                                totals
+                                    .0
+                                    .checked_add(layer.qty)
+                                    .ok_or(PostingError::Overflow)?,
+                                totals
+                                    .1
+                                    .checked_add(multiply(layer.qty, layer.cost_cents)?)
+                                    .ok_or(PostingError::Overflow)?,
+                            ))
+                        })?;
                 insert_bin.execute(params![
                     opening.warehouse,
                     item.item_code,
-                    item.qty,
+                    qty,
                     item.rate_cents,
-                    item.cost_cents
+                    value,
+                    serde_json::to_string(&item.layers)?
                 ])?;
             }
         }
@@ -226,20 +259,24 @@ impl Store {
         let mut total_cost = 0_i64;
         {
             let mut read_bin = tx.prepare_cached(
-                "SELECT qty, rate_cents, cost_cents FROM bin WHERE warehouse = ? AND item_code = ?",
+                "SELECT qty, rate_cents, value_cents, layers
+                 FROM fifo_bin WHERE warehouse = ? AND item_code = ?",
             )?;
-            let mut update_bin =
-                tx.prepare_cached("UPDATE bin SET qty = ? WHERE warehouse = ? AND item_code = ?")?;
+            let mut update_bin = tx.prepare_cached(
+                "UPDATE fifo_bin SET qty = ?, value_cents = ?, layers = ?
+                 WHERE warehouse = ? AND item_code = ?",
+            )?;
             for line in &sale.lines {
                 if line.item_code.is_empty() || line.qty <= 0 || !seen.insert(&line.item_code) {
                     return Err(PostingError::InvalidInput);
                 }
-                let (prior_qty, rate_cents, cost_cents) = read_bin
+                let (prior_qty, rate_cents, prior_value, encoded_layers) = read_bin
                     .query_row(params![sale.warehouse, line.item_code], |row| {
                         Ok((
                             row.get::<_, i64>(0)?,
                             row.get::<_, i64>(1)?,
                             row.get::<_, i64>(2)?,
+                            row.get::<_, String>(3)?,
                         ))
                     })
                     .optional()?
@@ -249,14 +286,25 @@ impl Store {
                 }
                 let qty_after = prior_qty - line.qty;
                 let amount_cents = multiply(line.qty, rate_cents)?;
-                let line_cost = multiply(line.qty, cost_cents)?;
+                let mut layers_after: Vec<StockLayer> = serde_json::from_str(&encoded_layers)?;
+                let line_cost = consume_fifo(&mut layers_after, line.qty)?;
+                let value_after_cents = prior_value
+                    .checked_sub(line_cost)
+                    .filter(|value| *value >= 0)
+                    .ok_or(PostingError::InventoryState)?;
                 total_cents = total_cents
                     .checked_add(amount_cents)
                     .ok_or(PostingError::Overflow)?;
                 total_cost = total_cost
                     .checked_add(line_cost)
                     .ok_or(PostingError::Overflow)?;
-                update_bin.execute(params![qty_after, sale.warehouse, line.item_code])?;
+                update_bin.execute(params![
+                    qty_after,
+                    value_after_cents,
+                    serde_json::to_string(&layers_after)?,
+                    sale.warehouse,
+                    line.item_code
+                ])?;
                 lines.push(PostedLine {
                     item_code: line.item_code.clone(),
                     qty: line.qty,
@@ -268,7 +316,8 @@ impl Store {
                     qty_delta: -line.qty,
                     qty_after,
                     value_delta_cents: -line_cost,
-                    value_after_cents: multiply(qty_after, cost_cents)?,
+                    value_after_cents,
+                    layers_after,
                 });
             }
         }
@@ -317,4 +366,24 @@ impl Store {
 
 fn multiply(qty: i64, cents: i64) -> Result<i64, PostingError> {
     qty.checked_mul(cents).ok_or(PostingError::Overflow)
+}
+
+fn consume_fifo(layers: &mut Vec<StockLayer>, qty: i64) -> Result<i64, PostingError> {
+    let mut remaining = qty;
+    let mut cost = 0_i64;
+    let mut exhausted = 0;
+    for layer in layers.iter_mut() {
+        let taken = remaining.min(layer.qty);
+        cost = cost
+            .checked_add(multiply(taken, layer.cost_cents)?)
+            .ok_or(PostingError::Overflow)?;
+        layer.qty -= taken;
+        remaining -= taken;
+        exhausted += usize::from(layer.qty == 0);
+        if remaining == 0 {
+            layers.drain(..exhausted);
+            return Ok(cost);
+        }
+    }
+    Err(PostingError::InventoryState)
 }
