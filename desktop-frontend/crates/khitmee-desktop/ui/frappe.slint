@@ -237,6 +237,7 @@ export struct FrappeSectionBreak {
 
 export struct FrappeSection {
     label: string,
+    description: string,
     x: length,
     y: length,
     width: length,
@@ -978,16 +979,30 @@ export component FrappeFormView inherits Rectangle {
                 x: section-break.x - 296px; y: section-break.y - root.content-top; width: section-break.width; height: 1px;
                 background: FrappeTokens.border;
             }
-            for section in root.sections: Text {
-                x: section.x - 296px; y: section.y - root.content-top; width: section.width; height: 28px;
-                text: section.label;
-                accessible-role: text;
-                accessible-label: section.label;
-                color: FrappeTokens.text-strong;
-                font-family: "Inter";
-                font-size: 14px;
-                font-weight: 600;
-                vertical-alignment: center;
+            for section in root.sections: Rectangle {
+                x: section.x - 296px; y: section.y - root.content-top; width: section.width;
+                Text {
+                    x: 0px; y: 0px; width: parent.width; height: 28px;
+                    text: section.label;
+                    accessible-role: text;
+                    accessible-label: section.label;
+                    color: FrappeTokens.text-strong;
+                    font-family: "Inter";
+                    font-size: 14px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                if section.description != "": Text {
+                    x: 0px; y: 24px; width: parent.width + 340px;
+                    text: section.description;
+                    accessible-role: text;
+                    accessible-label: section.description;
+                    color: FrappeTokens.description-text;
+                    font-family: "Inter";
+                    font-size: 12px;
+                    font-weight: 420;
+                    wrap: word-wrap;
+                }
             }
             for field in root.fields: Rectangle {
                 x: field.x - 296px; y: field.y - root.content-top; width: field.width; height: field.height + 29px + field.desc-height;

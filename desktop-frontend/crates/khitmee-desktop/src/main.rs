@@ -4386,11 +4386,12 @@ fn frappe_build_timeline_entries(client: &ErpClient, doctype: &str, document: &s
     let created_rel = frappe_relative_time(document.get("creation"));
     let creation_iso = document.get("creation").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
     let modified_iso = document.get("modified").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
+    // oracle insertion order (form_timeline.js prepare_timeline_contents): creation first,
+    // then modified — the descending stable sort keeps created-before-edited on tied timestamps.
+    raw.push((format!("You created this · {}", created_rel), creation_iso, 0.0));
     if !modified_iso.is_empty() {
         raw.push((format!("You last edited this · {}", modified_rel), modified_iso.clone(), 0.0));
     }
-    raw.push((format!("You created this · {}", created_rel), creation_iso, 0.0));
-    // newest first by iso timestamp string (iso sorts lexicographically)
     raw.sort_by(|a, b| b.1.cmp(&a.1));
     let mut entries = Vec::new();
     let mut y = activity_y + 148.0;
@@ -4715,6 +4716,23 @@ fn frappe_eval_condition_expression(expression: &str, doc: &serde_json::Value) -
         }
     }
     frappe_truthy(Some(&frappe_condition_value(expression, doc)))
+}
+
+fn frappe_field_required(field: &serde_json::Value, doc: &serde_json::Value) -> bool {
+    if frappe_boolish(field.get("reqd")) {
+        return true;
+    }
+    // oracle semantics: mandatory_depends_on eval-expressions make the asterisk conditional
+    // on live document state (e.g. Onboarding Step module_onboarding when action == "Complete Onboarding").
+    if let Some(expression) = field
+        .get("mandatory_depends_on")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+    {
+        let expression = expression.trim().trim_start_matches("eval:").trim().trim_end_matches(';');
+        return frappe_eval_condition_expression(expression, doc);
+    }
+    false
 }
 
 fn frappe_depends_visible(field: &serde_json::Value, doc: &serde_json::Value) -> bool {
@@ -5908,14 +5926,24 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
         }
         rendered_section_count += 1;
         if let Some(label) = section_label {
+            let section_description = section_meta
+                .as_ref()
+                .and_then(|section| section.get("description"))
+                .and_then(|value| value.as_str())
+                .map(|raw| frappe_html_description_text(raw))
+                .unwrap_or_default();
             cursor_y += 18.0;
             sections.push(FrappeSection {
                 label: label.into(),
+                description: section_description.clone().into(),
                 x: base_x,
                 y: cursor_y,
                 width: 360.0,
             });
             cursor_y += 32.0;
+            if !section_description.is_empty() {
+                cursor_y += 4.0 + frappe_text_line_count(&section_description, 110) * 16.0;
+            }
         }
         let column_count = columns.len().max(1);
         let column_width = (content_width - column_gap * (column_count.saturating_sub(1) as f32)) / column_count as f32;
@@ -6049,7 +6077,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                     y,
                     width: column_width,
                     height: control_height,
-                    required: frappe_boolish(field.get("reqd")),
+                    required: frappe_field_required(field, &document),
                     checked,
                     read_only: field_read_only,
                     input_max_width,
