@@ -3125,6 +3125,40 @@ fn frappe_js_translation_literal(expression: &str) -> Option<String> {
     first[1..].find(quote).map(|end| first[1..end + 1].to_owned())
 }
 
+fn frappe_js_short_circuited(region: &str, position: usize, doc: &serde_json::Value) -> bool {
+    // oracle-consistent `expr && frm.method()` gating: the call only executes when the
+    // left operand is truthy, so scan backwards for an && chain and evaluate its operand.
+    let bytes = region.as_bytes();
+    let mut index = position;
+    while index > 0 && bytes[index - 1].is_ascii_whitespace() {
+        index -= 1;
+    }
+    if index < 2 || &region[index - 2..index] != "&&" {
+        return false;
+    }
+    index -= 2;
+    while index > 0 && bytes[index - 1].is_ascii_whitespace() {
+        index -= 1;
+    }
+    let end = index;
+    while index > 0 {
+        let character = bytes[index - 1];
+        if character.is_ascii_alphanumeric() || matches!(character, b'_' | b'.' | b'$' | b'\'' | b'"' | b'!') {
+            index -= 1;
+        } else {
+            break;
+        }
+    }
+    if index == end {
+        return false;
+    }
+    let expression = &region[index..end];
+    match frappe_eval_js_subset(expression, doc, &std::collections::HashMap::new()) {
+        Some(value) => !frappe_js_truthy(&value),
+        None => false,
+    }
+}
+
 fn frappe_scan_custom_actions(
     region: &str,
     functions: &std::collections::HashMap<String, String>,
@@ -3204,6 +3238,10 @@ fn frappe_scan_custom_actions(
             position = chain_end.max(position + 2);
             continue;
         }
+        if region[position..].starts_with("frm.") && frappe_js_short_circuited(region, position, doc) {
+            position += 4;
+            continue;
+        }
         if region[position..].starts_with("frm.trigger") {
             if let Some(open_offset) = region[position..].find('(') {
                 let open = position + open_offset;
@@ -3227,6 +3265,17 @@ fn frappe_scan_custom_actions(
             if end > start {
                 if let Some(body) = functions.get(&region[start..end]) {
                     frappe_scan_custom_actions(body, functions, doc, depth + 1, output, intros);
+                }
+            }
+        } else if region[position..].starts_with("frm.disable_save") {
+            if let Some(open_offset) = region[position..].find('(') {
+                let open = position + open_offset;
+                if let Some((_, end)) = frappe_js_balanced_block(region, open, '(', ')') {
+                    if !output.iter().any(|item| item == "__disable_save__") {
+                        output.push("__disable_save__".to_owned());
+                    }
+                    position = end;
+                    continue;
                 }
             }
         } else if region[position..].starts_with("frm.set_read_only") {
@@ -3287,6 +3336,7 @@ fn frappe_custom_action_labels(meta: &serde_json::Value, document: &serde_json::
     if let Some(refresh) = functions.get("refresh") {
         frappe_scan_custom_actions(refresh, &functions, document, 0, &mut labels, &mut Vec::new());
     }
+    labels.retain(|label| !label.starts_with("__"));
     labels
 }
 
@@ -3301,6 +3351,19 @@ fn frappe_form_js_global_read_only(meta: &serde_json::Value, document: &serde_js
         frappe_scan_custom_actions(refresh, &functions, document, 0, &mut markers, &mut Vec::new());
     }
     markers.iter().any(|marker| marker == "__set_read_only__")
+}
+
+fn frappe_form_js_save_disabled(meta: &serde_json::Value, document: &serde_json::Value) -> bool {
+    let js = meta.get("__js").and_then(|value| value.as_str()).unwrap_or_default();
+    if js.trim().is_empty() {
+        return false;
+    }
+    let functions = frappe_js_function_bodies(js);
+    let mut markers = Vec::new();
+    if let Some(refresh) = functions.get("refresh") {
+        frappe_scan_custom_actions(refresh, &functions, document, 0, &mut markers, &mut Vec::new());
+    }
+    markers.iter().any(|marker| marker == "__disable_save__")
 }
 
 fn frappe_form_intro_text(meta: &serde_json::Value, document: &serde_json::Value) -> Option<String> {
@@ -5356,7 +5419,8 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
     let intro_text = frappe_form_intro_text(&meta, &document).unwrap_or_default();
     app.set_frappe_banner_text(intro_text.clone().into());
     app.set_frappe_primary_action_text(if show_submit_banner { "Submit" } else { "Save" }.into());
-    app.set_frappe_show_primary_action(form_can_write && !form_js_disabled);
+    let form_js_save_disabled = frappe_form_js_save_disabled(&meta, &document);
+    app.set_frappe_show_primary_action(form_can_write && !form_js_disabled && !form_js_save_disabled);
     app.set_frappe_show_form_sidebar(!single_column_form);
     let form_banner_offset = if show_submit_banner || !intro_text.is_empty() { 42.0 } else { 0.0 };
     let mut tabs: Vec<FrappeFormTab> = Vec::new();
@@ -6165,7 +6229,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
     let labels = frappe_custom_action_labels(&meta, &document);
     let widths = labels.iter().map(|label| frappe_custom_action_width(label)).collect::<Vec<_>>();
     let total_width = widths.iter().sum::<f32>() + widths.len().saturating_sub(1) as f32 * 10.0;
-    let navigation_start = if form_can_write && !form_js_disabled { 989.0 } else { 1051.0 };
+    let navigation_start = if form_can_write && !form_js_disabled && !form_js_save_disabled { 989.0 } else { 1051.0 };
     let mut custom_action_x = navigation_start - 10.0 - total_width;
     let custom_actions: Vec<FrappeCustomAction> = labels
         .into_iter()
