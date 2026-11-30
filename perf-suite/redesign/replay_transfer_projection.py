@@ -96,7 +96,9 @@ def project_transfer(frappe, kernel, doc, source_entries):
     return arms
 
 
-def submit_replay_transfer(frappe, operation, posting_date, kernel):
+def submit_replay_transfer(
+    frappe, operation, posting_date, kernel, *, fail_after_source=False, retry=False
+):
     from erpnext.stock import stock_ledger
     from erpnext.stock.doctype.stock_entry import stock_entry
     from khitmee_ops.api import vouchers
@@ -127,7 +129,7 @@ def submit_replay_transfer(frappe, operation, posting_date, kernel):
                 entries,
                 data,
                 partial(post, entries, *args, **kwargs),
-                fail_after_stock=False,
+                fail_after_stock=fail_after_source and next_leg == 0,
             )
             next_leg += 1
 
@@ -160,6 +162,7 @@ def submit_replay_transfer(frappe, operation, posting_date, kernel):
                 stock_entry.StockEntry, "update_stock_ledger", project_ledger
             ):
                 result = submit()
-            if posted != [result["voucher_no"]]:
-                raise ValueError("Expected exactly one projected transfer")
+            expected = [] if retry else [result["voucher_no"]]
+            if posted != expected:
+                raise ValueError("Unexpected stock publication during transfer replay")
     return frappe.get_doc("Stock Entry", result["voucher_no"])
