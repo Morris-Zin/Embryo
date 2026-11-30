@@ -34,6 +34,10 @@ jobs:
       bootstrap: ${{ steps.gate.outputs.bootstrap }}
       run_id: ${{ steps.gate.outputs.run_id }}
       code_tree_sha256: ${{ steps.gate.outputs.code_tree_sha256 }}
+      tree_hash_algorithm: ${{ steps.gate.outputs.tree_hash_algorithm }}
+      pinned_parent_sha: ${{ steps.gate.outputs.pinned_parent_sha }}
+      pinned_parent_run_id: ${{ steps.gate.outputs.pinned_parent_run_id }}
+      scope_anchor_sha: ${{ steps.gate.outputs.scope_anchor_sha }}
       shard_checks_b64: ${{ steps.gate.outputs.shard_checks_b64 }}
       shard_checks_sha256: ${{ steps.gate.outputs.shard_checks_sha256 }}
       shard_matrix_json: ${{ steps.gate.outputs.shard_matrix_json }}
@@ -101,6 +105,9 @@ jobs:
             echo "bootstrap=true" >> "$GITHUB_OUTPUT"
             echo "run_id=" >> "$GITHUB_OUTPUT"
             echo "code_tree_sha256=" >> "$GITHUB_OUTPUT"
+            echo "tree_hash_algorithm=" >> "$GITHUB_OUTPUT"
+            echo "pinned_parent_sha=" >> "$GITHUB_OUTPUT"
+            echo "pinned_parent_run_id=" >> "$GITHUB_OUTPUT"
             echo "shard_checks_b64=W10=" >> "$GITHUB_OUTPUT"
             echo "shard_checks_sha256=4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945" >> "$GITHUB_OUTPUT"
             echo "shard_matrix_json=[]" >> "$GITHUB_OUTPUT"
@@ -114,6 +121,82 @@ jobs:
             --repo-slug "${{ github.repository }}" \
             --main-ref "origin/${DEFAULT_BRANCH}" \
             --github-output "${GITHUB_OUTPUT}"
+
+      # ADR 0010 v1: doctor is evidence-only here and must not alter the legacy gate.
+      - name: Run advisory stack doctor (pre-review)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -u
+          OUT="/tmp/autoloop-doctor-pre-review.json"
+          ERR="/tmp/autoloop-doctor-pre-review.stderr"
+          set +e
+          python -B tools/autoloop/cli.py doctor --pr "${PR_NUMBER}" --stage pre_review --json >"${OUT}" 2>"${ERR}"
+          STATUS=$?
+          set -e
+          if [ ! -s "${OUT}" ]; then
+            python - "${OUT}" "${STATUS}" <<'PY'
+          import json
+          import sys
+
+          path, status = sys.argv[1], int(sys.argv[2])
+          with open(path, "w", encoding="utf-8", newline="\n") as handle:
+              json.dump({"stage": "pre_review", "status": "error", "exit_code": status}, handle, indent=2, sort_keys=True)
+              handle.write("\n")
+          PY
+          fi
+          python - "${OUT}" "${ERR}" "${STATUS}" >> "${GITHUB_STEP_SUMMARY}" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          out_path, err_path, status = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
+          print("## Autoloop doctor (advisory)")
+          print()
+          print(f"- stage: `pre_review`")
+          print(f"- exit code: `{status}`")
+          try:
+              report = json.loads(out_path.read_text(encoding="utf-8"))
+              findings = report.get("findings") if isinstance(report, dict) else None
+              if isinstance(findings, list):
+                  print(f"- findings: `{len(findings)}`")
+                  for item in findings[:10]:
+                      if isinstance(item, dict):
+                          print(
+                              "- `{}` {}: {}".format(
+                                  item.get("check_id", "unknown"),
+                                  item.get("status", "unknown"),
+                                  item.get("repair", ""),
+                              )
+                          )
+              elif isinstance(report, dict):
+                  print(f"- status: `{report.get('status', 'unknown')}`")
+          except (OSError, json.JSONDecodeError):
+              print("- report: unparsable JSON (see artifact)")
+          stderr = err_path.read_text(encoding="utf-8", errors="replace").strip() if err_path.is_file() else ""
+          if stderr:
+              print()
+              print("```text")
+              print(stderr[-2000:])
+              print("```")
+          print()
+          print("This step is advisory in ADR 0010 phase 1 and does not change the required gate verdict.")
+          PY
+          exit 0
+
+      - name: Upload advisory doctor report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        continue-on-error: true
+        with:
+          name: autoloop-doctor-pre-review-pr-${{ github.event.pull_request.number }}
+          path: /tmp/autoloop-doctor-pre-review.json
+          retention-days: 7
+          if-no-files-found: warn
 
   autoloop-candidate-checks:
     name: autoloop-candidate-checks
@@ -172,6 +255,14 @@ jobs:
       matrix:
         shard: ${{ fromJson(needs.autoloop-preflight.outputs.shard_matrix_json) }}
     steps:
+      - name: Checkout trusted default-branch tooling
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+          path: trusted-tools
+          persist-credentials: false
+
       - name: Checkout fresh candidate PR head in isolated per-shard VM
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -214,6 +305,11 @@ jobs:
           SHARD_CHECKS_B64: ${{ needs.autoloop-preflight.outputs.shard_checks_b64 }}
           EXPECTED_SHARD_CHECKS_SHA256: ${{ needs.autoloop-preflight.outputs.shard_checks_sha256 }}
           CODE_TREE_SHA256: ${{ needs.autoloop-preflight.outputs.code_tree_sha256 }}
+          TREE_HASH_ALGORITHM: ${{ needs.autoloop-preflight.outputs.tree_hash_algorithm }}
+          PINNED_PARENT_SHA: ${{ needs.autoloop-preflight.outputs.pinned_parent_sha }}
+          PINNED_PARENT_RUN_ID: ${{ needs.autoloop-preflight.outputs.pinned_parent_run_id }}
+          SCOPE_ANCHOR_SHA: ${{ needs.autoloop-preflight.outputs.scope_anchor_sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -255,35 +351,59 @@ jobs:
               print(f"ERROR: candidate checkout HEAD {actual_head} != expected {head_sha}", file=sys.stderr)
               sys.exit(3)
 
-          # Independently recompute code_tree_sha256 from this VM's clean Git tree before running checks
-          slug_re = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
-          def is_meta(p: str) -> bool:
-              if p == f".autoloop/runs/{run_id}.json":
-                  return True
-              prefix = f".autoloop/experiments/{run_id}-"
-              if p.startswith(prefix) and p.endswith(".md"):
-                  slug = p[len(prefix):-3]
-                  return "/" not in slug and bool(slug_re.match(slug))
-              return False
+          # Recompute with trusted default-branch tooling before executing candidate checks.
+          algorithm = (os.environ.get("TREE_HASH_ALGORITHM") or "").strip()
+          legacy_rollout_fallback = not algorithm
+          if legacy_rollout_fallback:
+              algorithm = "legacy"
+          pinned_parent_sha = (os.environ.get("PINNED_PARENT_SHA") or "").strip()
+          pinned_parent_run_id = (os.environ.get("PINNED_PARENT_RUN_ID") or "").strip()
+          scope_anchor_sha = (os.environ.get("SCOPE_ANCHOR_SHA") or "").strip()
+          base_sha = (os.environ.get("BASE_SHA") or "").strip()
+          if algorithm not in ("legacy", "stack-v1"):
+              print(f"ERROR: unsupported tree hash algorithm {algorithm!r}", file=sys.stderr)
+              sys.exit(3)
+          if legacy_rollout_fallback:
+              sys.path.insert(0, "trusted-tools/tools")
+              from autoloop.guard import compute_code_tree_sha256
 
-          raw_tree = subprocess.check_output(
-              ["git", "ls-tree", "-r", "-z", head_sha], cwd="candidate-repo"
-          )
-          entries = []
-          for chunk in raw_tree.split(b"\0"):
-              if not chunk:
-                  continue
-              meta, path_b = chunk.split(b"\t", 1)
-              mode, obj_type, sha = meta.decode("ascii").split(" ")
-              path_s = path_b.decode("utf-8", errors="surrogateescape")
-              entries.append((mode, obj_type, sha, path_s))
-          entries.sort(key=lambda e: e[3].encode("utf-8"))
-          hasher = hashlib.sha256()
-          for mode, obj_type, sha, path_s in entries:
-              if is_meta(path_s):
-                  continue
-              hasher.update(f"{mode} {obj_type} {sha}\t{path_s}\0".encode("utf-8"))
-          computed_tree_sha = hasher.hexdigest()
+              computed_tree_sha = compute_code_tree_sha256(Path("candidate-repo"), head_sha, run_id=run_id)
+          else:
+              hash_cmd = [
+                  sys.executable,
+                  "-B",
+                  "trusted-tools/tools/autoloop/cli.py",
+                  "--repo",
+                  "candidate-repo",
+                  "code-hash",
+                  "--algorithm",
+                  algorithm,
+                  "--run-id",
+                  run_id,
+                  "--rev",
+                  head_sha,
+              ]
+              if algorithm == "stack-v1":
+                  if not base_sha:
+                      print("ERROR: missing base sha required for stack-v1 inventory", file=sys.stderr)
+                      sys.exit(3)
+                  hash_cmd.extend(["--trusted-target-sha", base_sha])
+                  if pinned_parent_sha:
+                      hash_cmd.extend(["--pinned-parent-sha", pinned_parent_sha])
+                  if pinned_parent_run_id:
+                      hash_cmd.extend(["--pinned-parent-run-id", pinned_parent_run_id])
+                  if scope_anchor_sha:
+                      hash_cmd.extend(["--scope-anchor-sha", scope_anchor_sha])
+              hash_proc = subprocess.run(hash_cmd, capture_output=True, check=False, text=True)
+              if hash_proc.returncode != 0:
+                  print(f"ERROR: trusted code-hash failed: {hash_proc.stderr or hash_proc.stdout}", file=sys.stderr)
+                  sys.exit(3)
+              hash_payload = json.loads(hash_proc.stdout)
+              computed_tree_sha = str(hash_payload.get("sha256") or "")
+          if not computed_tree_sha:
+              print("ERROR: trusted code-hash returned no sha256", file=sys.stderr)
+              sys.exit(3)
+
           if computed_tree_sha != expected_tree_sha:
               print(
                   f"ERROR: computed code_tree_sha256 ({computed_tree_sha}) != preflight ({expected_tree_sha})",
