@@ -158,6 +158,18 @@ export struct FrappeDashboardGroup {
     width: length,
 }
 
+export struct FrappeHeatmapCell {
+    x: length,
+    y: length,
+    level: int,
+}
+
+export struct FrappeHeatmapMonth {
+    label: string,
+    x: length,
+    y: length,
+}
+
 export struct FrappeDashboardLink {
     text: string,
     x: length,
@@ -696,6 +708,10 @@ export component FrappeFormView inherits Rectangle {
     in property <[FrappeFormTab]> tabs;
     in property <[FrappeDashboardGroup]> dashboard-groups;
     in property <[FrappeDashboardLink]> dashboard-links;
+    in property <[FrappeHeatmapCell]> heatmap-cells;
+    in property <[FrappeHeatmapMonth]> heatmap-months;
+    in property <string> heatmap-message: "";
+    in property <length> heatmap-message-y: 0px;
     in property <[FrappeCustomAction]> custom-actions;
     in property <length> dashboard-border-y: 0px;
     in property <length> form-content-height: 1400px;
@@ -807,6 +823,25 @@ export component FrappeFormView inherits Rectangle {
             content-height: root.form-content-height;
             if root.dashboard-border-y > 0px: Rectangle {
                 x: 0px; y: root.dashboard-border-y - root.content-top; width: form-scroll.width; height: 1px; background: FrappeTokens.border;
+            }
+            for month in root.heatmap-months: Text {
+                x: month.x - 296px; y: month.y - root.content-top; width: 40px; height: 12px;
+                text: month.label;
+                color: FrappeTokens.disabled-border;
+                font-family: "Inter";
+                font-size: 10px;
+            }
+            for cell in root.heatmap-cells: Rectangle {
+                x: cell.x - 296px; y: cell.y - root.content-top; width: 8.5px; height: 8.5px;
+                border-radius: 2px;
+                background: cell.level == 0 ? #ebedf0 : cell.level == 1 ? #ace7ae : cell.level == 2 ? #69cf8e : cell.level == 3 ? #439b5e : #2d6a3f;
+            }
+            if root.heatmap-message != "": Text {
+                x: 0px; y: root.heatmap-message-y - root.content-top; width: 560px; height: 14px;
+                text: root.heatmap-message;
+                color: FrappeTokens.disabled-border;
+                font-family: "Inter";
+                font-size: 11px;
             }
             for group in root.dashboard-groups: Text {
                 x: group.x - 296px; y: group.y - root.content-top; width: group.width; height: 18px;

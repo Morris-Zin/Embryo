@@ -4179,6 +4179,20 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     app.set_frappe_filter_text(state.frappe_filter.clone().into());
 }
 
+
+fn frappe_month_index(unix_secs: i64) -> i64 {
+    let z = unix_secs.div_euclid(86400) + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let _year = y + if m <= 2 { 1 } else { 0 };
+    m - 1
+}
+
 fn frappe_truthy(value: Option<&serde_json::Value>) -> bool {
     match value {
         Some(serde_json::Value::Bool(flag)) => *flag,
@@ -5334,6 +5348,10 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
     let mut cursor_y = (if tabs.is_empty() { 61.0 } else { 112.0 }) + form_banner_offset;
     let mut dashboard_groups: Vec<FrappeDashboardGroup> = Vec::new();
     let mut dashboard_links: Vec<FrappeDashboardLink> = Vec::new();
+    let mut heatmap_cells: Vec<FrappeHeatmapCell> = Vec::new();
+    let mut heatmap_months: Vec<FrappeHeatmapMonth> = Vec::new();
+    let mut heatmap_message = String::new();
+    let mut heatmap_message_y = 0.0f32;
     let mut dashboard_border_y = 0.0f32;
     let active_tab_label = tabs.get(active_tab).map(|tab| tab.label.to_string());
     let active_tab_has_dashboard = if tabs.is_empty() {
@@ -5366,6 +5384,83 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
         }
         if let Some(dashboard) = meta.get("__dashboard").and_then(|value| value.as_object()) {
             let mut groups: Vec<(String, Vec<(String, String)>, bool)> = Vec::new();
+            if frappe_truthy(dashboard.get("heatmap")) {
+                let document_name_value = document.get("name").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
+                let mut hm_items: Vec<String> = Vec::new();
+                if let Some(transactions) = dashboard.get("transactions").and_then(|value| value.as_array()) {
+                    for group in transactions {
+                        for item in group.get("items").and_then(|value| value.as_array()).cloned().unwrap_or_default() {
+                            if let Some(target) = item.as_str() { hm_items.push(target.to_owned()); }
+                        }
+                    }
+                }
+                if !hm_items.is_empty() && !document_name_value.is_empty() {
+                    let args = serde_json::json!({"doctype": doctype, "name": document_name_value, "items": hm_items});
+                    if let Ok(message) = client.post_method("frappe.desk.notifications.get_open_count", &args) {
+                        let timeline = message.get("timeline_data").and_then(|value| value.as_object()).cloned().unwrap_or_default();
+                        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+                        let today = now - now % 86400;
+                        let start = today - (52 * 7 - 1) * 86400;
+                        let mut counts = std::collections::HashMap::<i64, i64>::new();
+                        for (key, value) in &timeline {
+                            if let (Ok(ts), Some(count)) = (key.parse::<i64>(), value.as_i64()) {
+                                let day = ts - ts % 86400;
+                                *counts.entry(day).or_insert(0) += count;
+                            }
+                        }
+                        let max_count = counts.values().copied().max().unwrap_or(0).max(1);
+                        dashboard_groups.push(FrappeDashboardGroup {
+                            label: "Activity".into(),
+                            x: base_x,
+                            y: cursor_y,
+                            width: content_width,
+                        });
+                        let columns = 52i64;
+                        let island_width = content_width - 30.0;
+                        let pitch = (island_width / columns as f32).min(13.0);
+                        let head_height = 51.0f32;
+                        let island_height = 240.0f32;
+                        let grid_x = base_x + 15.0;
+                        let grid_y = cursor_y + head_height + 24.0;
+                        let month_names = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+                        let mut last_month = -1i64;
+                        let mut last_label_x = -1000.0f32;
+                        for col in 0..columns {
+                            let week_start = start + col * 7 * 86400;
+                            let month_index = frappe_month_index(week_start);
+                            let label_x = grid_x + col as f32 * pitch;
+                            if month_index != last_month && label_x - last_label_x >= 28.0 {
+                                heatmap_months.push(FrappeHeatmapMonth {
+                                    label: month_names[month_index as usize % 12].into(),
+                                    x: label_x,
+                                    y: grid_y - 16.0,
+                                });
+                                last_month = month_index;
+                                last_label_x = label_x;
+                            }
+                            for row in 0..7i64 {
+                                let day = week_start + row * 86400;
+                                if day > today { continue; }
+                                let count = counts.get(&day).copied().unwrap_or(0);
+                                let level = if count == 0 { 0 } else {
+                                    let ratio = count as f32 / max_count as f32;
+                                    if ratio <= 0.25 { 1 } else if ratio <= 0.5 { 2 } else if ratio <= 0.75 { 3 } else { 4 }
+                                };
+                                heatmap_cells.push(FrappeHeatmapCell {
+                                    x: grid_x + col as f32 * pitch,
+                                    y: grid_y + row as f32 * pitch,
+                                    level,
+                                });
+                            }
+                        }
+                        heatmap_message = dashboard.get("heatmap_message").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
+                        if !heatmap_message.is_empty() {
+                            heatmap_message_y = cursor_y + head_height + island_height - 24.0;
+                        }
+                        cursor_y += head_height + island_height + 20.0;
+                    }
+                }
+            }
             if let Some(transactions) = dashboard.get("transactions").and_then(|value| value.as_array()) {
                 for group in transactions {
                     let label = group.get("label").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
@@ -5795,6 +5890,10 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
     app.set_frappe_form_tabs(slint_model(tabs));
     app.set_frappe_dashboard_groups(slint_model(dashboard_groups));
     app.set_frappe_dashboard_links(slint_model(dashboard_links));
+    app.set_frappe_heatmap_cells(slint_model(heatmap_cells));
+    app.set_frappe_heatmap_months(slint_model(heatmap_months));
+    app.set_frappe_heatmap_message(heatmap_message.into());
+    app.set_frappe_heatmap_message_y(heatmap_message_y);
     app.set_frappe_dashboard_border_y(dashboard_border_y);
     let labels = frappe_custom_action_labels(&meta, &document);
     let widths = labels.iter().map(|label| frappe_custom_action_width(label)).collect::<Vec<_>>();

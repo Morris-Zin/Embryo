@@ -6,7 +6,7 @@ import "fonts/Inter-600.ttf";
 import "fonts/Inter-700.ttf";
 import { Design } from "theme.slint";
 import { BrowserButton, NavPill, PanelBox, PrintRadio } from "design-system.slint";
-import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeField, FrappeFormTab, FrappeFormView, FrappeSectionBreak, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection } from "frappe.slint";
+import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeField, FrappeFormTab, FrappeFormView, FrappeSectionBreak, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection } from "frappe.slint";
 
 export struct CatalogChoice {
     item-code: string,
@@ -1457,6 +1457,10 @@ export component AppWindow inherits Window {
     in property <[FrappeFormTab]> frappe-form-tabs: [];
     in property <[FrappeDashboardGroup]> frappe-dashboard-groups: [];
     in property <[FrappeDashboardLink]> frappe-dashboard-links: [];
+    in property <[FrappeHeatmapCell]> frappe-heatmap-cells: [];
+    in property <[FrappeHeatmapMonth]> frappe-heatmap-months: [];
+    in property <string> frappe-heatmap-message: "";
+    in property <length> frappe-heatmap-message-y: 0px;
     in property <[FrappeCustomAction]> frappe-custom-actions: [];
     in property <length> frappe-dashboard-border-y: 0px;
     in property <[FrappeSectionBreak]> frappe-section-breaks: [];
@@ -1678,6 +1682,10 @@ export component AppWindow inherits Window {
         tabs: root.frappe-form-tabs;
         dashboard-groups: root.frappe-dashboard-groups;
         dashboard-links: root.frappe-dashboard-links;
+        heatmap-cells: root.frappe-heatmap-cells;
+        heatmap-months: root.frappe-heatmap-months;
+        heatmap-message: root.frappe-heatmap-message;
+        heatmap-message-y: root.frappe-heatmap-message-y;
         custom-actions: root.frappe-custom-actions;
         dashboard-border-y: root.frappe-dashboard-border-y;
         section-breaks: root.frappe-section-breaks;
