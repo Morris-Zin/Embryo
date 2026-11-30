@@ -888,7 +888,6 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 		batch_sizes = []
 
 		def keys(*args, **kwargs):
-			self.assertEqual(kwargs["batch_size"], batch_size)
 			nonlocal keys_read
 			for index in range(invoice_count):
 				keys_read += 1
@@ -934,6 +933,7 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 		invoices.append((0, "RET-01", (("ITEM", "W1", -11.295, -3.125),)))
 		fixture = {name: (phase, lines) for phase, name, lines in invoices}
 		groups = []
+		key_batch_sizes = []
 
 		def fetch_wider_batch(filters, *, invoice_ids, invoice_phase, invoice_row_limit):
 			rows = []
@@ -953,6 +953,7 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 			return columns, [*rows, {"sales_invoice": "Total"}]
 
 		def wider_batch_keys(*args, **kwargs):
+			key_batch_sizes.append(kwargs["batch_size"])
 			yield from ((phase, name, 0) for phase, name, _ in invoices)
 
 		legacy_path = Path(self.tempdir) / "legacy.csv"
@@ -971,6 +972,7 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 			self.assertEqual(len(groups), 6)
 			groups.clear()
 			self.assertEqual(export_service.write_profit_csv(filters, wider_path), legacy_rows)
+		self.assertEqual(key_batch_sizes, [128, invoice_batches.EXPORT_INVOICE_BATCH_SIZE])
 		self.assertEqual([len(group) for group in groups], [256, 256, 8, 1])
 		self.assertTrue(any("SI-02" in group[0] and "SI-01" in group[-1] for group in groups))
 		self.assertEqual(wider_path.read_bytes(), legacy_path.read_bytes())
