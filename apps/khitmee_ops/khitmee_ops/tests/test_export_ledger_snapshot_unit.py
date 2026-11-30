@@ -89,6 +89,7 @@ class TestExportLedgerSnapshot(TestCase):
 		report = generator(10)
 		snapshot.fetch(report, [key], lambda keys: self.assertEqual(keys, (key,)))
 		self.assertFalse(report._matched_sles)
+		self.assertEqual((snapshot.hits, snapshot.native_keys), (0, 1))
 
 	def test_sql_row_limit_can_force_full_native_fetch(self):
 		key = ("I", "WH", "Sales Invoice", "V", "D")
@@ -102,6 +103,7 @@ class TestExportLedgerSnapshot(TestCase):
 		with self.assertRaises(OverflowError):
 			snapshot.fetch(report, [key], fetch_native)
 		self.assertFalse(report._matched_sles)
+		self.assertEqual((snapshot.hits, snapshot.native_keys), (0, 1))
 
 	def test_alias_across_nonreport_coordinate_leaves_no_snapshot(self):
 		key = ("I", "WH", "Sales Invoice", "V", "D")

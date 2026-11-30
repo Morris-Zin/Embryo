@@ -1263,7 +1263,10 @@ def run_profit_csv_export(export_log_name):
 			finally:
 				if snapshot is not None:
 					snapshot.close()
-					_log_export_diagnostic(f"Profit export ledger snapshot matched {snapshot.hits} keys")
+					_log_export_diagnostic(
+						f"Profit export ledger snapshot matched {snapshot.hits} keys, "
+						f"native lookup for {snapshot.native_keys} keys, job {export_log_name}"
+					)
 			with timing.measure("final", "publish") if timing else nullcontext():
 				if export_scope is not None:
 					scope_tmp, scope_path = _export_scope_paths(export_uuid)

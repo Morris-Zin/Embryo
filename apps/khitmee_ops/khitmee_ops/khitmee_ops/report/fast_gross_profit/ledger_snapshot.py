@@ -58,6 +58,7 @@ class ExportLedgerSnapshot:
 		self.attempted = False
 		self.owns_path = False
 		self.hits = 0
+		self.native_keys = 0
 
 	def close(self):
 		try:
@@ -172,11 +173,13 @@ class ExportLedgerSnapshot:
 			matches = []
 		row_limit = generator._invoice_row_limit
 		if not matches or (row_limit is not None and not _detail_rows_fit(self.db, keys, row_limit)):
+			self.native_keys += len(keys)
 			fetch_native(keys)
 			return
 		remaining = dict.fromkeys(keys)
 		for item, warehouse, kind, voucher, detail, *_ in matches:
 			del remaining[item, warehouse, _NAMES[kind], voucher, detail]
+		self.native_keys += len(remaining)
 		fetch_native(remaining)
 		self.hits += len(matches)
 		for item, warehouse, kind, voucher, detail, value, quantity, predecessor in matches:
