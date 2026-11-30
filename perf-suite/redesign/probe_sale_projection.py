@@ -256,7 +256,9 @@ def write_projected_bins(frappe, updates):
         frappe.clear_document_cache("Bin", name)
 
 
-def post_projected_stock(frappe, doc, entries, projected, native, *, fail_after_stock):
+def post_projected_stock(
+    frappe, doc, entries, projected, native, *, fail_after_stock, ledger_batch=None
+):
     from erpnext.stock import stock_ledger
     from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
         get_inventory_dimensions,
@@ -322,6 +324,8 @@ def post_projected_stock(frappe, doc, entries, projected, native, *, fail_after_
             stock_value_difference=difference,
             stock_queue=json.dumps(queue),
         )
+        if ledger_batch is not None:
+            return ledger_batch.make_entry(make_entry, args, *positional, **keywords)
         return make_entry(args, *positional, **keywords)
 
     def check_repost(
@@ -362,6 +366,8 @@ def post_projected_stock(frappe, doc, entries, projected, native, *, fail_after_
     def publish_bins(docs, defer=False):
         if written != updates.keys():
             raise ValueError("Native posting did not consume every projected movement")
+        if ledger_batch is not None:
+            ledger_batch.flush()
         write_projected_bins(frappe, bin_updates)
         if fail_after_stock:
             raise InjectedPostingFailure(doc.name)

@@ -8,7 +8,9 @@ from unittest.mock import patch
 from probe_sale_projection import post_projected_stock, project_stock
 
 
-def submit_replay_sale(frappe, operation, posting_date, kernel):
+def submit_replay_sale(
+    frappe, operation, posting_date, kernel, ledger_mode="", *, fail_after_stock=False
+):
     from erpnext.controllers.stock_controller import StockController
     from khitmee_ops.api import vouchers
 
@@ -22,13 +24,19 @@ def submit_replay_sale(frappe, operation, posting_date, kernel):
 
     def projected(doc, entries, *args, **kwargs):
         data, _, _ = project_stock(frappe, kernel, doc, entries)
+        ledger_batch = None
+        if ledger_mode:
+            from probe_ledger_batch import LedgerBatch
+
+            ledger_batch = LedgerBatch(frappe, verify=ledger_mode == "verify")
         post_projected_stock(
             frappe,
             doc,
             entries,
             data,
             partial(native, doc, entries, *args, **kwargs),
-            fail_after_stock=False,
+            fail_after_stock=fail_after_stock,
+            ledger_batch=ledger_batch,
         )
         posted.append(doc.name)
 
