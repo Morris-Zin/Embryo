@@ -16,7 +16,7 @@ fn fixture(qty: i64) -> Opening {
                 stock_value_nanos: qty * (83 + i) * STOCK_NANOS_PER_CENT,
                 layers: vec![StockLayer {
                     qty,
-                    cost_nanos: (83 + i) * STOCK_NANOS_PER_CENT,
+                    cost: (83 + i) as f64 / 100.0,
                 }],
             })
             .collect(),
@@ -102,7 +102,7 @@ proptest! {
         let mut store = Store::open(":memory:").unwrap();
         let mut opening = fixture(1);
         opening.items[0].layers = initial.iter().map(|&(qty, cost_nanos)| {
-            StockLayer { qty: qty as i64, cost_nanos }
+            StockLayer { qty: qty as i64, cost: cost_nanos as f64 / 1e9 }
         }).collect();
         let unit_costs: Vec<_> = initial.into_iter().flat_map(|(n, cost)| vec![cost; n]).collect();
         let mut stored_value = unit_costs.iter().sum::<i64>() + opening_adjustment;
@@ -128,8 +128,10 @@ proptest! {
             prop_assert_eq!(movement.value_after_nanos, closing_value);
             prop_assert_eq!(movement.qty_after, (unit_costs.len() - next) as i64);
             let actual_remaining: Vec<_> = movement.layers_after.iter()
-                .flat_map(|layer| vec![layer.cost_nanos; layer.qty as usize]).collect();
-            prop_assert_eq!(actual_remaining.as_slice(), &unit_costs[next..]);
+                .flat_map(|layer| vec![layer.cost; layer.qty as usize]).collect();
+            let expected_remaining: Vec<_> =
+                unit_costs[next..].iter().map(|&cost| cost as f64 / 1e9).collect();
+            prop_assert_eq!(actual_remaining, expected_remaining);
             offset = next;
             stored_value = closing_value;
         }
@@ -141,14 +143,8 @@ fn failed_final_line_rolls_back_every_prior_line_and_preserves_sequence() {
     let mut store = Store::open(":memory:").unwrap();
     let mut opening = fixture(10);
     opening.items[0].layers = vec![
-        StockLayer {
-            qty: 2,
-            cost_nanos: 47 * STOCK_NANOS_PER_CENT,
-        },
-        StockLayer {
-            qty: 8,
-            cost_nanos: 113 * STOCK_NANOS_PER_CENT,
-        },
+        StockLayer { qty: 2, cost: 0.47 },
+        StockLayer { qty: 8, cost: 1.13 },
     ];
     opening.items[0].stock_value_nanos = 998 * STOCK_NANOS_PER_CENT;
     store.seed(&opening).unwrap();
@@ -167,6 +163,22 @@ fn failed_final_line_rolls_back_every_prior_line_and_preserves_sequence() {
 }
 
 #[test]
+fn cost_of_goods_rounds_each_signed_movement_before_merging() {
+    let mut store = Store::open(":memory:").unwrap();
+    let mut opening = fixture(1);
+    for item in &mut opening.items {
+        item.stock_value_nanos = 15_000_000;
+        item.layers[0].cost = 0.015;
+    }
+    store.seed(&opening).unwrap();
+    let receipt = store.submit(&sale("one", "boundary", [1, 1])).unwrap();
+    assert_eq!(receipt.stock[0].value_delta_nanos, -15_000_000);
+    assert_eq!(receipt.stock[1].value_delta_nanos, -15_000_000);
+    assert_eq!(receipt.journal[4].debit_cents, 2);
+    assert_eq!(receipt.journal[5].credit_cents, 2);
+}
+
+#[test]
 fn duplicate_submit_after_reopen_returns_the_original_receipt() {
     let directory = tempdir().unwrap();
     let path = directory.path().join("store.sqlite");
@@ -181,6 +193,29 @@ fn duplicate_submit_after_reopen_returns_the_original_receipt() {
         store.submit(&sale("other", "request", [10, 10])),
         Err(PostingError::AccessDenied)
     ));
+}
+
+#[test]
+fn transfer_rate_with_sub_nanounit_digits_survives_reopening_and_sale() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("store.sqlite");
+    let mut opening = fixture(4);
+    let transfer_rate = 2.2016666666666667;
+    opening.items[0].layers[0].cost = transfer_rate;
+    opening.items[0].stock_value_nanos = 881 * STOCK_NANOS_PER_CENT;
+    Store::open(&path).unwrap().seed(&opening).unwrap();
+    let receipt = Store::open(&path)
+        .unwrap()
+        .submit(&sale("one", "transfer-rate", [1, 0]))
+        .unwrap();
+    assert_eq!(
+        receipt.stock[0].layers_after[0].cost.to_bits(),
+        transfer_rate.to_bits()
+    );
+    assert_eq!(
+        receipt.stock[0].value_after_nanos,
+        661 * STOCK_NANOS_PER_CENT
+    );
 }
 
 #[test]

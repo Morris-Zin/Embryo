@@ -9,6 +9,7 @@ use thiserror::Error;
 
 const MAX_LINES: usize = 200;
 pub const STOCK_NANOS_PER_CENT: i64 = 10_000_000;
+const STOCK_NANOS_PER_UNIT: f64 = 1_000_000_000.0;
 
 #[derive(Debug, Error)]
 pub enum PostingError {
@@ -49,11 +50,11 @@ pub struct OpeningItem {
     pub layers: Vec<StockLayer>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StockLayer {
     pub qty: i64,
-    pub cost_nanos: i64,
+    pub cost: f64,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -73,7 +74,7 @@ pub struct SaleLine {
     pub qty: i64,
 }
 
-#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct Receipt {
     pub sequence: i64,
     pub total_cents: i64,
@@ -91,7 +92,7 @@ pub struct PostedLine {
     pub amount_cents: i64,
 }
 
-#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct StockMovement {
     pub item_code: String,
     pub qty_delta: i64,
@@ -122,23 +123,28 @@ pub struct Store(Connection);
 
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, PostingError> {
-        let conn = Connection::open(path)?;
+        let mut conn = Connection::open(path)?;
         conn.busy_timeout(Duration::from_secs(10))?;
-        let old_schema: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema
-                           WHERE type = 'table' AND name IN ('bin', 'fifo_bin'))",
-            [],
-            |row| row.get(0),
-        )?;
-        if old_schema {
-            return Err(PostingError::InventoryState);
-        }
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
              PRAGMA synchronous=FULL;
              PRAGMA cache_size=-8192;
-             PRAGMA foreign_keys=ON;
-             CREATE TABLE IF NOT EXISTS warehouse (name TEXT PRIMARY KEY);
+             PRAGMA foreign_keys=ON;",
+        )?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        let old_schema: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema
+                           WHERE type = 'table' AND (name IN ('bin', 'fifo_bin')
+                               OR (? = 0 AND name = 'valued_bin')))",
+            [version],
+            |row| row.get(0),
+        )?;
+        if old_schema || version > 1 {
+            return Err(PostingError::InventoryState);
+        }
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS warehouse (name TEXT PRIMARY KEY);
              CREATE TABLE IF NOT EXISTS grants (
                  warehouse TEXT NOT NULL REFERENCES warehouse,
                  actor TEXT NOT NULL,
@@ -160,8 +166,10 @@ impl Store {
                  input TEXT NOT NULL,
                  receipt TEXT NOT NULL,
                  UNIQUE(actor, client_id)
-            );",
+             );
+             PRAGMA user_version=1;",
         )?;
+        tx.commit()?;
         Ok(Self(conn))
     }
 
@@ -191,24 +199,17 @@ impl Store {
                 {
                     return Err(PostingError::InvalidInput);
                 }
-                let (qty, _) = item
-                    .layers
-                    .iter()
-                    .try_fold((0_i64, 0_i64), |totals, layer| {
-                        if layer.qty <= 0 || layer.cost_nanos <= 0 {
-                            return Err(PostingError::InvalidInput);
-                        }
-                        Ok((
-                            totals
-                                .0
-                                .checked_add(layer.qty)
-                                .ok_or(PostingError::Overflow)?,
-                            totals
-                                .1
-                                .checked_add(multiply(layer.qty, layer.cost_nanos)?)
-                                .ok_or(PostingError::Overflow)?,
-                        ))
-                    })?;
+                let qty = item.layers.iter().try_fold(0_i64, |qty, layer| {
+                    if layer.qty <= 0 || !layer.cost.is_finite() || layer.cost <= 0.0 {
+                        return Err(PostingError::InvalidInput);
+                    }
+                    qty.checked_add(layer.qty).ok_or(PostingError::Overflow)
+                })?;
+                let queue_value = fifo_value(&item.layers);
+                if !queue_value.is_finite() || queue_value * STOCK_NANOS_PER_UNIT >= i64::MAX as f64
+                {
+                    return Err(PostingError::Overflow);
+                }
                 insert_bin.execute(params![
                     opening.warehouse,
                     item.item_code,
@@ -263,7 +264,7 @@ impl Store {
         let mut lines = Vec::with_capacity(sale.lines.len());
         let mut stock = Vec::with_capacity(sale.lines.len());
         let mut total_cents = 0_i64;
-        let mut total_cost_nanos = 0_i64;
+        let mut total_cost_cents = 0_i64;
         {
             let mut read_bin = tx.prepare_cached(
                 "SELECT qty, rate_cents, value_nanos, layers
@@ -294,14 +295,14 @@ impl Store {
                 let qty_after = prior_qty - line.qty;
                 let amount_cents = multiply(line.qty, rate_cents)?;
                 let mut layers_after: Vec<StockLayer> = serde_json::from_str(&encoded_layers)?;
-                let consumed_cost = consume_fifo(&mut layers_after, line.qty)?;
+                let opening_queue_value = fifo_value(&layers_after);
+                consume_fifo(&mut layers_after, line.qty)?;
                 let value_after_nanos = if qty_after == 0 {
                     0
                 } else {
-                    multiply(
-                        round_to_cents(prior_value - consumed_cost),
-                        STOCK_NANOS_PER_CENT,
-                    )?
+                    let queue_delta = fifo_value(&layers_after) - opening_queue_value;
+                    let closing_value = prior_value as f64 / STOCK_NANOS_PER_UNIT + queue_delta;
+                    round_stock_value(closing_value)?
                 };
                 if value_after_nanos < 0 {
                     return Err(PostingError::InventoryState);
@@ -310,8 +311,9 @@ impl Store {
                 total_cents = total_cents
                     .checked_add(amount_cents)
                     .ok_or(PostingError::Overflow)?;
-                total_cost_nanos = total_cost_nanos
-                    .checked_sub(value_delta_nanos)
+                // ERPNext rounds the signed Stock Ledger amount before merging GL entries.
+                total_cost_cents = total_cost_cents
+                    .checked_sub(round_to_cents(value_delta_nanos))
                     .ok_or(PostingError::Overflow)?;
                 update_bin.execute(params![
                     qty_after,
@@ -342,7 +344,8 @@ impl Store {
             [],
             |row| row.get(0),
         )?;
-        let total_cost = round_to_cents(total_cost_nanos);
+        let expense = total_cost_cents.max(0);
+        let reversal = (-total_cost_cents).max(0);
         let receipt = Receipt {
             sequence,
             total_cents,
@@ -354,10 +357,11 @@ impl Store {
                 (Account::Receivables, total_cents, 0),
                 (Account::Receivables, 0, total_cents),
                 (Account::Sales, 0, total_cents),
-                (Account::CostOfGoodsSold, total_cost, 0),
-                (Account::Stock, 0, total_cost),
+                (Account::CostOfGoodsSold, expense, reversal),
+                (Account::Stock, reversal, expense),
             ]
             .into_iter()
+            .filter(|&(_, debit, credit)| debit != 0 || credit != 0)
             .map(|(account, debit_cents, credit_cents)| JournalEntry {
                 account,
                 debit_cents,
@@ -385,26 +389,45 @@ fn multiply(qty: i64, cents: i64) -> Result<i64, PostingError> {
 }
 
 fn round_to_cents(value_nanos: i64) -> i64 {
+    // Legacy rounding at positive precision breaks ties toward positive infinity.
     let cents = value_nanos.div_euclid(STOCK_NANOS_PER_CENT);
     let remainder = value_nanos.rem_euclid(STOCK_NANOS_PER_CENT);
     cents + i64::from(remainder >= STOCK_NANOS_PER_CENT / 2)
 }
 
-fn consume_fifo(layers: &mut Vec<StockLayer>, qty: i64) -> Result<i64, PostingError> {
+fn fifo_value(layers: &[StockLayer]) -> f64 {
+    let total: f64 = layers
+        .iter()
+        .map(|layer| layer.qty as f64 * layer.cost)
+        .sum();
+    if total.abs() < 1e-7 {
+        0.0
+    } else {
+        total
+    }
+}
+
+fn round_stock_value(value: f64) -> Result<i64, PostingError> {
+    // ERPNext's legacy rounding first rounds the scaled float to 8 decimal places.
+    let scaled = (value * 100.0 * 100_000_000.0).round_ties_even() / 100_000_000.0;
+    let cents = (scaled + 0.5).floor();
+    if !cents.is_finite() || cents >= i64::MAX as f64 || cents <= i64::MIN as f64 {
+        return Err(PostingError::Overflow);
+    }
+    multiply(cents as i64, STOCK_NANOS_PER_CENT)
+}
+
+fn consume_fifo(layers: &mut Vec<StockLayer>, qty: i64) -> Result<(), PostingError> {
     let mut remaining = qty;
-    let mut cost = 0_i64;
     let mut exhausted = 0;
     for layer in layers.iter_mut() {
         let taken = remaining.min(layer.qty);
-        cost = cost
-            .checked_add(multiply(taken, layer.cost_nanos)?)
-            .ok_or(PostingError::Overflow)?;
         layer.qty -= taken;
         remaining -= taken;
         exhausted += usize::from(layer.qty == 0);
         if remaining == 0 {
             layers.drain(..exhausted);
-            return Ok(cost);
+            return Ok(());
         }
     }
     Err(PostingError::InventoryState)

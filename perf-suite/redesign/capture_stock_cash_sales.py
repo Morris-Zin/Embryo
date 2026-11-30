@@ -41,7 +41,7 @@ def positive_layers(encoded):
         qty, cost = integer(qty), integer(rate, STOCK_NANOS_PER_UNIT)
         if min(qty, cost) <= 0:
             raise ValueError("Expected positive FIFO opening layers")
-        layers.append({"qty": qty, "cost_nanos": cost})
+        layers.append({"qty": qty, "cost": rate})
     return layers
 
 
@@ -120,7 +120,11 @@ def initial_items():
             and qty
             == latest.qty_after_transaction
             == sum(layer["qty"] for layer in layers)
-            and value == sum(layer["qty"] * layer["cost_nanos"] for layer in layers)
+            and value
+            == sum(
+                layer["qty"] * integer(layer["cost"], STOCK_NANOS_PER_UNIT)
+                for layer in layers
+            )
         ):
             opening.append(
                 {

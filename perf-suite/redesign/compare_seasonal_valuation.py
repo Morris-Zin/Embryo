@@ -47,7 +47,7 @@ def compare(capture, kernel):
                 layers = [
                     {
                         "qty": exact_integer(quantity),
-                        "cost_nanos": exact_integer(cost, STOCK_NANOS_PER_UNIT),
+                        "cost": float(cost),
                     }
                     for quantity, cost in case["opening_layers"]
                 ]

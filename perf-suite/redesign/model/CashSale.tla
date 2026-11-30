@@ -64,16 +64,17 @@ ClosingValue(i, before, after, storedValue) ==
     ELSE IF after = 0 THEN 0
     ELSE TicksPerCent * RoundCents(storedValue - FifoCost(i, before, after))
 
-RECURSIVE TotalValue(_, _)
-TotalValue(values, items) ==
+RECURSIVE MergedStockCost(_, _, _)
+MergedStockCost(beforeValue, afterValue, items) ==
     IF items = {} THEN 0
     ELSE LET i == CHOOSE i \in items : TRUE
-         IN values[i] + TotalValue(values, items \ {i})
+         IN MergedStockCost(beforeValue, afterValue, items \ {i})
+            - RoundCents(afterValue[i] - beforeValue[i])
 
 JournalFor(r, beforeValue, afterValue) ==
     LET quantity == Units(r, Items)
         total == quantity * UnitPrice
-        cost == RoundCents(TotalValue(beforeValue, Items) - TotalValue(afterValue, Items))
+        cost == MergedStockCost(beforeValue, afterValue, Items)
     IN [cash |-> total, receivablesDebit |-> total, receivablesCredit |-> total,
         sales |-> total, cost |-> cost, stock |-> cost]
 
@@ -161,7 +162,7 @@ FifoValueConserved ==
            LET rec == receipts[k]
                earlier == {p \in Posted: receipts[p].sequence < rec.sequence}
            IN /\ rec.journal.stock =
-                     RoundCents(TotalValue(rec.beforeValue, Items) - TotalValue(rec.afterValue, Items))
+                     MergedStockCost(rec.beforeValue, rec.afterValue, Items)
               /\ \A i \in Items:
                    /\ rec.beforeValue[i] = OpeningValue[i] - RecordedStockDecrease(earlier, i)
                    /\ rec.request[i] = 0 => rec.afterValue[i] = rec.beforeValue[i]
@@ -173,5 +174,5 @@ FifoValueConserved ==
                              /\ error <= TicksPerCent \div 2
 
 ExampleCosts ==
-    [i \in Items |-> IF i = CHOOSE exemplar \in Items: TRUE THEN <<83, 83, 147>> ELSE <<127, 61, 93>>]
+    [i \in Items |-> IF i = CHOOSE exemplar \in Items: TRUE THEN <<83, 83, 147>> ELSE <<127, 61, 94>>]
 =============================================================================
