@@ -2611,7 +2611,11 @@ fn frappe_scalar_text_with_type(
             "Int" | "Long Int" => frappe_grouped_number(normalized, 0),
             "Currency" => format!("{} {}", currency_symbol, frappe_grouped_number(normalized, precision.max(2))),
             "Float" | "Duration" => {
-                let effective_precision = if normalized.fract().abs() < f64::EPSILON {
+                // oracle-observed rule: zero-valued floats render at sysdefault precision
+                // ("0.000") while nonzero integer-valued floats render without decimals ("500").
+                let effective_precision = if normalized == 0.0 {
+                    precision.max(3)
+                } else if normalized.fract().abs() < f64::EPSILON {
                     0
                 } else {
                     precision.max(2)
@@ -4034,6 +4038,12 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
             .cloned()
             .or_else(|| target_meta_payload.get("data").cloned())
             .unwrap_or(target_meta_payload);
+        // oracle list_view.js rule: link titles resolve only when the target doctype
+        // opts in via show_title_field_in_link (surfaced in boot as link_title_doctypes);
+        // otherwise the raw docname renders even when a title_field exists (e.g. Item).
+        if !frappe_boolish(target_meta.get("show_title_field_in_link")) {
+            continue;
+        }
         let Some(title_field) = target_meta
             .get("title_field")
             .and_then(|value| value.as_str())
@@ -4108,7 +4118,7 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
             name: name.clone().into(),
             y: 132.0 + row_index as f32 * 40.0,
             status: String::new().into(),
-            modified_text: frappe_relative_time_short(key_index("modified").and_then(|index| row_values.get(index))).into(),
+            modified_text: frappe_relative_time_short(key_index("modified").and_then(|index| row_values.get(index)), frappe_boot_tz_offset(boot.as_ref())).into(),
             comment_count: key_index("_comment_count")
                 .and_then(|index| row_values.get(index))
                 .and_then(|value| value.as_i64())
@@ -4238,10 +4248,9 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
             // boundary (~861px at 1180 viewport), row pitch 49px, control height 33px.
             if filter_x + 150.0 > 861.0 {
                 filter_x = 296.0;
-                filter_y += 49.0;
+                filter_y += 44.0;
             }
-            let control_height = if standard_filter_count > 1 { 33.0 } else { 28.0 };
-            filter_bottom = filter_bottom.max(filter_y + control_height);
+            filter_bottom = filter_bottom.max(filter_y + 28.0);
             let field = FrappeFilterField {
                 key: key.clone().into(),
                 label: label.clone().into(),
@@ -4276,8 +4285,7 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         state.frappe_filter_signature = filter_signature;
         app.set_frappe_filter_fields(slint_model(filter_fields));
     }
-    let table_top = if standard_filter_count > 1 { filter_bottom + 10.0 } else { filter_bottom + 13.0 };
-    app.set_frappe_table_top(table_top);
+    app.set_frappe_table_top(filter_bottom + 13.0);
     let sidebar_items = {
         let app_name = frappe_app_for_shell(boot.as_ref(), &module);
         frappe_sidebar_nav_items(boot.as_ref(), &module, &doctype, |icon_name| {
@@ -4333,7 +4341,7 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
 }
 
 
-fn frappe_build_timeline_entries(client: &ErpClient, doctype: &str, document: &serde_json::Value, activity_y: f32) -> Vec<FrappeTimelineEntry> {
+fn frappe_build_timeline_entries(client: &ErpClient, doctype: &str, document: &serde_json::Value, activity_y: f32, tz_offset: i64) -> Vec<FrappeTimelineEntry> {
     let mut raw: Vec<(String, String, f32)> = Vec::new(); // (text, sort-key-ish creation iso, unused)
     let document_name = document.get("name").and_then(|value| value.as_str()).unwrap_or_default();
     if !document_name.is_empty() && !frappe_truthy(document.get("__islocal")) {
@@ -4359,7 +4367,7 @@ fn frappe_build_timeline_entries(client: &ErpClient, doctype: &str, document: &s
                 let parsed: serde_json::Value = serde_json::from_str(&data_text).unwrap_or_default();
                 let creation_value = cell(creation_pos);
                 let creation = creation_value.as_str().unwrap_or_default().to_owned();
-                let reltime = frappe_relative_time(Some(&creation_value));
+                let reltime = frappe_relative_time(Some(&creation_value), tz_offset);
                 if let Some(changed) = parsed.get("changed").and_then(|value| value.as_array()) {
                     for change in changed.iter().take(2) {
                         let row = change.as_array().cloned().unwrap_or_default();
@@ -4382,8 +4390,8 @@ fn frappe_build_timeline_entries(client: &ErpClient, doctype: &str, document: &s
             }
         }
     }
-    let modified_rel = frappe_relative_time(document.get("modified"));
-    let created_rel = frappe_relative_time(document.get("creation"));
+    let modified_rel = frappe_relative_time(document.get("modified"), tz_offset);
+    let created_rel = frappe_relative_time(document.get("creation"), tz_offset);
     let creation_iso = document.get("creation").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
     let modified_iso = document.get("modified").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
     // oracle insertion order (form_timeline.js prepare_timeline_contents): creation first,
@@ -4867,7 +4875,41 @@ fn frappe_days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146097 + day_of_era - 719468
 }
 
-fn frappe_relative_time_short(value: Option<&serde_json::Value>) -> String {
+fn frappe_tz_offset_secs(zone: &str) -> i64 {
+    // oracle prettyDate converts server timestamps with convert_to_user_tz before computing
+    // day boundaries; DST is ignored in this bounded table (oracle uses the IANA database).
+    match zone {
+        "Asia/Rangoon" | "Asia/Yangon" => 23400,
+        "Asia/Kolkata" | "Asia/Calcutta" => 19800,
+        "Asia/Dhaka" => 21600,
+        "Asia/Bangkok" | "Asia/Jakarta" => 25200,
+        "Asia/Singapore" | "Asia/Shanghai" | "Asia/Hong_Kong" | "Asia/Taipei" | "Asia/Kuala_Lumpur" => 28800,
+        "Asia/Tokyo" | "Asia/Seoul" => 32400,
+        "Asia/Dubai" | "Asia/Muscat" => 14400,
+        "Asia/Karachi" => 18000,
+        "Asia/Kathmandu" => 20700,
+        "Europe/Paris" | "Europe/Berlin" | "Europe/Madrid" | "Europe/Rome" | "Europe/Amsterdam" => 3600,
+        "Europe/Moscow" => 10800,
+        "America/New_York" | "America/Detroit" => -18000,
+        "America/Chicago" | "America/Mexico_City" => -21600,
+        "America/Denver" => -25200,
+        "America/Los_Angeles" => -28800,
+        "America/Sao_Paulo" => -10800,
+        "Australia/Sydney" => 36000,
+        "Pacific/Auckland" => 43200,
+        _ => 0,
+    }
+}
+
+fn frappe_boot_tz_offset(boot: Option<&serde_json::Value>) -> i64 {
+    boot.and_then(|boot| boot.get("time_zone"))
+        .and_then(|zone| zone.get("user").or_else(|| zone.get("system")))
+        .and_then(|zone| zone.as_str())
+        .map(frappe_tz_offset_secs)
+        .unwrap_or(0)
+}
+
+fn frappe_relative_time_short(value: Option<&serde_json::Value>, tz_offset: i64) -> String {
     let Some(text) = value.and_then(|value| value.as_str()) else {
         return String::new();
     };
@@ -4884,13 +4926,17 @@ fn frappe_relative_time_short(value: Option<&serde_json::Value>) -> String {
         return String::new();
     }
     let then_days = frappe_days_from_civil(date_parts[0], date_parts[1], date_parts[2]);
-    let then = then_days * 86400 + time_parts[0] * 3600 + time_parts[1] * 60 + time_parts.get(2).copied().unwrap_or(0);
+    let user_secs = then_days * 86400 + time_parts[0] * 3600 + time_parts[1] * 60 + time_parts.get(2).copied().unwrap_or(0) + tz_offset;
+    let then_days = user_secs.div_euclid(86400);
+    let then = user_secs;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or(0);
-    let diff = (now - then).max(0);
-    let now_days = now.div_euclid(86400);
+    // oracle compares against user-local "now"; the host clock is UTC, so shift now equally
+    let user_now = now + tz_offset;
+    let diff = (user_now - then).max(0);
+    let now_days = user_now.div_euclid(86400);
     let day_diff = (now_days - then_days).max(0);
     if day_diff == 0 {
         if diff < 60 { "now".into() } else if diff < 3600 { format!("{} m", diff / 60) } else { format!("{} h", diff / 3600) }
@@ -4905,7 +4951,7 @@ fn frappe_relative_time_short(value: Option<&serde_json::Value>) -> String {
     }
 }
 
-fn frappe_relative_time(value: Option<&serde_json::Value>) -> String {
+fn frappe_relative_time(value: Option<&serde_json::Value>, tz_offset: i64) -> String {
     let Some(text) = value.and_then(|value| value.as_str()) else {
         return String::new();
     };
@@ -4922,13 +4968,15 @@ fn frappe_relative_time(value: Option<&serde_json::Value>) -> String {
         return text.to_owned();
     }
     let then_days = frappe_days_from_civil(date_parts[0], date_parts[1], date_parts[2]);
-    let then = then_days * 86400 + time_parts[0] * 3600 + time_parts[1] * 60 + time_parts.get(2).copied().unwrap_or(0);
+    let then = then_days * 86400 + time_parts[0] * 3600 + time_parts[1] * 60 + time_parts.get(2).copied().unwrap_or(0) + tz_offset;
+    let then_days = then.div_euclid(86400);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or(0);
-    let diff = (now - then).max(0);
-    let day_diff = (now.div_euclid(86400) - then_days).max(0);
+    let user_now = now + tz_offset;
+    let diff = (user_now - then).max(0);
+    let day_diff = (user_now.div_euclid(86400) - then_days).max(0);
     if day_diff == 0 {
         if diff < 60 {
             "just now".to_owned()
@@ -6167,7 +6215,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
     app.set_frappe_activity_y(activity_y);
     // generic form-footer activity timeline: version-change entries (newest first),
     // then last-edited, then created — mirroring frappe's form timeline composition.
-    let timeline_entries = frappe_build_timeline_entries(&client, &doctype, &document, activity_y);
+    let timeline_entries = frappe_build_timeline_entries(&client, &doctype, &document, activity_y, frappe_boot_tz_offset(boot.as_ref()));
     let timeline_height = timeline_entries.last().map(|entry| entry.y + entry.height).unwrap_or(0.0) - activity_y + 8.0;
     app.set_frappe_timeline_entries(slint_model(timeline_entries));
     let content_top = (if tabs.is_empty() { 48.0 } else { 90.0 }) + form_banner_offset;
@@ -6179,8 +6227,8 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
     app.set_frappe_edit_icon(frappe_icon_image(state, &client, "frappe", Some("pencil")));
     app.set_frappe_print_icon(frappe_icon_image(state, &client, "frappe", Some("printer")));
     app.set_frappe_like_icon(frappe_icon_image(state, &client, "frappe", Some("heart")));
-    app.set_frappe_modified_text(frappe_relative_time(document.get("modified")).into());
-    app.set_frappe_created_text(frappe_relative_time(document.get("creation")).into());
+    app.set_frappe_modified_text(frappe_relative_time(document.get("modified"), frappe_boot_tz_offset(boot.as_ref())).into());
+    app.set_frappe_created_text(frappe_relative_time(document.get("creation"), frappe_boot_tz_offset(boot.as_ref())).into());
     let image_field = meta
         .get("image_field")
         .and_then(|value| value.as_str())
