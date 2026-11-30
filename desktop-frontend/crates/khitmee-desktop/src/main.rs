@@ -5238,6 +5238,7 @@ fn append_frappe_child_table(
     child_cells: &mut Vec<FrappeChildCell>,
     child_rows: &mut Vec<FrappeChildRow>,
     default_currency_symbol: &str,
+    form_read_only: bool,
 ) -> f32 {
     let table_fieldname = table
         .get("fieldname")
@@ -5415,9 +5416,9 @@ fn append_frappe_child_table(
         title: child_title.into(),
         description: frappe_html_description_text(description).into(),
         desc_height,
-        show_add_row: true,
-        show_add_multiple,
-        show_upload: show_add_multiple,
+        show_add_row: !form_read_only,
+        show_add_multiple: show_add_multiple && !form_read_only,
+        show_upload: show_add_multiple && !form_read_only,
         x: child_x,
         y: table_y,
         width: child_width,
@@ -6172,6 +6173,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                 &mut child_cells,
                 &mut child_rows,
                 &frappe_currency_symbol_for_field(state, &client, boot.as_ref(), &document, &meta, "currency"),
+                form_read_only,
             );
             cursor_y = table_end_y + 12.0;
         }
