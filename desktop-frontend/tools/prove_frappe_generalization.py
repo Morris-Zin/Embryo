@@ -669,8 +669,12 @@ def first_mutable_scalar(meta: dict, doc: dict | None = None) -> dict | None:
     autoname_target = autoname[6:] if autoname.startswith("field:") else ""
     js_hidden = form_js_hidden_fields(meta, doc or {})
     candidates = []
+    # naming_series/amended_from are generically hidden on already-saved documents
+    # (Frappe hides them post-insert), so a label mutation on them is legitimately
+    # invisible in the native tree even when metadata propagation works correctly.
+    post_save_hidden = {"naming_series", "amended_from"}
     for field in sorted(meta.get("fields", []), key=lambda item: item.get("idx") or 0):
-        if field.get("fieldname") == autoname_target or field.get("fieldname") in js_hidden or field.get("read_only_depends_on"):
+        if field.get("fieldname") == autoname_target or field.get("fieldname") in js_hidden or field.get("read_only_depends_on") or field.get("fieldname") in post_save_hidden:
             continue
         if field.get("fieldtype") in SUPPORTED_FIELD_TYPES and field.get("fieldtype") != "Check" and not field.get("hidden") and not field.get("read_only") and field.get("label"):
             candidates.append(field)

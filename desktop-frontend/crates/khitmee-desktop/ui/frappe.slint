@@ -765,7 +765,7 @@ export component FrappeFormView inherits Rectangle {
         nav-selected(index) => { root.nav-selected(index); }
 
         if root.status-text != "": Rectangle {
-            x: 298px + (root.doctype-title.character-count + root.document-title.character-count + 3) * 7.8px + 8px;
+            x: 298px + min((root.doctype-title.character-count + root.document-title.character-count + 3) * 8.1px, 430px) + 8px;
             y: 14px;
             width: 18px + root.status-text.character-count * 6.6px;
             height: 20px;

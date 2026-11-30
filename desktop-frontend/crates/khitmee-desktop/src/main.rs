@@ -5757,17 +5757,19 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                     let chars_per_line = ((column_width - 18.0) / 6.8).max(12.0) as usize;
                     (frappe_text_line_count(&display_value, chars_per_line) * 20.0 + 8.0).max(28.0)
                 } else {
-                    // oracle-verified: frappe multiline editors are content-driven (no fixed
-                    // height in text_editor.js; quill auto-sizes). Code/JSON ace editors use
-                    // the standard fixed editor height when populated.
+                    // oracle-verified: plain textareas keep fixed heights even when empty
+                    // (Text/Long Text 300px, Small Text 150px — measured in oracle DOM), while
+                    // rich-text quill editors are content-driven and collapse when short.
                     let value_empty = display_value.trim().is_empty();
                     let chars_per_line = ((column_width - 18.0) / 6.8).max(12.0) as usize;
                     let content_lines = frappe_text_line_count(&display_value, chars_per_line);
                     match fieldtype {
-                        "Small Text" | "Text" | "Long Text" | "Text Editor" | "Markdown Editor" | "HTML Editor" => {
+                        "Small Text" => 150.0,
+                        "Text" | "Long Text" => 300.0,
+                        "Text Editor" | "Markdown Editor" | "HTML Editor" => {
                             (content_lines * 20.0 + 16.0).clamp(36.0, 300.0)
                         }
-                        "Code" | "JSON" => if value_empty { 36.0 } else { (content_lines * 18.0 + 16.0).clamp(100.0, 300.0) },
+                        "Code" | "JSON" => if value_empty { 36.0 } else { 300.0 },
                         _ => 28.0,
                     }
                 };
