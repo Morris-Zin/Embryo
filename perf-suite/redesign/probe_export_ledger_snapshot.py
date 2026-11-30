@@ -5,12 +5,13 @@ import sqlite3
 import sys
 import time
 from contextlib import closing, contextmanager, nullcontext
-from itertools import batched, groupby
+from itertools import batched, groupby, pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-REPORT_VOUCHERS = {"Sales Invoice", "Delivery Note"}
+REPORT_VOUCHERS = {"Sales Invoice": 1, "Delivery Note": 2}
+REPORT_VOUCHER_NAMES = {value: key for key, value in REPORT_VOUCHERS.items()}
 CHECK_PAIR_ALIASES = """
     SELECT 1
     FROM `tabStock Ledger Entry` FORCE INDEX (item_code_warehouse_posting_datetime_creation_index)
@@ -20,6 +21,14 @@ CHECK_PAIR_ALIASES = """
         OR MIN(BINARY warehouse) <> MAX(BINARY warehouse)
     LIMIT 1
 """
+PAIR_COLUMNS = """
+    SELECT column_name, character_set_name, collation_name
+    FROM information_schema.columns
+    WHERE table_schema = DATABASE() AND table_name = 'tabStock Ledger Entry'
+        AND column_name IN ('item_code', 'warehouse')
+"""
+PAIR_COLLATION = "CAST(%s AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci"
+PAIR_EQUAL = " AND ".join([f"({PAIR_COLLATION} <=> {PAIR_COLLATION})"] * 2)
 READ_LEDGER = """
     SELECT item_code, warehouse, voucher_type, voucher_no, voucher_detail_no,
            posting_datetime, creation, stock_value, actual_qty
@@ -29,11 +38,13 @@ READ_LEDGER = """
 """
 LEDGER_READ_INDEXES = {
     "ledger-snapshot": "item_code_warehouse_posting_datetime_creation_index",
+    "ledger-snapshot-compact": "item_code_warehouse_posting_datetime_creation_index",
+    "ledger-snapshot-single-scan": "item_code_warehouse_posting_datetime_creation_index",
     "ledger-snapshot-sort": "PRIMARY",
     "ledger-snapshot-drop-csv-cache": "item_code_warehouse_posting_datetime_creation_index",
 }
 WRITE_LEDGER = """
-    INSERT OR REPLACE INTO movement VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT OR REPLACE INTO movement VALUES (?, ?, ?, ?, ?, ?, ?)
 """
 
 
@@ -84,22 +95,28 @@ class LedgerSnapshot:
             PRAGMA journal_mode = OFF;
             PRAGMA synchronous = OFF;
             PRAGMA cache_size = -4096;
+            CREATE TABLE coordinate (
+                id INTEGER PRIMARY KEY, item TEXT, warehouse TEXT, ambiguous BOOLEAN,
+                UNIQUE (item, warehouse)
+            );
             CREATE TABLE movement (
-                item TEXT, warehouse TEXT, voucher_type TEXT, voucher TEXT, detail TEXT,
+                coordinate INTEGER, voucher_type INTEGER, voucher TEXT, detail TEXT,
                 value TEXT, quantity TEXT, predecessor TEXT,
-                PRIMARY KEY (item, warehouse, voucher_type, voucher, detail)
-            ) WITHOUT ROWID;
-            CREATE TABLE ambiguous (
-                item TEXT, warehouse TEXT, PRIMARY KEY (item, warehouse)
+                PRIMARY KEY (coordinate, voucher_type, voucher, detail)
             ) WITHOUT ROWID;
         """)
 
-    def build(self, ledger):
+    def build(self, ledger, *, record_boundaries=False):
+        if record_boundaries:
+            self.connection.execute("CREATE TABLE pair_order (item TEXT, warehouse TEXT)")
         scanned = 0
-        for pair, rows in groupby(ledger, lambda row: row[:2]):
+        for coordinate, (pair, rows) in enumerate(groupby(ledger, lambda row: row[:2]), 1):
+            if record_boundaries:
+                self.connection.execute("INSERT INTO pair_order VALUES (?, ?)", pair)
             previous_value = None
             order = None
             ambiguous = False
+            indexed = False
             inserts = []
             for row in rows:
                 scanned += 1
@@ -107,38 +124,68 @@ class LedgerSnapshot:
                 ambiguous |= None in next_order or next_order == order
                 order = next_order
                 value = None if value is None else str(value)
-                if key[2] in REPORT_VOUCHERS and all(key):
-                    inserts.append((*key, value, str(quantity), previous_value))
+                kind = REPORT_VOUCHERS.get(key[2])
+                if kind is not None and all(key):
+                    indexed = True
+                    inserts.append(
+                        (coordinate, kind, key[3], key[4], value, str(quantity), previous_value)
+                    )
                     if len(inserts) == 512:
                         self.connection.executemany(WRITE_LEDGER, inserts)
                         inserts.clear()
                 previous_value = value
             self.connection.executemany(WRITE_LEDGER, inserts)
-            if ambiguous and all(pair):
+            if indexed:
                 self.connection.execute(
-                    "INSERT OR IGNORE INTO ambiguous VALUES (?, ?)", pair
+                    "INSERT INTO coordinate VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(item, warehouse) DO NOTHING",
+                    (coordinate, *pair, ambiguous),
                 )
         self.connection.commit()
         return scanned
 
+    def pair_boundaries(self):
+        pairs = self.connection.execute("SELECT item, warehouse FROM pair_order ORDER BY rowid")
+        return pairwise(pairs)
+
     def find(self, keys):
         for chunk in batched(keys, 100):
             values = ", ".join(["(?, ?, ?, ?, ?)"] * len(chunk))
-            arguments = [field for key in chunk for field in key]
-            yield from self.connection.execute(
+            arguments = [
+                field
+                for item, warehouse, kind, voucher, detail in chunk
+                for field in (item, warehouse, REPORT_VOUCHERS.get(kind), voucher, detail)
+            ]
+            rows = self.connection.execute(
                 f"""
                 WITH wanted(item, warehouse, voucher_type, voucher, detail) AS (VALUES {values})
                 SELECT w.*, m.value, m.quantity, m.predecessor
                 FROM wanted w
-                JOIN movement m USING (item, warehouse, voucher_type, voucher, detail)
-                LEFT JOIN ambiguous a USING (item, warehouse)
-                WHERE a.item IS NULL
+                JOIN coordinate c USING (item, warehouse)
+                JOIN movement m ON m.coordinate = c.id AND m.voucher_type = w.voucher_type
+                    AND m.voucher = w.voucher AND m.detail = w.detail
+                WHERE NOT c.ambiguous
                 """,
                 arguments,
             )
+            for item, warehouse, kind, *projection in rows:
+                yield item, warehouse, REPORT_VOUCHER_NAMES[kind], *projection
 
 
-def capture_ledger(frappe, company, output, index):
+def has_pair_alias(db, boundaries):
+    for chunk in batched(boundaries, 128):
+        sql = "SELECT 1 WHERE " + " OR ".join(f"({PAIR_EQUAL})" for _ in chunk)
+        values = [
+            value
+            for (item, wh), (next_item, next_wh) in chunk
+            for value in (item, next_item, wh, next_wh)
+        ]
+        if db.sql(sql, values):
+            return True
+    return False
+
+
+def capture_ledger(frappe, company, output, index, *, single_scan=False):
     if frappe.local.site not in {
         "bench-loadtest.localhost",
         "bench-loadtest-dense.localhost",
@@ -149,49 +196,59 @@ def capture_ledger(frappe, company, output, index):
     (active,) = frappe.db.sql("SELECT @@in_transaction")[0]
     if not active or frappe.db.transaction_writes:
         raise ValueError("Begin the export's consistent read snapshot before scanning")
-    if frappe.db.sql(CHECK_PAIR_ALIASES, (company,)):
-        raise ValueError(
-            "Ledger pairs have multiple spellings under the database collation"
-        )
+    if single_scan:
+        columns = frappe.db.sql(PAIR_COLUMNS)
+        single_scan = set(columns) == {
+            (name, "utf8mb4", "utf8mb4_unicode_ci")
+            for name in ("item_code", "warehouse")
+        }
+    if not single_scan and frappe.db.sql(CHECK_PAIR_ALIASES, (company,)):
+        return None
     with frappe.db.unbuffered_cursor():
         rows = frappe.db.sql(
             READ_LEDGER.format(index=index), (company,), as_list=True, as_iterator=True
         )
-        return output.build(rows)
+        scanned = output.build(rows, record_boundaries=single_scan)
+    if single_scan:
+        # A collation-equal pair occupies a contiguous run in the stream.
+        # Compare adjacent raw spellings after the unbuffered cursor closes.
+        started = time.monotonic()
+        alias = has_pair_alias(frappe.db, output.pair_boundaries())
+        print(f"Ledger boundary check seconds={time.monotonic() - started:.3f}", flush=True)
+        if alias:
+            return None
+    return scanned
 
 
-def measure():
-    import cloud_export_study as study
+@contextmanager
+def ledger_snapshot_lookup(spool_dir, index, *, single_scan=False):
     from khitmee_ops.khitmee_ops.report.fast_gross_profit import (
         fast_gross_profit as report,
     )
 
-    arm = sys.argv[1]
-    if arm == "baseline":
-        study.main("candidate")
-        return
-    index = LEDGER_READ_INDEXES[arm]
-    output_path = Path(sys.argv[2])
-
     original = report.FastGrossProfitGenerator._fetch_sle_chunk
     bound_database = None
     bound_company = None
+    snapshot_ready = False
     native_keys = hits = 0
     with TemporaryDirectory(
-        prefix="ledger-snapshot-", dir=output_path.parent
+        prefix="ledger-snapshot-", dir=spool_dir
     ) as workspace:
         path = Path(workspace) / "ledger.sqlite"
         with closing(sqlite3.connect(path)) as connection:
             snapshot = LedgerSnapshot(connection)
 
             def fetch(generator, keys):
-                nonlocal bound_database, bound_company, native_keys, hits
+                nonlocal bound_database, bound_company, native_keys, hits, snapshot_ready
                 if not keys:
                     return
                 company = generator.filters.company
                 if bound_database is None:
                     started = time.monotonic()
-                    scanned = capture_ledger(report.frappe, company, snapshot, index)
+                    scanned = capture_ledger(
+                        report.frappe, company, snapshot, index, single_scan=single_scan,
+                    )
+                    snapshot_ready = scanned is not None
                     bound_database, bound_company = report.frappe.db, company
                     print(
                         f"Ledger scanned={scanned} sqlite_bytes={path.stat().st_size} "
@@ -200,6 +257,10 @@ def measure():
                     )
                 if report.frappe.db is not bound_database or company != bound_company:
                     raise ValueError("The ledger index is bound to one export snapshot")
+                if not snapshot_ready:
+                    native_keys += len(keys)
+                    original(generator, keys)
+                    return
                 remaining = dict.fromkeys(keys)
                 for row in snapshot.find(tuple(remaining)):
                     key = row[:5]
@@ -216,15 +277,31 @@ def measure():
                 native_keys += len(remaining)
                 original(generator, remaining)
 
-            cache_policy = drop_csv_cache(output_path) if arm == "ledger-snapshot-drop-csv-cache" else nullcontext()
-            with (
-                patch.object(report.FastGrossProfitGenerator, "_fetch_sle_chunk", fetch),
-                cache_policy,
-            ):
-                study.main("candidate")
-    if not hits:
-        raise ValueError("The export did not use the ledger snapshot")
-    print(f"Ledger index hits={hits} native_lookup_keys={native_keys}", file=sys.stderr)
+            with patch.object(report.FastGrossProfitGenerator, "_fetch_sle_chunk", fetch):
+                yield
+    print(
+        f"Ledger index hits={hits} native_lookup_keys={native_keys}",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
+def measure():
+    import cloud_export_study as study
+
+    arm = sys.argv[1]
+    if arm == "baseline":
+        study.main("candidate")
+        return
+    output_path = Path(sys.argv[2])
+    cache_policy = drop_csv_cache(output_path) if arm == "ledger-snapshot-drop-csv-cache" else nullcontext()
+    with (
+        ledger_snapshot_lookup(
+            output_path.parent, LEDGER_READ_INDEXES[arm], single_scan=arm == "ledger-snapshot-single-scan"
+        ),
+        cache_policy,
+    ):
+        study.main("candidate")
 
 
 if __name__ == "__main__":

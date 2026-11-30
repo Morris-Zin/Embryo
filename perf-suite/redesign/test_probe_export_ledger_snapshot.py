@@ -6,7 +6,7 @@ from unittest import TestCase
 
 from hypothesis import given
 from hypothesis import strategies as st
-from probe_export_ledger_snapshot import LedgerSnapshot
+from probe_export_ledger_snapshot import LedgerSnapshot, has_pair_alias
 
 ROWS = st.lists(
     st.tuples(
@@ -85,3 +85,80 @@ class TestLedgerSnapshot(TestCase):
             snapshot = LedgerSnapshot(connection)
             snapshot.build(rows)
             self.assertEqual(list(snapshot.find([rows[2][:5]])), [])
+
+    def test_same_voucher_and_detail_across_coordinates_and_types(self):
+        rows = [
+            ("a", "bin-a", "Stock Entry", "opening", "1", 1, 1, 40, 5),
+            ("a", "bin-a", "Sales Invoice", "voucher", "1", 2, 1, 38, -1),
+            ("a", "bin-a", "Delivery Note", "voucher", "1", 3, 1, 33, -1),
+            ("a", "bin-b", "Sales Invoice", "voucher", "1", 1, 1, 70, -1),
+            ("b", "bin-a", "Sales Invoice", "voucher", "1", 1, 1, 44, -1),
+        ]
+        missing = [("unknown", "bin-a", "Sales Invoice", str(i), "1") for i in range(100)]
+        keys = [rows[1][:5], *missing, *(row[:5] for row in rows[2:])]
+        with closing(sqlite3.connect(":memory:")) as connection:
+            snapshot = LedgerSnapshot(connection)
+            snapshot.build(rows)
+            self.assertEqual(
+                {row[:5]: row[5:] for row in snapshot.find(keys)},
+                {
+                    rows[1][:5]: ("38", "-1", "40"),
+                    rows[2][:5]: ("33", "-1", "38"),
+                    rows[3][:5]: ("70", "-1", None),
+                    rows[4][:5]: ("44", "-1", None),
+                },
+            )
+
+    @given(st.lists(st.tuples(
+        st.sampled_from(["A", "a", "B", "b", "C"]),
+        st.sampled_from(["Warehouse", "warehouse", None]),
+        st.booleans(),
+    ), max_size=50))
+    def test_boundaries_find_aliases_even_when_neither_group_is_indexed(self, rows):
+        def collation(value):
+            return value.casefold() if value is not None else ""
+
+        def rank(pair):
+            return tuple(map(collation, pair))
+
+        class Database:
+            def sql(self, sql, values):
+                self.assert_shape(sql, values)
+                aliases = any(
+                    rank((item, warehouse)) == rank((next_item, next_warehouse))
+                    for item, next_item, warehouse, next_warehouse
+                    in zip(values[::4], values[1::4], values[2::4], values[3::4], strict=True)
+                )
+                return [(1,)] if aliases else []
+
+            @staticmethod
+            def assert_shape(sql, values):
+                if sql.count("%s") != len(values):
+                    raise ValueError("Wrong number of collation comparison arguments")
+
+        ordered = sorted(rows, key=lambda row: rank(row[:2]))
+        entries = [
+            (item, warehouse, "Sales Invoice" if indexed else "Stock Entry",
+             f"voucher-{position}", "1", position, 1, 15, -1)
+            for position, (item, warehouse, indexed) in enumerate(ordered)
+        ]
+        distinct_pairs = {row[:2] for row in rows}
+        expected = len({rank(pair) for pair in distinct_pairs}) != len(distinct_pairs)
+        with closing(sqlite3.connect(":memory:")) as connection:
+            snapshot = LedgerSnapshot(connection)
+            snapshot.build(entries, record_boundaries=True)
+            self.assertEqual(has_pair_alias(Database(), snapshot.pair_boundaries()), expected)
+
+    def test_alias_after_first_query_batch(self):
+        from unittest.mock import Mock
+
+        db = Mock()
+        db.sql.side_effect = [[], [(1,)]]
+        boundaries = [
+            ((f"item-{i}", "warehouse"), (f"item-{i + 1}", "warehouse"))
+            for i in range(128)
+        ]
+        last_pair = (("item-128", "warehouse"), ("ITEM-128", "warehouse"))
+        self.assertTrue(has_pair_alias(db, [*boundaries, last_pair]))
+        self.assertEqual(db.sql.call_count, 2)
+        self.assertEqual(db.sql.call_args.args[1], ["item-128", "ITEM-128", "warehouse", "warehouse"])

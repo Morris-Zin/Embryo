@@ -1,7 +1,7 @@
 -------------------------- MODULE ExportLedgerSnapshot --------------------------
 EXTENDS Integers, Sequences, FiniteSets
 
-CONSTANT LiveScan
+CONSTANTS LiveScan, AliasCoordinates
 
 VARIABLES source, fixed, scanned, phase, readKeys
 vars == <<source, fixed, scanned, phase, readKeys>>
@@ -22,8 +22,13 @@ ScanFrom == IF LiveScan THEN source ELSE fixed
 
 Latest(indices) == CHOOSE n \in indices : \A i \in indices : n >= i
 
-Lookup(ledger, pair, key) ==
-    LET positions == {i \in 1..Len(ledger) : ledger[i].pair = pair}
+Coordinate(pair) ==
+    IF pair = "bin-a" \/ AliasCoordinates THEN 1 ELSE 2
+
+Lookup(ledger, pair, key, indexed) ==
+    LET positions == {i \in 1..Len(ledger) :
+            IF indexed THEN Coordinate(ledger[i].pair) = Coordinate(pair)
+            ELSE ledger[i].pair = pair}
         matches == {i \in positions : ledger[i].key = key}
     IN IF \E i, j \in positions : i # j /\ ledger[i].timestamp = ledger[j].timestamp
        THEN Deferred
@@ -91,7 +96,8 @@ Spec == Init /\ [][Next]_vars
 
 PublishedMatchesSnapshot ==
     \A pair \in Pairs, key \in Keys :
-        <<pair, key>> \in readKeys => Lookup(scanned, pair, key) = Lookup(fixed, pair, key)
+        <<pair, key>> \in readKeys =>
+            Lookup(scanned, pair, key, TRUE) = Lookup(fixed, pair, key, FALSE)
 
 SafeLifetime ==
     /\ (readKeys # {} => phase = "ready")
