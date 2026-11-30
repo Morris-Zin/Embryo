@@ -1,4 +1,5 @@
 """Temporary index of exact ledger matches in a queued invoice export's read snapshot."""
+# no-oracle-reason: retrieves ledger rows for the existing Gross Profit calculation and oracle tests.
 
 import os
 import sqlite3
@@ -28,18 +29,22 @@ def _detail_rows_fit(db, keys, row_limit):
 	# The SQL match limit includes collation aliases. Its result is a subset of
 	# all SLEs with these detail IDs, including other companies and cancellations.
 	details = list(dict.fromkeys(key[4] for key in keys))
-	placeholders = ", ".join(["%s"] * len(details))
-	(count,) = db.sql(
-		f"""
-		SELECT COUNT(*) FROM (
-			SELECT 1 FROM `tabStock Ledger Entry` FORCE INDEX (voucher_detail_no)
-			WHERE voucher_detail_no IN ({placeholders})
-			LIMIT %s
-		) AS candidate_rows
-		""",
-		[*details, row_limit + 1],
-	)[0]
-	return count <= row_limit
+	for chunk in batched(details, 100):
+		placeholders = ", ".join(["%s"] * len(chunk))
+		(count,) = db.sql(
+			f"""
+			SELECT COUNT(*) FROM (
+				SELECT 1 FROM `tabStock Ledger Entry` FORCE INDEX (voucher_detail_no)
+				WHERE voucher_detail_no IN ({placeholders})
+				LIMIT %s
+			) AS candidate_rows
+			""",
+			[*chunk, row_limit + 1],
+		)[0]
+		row_limit -= count
+		if row_limit < 0:
+			return False
+	return True
 
 
 class ExportLedgerSnapshot:
