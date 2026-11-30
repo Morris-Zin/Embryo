@@ -1050,12 +1050,15 @@ def main() -> int:
             result = capture_native(port, base_cmd_screen, "open-record", formout, actions)
             formtext = (formout / "element-tree.json").read_text() if (formout / "element-tree.json").exists() else ""
             case["checks"]["openRecordCapture"] = result.returncode == 0
-            case["checks"]["rowOpenedCorrectDocument"] = docname in formtext
 
             document_payload = session.get(
                 base + "/api/resource/" + urllib.parse.quote(doctype, safe="") + "/" + urllib.parse.quote(docname, safe=""),
                 timeout=10,
             ).json().get("data", {})
+            meta_title_field = root_meta(docs, doctype).get("title_field") or ""
+            expected_title = str(document_payload.get(meta_title_field) or "") if meta_title_field else ""
+            identity_texts = [docname] + ([expected_title] if expected_title and expected_title != docname else [])
+            case["checks"]["rowOpenedCorrectDocument"] = any(identity in formtext for identity in identity_texts)
             expectations = tab_expectations(root_meta(docs, doctype), document_payload)
             case["tabExpectations"] = expectations
             if len(expectations) > 1:
