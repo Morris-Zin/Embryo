@@ -80,9 +80,11 @@ def _invoice_keys(filters, invoice_ids, *, count_rows=False, batch_size=INVOICE_
 				cursor = rows[-1]
 
 
-def _render_invoice_batch(filters, phase, names, *, export_scope=None):
+def _render_invoice_batch(filters, phase, names, *, export_scope=None, ledger_snapshot=None):
 	row_limit = MAX_SINGLE_FAMILY_ROWS if len(names) == 1 else INVOICE_BATCH_ROWS
 	options = {} if export_scope is None else {"export_scope": export_scope}
+	if ledger_snapshot is not None:
+		options["ledger_snapshot"] = ledger_snapshot
 	try:
 		timing = EXPORT_TIMING.get()
 		with timing.measure(str(phase), "build", sql=True) if timing else nullcontext():
@@ -104,11 +106,13 @@ def _render_invoice_batch(filters, phase, names, *, export_scope=None):
 		yield columns, data
 		return
 	middle = len(names) // 2
-	yield from _render_invoice_batch(filters, phase, names[:middle], export_scope=export_scope)
-	yield from _render_invoice_batch(filters, phase, names[middle:], export_scope=export_scope)
+	yield from _render_invoice_batch(filters, phase, names[:middle], **options)
+	yield from _render_invoice_batch(filters, phase, names[middle:], **options)
 
 
-def iter_invoice_detail_batches(filters, *, invoice_ids=None, page=None, export_scope=None, batch_size=None):
+def iter_invoice_detail_batches(
+	filters, *, invoice_ids=None, page=None, export_scope=None, batch_size=None, ledger_snapshot=None
+):
 	"""Yield complete invoice trees in the report's two-phase ordering."""
 	filters = fast._copy_report_filters(filters)
 	fast.validate_date_range(filters)
@@ -117,19 +121,27 @@ def iter_invoice_detail_batches(filters, *, invoice_ids=None, page=None, export_
 	if page is not None:
 		yield from _read_invoice_page(filters, page, keys, invoice_ids)
 		return
-	yield from _render_selected_invoices(filters, keys, export_scope=export_scope, batch_size=batch_size or INVOICE_KEY_BATCH_SIZE)
+	yield from _render_selected_invoices(
+		filters, keys, export_scope=export_scope, batch_size=batch_size or INVOICE_KEY_BATCH_SIZE,
+		ledger_snapshot=ledger_snapshot,
+	)
 
 
-def _render_selected_invoices(filters, keys, *, export_scope=None, batch_size=INVOICE_KEY_BATCH_SIZE):
+def _render_selected_invoices(
+	filters, keys, *, export_scope=None, batch_size=INVOICE_KEY_BATCH_SIZE, ledger_snapshot=None
+):
+	options = {} if export_scope is None else {"export_scope": export_scope}
+	if ledger_snapshot is not None:
+		options["ledger_snapshot"] = ledger_snapshot
 	names, phase = [], 1
 	for next_phase, name, _ in keys:
 		if names and (next_phase != phase or len(names) >= batch_size):
-			yield from _render_invoice_batch(filters, phase, names, export_scope=export_scope)
+			yield from _render_invoice_batch(filters, phase, names, **options)
 			names = []
 		names.append(name)
 		phase = next_phase
 	if names:
-		yield from _render_invoice_batch(filters, phase, names, export_scope=export_scope)
+		yield from _render_invoice_batch(filters, phase, names, **options)
 
 
 def _read_invoice_page(filters, page, keys, invoice_ids):

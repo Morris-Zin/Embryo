@@ -1318,6 +1318,7 @@ def run_detail_gross_profit(
 	invoice_phase: int | None = None,
 	invoice_row_limit: int | None = None,
 	export_scope=None,
+	ledger_snapshot=None,
 ) -> tuple[list[dict], list]:
 	"""Run the low-level detail report directly; this never delegates to ``query_profit``."""
 	if standard_gross_profit is None:
@@ -1337,6 +1338,8 @@ def run_detail_gross_profit(
 		options.update(invoice_phase=invoice_phase, invoice_row_limit=invoice_row_limit)
 	if export_scope is not None:
 		options["export_scope"] = export_scope
+	if ledger_snapshot is not None:
+		options["ledger_snapshot"] = ledger_snapshot
 	gross_profit_data = FastGrossProfitGenerator(report_filters, **options)
 	if export_scope is not None:
 		export_scope.include(row.parent for row in gross_profit_data.si_list if row.get("parent"))
@@ -1592,7 +1595,10 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 	accesses are replaced.
 	"""
 
-	def __init__(self, filters=None, *, invoice_ids=None, invoice_phase=None, invoice_row_limit=None, export_scope=None):
+	def __init__(
+		self, filters=None, *, invoice_ids=None, invoice_phase=None, invoice_row_limit=None,
+		export_scope=None, ledger_snapshot=None,
+	):
 		self._matched_sles = {}
 		self._sle_predecessors = {}
 		self._sle_pair_exists = {}
@@ -1609,6 +1615,7 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 		self._invoice_phase = invoice_phase
 		self._invoice_row_limit = invoice_row_limit
 		self._export_scope = export_scope
+		self._ledger_snapshot = ledger_snapshot
 		self._valuation_source_by_row_id = {}
 		super().__init__(filters)
 
@@ -3016,6 +3023,13 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 				self._tie_pairs.add((str(row.item_code), str(row.warehouse)))
 
 	def _fetch_sle_chunk(self, keys):
+		snapshot = getattr(self, "_ledger_snapshot", None)
+		if snapshot is not None:
+			snapshot.fetch(self, keys, self._fetch_native_sle_chunk)
+			return
+		self._fetch_native_sle_chunk(keys)
+
+	def _fetch_native_sle_chunk(self, keys):
 		keys = list(dict.fromkeys(keys))
 		if not keys:
 			return

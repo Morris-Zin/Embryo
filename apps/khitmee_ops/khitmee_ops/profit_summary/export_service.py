@@ -1085,7 +1085,7 @@ def _invoice_export_execution(filters, export_uuid):
 			print("PROFIT_EXPORT_TIMING", json.dumps({"export_uuid": export_uuid, "phases": timing.phases}), flush=True)
 
 
-def _write_invoice_csv(filters, path, invoice_ids, export_scope, heartbeat=None):
+def _write_invoice_csv(filters, path, invoice_ids, export_scope, heartbeat=None, ledger_snapshot=None):
 	from khitmee_ops.khitmee_ops.report.fast_gross_profit.fast_gross_profit import (
 		_copy_report_filters,
 		flag_restricted_adjustment,
@@ -1106,6 +1106,8 @@ def _write_invoice_csv(filters, path, invoice_ids, export_scope, heartbeat=None)
 		writer = csv.writer(csv_file)
 		fieldnames = None
 		options = {} if export_scope is None else {"export_scope": export_scope}
+		if ledger_snapshot is not None:
+			options["ledger_snapshot"] = ledger_snapshot
 		timing = EXPORT_TIMING.get()
 		for columns, data in iter_invoice_detail_batches(
 			filters, invoice_ids=invoice_ids, batch_size=EXPORT_INVOICE_BATCH_SIZE, **options
@@ -1144,10 +1146,12 @@ def _write_invoice_csv(filters, path, invoice_ids, export_scope, heartbeat=None)
 	return row_count + 1
 
 
-def write_profit_csv(filters, path, *, invoice_ids=None, export_scope=None, heartbeat=None):
+def write_profit_csv(filters, path, *, invoice_ids=None, export_scope=None, heartbeat=None, ledger_snapshot=None):
 	group_by = (filters or {}).get("group_by") or "Invoice"
 	if group_by == "Invoice":
-		return _write_invoice_csv(filters or {}, path, invoice_ids, export_scope, heartbeat=heartbeat)
+		return _write_invoice_csv(
+			filters or {}, path, invoice_ids, export_scope, heartbeat=heartbeat, ledger_snapshot=ledger_snapshot
+		)
 
 	if invoice_ids is None:
 		from khitmee_ops.profit_summary.budget import preflight_detail_input_rows
@@ -1190,6 +1194,24 @@ def _begin_repeatable_read_snapshot():
 	frappe.db.sql("START TRANSACTION WITH CONSISTENT SNAPSHOT")
 
 
+def _export_ledger_snapshot(filters, path, invoice_ids, heartbeat):
+	if invoice_ids is not None:
+		return None
+	if getattr(frappe, "conf", {}).get("khitmee_export_ledger_snapshot") is not True:
+		return None
+	if filters.get("group_by", "Invoice") != "Invoice" or not filters.get("company"):
+		return None
+	if filters.keys() - {"company", "group_by", "from_date", "to_date", "currency"}:
+		return None
+	first, last = (_datetime_value(filters.get(key)) for key in ("from_date", "to_date"))
+	# A full history scan is only a candidate for broad company exports.
+	if first is None or last is None or (last.date() - first.date()).days < 89:
+		return None
+	from khitmee_ops.khitmee_ops.report.fast_gross_profit.ledger_snapshot import ExportLedgerSnapshot
+
+	return ExportLedgerSnapshot(frappe.db, filters["company"], f"{path}.ledger.sqlite", heartbeat)
+
+
 def run_profit_csv_export(export_log_name):
 	_require_frappe()
 	doc = frappe.get_doc(EXPORT_DOCTYPE, export_log_name)
@@ -1230,10 +1252,18 @@ def run_profit_csv_export(export_log_name):
 		export_uuid = _doc_get(doc, "export_uuid")
 		temporary_path, final_path = get_export_paths(export_uuid)
 		temporary_paths.append(temporary_path)
+		snapshot = _export_ledger_snapshot(filters, temporary_path, invoice_ids, heartbeat)
+		options = {} if snapshot is None else {"ledger_snapshot": snapshot}
 		with _invoice_export_execution(filters, export_uuid) as timing:
-			row_count = write_profit_csv(
-				filters, temporary_path, invoice_ids=invoice_ids, export_scope=export_scope, heartbeat=heartbeat
-			)
+			try:
+				row_count = write_profit_csv(
+					filters, temporary_path, invoice_ids=invoice_ids,
+					export_scope=export_scope, heartbeat=heartbeat, **options,
+				)
+			finally:
+				if snapshot is not None:
+					snapshot.close()
+					_log_export_diagnostic(f"Profit export ledger snapshot matched {snapshot.hits} keys")
 			with timing.measure("final", "publish") if timing else nullcontext():
 				if export_scope is not None:
 					scope_tmp, scope_path = _export_scope_paths(export_uuid)
@@ -1287,7 +1317,8 @@ def cleanup_expired_exports():
 		if state["status"] == "Running" and state["modified"] + timedelta(seconds=EXPORT_TIMEOUT_SECONDS) > now:
 			continue  # A worker can start just before the original expiry.
 		export_uuid = _doc_get(doc, "export_uuid")
-		for path in (*get_export_paths(export_uuid), *_export_scope_paths(export_uuid)):
+		temporary_path, final_path = get_export_paths(export_uuid)
+		for path in (temporary_path, final_path, f"{temporary_path}.ledger.sqlite", *_export_scope_paths(export_uuid)):
 			_remove_file_quietly(path)
 		if state["status"] != "Expired":
 			_update_export_log(
