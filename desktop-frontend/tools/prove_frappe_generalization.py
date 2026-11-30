@@ -1056,7 +1056,7 @@ def main() -> int:
                 actions += [{"type": "click", "label": "Open " + docname}, {"type": "wait", "ms": 1800}]
                 case["treeOpenPath"] = ancestors + [docname]
             else:
-                actions = [{"type": "wait", "ms": 1500}, {"type": "click", "label": docname}, {"type": "wait", "ms": 1800}]
+                actions = [{"type": "wait", "ms": 1500}, {"type": "click", "label": docname}, {"type": "wait-for", "label": docname, "timeoutMs": 9000}, {"type": "wait", "ms": 600}]
             result = capture_native(port, base_cmd_screen, "open-record", formout, actions)
             formtext = (formout / "element-tree.json").read_text() if (formout / "element-tree.json").exists() else ""
             case["checks"]["openRecordCapture"] = result.returncode == 0
