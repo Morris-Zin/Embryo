@@ -1006,6 +1006,16 @@ def main() -> int:
             reference_routes = [f"/app/{slug}", f"/app/{slug}/{encoded_doc}"]
             case["checks"]["referenceCapture"] = capture_reference(base, username, password, reference_routes, case_out / "oracle")
             error_log = case_out / "oracle" / "reference-capture-error.log"
+            # the oracle desk router redirects some doctypes home; when the redirect
+            # does not interrupt the capture, the reference lands on the home page and
+            # every comparison is invalid. Validate that the captured list reference
+            # actually contains list rows or the target document — otherwise substitute.
+            list_a11y = case_out / "oracle" / f"app-{slug}" / "accessibility.txt"
+            oracle_shows_list = list_a11y.exists() and (docname in list_a11y.read_text(errors="ignore") or "list-row" in list_a11y.read_text(errors="ignore"))
+            if case["checks"]["referenceCapture"] and not oracle_shows_list:
+                skipped.append({"doctype": doctype, "reason": "oracle desk router redirected the list capture away from the doctype; no canonical rendering exists"})
+                shutil.rmtree(case_out, ignore_errors=True)
+                continue
             if not case["checks"]["referenceCapture"] and error_log.exists() and "interrupted by another navigation" in error_log.read_text():
                 # the oracle desk router itself redirects this doctype home — it
                 # has no canonical desk rendering to compare against. Record as
