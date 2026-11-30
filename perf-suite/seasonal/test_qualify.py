@@ -1770,7 +1770,7 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
     def test_large_basket_latency_gates_fail_metric_only_phase_groups(self):
         evaluator = self.evaluator_module()
         events = [event for event in self.complete_large_latency_events() if event.get("phase") != "margin"]
-        summary = self.modern_large_sale_summary()
+        summary = self.fixture("adr0008-k6-summary.json")
         for gate_name, metric_name, threshold in (
             ("Large-basket acceptance p95", "acceptance_latency", 1500.0),
             ("Large-basket confirmation p95", "confirmation_latency", 10000.0),
