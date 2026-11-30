@@ -41,6 +41,12 @@ export global FrappeTokens {
     out property <color> avatar-bg: #c9efd4;
     out property <color> checkbox-border: #999999;
     out property <color> checkbox-checked-bg: #4b5563;
+    out property <color> heatmap-level-0: #ebedf0;
+    out property <color> heatmap-level-1: #ace7ae;
+    out property <color> heatmap-level-2: #69cf8e;
+    out property <color> heatmap-level-3: #439b5e;
+    out property <color> heatmap-level-4: #2d6a3f;
+    out property <color> description-text: #7c7c7c;
 }
 
 export struct FrappeNavItem {
@@ -923,7 +929,7 @@ export component FrappeFormView inherits Rectangle {
             for cell in root.heatmap-cells: Rectangle {
                 x: cell.x - 296px; y: cell.y - root.content-top; width: 8.5px; height: 8.5px;
                 border-radius: 2px;
-                background: cell.level == 0 ? #ebedf0 : cell.level == 1 ? #ace7ae : cell.level == 2 ? #69cf8e : cell.level == 3 ? #439b5e : #2d6a3f;
+                background: cell.level == 0 ? FrappeTokens.heatmap-level-0 : cell.level == 1 ? FrappeTokens.heatmap-level-1 : cell.level == 2 ? FrappeTokens.heatmap-level-2 : cell.level == 3 ? FrappeTokens.heatmap-level-3 : FrappeTokens.heatmap-level-4;
             }
             if root.heatmap-message != "": Text {
                 x: 0px; y: root.heatmap-message-y - root.content-top; width: 560px; height: 14px;
@@ -1053,7 +1059,7 @@ export component FrappeFormView inherits Rectangle {
             for block in root.description-blocks: Text {
                 x: block.x - 296px; y: block.y - root.content-top; width: block.width; height: block.height;
                 text: block.text; accessible-role: text; accessible-label: block.text;
-                color: block.kind == "heading" ? FrappeTokens.text-strong : #7c7c7c;
+                color: block.kind == "heading" ? FrappeTokens.text-strong : FrappeTokens.description-text;
                 font-family: block.kind == "pre" ? "monospace" : "Inter";
                 font-size: block.kind == "heading" ? 18px : (block.kind == "pre" ? 11.4px : 13px);
                 font-weight: block.kind == "heading" ? 560 : 420;
