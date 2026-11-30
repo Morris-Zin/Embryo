@@ -640,7 +640,7 @@ export component FrappeListView inherits Rectangle {
             for cell in root.cells: Rectangle {
                 x: root.column-x(cell.column-index) + (cell.column-index == 0 ? 30px : 1px);
                 y: cell.row-index * 41px + (cell.pill ? 8px : cell.numeric ? 9.5px : 11px);
-                width: cell.pill ? min(root.width-at(cell.column-index) - 2px, max(42px, 18px + cell.text.character-count * 6.8px)) : root.width-at(cell.column-index) - (cell.column-index == 0 ? 30px : 2px);
+                width: cell.pill ? min(root.width-at(cell.column-index) - 2px, max(28px, pill-text.preferred-width + 14px)) : root.width-at(cell.column-index) - (cell.column-index == 0 ? 30px : 2px);
                 height: cell.pill ? 22px : 21px;
                 border-radius: cell.pill ? 5px : 0px;
                 border-width: cell.pill ? 1px : 0px;
@@ -652,7 +652,7 @@ export component FrappeListView inherits Rectangle {
                     border-width: cell.checked ? 0px : 1px; border-color: FrappeTokens.checkbox-border;
                     Text { x: 0px; y: -1px; width: 14px; height: 14px; text: cell.checked ? "✓" : ""; color: white; font-family: "Inter"; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
                 }
-                Text {
+                pill-text := Text {
                     visible: !cell.check;
                     x: cell.pill ? 7px : 0px;
                     width: parent.width - (cell.pill ? 14px : 0px);
