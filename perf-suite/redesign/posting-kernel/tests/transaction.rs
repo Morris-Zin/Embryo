@@ -1,6 +1,7 @@
 use khitmee_posting_kernel::{
-    project_sale, InventoryOperation, InventoryRequest, Opening, OpeningItem, PostingError,
-    ReceiptLine, ResolvedSaleLine, Sale, SaleLine, StockLayer, Store, STOCK_NANOS_PER_CENT,
+    project_sale, project_transfer, InventoryOperation, InventoryRequest, Opening, OpeningItem,
+    PostingError, ReceiptLine, ResolvedSaleLine, ResolvedTransferLine, Sale, SaleLine, StockLayer,
+    Store, TransferOpening, STOCK_NANOS_PER_CENT,
 };
 use proptest::prelude::*;
 use std::sync::{Arc, Barrier};
@@ -66,6 +67,30 @@ proptest! {
             quantity: 1,
             opening_quantity: expected + wrong_by,
             opening: input,
+        }]);
+        let rejects_mismatch = matches!(result, Err(PostingError::InventoryState));
+        prop_assert!(rejects_mismatch);
+    }
+
+    #[test]
+    fn transfer_projection_rejects_a_mismatch_in_either_locked_balance(
+        quantity in 1_i64..100,
+        wrong_by in 1_i64..100,
+        source_mismatch in any::<bool>(),
+    ) {
+        let opening = |expected| {
+            let row = fixture(quantity).items.remove(0);
+            TransferOpening {
+                quantity: expected,
+                stock_value_nanos: row.stock_value_nanos,
+                layers: row.layers,
+            }
+        };
+        let result = project_transfer(vec![ResolvedTransferLine {
+            item_code: "0".into(),
+            quantity: 1,
+            source: opening(if source_mismatch { quantity + wrong_by } else { quantity }),
+            target: opening(if source_mismatch { quantity } else { quantity + wrong_by }),
         }]);
         let rejects_mismatch = matches!(result, Err(PostingError::InventoryState));
         prop_assert!(rejects_mismatch);
@@ -187,8 +212,26 @@ proptest! {
         }).unwrap();
         prop_assert_eq!(credited.received[0].qty_after, 10 + purchase_qty);
         let qty = transfer_qty + 1;
+        let hub = &credited.received[0];
+        let shop = fixture(10).items.remove(0);
+        let projected = project_transfer(vec![ResolvedTransferLine {
+            item_code: "0".into(),
+            quantity: qty,
+            source: TransferOpening {
+                quantity: hub.qty_after,
+                stock_value_nanos: hub.value_after_nanos,
+                layers: hub.layers_after.clone(),
+            },
+            target: TransferOpening {
+                quantity: 10,
+                stock_value_nanos: shop.stock_value_nanos,
+                layers: shop.layers,
+            },
+        }]).unwrap();
         let transfer = transfer("transfer", [qty, 0]);
         let receipt = store.post_inventory(&transfer).unwrap();
+        prop_assert_eq!(&projected[0].withdrawn, &receipt.withdrawn[0]);
+        prop_assert_eq!(&projected[0].received, &receipt.received[0]);
         prop_assert_eq!(receipt.withdrawn[0].qty_after, 10 + purchase_qty - qty);
         prop_assert_eq!(receipt.received[0].qty_after, 10 + qty);
         let cost = qty.min(10) * 83 + (qty - 10).max(0) * purchase_rate;

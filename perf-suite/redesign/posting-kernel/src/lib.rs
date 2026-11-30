@@ -124,13 +124,63 @@ pub fn project_sale(lines: Vec<ResolvedSaleLine>) -> Result<SaleProjection, Post
         if line.opening_quantity != qty {
             return Err(PostingError::InventoryState);
         }
-        Ok(Inventory {
-            qty,
-            rate_cents: line.opening.rate_cents,
-            value_nanos: line.opening.stock_value_nanos,
-            layers: line.opening.layers,
-        })
+        Ok((
+            line.opening.rate_cents,
+            Inventory {
+                qty,
+                value_nanos: line.opening.stock_value_nanos,
+                layers: line.opening.layers,
+            },
+        ))
     })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TransferOpening {
+    pub quantity: i64,
+    pub stock_value_nanos: i64,
+    pub layers: Vec<StockLayer>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResolvedTransferLine {
+    pub item_code: String,
+    pub quantity: i64,
+    pub source: TransferOpening,
+    pub target: TransferOpening,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TransferMovement {
+    pub withdrawn: StockMovement,
+    pub received: StockMovement,
+    pub incoming_rate: f64,
+}
+
+/// Calculate both legs of each FIFO transfer from locked opening balances.
+pub fn project_transfer(
+    lines: Vec<ResolvedTransferLine>,
+) -> Result<Vec<TransferMovement>, PostingError> {
+    if lines.is_empty() || lines.len() > MAX_LINES {
+        return Err(PostingError::InvalidInput);
+    }
+    let mut seen = HashSet::with_capacity(lines.len());
+    for line in &lines {
+        validate_line(&mut seen, &line.item_code, line.quantity)?;
+    }
+    lines
+        .into_iter()
+        .map(|line| {
+            project_transfer_line(
+                &line.item_code,
+                line.quantity,
+                Inventory::from_opening(line.source)?,
+                Inventory::from_opening(line.target)?,
+            )
+        })
+        .collect()
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -476,7 +526,7 @@ impl Store {
                     if line.incoming_rate_cents <= 0 {
                         return Err(PostingError::InvalidInput);
                     }
-                    let bin = Inventory::load(&tx, &request.warehouse, &line.item_code)?;
+                    let (_, bin) = Inventory::load(&tx, &request.warehouse, &line.item_code)?;
                     let movement = bin.deposit(
                         &line.item_code,
                         line.qty,
@@ -504,12 +554,14 @@ impl Store {
                 receipt.received.reserve(count);
                 for line in lines {
                     validate_line(&mut seen, &line.item_code, line.qty)?;
-                    let source_bin = Inventory::load(&tx, source, &line.item_code)?;
-                    let target_bin = Inventory::load(&tx, &request.warehouse, &line.item_code)?;
-                    let withdrawn = source_bin.withdraw(&line.item_code, line.qty)?;
-                    let rate = (withdrawn.value_delta_nanos as f64 / STOCK_NANOS_PER_UNIT).abs()
-                        / line.qty as f64;
-                    let received = target_bin.deposit(&line.item_code, line.qty, rate)?;
+                    let (_, source_bin) = Inventory::load(&tx, source, &line.item_code)?;
+                    let (_, target_bin) =
+                        Inventory::load(&tx, &request.warehouse, &line.item_code)?;
+                    let TransferMovement {
+                        withdrawn,
+                        received,
+                        ..
+                    } = project_transfer_line(&line.item_code, line.qty, source_bin, target_bin)?;
                     persist_movement(&tx, source, &withdrawn)?;
                     persist_movement(&tx, &request.warehouse, &received)?;
                     receipt.withdrawn.push(withdrawn);
@@ -639,20 +691,23 @@ fn add_entry(
 }
 
 fn opening_quantity(item: &OpeningItem) -> Result<i64, PostingError> {
-    if item.item_code.is_empty()
-        || item.rate_cents <= 0
-        || item.stock_value_nanos < 0
-        || (item.layers.is_empty() && item.stock_value_nanos != 0)
-    {
+    if item.item_code.is_empty() || item.rate_cents <= 0 {
         return Err(PostingError::InvalidInput);
     }
-    let qty = item.layers.iter().try_fold(0_i64, |qty, layer| {
+    fifo_quantity(item.stock_value_nanos, &item.layers)
+}
+
+fn fifo_quantity(value_nanos: i64, layers: &[StockLayer]) -> Result<i64, PostingError> {
+    if value_nanos < 0 || (layers.is_empty() && value_nanos != 0) {
+        return Err(PostingError::InvalidInput);
+    }
+    let qty = layers.iter().try_fold(0_i64, |qty, layer| {
         if layer.qty <= 0 || !layer.cost.is_finite() || layer.cost <= 0.0 {
             return Err(PostingError::InvalidInput);
         }
         qty.checked_add(layer.qty).ok_or(PostingError::Overflow)
     })?;
-    let queue_value = fifo_value(&item.layers);
+    let queue_value = fifo_value(layers);
     if !queue_value.is_finite() || queue_value * STOCK_NANOS_PER_UNIT >= i64::MAX as f64 {
         return Err(PostingError::Overflow);
     }
@@ -661,7 +716,7 @@ fn opening_quantity(item: &OpeningItem) -> Result<i64, PostingError> {
 
 fn project_cash_sale<T>(
     requests: impl ExactSizeIterator<Item = (SaleLine, T)>,
-    mut load: impl FnMut(&str, T) -> Result<Inventory, PostingError>,
+    mut load: impl FnMut(&str, T) -> Result<(i64, Inventory), PostingError>,
 ) -> Result<SaleProjection, PostingError> {
     let line_count = requests.len();
     if line_count == 0 || line_count > MAX_LINES {
@@ -676,8 +731,7 @@ fn project_cash_sale<T>(
         if line.item_code.is_empty() || line.qty <= 0 || !seen.insert(line.item_code.clone()) {
             return Err(PostingError::InvalidInput);
         }
-        let bin = load(&line.item_code, input)?;
-        let rate_cents = bin.rate_cents;
+        let (rate_cents, bin) = load(&line.item_code, input)?;
         let movement = bin.withdraw(&line.item_code, line.qty)?;
         let amount_cents = multiply(line.qty, rate_cents)?;
         total_cents = total_cents
@@ -746,13 +800,28 @@ fn validate_line<'a>(
 
 struct Inventory {
     qty: i64,
-    rate_cents: i64,
     value_nanos: i64,
     layers: Vec<StockLayer>,
 }
 
 impl Inventory {
-    fn load(tx: &Transaction<'_>, warehouse: &str, item: &str) -> Result<Self, PostingError> {
+    fn from_opening(opening: TransferOpening) -> Result<Self, PostingError> {
+        let qty = fifo_quantity(opening.stock_value_nanos, &opening.layers)?;
+        if qty != opening.quantity {
+            return Err(PostingError::InventoryState);
+        }
+        Ok(Self {
+            qty,
+            value_nanos: opening.stock_value_nanos,
+            layers: opening.layers,
+        })
+    }
+
+    fn load(
+        tx: &Transaction<'_>,
+        warehouse: &str,
+        item: &str,
+    ) -> Result<(i64, Self), PostingError> {
         let mut statement = tx.prepare_cached(
             "SELECT qty, rate_cents, value_nanos, layers
              FROM valued_bin WHERE warehouse = ? AND item_code = ?",
@@ -768,12 +837,14 @@ impl Inventory {
             })
             .optional()?
             .ok_or_else(|| PostingError::OutOfScope(item.into()))?;
-        Ok(Self {
-            qty,
+        Ok((
             rate_cents,
-            value_nanos,
-            layers: serde_json::from_str(&layers)?,
-        })
+            Self {
+                qty,
+                value_nanos,
+                layers: serde_json::from_str(&layers)?,
+            },
+        ))
     }
 
     fn withdraw(mut self, item: &str, qty: i64) -> Result<StockMovement, PostingError> {
@@ -827,6 +898,23 @@ impl Inventory {
             layers_after: self.layers,
         })
     }
+}
+
+fn project_transfer_line(
+    item: &str,
+    qty: i64,
+    source: Inventory,
+    target: Inventory,
+) -> Result<TransferMovement, PostingError> {
+    let withdrawn = source.withdraw(item, qty)?;
+    let incoming_rate =
+        (withdrawn.value_delta_nanos as f64 / STOCK_NANOS_PER_UNIT).abs() / qty as f64;
+    let received = target.deposit(item, qty, incoming_rate)?;
+    Ok(TransferMovement {
+        withdrawn,
+        received,
+        incoming_rate,
+    })
 }
 
 fn persist_movement(

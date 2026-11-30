@@ -1,7 +1,7 @@
 ----------------------------- MODULE MixedStock -----------------------------
 EXTENDS Integers, FiniteSets
 
-CONSTANTS Hub, Shop, ReceiveKey, TransferKey, SaleKey
+CONSTANTS Hub, Shop, ReceiveKey, TransferKey, SaleKey, CheckSource, CheckTarget
 VARIABLES stock, receipt, pending, response
 
 vars == <<stock, receipt, pending, response>>
@@ -25,7 +25,7 @@ Init ==
 
 Start(key, qty) ==
     /\ pending[key] = Absent
-    /\ pending' = [pending EXCEPT ![key] = [qty |-> qty]]
+    /\ pending' = [pending EXCEPT ![key] = [qty |-> qty, before |-> stock]]
     /\ response' = [response EXCEPT ![key] = Absent]
     /\ UNCHANGED <<stock, receipt>>
 
@@ -45,17 +45,29 @@ Enough(kind, qty) ==
       [] kind = "transfer" -> stock[Hub] >= qty
       [] kind = "sale" -> stock[Shop] >= qty
 
+TransferSnapshotCurrent(plan) ==
+    /\ (~CheckSource \/ plan.before[Hub] = stock[Hub])
+    /\ (~CheckTarget \/ plan.before[Shop] = stock[Shop])
+
+RefreshTransfer ==
+    /\ pending[TransferKey] # Absent
+    /\ pending[TransferKey].before # stock
+    /\ pending' = [pending EXCEPT ![TransferKey].before = stock]
+    /\ UNCHANGED <<stock, receipt, response>>
+
 Finish(key) ==
     /\ pending[key] # Absent
+    /\ (key = TransferKey /\ key \notin Done) => TransferSnapshotCurrent(pending[key])
     /\ pending' = [pending EXCEPT ![key] = Absent]
     /\ LET qty == pending[key].qty
            kind == Types[key]
+           before == IF kind = "transfer" THEN pending[key].before ELSE stock
        IN IF key \in Done
            THEN /\ UNCHANGED <<stock, receipt>>
                 /\ response' = [response EXCEPT ![key] =
                       [qty |-> qty, result |-> IF receipt[key].qty = qty THEN "committed" ELSE "conflict"]]
            ELSE IF Enough(kind, qty)
-                THEN /\ stock' = [wh \in Warehouses |-> stock[wh] + Delta(kind, wh, qty)]
+                THEN /\ stock' = [wh \in Warehouses |-> before[wh] + Delta(kind, wh, qty)]
                      /\ receipt' = [receipt EXCEPT ![key] =
                            [qty |-> qty, before |-> stock, after |-> stock',
                             sequence |-> 1 + Cardinality(Done)]]
@@ -63,13 +75,15 @@ Finish(key) ==
                 ELSE /\ UNCHANGED <<stock, receipt>>
                      /\ response' = [response EXCEPT ![key] = [qty |-> qty, result |-> "insufficient"]]
 
-Next == \E key \in Keys: Drop(key) \/ Finish(key) \/ (\E qty \in Quantity: Start(key, qty))
+Next ==
+    \/ RefreshTransfer
+    \/ \E key \in Keys: Drop(key) \/ Finish(key) \/ (\E qty \in Quantity: Start(key, qty))
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
     /\ stock \in Stock
     /\ receipt \in [Keys -> Receipts \cup {Absent}]
-    /\ pending \in [Keys -> [qty: Quantity] \cup {Absent}]
+    /\ pending \in [Keys -> [qty: Quantity, before: Stock] \cup {Absent}]
     /\ response \in [Keys -> Replies \cup {Absent}]
 
 RECURSIVE PostedDelta(_, _)
