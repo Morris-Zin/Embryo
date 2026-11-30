@@ -1,6 +1,6 @@
 use khitmee_posting_kernel::{
-    InventoryOperation, InventoryRequest, Opening, OpeningItem, PostingError, ReceiptLine, Sale,
-    SaleLine, StockLayer, Store, STOCK_NANOS_PER_CENT,
+    project_sale, InventoryOperation, InventoryRequest, Opening, OpeningItem, PostingError,
+    ReceiptLine, ResolvedSaleLine, Sale, SaleLine, StockLayer, Store, STOCK_NANOS_PER_CENT,
 };
 use proptest::prelude::*;
 use std::sync::{Arc, Barrier};
@@ -56,6 +56,21 @@ fn transfer(id: &str, quantities: [i64; 2]) -> InventoryRequest {
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
+    #[test]
+    fn sale_projection_requires_fifo_to_match_locked_quantity(
+        expected in 1_i64..100,
+        wrong_by in 1_i64..100,
+    ) {
+        let input = fixture(expected).items.remove(0);
+        let result = project_sale(vec![ResolvedSaleLine {
+            quantity: 1,
+            opening_quantity: expected + wrong_by,
+            opening: input,
+        }]);
+        let rejects_mismatch = matches!(result, Err(PostingError::InventoryState));
+        prop_assert!(rejects_mismatch);
+    }
+
     #[test]
     fn ordered_submissions_match_stock_and_cash_conservation(
         available in 1_i64..30,

@@ -1,6 +1,8 @@
 use khitmee_posting_kernel::{
-    InventoryReceipt, InventoryRequest, Opening, PostingError, Receipt, Sale, Store,
+    project_sale, InventoryReceipt, InventoryRequest, Opening, PostingError, Receipt,
+    ResolvedSaleLine, Sale, SaleProjection, Store,
 };
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, BufWriter, Write};
 
@@ -17,31 +19,43 @@ enum Command {
 enum Response {
     Seeded,
     Committed(Receipt),
+    SaleProjected(SaleProjection),
     InventoryCommitted(InventoryReceipt),
     Rejected(&'static str),
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
-    let database = args
+    let mode = args
         .next()
-        .ok_or("usage: khitmee-posting-kernel DATABASE")?;
+        .ok_or("usage: khitmee-posting-kernel DATABASE|--project-sale")?;
     if args.next().is_some() {
-        return Err("usage: khitmee-posting-kernel DATABASE".into());
+        return Err("usage: khitmee-posting-kernel DATABASE|--project-sale".into());
     }
-    let mut store = Store::open(database)?;
+    if mode == "--project-sale" {
+        return serve(|lines: Vec<ResolvedSaleLine>| {
+            project_sale(lines).map(Response::SaleProjected)
+        });
+    }
+    let mut store = Store::open(mode)?;
+    serve(|command| match command {
+        Command::Seed(opening) => {
+            store.seed(&opening)?;
+            Ok(Response::Seeded)
+        }
+        Command::Sale(sale) => store.submit(&sale).map(Response::Committed),
+        Command::Inventory(request) => store
+            .post_inventory(&request)
+            .map(Response::InventoryCommitted),
+    })
+}
+
+fn serve<T: DeserializeOwned>(
+    mut handle: impl FnMut(T) -> Result<Response, PostingError>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut out = BufWriter::new(io::stdout().lock());
     for line in io::stdin().lock().lines() {
-        let result = match serde_json::from_str(&line?)? {
-            Command::Seed(opening) => {
-                store.seed(&opening)?;
-                Ok(Response::Seeded)
-            }
-            Command::Sale(sale) => store.submit(&sale).map(Response::Committed),
-            Command::Inventory(request) => store
-                .post_inventory(&request)
-                .map(Response::InventoryCommitted),
-        };
+        let result = handle(serde_json::from_str(&line?)?);
         let response = match result {
             Ok(response) => response,
             Err(PostingError::InvalidInput) => Response::Rejected("invalid_input"),
@@ -50,6 +64,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Err(PostingError::OutOfScope(_)) => Response::Rejected("out_of_scope"),
             Err(PostingError::InsufficientStock(_)) => Response::Rejected("insufficient_stock"),
             Err(PostingError::Overflow) => Response::Rejected("amount_overflow"),
+            Err(PostingError::InventoryState) => Response::Rejected("invalid_inventory_state"),
             Err(PostingError::InvalidReceipt) => Response::Rejected("invalid_purchase_receipt"),
             Err(PostingError::AlreadyBilled) => {
                 Response::Rejected("purchase_receipt_already_billed")

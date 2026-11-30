@@ -44,7 +44,7 @@ def debit_credit(row, warehouse):
     }
 
 
-def compare(replay, kernel):
+def compare(replay, kernel, *, project=False):
     stock = replay / "stock"
     plan = read_json(replay / "native-plan.json")
     reference = read_json(stock / "native-financial-comparison.json")
@@ -81,6 +81,7 @@ def compare(replay, kernel):
                     raise ValueError(f"Wrong number of stock entries for {cid}")
                 isolated_warehouse = f"{warehouse}/{cid}"
                 opening = []
+                resolved = []
                 expected_stock = []
                 expected_lines = []
                 order = []
@@ -111,6 +112,13 @@ def compare(replay, kernel):
                             ),
                         }
                     )
+                    resolved.append(
+                        {
+                            "quantity": quantity,
+                            "opening_quantity": exact_integer(row["opening_qty"]),
+                            "opening": opening[-1],
+                        }
+                    )
                     expected_stock.append(
                         {
                             "item_code": code,
@@ -133,32 +141,35 @@ def compare(replay, kernel):
                             "amount_cents": exact_integer(native_line["amount"], 100),
                         }
                     )
-                seeded, _ = round_trip(
-                    run,
-                    {
-                        "type": "seed",
-                        "data": {
-                            "warehouse": isolated_warehouse,
-                            "actors": [actor],
-                            "items": opening,
+                if project:
+                    result, _ = round_trip(run, resolved)
+                else:
+                    seeded, _ = round_trip(
+                        run,
+                        {
+                            "type": "seed",
+                            "data": {
+                                "warehouse": isolated_warehouse,
+                                "actors": [actor],
+                                "items": opening,
+                            },
                         },
-                    },
-                )
-                if seeded != {"type": "seeded"}:
-                    raise ValueError(f"Failed to seed opening state for {cid}")
-                result, _ = round_trip(
-                    run,
-                    {
-                        "type": "sale",
-                        "data": {
-                            "actor": actor,
-                            "warehouse": isolated_warehouse,
-                            "customer": sale_inputs["customer"],
-                            "client_id": cid,
-                            "lines": order,
+                    )
+                    if seeded != {"type": "seeded"}:
+                        raise ValueError(f"Failed to seed opening state for {cid}")
+                    result, _ = round_trip(
+                        run,
+                        {
+                            "type": "sale",
+                            "data": {
+                                "actor": actor,
+                                "warehouse": isolated_warehouse,
+                                "customer": sale_inputs["customer"],
+                                "client_id": cid,
+                                "lines": order,
+                            },
                         },
-                    },
-                )
+                    )
                 expected = {
                     "total_cents": exact_integer(saved["doc"]["grand_total"], 100),
                     "paid_cents": exact_integer(saved["doc"]["paid_amount"], 100),
@@ -170,7 +181,7 @@ def compare(replay, kernel):
                     ),
                 }
                 mismatches = []
-                if result["type"] == "committed":
+                if result["type"] == ("sale_projected" if project else "committed"):
                     result["data"]["journal"].sort(key=journal_key)
                     mismatches = [
                         field
@@ -194,6 +205,7 @@ def compare(replay, kernel):
             raise RuntimeError("Kernel exited unsuccessfully")
     return {
         "scope": "all seasonal cash sales evaluated individually with stock predecessor state and resolved item prices",
+        "mode": "stateless_projection" if project else "sqlite_posting",
         "sales_with_differences": 0,
         **comparisons,
         "examples": samples,
@@ -202,11 +214,12 @@ def compare(replay, kernel):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--project", action="store_true")
     parser.add_argument("replay", type=Path)
     parser.add_argument("kernel", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if not args.kernel:
-        parser.error("supply the kernel command and a fresh database path")
-    report = compare(args.replay, args.kernel)
+        parser.error("supply the kernel command and its arguments")
+    report = compare(args.replay, args.kernel, project=args.project)
     print(json.dumps(report, indent=2))
     raise SystemExit(bool(report["sales_with_differences"]))

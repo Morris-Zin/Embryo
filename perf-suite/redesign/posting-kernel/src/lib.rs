@@ -1,4 +1,4 @@
-//! Experimental single-currency cash-sale transaction kernel.
+//! Experimental FIFO posting calculations and transactional seasonal replay.
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -86,6 +86,51 @@ pub struct Receipt {
     pub lines: Vec<PostedLine>,
     pub stock: Vec<StockMovement>,
     pub journal: Vec<JournalEntry>,
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
+pub struct SaleProjection {
+    pub total_cents: i64,
+    pub paid_cents: i64,
+    pub lines: Vec<PostedLine>,
+    pub stock: Vec<StockMovement>,
+    pub journal: Vec<JournalEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResolvedSaleLine {
+    pub quantity: i64,
+    pub opening_quantity: i64,
+    pub opening: OpeningItem,
+}
+
+/// Calculate a cash sale from already resolved prices and FIFO stock state.
+///
+/// The caller owns permission checks, stock locking, persistence, and retries.
+/// Invalid quantities, inconsistent FIFO state, oversells, and overflow are errors.
+pub fn project_sale(lines: Vec<ResolvedSaleLine>) -> Result<SaleProjection, PostingError> {
+    let lines = lines.into_iter().map(|line| {
+        (
+            SaleLine {
+                item_code: line.opening.item_code.clone(),
+                qty: line.quantity,
+            },
+            line,
+        )
+    });
+    project_cash_sale(lines, |_, line| {
+        let qty = opening_quantity(&line.opening)?;
+        if line.opening_quantity != qty {
+            return Err(PostingError::InventoryState);
+        }
+        Ok(Inventory {
+            qty,
+            rate_cents: line.opening.rate_cents,
+            value_nanos: line.opening.stock_value_nanos,
+            layers: line.opening.layers,
+        })
+    })
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -278,24 +323,7 @@ impl Store {
             let mut insert_bin =
                 tx.prepare_cached("INSERT INTO valued_bin VALUES (?, ?, ?, ?, ?, ?)")?;
             for item in &opening.items {
-                if item.item_code.is_empty()
-                    || item.rate_cents <= 0
-                    || item.stock_value_nanos < 0
-                    || (item.layers.is_empty() && item.stock_value_nanos != 0)
-                {
-                    return Err(PostingError::InvalidInput);
-                }
-                let qty = item.layers.iter().try_fold(0_i64, |qty, layer| {
-                    if layer.qty <= 0 || !layer.cost.is_finite() || layer.cost <= 0.0 {
-                        return Err(PostingError::InvalidInput);
-                    }
-                    qty.checked_add(layer.qty).ok_or(PostingError::Overflow)
-                })?;
-                let queue_value = fifo_value(&item.layers);
-                if !queue_value.is_finite() || queue_value * STOCK_NANOS_PER_UNIT >= i64::MAX as f64
-                {
-                    return Err(PostingError::Overflow);
-                }
+                let qty = opening_quantity(item)?;
                 insert_bin.execute(params![
                     opening.warehouse,
                     item.item_code,
@@ -339,63 +367,25 @@ impl Store {
             return Ok(serde_json::from_str(&receipt)?);
         }
 
-        let mut seen = HashSet::with_capacity(sale.lines.len());
-        let mut lines = Vec::with_capacity(sale.lines.len());
-        let mut stock = Vec::with_capacity(sale.lines.len());
-        let mut total_cents = 0_i64;
-        let mut total_cost_cents = 0_i64;
-        for line in &sale.lines {
-            validate_line(&mut seen, &line.item_code, line.qty)?;
-            let bin = Inventory::load(&tx, &sale.warehouse, &line.item_code)?;
-            let rate_cents = bin.rate_cents;
-            let movement = bin.withdraw(&line.item_code, line.qty)?;
-            let amount_cents = multiply(line.qty, rate_cents)?;
-            total_cents = total_cents
-                .checked_add(amount_cents)
-                .ok_or(PostingError::Overflow)?;
-            // ERPNext rounds the signed Stock Ledger amount before merging GL entries.
-            total_cost_cents = total_cost_cents
-                .checked_sub(round_to_cents(movement.value_delta_nanos))
-                .ok_or(PostingError::Overflow)?;
-            persist_movement(&tx, &sale.warehouse, &movement)?;
-            lines.push(PostedLine {
-                item_code: line.item_code.clone(),
-                qty: line.qty,
-                rate_cents,
-                amount_cents,
-            });
-            stock.push(movement);
+        let posting = project_cash_sale(
+            sale.lines.iter().cloned().map(|line| (line, ())),
+            |item, ()| Inventory::load(&tx, &sale.warehouse, item),
+        )?;
+        for movement in &posting.stock {
+            persist_movement(&tx, &sale.warehouse, movement)?;
         }
-
         let sequence = tx.query_row(
             "SELECT COALESCE(MAX(sequence), 0) + 1 FROM committed_sale",
             [],
             |row| row.get(0),
         )?;
-        let expense = total_cost_cents.max(0);
-        let reversal = (-total_cost_cents).max(0);
         let receipt = Receipt {
             sequence,
-            total_cents,
-            paid_cents: total_cents,
-            lines,
-            stock,
-            journal: [
-                (Account::Cash, total_cents, 0),
-                (Account::Receivables, total_cents, 0),
-                (Account::Receivables, 0, total_cents),
-                (Account::Sales, 0, total_cents),
-                (Account::CostOfGoodsSold, expense, reversal),
-                (Account::Stock, reversal, expense),
-            ]
-            .into_iter()
-            .filter(|&(_, debit, credit)| debit != 0 || credit != 0)
-            .map(|(account, debit_cents, credit_cents)| JournalEntry {
-                account,
-                debit_cents,
-                credit_cents,
-            })
-            .collect(),
+            total_cents: posting.total_cents,
+            paid_cents: posting.paid_cents,
+            lines: posting.lines,
+            stock: posting.stock,
+            journal: posting.journal,
         };
         tx.execute(
             "INSERT INTO committed_sale VALUES (?, ?, ?, ?, ?)",
@@ -646,6 +636,89 @@ fn add_entry(
             credit_cents: (-signed_debit).max(0),
         });
     }
+}
+
+fn opening_quantity(item: &OpeningItem) -> Result<i64, PostingError> {
+    if item.item_code.is_empty()
+        || item.rate_cents <= 0
+        || item.stock_value_nanos < 0
+        || (item.layers.is_empty() && item.stock_value_nanos != 0)
+    {
+        return Err(PostingError::InvalidInput);
+    }
+    let qty = item.layers.iter().try_fold(0_i64, |qty, layer| {
+        if layer.qty <= 0 || !layer.cost.is_finite() || layer.cost <= 0.0 {
+            return Err(PostingError::InvalidInput);
+        }
+        qty.checked_add(layer.qty).ok_or(PostingError::Overflow)
+    })?;
+    let queue_value = fifo_value(&item.layers);
+    if !queue_value.is_finite() || queue_value * STOCK_NANOS_PER_UNIT >= i64::MAX as f64 {
+        return Err(PostingError::Overflow);
+    }
+    Ok(qty)
+}
+
+fn project_cash_sale<T>(
+    requests: impl ExactSizeIterator<Item = (SaleLine, T)>,
+    mut load: impl FnMut(&str, T) -> Result<Inventory, PostingError>,
+) -> Result<SaleProjection, PostingError> {
+    let line_count = requests.len();
+    if line_count == 0 || line_count > MAX_LINES {
+        return Err(PostingError::InvalidInput);
+    }
+    let mut seen = HashSet::with_capacity(line_count);
+    let mut lines: Vec<PostedLine> = Vec::with_capacity(line_count);
+    let mut stock = Vec::with_capacity(line_count);
+    let mut total_cents = 0_i64;
+    let mut total_cost_cents = 0_i64;
+    for (line, input) in requests {
+        if line.item_code.is_empty() || line.qty <= 0 || !seen.insert(line.item_code.clone()) {
+            return Err(PostingError::InvalidInput);
+        }
+        let bin = load(&line.item_code, input)?;
+        let rate_cents = bin.rate_cents;
+        let movement = bin.withdraw(&line.item_code, line.qty)?;
+        let amount_cents = multiply(line.qty, rate_cents)?;
+        total_cents = total_cents
+            .checked_add(amount_cents)
+            .ok_or(PostingError::Overflow)?;
+        // ERPNext rounds the signed Stock Ledger amount before merging GL entries.
+        total_cost_cents = total_cost_cents
+            .checked_sub(round_to_cents(movement.value_delta_nanos))
+            .ok_or(PostingError::Overflow)?;
+        lines.push(PostedLine {
+            item_code: line.item_code,
+            qty: line.qty,
+            rate_cents,
+            amount_cents,
+        });
+        stock.push(movement);
+    }
+    let expense = total_cost_cents.max(0);
+    let reversal = (-total_cost_cents).max(0);
+    Ok(SaleProjection {
+        total_cents,
+        paid_cents: total_cents,
+        lines,
+        stock,
+        journal: [
+            (Account::Cash, total_cents, 0),
+            (Account::Receivables, total_cents, 0),
+            (Account::Receivables, 0, total_cents),
+            (Account::Sales, 0, total_cents),
+            (Account::CostOfGoodsSold, expense, reversal),
+            (Account::Stock, reversal, expense),
+        ]
+        .into_iter()
+        .filter(|&(_, debit, credit)| debit != 0 || credit != 0)
+        .map(|(account, debit_cents, credit_cents)| JournalEntry {
+            account,
+            debit_cents,
+            credit_cents,
+        })
+        .collect(),
+    })
 }
 
 fn require_grant(tx: &Transaction<'_>, warehouse: &str, actor: &str) -> Result<(), PostingError> {
