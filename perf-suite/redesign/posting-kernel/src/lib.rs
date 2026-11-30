@@ -1,6 +1,6 @@
 //! Experimental single-currency cash-sale transaction kernel.
 
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::Path;
@@ -119,6 +119,41 @@ pub struct JournalEntry {
     pub credit_cents: i64,
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct InventoryRequest {
+    pub actor: String,
+    pub client_id: String,
+    pub warehouse: String,
+    pub operation: InventoryOperation,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum InventoryOperation {
+    Receive {
+        lines: Vec<ReceiptLine>,
+    },
+    Transfer {
+        source: String,
+        lines: Vec<SaleLine>,
+    },
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReceiptLine {
+    pub item_code: String,
+    pub qty: i64,
+    pub incoming_rate_cents: i64,
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
+pub struct InventoryReceipt {
+    pub withdrawn: Vec<StockMovement>,
+    pub received: Vec<StockMovement>,
+}
+
 pub struct Store(Connection);
 
 impl Store {
@@ -165,8 +200,16 @@ impl Store {
                  client_id TEXT NOT NULL,
                  input TEXT NOT NULL,
                  receipt TEXT NOT NULL,
-                 UNIQUE(actor, client_id)
+                UNIQUE(actor, client_id)
              );
+             CREATE TABLE IF NOT EXISTS committed_inventory_event (
+                 kind TEXT NOT NULL,
+                 actor TEXT NOT NULL,
+                 client_id TEXT NOT NULL,
+                 input TEXT NOT NULL,
+                 output TEXT NOT NULL,
+                 PRIMARY KEY (kind, actor, client_id)
+             ) WITHOUT ROWID;
              PRAGMA user_version=1;",
         )?;
         tx.commit()?;
@@ -194,8 +237,8 @@ impl Store {
             for item in &opening.items {
                 if item.item_code.is_empty()
                     || item.rate_cents <= 0
-                    || item.layers.is_empty()
                     || item.stock_value_nanos < 0
+                    || (item.layers.is_empty() && item.stock_value_nanos != 0)
                 {
                     return Err(PostingError::InvalidInput);
                 }
@@ -238,14 +281,7 @@ impl Store {
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let granted = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM grants WHERE warehouse = ? AND actor = ?)",
-            params![sale.warehouse, sale.actor],
-            |row| row.get::<_, bool>(0),
-        )?;
-        if !granted {
-            return Err(PostingError::AccessDenied);
-        }
+        require_grant(&tx, &sale.warehouse, &sale.actor)?;
         let prior = tx
             .query_row(
                 "SELECT input, receipt FROM committed_sale WHERE actor = ? AND client_id = ?",
@@ -265,78 +301,27 @@ impl Store {
         let mut stock = Vec::with_capacity(sale.lines.len());
         let mut total_cents = 0_i64;
         let mut total_cost_cents = 0_i64;
-        {
-            let mut read_bin = tx.prepare_cached(
-                "SELECT qty, rate_cents, value_nanos, layers
-                 FROM valued_bin WHERE warehouse = ? AND item_code = ?",
-            )?;
-            let mut update_bin = tx.prepare_cached(
-                "UPDATE valued_bin SET qty = ?, value_nanos = ?, layers = ?
-                 WHERE warehouse = ? AND item_code = ?",
-            )?;
-            for line in &sale.lines {
-                if line.item_code.is_empty() || line.qty <= 0 || !seen.insert(&line.item_code) {
-                    return Err(PostingError::InvalidInput);
-                }
-                let (prior_qty, rate_cents, prior_value, encoded_layers) = read_bin
-                    .query_row(params![sale.warehouse, line.item_code], |row| {
-                        Ok((
-                            row.get::<_, i64>(0)?,
-                            row.get::<_, i64>(1)?,
-                            row.get::<_, i64>(2)?,
-                            row.get::<_, String>(3)?,
-                        ))
-                    })
-                    .optional()?
-                    .ok_or_else(|| PostingError::OutOfScope(line.item_code.clone()))?;
-                if line.qty > prior_qty {
-                    return Err(PostingError::InsufficientStock(line.item_code.clone()));
-                }
-                let qty_after = prior_qty - line.qty;
-                let amount_cents = multiply(line.qty, rate_cents)?;
-                let mut layers_after: Vec<StockLayer> = serde_json::from_str(&encoded_layers)?;
-                let opening_queue_value = fifo_value(&layers_after);
-                consume_fifo(&mut layers_after, line.qty)?;
-                let value_after_nanos = if qty_after == 0 {
-                    0
-                } else {
-                    let queue_delta = fifo_value(&layers_after) - opening_queue_value;
-                    let closing_value = prior_value as f64 / STOCK_NANOS_PER_UNIT + queue_delta;
-                    round_stock_value(closing_value)?
-                };
-                if value_after_nanos < 0 {
-                    return Err(PostingError::InventoryState);
-                }
-                let value_delta_nanos = value_after_nanos - prior_value;
-                total_cents = total_cents
-                    .checked_add(amount_cents)
-                    .ok_or(PostingError::Overflow)?;
-                // ERPNext rounds the signed Stock Ledger amount before merging GL entries.
-                total_cost_cents = total_cost_cents
-                    .checked_sub(round_to_cents(value_delta_nanos))
-                    .ok_or(PostingError::Overflow)?;
-                update_bin.execute(params![
-                    qty_after,
-                    value_after_nanos,
-                    serde_json::to_string(&layers_after)?,
-                    sale.warehouse,
-                    line.item_code
-                ])?;
-                lines.push(PostedLine {
-                    item_code: line.item_code.clone(),
-                    qty: line.qty,
-                    rate_cents,
-                    amount_cents,
-                });
-                stock.push(StockMovement {
-                    item_code: line.item_code.clone(),
-                    qty_delta: -line.qty,
-                    qty_after,
-                    value_delta_nanos,
-                    value_after_nanos,
-                    layers_after,
-                });
-            }
+        for line in &sale.lines {
+            validate_line(&mut seen, &line.item_code, line.qty)?;
+            let bin = Inventory::load(&tx, &sale.warehouse, &line.item_code)?;
+            let rate_cents = bin.rate_cents;
+            let movement = bin.withdraw(&line.item_code, line.qty)?;
+            let amount_cents = multiply(line.qty, rate_cents)?;
+            total_cents = total_cents
+                .checked_add(amount_cents)
+                .ok_or(PostingError::Overflow)?;
+            // ERPNext rounds the signed Stock Ledger amount before merging GL entries.
+            total_cost_cents = total_cost_cents
+                .checked_sub(round_to_cents(movement.value_delta_nanos))
+                .ok_or(PostingError::Overflow)?;
+            persist_movement(&tx, &sale.warehouse, &movement)?;
+            lines.push(PostedLine {
+                item_code: line.item_code.clone(),
+                qty: line.qty,
+                rate_cents,
+                amount_cents,
+            });
+            stock.push(movement);
         }
 
         let sequence = tx.query_row(
@@ -382,6 +367,229 @@ impl Store {
         tx.commit()?;
         Ok(receipt)
     }
+
+    pub fn post_inventory(
+        &mut self,
+        request: &InventoryRequest,
+    ) -> Result<InventoryReceipt, PostingError> {
+        let (kind, count) = match &request.operation {
+            InventoryOperation::Receive { lines } => ("receive", lines.len()),
+            InventoryOperation::Transfer { source, lines } => {
+                if source.is_empty() || *source == request.warehouse {
+                    return Err(PostingError::InvalidInput);
+                }
+                ("transfer", lines.len())
+            }
+        };
+        if request.actor.is_empty()
+            || request.client_id.is_empty()
+            || request.warehouse.is_empty()
+            || count == 0
+            || count > MAX_LINES
+        {
+            return Err(PostingError::InvalidInput);
+        }
+        let input = serde_json::to_string(request)?;
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_grant(&tx, &request.warehouse, &request.actor)?;
+        if let InventoryOperation::Transfer { source, .. } = &request.operation {
+            require_grant(&tx, source, &request.actor)?;
+        }
+        let previous = tx
+            .query_row(
+                "SELECT input, output FROM committed_inventory_event
+                 WHERE kind = ? AND actor = ? AND client_id = ?",
+                params![kind, request.actor, request.client_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        if let Some((prior, output)) = previous {
+            if prior != input {
+                return Err(PostingError::IdempotencyConflict);
+            }
+            return Ok(serde_json::from_str(&output)?);
+        }
+
+        let mut seen = HashSet::with_capacity(count);
+        let mut receipt = InventoryReceipt {
+            withdrawn: Vec::new(),
+            received: Vec::with_capacity(count),
+        };
+        match &request.operation {
+            InventoryOperation::Receive { lines } => {
+                for line in lines {
+                    validate_line(&mut seen, &line.item_code, line.qty)?;
+                    if line.incoming_rate_cents <= 0 {
+                        return Err(PostingError::InvalidInput);
+                    }
+                    let bin = Inventory::load(&tx, &request.warehouse, &line.item_code)?;
+                    let movement = bin.deposit(
+                        &line.item_code,
+                        line.qty,
+                        line.incoming_rate_cents as f64 / 100.0,
+                    )?;
+                    persist_movement(&tx, &request.warehouse, &movement)?;
+                    receipt.received.push(movement);
+                }
+            }
+            InventoryOperation::Transfer { source, lines } => {
+                for line in lines {
+                    validate_line(&mut seen, &line.item_code, line.qty)?;
+                    let source_bin = Inventory::load(&tx, source, &line.item_code)?;
+                    let target_bin = Inventory::load(&tx, &request.warehouse, &line.item_code)?;
+                    let withdrawn = source_bin.withdraw(&line.item_code, line.qty)?;
+                    let rate = (withdrawn.value_delta_nanos as f64 / STOCK_NANOS_PER_UNIT).abs()
+                        / line.qty as f64;
+                    let received = target_bin.deposit(&line.item_code, line.qty, rate)?;
+                    persist_movement(&tx, source, &withdrawn)?;
+                    persist_movement(&tx, &request.warehouse, &received)?;
+                    receipt.withdrawn.push(withdrawn);
+                    receipt.received.push(received);
+                }
+            }
+        }
+        tx.execute(
+            "INSERT INTO committed_inventory_event VALUES (?, ?, ?, ?, ?)",
+            params![
+                kind,
+                request.actor,
+                request.client_id,
+                input,
+                serde_json::to_string(&receipt)?
+            ],
+        )?;
+        tx.commit()?;
+        Ok(receipt)
+    }
+}
+
+fn require_grant(tx: &Transaction<'_>, warehouse: &str, actor: &str) -> Result<(), PostingError> {
+    let granted = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM grants WHERE warehouse = ? AND actor = ?)",
+        params![warehouse, actor],
+        |row| row.get::<_, bool>(0),
+    )?;
+    if !granted {
+        return Err(PostingError::AccessDenied);
+    }
+    Ok(())
+}
+
+fn validate_line<'a>(
+    seen: &mut HashSet<&'a str>,
+    item: &'a str,
+    qty: i64,
+) -> Result<(), PostingError> {
+    if item.is_empty() || qty <= 0 || !seen.insert(item) {
+        return Err(PostingError::InvalidInput);
+    }
+    Ok(())
+}
+
+struct Inventory {
+    qty: i64,
+    rate_cents: i64,
+    value_nanos: i64,
+    layers: Vec<StockLayer>,
+}
+
+impl Inventory {
+    fn load(tx: &Transaction<'_>, warehouse: &str, item: &str) -> Result<Self, PostingError> {
+        let mut statement = tx.prepare_cached(
+            "SELECT qty, rate_cents, value_nanos, layers
+             FROM valued_bin WHERE warehouse = ? AND item_code = ?",
+        )?;
+        let (qty, rate_cents, value_nanos, layers) = statement
+            .query_row(params![warehouse, item], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })
+            .optional()?
+            .ok_or_else(|| PostingError::OutOfScope(item.into()))?;
+        Ok(Self {
+            qty,
+            rate_cents,
+            value_nanos,
+            layers: serde_json::from_str(&layers)?,
+        })
+    }
+
+    fn withdraw(mut self, item: &str, qty: i64) -> Result<StockMovement, PostingError> {
+        if qty > self.qty {
+            return Err(PostingError::InsufficientStock(item.into()));
+        }
+        let opening_queue_value = fifo_value(&self.layers);
+        consume_fifo(&mut self.layers, qty)?;
+        self.movement(item, -qty, opening_queue_value)
+    }
+
+    fn deposit(mut self, item: &str, qty: i64, rate: f64) -> Result<StockMovement, PostingError> {
+        if !rate.is_finite() || rate <= 0.0 {
+            return Err(PostingError::InvalidInput);
+        }
+        let opening_queue_value = fifo_value(&self.layers);
+        match self.layers.last_mut() {
+            Some(last) if last.cost == rate => {
+                last.qty = last.qty.checked_add(qty).ok_or(PostingError::Overflow)?;
+            }
+            _ => self.layers.push(StockLayer { qty, cost: rate }),
+        }
+        self.movement(item, qty, opening_queue_value)
+    }
+
+    fn movement(
+        self,
+        item: &str,
+        qty_delta: i64,
+        opening_queue_value: f64,
+    ) -> Result<StockMovement, PostingError> {
+        let qty_after = self
+            .qty
+            .checked_add(qty_delta)
+            .ok_or(PostingError::Overflow)?;
+        let value_after_nanos = if qty_after == 0 {
+            0
+        } else {
+            let queue_delta = fifo_value(&self.layers) - opening_queue_value;
+            round_stock_value(self.value_nanos as f64 / STOCK_NANOS_PER_UNIT + queue_delta)?
+        };
+        if value_after_nanos < 0 {
+            return Err(PostingError::InventoryState);
+        }
+        Ok(StockMovement {
+            item_code: item.into(),
+            qty_delta,
+            qty_after,
+            value_delta_nanos: value_after_nanos - self.value_nanos,
+            value_after_nanos,
+            layers_after: self.layers,
+        })
+    }
+}
+
+fn persist_movement(
+    tx: &Transaction<'_>,
+    warehouse: &str,
+    stock: &StockMovement,
+) -> Result<(), PostingError> {
+    tx.prepare_cached(
+        "UPDATE valued_bin SET qty = ?, value_nanos = ?, layers = ?
+         WHERE warehouse = ? AND item_code = ?",
+    )?
+    .execute(params![
+        stock.qty_after,
+        stock.value_after_nanos,
+        serde_json::to_string(&stock.layers_after)?,
+        warehouse,
+        stock.item_code
+    ])?;
+    Ok(())
 }
 
 fn multiply(qty: i64, cents: i64) -> Result<i64, PostingError> {

@@ -1,5 +1,6 @@
 use khitmee_posting_kernel::{
-    Opening, OpeningItem, PostingError, Sale, SaleLine, StockLayer, Store, STOCK_NANOS_PER_CENT,
+    InventoryOperation, InventoryRequest, Opening, OpeningItem, PostingError, ReceiptLine, Sale,
+    SaleLine, StockLayer, Store, STOCK_NANOS_PER_CENT,
 };
 use proptest::prelude::*;
 use std::sync::{Arc, Barrier};
@@ -38,6 +39,18 @@ fn sale(actor: &str, id: &str, quantities: [i64; 2]) -> Sale {
                 qty,
             })
             .collect(),
+    }
+}
+
+fn transfer(id: &str, quantities: [i64; 2]) -> InventoryRequest {
+    InventoryRequest {
+        actor: "one".into(),
+        client_id: id.into(),
+        warehouse: "shop".into(),
+        operation: InventoryOperation::Transfer {
+            source: "hub".into(),
+            lines: sale("one", id, quantities).lines,
+        },
     }
 }
 
@@ -136,6 +149,68 @@ proptest! {
             stored_value = closing_value;
         }
     }
+
+    #[test]
+    fn purchase_transfer_and_sale_reuse_the_same_fifo_state(
+        purchase_qty in 2_i64..15,
+        transfer_qty in 1_i64..12,
+        purchase_rate in 250_i64..1800,
+    ) {
+        let mut store = Store::open(":memory:").unwrap();
+        let mut hub = fixture(10);
+        hub.warehouse = "hub".into();
+        store.seed(&hub).unwrap();
+        store.seed(&fixture(10)).unwrap();
+        let credited = store.post_inventory(&InventoryRequest {
+            actor: "one".into(),
+            client_id: "purchase".into(),
+            warehouse: "hub".into(),
+            operation: InventoryOperation::Receive {
+                lines: vec![ReceiptLine { item_code: "0".into(), qty: purchase_qty, incoming_rate_cents: purchase_rate }],
+            },
+        }).unwrap();
+        prop_assert_eq!(credited.received[0].qty_after, 10 + purchase_qty);
+        let qty = transfer_qty + 1;
+        let transfer = transfer("transfer", [qty, 0]);
+        let receipt = store.post_inventory(&transfer).unwrap();
+        prop_assert_eq!(receipt.withdrawn[0].qty_after, 10 + purchase_qty - qty);
+        prop_assert_eq!(receipt.received[0].qty_after, 10 + qty);
+        let cost = qty.min(10) * 83 + (qty - 10).max(0) * purchase_rate;
+        prop_assert_eq!(receipt.withdrawn[0].value_delta_nanos, -cost * STOCK_NANOS_PER_CENT);
+        prop_assert_eq!(receipt.received[0].value_delta_nanos, cost * STOCK_NANOS_PER_CENT);
+        prop_assert_eq!(store.post_inventory(&transfer).unwrap(), receipt);
+        let posted = store.submit(&sale("one", "sale", [qty + 10, 0])).unwrap();
+        prop_assert_eq!(posted.stock[0].qty_after, 0);
+        prop_assert_eq!(posted.stock[0].value_delta_nanos, -(830 + cost) * STOCK_NANOS_PER_CENT);
+    }
+}
+
+#[test]
+fn failed_transfer_rolls_back_both_warehouses_and_preserves_retry_key() {
+    let mut store = Store::open(":memory:").unwrap();
+    let mut hub = fixture(10);
+    hub.warehouse = "hub".into();
+    hub.actors = vec!["one".into()];
+    store.seed(&hub).unwrap();
+    store.seed(&fixture(10)).unwrap();
+    let mut denied = transfer("transfer", [5, 11]);
+    denied.actor = "two".into();
+    assert!(matches!(
+        store.post_inventory(&denied),
+        Err(PostingError::AccessDenied)
+    ));
+    assert!(matches!(
+        store.post_inventory(&transfer("transfer", [5, 11])),
+        Err(PostingError::InsufficientStock(_))
+    ));
+    let valid = transfer("transfer", [10, 10]);
+    let receipt = store.post_inventory(&valid).unwrap();
+    assert!(receipt.withdrawn.iter().all(|row| row.qty_after == 0));
+    assert!(receipt.received.iter().all(|row| row.qty_after == 20));
+    assert!(matches!(
+        store.post_inventory(&transfer("transfer", [9, 10])),
+        Err(PostingError::IdempotencyConflict)
+    ));
 }
 
 #[test]
