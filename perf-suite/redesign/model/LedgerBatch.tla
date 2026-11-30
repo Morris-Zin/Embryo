@@ -1,7 +1,9 @@
 ---- MODULE LedgerBatch ----
 EXTENDS Naturals, Sequences, FiniteSets
 
-CONSTANTS Workers, Keys, Lines, AccountBeforeFlush
+CONSTANTS Workers, Keys, Lines, LegSize, AccountBeforeFlush
+ASSUME /\ LegSize > 0
+       /\ Lines % LegSize = 0
 
 VARIABLES pending, published
 vars == <<pending, published>>
@@ -23,14 +25,14 @@ Stage(w) ==
     LET tx == pending[w] IN
     /\ tx.active
     /\ Len(tx.rows) < Lines
+    /\ Len(tx.rows) < Len(tx.written) + LegSize
     /\ pending' = [pending EXCEPT ![w].rows = Append(@, Len(@) + 1)]
     /\ UNCHANGED published
 
 Flush(w) ==
     LET tx == pending[w] IN
     /\ tx.active
-    /\ Len(tx.rows) = Lines
-    /\ tx.written = <<>>
+    /\ Len(tx.rows) = Len(tx.written) + LegSize
     /\ pending' = [pending EXCEPT ![w].written = tx.rows]
     /\ UNCHANGED published
 

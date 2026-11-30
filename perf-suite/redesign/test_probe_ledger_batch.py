@@ -50,6 +50,20 @@ class TestLedgerBatch(TestCase):
         with self.assertRaisesRegex(ValueError, "different columns"):
             batch.flush()
 
+    @given(st.lists(st.integers(min_value=1), min_size=1, max_size=30))
+    def test_a_second_leg_flush_cannot_repeat_the_first(self, quantities):
+        inserted = []
+
+        def insert(table, columns, rows):
+            inserted.append([qty for (qty,) in rows])
+
+        batch = ledger_batch(insert)
+        for sign in (-1, 1):
+            batch.rows.extend({"actual_qty": sign * qty} for qty in quantities)
+            batch.flush()
+
+        self.assertEqual(inserted, [[-qty for qty in quantities], quantities])
+
     @given(st.lists(st.integers(), min_size=1))
     def test_write_error_propagates_to_voucher_transaction(self, quantities):
         def fail_insert(table, columns, rows):

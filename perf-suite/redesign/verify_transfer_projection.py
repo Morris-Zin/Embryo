@@ -29,7 +29,7 @@ def snapshots(frappe, operation):
     }
 
 
-def verify_aborted_source(frappe, operation, posting_date, kernel):
+def verify_aborted_source(frappe, operation, posting_date, kernel, *, ledger_mode=""):
     from khitmee_ops.api import vouchers
 
     key = vouchers.idempotency_key(
@@ -38,16 +38,28 @@ def verify_aborted_source(frappe, operation, posting_date, kernel):
     before = snapshots(frappe, operation)
     try:
         submit_replay_transfer(
-            frappe, operation, posting_date, kernel, fail_after_source=True
+            frappe,
+            operation,
+            posting_date,
+            kernel,
+            fail_after_source=True,
+            ledger_mode=ledger_mode,
         )
     except InjectedPostingFailure as error:
         voucher = str(error)
-        if not frappe.db.exists(
+        if frappe.db.count(
             "Stock Ledger Entry",
             {
                 "voucher_no": voucher,
                 "voucher_type": "Stock Entry",
                 "warehouse": operation["warehouse"],
+            },
+        ) != len(operation["input"]["items"]) or frappe.db.exists(
+            "Stock Ledger Entry",
+            {
+                "voucher_no": voucher,
+                "voucher_type": "Stock Entry",
+                "warehouse": operation["target_warehouse"],
             },
         ):
             raise AssertionError(
@@ -66,15 +78,21 @@ def verify_aborted_source(frappe, operation, posting_date, kernel):
     frappe.db.rollback()
 
 
-def verify_committed_retry(frappe, operation, posting_date, kernel, voucher):
+def verify_committed_retry(
+    frappe, operation, posting_date, kernel, voucher, *, ledger_mode=""
+):
     before = snapshots(frappe, operation)
-    result = submit_replay_transfer(frappe, operation, posting_date, kernel, retry=True)
+    result = submit_replay_transfer(
+        frappe, operation, posting_date, kernel, retry=True, ledger_mode=ledger_mode
+    )
     if result.name != voucher:
         raise AssertionError("The committed retry returned a different transfer")
     changed = deepcopy(operation)
     changed["input"]["items"][0]["qty"] += 1
     try:
-        submit_replay_transfer(frappe, changed, posting_date, kernel, retry=True)
+        submit_replay_transfer(
+            frappe, changed, posting_date, kernel, retry=True, ledger_mode=ledger_mode
+        )
     except frappe.ValidationError as error:
         if "different" not in str(error).lower():
             raise

@@ -2,10 +2,13 @@
 
 
 class LedgerBatch:
-    def __init__(self, frappe, verify):
+    def __init__(self, frappe, verify, voucher_type="Sales Invoice"):
         self.frappe = frappe
         self.verify = verify
         self.rows = []
+        if voucher_type not in {"Sales Invoice", "Stock Entry"}:
+            raise ValueError("Ledger preparation requires a projected sale or transfer")
+        self.voucher_type = voucher_type
         if (
             frappe.local.site != "bench-loadtest.localhost"
             or frappe.conf.db_host != "db"
@@ -23,8 +26,9 @@ class LedgerBatch:
         from frappe.utils import now
 
         if (
-            args.voucher_type != "Sales Invoice"
-            or args.actual_qty >= 0
+            args.voucher_type != self.voucher_type
+            or args.actual_qty == 0
+            or (self.voucher_type == "Sales Invoice" and args.actual_qty > 0)
             or args.is_cancelled
             or any(
                 args.get(field)
@@ -39,9 +43,7 @@ class LedgerBatch:
             or allow_negative_stock
             or via_landed_cost_voucher
         ):
-            raise ValueError(
-                "Ledger preparation requires a plain outgoing invoice line"
-            )
+            raise ValueError("Ledger preparation requires a plain projected movement")
 
         sle = self.frappe.get_doc(dict(args, doctype="Stock Ledger Entry", docstatus=1))
         sle.set("__islocal", True)

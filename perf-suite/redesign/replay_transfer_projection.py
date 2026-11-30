@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from compare_seasonal_valuation import exact_integer
 from compare_stock_cash_sales import round_trip
+from probe_ledger_batch import LedgerBatch
 from probe_sale_projection import (
     decimal_rate,
     post_projected_stock,
@@ -97,7 +98,14 @@ def project_transfer(frappe, kernel, doc, source_entries):
 
 
 def submit_replay_transfer(
-    frappe, operation, posting_date, kernel, *, fail_after_source=False, retry=False
+    frappe,
+    operation,
+    posting_date,
+    kernel,
+    *,
+    fail_after_source=False,
+    retry=False,
+    ledger_mode="",
 ):
     from erpnext.stock import stock_ledger
     from erpnext.stock.doctype.stock_entry import stock_entry
@@ -105,6 +113,8 @@ def submit_replay_transfer(
 
     if frappe.local.site != "bench-loadtest.localhost" or frappe.conf.db_host != "db":
         raise ValueError("Expected the isolated synthetic replay site")
+    if ledger_mode not in {"", "bulk", "verify"} or (ledger_mode and kernel is None):
+        raise ValueError("Ledger batching requires a projected transfer")
     update_ledger = stock_entry.StockEntry.update_stock_ledger
     post = stock_ledger.make_sl_entries
     posted = []
@@ -112,6 +122,13 @@ def submit_replay_transfer(
     def project_ledger(doc, *args, **kwargs):
         arms = []
         next_leg = 0
+        ledger_batch = (
+            LedgerBatch(
+                frappe, verify=ledger_mode == "verify", voucher_type="Stock Entry"
+            )
+            if ledger_mode
+            else None
+        )
 
         def write_legs(entries, *args, **kwargs):
             nonlocal next_leg
@@ -130,6 +147,7 @@ def submit_replay_transfer(
                 data,
                 partial(post, entries, *args, **kwargs),
                 fail_after_stock=fail_after_source and next_leg == 0,
+                ledger_batch=ledger_batch,
             )
             next_leg += 1
 
