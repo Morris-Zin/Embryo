@@ -7,7 +7,11 @@ from functools import partial
 from unittest.mock import patch
 
 from compare_seasonal_cash_sales import debit_credit, layers
-from compare_seasonal_valuation import STOCK_NANOS_PER_UNIT, exact_integer
+from compare_seasonal_valuation import (
+    STOCK_NANOS_PER_UNIT,
+    UnsupportedPrecision,
+    exact_integer,
+)
 from compare_stock_cash_sales import journal_key, round_trip
 
 
@@ -25,7 +29,20 @@ class UnsupportedProjection(ValueError):
 
 def log_native_fallback(kind, error):
     reason = error.reason if isinstance(error, UnsupportedProjection) else "unclassified"
+    if isinstance(error, UnsupportedPrecision):
+        reason = "unsupported_precision"
     print(f"APP_HTTP_PROJECTION {kind} native reason={reason}", flush=True)
+
+
+def projection_data(result, expected):
+    if result["type"] == expected:
+        return result["data"]
+    reason = "unexpected_kernel_response"
+    if result["type"] == "rejected":
+        reason = "kernel_rejected"
+        if result["data"] in ("invalid_input", "insufficient_stock", "amount_overflow", "invalid_inventory_state"):
+            reason = f"kernel_{result['data']}"
+    raise UnsupportedProjection("Kernel did not return a stock projection", reason=reason)
 
 
 def stock_rate(opening, movement, previous_rate):
@@ -52,9 +69,7 @@ def project_stock(frappe, calculate, doc, entries):
     lines, valuations = resolve_lines(frappe, doc, entries)
     read_seconds = time.perf_counter() - started
     result, projection_ms = calculate(lines)
-    if result["type"] != "sale_projected":
-        raise ValueError("Rust rejected an eligible sale")
-    data = result["data"]
+    data = projection_data(result, "sale_projected")
     data["stock_rates"] = [
         decimal_rate(stock_rate(line["opening"], movement, rate))
         for line, movement, rate in zip(lines, data["stock"], valuations, strict=True)
@@ -135,7 +150,7 @@ def resolve_lines(frappe, doc, entries):
         or len(doc.items) != len(entries)
         or len({row.item_code for row in entries}) != len(entries)
     ):
-        raise ValueError("Expected a plain cash-sale case")
+        raise UnsupportedProjection("Expected a plain cash-sale case", reason="sale_shape")
     lock_stock_coordinates(
         [(entry.item_code, entry.warehouse) for entry in entries],
         require_prelocked=True,
@@ -148,7 +163,9 @@ def resolve_lines(frappe, doc, entries):
     valuations = []
     for item, entry, rows in zip(doc.items, entries, openings, strict=True):
         if item.item_code != entry.item_code or item.warehouse != entry.warehouse:
-            raise ValueError("Sales Invoice and Stock Ledger line identities differ")
+            raise UnsupportedProjection(
+                "Sales Invoice and Stock Ledger line identities differ", reason="sale_line_identity"
+            )
         if (
             item.uom != entry.stock_uom
             or item.conversion_factor != 1
@@ -157,7 +174,7 @@ def resolve_lines(frappe, doc, entries):
             or entry.get("is_cancelled")
             or get_valuation_method(item.item_code, doc.company) != "FIFO"
         ):
-            raise ValueError("Expected an in-order FIFO stock sale")
+            raise UnsupportedProjection("Expected an untracked FIFO stock sale", reason="sale_line_shape")
         latest = previous_stock_row(rows, posting)
         lines.append(
             {

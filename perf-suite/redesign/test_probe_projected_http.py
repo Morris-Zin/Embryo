@@ -7,9 +7,9 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from compare_seasonal_valuation import exact_integer
 from hypothesis import given
 from hypothesis import strategies as st
-
 from probe_projected_http import (
     KERNEL,
     SALE,
@@ -20,7 +20,11 @@ from probe_projected_http import (
     request_kind,
     run,
 )
-from probe_sale_projection import UnsupportedProjection
+from probe_sale_projection import (
+    UnsupportedProjection,
+    log_native_fallback,
+    projection_data,
+)
 from replay_transfer_projection import projected_transfer_writer
 
 
@@ -90,6 +94,24 @@ class ProjectedHttpTest(TestCase):
             "probe_projected_http.subprocess.run", side_effect=TimeoutExpired(KERNEL, 5),
         ), self.assertRaises(TimeoutExpired):
             calculate_projection("sale", [])
+
+    @given(st.text())
+    def test_kernel_rejection_logs_only_known_codes(self, code):
+        with self.assertRaises(UnsupportedProjection) as caught:
+            projection_data({"type": "rejected", "data": code}, "sale_projected")
+        self.assertEqual(
+            caught.exception.reason,
+            f"kernel_{code}" if code in (
+                "invalid_input", "insufficient_stock", "amount_overflow", "invalid_inventory_state"
+            ) else "kernel_rejected",
+        )
+
+    def test_precision_fallback_does_not_log_values(self):
+        with self.assertRaises(ValueError) as caught:
+            exact_integer("0.0000000001", 1_000_000_000)
+        with patch("builtins.print") as logged:
+            log_native_fallback("sale", caught.exception)
+        logged.assert_called_once_with("APP_HTTP_PROJECTION sale native reason=unsupported_precision", flush=True)
 
     def test_sale_falls_back_only_before_publication(self):
         native = Mock(return_value="native")

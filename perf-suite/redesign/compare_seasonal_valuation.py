@@ -11,10 +11,14 @@ from compare_stock_cash_sales import round_trip
 STOCK_NANOS_PER_UNIT = 1_000_000_000
 
 
+class UnsupportedPrecision(ValueError):
+    pass
+
+
 def exact_integer(value, scale=1):
     scaled = Decimal(value) * scale
     if scaled != scaled.to_integral_value():
-        raise ValueError(
+        raise UnsupportedPrecision(
             f"Opening or ledger data exceeds the supported precision: {value}"
         )
     return int(scaled)

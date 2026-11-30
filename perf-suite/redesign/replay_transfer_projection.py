@@ -13,6 +13,7 @@ from probe_sale_projection import (
     log_native_fallback,
     post_projected_stock,
     previous_stock_row,
+    projection_data,
     read_opening,
     stock_opening,
     stock_rate,
@@ -33,7 +34,7 @@ def project_transfer(frappe, calculate, doc, source_entries):
         or len(doc.items) != len(source_entries)
         or len({item.item_code for item in doc.items}) != len(doc.items)
     ):
-        raise ValueError("Expected a prelocked direct stock transfer")
+        raise UnsupportedProjection("Expected a prelocked direct stock transfer", reason="transfer_shape")
     lock_stock_coordinates(document_bin_pairs(doc), require_prelocked=True)
     targets = []
     for entry, item in zip(source_entries, doc.items, strict=True):
@@ -47,7 +48,9 @@ def project_transfer(frappe, calculate, doc, source_entries):
             or entry.get("is_cancelled")
             or get_valuation_method(item.item_code, doc.company) != "FIFO"
         ):
-            raise ValueError("Expected in-order, untracked FIFO transfer legs")
+            raise UnsupportedProjection(
+                "Expected untracked FIFO transfer legs", reason="transfer_line_shape"
+            )
         targets.append(
             frappe._dict(item_code=item.item_code, warehouse=item.t_warehouse)
         )
@@ -71,9 +74,7 @@ def project_transfer(frappe, calculate, doc, source_entries):
         )
     ]
     result, _ = calculate(inputs)
-    if result["type"] != "transfer_projected":
-        raise ValueError("Rust rejected an eligible FIFO transfer")
-    projected = result["data"]
+    projected = projection_data(result, "transfer_projected")
     arms = []
     for warehouse, key, opening, previous in (
         (doc.from_warehouse, "withdrawn", "source", source_rows),
