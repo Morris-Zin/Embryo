@@ -13,6 +13,20 @@ SALE = "/api/method/khitmee_ops.api.vouchers.submit_sale"
 TRANSFER = "/api/method/khitmee_ops.api.vouchers.submit_transfer"
 
 
+def mismatched_fifo_openings(kind, inputs):
+    for line in inputs:
+        if kind == "sale":
+            openings = [("sale", line["opening_quantity"], line["opening"]["layers"])]
+            item = line["opening"]["item_code"]
+        else:
+            openings = [(leg, line[leg]["quantity"], line[leg]["layers"]) for leg in ("source", "target")]
+            item = line["item_code"]
+        for leg, quantity, layers in openings:
+            queued = sum(layer["qty"] for layer in layers)
+            if quantity != queued:
+                yield {"item": item, "leg": leg, "ledger_qty": quantity, "fifo_qty": queued}
+
+
 def calculate_projection(kind, inputs):
     started = time.perf_counter_ns()
     result = subprocess.run(
@@ -23,7 +37,11 @@ def calculate_projection(kind, inputs):
         check=True,
         timeout=5,
     )
-    return json.loads(result.stdout), (time.perf_counter_ns() - started) / 1e6
+    elapsed_ms = (time.perf_counter_ns() - started) / 1e6
+    response = json.loads(result.stdout)
+    if response == {"type": "rejected", "data": "invalid_inventory_state"}:
+        print(f"APP_HTTP_FIFO_OPENING {json.dumps(list(mismatched_fifo_openings(kind, inputs)))}", flush=True)
+    return response, elapsed_ms
 
 
 def projected_sale_writer(frappe, calculate):

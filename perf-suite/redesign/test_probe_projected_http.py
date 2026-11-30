@@ -95,6 +95,27 @@ class ProjectedHttpTest(TestCase):
         ), self.assertRaises(TimeoutExpired):
             calculate_projection("sale", [])
 
+    @given(st.sampled_from(["sale", "transfer"]), st.integers(2, 100))
+    def test_rejected_projection_traces_inconsistent_fifo_openings(self, kind, quantity):
+        opening = {"item_code": "A", "quantity": quantity, "layers": [{"qty": 1, "cost": 3}]}
+        if kind == "sale":
+            inputs = [{"opening_quantity": quantity, "opening": opening}]
+        else:
+            inputs = [{
+                "item_code": "A", "source": opening,
+                "target": {"quantity": 0, "layers": []},
+            }]
+        rejected = '{"type":"rejected","data":"invalid_inventory_state"}'
+        with patch("probe_projected_http.subprocess.run") as child, patch("builtins.print") as logged:
+            child.return_value.stdout = rejected
+            response, _ = calculate_projection(kind, inputs)
+        self.assertEqual(response["data"], "invalid_inventory_state")
+        leg = "sale" if kind == "sale" else "source"
+        logged.assert_called_once_with(
+            f'APP_HTTP_FIFO_OPENING [{{"item": "A", "leg": "{leg}", "ledger_qty": {quantity}, "fifo_qty": 1}}]',
+            flush=True,
+        )
+
     @given(st.text())
     def test_kernel_rejection_logs_only_known_codes(self, code):
         with self.assertRaises(UnsupportedProjection) as caught:
