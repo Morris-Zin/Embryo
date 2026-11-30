@@ -4759,6 +4759,8 @@ fn frappe_field_supported(fieldtype: &str) -> bool {
     matches!(
         fieldtype,
         "Data"
+            | "HTML"
+            | "Button"
             | "Small Text"
             | "Text"
             | "Long Text"
@@ -5648,6 +5650,12 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
             || empty_read_only_hidden
             || !frappe_depends_visible(&field, &document)
             || !frappe_field_supported(fieldtype)
+            || (fieldtype == "HTML"
+                && frappe_html_description_text(
+                    field.get("options").and_then(|value| value.as_str()).unwrap_or_default(),
+                )
+                .trim()
+                .is_empty())
         {
             continue;
         }
@@ -6030,8 +6038,13 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                     column_width
                 };
                 let input_max_width = column_count == 1 && !is_multiline_control;
-                let field_read_only = frappe_field_is_read_only(field, fieldtype, &document, form_read_only, &form_js_read_only_fields);
-                let display_value = if fieldtype == "Datetime" {
+                let field_read_only = frappe_field_is_read_only(field, fieldtype, &document, form_read_only, &form_js_read_only_fields)
+                    || fieldtype == "HTML";
+                let display_value = if fieldtype == "HTML" {
+                    frappe_html_description_text(
+                        field.get("options").and_then(|value| value.as_str()).unwrap_or_default(),
+                    )
+                } else if fieldtype == "Datetime" {
                     if let Some(converted) = frappe_user_datetime_text(document.get(fieldname), user_time_zone) {
                         converted
                     } else {
@@ -6084,7 +6097,7 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                         "Table MultiSelect" => (content_lines * 20.0 + 10.0).clamp(28.0, 200.0),
                         "Small Text" => 150.0,
                         "Text" | "Long Text" => 300.0,
-                        "Text Editor" | "Markdown Editor" | "HTML Editor" => {
+                        "Text Editor" | "Markdown Editor" | "HTML Editor" | "HTML" => {
                             (content_lines * 20.0 + 16.0).clamp(36.0, 300.0)
                         }
                         "Code" | "JSON" => if value_empty { 36.0 } else { 300.0 },
