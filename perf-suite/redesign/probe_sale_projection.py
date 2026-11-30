@@ -11,6 +11,10 @@ from compare_seasonal_valuation import STOCK_NANOS_PER_UNIT, exact_integer
 from compare_stock_cash_sales import journal_key, round_trip
 
 
+class InjectedPostingFailure(RuntimeError):
+    pass
+
+
 def stock_rate(opening, movement, previous_rate):
     if not movement["qty_after"]:
         return previous_rate
@@ -28,6 +32,21 @@ def stock_rate(opening, movement, previous_rate):
 
 def decimal_rate(value):
     return Decimal(str(value)).quantize(Decimal("0.000000001"), rounding=ROUND_HALF_UP)
+
+
+def project_stock(frappe, kernel, doc, entries):
+    started = time.perf_counter()
+    lines, valuations = resolve_lines(frappe, doc, entries)
+    read_seconds = time.perf_counter() - started
+    result, projection_ms = round_trip(kernel, lines)
+    if result["type"] != "sale_projected":
+        raise ValueError("Rust rejected an eligible sale")
+    data = result["data"]
+    data["stock_rates"] = [
+        decimal_rate(stock_rate(line["opening"], movement, rate))
+        for line, movement, rate in zip(lines, data["stock"], valuations, strict=True)
+    ]
+    return data, read_seconds, projection_ms
 
 
 def read_opening(frappe, entries):
@@ -180,12 +199,45 @@ def native_projection(frappe, doc):
     }
 
 
-def post_projected_stock(frappe, doc, entries, projected, native):
+def write_projected_bins(frappe, updates):
+    from erpnext.stock.doctype.bin.bin import (
+        PROJECTED_QTY_ADDITIONS,
+        PROJECTED_QTY_DEDUCTIONS,
+    )
+    from frappe.utils import flt
+
+    detail_fields = (*PROJECTED_QTY_ADDITIONS[1:], *PROJECTED_QTY_DEDUCTIONS)
+    rows = frappe.db.get_all(
+        "Bin",
+        filters={"name": ("in", sorted(updates))},
+        fields=["name", *detail_fields],
+    )
+    if {row.name for row in rows} != updates.keys():
+        raise ValueError("Missing Bin in projection probe")
+    for row in rows:
+        values = updates[row.name]
+        projected = float(values["actual_qty"])
+        for field in PROJECTED_QTY_ADDITIONS[1:]:
+            projected += flt(row[field])
+        for field in PROJECTED_QTY_DEDUCTIONS:
+            projected -= flt(row[field])
+        values.update(
+            projected_qty=projected,
+            **{
+                field: flt(row[field])
+                for field in (*PROJECTED_QTY_ADDITIONS[1:], "reserved_qty")
+            },
+        )
+    frappe.db.bulk_update("Bin", updates)
+    for name in updates:
+        frappe.clear_document_cache("Bin", name)
+
+
+def post_projected_stock(frappe, doc, entries, projected, native, *, fail_after_stock):
     from erpnext.stock import stock_ledger
     from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
         get_inventory_dimensions,
     )
-    from frappe.utils import now
 
     if not doc.flags.khitmee_stock_prelocked or get_inventory_dimensions():
         raise ValueError(
@@ -211,7 +263,33 @@ def post_projected_stock(frappe, doc, entries, projected, native):
     if len(updates) != len(entries):
         raise ValueError("Expected one movement per Sales Invoice Item")
 
-    def repost(
+    make_entry = stock_ledger.make_entry
+    dimension_checks = stock_ledger.validate_future_dimension_balances
+    written = set()
+    bin_updates = {}
+
+    def insert_sle(args, *positional, **keywords):
+        movement, rate = updates[args.voucher_detail_no]
+        qty = movement["qty_after"]
+        value = Decimal(movement["value_after_nanos"]) / STOCK_NANOS_PER_UNIT
+        difference = Decimal(movement["value_delta_nanos"]) / STOCK_NANOS_PER_UNIT
+        queue = [
+            [float(layer["qty"]), layer["cost"]] for layer in movement["layers_after"]
+        ]
+        if not qty:
+            # ERPNext retains the predecessor valuation rate as a zero-quantity layer.
+            queue = [[0, float(rate)]]
+        args.update(
+            incoming_rate=0,
+            valuation_rate=rate,
+            qty_after_transaction=qty,
+            stock_value=value,
+            stock_value_difference=difference,
+            stock_queue=json.dumps(queue),
+        )
+        return make_entry(args, *positional, **keywords)
+
+    def check_repost(
         args, allow_negative_stock=False, via_landed_cost_voucher=False, cancelled=False
     ):
         if (
@@ -223,44 +301,45 @@ def post_projected_stock(frappe, doc, entries, projected, native):
             or args.get("reserved_stock")
         ):
             raise ValueError("Unexpected repost state in projection probe")
-        movement, rate = updates.pop(args.voucher_detail_no)
+        movement, _ = updates[args.voucher_detail_no]
         if (
             args.item_code != movement["item_code"]
             or args.actual_qty != movement["qty_delta"]
         ):
             raise ValueError("Native stock entry differs from its projected movement")
-        qty = movement["qty_after"]
-        value = Decimal(movement["value_after_nanos"]) / STOCK_NANOS_PER_UNIT
-        difference = Decimal(movement["value_delta_nanos"]) / STOCK_NANOS_PER_UNIT
-        queue = [
-            [float(layer["qty"]), layer["cost"]] for layer in movement["layers_after"]
-        ]
-        if not qty:
-            # ERPNext retains the predecessor valuation rate as a zero-quantity layer.
-            queue = [[0, float(rate)]]
-        frappe.db.set_value(
-            "Stock Ledger Entry",
-            args.name,
-            {
-                "incoming_rate": 0,
-                "valuation_rate": rate,
-                "qty_after_transaction": qty,
-                "stock_value": value,
-                "stock_value_difference": difference,
-                "stock_queue": json.dumps(queue),
-                "modified": now(),
-            },
-            update_modified=False,
-        )
-        stock_ledger.update_bin_columns(
-            stock_ledger.get_or_make_bin(args.item_code, args.warehouse),
-            {"actual_qty": qty, "stock_value": value, "valuation_rate": rate},
-        )
 
-    # Native creation, validation, Bin quantity updates, and accounting still run.
-    with patch.object(stock_ledger, "repost_current_voucher", repost):
+    def stage_bin(name, args):
+        movement, rate = updates[args.voucher_detail_no]
+        if name in bin_updates or any(
+            args.get(field)
+            for field in ("ordered_qty", "reserved_qty", "indented_qty", "planned_qty")
+        ):
+            raise ValueError("Unexpected Bin quantity adjustment in projection probe")
+        written.add(args.voucher_detail_no)
+        bin_updates[name] = {
+            "actual_qty": movement["qty_after"],
+            "stock_value": Decimal(movement["value_after_nanos"])
+            / STOCK_NANOS_PER_UNIT,
+            "valuation_rate": rate,
+        }
+
+    def publish_bins(docs, defer=False):
+        if written != updates.keys():
+            raise ValueError("Native sale did not consume every projected movement")
+        write_projected_bins(frappe, bin_updates)
+        if fail_after_stock:
+            raise InjectedPostingFailure(doc.name)
+        dimension_checks(docs, defer=defer)
+
+    # Native SLE creation, document validations, and accounting run around the projection.
+    with (
+        patch.object(stock_ledger, "make_entry", insert_sle),
+        patch.object(stock_ledger, "repost_current_voucher", check_repost),
+        patch.object(stock_ledger, "update_bin_qty", stage_bin),
+        patch.object(stock_ledger, "validate_future_dimension_balances", publish_bins),
+    ):
         native()
-    if updates:
+    if written != updates.keys():
         raise ValueError("Native sale did not consume every projected movement")
 
 
@@ -297,7 +376,9 @@ def read_published_rows(frappe, parity, doc, result, bin_before):
     }
 
 
-def compare_sale(frappe, parity, kernel, submit, pairs, *, apply=False):
+def compare_sale(
+    frappe, parity, kernel, submit, pairs, *, apply, fail_after_stock=False
+):
     from erpnext.controllers.stock_controller import StockController
 
     native = StockController.make_sl_entries
@@ -306,33 +387,52 @@ def compare_sale(frappe, parity, kernel, submit, pairs, *, apply=False):
 
     def observe(doc, entries, *args, **kwargs):
         started = time.perf_counter()
-        lines, valuations = resolve_lines(frappe, doc, entries)
-        read_seconds = time.perf_counter() - started
-        result, projection_ms = round_trip(kernel, lines)
-        if result["type"] != "sale_projected":
-            raise ValueError("Rust rejected an eligible rollback-only sale")
-        data = result["data"]
-        data["stock_rates"] = [
-            decimal_rate(stock_rate(line["opening"], movement, rate))
-            for line, movement, rate in zip(
-                lines, data["stock"], valuations, strict=True
-            )
-        ]
+        cpu_started = time.process_time()
+        data, read_seconds, projection_ms = project_stock(frappe, kernel, doc, entries)
+        diagnostic_cpu = time.process_time() - cpu_started
+        diagnostic_seconds = time.perf_counter() - started
         started = time.perf_counter()
         post = partial(native, doc, entries, *args, **kwargs)
         if apply:
-            post_projected_stock(frappe, doc, entries, data, post)
+            post_projected_stock(
+                frappe, doc, entries, data, post, fail_after_stock=fail_after_stock
+            )
         else:
             post()
         observations.append(
-            (doc, read_seconds, data, projection_ms, time.perf_counter() - started)
+            (
+                doc,
+                read_seconds,
+                data,
+                projection_ms,
+                time.perf_counter() - started,
+                diagnostic_cpu,
+                diagnostic_seconds,
+            )
         )
 
     started = time.perf_counter()
+    cpu_started = time.process_time()
     with patch.object(StockController, "make_sl_entries", observe):
         result = submit()
     submit_seconds = time.perf_counter() - started
-    ((doc, read_seconds, projected, projection_ms, stock_seconds),) = observations
+    submit_cpu = time.process_time() - cpu_started
+    (
+        (
+            doc,
+            read_seconds,
+            projected,
+            projection_ms,
+            stock_seconds,
+            diagnostic_cpu,
+            diagnostic_seconds,
+        ),
+    ) = observations
+    if fail_after_stock:
+        raise AssertionError("Expected failure after writing stock and Bins")
+    if not apply:
+        submit_seconds -= diagnostic_seconds
+        submit_cpu -= diagnostic_cpu
     if result["voucher_no"] != doc.name:
         raise ValueError("submit_sale returned a different invoice")
     projected["journal"].sort(key=journal_key)
@@ -346,20 +446,24 @@ def compare_sale(frappe, parity, kernel, submit, pairs, *, apply=False):
         "projection_round_trip_ms": projection_ms,
         "stock_post_ms": 1000 * stock_seconds,
         "submit_sale_ms": 1000 * submit_seconds,
+        "submit_sale_process_cpu_ms": 1000 * submit_cpu,
         "differences": differences,
         "passed": not differences,
     }
     return receipt, read_published_rows(frappe, parity, doc, result, bin_before)
 
 
-def run_probe(frappe, parity, kernel, operations, *, apply=False):
+def run_probe(frappe, parity, kernel, operations, *, rounds):
     from khitmee_ops.api.vouchers import submit_sale
 
     if frappe.local.site != "bench-loadtest.localhost" or frappe.conf.db_host != "db":
         raise ValueError("Expected the isolated synthetic perf site")
+    if not operations or rounds < 1:
+        raise ValueError("Expected at least one sale and one round")
     receipts = []
+    rollback_verified = False
     with parity.CommitGuard(frappe):
-        for operation in operations:
+        for index, operation in enumerate(operations * rounds):
             sale = operation["input"]
             submit = partial(
                 submit_sale,
@@ -373,28 +477,51 @@ def run_probe(frappe, parity, kernel, operations, *, apply=False):
             pairs = [
                 (row["item_code"], operation["warehouse"]) for row in sale["items"]
             ]
-            results = []
-            for publish in (False, True) if apply else (False,):
+            if index == len(operations) - 1:
+                frappe.set_user(operation["actor_user"])
+                before = parity.bin_rows(frappe, pairs)
+                before_counts = parity.persisted_table_counts(frappe)
+                try:
+                    compare_sale(
+                        frappe,
+                        parity,
+                        kernel,
+                        submit,
+                        pairs,
+                        apply=True,
+                        fail_after_stock=True,
+                    )
+                except InjectedPostingFailure as error:
+                    voucher = str(error)
+                finally:
+                    frappe.db.rollback()
+                    parity.clear_document_cache(frappe)
+                rollback_verified = (
+                    not frappe.db.exists("Sales Invoice", voucher)
+                    and before == parity.bin_rows(frappe, pairs)
+                    and before_counts == parity.persisted_table_counts(frappe)
+                )
+            results = {}
+            round_number = index // len(operations)
+            for publish in (True, False) if round_number % 2 else (False, True):
                 frappe.set_user(operation["actor_user"])
                 try:
-                    results.append(
-                        compare_sale(
-                            frappe, parity, kernel, submit, pairs, apply=publish
-                        )
+                    results[publish] = compare_sale(
+                        frappe, parity, kernel, submit, pairs, apply=publish
                     )
                 finally:
                     frappe.db.rollback()
                     parity.clear_document_cache(frappe)
-            native, snapshot = results[0]
-            if apply:
-                candidate, candidate_snapshot = results[1]
-                differences = [
-                    key for key in snapshot if snapshot[key] != candidate_snapshot[key]
-                ]
-                native["projected_writer"] = candidate
-                native["publication_differences"] = differences
-                native["passed"] = (
-                    native["passed"] and candidate["passed"] and not differences
-                )
+            native, snapshot = results[False]
+            candidate, candidate_snapshot = results[True]
+            differences = [
+                key for key in snapshot if snapshot[key] != candidate_snapshot[key]
+            ]
+            native["round"] = round_number + 1
+            native["projected_writer"] = candidate
+            native["publication_differences"] = differences
+            native["passed"] = (
+                native["passed"] and candidate["passed"] and not differences
+            )
             receipts.append(native)
-    return receipts
+    return receipts, rollback_verified

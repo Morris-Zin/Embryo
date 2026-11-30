@@ -7,12 +7,13 @@ VARIABLES stock, terms, prepared, receipt, ledger, payments, reply
 
 vars == <<stock, terms, prepared, receipt, ledger, payments, reply>>
 EmptyPlan == [ready |-> FALSE, staged |-> FALSE, key |-> CHOOSE k \in Keys : TRUE,
-              qty |-> 0, stockRev |-> 0, termsRev |-> 0, amount |-> 0, cost |-> 0]
+              qty |-> 0, stockRev |-> 0, valuationRev |-> 0, termsRev |-> 0,
+              amount |-> 0, cost |-> 0]
 EmptyReceipt == [number |-> 0, qty |-> 0, amount |-> 0]
 NoResponse == [kind |-> "none", number |-> 0, amount |-> 0]
 
 Init ==
-    /\ stock = [qty |-> StartingStock, rev |-> 0]
+    /\ stock = [qty |-> StartingStock, rev |-> 0, valuationRev |-> 0, rate |-> 1]
     /\ terms = [permitted |-> TRUE, price |-> 1, rev |-> 0]
     /\ prepared = [w \in Workers |-> EmptyPlan]
     /\ receipt = [k \in Keys |-> EmptyReceipt]
@@ -20,11 +21,14 @@ Init ==
     /\ payments = <<>>
     /\ reply = [w \in Workers |-> NoResponse]
 
+OpeningCost(q) == q * stock.qty * stock.rate
+
 Prepare(w, k, q) ==
     /\ ~prepared[w].ready
     /\ prepared' = [prepared EXCEPT ![w] =
          [ready |-> TRUE, staged |-> FALSE, key |-> k, qty |-> q, stockRev |-> stock.rev,
-          termsRev |-> terms.rev, amount |-> q * terms.price, cost |-> q * stock.qty]]
+          valuationRev |-> stock.valuationRev, termsRev |-> terms.rev,
+          amount |-> q * terms.price, cost |-> OpeningCost(q)]]
     /\ reply' = [reply EXCEPT ![w] = NoResponse]
     /\ UNCHANGED <<stock, terms, receipt, ledger, payments>>
 
@@ -47,9 +51,10 @@ Reject(reason) == [kind |-> reason, number |-> 0, amount |-> 0]
 \* Cost abstracts a valuation that depends on the exact FIFO stock snapshot.
 Publish(w, k, q, amount, cost) ==
     LET r == [number |-> Len(ledger) + 1, qty |-> q, amount |-> amount] IN
-    /\ stock' = [qty |-> stock.qty - q, rev |-> stock.rev + 1]
+    /\ stock' = [stock EXCEPT !.qty = @ - q, !.rev = @ + 1]
     /\ receipt' = [receipt EXCEPT ![k] = r]
-    /\ ledger' = Append(ledger, [key |-> k, qty |-> q, openingQty |-> stock.qty, cost |-> cost])
+    /\ ledger' = Append(ledger, [key |-> k, qty |-> q, openingQty |-> stock.qty,
+                                  openingRate |-> stock.rate, cost |-> cost])
     /\ payments' = Append(payments, [key |-> k, amount |-> amount,
                                       currentPrice |-> terms.price])
     /\ reply' = [reply EXCEPT ![w] = Confirm(r)]
@@ -70,15 +75,22 @@ Resolve(w, k, q, amount, cost) ==
 UseProjection(w) ==
     LET p == prepared[w] IN
     /\ p.staged
-    /\ (~CheckSnapshot \/ (p.stockRev = stock.rev /\ p.termsRev = terms.rev))
+    /\ (~CheckSnapshot \/ (p.stockRev = stock.rev /\ p.valuationRev = stock.valuationRev
+                          /\ p.termsRev = terms.rev))
     /\ Resolve(w, p.key, p.qty, p.amount, p.cost)
     /\ prepared' = [prepared EXCEPT ![w] = EmptyPlan]
     /\ UNCHANGED terms
 
 UseNative(w, k, q) ==
     /\ ~prepared[w].ready
-    /\ Resolve(w, k, q, q * terms.price, q * stock.qty)
+    /\ Resolve(w, k, q, q * terms.price, OpeningCost(q))
     /\ UNCHANGED <<terms, prepared>>
+
+\* ERPNext can repost stock value without changing the closing quantity.
+RepostValuation ==
+    /\ stock.valuationRev < MaxRevision
+    /\ stock' = [stock EXCEPT !.valuationRev = @ + 1, !.rate = 3 - @]
+    /\ UNCHANGED <<terms, prepared, receipt, ledger, payments, reply>>
 
 ChangeTerms ==
     /\ terms.rev < MaxRevision
@@ -96,6 +108,7 @@ Next ==
           Prepare(w, k, q) \/ UseNative(w, k, q)
     \/ \E w \in Workers : StageStock(w) \/ Discard(w) \/ UseProjection(w) \/ LoseResponse(w)
     \/ ChangeTerms
+    \/ RepostValuation
 
 Spec == Init /\ [][Next]_vars
 
@@ -113,7 +126,7 @@ StockAndReceipts ==
           /\ receipt[k].number = i
           /\ receipt[k].qty = ledger[i].qty
           /\ ledger[i].openingQty = StartingStock - Sold(SubSeq(ledger, 1, i - 1))
-          /\ ledger[i].cost = ledger[i].qty * ledger[i].openingQty
+          /\ ledger[i].cost = ledger[i].qty * ledger[i].openingQty * ledger[i].openingRate
           /\ payments[i].key = k
           /\ payments[i].amount = receipt[k].amount
           /\ payments[i].amount = ledger[i].qty * payments[i].currentPrice
