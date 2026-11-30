@@ -4244,7 +4244,7 @@ fn frappe_build_timeline_entries(client: &ErpClient, doctype: &str, document: &s
     let created_rel = frappe_relative_time(document.get("creation"));
     let creation_iso = document.get("creation").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
     let modified_iso = document.get("modified").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
-    if modified_iso != creation_iso && !modified_iso.is_empty() {
+    if !modified_iso.is_empty() {
         raw.push((format!("You last edited this · {}", modified_rel), modified_iso.clone(), 0.0));
     }
     raw.push((format!("You created this · {}", created_rel), creation_iso, 0.0));
