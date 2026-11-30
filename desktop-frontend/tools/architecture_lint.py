@@ -155,7 +155,7 @@ def lint_frappe_generic_architecture() -> list[str]:
         "frappe_custom_action_labels", "frappe_scan_custom_actions", "set_frappe_custom_actions",
         "read_only_depends_on", "frappe_form_js_read_only_fields", "dashboard_border_y", "set_frappe_content_height",
         "append_frappe_child_table", "frappe_html_description_parts", "navigation_start", "value_text.split",
-        "frappe_document_indicator", "frappe_relative_time", "FrappeSectionBreak", "field_read_only && is_multiline_control",
+        "frappe_document_indicator", "frappe_relative_time", "link_titles", "FrappeSectionBreak", "field_read_only && is_multiline_control",
         "frappe_html_description_height", "frappe_child_table_multiple_add", "column_width",
         "frappe_split_top_level", "frappe_array_member_search", "frappe_eval_in_list", "bounded_dependency_expressions_match_declarative_frappe_semantics",
         "LEGACY_COLSIZE_TO_PX", "legacy_px"):

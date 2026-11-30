@@ -3950,6 +3950,75 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         .collect::<Vec<_>>();
     let boot = frappe_boot_for(state, &client);
     let empty_document = serde_json::json!({});
+    // generic link-title resolution: original Frappe list views display the
+    // linked document's title_field value instead of the raw docname whenever
+    // the target doctype declares a title_field (e.g. Scheduled Job Type shows
+    // its dotted `method`, not the hash name).
+    let mut link_titles: std::collections::HashMap<(String, String), String> = std::collections::HashMap::new();
+    for (fieldname, _, _, _, _) in definition.iter() {
+        if fieldname == "_status" || frappe_field_type_and_precision(&meta, fieldname).0 != "Link" {
+            continue;
+        }
+        let Some(target) = frappe_fields(&meta)
+            .iter()
+            .find(|field| field.get("fieldname").and_then(|value| value.as_str()) == Some(fieldname.as_str()))
+            .and_then(|field| field.get("options").and_then(|value| value.as_str()))
+        else {
+            continue;
+        };
+        let target_meta_payload = client.doctype_metadata(target).unwrap_or_default();
+        let target_meta = target_meta_payload
+            .get("docs")
+            .and_then(|value| value.as_array())
+            .and_then(|docs| docs.first())
+            .cloned()
+            .or_else(|| target_meta_payload.get("data").cloned())
+            .unwrap_or(target_meta_payload);
+        let Some(title_field) = target_meta
+            .get("title_field")
+            .and_then(|value| value.as_str())
+            .filter(|value| !value.trim().is_empty() && *value != "name")
+        else {
+            continue;
+        };
+        let Some(key_pos) = keys.iter().position(|key| key.as_str() == Some(fieldname.as_str())) else {
+            continue;
+        };
+        let mut unique_values = values
+            .iter()
+            .filter_map(|row| row.as_array().and_then(|cells| cells.get(key_pos)).and_then(|value| value.as_str()).map(|text| text.to_owned()))
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>();
+        unique_values.sort();
+        unique_values.dedup();
+        if unique_values.is_empty() {
+            continue;
+        }
+        let value_count = unique_values.len();
+        let title_filters = serde_json::json!([[target, "name", "in", unique_values]]);
+        if let Ok(title_payload) = client.document_list_raw(
+            target,
+            &vec!["name".to_owned(), title_field.to_owned()],
+            title_filters,
+            0,
+            value_count,
+            "name asc",
+        ) {
+            let title_keys = title_payload.get("keys").and_then(|value| value.as_array()).cloned().unwrap_or_default();
+            let name_pos = title_keys.iter().position(|key| key.as_str() == Some("name"));
+            let title_pos = title_keys.iter().position(|key| key.as_str() == Some(title_field));
+            if let (Some(name_pos), Some(title_pos)) = (name_pos, title_pos) {
+                for row in title_payload.get("values").and_then(|value| value.as_array()).cloned().unwrap_or_default() {
+                    let Some(row) = row.as_array() else { continue };
+                    let raw = row.get(name_pos).and_then(|value| value.as_str()).unwrap_or_default();
+                    let title = row.get(title_pos).and_then(|value| value.as_str()).unwrap_or_default();
+                    if !raw.is_empty() && !title.is_empty() {
+                        link_titles.insert((fieldname.clone(), raw.to_owned()), title.to_owned());
+                    }
+                }
+            }
+        }
+    }
     let mut rows = Vec::new();
     let mut cells = Vec::new();
     for (row_index, row_values) in values.iter().enumerate() {
@@ -4052,6 +4121,13 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                                 .into()
                         } else if typed_fieldtype == "Check" {
                             "".into()
+                        } else if typed_fieldtype == "Link" {
+                            let raw = value.and_then(|entry| entry.as_str()).unwrap_or_default();
+                            if let Some(title) = link_titles.get(&(fieldname.clone(), raw.to_owned())) {
+                                title.clone().into()
+                            } else {
+                                frappe_scalar_text_with_type(value, &typed_fieldtype, precision, &currency_symbol).into()
+                            }
                         } else {
                             frappe_scalar_text_with_type(value, &typed_fieldtype, precision, &currency_symbol).into()
                         }
