@@ -3738,10 +3738,7 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         app.set_frappe_module_title(frappe_sidebar_title(boot.as_ref(), &module).into());
         app.set_frappe_doctype_title(doctype.clone().into());
         app.set_frappe_add_label(format!("Add {doctype}").into());
-        app.set_frappe_show_add(
-            frappe_boot_user_can(boot.as_ref(), "can_create", &doctype)
-                || frappe_boot_user_can(boot.as_ref(), "in_create", &doctype),
-        );
+        app.set_frappe_show_add(frappe_boot_user_can(boot.as_ref(), "can_create", &doctype));
         let sidebar_items = {
             let app_name = frappe_app_for_shell(boot.as_ref(), &module);
             frappe_sidebar_nav_items(boot.as_ref(), &module, &doctype, |icon_name| {
@@ -4155,8 +4152,7 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     app.set_frappe_module_title(frappe_sidebar_title(boot.as_ref(), &module).into());
     app.set_frappe_doctype_title(doctype.clone().into());
     app.set_frappe_add_label(format!("Add {doctype}").into());
-    let list_can_create = frappe_boot_user_can(boot.as_ref(), "can_create", &doctype)
-        || frappe_boot_user_can(boot.as_ref(), "in_create", &doctype);
+    let list_can_create = frappe_boot_user_can(boot.as_ref(), "can_create", &doctype);
     app.set_frappe_show_add(list_can_create);
     let active_filter_count = base_filter_count + state.frappe_filters.values().filter(|value| !value.trim().is_empty()).count();
     app.set_frappe_active_filter_count(active_filter_count as i32);
