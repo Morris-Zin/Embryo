@@ -1,10 +1,10 @@
 -------------------------- MODULE PurchasePosting --------------------------
 EXTENDS Integers, FiniteSets
 
-CONSTANT InvoiceKeys
-VARIABLES received, invoices, billedBy, moved, accounts, responses
+CONSTANTS InvoiceKeys, ReadStagedReceipt
+VARIABLES received, staged, invoices, billedBy, moved, accounts, responses
 
-vars == <<received, invoices, billedBy, moved, accounts, responses>>
+vars == <<received, staged, invoices, billedBy, moved, accounts, responses>>
 None == [none |-> TRUE]
 Amounts == 1..2
 Outcomes == {"missing_or_different", "already_billed", "conflict", "committed"}
@@ -14,16 +14,37 @@ Committed == {key \in InvoiceKeys: invoices[key] # None}
 
 Init ==
     /\ received = 0
+    /\ staged = None
     /\ invoices = [key \in InvoiceKeys |-> None]
     /\ billedBy = None
     /\ moved = None
     /\ accounts = Opening
     /\ responses = [key \in InvoiceKeys |-> None]
 
-Receive(amount) ==
+StageReceipt(amount) ==
     /\ received = 0
-    /\ received' = amount
-    /\ accounts' = [accounts EXCEPT !.source = @ + amount, !.unbilled = @ - amount]
+    /\ staged = None
+    /\ staged' = [amount |-> amount, ledger |-> FALSE]
+    /\ UNCHANGED <<received, invoices, billedBy, moved, accounts, responses>>
+
+WriteReceiptLedger ==
+    /\ staged # None
+    /\ ~staged.ledger
+    /\ staged' = [staged EXCEPT !.ledger = TRUE]
+    /\ UNCHANGED <<received, invoices, billedBy, moved, accounts, responses>>
+
+AbortReceipt ==
+    /\ staged # None
+    /\ staged' = None
+    /\ UNCHANGED <<received, invoices, billedBy, moved, accounts, responses>>
+
+PublishReceipt ==
+    /\ received = 0
+    /\ staged # None
+    /\ staged.ledger
+    /\ received' = staged.amount
+    /\ staged' = None
+    /\ accounts' = [accounts EXCEPT !.source = @ + received', !.unbilled = @ - received']
     /\ UNCHANGED <<invoices, billedBy, moved, responses>>
 
 Move(outward, inward) ==
@@ -31,12 +52,13 @@ Move(outward, inward) ==
     /\ moved' = [outward |-> outward, inward |-> inward]
     /\ accounts' = [accounts EXCEPT
            !.source = @ - outward, !.target = @ + inward, !.adjustment = @ + outward - inward]
-    /\ UNCHANGED <<received, invoices, billedBy, responses>>
+    /\ UNCHANGED <<received, staged, invoices, billedBy, responses>>
 
 Bill(key, amount) ==
-    LET result ==
+    LET visible == IF ReadStagedReceipt /\ staged # None THEN staged.amount ELSE received
+        result ==
         CASE key \in Committed -> IF invoices[key].amount = amount THEN "committed" ELSE "conflict"
-          [] received # amount -> "missing_or_different"
+          [] visible # amount -> "missing_or_different"
           [] billedBy # None -> "already_billed"
           [] OTHER -> "committed"
     IN /\ responses' = [responses EXCEPT ![key] = [amount |-> amount, result |-> result]]
@@ -45,15 +67,18 @@ Bill(key, amount) ==
                   /\ billedBy' = [invoice |-> key]
                   /\ accounts' = [accounts EXCEPT !.unbilled = @ + amount, !.payable = @ - amount]
              ELSE UNCHANGED <<invoices, billedBy, accounts>>
-       /\ UNCHANGED <<received, moved>>
+       /\ UNCHANGED <<received, staged, moved>>
 
 Lose(key) ==
     /\ responses[key] # None
     /\ responses' = [responses EXCEPT ![key] = None]
-    /\ UNCHANGED <<received, invoices, billedBy, moved, accounts>>
+    /\ UNCHANGED <<received, staged, invoices, billedBy, moved, accounts>>
 
 Next ==
-    \/ \E amount \in Amounts: Receive(amount)
+    \/ \E amount \in Amounts: StageReceipt(amount)
+    \/ WriteReceiptLedger
+    \/ AbortReceipt
+    \/ PublishReceipt
     \/ \E outward, inward \in Amounts: Move(outward, inward)
     \/ \E key \in InvoiceKeys: Lose(key) \/ (\E amount \in Amounts: Bill(key, amount))
 
@@ -61,6 +86,7 @@ Spec == Init /\ [][Next]_vars
 
 TypeOK ==
     /\ received \in 0..2
+    /\ staged \in [amount: Amounts, ledger: BOOLEAN] \cup {None}
     /\ invoices \in [InvoiceKeys -> [amount: Amounts] \cup {None}]
     /\ billedBy \in [invoice: InvoiceKeys] \cup {None}
     /\ moved \in [outward: Amounts, inward: Amounts] \cup {None}

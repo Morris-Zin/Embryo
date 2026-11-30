@@ -1,6 +1,7 @@
 use khitmee_posting_kernel::{
-    project_sale, project_transfer, InventoryReceipt, InventoryRequest, Opening, PostingError,
-    Receipt, ResolvedSaleLine, ResolvedTransferLine, Sale, SaleProjection, Store, TransferMovement,
+    project_receipt, project_sale, project_transfer, InventoryReceipt, InventoryRequest, Opening,
+    PostingError, Receipt, ResolvedReceiptLine, ResolvedSaleLine, ResolvedTransferLine, Sale,
+    SaleProjection, StockMovement, Store, TransferMovement,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -21,13 +22,15 @@ enum Response {
     Committed(Receipt),
     SaleProjected(SaleProjection),
     TransferProjected(Vec<TransferMovement>),
+    ReceiptProjected(Vec<StockMovement>),
     InventoryCommitted(InventoryReceipt),
     Rejected(&'static str),
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
-    let usage = "usage: khitmee-posting-kernel DATABASE|--project-sale|--project-transfer";
+    let usage =
+        "usage: khitmee-posting-kernel DATABASE|--project-sale|--project-transfer|--project-receipt";
     let mode = args.next().ok_or(usage)?;
     if args.next().is_some() {
         return Err(usage.into());
@@ -40,6 +43,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if mode == "--project-sale" {
         return serve(|lines: Vec<ResolvedSaleLine>| {
             project_sale(lines).map(Response::SaleProjected)
+        });
+    }
+    if mode == "--project-receipt" {
+        return serve(|lines: Vec<ResolvedReceiptLine>| {
+            project_receipt(lines).map(Response::ReceiptProjected)
         });
     }
     let mut store = Store::open(mode)?;

@@ -4,26 +4,16 @@ import json
 from functools import partial
 from unittest.mock import patch
 
-from compare_seasonal_cash_sales import layers
-from compare_seasonal_valuation import STOCK_NANOS_PER_UNIT, exact_integer
+from compare_seasonal_valuation import exact_integer
 from compare_stock_cash_sales import round_trip
 from probe_sale_projection import (
     decimal_rate,
     post_projected_stock,
     previous_stock_row,
     read_opening,
+    stock_opening,
     stock_rate,
 )
-
-
-def transfer_opening(row):
-    if row is None:
-        return {"quantity": 0, "stock_value_nanos": 0, "layers": []}
-    return {
-        "quantity": exact_integer(row.qty_after_transaction),
-        "stock_value_nanos": exact_integer(row.stock_value, STOCK_NANOS_PER_UNIT),
-        "layers": layers(row.stock_queue),
-    }
 
 
 def project_transfer(frappe, kernel, doc, source_entries):
@@ -70,8 +60,8 @@ def project_transfer(frappe, kernel, doc, source_entries):
         {
             "item_code": entry.item_code,
             "quantity": -exact_integer(entry.actual_qty),
-            "source": transfer_opening(source),
-            "target": transfer_opening(target),
+            "source": stock_opening(source),
+            "target": stock_opening(target),
         }
         for entry, source, target in zip(
             source_entries, source_rows, target_rows, strict=True

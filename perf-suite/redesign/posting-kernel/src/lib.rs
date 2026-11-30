@@ -137,7 +137,7 @@ pub fn project_sale(lines: Vec<ResolvedSaleLine>) -> Result<SaleProjection, Post
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct TransferOpening {
+pub struct StockOpening {
     pub quantity: i64,
     pub stock_value_nanos: i64,
     pub layers: Vec<StockLayer>,
@@ -148,8 +148,8 @@ pub struct TransferOpening {
 pub struct ResolvedTransferLine {
     pub item_code: String,
     pub quantity: i64,
-    pub source: TransferOpening,
-    pub target: TransferOpening,
+    pub source: StockOpening,
+    pub target: StockOpening,
 }
 
 #[derive(Debug, Serialize)]
@@ -178,6 +178,38 @@ pub fn project_transfer(
                 line.quantity,
                 Inventory::from_opening(line.source)?,
                 Inventory::from_opening(line.target)?,
+            )
+        })
+        .collect()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResolvedReceiptLine {
+    pub item_code: String,
+    pub quantity: i64,
+    pub incoming_rate: f64,
+    pub opening: StockOpening,
+}
+
+/// Calculate the stock movements from the purchase controller's resolved rates.
+pub fn project_receipt(
+    lines: Vec<ResolvedReceiptLine>,
+) -> Result<Vec<StockMovement>, PostingError> {
+    if lines.is_empty() || lines.len() > MAX_LINES {
+        return Err(PostingError::InvalidInput);
+    }
+    let mut seen = HashSet::with_capacity(lines.len());
+    for line in &lines {
+        validate_line(&mut seen, &line.item_code, line.quantity)?;
+    }
+    lines
+        .into_iter()
+        .map(|line| {
+            Inventory::from_opening(line.opening)?.deposit(
+                &line.item_code,
+                line.quantity,
+                line.incoming_rate,
             )
         })
         .collect()
@@ -805,7 +837,7 @@ struct Inventory {
 }
 
 impl Inventory {
-    fn from_opening(opening: TransferOpening) -> Result<Self, PostingError> {
+    fn from_opening(opening: StockOpening) -> Result<Self, PostingError> {
         let qty = fifo_quantity(opening.stock_value_nanos, &opening.layers)?;
         if qty != opening.quantity {
             return Err(PostingError::InventoryState);

@@ -1,7 +1,7 @@
 use khitmee_posting_kernel::{
-    project_sale, project_transfer, InventoryOperation, InventoryRequest, Opening, OpeningItem,
-    PostingError, ReceiptLine, ResolvedSaleLine, ResolvedTransferLine, Sale, SaleLine, StockLayer,
-    Store, TransferOpening, STOCK_NANOS_PER_CENT,
+    project_receipt, project_sale, project_transfer, InventoryOperation, InventoryRequest, Opening,
+    OpeningItem, PostingError, ReceiptLine, ResolvedReceiptLine, ResolvedSaleLine,
+    ResolvedTransferLine, Sale, SaleLine, StockLayer, StockOpening, Store, STOCK_NANOS_PER_CENT,
 };
 use proptest::prelude::*;
 use std::sync::{Arc, Barrier};
@@ -80,7 +80,7 @@ proptest! {
     ) {
         let opening = |expected| {
             let row = fixture(quantity).items.remove(0);
-            TransferOpening {
+            StockOpening {
                 quantity: expected,
                 stock_value_nanos: row.stock_value_nanos,
                 layers: row.layers,
@@ -94,6 +94,44 @@ proptest! {
         }]);
         let rejects_mismatch = matches!(result, Err(PostingError::InventoryState));
         prop_assert!(rejects_mismatch);
+    }
+
+    #[test]
+    fn receipt_projection_preserves_prior_layers_and_adds_received_value(
+        opening_qty in 0_i64..500,
+        received_qty in 1_i64..500,
+        opening_rate in 1_i64..1000,
+        rate_delta in 0_i64..200,
+    ) {
+        let incoming_rate = opening_rate + rate_delta;
+        let layers: Vec<_> = (opening_qty > 0)
+            .then_some(StockLayer { qty: opening_qty, cost: opening_rate as f64 / 100.0 })
+            .into_iter()
+            .collect();
+        let opening_value = opening_qty * opening_rate * STOCK_NANOS_PER_CENT;
+        let projected = project_receipt(vec![ResolvedReceiptLine {
+            item_code: "0".into(),
+            quantity: received_qty,
+            incoming_rate: incoming_rate as f64 / 100.0,
+            opening: StockOpening {
+                quantity: opening_qty,
+                stock_value_nanos: opening_value,
+                layers,
+            },
+        }]).unwrap();
+        let movement = &projected[0];
+        let incoming_value = received_qty * incoming_rate * STOCK_NANOS_PER_CENT;
+        prop_assert_eq!(movement.qty_after, opening_qty + received_qty);
+        prop_assert_eq!(movement.value_delta_nanos, incoming_value);
+        prop_assert_eq!(movement.value_after_nanos, opening_value + incoming_value);
+        let expected = vec![opening_rate as f64 / 100.0; opening_qty as usize]
+            .into_iter()
+            .chain(vec![incoming_rate as f64 / 100.0; received_qty as usize])
+            .collect::<Vec<_>>();
+        let actual = movement.layers_after.iter()
+            .flat_map(|layer| std::iter::repeat_n(layer.cost, layer.qty as usize))
+            .collect::<Vec<_>>();
+        prop_assert_eq!(actual, expected);
     }
 
     #[test]
@@ -199,6 +237,17 @@ proptest! {
         let mut store = Store::open(":memory:").unwrap();
         let mut hub = fixture(10);
         hub.warehouse = "hub".into();
+        let opening = &hub.items[0];
+        let projected_receipt = project_receipt(vec![ResolvedReceiptLine {
+            item_code: "0".into(),
+            quantity: purchase_qty,
+            incoming_rate: purchase_rate as f64 / 100.0,
+            opening: StockOpening {
+                quantity: 10,
+                stock_value_nanos: opening.stock_value_nanos,
+                layers: opening.layers.clone(),
+            },
+        }]).unwrap();
         store.seed(&hub).unwrap();
         store.seed(&fixture(10)).unwrap();
         let credited = store.post_inventory(&InventoryRequest {
@@ -210,6 +259,7 @@ proptest! {
                 lines: vec![ReceiptLine { item_code: "0".into(), qty: purchase_qty, incoming_rate_cents: purchase_rate }],
             },
         }).unwrap();
+        prop_assert_eq!(&projected_receipt, &credited.received);
         prop_assert_eq!(credited.received[0].qty_after, 10 + purchase_qty);
         let qty = transfer_qty + 1;
         let hub = &credited.received[0];
@@ -217,12 +267,12 @@ proptest! {
         let projected = project_transfer(vec![ResolvedTransferLine {
             item_code: "0".into(),
             quantity: qty,
-            source: TransferOpening {
+            source: StockOpening {
                 quantity: hub.qty_after,
                 stock_value_nanos: hub.value_after_nanos,
                 layers: hub.layers_after.clone(),
             },
-            target: TransferOpening {
+            target: StockOpening {
                 quantity: 10,
                 stock_value_nanos: shop.stock_value_nanos,
                 layers: shop.layers,

@@ -88,9 +88,20 @@ def previous_stock_row(rows, posting):
     return latest
 
 
+def stock_opening(row):
+    if row is None:
+        return {"quantity": 0, "stock_value_nanos": 0, "layers": []}
+    return {
+        "quantity": exact_integer(row.qty_after_transaction),
+        "stock_value_nanos": exact_integer(row.stock_value, STOCK_NANOS_PER_UNIT),
+        "layers": layers(row.stock_queue),
+    }
+
+
 def resolve_lines(frappe, doc, entries):
     from erpnext.stock.stock_ledger import get_valuation_method
     from erpnext.stock.utils import get_combine_datetime
+    from khitmee_ops.api.stock_locks import lock_stock_coordinates
 
     if (
         not doc.get("is_pos")
@@ -104,6 +115,12 @@ def resolve_lines(frappe, doc, entries):
         or len({row.item_code for row in entries}) != len(entries)
     ):
         raise ValueError("Expected a plain cash-sale case")
+    lock_stock_coordinates(
+        [(entry.item_code, entry.warehouse) for entry in entries],
+        require_prelocked=True,
+        ordinary_sale=True,
+        company=doc.company,
+    )
     posting = get_combine_datetime(doc.posting_date, doc.posting_time)
     openings = read_opening(frappe, entries)
     lines = []
@@ -279,7 +296,7 @@ def post_projected_stock(frappe, doc, entries, projected, native, *, fail_after_
         )
     }
     if len(updates) != len(entries):
-        raise ValueError("Expected one movement per Sales Invoice Item")
+        raise ValueError("Expected one movement per voucher line in this leg")
 
     make_entry = stock_ledger.make_entry
     dimension_checks = stock_ledger.validate_future_dimension_balances
@@ -344,7 +361,7 @@ def post_projected_stock(frappe, doc, entries, projected, native, *, fail_after_
 
     def publish_bins(docs, defer=False):
         if written != updates.keys():
-            raise ValueError("Native sale did not consume every projected movement")
+            raise ValueError("Native posting did not consume every projected movement")
         write_projected_bins(frappe, bin_updates)
         if fail_after_stock:
             raise InjectedPostingFailure(doc.name)
@@ -359,7 +376,7 @@ def post_projected_stock(frappe, doc, entries, projected, native, *, fail_after_
     ):
         native()
     if written != updates.keys():
-        raise ValueError("Native sale did not consume every projected movement")
+        raise ValueError("Native posting did not consume every projected movement")
 
 
 def read_published_rows(frappe, parity, doc, result, bin_before):
