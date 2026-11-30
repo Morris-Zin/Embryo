@@ -37,6 +37,7 @@ def capture(events):
                 SELECT s.*,
                        LAG(s.stock_queue) OVER stock_order AS opening_queue,
                        LAG(s.qty_after_transaction) OVER stock_order AS opening_qty,
+                       LAG(s.valuation_rate) OVER stock_order AS opening_valuation_rate,
                        LAG(s.stock_value) OVER stock_order AS opening_value,
                        LAG(s.tie_count) OVER stock_order AS opening_tie_count
                 FROM (
@@ -53,7 +54,8 @@ def capture(events):
             )
             SELECT o.voucher_type, o.voucher_no, o.item_code, o.warehouse,
                    COALESCE(i.idx, t.idx, p.idx) AS idx, COALESCE(i.rate, t.valuation_rate, p.rate) AS rate,
-                   o.opening_queue, o.opening_value, o.opening_qty, o.actual_qty, o.qty_after_transaction,
+                   o.opening_queue, o.opening_value, o.opening_qty, o.opening_valuation_rate,
+                   o.actual_qty, o.qty_after_transaction,
                    o.incoming_rate, o.outgoing_rate, o.valuation_rate,
                    o.stock_value, o.stock_value_difference, o.stock_queue,
                    (o.tie_count > 1 OR o.opening_tie_count > 1) AS ambiguous
@@ -77,7 +79,12 @@ def capture(events):
                     "Ambiguous stock predecessor or unmatched voucher line"
                 )
             if row.opening_qty is None:
-                row.update(opening_queue="[]", opening_qty=0, opening_value=0)
+                row.update(
+                    opening_queue="[]",
+                    opening_qty=0,
+                    opening_value=0,
+                    opening_valuation_rate=0,
+                )
             identity = row.pop("voucher_type"), row.pop("voucher_no")
             results[vouchers[identity]].append(row)
         if set(results) != set(vouchers.values()):

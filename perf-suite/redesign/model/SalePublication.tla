@@ -6,7 +6,7 @@ CONSTANTS Workers, Keys, Quantities, StartingStock, MaxRevision, CheckSnapshot
 VARIABLES stock, terms, prepared, receipt, ledger, payments, reply
 
 vars == <<stock, terms, prepared, receipt, ledger, payments, reply>>
-EmptyPlan == [ready |-> FALSE, key |-> CHOOSE k \in Keys : TRUE,
+EmptyPlan == [ready |-> FALSE, staged |-> FALSE, key |-> CHOOSE k \in Keys : TRUE,
               qty |-> 0, stockRev |-> 0, termsRev |-> 0, amount |-> 0, cost |-> 0]
 EmptyReceipt == [number |-> 0, qty |-> 0, amount |-> 0]
 NoResponse == [kind |-> "none", number |-> 0, amount |-> 0]
@@ -23,10 +23,18 @@ Init ==
 Prepare(w, k, q) ==
     /\ ~prepared[w].ready
     /\ prepared' = [prepared EXCEPT ![w] =
-         [ready |-> TRUE, key |-> k, qty |-> q, stockRev |-> stock.rev,
+         [ready |-> TRUE, staged |-> FALSE, key |-> k, qty |-> q, stockRev |-> stock.rev,
           termsRev |-> terms.rev, amount |-> q * terms.price, cost |-> q * stock.qty]]
     /\ reply' = [reply EXCEPT ![w] = NoResponse]
     /\ UNCHANGED <<stock, terms, receipt, ledger, payments>>
+
+\* The writer can stage stock and Bin rows before native accounting runs.
+\* Staged rows are private to that transaction and disappear on Discard.
+StageStock(w) ==
+    /\ prepared[w].ready
+    /\ ~prepared[w].staged
+    /\ prepared' = [prepared EXCEPT ![w].staged = TRUE]
+    /\ UNCHANGED <<stock, terms, receipt, ledger, payments, reply>>
 
 Discard(w) ==
     /\ prepared[w].ready
@@ -61,7 +69,7 @@ Resolve(w, k, q, amount, cost) ==
 
 UseProjection(w) ==
     LET p == prepared[w] IN
-    /\ p.ready
+    /\ p.staged
     /\ (~CheckSnapshot \/ (p.stockRev = stock.rev /\ p.termsRev = terms.rev))
     /\ Resolve(w, p.key, p.qty, p.amount, p.cost)
     /\ prepared' = [prepared EXCEPT ![w] = EmptyPlan]
@@ -86,7 +94,7 @@ LoseResponse(w) ==
 Next ==
     \/ \E w \in Workers, k \in Keys, q \in Quantities :
           Prepare(w, k, q) \/ UseNative(w, k, q)
-    \/ \E w \in Workers : Discard(w) \/ UseProjection(w) \/ LoseResponse(w)
+    \/ \E w \in Workers : StageStock(w) \/ Discard(w) \/ UseProjection(w) \/ LoseResponse(w)
     \/ ChangeTerms
 
 Spec == Init /\ [][Next]_vars
