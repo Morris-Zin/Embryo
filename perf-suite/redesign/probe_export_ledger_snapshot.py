@@ -1,9 +1,10 @@
 """Isolated export probe using one disk-backed index of an ordered ledger scan."""
 
+import os
 import sqlite3
 import sys
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager, nullcontext
 from itertools import batched, groupby
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -22,13 +23,58 @@ CHECK_PAIR_ALIASES = """
 READ_LEDGER = """
     SELECT item_code, warehouse, voucher_type, voucher_no, voucher_detail_no,
            posting_datetime, creation, stock_value, actual_qty
-    FROM `tabStock Ledger Entry` FORCE INDEX (item_code_warehouse_posting_datetime_creation_index)
+    FROM `tabStock Ledger Entry` FORCE INDEX ({index})
     WHERE company = %s AND is_cancelled = 0
     ORDER BY item_code, warehouse, posting_datetime, creation
 """
+LEDGER_READ_INDEXES = {
+    "ledger-snapshot": "item_code_warehouse_posting_datetime_creation_index",
+    "ledger-snapshot-sort": "PRIMARY",
+    "ledger-snapshot-drop-csv-cache": "item_code_warehouse_posting_datetime_creation_index",
+}
 WRITE_LEDGER = """
     INSERT OR REPLACE INTO movement VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 """
+
+
+class WritebackCsv:
+    """Evict the already written, page-aligned CSV prefix from the page cache."""
+
+    def __init__(self, handle, flush_bytes=8 * 1024 * 1024):
+        self.handle = handle
+        self.write = handle.write
+        self.fd = handle.fileno()
+        self.page_size = os.sysconf("SC_PAGE_SIZE")
+        self.flush_bytes = flush_bytes
+        self.evicted = 0
+
+    def flush(self):
+        self.handle.flush()
+        position = os.lseek(self.fd, 0, os.SEEK_CUR)
+        complete_pages = position - position % self.page_size
+        length = complete_pages - self.evicted
+        if length >= self.flush_bytes:
+            os.fdatasync(self.fd)
+            os.posix_fadvise(self.fd, self.evicted, length, os.POSIX_FADV_DONTNEED)
+            self.evicted = complete_pages
+
+
+@contextmanager
+def drop_csv_cache(export_path):
+    from khitmee_ops.profit_summary import export_service
+
+    @contextmanager
+    def open_output(path, mode, **options):
+        with open(path, mode, **options) as handle:
+            if Path(path) != export_path or mode != "w":
+                yield handle
+                return
+            csv = WritebackCsv(handle)
+            yield csv
+            print(f"CSV cache eviction advised for {csv.evicted} bytes", file=sys.stderr)
+
+    with patch.object(export_service, "open", open_output, create=True):
+        yield
 
 
 class LedgerSnapshot:
@@ -92,7 +138,7 @@ class LedgerSnapshot:
             )
 
 
-def capture_ledger(frappe, company, output):
+def capture_ledger(frappe, company, output, index):
     if frappe.local.site not in {
         "bench-loadtest.localhost",
         "bench-loadtest-dense.localhost",
@@ -108,7 +154,9 @@ def capture_ledger(frappe, company, output):
             "Ledger pairs have multiple spellings under the database collation"
         )
     with frappe.db.unbuffered_cursor():
-        rows = frappe.db.sql(READ_LEDGER, (company,), as_list=True, as_iterator=True)
+        rows = frappe.db.sql(
+            READ_LEDGER.format(index=index), (company,), as_list=True, as_iterator=True
+        )
         return output.build(rows)
 
 
@@ -122,15 +170,15 @@ def measure():
     if arm == "baseline":
         study.main("candidate")
         return
-    if arm != "ledger-snapshot":
-        raise ValueError("Unexpected ledger snapshot arm")
+    index = LEDGER_READ_INDEXES[arm]
+    output_path = Path(sys.argv[2])
 
     original = report.FastGrossProfitGenerator._fetch_sle_chunk
     bound_database = None
     bound_company = None
     native_keys = hits = 0
     with TemporaryDirectory(
-        prefix="ledger-snapshot-", dir=Path(sys.argv[2]).parent
+        prefix="ledger-snapshot-", dir=output_path.parent
     ) as workspace:
         path = Path(workspace) / "ledger.sqlite"
         with closing(sqlite3.connect(path)) as connection:
@@ -143,7 +191,7 @@ def measure():
                 company = generator.filters.company
                 if bound_database is None:
                     started = time.monotonic()
-                    scanned = capture_ledger(report.frappe, company, snapshot)
+                    scanned = capture_ledger(report.frappe, company, snapshot, index)
                     bound_database, bound_company = report.frappe.db, company
                     print(
                         f"Ledger scanned={scanned} sqlite_bytes={path.stat().st_size} "
@@ -168,8 +216,10 @@ def measure():
                 native_keys += len(remaining)
                 original(generator, remaining)
 
-            with patch.object(
-                report.FastGrossProfitGenerator, "_fetch_sle_chunk", fetch
+            cache_policy = drop_csv_cache(output_path) if arm == "ledger-snapshot-drop-csv-cache" else nullcontext()
+            with (
+                patch.object(report.FastGrossProfitGenerator, "_fetch_sle_chunk", fetch),
+                cache_policy,
             ):
                 study.main("candidate")
     if not hits:

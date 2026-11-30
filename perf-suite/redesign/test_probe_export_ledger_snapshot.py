@@ -74,3 +74,14 @@ class TestLedgerSnapshot(TestCase):
                 list(snapshot.find([rows[1][:5], rows[3][:5]])),
                 [(*rows[3][:5], "8", "-1", "10")],
             )
+
+    def test_tied_predecessors_defer_even_when_match_is_unique(self):
+        rows = [
+            ("item", "bin", "Stock Entry", "entry-a", "1", 1, 1, 7, 5),
+            ("item", "bin", "Stock Entry", "entry-b", "2", 1, 1, 10, 5),
+            ("item", "bin", "Sales Invoice", "sale", "3", 2, 1, 8, -1),
+        ]
+        with closing(sqlite3.connect(":memory:")) as connection:
+            snapshot = LedgerSnapshot(connection)
+            snapshot.build(rows)
+            self.assertEqual(list(snapshot.find([rows[2][:5]])), [])
