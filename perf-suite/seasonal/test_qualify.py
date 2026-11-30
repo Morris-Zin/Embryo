@@ -1468,6 +1468,23 @@ class QualifyEntryPointTests(unittest.TestCase):
             self.assertFalse(result["oracle_evidence_ok"])
             self.assertEqual(result["qualified"], "NO-GO")
 
+    def test_decision_cli_exit_code_matches_qualification_receipt(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        module = self.decision_module()
+        for oracle, expected_status in ((True, 0), (False, 7)):
+            with self.subTest(oracle=oracle), tempfile.TemporaryDirectory() as root:
+                self.write_decision_artifact(root, oracle=oracle)
+                with redirect_stdout(StringIO()):
+                    status = module.main([
+                        "--artifact-dir", root, "--workload-exit", "0",
+                        "--run-id", "run-1", "--seasonal-profile", "acceptance",
+                    ])
+                receipt = json.loads((Path(root) / "final-result.json").read_text(encoding="utf-8"))
+                self.assertEqual(status, expected_status)
+                self.assertEqual(status, receipt["exit_code"])
+
     def resource_module(self):
         spec = importlib.util.spec_from_file_location("resource_proof", ROOT / "resource_proof.py")
         module = importlib.util.module_from_spec(spec)

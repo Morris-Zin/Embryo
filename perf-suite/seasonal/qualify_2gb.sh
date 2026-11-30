@@ -569,5 +569,3 @@ python3 -B "$SCRIPT_DIR/qualification_decision.py" \
   --run-id "$RUN_ID" \
   --seasonal-profile "$SEASONAL_PROFILE_VALUE" \
   "${DECISION_ARGS[@]}"
-FINAL_EXIT="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["exit_code"])' "$ARTIFACT_DIR/final-result.json" 2>/dev/null || printf '%s' "$WORKLOAD_STATUS")"
-exit "$FINAL_EXIT"
