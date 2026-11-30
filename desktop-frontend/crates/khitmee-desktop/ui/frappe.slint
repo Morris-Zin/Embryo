@@ -205,6 +205,7 @@ export struct FrappeChildColumn {
     y: length,
     width: length,
     numeric: bool,
+    reqd: bool,
 }
 
 export struct FrappeChildRow {
@@ -346,6 +347,7 @@ component FrappeButton inherits Rectangle {
 }
 
 export component FrappeShell inherits Rectangle {
+    in property <string> title-prefix: "";
     in property <string> module-title;
     in property <[FrappeNavItem]> nav-items;
     in property <[FrappeDockItem]> dock-items;
@@ -392,7 +394,14 @@ export component FrappeShell inherits Rectangle {
     }
     Rectangle { x: 281px; y: 0px; width: root.width - 281px; height: 49px; background: FrappeTokens.surface; }
     Rectangle { x: 281px; y: 48px; width: root.width - 281px; height: 1px; background: FrappeTokens.border; }
-    Text { x: 298px; y: 12px; width: 430px; height: 24px; text: root.title; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 16px; font-weight: 500; vertical-alignment: center; overflow: elide; }
+    // oracle breadcrumb: doctype prefix renders muted, document title strong;
+    // horizontal layout so the title starts exactly where the prefix ends
+    HorizontalLayout {
+        x: 298px; y: 12px; width: 430px; height: 24px;
+        spacing: 0px;
+        Text { visible: root.title-prefix != ""; text: root.title-prefix; color: FrappeTokens.text; font-family: "Inter"; font-size: 16px; font-weight: 500; vertical-alignment: center; overflow: elide; horizontal-stretch: 0; }
+        Text { text: root.title; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 16px; font-weight: 500; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+    }
     Rectangle { x: 281px; y: 48px; width: root.width - 281px; height: root.height - 49px; background: FrappeTokens.surface; }
     @children
 }
@@ -829,7 +838,8 @@ export component FrappeFormView inherits Rectangle {
         width: root.width;
         height: root.height;
         module-title: root.module-title;
-        title: root.doctype-title + " / " + root.document-title;
+        title: root.document-title;
+        title-prefix: root.doctype-title + " / ";
         nav-items: root.nav-items;
         dock-items: root.dock-items;
         nav-selected(index) => { root.nav-selected(index); }
@@ -858,15 +868,15 @@ export component FrappeFormView inherits Rectangle {
             x: 296px; y: 48px; width: 601px; height: 42px; background: FrappeTokens.info-banner-bg; border-color: FrappeTokens.info-banner-border; border-width: 1px;
             Text { x: 14px; width: 560px; height: 42px; text: root.banner-text != "" ? root.banner-text : "Submit this document to confirm"; color: FrappeTokens.info-banner-text; font-family: "Inter"; font-size: 13px; font-weight: 500; vertical-alignment: center; }
         }
-        if root.tabs.length > 0: Rectangle { x: 296px; y: 48px + root.banner-offset; width: parent.width - 296px; height: 42px; border-color: FrappeTokens.border; border-width: 1px; }
+        if root.tabs.length > 0: Rectangle { x: 296px; y: 48px + root.banner-offset + 41px; width: parent.width - 296px; height: 1px; background: FrappeTokens.border; }
         for tab[index] in root.tabs: Rectangle {
             x: tab.x - 296px + 296px; y: 62px + root.banner-offset; width: tab.width; height: 30px;
-            border-color: tab.active ? FrappeTokens.text-strong : transparent;
-            border-width: tab.active ? 2px : 0px;
             accessible-role: AccessibleRole.tab;
             accessible-label: tab.label;
             TouchArea { clicked => { root.tab-selected(index); } }
-            Text { width: parent.width; height: 24px; text: tab.label; color: tab.active ? FrappeTokens.text-strong : FrappeTokens.text; font-family: "Inter"; font-size: 13px; font-weight: tab.active ? 500 : 420; horizontal-alignment: center; }
+            Text { width: parent.width; height: 24px; text: tab.label; color: tab.active ? FrappeTokens.text-strong : FrappeTokens.text; font-family: "Inter"; font-size: 13px; font-weight: tab.active ? 400 : 420; horizontal-alignment: center; }
+            // oracle form.scss .nav-link.active: 1px bottom underline, no box border
+            if tab.active: Rectangle { x: 0px; y: parent.height - 1px; width: parent.width; height: 1px; background: FrappeTokens.text-strong; }
         }
         Rectangle { visible: root.show-sidebar; x: 897px; y: 48px; width: 283px; height: root.height - 48px; background: FrappeTokens.surface; border-color: FrappeTokens.border; border-width: 1px; }
         Text { visible: root.show-sidebar; x: 912px; y: 62px + (root.show-avatar ? 110px : 0px); width: 178px; text: root.document-title; accessible-role: text; accessible-label: root.document-title; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 16px; font-weight: 600; overflow: elide; }
@@ -1070,7 +1080,7 @@ export component FrappeFormView inherits Rectangle {
             }
             for column in root.child-columns: Text {
                 x: column.x - 296px + 8px; y: column.y - root.content-top + 8px; width: column.width - 16px; height: 18px;
-                text: column.label; accessible-role: text; accessible-label: column.label; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; horizontal-alignment: column.numeric ? right : left; overflow: elide;
+                text: column.label + (column.reqd ? " *" : ""); accessible-role: text; accessible-label: column.label; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; horizontal-alignment: column.numeric ? right : left; overflow: elide;
             }
             for cell in root.child-cells: Text {
                 x: cell.x - 296px + 8px; y: cell.y - root.content-top; width: cell.width - 16px; height: 44px;

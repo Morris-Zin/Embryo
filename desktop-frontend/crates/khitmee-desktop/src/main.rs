@@ -5068,11 +5068,45 @@ fn append_frappe_child_table(
                     .get("precision")
                     .and_then(|value| value.as_str().and_then(|text| text.parse::<usize>().ok()).or_else(|| value.as_u64().map(|n| n as usize)))
                     .unwrap_or(2);
-                let column_width = field
+                // oracle grid.js get_column_width precedence: df.width px >
+                // LEGACY_COLSIZE_TO_PX[df.columns] > DEFAULT_COLUMN_WIDTHS[fieldtype] > 140,
+                // clamped 60..600.
+                let legacy_px = |columns: u64| match columns {
+                    1 => 60.0,
+                    2 => 100.0,
+                    3 => 140.0,
+                    4 => 200.0,
+                    5 => 250.0,
+                    6 => 300.0,
+                    7 => 350.0,
+                    8 => 400.0,
+                    9 => 450.0,
+                    10 => 500.0,
+                    11 => 550.0,
+                    12 => 600.0,
+                    _ => 0.0,
+                };
+                let columns_value = field
                     .get("columns")
-                    .and_then(|value| value.as_str().and_then(|text| text.parse::<f32>().ok()).or_else(|| value.as_f64().map(|number| number as f32)))
-                    .unwrap_or(2.0)
-                    * 50.0;
+                    .and_then(|value| value.as_str().and_then(|text| text.parse::<u64>().ok()).or_else(|| value.as_u64()))
+                    .unwrap_or(0);
+                let type_default = match fieldtype {
+                    "Text" | "Small Text" | "Long Text" => 200.0,
+                    "Check" => 60.0,
+                    "Int" | "Float" | "Currency" | "Percent" => 100.0,
+                    _ => 0.0,
+                };
+                let width_meta = frappe_metadata_width(field);
+                let column_width = if width_meta > 0.0 {
+                    width_meta
+                } else if columns_value > 0 {
+                    legacy_px(columns_value)
+                } else if type_default > 0.0 {
+                    type_default
+                } else {
+                    140.0
+                }
+                .clamp(60.0, 600.0);
                 Some((
                     fieldname,
                     label,
@@ -5080,6 +5114,7 @@ fn append_frappe_child_table(
                     fieldtype.to_owned(),
                     precision,
                     column_width,
+                    frappe_boolish(field.get("reqd")),
                 ))
             })
             .collect::<Vec<_>>();
@@ -5092,15 +5127,17 @@ fn append_frappe_child_table(
             y: table_y,
             width: number_width,
             numeric: false,
+            reqd: false,
         });
         let mut column_x = grid_x;
-        for (_, label, numeric, _, _, column_width) in in_list.iter() {
+        for (_, label, numeric, _, _, column_width, reqd) in in_list.iter() {
             child_columns.push(FrappeChildColumn {
                 label: label.clone().into(),
                 x: column_x,
                 y: table_y,
                 width: *column_width,
                 numeric: *numeric,
+                reqd: *reqd,
             });
             column_x += *column_width;
         }
@@ -5124,7 +5161,7 @@ fn append_frappe_child_table(
                     numeric: false,
                 });
                 let mut cell_x = grid_x;
-                for (fieldname, _, numeric, fieldtype, precision, column_width) in in_list.iter() {
+                for (fieldname, _, numeric, fieldtype, precision, column_width, _) in in_list.iter() {
                     child_cells.push(FrappeChildCell {
                         row_index: row_index as i32,
                         x: cell_x,
