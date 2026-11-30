@@ -668,7 +668,7 @@ export component FrappeListView inherits Rectangle {
                     color: cell.pill ? (cell.pill-theme == "blue" ? FrappeTokens.status-blue-text : cell.pill-theme == "green" ? FrappeTokens.status-green-text : cell.pill-theme == "red" ? FrappeTokens.status-red-text : cell.pill-theme == "amber" ? FrappeTokens.status-amber-text : FrappeTokens.text) : (cell.strong ? FrappeTokens.text-strong : FrappeTokens.text);
                     font-family: "Inter";
                     font-size: cell.pill ? 12px : 14px;
-                    font-weight: cell.pill ? 500 : (cell.strong ? 500 : 420);
+                    font-weight: cell.pill ? 500 : (cell.strong ? 600 : 420);
                     letter-spacing: 0.28px;
                     horizontal-alignment: cell.numeric ? right : left;
                     vertical-alignment: center;
