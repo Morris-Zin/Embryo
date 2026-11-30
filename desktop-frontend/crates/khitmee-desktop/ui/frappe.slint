@@ -972,7 +972,7 @@ export component FrappeFormView inherits Rectangle {
             for block in root.description-blocks: Text {
                 x: block.x - 296px; y: block.y - root.content-top; width: block.width; height: block.height;
                 text: block.text; accessible-role: text; accessible-label: block.text;
-                color: block.kind == "heading" ? FrappeTokens.text-strong : FrappeTokens.text;
+                color: block.kind == "heading" ? FrappeTokens.text-strong : #7c7c7c;
                 font-family: block.kind == "pre" ? "monospace" : "Inter";
                 font-size: block.kind == "heading" ? 18px : (block.kind == "pre" ? 11.4px : 13px);
                 font-weight: block.kind == "heading" ? 560 : 420;
