@@ -38,11 +38,11 @@ def decimal_rate(value):
     return Decimal(str(value)).quantize(Decimal("0.000000001"), rounding=ROUND_HALF_UP)
 
 
-def project_stock(frappe, kernel, doc, entries):
+def project_stock(frappe, calculate, doc, entries):
     started = time.perf_counter()
     lines, valuations = resolve_lines(frappe, doc, entries)
     read_seconds = time.perf_counter() - started
-    result, projection_ms = round_trip(kernel, lines)
+    result, projection_ms = calculate(lines)
     if result["type"] != "sale_projected":
         raise ValueError("Rust rejected an eligible sale")
     data = result["data"]
@@ -434,7 +434,9 @@ def compare_sale(
     def observe(doc, entries, *args, **kwargs):
         started = time.perf_counter()
         cpu_started = time.process_time()
-        data, read_seconds, projection_ms = project_stock(frappe, kernel, doc, entries)
+        data, read_seconds, projection_ms = project_stock(
+            frappe, partial(round_trip, kernel), doc, entries
+        )
         diagnostic_cpu = time.process_time() - cpu_started
         diagnostic_seconds = time.perf_counter() - started
         started = time.perf_counter()

@@ -5,6 +5,7 @@ from contextlib import ExitStack
 from functools import partial
 from unittest.mock import patch
 
+from compare_stock_cash_sales import round_trip
 from probe_sale_projection import post_projected_stock, project_stock
 
 
@@ -23,7 +24,7 @@ def submit_replay_sale(
     posted = []
 
     def projected(doc, entries, *args, **kwargs):
-        data, _, _ = project_stock(frappe, kernel, doc, entries)
+        data, _, _ = project_stock(frappe, partial(round_trip, kernel), doc, entries)
         ledger_batch = None
         if ledger_mode:
             from probe_ledger_batch import LedgerBatch

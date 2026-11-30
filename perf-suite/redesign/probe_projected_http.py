@@ -1,6 +1,8 @@
 """Measure the disposable projected writer under actual cashier HTTP traffic."""
 
+import json
 import subprocess
+import time
 from functools import partial
 from pathlib import Path
 from unittest.mock import patch
@@ -11,7 +13,20 @@ SALE = "/api/method/khitmee_ops.api.vouchers.submit_sale"
 TRANSFER = "/api/method/khitmee_ops.api.vouchers.submit_transfer"
 
 
-def projected_sale_writer(frappe, kernel):
+def calculate_projection(kind, inputs):
+    started = time.perf_counter_ns()
+    result = subprocess.run(
+        [KERNEL, f"--project-{kind}"],
+        input=json.dumps(inputs) + "\n",
+        stdout=subprocess.PIPE,
+        text=True,
+        check=True,
+        timeout=5,
+    )
+    return json.loads(result.stdout), (time.perf_counter_ns() - started) / 1e6
+
+
+def projected_sale_writer(frappe, calculate):
     from erpnext.controllers.stock_controller import StockController
     from probe_ledger_batch import LedgerBatch
     from probe_sale_projection import (
@@ -28,7 +43,7 @@ def projected_sale_writer(frappe, kernel):
         if doc.docstatus != 1 or not entries or not doc.flags.get("khitmee_stock_prelocked"):
             return original()
         try:
-            data, _, _ = project_stock(frappe, kernel, doc, entries)
+            data, _, _ = project_stock(frappe, calculate, doc, entries)
         except ValueError:
             print("APP_HTTP_PROJECTION sale native", flush=True)
             return original()
@@ -65,32 +80,17 @@ def run(application, environ, start_response):
     import frappe
     from replay_transfer_projection import projected_transfer_writer
 
-    with subprocess.Popen(
-        [KERNEL, f"--project-{kind}"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
-    ) as kernel:
-        try:
-            if kind == "sale":
-                writer, posted = projected_sale_writer(frappe, kernel)
-            else:
-                writer, posted = projected_transfer_writer(
-                    frappe, kernel, ledger_mode="bulk", allow_native=True
-                )
-            with writer:
-                response = application(environ, start_response)
-            if posted:
-                print(f"APP_HTTP_PROJECTION {kind} projected", flush=True)
-        finally:
-            try:
-                kernel.stdin.close()
-            except BrokenPipeError:
-                pass
-            try:
-                status = kernel.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                kernel.kill()
-                status = kernel.wait()
-            if status:
-                print(f"APP_HTTP_PROJECTION {kind} kernel exit={status}", flush=True)
+    calculate = partial(calculate_projection, kind)
+    if kind == "sale":
+        writer, posted = projected_sale_writer(frappe, calculate)
+    else:
+        writer, posted = projected_transfer_writer(
+            frappe, calculate, ledger_mode="bulk", allow_native=True
+        )
+    with writer:
+        response = application(environ, start_response)
+    if posted:
+        print(f"APP_HTTP_PROJECTION {kind} projected", flush=True)
     return response
 
 

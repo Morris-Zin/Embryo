@@ -2,6 +2,7 @@
 
 import sys
 from contextlib import contextmanager
+from subprocess import PIPE, TimeoutExpired
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -9,9 +10,11 @@ from unittest.mock import Mock, patch
 from hypothesis import given
 from hypothesis import strategies as st
 from probe_projected_http import (
+    KERNEL,
     SALE,
     SITE,
     TRANSFER,
+    calculate_projection,
     projected_sale_writer,
     request_kind,
     run,
@@ -40,11 +43,11 @@ class ProjectedHttpTest(TestCase):
         if expected is None:
             response = object()
             app = Mock(return_value=response)
-            with patch("probe_projected_http.subprocess.Popen") as popen:
+            with patch("probe_projected_http.subprocess.run") as child:
                 self.assertIs(run(app, environ, None), response)
-            popen.assert_not_called()
+            child.assert_not_called()
 
-    def test_exception_restores_writer_and_reaps_kernel(self):
+    def test_request_failure_restores_writer_without_starting_kernel(self):
         def handle_request(*_):
             self.assertTrue(active)
             raise ValueError("request failed")
@@ -65,14 +68,27 @@ class ProjectedHttpTest(TestCase):
         modules = {"frappe": SimpleNamespace()}
         with patch.dict(sys.modules, modules), (
             patch("probe_projected_http.projected_sale_writer", return_value=(change_writer(), []))
-        ), patch("probe_projected_http.subprocess.Popen") as popen:
-            kernel = popen.return_value.__enter__.return_value
-            kernel.wait.return_value = 0
+        ), patch("probe_projected_http.subprocess.run") as child:
             with self.assertRaisesRegex(ValueError, "request failed"):
                 run(handle_request, env, None)
             self.assertEqual(active, [])
-            kernel.stdin.close.assert_called_once_with()
-            kernel.wait.assert_called_once_with(timeout=5)
+            child.assert_not_called()
+
+    def test_kernel_receives_one_request_with_a_timeout(self):
+        with patch("probe_projected_http.subprocess.run") as child:
+            child.return_value.stdout = '{"type":"transfer_projected","data":[]}\n'
+            response, _ = calculate_projection("transfer", [])
+        self.assertEqual(response, {"type": "transfer_projected", "data": []})
+        child.assert_called_once_with(
+            [KERNEL, "--project-transfer"], input="[]\n", stdout=PIPE,
+            text=True, check=True, timeout=5,
+        )
+
+    def test_kernel_timeout_propagates(self):
+        with patch(
+            "probe_projected_http.subprocess.run", side_effect=TimeoutExpired(KERNEL, 5),
+        ), self.assertRaises(TimeoutExpired):
+            calculate_projection("sale", [])
 
     def test_sale_falls_back_only_before_publication(self):
         native = Mock(return_value="native")

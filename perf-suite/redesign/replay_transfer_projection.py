@@ -18,7 +18,7 @@ from probe_sale_projection import (
 )
 
 
-def project_transfer(frappe, kernel, doc, source_entries):
+def project_transfer(frappe, calculate, doc, source_entries):
     from erpnext.stock.stock_ledger import get_valuation_method
     from erpnext.stock.utils import get_combine_datetime
     from khitmee_ops.api.stock_locks import document_bin_pairs, lock_stock_coordinates
@@ -69,7 +69,7 @@ def project_transfer(frappe, kernel, doc, source_entries):
             source_entries, source_rows, target_rows, strict=True
         )
     ]
-    result, _ = round_trip(kernel, inputs)
+    result, _ = calculate(inputs)
     if result["type"] != "transfer_projected":
         raise ValueError("Rust rejected an eligible FIFO transfer")
     projected = result["data"]
@@ -98,7 +98,7 @@ def project_transfer(frappe, kernel, doc, source_entries):
     return arms
 
 
-def projected_transfer_writer(frappe, kernel, *, ledger_mode, fail_after_source=False, allow_native=False):
+def projected_transfer_writer(frappe, calculate, *, ledger_mode, fail_after_source=False, allow_native=False):
     from erpnext.stock import stock_ledger
     from erpnext.stock.doctype.stock_entry import stock_entry
     update_ledger = stock_entry.StockEntry.update_stock_ledger
@@ -123,7 +123,7 @@ def projected_transfer_writer(frappe, kernel, *, ledger_mode, fail_after_source=
                 return post(entries, *args, **kwargs)
             if not arms:
                 try:
-                    arms.extend(project_transfer(frappe, kernel, doc, entries))
+                    arms.extend(project_transfer(frappe, calculate, doc, entries))
                 except ValueError:
                     if not allow_native:
                         raise
@@ -202,7 +202,7 @@ def submit_replay_transfer(
             result = submit()
         else:
             writer, posted = projected_transfer_writer(
-                frappe, kernel, ledger_mode=ledger_mode, fail_after_source=fail_after_source
+                frappe, partial(round_trip, kernel), ledger_mode=ledger_mode, fail_after_source=fail_after_source
             )
             with writer:
                 result = submit()
