@@ -1,26 +1,35 @@
 ----------------------------- MODULE CashSale -----------------------------
 EXTENDS Naturals, Integers, FiniteSets, Sequences
 
-CONSTANTS Keys, Items, OpeningQty, UnitPrice, UnitCosts, MaxUnitCost, MaxRequest
-VARIABLES inventory, receipts, pending, reply
+CONSTANTS Keys, Items, OpeningQty, UnitPrice, UnitCosts, MaxUnitCost, MaxRequest, TicksPerCent
+VARIABLES inventory, inventoryValue, receipts, pending, reply
 
-vars == <<inventory, receipts, pending, reply>>
+vars == <<inventory, inventoryValue, receipts, pending, reply>>
 None == [none |-> TRUE]
 Requests == [Items -> 0..MaxRequest] \ { [i \in Items |-> 0] }
 Capacity == [Items -> 0..OpeningQty]
 Positions == 1..Cardinality(Keys)
 MaxAmount == Cardinality(Items) * MaxRequest * (UnitPrice + MaxUnitCost)
 Amounts == 0..MaxAmount
+StockValue == [Items -> 0..(OpeningQty * MaxUnitCost + TicksPerCent)]
 Journal == [cash: Amounts, receivablesDebit: Amounts, receivablesCredit: Amounts,
             sales: Amounts, cost: Amounts, stock: Amounts]
 Receipt == [request: Requests, sequence: Positions, before: Capacity, after: Capacity,
-            journal: Journal]
+            beforeValue: StockValue, afterValue: StockValue, journal: Journal]
 Attempt == [request: Requests]
 Reply == [request: Requests, result: {"committed", "conflict", "insufficient"}]
 Posted == {k \in Keys : receipts[k] # None}
 
+RECURSIVE SumCosts(_, _, _)
+SumCosts(costs, lo, hi) ==
+    IF lo > hi THEN 0
+    ELSE costs[lo] + SumCosts(costs, lo + 1, hi)
+
+OpeningValue == [i \in Items |-> SumCosts(UnitCosts[i], 1, OpeningQty) + 1]
+
 Init ==
     /\ inventory = [i \in Items |-> OpeningQty]
+    /\ inventoryValue = OpeningValue
     /\ receipts = [k \in Keys |-> None]
     /\ pending = [k \in Keys |-> None]
     /\ reply = [k \in Keys |-> None]
@@ -29,13 +38,13 @@ Submit(k, r) ==
     /\ pending[k] = None
     /\ pending' = [pending EXCEPT ![k] = [request |-> r]]
     /\ reply' = [reply EXCEPT ![k] = None]
-    /\ UNCHANGED <<inventory, receipts>>
+    /\ UNCHANGED <<inventory, inventoryValue, receipts>>
 
 LoseAttempt(k) ==
     /\ pending[k] # None \/ reply[k] # None
     /\ pending' = [pending EXCEPT ![k] = None]
     /\ reply' = [reply EXCEPT ![k] = None]
-    /\ UNCHANGED <<inventory, receipts>>
+    /\ UNCHANGED <<inventory, inventoryValue, receipts>>
 
 CanPost(r) == \A i \in Items: r[i] <= inventory[i]
 
@@ -45,22 +54,26 @@ Units(r, items) ==
     ELSE LET i == CHOOSE i \in items : TRUE
          IN r[i] + Units(r, items \ {i})
 
-RECURSIVE SumCosts(_, _, _)
-SumCosts(costs, lo, hi) ==
-    IF lo > hi THEN 0
-    ELSE costs[lo] + SumCosts(costs, lo + 1, hi)
+FifoCost(i, before, after) ==
+    SumCosts(UnitCosts[i], OpeningQty - before + 1, OpeningQty - after)
 
-RECURSIVE CostOf(_, _, _)
-CostOf(before, after, items) ==
+RoundCents(ticks) == (ticks + (TicksPerCent \div 2)) \div TicksPerCent
+
+ClosingValue(i, before, after, storedValue) ==
+    IF before = after THEN storedValue
+    ELSE IF after = 0 THEN 0
+    ELSE TicksPerCent * RoundCents(storedValue - FifoCost(i, before, after))
+
+RECURSIVE TotalValue(_, _)
+TotalValue(values, items) ==
     IF items = {} THEN 0
     ELSE LET i == CHOOSE i \in items : TRUE
-         IN SumCosts(UnitCosts[i], OpeningQty - before[i] + 1, OpeningQty - after[i])
-            + CostOf(before, after, items \ {i})
+         IN values[i] + TotalValue(values, items \ {i})
 
-JournalFor(r, before, after) ==
+JournalFor(r, beforeValue, afterValue) ==
     LET quantity == Units(r, Items)
         total == quantity * UnitPrice
-        cost == CostOf(before, after, Items)
+        cost == RoundCents(TotalValue(beforeValue, Items) - TotalValue(afterValue, Items))
     IN [cash |-> total, receivablesDebit |-> total, receivablesCredit |-> total,
         sales |-> total, cost |-> cost, stock |-> cost]
 
@@ -70,16 +83,19 @@ Resolve(k) ==
        IN IF receipts[k] # None
            THEN /\ reply' = [reply EXCEPT ![k] = [request |-> r, result |->
                               IF receipts[k].request = r THEN "committed" ELSE "conflict"]]
-                /\ UNCHANGED <<inventory, receipts>>
+                /\ UNCHANGED <<inventory, inventoryValue, receipts>>
            ELSE IF CanPost(r)
                 THEN /\ inventory' = [i \in Items |-> inventory[i] - r[i]]
+                     /\ inventoryValue' = [i \in Items |->
+                            ClosingValue(i, inventory[i], inventory'[i], inventoryValue[i])]
                      /\ receipts' = [receipts EXCEPT ![k] =
                              [request |-> r, sequence |-> 1 + Cardinality(Posted),
                               before |-> inventory, after |-> inventory',
-                              journal |-> JournalFor(r, inventory, inventory')]]
+                              beforeValue |-> inventoryValue, afterValue |-> inventoryValue',
+                              journal |-> JournalFor(r, inventoryValue, inventoryValue')]]
                      /\ reply' = [reply EXCEPT ![k] = [request |-> r, result |-> "committed"]]
                 ELSE /\ reply' = [reply EXCEPT ![k] = [request |-> r, result |-> "insufficient"]]
-                     /\ UNCHANGED <<inventory, receipts>>
+                     /\ UNCHANGED <<inventory, inventoryValue, receipts>>
     /\ pending' = [pending EXCEPT ![k] = None]
 
 Next == \E k \in Keys: Resolve(k) \/ LoseAttempt(k) \/ (\E r \in Requests: Submit(k, r))
@@ -87,6 +103,7 @@ Spec == Init /\ [][Next]_vars
 
 TypeOK ==
     /\ inventory \in Capacity
+    /\ inventoryValue \in StockValue
     /\ receipts \in [Keys -> Receipt \cup {None}]
     /\ pending \in [Keys -> Attempt \cup {None}]
     /\ reply \in [Keys -> Reply \cup {None}]
@@ -129,25 +146,31 @@ BalancedProjection ==
         IN /\ j.cash + j.receivablesDebit + j.cost = j.receivablesCredit + j.sales + j.stock
            /\ j.cash = Units(receipts[k].request, Items) * UnitPrice
 
-RECURSIVE PostedCost(_)
-PostedCost(keys) ==
+RECURSIVE RecordedStockDecrease(_, _)
+RecordedStockDecrease(keys, item) ==
     IF keys = {} THEN 0
     ELSE LET k == CHOOSE k \in keys : TRUE
-         IN receipts[k].journal.stock + PostedCost(keys \ {k})
-
-RECURSIVE RemainingValue(_, _)
-RemainingValue(stock, items) ==
-    IF items = {} THEN 0
-    ELSE LET i == CHOOSE i \in items : TRUE
-         IN SumCosts(UnitCosts[i], OpeningQty - stock[i] + 1, OpeningQty)
-            + RemainingValue(stock, items \ {i})
+         IN receipts[k].beforeValue[item] - receipts[k].afterValue[item]
+            + RecordedStockDecrease(keys \ {k}, item)
 
 FifoValueConserved ==
-    /\ PostedCost(Posted) + RemainingValue(inventory, Items)
-       = RemainingValue([i \in Items |-> OpeningQty], Items)
+    /\ \A i \in Items:
+           /\ RecordedStockDecrease(Posted, i) + inventoryValue[i] = OpeningValue[i]
+           /\ inventory[i] = 0 => inventoryValue[i] = 0
     /\ \A k \in Posted:
            LET rec == receipts[k]
-           IN rec.journal.stock = RemainingValue(rec.before, Items) - RemainingValue(rec.after, Items)
+               earlier == {p \in Posted: receipts[p].sequence < rec.sequence}
+           IN /\ rec.journal.stock =
+                     RoundCents(TotalValue(rec.beforeValue, Items) - TotalValue(rec.afterValue, Items))
+              /\ \A i \in Items:
+                   /\ rec.beforeValue[i] = OpeningValue[i] - RecordedStockDecrease(earlier, i)
+                   /\ rec.request[i] = 0 => rec.afterValue[i] = rec.beforeValue[i]
+                   /\ (rec.request[i] > 0 /\ rec.after[i] > 0) =>
+                          LET raw == rec.beforeValue[i] - FifoCost(i, rec.before[i], rec.after[i])
+                              error == rec.afterValue[i] - raw
+                          IN /\ rec.afterValue[i] % TicksPerCent = 0
+                             /\ -(TicksPerCent \div 2) < error
+                             /\ error <= TicksPerCent \div 2
 
 ExampleCosts ==
     [i \in Items |-> IF i = CHOOSE exemplar \in Items: TRUE THEN <<83, 83, 147>> ELSE <<127, 61, 93>>]
