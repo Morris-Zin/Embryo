@@ -499,7 +499,7 @@ def main(argv=None):
     out.write_text(json.dumps(result, indent=2, sort_keys=True) + chr(10), encoding='utf-8')
     print('FINAL ' + result['verdict'] + ' workload=' + result['workload_verdict'] + ' qualified=' + result['qualified'] + ' duplicates=' + str(result['duplicates']))
     print('final result: ' + str(out))
-    return 0
+    return result['exit_code']
 
 
 if __name__ == '__main__':
