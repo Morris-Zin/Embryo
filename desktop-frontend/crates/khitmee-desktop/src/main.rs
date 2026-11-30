@@ -4169,20 +4169,26 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     let mut filter_x = 296.0;
     let mut filter_y = 62.0;
     let mut filter_bottom: f32 = 84.0;
-    let filter_fields = frappe_filter_definition(&meta)
+    let filter_definition = frappe_filter_definition(&meta);
+    let standard_filter_count = filter_definition.len();
+    let filter_fields = filter_definition
         .iter()
         .map(|(key, label, fieldtype)| {
-            if filter_x + 170.0 > 880.0 {
+            // oracle-measured standard-filter geometry: fixed 150px-wide controls at
+            // pitch 150 starting x296, wrapping when exceeding the filter-section
+            // boundary (~861px at 1180 viewport), row pitch 49px, control height 33px.
+            if filter_x + 150.0 > 861.0 {
                 filter_x = 296.0;
-                filter_y += 44.0;
+                filter_y += 49.0;
             }
-            filter_bottom = filter_bottom.max(filter_y + 28.0);
+            let control_height = if standard_filter_count > 1 { 33.0 } else { 28.0 };
+            filter_bottom = filter_bottom.max(filter_y + control_height);
             let field = FrappeFilterField {
                 key: key.clone().into(),
                 label: label.clone().into(),
                 x: filter_x,
                 y: filter_y,
-                width: if fieldtype == "Check" { 80.0 } else if matches!(fieldtype.as_str(), "Data" | "Read Only" | "Small Text" | "Text") { 107.0 } else { 140.0 },
+                width: 150.0,
                 value: state
                     .frappe_filters
                     .get(key)
@@ -4194,7 +4200,7 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                 is_check: fieldtype == "Check",
                 checked: fieldtype == "Check" && state.frappe_filters.get(key).is_some_and(|value| value == "1"),
             };
-            filter_x += if fieldtype == "Check" { 100.0 } else { 150.0 };
+            filter_x += 150.0;
             field
         })
         .collect::<Vec<_>>();
@@ -4211,7 +4217,8 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         state.frappe_filter_signature = filter_signature;
         app.set_frappe_filter_fields(slint_model(filter_fields));
     }
-    app.set_frappe_table_top(filter_bottom + 13.0);
+    let table_top = if standard_filter_count > 1 { filter_bottom + 10.0 } else { filter_bottom + 13.0 };
+    app.set_frappe_table_top(table_top);
     let sidebar_items = {
         let app_name = frappe_app_for_shell(boot.as_ref(), &module);
         frappe_sidebar_nav_items(boot.as_ref(), &module, &doctype, |icon_name| {
