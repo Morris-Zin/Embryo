@@ -246,7 +246,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Compare a fresh stock Gross Profit CSV with the measured export.")
     parser.add_argument("--stock", type=Path, required=True)
     parser.add_argument("--candidate", type=Path, required=True)
-    parser.add_argument("--stock-filters", type=Path, required=True, help="JSON filters captured by the stock report runner")
+    parser.add_argument("--stock-filters", type=Path, required=True, help="JSON filters and actor captured by the stock report runner")
     parser.add_argument("--output", type=Path, required=True, help="Path for csv-export-verification.json")
     parser.add_argument("--currency-precision", type=int, default=PINNED_EXPORT_CURRENCY_PRECISION)
     args = parser.parse_args(argv)
@@ -259,9 +259,14 @@ def main(argv=None):
         or not all(filters.get(key) for key in ("company", "from_date", "to_date"))
     ):
         parser.error("stock filters must identify the company, date range and Invoice grouping")
+    actor = filters.pop("actor_user", None)
+    if actor is not None and (not isinstance(actor, str) or not actor.strip()):
+        parser.error("stock actor must be a non-empty user name")
     receipt = compare_csv_files(
         args.stock, args.candidate, filters, args.currency_precision, scratch_dir=args.output.parent,
     )
+    if actor is not None:
+        receipt["stock_actor_user"] = actor
     args.output.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     return 0 if receipt["passed"] else 1
 

@@ -72,4 +72,4 @@ class StockExportFromCheckpointTests(unittest.TestCase):
             write_stock_export(checker, export, fixture, output, output_filters)
             with output.open(encoding="utf-8", newline="") as handle:
                 self.assertEqual(list(csv.reader(handle)), [["Invoice", "Profit"], ["INV\n1", "12.345"], ["Total", "12.345"]])
-            self.assertEqual(json.loads(output_filters.read_text(encoding="utf-8")), filters)
+            self.assertEqual(json.loads(output_filters.read_text(encoding="utf-8")), {**filters, "actor_user": actor})
