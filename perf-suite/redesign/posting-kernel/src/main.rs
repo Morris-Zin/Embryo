@@ -50,6 +50,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Err(PostingError::OutOfScope(_)) => Response::Rejected("out_of_scope"),
             Err(PostingError::InsufficientStock(_)) => Response::Rejected("insufficient_stock"),
             Err(PostingError::Overflow) => Response::Rejected("amount_overflow"),
+            Err(PostingError::InvalidReceipt) => Response::Rejected("invalid_purchase_receipt"),
+            Err(PostingError::AlreadyBilled) => {
+                Response::Rejected("purchase_receipt_already_billed")
+            }
             Err(error) => return Err(error.into()),
         };
         serde_json::to_writer(&mut out, &response)?;

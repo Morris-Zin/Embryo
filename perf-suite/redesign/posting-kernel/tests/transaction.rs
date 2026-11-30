@@ -166,6 +166,7 @@ proptest! {
             client_id: "purchase".into(),
             warehouse: "hub".into(),
             operation: InventoryOperation::Receive {
+                supplier: "supplier".into(),
                 lines: vec![ReceiptLine { item_code: "0".into(), qty: purchase_qty, incoming_rate_cents: purchase_rate }],
             },
         }).unwrap();
@@ -210,6 +211,70 @@ fn failed_transfer_rolls_back_both_warehouses_and_preserves_retry_key() {
     assert!(matches!(
         store.post_inventory(&transfer("transfer", [9, 10])),
         Err(PostingError::IdempotencyConflict)
+    ));
+}
+
+#[test]
+fn full_purchase_invoice_clears_one_receipt_and_survives_retry() {
+    let mut store = Store::open(":memory:").unwrap();
+    store.seed(&fixture(10)).unwrap();
+    let line = || ReceiptLine {
+        item_code: "0".into(),
+        qty: 2,
+        incoming_rate_cents: 320,
+    };
+    let bill = |id: &str, supplier: &str| InventoryRequest {
+        actor: "two".into(),
+        client_id: id.into(),
+        warehouse: "shop".into(),
+        operation: InventoryOperation::Bill {
+            supplier: supplier.into(),
+            receipt_actor: "one".into(),
+            receipt_client_id: "receipt".into(),
+            lines: vec![line()],
+        },
+    };
+    assert!(matches!(
+        store.post_inventory(&bill("bill", "supplier")),
+        Err(PostingError::InvalidReceipt)
+    ));
+    let opening = store
+        .post_inventory(&InventoryRequest {
+            actor: "one".into(),
+            client_id: "receipt".into(),
+            warehouse: "shop".into(),
+            operation: InventoryOperation::Receive {
+                supplier: "supplier".into(),
+                lines: vec![line()],
+            },
+        })
+        .unwrap();
+    assert!(matches!(
+        store.post_inventory(&bill("bill", "other")),
+        Err(PostingError::InvalidReceipt)
+    ));
+    let invoice = store.post_inventory(&bill("bill", "supplier")).unwrap();
+    assert!(invoice.received.is_empty() && invoice.withdrawn.is_empty());
+    assert_eq!(
+        invoice.purchase_link.as_ref().unwrap().receipt_client_id,
+        "receipt"
+    );
+    assert_eq!(
+        opening.journal[1].credit_cents,
+        invoice.journal[0].debit_cents
+    );
+    assert_eq!(invoice.journal[1].credit_cents, 640);
+    assert_eq!(
+        store.post_inventory(&bill("bill", "supplier")).unwrap(),
+        invoice
+    );
+    assert!(matches!(
+        store.post_inventory(&bill("bill", "different")),
+        Err(PostingError::IdempotencyConflict)
+    ));
+    assert!(matches!(
+        store.post_inventory(&bill("another", "supplier")),
+        Err(PostingError::AlreadyBilled)
     ));
 }
 

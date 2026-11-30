@@ -27,6 +27,10 @@ pub enum PostingError {
     Overflow,
     #[error("stored inventory does not match its FIFO layers")]
     InventoryState,
+    #[error("linked purchase receipt is missing or does not match this invoice")]
+    InvalidReceipt,
+    #[error("linked purchase receipt was already billed")]
+    AlreadyBilled,
     #[error(transparent)]
     Database(#[from] rusqlite::Error),
     #[error(transparent)]
@@ -132,15 +136,22 @@ pub struct InventoryRequest {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum InventoryOperation {
     Receive {
+        supplier: String,
         lines: Vec<ReceiptLine>,
     },
     Transfer {
         source: String,
         lines: Vec<SaleLine>,
     },
+    Bill {
+        supplier: String,
+        receipt_actor: String,
+        receipt_client_id: String,
+        lines: Vec<ReceiptLine>,
+    },
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ReceiptLine {
     pub item_code: String,
@@ -152,6 +163,31 @@ pub struct ReceiptLine {
 pub struct InventoryReceipt {
     pub withdrawn: Vec<StockMovement>,
     pub received: Vec<StockMovement>,
+    pub journal: Vec<InventoryJournalEntry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub purchase_link: Option<PurchaseLink>,
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct PurchaseLink {
+    pub receipt_actor: String,
+    pub receipt_client_id: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum InventoryAccount {
+    Stock { warehouse: String },
+    StockAdjustment,
+    ReceivedNotBilled,
+    Payable { supplier: String },
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct InventoryJournalEntry {
+    pub account: InventoryAccount,
+    pub debit_cents: i64,
+    pub credit_cents: i64,
 }
 
 pub struct Store(Connection);
@@ -175,7 +211,7 @@ impl Store {
             [version],
             |row| row.get(0),
         )?;
-        if old_schema || version > 1 {
+        if old_schema || !matches!(version, 0 | 2) {
             return Err(PostingError::InventoryState);
         }
         tx.execute_batch(
@@ -210,7 +246,14 @@ impl Store {
                  output TEXT NOT NULL,
                  PRIMARY KEY (kind, actor, client_id)
              ) WITHOUT ROWID;
-             PRAGMA user_version=1;",
+             CREATE TABLE IF NOT EXISTS billed_inventory_receipt (
+                 receipt_actor TEXT NOT NULL,
+                 receipt_client_id TEXT NOT NULL,
+                 invoice_actor TEXT NOT NULL,
+                 invoice_client_id TEXT NOT NULL,
+                 PRIMARY KEY (receipt_actor, receipt_client_id)
+             ) WITHOUT ROWID;
+             PRAGMA user_version=2;",
         )?;
         tx.commit()?;
         Ok(Self(conn))
@@ -373,12 +416,28 @@ impl Store {
         request: &InventoryRequest,
     ) -> Result<InventoryReceipt, PostingError> {
         let (kind, count) = match &request.operation {
-            InventoryOperation::Receive { lines } => ("receive", lines.len()),
+            InventoryOperation::Receive { supplier, lines } => {
+                if supplier.is_empty() {
+                    return Err(PostingError::InvalidInput);
+                }
+                ("receive", lines.len())
+            }
             InventoryOperation::Transfer { source, lines } => {
                 if source.is_empty() || *source == request.warehouse {
                     return Err(PostingError::InvalidInput);
                 }
                 ("transfer", lines.len())
+            }
+            InventoryOperation::Bill {
+                supplier,
+                receipt_actor,
+                receipt_client_id,
+                lines,
+            } => {
+                if supplier.is_empty() || receipt_actor.is_empty() || receipt_client_id.is_empty() {
+                    return Err(PostingError::InvalidInput);
+                }
+                ("bill", lines.len())
             }
         };
         if request.actor.is_empty()
@@ -415,10 +474,13 @@ impl Store {
         let mut seen = HashSet::with_capacity(count);
         let mut receipt = InventoryReceipt {
             withdrawn: Vec::new(),
-            received: Vec::with_capacity(count),
+            received: Vec::new(),
+            journal: Vec::with_capacity(3),
+            purchase_link: None,
         };
         match &request.operation {
-            InventoryOperation::Receive { lines } => {
+            InventoryOperation::Receive { lines, .. } => {
+                receipt.received.reserve(count);
                 for line in lines {
                     validate_line(&mut seen, &line.item_code, line.qty)?;
                     if line.incoming_rate_cents <= 0 {
@@ -433,8 +495,23 @@ impl Store {
                     persist_movement(&tx, &request.warehouse, &movement)?;
                     receipt.received.push(movement);
                 }
+                let value = sum_stock_values(&receipt.received)?;
+                add_entry(
+                    &mut receipt.journal,
+                    InventoryAccount::Stock {
+                        warehouse: request.warehouse.clone(),
+                    },
+                    value,
+                );
+                add_entry(
+                    &mut receipt.journal,
+                    InventoryAccount::ReceivedNotBilled,
+                    -value,
+                );
             }
             InventoryOperation::Transfer { source, lines } => {
+                receipt.withdrawn.reserve(count);
+                receipt.received.reserve(count);
                 for line in lines {
                     validate_line(&mut seen, &line.item_code, line.qty)?;
                     let source_bin = Inventory::load(&tx, source, &line.item_code)?;
@@ -448,6 +525,91 @@ impl Store {
                     receipt.withdrawn.push(withdrawn);
                     receipt.received.push(received);
                 }
+                let outward = sum_stock_values(&receipt.withdrawn)?;
+                let inward = sum_stock_values(&receipt.received)?;
+                let gain = outward.checked_add(inward).ok_or(PostingError::Overflow)?;
+                add_entry(
+                    &mut receipt.journal,
+                    InventoryAccount::Stock {
+                        warehouse: source.clone(),
+                    },
+                    outward,
+                );
+                add_entry(
+                    &mut receipt.journal,
+                    InventoryAccount::Stock {
+                        warehouse: request.warehouse.clone(),
+                    },
+                    inward,
+                );
+                add_entry(
+                    &mut receipt.journal,
+                    InventoryAccount::StockAdjustment,
+                    -gain,
+                );
+            }
+            InventoryOperation::Bill {
+                supplier,
+                receipt_actor,
+                receipt_client_id,
+                lines,
+            } => {
+                let opening = tx
+                    .query_row(
+                        "SELECT input FROM committed_inventory_event
+                     WHERE kind = 'receive' AND actor = ? AND client_id = ?",
+                        params![receipt_actor, receipt_client_id],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?
+                    .ok_or(PostingError::InvalidReceipt)?;
+                let purchase: InventoryRequest = serde_json::from_str(&opening)?;
+                let InventoryOperation::Receive {
+                    supplier: previous_supplier,
+                    lines: previous_lines,
+                } = purchase.operation
+                else {
+                    return Err(PostingError::InvalidReceipt);
+                };
+                if purchase.warehouse != request.warehouse
+                    || previous_supplier != *supplier
+                    || previous_lines != *lines
+                {
+                    return Err(PostingError::InvalidReceipt);
+                }
+                let amount = lines.iter().try_fold(0_i64, |sum, line| {
+                    sum.checked_add(multiply(line.qty, line.incoming_rate_cents)?)
+                        .ok_or(PostingError::Overflow)
+                })?;
+                let linked = tx.execute(
+                    "INSERT INTO billed_inventory_receipt VALUES (?, ?, ?, ?)
+                     ON CONFLICT(receipt_actor, receipt_client_id) DO NOTHING",
+                    params![
+                        receipt_actor,
+                        receipt_client_id,
+                        request.actor,
+                        request.client_id
+                    ],
+                )?;
+                if linked != 1 {
+                    return Err(PostingError::AlreadyBilled);
+                }
+                receipt.purchase_link = Some(PurchaseLink {
+                    receipt_actor: receipt_actor.clone(),
+                    receipt_client_id: receipt_client_id.clone(),
+                });
+                add_entry(
+                    &mut receipt.journal,
+                    InventoryAccount::ReceivedNotBilled,
+                    amount,
+                );
+                add_entry(
+                    &mut receipt.journal,
+                    InventoryAccount::Payable {
+                        supplier: supplier.clone(),
+                    },
+                    -amount,
+                );
             }
         }
         tx.execute(
@@ -462,6 +624,27 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(receipt)
+    }
+}
+
+fn sum_stock_values(movements: &[StockMovement]) -> Result<i64, PostingError> {
+    movements.iter().try_fold(0_i64, |sum, movement| {
+        sum.checked_add(round_to_cents(movement.value_delta_nanos))
+            .ok_or(PostingError::Overflow)
+    })
+}
+
+fn add_entry(
+    journal: &mut Vec<InventoryJournalEntry>,
+    account: InventoryAccount,
+    signed_debit: i64,
+) {
+    if signed_debit != 0 {
+        journal.push(InventoryJournalEntry {
+            account,
+            debit_cents: signed_debit.max(0),
+            credit_cents: (-signed_debit).max(0),
+        });
     }
 }
 

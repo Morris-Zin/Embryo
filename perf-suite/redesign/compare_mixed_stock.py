@@ -6,9 +6,45 @@ import subprocess
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from compare_seasonal_cash_sales import layers, read_json
+from compare_seasonal_cash_sales import debit_credit, layers, read_json
 from compare_seasonal_valuation import STOCK_NANOS_PER_UNIT, exact_integer
-from compare_stock_cash_sales import round_trip
+from compare_stock_cash_sales import journal_key, round_trip
+
+
+def inventory_journal(rows):
+    accounts = {
+        "Stock Adjustment - KMD": "stock_adjustment",
+        "Stock Received But Not Billed - KMD": "received_not_billed",
+    }
+    result = []
+    for row in rows:
+        account = row["account"]
+        if account.startswith("Stock - "):
+            mapped = {"kind": "stock", "warehouse": account.removeprefix("Stock - ")}
+        elif (
+            account == "Creditors - KMD"
+            and row["party_type"] == "Supplier"
+            and row["party"]
+        ):
+            mapped = {"kind": "payable", "supplier": row["party"]}
+        else:
+            mapped = {"kind": accounts[account]}
+        result.append(
+            {
+                "account": mapped,
+                "debit_cents": exact_integer(row["debit"], 100),
+                "credit_cents": exact_integer(row["credit"], 100),
+            }
+        )
+    return result
+
+
+def inventory_journal_key(row):
+    return (
+        json.dumps(row["account"], sort_keys=True),
+        row["debit_cents"],
+        row["credit_cents"],
+    )
 
 
 def compare_movement(row):
@@ -80,7 +116,7 @@ def capture_inputs(replay):
     return plan["operations"], stock_rows, opening, catalog
 
 
-def prepare(op, rows):
+def prepare(op, rows, receipts):
     kind = op["type"]
     data = {
         "actor": op["actor_user"],
@@ -99,12 +135,27 @@ def prepare(op, rows):
         return {"type": "sale", "data": data}, {
             "stock": [compare_movement(row) for row in rows]
         }
-    if kind == "purchase_receipt":
-        if [(r["item_code"], r["actual_qty"]) for r in rows] != ordered:
-            raise ValueError("Mismatched purchase receipt ledger line order")
+    if kind in {"purchase_receipt", "purchase_invoice"}:
         for line, value in zip(lines, op["input"]["items"], strict=True):
             line["incoming_rate_cents"] = exact_integer(value["rate"], 100)
-        data["operation"] = {"kind": "receive", "lines": lines}
+        supplier = op["supplier"]
+        if kind == "purchase_invoice":
+            receipt = op["receipt_client_id"]
+            data["operation"] = {
+                "kind": "bill",
+                "supplier": supplier,
+                "receipt_actor": receipts[receipt],
+                "receipt_client_id": receipt,
+                "lines": lines,
+            }
+        else:
+            if [(r["item_code"], r["actual_qty"]) for r in rows] != ordered:
+                raise ValueError("Mismatched purchase receipt ledger line order")
+            data["operation"] = {
+                "kind": "receive",
+                "supplier": supplier,
+                "lines": lines,
+            }
         return {"type": "inventory", "data": data}, {
             "withdrawn": [],
             "received": [compare_movement(row) for row in rows],
@@ -131,6 +182,12 @@ def prepare(op, rows):
 
 def compare(replay, kernel):
     operations, stock_rows, opening, actors = capture_inputs(replay)
+    snapshots = read_json(replay / "candidate-snapshots.json")
+    receipts = {
+        op["client_voucher_id"]: op["actor_user"]
+        for op in operations
+        if op["type"] == "purchase_receipt"
+    }
     counts = Counter()
     examples = []
     with subprocess.Popen(
@@ -154,10 +211,7 @@ def compare(replay, kernel):
             for op in operations:
                 cid = op["client_voucher_id"]
                 kind = op["type"]
-                if kind == "purchase_invoice":
-                    counts["no_stock_purchase_invoices"] += 1
-                    continue
-                command, expected = prepare(op, stock_rows[cid])
+                command, expected = prepare(op, stock_rows.get(cid, []), receipts)
                 result, _ = round_trip(run, command)
                 comparison = result.get("data")
                 expected_type = "committed" if kind == "sale" else "inventory_committed"
@@ -188,13 +242,49 @@ def compare(replay, kernel):
                                         },
                                     }
                                 )
+                source = snapshots[cid]["snapshot"]
+                if kind == "sale":
+                    expected_journal = [
+                        debit_credit(row, op["warehouse"]) for row in source["gl"]
+                    ]
+                    key = journal_key
+                else:
+                    expected_journal = inventory_journal(source["gl"])
+                    key = inventory_journal_key
+                counts["journal_rows"] += len(expected_journal)
+                if sorted(comparison["journal"], key=key) != sorted(
+                    expected_journal, key=key
+                ):
+                    counts["different_journals"] += 1
+                    if len(examples) < 6:
+                        examples.append(
+                            {
+                                "voucher": cid,
+                                "expected": expected_journal,
+                                "actual": comparison["journal"],
+                            }
+                        )
+                if kind == "purchase_invoice":
+                    linked = all(
+                        row["purchase_receipt"] == op["receipt_client_id"]
+                        for row in source["items"]
+                    )
+                    if not linked or comparison["purchase_link"] != {
+                        "receipt_actor": receipts[op["receipt_client_id"]],
+                        "receipt_client_id": op["receipt_client_id"],
+                    }:
+                        raise ValueError(
+                            f"Stock purchase invoice {cid} was linked to a different receipt"
+                        )
+                    counts["receipt_links_compared"] += 1
         finally:
             run.stdin.close()
         if run.wait(timeout=20):
             raise RuntimeError("Kernel exited unsuccessfully")
     return {
-        "scope": "stock-only mixed seasonal replay using one initialization per warehouse and item",
+        "scope": "mixed seasonal stock, journal account amounts and purchase links with one initialization per warehouse and item",
         "different_movements": 0,
+        "different_journals": 0,
         **counts,
         "examples": examples,
     }
@@ -209,4 +299,6 @@ if __name__ == "__main__":
         parser.error("supply the kernel command and a fresh database path")
     report = compare(args.replay, args.kernel)
     print(json.dumps(report, indent=2))
-    raise SystemExit(bool(report["different_movements"]))
+    raise SystemExit(
+        bool(report["different_movements"] or report["different_journals"])
+    )
