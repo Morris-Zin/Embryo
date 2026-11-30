@@ -254,7 +254,27 @@ def capture_ledger(frappe, company, output, index, *, single_scan=False):
     return scanned
 
 
-def fetch_snapshot_chunk(snapshot, generator, keys, fetch_native, batch_limit_error):
+def voucher_details_within_row_limit(db, keys, row_limit):
+    # Every native SQL match satisfies one of these detail predicates. Keep the
+    # same column collation and count all companies and cancellation states.
+    details = list(dict.fromkeys(key[4] for key in keys))
+    placeholders = ", ".join(["%s"] * len(details))
+    (row_count,) = db.sql(
+        f"""
+        SELECT COUNT(*) FROM (
+            SELECT 1 FROM `tabStock Ledger Entry` FORCE INDEX (voucher_detail_no)
+            WHERE voucher_detail_no IN ({placeholders})
+            LIMIT %s
+        ) AS candidate_rows
+        """,
+        [*details, row_limit + 1],
+    )[0]
+    return int(row_count) <= row_limit
+
+
+def fetch_snapshot_chunk(
+    snapshot, generator, keys, fetch_native, batch_limit_error, within_detail_limit=None
+):
     """Preserve the native matched-row limit, including collation-equal SQL rows."""
     remaining = dict.fromkeys(keys)
     matches = list(snapshot.find(tuple(remaining)))
@@ -273,21 +293,23 @@ def fetch_snapshot_chunk(snapshot, generator, keys, fetch_native, batch_limit_er
         # voucher identifiers compare equal under MariaDB's collation.
         coordinate_sizes = {row[:2]: row[-1] for row in matches}
         miss_limit = row_limit - sum(coordinate_sizes.values())
-        if miss_limit < 0:
-            fetch_native(generator, keys)
-            return 0, len(keys)
-        generator._invoice_row_limit = miss_limit
-        try:
+        checked = False
+        if miss_limit >= 0:
+            generator._invoice_row_limit = miss_limit
+            try:
+                fetch_native(generator, remaining)
+            except batch_limit_error:
+                # Native checks the limit before touching its caches.
+                pass
+            else:
+                checked = True
+            finally:
+                generator._invoice_row_limit = row_limit
+        if not checked:
+            if within_detail_limit is None or not within_detail_limit(keys, row_limit):
+                fetch_native(generator, keys)
+                return 0, len(keys)
             fetch_native(generator, remaining)
-        except batch_limit_error:
-            # The native limit check runs before touching its caches.
-            # A loose upper bound is not enough to reject the full batch.
-            remaining = None
-        finally:
-            generator._invoice_row_limit = row_limit
-        if remaining is None:
-            fetch_native(generator, keys)
-            return 0, len(keys)
 
     for row in matches:
         key = row[:5]
@@ -298,7 +320,7 @@ def fetch_snapshot_chunk(snapshot, generator, keys, fetch_native, batch_limit_er
 
 
 @contextmanager
-def ledger_snapshot_lookup(spool_dir, index, *, single_scan=False):
+def ledger_snapshot_lookup(spool_dir, index, *, single_scan=False, use_detail_row_bound=False):
     from khitmee_ops.khitmee_ops.report.fast_gross_profit import (
         fast_gross_profit as report,
     )
@@ -308,12 +330,20 @@ def ledger_snapshot_lookup(spool_dir, index, *, single_scan=False):
     bound_company = None
     snapshot_ready = False
     native_keys = hits = 0
+    detail_checks = detail_passes = 0
     with TemporaryDirectory(
         prefix="ledger-snapshot-", dir=spool_dir
     ) as workspace:
         path = Path(workspace) / "ledger.sqlite"
         with closing(sqlite3.connect(path)) as connection:
             snapshot = LedgerSnapshot(connection)
+
+            def within_detail_limit(keys, row_limit):
+                nonlocal detail_checks, detail_passes
+                fits = voucher_details_within_row_limit(bound_database, keys, row_limit)
+                detail_checks += 1
+                detail_passes += fits
+                return fits
 
             def fetch(generator, keys):
                 nonlocal bound_database, bound_company, native_keys, hits, snapshot_ready
@@ -339,7 +369,8 @@ def ledger_snapshot_lookup(spool_dir, index, *, single_scan=False):
                     original(generator, keys)
                     return
                 indexed, native = fetch_snapshot_chunk(
-                    snapshot, generator, keys, original, report.InvoiceBatchTooLarge
+                    snapshot, generator, keys, original, report.InvoiceBatchTooLarge,
+                    within_detail_limit if use_detail_row_bound else None,
                 )
                 hits += indexed
                 native_keys += native
@@ -351,6 +382,12 @@ def ledger_snapshot_lookup(spool_dir, index, *, single_scan=False):
         file=sys.stderr,
         flush=True,
     )
+    if use_detail_row_bound:
+        print(
+            f"Ledger detail bound checks={detail_checks} passed={detail_passes}",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def measure():

@@ -169,7 +169,11 @@ class TestLedgerSnapshot(TestCase):
         self.assertEqual(db.sql.call_args.args[1], ["item-128", "ITEM-128", "warehouse", "warehouse"])
 
     @given(
-        st.lists(st.tuples(st.sampled_from(["INV-1", "inv-1", "INV-2"]), st.booleans()), max_size=12),
+        st.lists(st.tuples(
+            st.sampled_from(["INV-1", "inv-1", "INV-2"]),
+            st.sampled_from(["line", "LINE ", "unrelated"]),
+            st.booleans(),
+        ), max_size=12),
         st.integers(0, 14),
     )
     def test_bounded_lookup_matches_native_for_duplicate_and_case_variant_vouchers(self, vouchers, limit):
@@ -177,8 +181,8 @@ class TestLedgerSnapshot(TestCase):
             pass
 
         rows = [
-            ("other" if other_item else "item", "bin", "Sales Invoice", voucher, "line", order, 1, 10 - order, -1)
-            for order, (voucher, other_item) in enumerate(vouchers, start=1)
+            ("other" if other_item else "item", "bin", "Sales Invoice", voucher, detail, order, 1, 10 - order, -1)
+            for order, (voucher, detail, other_item) in enumerate(vouchers, start=1)
         ]
         keys = [
             ("item", "bin", "Sales Invoice", "INV-1", "line"),
@@ -186,9 +190,12 @@ class TestLedgerSnapshot(TestCase):
             ("other", "bin", "Sales Invoice", "UNKNOWN", "line"),
         ]
 
+        def collate(value):
+            return value.casefold().rstrip(" ")
+
         def native(generator, selected):
-            folded = {tuple(part.casefold() for part in key) for key in selected}
-            sql_rows = [row for row in rows if tuple(part.casefold() for part in row[:5]) in folded]
+            folded = {tuple(map(collate, key)) for key in selected}
+            sql_rows = [row for row in rows if tuple(map(collate, row[:5])) in folded]
             if len(sql_rows) > generator._invoice_row_limit:
                 raise BatchTooLarge()
             for key in selected:
@@ -206,15 +213,27 @@ class TestLedgerSnapshot(TestCase):
         def generator():
             return SimpleNamespace(_invoice_row_limit=limit, _matched_sles={}, _sle_predecessors={}, _sle_pair_exists={})
 
-        expected, actual = generator(), generator()
+        def within_detail_limit(selected, row_limit):
+            details = {collate(key[4]) for key in selected}
+            candidates = sum(collate(row[4]) in details for row in rows)
+            return candidates <= row_limit
+
+        expected = generator()
         with closing(sqlite3.connect(":memory:")) as connection:
             snapshot = LedgerSnapshot(connection)
             snapshot.build(sorted(rows, key=lambda row: row[:2]))
             try:
                 native(expected, keys)
             except BatchTooLarge:
-                with self.assertRaises(BatchTooLarge):
-                    fetch_snapshot_chunk(snapshot, actual, keys, native, BatchTooLarge)
+                rejected = True
             else:
-                fetch_snapshot_chunk(snapshot, actual, keys, native, BatchTooLarge)
-            self.assertEqual(vars(actual), vars(expected))
+                rejected = False
+            for check_details in (None, within_detail_limit):
+                actual = generator()
+                try:
+                    fetch_snapshot_chunk(snapshot, actual, keys, native, BatchTooLarge, check_details)
+                except BatchTooLarge:
+                    self.assertTrue(rejected)
+                else:
+                    self.assertFalse(rejected)
+                self.assertEqual(vars(actual), vars(expected))

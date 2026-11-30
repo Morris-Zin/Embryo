@@ -26,7 +26,10 @@ def measure_export(export, **job_args):
     def write_indexed(filters, path, **kwargs):
         if filters.get("group_by") != "Invoice":
             return write_original(filters, path, **kwargs)
-        with ledger_snapshot_lookup(Path(path).parent, index, single_scan=True):
+        with ledger_snapshot_lookup(
+            Path(path).parent, index, single_scan=True,
+            use_detail_row_bound=os.environ.get("KHITMEE_PROBE_USE_DETAIL_ROW_BOUND") == "1",
+        ):
             return write_original(filters, path, **kwargs)
 
     started = time.monotonic()
