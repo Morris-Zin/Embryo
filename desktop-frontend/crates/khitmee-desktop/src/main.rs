@@ -4180,6 +4180,82 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
 }
 
 
+fn frappe_build_timeline_entries(client: &ErpClient, doctype: &str, document: &serde_json::Value, activity_y: f32) -> Vec<FrappeTimelineEntry> {
+    let mut raw: Vec<(String, String, f32)> = Vec::new(); // (text, sort-key-ish creation iso, unused)
+    let document_name = document.get("name").and_then(|value| value.as_str()).unwrap_or_default();
+    if !document_name.is_empty() && !frappe_truthy(document.get("__islocal")) {
+        let filters = serde_json::json!([["Version", "ref_doctype", "=", doctype], ["Version", "docname", "=", document_name]]);
+        let fieldnames = vec!["data".to_owned(), "owner".to_owned(), "creation".to_owned()];
+        if let Ok(result) = client.document_list_raw(
+            "Version",
+            &fieldnames,
+            filters,
+            0,
+            5,
+            "creation desc",
+        ) {
+            let keys = result.get("keys").and_then(|value| value.as_array()).cloned().unwrap_or_default();
+            let key_pos = |wanted: &str| keys.iter().position(|key| key.as_str().map(|text| text.trim_start_matches(|c: char| !char::is_alphanumeric(c)).replace('`', "").split('.').last().unwrap_or("") == wanted || key.as_str() == Some(wanted)).unwrap_or(false));
+            let data_pos = key_pos("data");
+            let creation_pos = key_pos("creation");
+            let versions = result.get("values").and_then(|value| value.as_array()).cloned().unwrap_or_default();
+            for version in &versions {
+                let row = version.as_array().cloned().unwrap_or_default();
+                let cell = |pos: Option<usize>| pos.and_then(|index| row.get(index)).cloned().unwrap_or(serde_json::Value::Null);
+                let data_text = cell(data_pos).as_str().unwrap_or_default().to_owned();
+                let parsed: serde_json::Value = serde_json::from_str(&data_text).unwrap_or_default();
+                let creation_value = cell(creation_pos);
+                let creation = creation_value.as_str().unwrap_or_default().to_owned();
+                let reltime = frappe_relative_time(Some(&creation_value));
+                if let Some(changed) = parsed.get("changed").and_then(|value| value.as_array()) {
+                    for change in changed.iter().take(2) {
+                        let row = change.as_array().cloned().unwrap_or_default();
+                        if row.len() < 3 { continue; }
+                        let fieldname = row[0].as_str().unwrap_or_default();
+                        let label = fieldname.replace('_', " ");
+                        let mut label_chars = label.chars();
+                        let label = match label_chars.next() {
+                            Some(first) => first.to_uppercase().collect::<String>() + label_chars.as_str(),
+                            None => label,
+                        };
+                        let old_v = row[1].as_str().unwrap_or_default();
+                        let new_v = row[2].as_str().unwrap_or_default();
+                        let mut text = format!("You changed the value of {} from {} to {}", label, old_v, new_v);
+                        if text.len() > 110 { text.truncate(107); text.push_str("..."); }
+                        text.push_str(&format!(" · {}", reltime));
+                        raw.push((text, creation.to_owned(), 0.0));
+                    }
+                }
+            }
+        }
+    }
+    let modified_rel = frappe_relative_time(document.get("modified"));
+    let created_rel = frappe_relative_time(document.get("creation"));
+    let creation_iso = document.get("creation").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
+    let modified_iso = document.get("modified").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
+    if modified_iso != creation_iso && !modified_iso.is_empty() {
+        raw.push((format!("You last edited this · {}", modified_rel), modified_iso.clone(), 0.0));
+    }
+    raw.push((format!("You created this · {}", created_rel), creation_iso, 0.0));
+    // newest first by iso timestamp string (iso sorts lexicographically)
+    raw.sort_by(|a, b| b.1.cmp(&a.1));
+    let mut entries = Vec::new();
+    let mut y = activity_y + 148.0;
+    for (text, _iso, _) in raw.into_iter().take(6) {
+        let chars_per_line = 80.0f32;
+        let lines = (text.chars().count() as f32 / chars_per_line).ceil().max(1.0);
+        let height = (lines * 20.0 + 24.0).max(41.0);
+        entries.push(FrappeTimelineEntry {
+            text: text.into(),
+            time_text: "".into(),
+            y,
+            height,
+        });
+        y += height;
+    }
+    entries
+}
+
 fn frappe_month_index(unix_secs: i64) -> i64 {
     let z = unix_secs.div_euclid(86400) + 719468;
     let era = z.div_euclid(146097);
@@ -5681,10 +5757,17 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                     let chars_per_line = ((column_width - 18.0) / 6.8).max(12.0) as usize;
                     (frappe_text_line_count(&display_value, chars_per_line) * 20.0 + 8.0).max(28.0)
                 } else {
+                    // oracle-verified: frappe multiline editors are content-driven (no fixed
+                    // height in text_editor.js; quill auto-sizes). Code/JSON ace editors use
+                    // the standard fixed editor height when populated.
+                    let value_empty = display_value.trim().is_empty();
+                    let chars_per_line = ((column_width - 18.0) / 6.8).max(12.0) as usize;
+                    let content_lines = frappe_text_line_count(&display_value, chars_per_line);
                     match fieldtype {
-                        "Small Text" => 150.0,
-                        "Text" | "Long Text" | "Text Editor" | "Markdown Editor" | "HTML Editor" => 300.0,
-                        "Code" | "JSON" => 300.0,
+                        "Small Text" | "Text" | "Long Text" | "Text Editor" | "Markdown Editor" | "HTML Editor" => {
+                            (content_lines * 20.0 + 16.0).clamp(36.0, 300.0)
+                        }
+                        "Code" | "JSON" => if value_empty { 36.0 } else { (content_lines * 18.0 + 16.0).clamp(100.0, 300.0) },
                         _ => 28.0,
                     }
                 };
@@ -5811,8 +5894,13 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
         if tabs.is_empty() { 72.0 } else { 112.0 }
     };
     app.set_frappe_activity_y(activity_y);
+    // generic form-footer activity timeline: version-change entries (newest first),
+    // then last-edited, then created — mirroring frappe's form timeline composition.
+    let timeline_entries = frappe_build_timeline_entries(&client, &doctype, &document, activity_y);
+    let timeline_height = timeline_entries.last().map(|entry| entry.y + entry.height).unwrap_or(0.0) - activity_y + 8.0;
+    app.set_frappe_timeline_entries(slint_model(timeline_entries));
     let content_top = (if tabs.is_empty() { 48.0 } else { 90.0 }) + form_banner_offset;
-    app.set_frappe_content_height((activity_y + 220.0 - content_top).max(640.0));
+    app.set_frappe_content_height((activity_y + 160.0 + timeline_height - content_top).max(640.0));
     app.set_frappe_assign_icon(frappe_icon_image(state, &client, "frappe", Some("user-plus")));
     app.set_frappe_attachment_icon(frappe_icon_image(state, &client, "frappe", Some("paperclip")));
     app.set_frappe_tag_icon(frappe_icon_image(state, &client, "frappe", Some("tag")));

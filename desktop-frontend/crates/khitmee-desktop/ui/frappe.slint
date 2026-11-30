@@ -158,6 +158,13 @@ export struct FrappeDashboardGroup {
     width: length,
 }
 
+export struct FrappeTimelineEntry {
+    text: string,
+    time-text: string,
+    y: length,
+    height: length,
+}
+
 export struct FrappeHeatmapCell {
     x: length,
     y: length,
@@ -730,6 +737,7 @@ export component FrappeFormView inherits Rectangle {
     in property <length> activity-y;
     in property <string> modified-text;
     in property <string> created-text;
+    in property <[FrappeTimelineEntry]> timeline-entries: [];
     in property <string> avatar-text;
     in property <string> user-initial;
     in property <bool> show-avatar;
@@ -1017,8 +1025,12 @@ export component FrappeFormView inherits Rectangle {
             Text { x: 0px; y: root.activity-y + 105px - root.content-top; width: 100px; height: 25px; text: "Activity"; accessible-role: text; accessible-label: "Activity"; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 15px; font-weight: 600; }
             Rectangle { x: 475px; y: root.activity-y + 102px - root.content-top; width: 96px; height: 25px; border-radius: 6px; background: FrappeTokens.muted-bg; }
             Text { x: 475px; y: root.activity-y + 106px - root.content-top; width: 96px; height: 18px; text: "+ New Email"; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 12px; horizontal-alignment: center; }
-            Text { x: 25px; y: root.activity-y + 148px - root.content-top; width: 480px; height: 22px; text: "•   You created this · " + root.created-text; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 13px; }
-            Text { x: 25px; y: root.activity-y + 178px - root.content-top; width: 480px; height: 22px; text: "•   You last edited this · " + root.modified-text; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 13px; }
+            for entry in root.timeline-entries: Rectangle {
+                x: 0px; y: entry.y - root.content-top; width: 590px; height: entry.height;
+                Rectangle { x: 6px; y: 7px; width: 5px; height: 5px; border-radius: 2.5px; background: FrappeTokens.text-strong; }
+                Rectangle { x: 8px; y: 15px; width: 1px; height: parent.height - 15px; background: FrappeTokens.border; }
+                Text { x: 25px; y: 0px; width: 555px; height: entry.height; text: entry.text; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 13px; vertical-alignment: top; wrap: word-wrap; overflow: elide; }
+            }
         }
         for action in root.custom-actions: Rectangle {
             x: action.x; y: 10px; width: action.width; height: 28px;

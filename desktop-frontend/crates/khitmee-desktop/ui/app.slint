@@ -6,7 +6,7 @@ import "fonts/Inter-600.ttf";
 import "fonts/Inter-700.ttf";
 import { Design } from "theme.slint";
 import { BrowserButton, NavPill, PanelBox, PrintRadio } from "design-system.slint";
-import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeField, FrappeFormTab, FrappeFormView, FrappeSectionBreak, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection } from "frappe.slint";
+import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeTimelineEntry, FrappeField, FrappeFormTab, FrappeFormView, FrappeSectionBreak, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection } from "frappe.slint";
 
 export struct CatalogChoice {
     item-code: string,
@@ -1458,6 +1458,7 @@ export component AppWindow inherits Window {
     in property <[FrappeDashboardGroup]> frappe-dashboard-groups: [];
     in property <[FrappeDashboardLink]> frappe-dashboard-links: [];
     in property <[FrappeHeatmapCell]> frappe-heatmap-cells: [];
+    in property <[FrappeTimelineEntry]> frappe-timeline-entries: [];
     in property <[FrappeHeatmapMonth]> frappe-heatmap-months: [];
     in property <string> frappe-heatmap-message: "";
     in property <length> frappe-heatmap-message-y: 0px;
@@ -1683,6 +1684,7 @@ export component AppWindow inherits Window {
         dashboard-groups: root.frappe-dashboard-groups;
         dashboard-links: root.frappe-dashboard-links;
         heatmap-cells: root.frappe-heatmap-cells;
+        timeline-entries: root.frappe-timeline-entries;
         heatmap-months: root.frappe-heatmap-months;
         heatmap-message: root.frappe-heatmap-message;
         heatmap-message-y: root.frappe-heatmap-message-y;
