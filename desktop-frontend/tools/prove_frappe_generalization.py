@@ -851,7 +851,7 @@ def run_save_probe(session: requests.Session, base: str, username: str, password
                 return {"passed": False, "error": "native process exited", **probe}
             time.sleep(0.1)
         actions = [
-            {"type": "wait", "ms": 1200},
+            {"type": "wait-for", "label": docname, "timeoutMs": 9000},
             {"type": "click", "label": docname},
             {"type": "wait", "ms": 1300},
             {"type": "fill", "label": field["label"], "value": value, "settleMs": 500},

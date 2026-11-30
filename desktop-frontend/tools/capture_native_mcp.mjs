@@ -99,6 +99,18 @@ async function main() {
     actionTrace.push({ index, action });
     if (action.type === 'probe-key') continue;
     if (action.type === 'wait') await new Promise((resolve) => setTimeout(resolve, Number(action.ms || 0)));
+    else if (action.type === 'wait-for') {
+      // poll the a11y tree until the label appears — eliminates fixed-sleep races
+      // against asynchronous data loading (save probe clicked rows before they rendered).
+      const deadline = Date.now() + Number(action.timeoutMs || 8000);
+      let found = false;
+      while (Date.now() < deadline) {
+        const tree = await getTree(rootHandle);
+        if ((tree.elements || []).some((element) => element.accessibleLabel === action.label || element.accessibleValue === action.label)) { found = true; break; }
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      if (!found) throw new Error(`wait-for timed out for label ${JSON.stringify(action.label)}`);
+    }
     else if (action.type === 'key') await callTool('dispatch_key_event', { windowHandle, text: keyText(action.key), eventType: 'PressAndRelease' });
     else if (action.type === 'probe-key') {
       await callTool('dispatch_key_event', { windowHandle, text: keyText(action.key || action.shortcut), eventType: 'PressAndRelease' });
