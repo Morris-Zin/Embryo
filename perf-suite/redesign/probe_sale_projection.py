@@ -73,6 +73,21 @@ def read_opening(frappe, entries):
     return grouped
 
 
+def previous_stock_row(rows, posting):
+    if not rows:
+        raise ValueError("Expected an opening Stock Ledger Entry")
+    latest, *older = sorted(
+        rows, key=lambda row: (row.posting_datetime, row.creation), reverse=True
+    )
+    if latest.posting_datetime >= posting or any(
+        (row.posting_datetime, row.creation)
+        == (latest.posting_datetime, latest.creation)
+        for row in older
+    ):
+        raise ValueError("Expected a unique opening SLE before posting")
+    return latest
+
+
 def resolve_lines(frappe, doc, entries):
     from erpnext.stock.stock_ledger import get_valuation_method
     from erpnext.stock.utils import get_combine_datetime
@@ -103,18 +118,9 @@ def resolve_lines(frappe, doc, entries):
             or entry.get("outgoing_rate")
             or entry.get("is_cancelled")
             or get_valuation_method(item.item_code, doc.company) != "FIFO"
-            or not rows
         ):
             raise ValueError("Expected an in-order FIFO stock sale")
-        latest, *older = sorted(
-            rows, key=lambda row: (row.posting_datetime, row.creation), reverse=True
-        )
-        if latest.posting_datetime >= posting or any(
-            (row.posting_datetime, row.creation)
-            == (latest.posting_datetime, latest.creation)
-            for row in older
-        ):
-            raise ValueError("Expected a unique opening SLE before the sale")
+        latest = previous_stock_row(rows, posting)
         lines.append(
             {
                 "quantity": -exact_integer(entry.actual_qty),
@@ -238,8 +244,15 @@ def post_projected_stock(frappe, doc, entries, projected, native, *, fail_after_
     from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
         get_inventory_dimensions,
     )
+    from khitmee_ops.api.stock_locks import lock_stock_coordinates
 
-    if not doc.flags.khitmee_stock_prelocked or get_inventory_dimensions():
+    lock_stock_coordinates(
+        [(entry.item_code, entry.warehouse) for entry in entries],
+        require_prelocked=True,
+        ordinary_sale=doc.doctype == "Sales Invoice",
+        company=doc.company,
+    )
+    if get_inventory_dimensions():
         raise ValueError(
             "Projection requires prelocked stock with no inventory dimensions"
         )
@@ -254,10 +267,15 @@ def post_projected_stock(frappe, doc, entries, projected, native, *, fail_after_
         for entry in entries
     ):
         raise ValueError("Unsupported stock-ledger entry")
+    incoming_rates = projected.get("incoming_rates", (0,) * len(entries))
     updates = {
-        entry.voucher_detail_no: (movement, rate)
-        for entry, movement, rate in zip(
-            entries, projected["stock"], projected["stock_rates"], strict=True
+        entry.voucher_detail_no: (entry.warehouse, movement, rate, incoming)
+        for entry, movement, rate, incoming in zip(
+            entries,
+            projected["stock"],
+            projected["stock_rates"],
+            incoming_rates,
+            strict=True,
         )
     }
     if len(updates) != len(entries):
@@ -269,7 +287,7 @@ def post_projected_stock(frappe, doc, entries, projected, native, *, fail_after_
     bin_updates = {}
 
     def insert_sle(args, *positional, **keywords):
-        movement, rate = updates[args.voucher_detail_no]
+        _, movement, rate, incoming = updates[args.voucher_detail_no]
         qty = movement["qty_after"]
         value = Decimal(movement["value_after_nanos"]) / STOCK_NANOS_PER_UNIT
         difference = Decimal(movement["value_delta_nanos"]) / STOCK_NANOS_PER_UNIT
@@ -280,7 +298,7 @@ def post_projected_stock(frappe, doc, entries, projected, native, *, fail_after_
             # ERPNext retains the predecessor valuation rate as a zero-quantity layer.
             queue = [[0, float(rate)]]
         args.update(
-            incoming_rate=0,
+            incoming_rate=incoming,
             valuation_rate=rate,
             qty_after_transaction=qty,
             stock_value=value,
@@ -301,15 +319,16 @@ def post_projected_stock(frappe, doc, entries, projected, native, *, fail_after_
             or args.get("reserved_stock")
         ):
             raise ValueError("Unexpected repost state in projection probe")
-        movement, _ = updates[args.voucher_detail_no]
+        warehouse, movement, _, _ = updates[args.voucher_detail_no]
         if (
-            args.item_code != movement["item_code"]
+            args.warehouse != warehouse
+            or args.item_code != movement["item_code"]
             or args.actual_qty != movement["qty_delta"]
         ):
             raise ValueError("Native stock entry differs from its projected movement")
 
     def stage_bin(name, args):
-        movement, rate = updates[args.voucher_detail_no]
+        _, movement, rate, _ = updates[args.voucher_detail_no]
         if name in bin_updates or any(
             args.get(field)
             for field in ("ordered_qty", "reserved_qty", "indented_qty", "planned_qty")

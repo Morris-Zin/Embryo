@@ -1,0 +1,175 @@
+"""Exercise both projected Stock Entry legs in an isolated app replay."""
+
+import json
+from functools import partial
+from unittest.mock import patch
+
+from compare_seasonal_cash_sales import layers
+from compare_seasonal_valuation import STOCK_NANOS_PER_UNIT, exact_integer
+from compare_stock_cash_sales import round_trip
+from probe_sale_projection import (
+    decimal_rate,
+    post_projected_stock,
+    previous_stock_row,
+    read_opening,
+    stock_rate,
+)
+
+
+def transfer_opening(row):
+    if row is None:
+        return {"quantity": 0, "stock_value_nanos": 0, "layers": []}
+    return {
+        "quantity": exact_integer(row.qty_after_transaction),
+        "stock_value_nanos": exact_integer(row.stock_value, STOCK_NANOS_PER_UNIT),
+        "layers": layers(row.stock_queue),
+    }
+
+
+def project_transfer(frappe, kernel, doc, source_entries):
+    from erpnext.stock.stock_ledger import get_valuation_method
+    from erpnext.stock.utils import get_combine_datetime
+    from khitmee_ops.api.stock_locks import document_bin_pairs, lock_stock_coordinates
+
+    if (
+        doc.docstatus != 1
+        or doc.purpose != "Material Transfer"
+        or doc.get("outgoing_stock_entry")
+        or doc.get("add_to_transit")
+        or doc.get("additional_costs")
+        or len(doc.items) != len(source_entries)
+        or len({item.item_code for item in doc.items}) != len(doc.items)
+    ):
+        raise ValueError("Expected a prelocked direct stock transfer")
+    lock_stock_coordinates(document_bin_pairs(doc), require_prelocked=True)
+    targets = []
+    for entry, item in zip(source_entries, doc.items, strict=True):
+        if (
+            entry.item_code != item.item_code
+            or entry.warehouse != doc.from_warehouse
+            or item.t_warehouse != doc.to_warehouse
+            or item.uom != item.stock_uom
+            or item.conversion_factor != 1
+            or entry.get("serial_and_batch_bundle")
+            or entry.get("is_cancelled")
+            or get_valuation_method(item.item_code, doc.company) != "FIFO"
+        ):
+            raise ValueError("Expected in-order, untracked FIFO transfer legs")
+        targets.append(
+            frappe._dict(item_code=item.item_code, warehouse=item.t_warehouse)
+        )
+
+    n = len(source_entries)
+    rows = read_opening(frappe, [*source_entries, *targets])
+    posting = get_combine_datetime(doc.posting_date, doc.posting_time)
+    source_rows = [previous_stock_row(legs, posting) for legs in rows[:n]]
+    target_rows = [
+        previous_stock_row(legs, posting) if legs else None for legs in rows[n:]
+    ]
+    inputs = [
+        {
+            "item_code": entry.item_code,
+            "quantity": -exact_integer(entry.actual_qty),
+            "source": transfer_opening(source),
+            "target": transfer_opening(target),
+        }
+        for entry, source, target in zip(
+            source_entries, source_rows, target_rows, strict=True
+        )
+    ]
+    result, _ = round_trip(kernel, inputs)
+    if result["type"] != "transfer_projected":
+        raise ValueError("Rust rejected an eligible FIFO transfer")
+    projected = result["data"]
+    arms = []
+    for warehouse, key, opening, previous in (
+        (doc.from_warehouse, "withdrawn", "source", source_rows),
+        (doc.to_warehouse, "received", "target", target_rows),
+    ):
+        movements = [line[key] for line in projected]
+        data = {
+            "stock": movements,
+            "stock_rates": [
+                decimal_rate(
+                    stock_rate(
+                        line[opening], movement, row.valuation_rate if row else 0
+                    )
+                )
+                for line, movement, row in zip(inputs, movements, previous, strict=True)
+            ],
+        }
+        if key == "received":
+            data["incoming_rates"] = [
+                decimal_rate(line["incoming_rate"]) for line in projected
+            ]
+        arms.append((warehouse, data))
+    return arms
+
+
+def submit_replay_transfer(frappe, operation, posting_date, kernel):
+    from erpnext.stock import stock_ledger
+    from erpnext.stock.doctype.stock_entry import stock_entry
+    from khitmee_ops.api import vouchers
+
+    if frappe.local.site != "bench-loadtest.localhost" or frappe.conf.db_host != "db":
+        raise ValueError("Expected the isolated synthetic replay site")
+    update_ledger = stock_entry.StockEntry.update_stock_ledger
+    post = stock_ledger.make_sl_entries
+    posted = []
+
+    def project_ledger(doc, *args, **kwargs):
+        arms = []
+        next_leg = 0
+
+        def write_legs(entries, *args, **kwargs):
+            nonlocal next_leg
+            if next_leg == 0:
+                arms.extend(project_transfer(frappe, kernel, doc, entries))
+            warehouse, data = arms[next_leg]
+            expected = [item.name for item in doc.items]
+            if [entry.voucher_detail_no for entry in entries] != expected or any(
+                entry.warehouse != warehouse for entry in entries
+            ):
+                raise ValueError("Unexpected native transfer leg order")
+            post_projected_stock(
+                frappe,
+                doc,
+                entries,
+                data,
+                partial(post, entries, *args, **kwargs),
+                fail_after_stock=False,
+            )
+            next_leg += 1
+
+        with (
+            patch.object(stock_entry, "make_sl_entries", write_legs),
+            patch.object(stock_ledger, "make_sl_entries", write_legs),
+        ):
+            update_ledger(doc, *args, **kwargs)
+        if next_leg != 2:
+            raise ValueError("Expected both transfer legs to be published")
+        posted.append(doc.name)
+
+    def submit():
+        return vouchers.submit_transfer(
+            operation["client_voucher_id"],
+            operation["warehouse"],
+            operation["target_warehouse"],
+            "direct",
+            items=json.dumps(operation["input"]["items"]),
+        )
+
+    with (
+        patch.object(vouchers, "nowdate", return_value=posting_date),
+        patch.object(vouchers, "nowtime", return_value=operation["posting_time"]),
+    ):
+        if kernel is None:
+            result = submit()
+        else:
+            with patch.object(
+                stock_entry.StockEntry, "update_stock_ledger", project_ledger
+            ):
+                result = submit()
+            if posted != [result["voucher_no"]]:
+                raise ValueError("Expected exactly one projected transfer")
+    return frappe.get_doc("Stock Entry", result["voucher_no"])
