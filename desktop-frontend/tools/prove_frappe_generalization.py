@@ -497,7 +497,7 @@ def tree_ancestor_chain(session: requests.Session, base: str, doctype: str, docn
 def native_process(exe: Path, base: str, username: str, password: str, doctype: str, port: int, screen="frappe-list", document=""):
     env = os.environ.copy()
     env.update({
-        "SLINT_BACKEND": "headless", "SLINT_MCP_PORT": str(port), "SLINT_EMIT_DEBUG_INFO": "1",
+        "SLINT_BACKEND": "headless-skia", "SLINT_MCP_PORT": str(port), "SLINT_EMIT_DEBUG_INFO": "1",
         "KHITMEE_INITIAL_SCREEN": screen, "KHITMEE_FRAPPE_DOCTYPE": doctype,
         "KHITMEE_ERP_URL": base, "KHITMEE_ERP_USERNAME": username, "KHITMEE_ERP_PASSWORD": password,
         "KHITMEE_ERP_WAREHOUSE": os.environ.get("KHITMEE_ERP_WAREHOUSE", "Dist Hub 1 - KMD"),

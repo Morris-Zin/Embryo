@@ -3940,7 +3940,7 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         .and_then(|value| value.as_array())
         .cloned()
         .unwrap_or_default();
-    let columns = definition
+    let mut columns = definition
         .iter()
         .map(|(_, label, numeric, _, width)| FrappeListColumn {
             label: label.clone().into(),
