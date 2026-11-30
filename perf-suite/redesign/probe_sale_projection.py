@@ -15,6 +15,10 @@ class InjectedPostingFailure(RuntimeError):
     pass
 
 
+class UnsupportedProjection(ValueError):
+    """The document requires native posting before any projected writes."""
+
+
 def stock_rate(opening, movement, previous_rate):
     if not movement["qty_after"]:
         return previous_rate
@@ -272,11 +276,11 @@ def post_projected_stock(
         company=doc.company,
     )
     if get_inventory_dimensions():
-        raise ValueError(
+        raise UnsupportedProjection(
             "Projection requires prelocked stock with no inventory dimensions"
         )
     if frappe.db.exists("Stock Reservation Entry", {"docstatus": 1}):
-        raise ValueError(
+        raise UnsupportedProjection(
             "Projection requires a fixture without active stock reservations"
         )
     if any(
@@ -285,7 +289,7 @@ def post_projected_stock(
         or entry.get("batch_no")
         for entry in entries
     ):
-        raise ValueError("Unsupported stock-ledger entry")
+        raise UnsupportedProjection("Unsupported stock-ledger entry")
     incoming_rates = projected.get("incoming_rates", (0,) * len(entries))
     updates = {
         entry.voucher_detail_no: (entry.warehouse, movement, rate, incoming)

@@ -8,6 +8,7 @@ from compare_seasonal_valuation import exact_integer
 from compare_stock_cash_sales import round_trip
 from probe_ledger_batch import LedgerBatch
 from probe_sale_projection import (
+    UnsupportedProjection,
     decimal_rate,
     post_projected_stock,
     previous_stock_row,
@@ -97,6 +98,76 @@ def project_transfer(frappe, kernel, doc, source_entries):
     return arms
 
 
+def projected_transfer_writer(frappe, kernel, *, ledger_mode, fail_after_source=False, allow_native=False):
+    from erpnext.stock import stock_ledger
+    from erpnext.stock.doctype.stock_entry import stock_entry
+    update_ledger = stock_entry.StockEntry.update_stock_ledger
+    post = stock_ledger.make_sl_entries
+    posted = []
+
+    def project_ledger(doc, *args, **kwargs):
+        arms = []
+        next_leg = 0
+        fallback = False
+        ledger_batch = (
+            LedgerBatch(
+                frappe, verify=ledger_mode == "verify", voucher_type="Stock Entry"
+            )
+            if ledger_mode
+            else None
+        )
+
+        def write_legs(entries, *args, **kwargs):
+            nonlocal fallback, next_leg
+            if fallback:
+                return post(entries, *args, **kwargs)
+            if not arms:
+                try:
+                    arms.extend(project_transfer(frappe, kernel, doc, entries))
+                except ValueError:
+                    if not allow_native:
+                        raise
+                    fallback = True
+                    print("APP_HTTP_PROJECTION transfer native", flush=True)
+                    return post(entries, *args, **kwargs)
+            warehouse, data = arms[next_leg]
+            expected = [item.name for item in doc.items]
+            if [entry.voucher_detail_no for entry in entries] != expected or any(
+                entry.warehouse != warehouse for entry in entries
+            ):
+                raise ValueError("Unexpected native transfer leg order")
+            try:
+                post_projected_stock(
+                    frappe,
+                    doc,
+                    entries,
+                    data,
+                    partial(post, entries, *args, **kwargs),
+                    fail_after_stock=fail_after_source and next_leg == 0,
+                    ledger_batch=ledger_batch,
+                )
+            except UnsupportedProjection:
+                if not allow_native or next_leg:
+                    raise
+                fallback = True
+                print("APP_HTTP_PROJECTION transfer native", flush=True)
+                return post(entries, *args, **kwargs)
+            next_leg += 1
+
+        with (
+            patch.object(stock_entry, "make_sl_entries", write_legs),
+            patch.object(stock_ledger, "make_sl_entries", write_legs),
+        ):
+            update_ledger(doc, *args, **kwargs)
+        if fallback:
+            return
+        if next_leg != 2:
+            raise ValueError("Expected both transfer legs to be published")
+        posted.append(doc.name)
+
+    return patch.object(stock_entry.StockEntry, "update_stock_ledger", project_ledger), posted
+
+
 def submit_replay_transfer(
     frappe,
     operation,
@@ -107,58 +178,12 @@ def submit_replay_transfer(
     retry=False,
     ledger_mode="",
 ):
-    from erpnext.stock import stock_ledger
-    from erpnext.stock.doctype.stock_entry import stock_entry
     from khitmee_ops.api import vouchers
 
     if frappe.local.site != "bench-loadtest.localhost" or frappe.conf.db_host != "db":
         raise ValueError("Expected the isolated synthetic replay site")
     if ledger_mode not in {"", "bulk", "verify"} or (ledger_mode and kernel is None):
         raise ValueError("Ledger batching requires a projected transfer")
-    update_ledger = stock_entry.StockEntry.update_stock_ledger
-    post = stock_ledger.make_sl_entries
-    posted = []
-
-    def project_ledger(doc, *args, **kwargs):
-        arms = []
-        next_leg = 0
-        ledger_batch = (
-            LedgerBatch(
-                frappe, verify=ledger_mode == "verify", voucher_type="Stock Entry"
-            )
-            if ledger_mode
-            else None
-        )
-
-        def write_legs(entries, *args, **kwargs):
-            nonlocal next_leg
-            if next_leg == 0:
-                arms.extend(project_transfer(frappe, kernel, doc, entries))
-            warehouse, data = arms[next_leg]
-            expected = [item.name for item in doc.items]
-            if [entry.voucher_detail_no for entry in entries] != expected or any(
-                entry.warehouse != warehouse for entry in entries
-            ):
-                raise ValueError("Unexpected native transfer leg order")
-            post_projected_stock(
-                frappe,
-                doc,
-                entries,
-                data,
-                partial(post, entries, *args, **kwargs),
-                fail_after_stock=fail_after_source and next_leg == 0,
-                ledger_batch=ledger_batch,
-            )
-            next_leg += 1
-
-        with (
-            patch.object(stock_entry, "make_sl_entries", write_legs),
-            patch.object(stock_ledger, "make_sl_entries", write_legs),
-        ):
-            update_ledger(doc, *args, **kwargs)
-        if next_leg != 2:
-            raise ValueError("Expected both transfer legs to be published")
-        posted.append(doc.name)
 
     def submit():
         return vouchers.submit_transfer(
@@ -176,9 +201,10 @@ def submit_replay_transfer(
         if kernel is None:
             result = submit()
         else:
-            with patch.object(
-                stock_entry.StockEntry, "update_stock_ledger", project_ledger
-            ):
+            writer, posted = projected_transfer_writer(
+                frappe, kernel, ledger_mode=ledger_mode, fail_after_source=fail_after_source
+            )
+            with writer:
                 result = submit()
             expected = [] if retry else [result["voucher_no"]]
             if posted != expected:

@@ -1,0 +1,139 @@
+"""Exercise the posting probe's request and process boundary."""
+
+import sys
+from contextlib import contextmanager
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from hypothesis import given
+from hypothesis import strategies as st
+from probe_projected_http import (
+    SALE,
+    SITE,
+    TRANSFER,
+    projected_sale_writer,
+    request_kind,
+    run,
+)
+from probe_sale_projection import UnsupportedProjection
+from replay_transfer_projection import projected_transfer_writer
+
+
+class ProjectedHttpTest(TestCase):
+    @given(
+        st.sampled_from(["POST", "GET", "PATCH"]),
+        st.sampled_from([SALE, TRANSFER, SALE + "/other", "/api/method/ping"]),
+        st.sampled_from([SITE, "other.localhost", ""]),
+        st.sampled_from([True, False, None]),
+    )
+    def test_scope(self, method, path, site, multithread):
+        environ = {
+            "REQUEST_METHOD": method, "PATH_INFO": path,
+            "HTTP_X_FRAPPE_SITE_NAME": site, "HTTP_HOST": "18086",
+            "wsgi.multithread": multithread,
+        }
+        expected = {SALE: "sale", TRANSFER: "transfer"}.get(path)
+        if (method, site, multithread) != ("POST", SITE, False):
+            expected = None
+        self.assertEqual(request_kind(environ), expected)
+        if expected is None:
+            response = object()
+            app = Mock(return_value=response)
+            with patch("probe_projected_http.subprocess.Popen") as popen:
+                self.assertIs(run(app, environ, None), response)
+            popen.assert_not_called()
+
+    def test_exception_restores_writer_and_reaps_kernel(self):
+        def handle_request(*_):
+            self.assertTrue(active)
+            raise ValueError("request failed")
+
+        @contextmanager
+        def change_writer():
+            active.append(True)
+            try:
+                yield
+            finally:
+                active.pop()
+
+        active = []
+        env = {
+            "REQUEST_METHOD": "POST", "PATH_INFO": SALE,
+            "HTTP_HOST": SITE + ":18086", "wsgi.multithread": False,
+        }
+        modules = {"frappe": SimpleNamespace()}
+        with patch.dict(sys.modules, modules), (
+            patch("probe_projected_http.projected_sale_writer", return_value=(change_writer(), []))
+        ), patch("probe_projected_http.subprocess.Popen") as popen:
+            kernel = popen.return_value.__enter__.return_value
+            kernel.wait.return_value = 0
+            with self.assertRaisesRegex(ValueError, "request failed"):
+                run(handle_request, env, None)
+            self.assertEqual(active, [])
+            kernel.stdin.close.assert_called_once_with()
+            kernel.wait.assert_called_once_with(timeout=5)
+
+    def test_sale_falls_back_only_before_publication(self):
+        native = Mock(return_value="native")
+        controller = SimpleNamespace(make_sl_entries=native)
+        modules = {
+            "erpnext.controllers.stock_controller": SimpleNamespace(StockController=controller),
+        }
+        doc = SimpleNamespace(name="invoice", docstatus=1, flags={"khitmee_stock_prelocked": True})
+        entries = [object()]
+        with (
+            patch.dict(sys.modules, modules),
+            patch("probe_ledger_batch.LedgerBatch"),
+            patch("probe_sale_projection.project_stock", return_value=({}, 0, 0)),
+            patch("probe_sale_projection.post_projected_stock") as publish,
+        ):
+            writer, posted = projected_sale_writer(None, None)
+            with writer:
+                publish.side_effect = UnsupportedProjection("inventory dimensions")
+                self.assertEqual(controller.make_sl_entries(doc, entries), "native")
+                publish.side_effect = ValueError("write failed")
+                with self.assertRaisesRegex(ValueError, "write failed"):
+                    controller.make_sl_entries(doc, entries)
+        native.assert_called_once_with(doc, entries)
+        self.assertEqual(posted, [])
+
+    def test_transfer_never_falls_back_after_first_projected_leg(self):
+        native = Mock()
+        source = [SimpleNamespace(voucher_detail_no="item", warehouse="source")]
+        target = [SimpleNamespace(voucher_detail_no="item", warehouse="target")]
+        stock_entry = SimpleNamespace(make_sl_entries=native)
+
+        class StockEntry:
+            def __init__(self):
+                self.items = [SimpleNamespace(name="item")]
+
+            def update_stock_ledger(self):
+                stock_entry.make_sl_entries(source)
+                stock_entry.make_sl_entries(target)
+
+        stock_entry.StockEntry = StockEntry
+        modules = {
+            "erpnext.stock": SimpleNamespace(stock_ledger=SimpleNamespace(make_sl_entries=native)),
+            "erpnext.stock.doctype.stock_entry": SimpleNamespace(stock_entry=stock_entry),
+        }
+        with (
+            patch.dict(sys.modules, modules),
+            patch("replay_transfer_projection.project_transfer", return_value=[("source", {}), ("target", {})]),
+            patch("replay_transfer_projection.post_projected_stock") as publish,
+        ):
+            for prior_leg_posted in (False, True):
+                with self.subTest(prior_leg_posted=prior_leg_posted):
+                    native.reset_mock()
+                    failure = UnsupportedProjection("unsupported entry")
+                    publish.side_effect = [None, failure] if prior_leg_posted else [failure]
+                    writer, posted = projected_transfer_writer(None, None, ledger_mode="", allow_native=True)
+                    with writer:
+                        if prior_leg_posted:
+                            with self.assertRaises(UnsupportedProjection):
+                                StockEntry().update_stock_ledger()
+                            native.assert_not_called()
+                        else:
+                            StockEntry().update_stock_ledger()
+                            self.assertEqual([call.args for call in native.call_args_list], [(source,), (target,)])
+                        self.assertEqual(posted, [])
