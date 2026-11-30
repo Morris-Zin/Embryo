@@ -8,17 +8,17 @@ CASHIER = 8001
 CAPACITY = {GENERAL: 1, CASHIER: 1}
 
 
-def next_lane(active):
+def next_lane(active, capacity=CAPACITY):
     count = Counter(active)
-    for port, workers in CAPACITY.items():
+    for port, workers in capacity.items():
         if count[port] < workers:
             return port
-    raise RuntimeError("Both HTTP lanes already have their configured workers")
+    raise RuntimeError("HTTP lanes already have their configured workers")
 
 
-def listener_for(listeners, port):
+def listener_for(listeners, port, capacity=CAPACITY):
     by_port = {listener.getsockname()[1]: listener for listener in listeners}
-    if len(listeners) != len(CAPACITY) or by_port.keys() != CAPACITY.keys():
+    if len(listeners) != len(capacity) or by_port.keys() != capacity.keys():
         raise RuntimeError("Expected exactly one TCP listener per HTTP lane")
     return by_port[port]
 
@@ -40,14 +40,18 @@ def pre_fork(server, worker):
     listener_for(worker.sockets, worker.lane_port)
 
 
-def post_fork(server, worker):
-    listener = listener_for(worker.sockets, worker.lane_port)
+def restrict_to_lane(worker, capacity=CAPACITY):
+    listener = listener_for(worker.sockets, worker.lane_port, capacity)
     for inherited in worker.sockets:
         if inherited is not listener:
             inherited.close()
     worker.sockets = [listener]
+    worker.log.info("Assigned worker %s to HTTP lane %s", worker.pid, worker.lane_port)
+
+
+def post_fork(server, worker):
+    restrict_to_lane(worker)
     if worker.lane_port == GENERAL:
         worker.cfg.set("threads", 1)
         worker.max_keepalived = worker.worker_connections - 1
         worker.routing_enabled = False
-    worker.log.info("Assigned worker %s to HTTP lane %s", worker.pid, worker.lane_port)
