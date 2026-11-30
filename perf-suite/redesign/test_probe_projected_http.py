@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 from hypothesis import given
 from hypothesis import strategies as st
+
 from probe_projected_http import (
     KERNEL,
     SALE,
@@ -101,17 +102,29 @@ class ProjectedHttpTest(TestCase):
         with (
             patch.dict(sys.modules, modules),
             patch("probe_ledger_batch.LedgerBatch"),
-            patch("probe_sale_projection.project_stock", return_value=({}, 0, 0)),
+            patch("probe_sale_projection.project_stock", return_value=({}, 0, 0)) as project,
             patch("probe_sale_projection.post_projected_stock") as publish,
+            patch("builtins.print") as logged,
         ):
             writer, posted = projected_sale_writer(None, None)
             with writer:
-                publish.side_effect = UnsupportedProjection("inventory dimensions")
+                publish.side_effect = UnsupportedProjection(
+                    "inventory dimensions", reason="inventory_dimensions"
+                )
                 self.assertEqual(controller.make_sl_entries(doc, entries), "native")
                 publish.side_effect = ValueError("write failed")
                 with self.assertRaisesRegex(ValueError, "write failed"):
                     controller.make_sl_entries(doc, entries)
-        native.assert_called_once_with(doc, entries)
+                logged.assert_called_once_with(
+                    "APP_HTTP_PROJECTION sale native reason=inventory_dimensions", flush=True
+                )
+                logged.reset_mock()
+                project.side_effect = ValueError("could contain a voucher identifier")
+                self.assertEqual(controller.make_sl_entries(doc, entries), "native")
+                logged.assert_called_once_with(
+                    "APP_HTTP_PROJECTION sale native reason=unclassified", flush=True
+                )
+        self.assertEqual([call.args for call in native.call_args_list], [(doc, entries)] * 2)
         self.assertEqual(posted, [])
 
     def test_transfer_never_falls_back_after_first_projected_leg(self):

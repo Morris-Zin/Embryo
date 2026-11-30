@@ -10,6 +10,7 @@ from probe_ledger_batch import LedgerBatch
 from probe_sale_projection import (
     UnsupportedProjection,
     decimal_rate,
+    log_native_fallback,
     post_projected_stock,
     previous_stock_row,
     read_opening,
@@ -124,11 +125,11 @@ def projected_transfer_writer(frappe, calculate, *, ledger_mode, fail_after_sour
             if not arms:
                 try:
                     arms.extend(project_transfer(frappe, calculate, doc, entries))
-                except ValueError:
+                except ValueError as error:
                     if not allow_native:
                         raise
                     fallback = True
-                    print("APP_HTTP_PROJECTION transfer native", flush=True)
+                    log_native_fallback("transfer", error)
                     return post(entries, *args, **kwargs)
             warehouse, data = arms[next_leg]
             expected = [item.name for item in doc.items]
@@ -146,11 +147,11 @@ def projected_transfer_writer(frappe, calculate, *, ledger_mode, fail_after_sour
                     fail_after_stock=fail_after_source and next_leg == 0,
                     ledger_batch=ledger_batch,
                 )
-            except UnsupportedProjection:
+            except UnsupportedProjection as error:
                 if not allow_native or next_leg:
                     raise
                 fallback = True
-                print("APP_HTTP_PROJECTION transfer native", flush=True)
+                log_native_fallback("transfer", error)
                 return post(entries, *args, **kwargs)
             next_leg += 1
 

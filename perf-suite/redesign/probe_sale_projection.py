@@ -18,6 +18,15 @@ class InjectedPostingFailure(RuntimeError):
 class UnsupportedProjection(ValueError):
     """The document requires native posting before any projected writes."""
 
+    def __init__(self, message, *, reason="unsupported_stock_entry"):
+        super().__init__(message)
+        self.reason = reason
+
+
+def log_native_fallback(kind, error):
+    reason = error.reason if isinstance(error, UnsupportedProjection) else "unclassified"
+    print(f"APP_HTTP_PROJECTION {kind} native reason={reason}", flush=True)
+
 
 def stock_rate(opening, movement, previous_rate):
     if not movement["qty_after"]:
@@ -79,16 +88,24 @@ def read_opening(frappe, entries):
 
 def previous_stock_row(rows, posting):
     if not rows:
-        raise ValueError("Expected an opening Stock Ledger Entry")
+        raise UnsupportedProjection("Expected an opening Stock Ledger Entry", reason="missing_opening")
     latest, *older = sorted(
         rows, key=lambda row: (row.posting_datetime, row.creation), reverse=True
     )
-    if latest.posting_datetime >= posting or any(
+    if latest.posting_datetime == posting:
+        raise UnsupportedProjection(
+            "Expected an opening SLE before posting", reason="same_posting_time"
+        )
+    if latest.posting_datetime > posting:
+        raise UnsupportedProjection("Expected an opening SLE before posting", reason="backdated")
+    if any(
         (row.posting_datetime, row.creation)
         == (latest.posting_datetime, latest.creation)
         for row in older
     ):
-        raise ValueError("Expected a unique opening SLE before posting")
+        raise UnsupportedProjection(
+            "Expected a unique opening SLE before posting", reason="ambiguous_opening"
+        )
     return latest
 
 
@@ -277,11 +294,13 @@ def post_projected_stock(
     )
     if get_inventory_dimensions():
         raise UnsupportedProjection(
-            "Projection requires prelocked stock with no inventory dimensions"
+            "Projection requires prelocked stock with no inventory dimensions",
+            reason="inventory_dimensions",
         )
     if frappe.db.exists("Stock Reservation Entry", {"docstatus": 1}):
         raise UnsupportedProjection(
-            "Projection requires a fixture without active stock reservations"
+            "Projection requires a fixture without active stock reservations",
+            reason="active_stock_reservations",
         )
     if any(
         entry.get("is_adjustment_entry")

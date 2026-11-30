@@ -28,9 +28,11 @@ def calculate_projection(kind, inputs):
 
 def projected_sale_writer(frappe, calculate):
     from erpnext.controllers.stock_controller import StockController
+
     from probe_ledger_batch import LedgerBatch
     from probe_sale_projection import (
         UnsupportedProjection,
+        log_native_fallback,
         post_projected_stock,
         project_stock,
     )
@@ -44,8 +46,8 @@ def projected_sale_writer(frappe, calculate):
             return original()
         try:
             data, _, _ = project_stock(frappe, calculate, doc, entries)
-        except ValueError:
-            print("APP_HTTP_PROJECTION sale native", flush=True)
+        except ValueError as error:
+            log_native_fallback("sale", error)
             return original()
 
         # Once publication begins, errors propagate to Frappe's rollback.
@@ -54,8 +56,8 @@ def projected_sale_writer(frappe, calculate):
                 frappe, doc, entries, data, original, fail_after_stock=False,
                 ledger_batch=LedgerBatch(frappe, verify=False),
             )
-        except UnsupportedProjection:
-            print("APP_HTTP_PROJECTION sale native", flush=True)
+        except UnsupportedProjection as error:
+            log_native_fallback("sale", error)
             return original()
         posted.append(doc.name)
 
@@ -78,6 +80,7 @@ def run(application, environ, start_response):
         return application(environ, start_response)
 
     import frappe
+
     from replay_transfer_projection import projected_transfer_writer
 
     calculate = partial(calculate_projection, kind)
