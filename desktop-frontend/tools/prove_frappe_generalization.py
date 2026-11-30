@@ -430,7 +430,7 @@ def tab_expectations(meta: dict, doc: dict) -> list[dict]:
         cleanup_hidden = (fieldname == "amended_from" and not doc.get("amended_from")) or (fieldname == "naming_series" and autoname == "naming_series:")
         if section_hidden or field.get("hidden") or saved_autoname_target or cleanup_hidden or not python_depends_visible(field.get("depends_on"), doc):
             continue
-        if field.get("fieldtype") in SUPPORTED_FIELD_TYPES and field.get("label") and not grouped[tab_index].get("label"):
+        if field.get("label") and not grouped[tab_index].get("label"):
             grouped[tab_index] = {"label": field.get("label"), "fieldname": field.get("fieldname")}
     return [{"tab": label, **(grouped[index] if index < len(grouped) else {})} for index, label in enumerate(labels)]
 
