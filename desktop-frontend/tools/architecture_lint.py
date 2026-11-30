@@ -133,6 +133,10 @@ def lint_frappe_generic_architecture() -> list[str]:
         errors.append("frappe.slint missing two-tone breadcrumb title primitives (muted doctype prefix + strong document title)")
     if 'y: parent.height - 1px; width: parent.width; height: 1px' not in text:
         errors.append("frappe.slint missing oracle nav-link.active bottom-underline tab indicator; box-bordered tabs are a regression")
+    if "pill-text.preferred-width" not in text:
+        errors.append("frappe.slint missing font-measured pill width; character-count pill width estimation truncates oracle-fitting labels")
+    if "character-count * 6.8px" in text:
+        errors.append("frappe.slint contains character-count pill width estimation; pills must hug font-measured content")
     for required in ("function column-x", "level-left-width", "right-rail-width", "row-inset", "row-index * 41px", "cell.row-index * 41px", "width-at", "natural-row-width", "right-rail-x"):
         if required not in text:
             errors.append(f"frappe.slint missing shared Frappe list flex geometry primitive {required}")
