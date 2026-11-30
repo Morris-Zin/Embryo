@@ -197,6 +197,7 @@ export struct FrappeChildTable {
     y: length,
     width: length,
     height: length,
+    empty: bool,
 }
 
 export struct FrappeChildColumn {
@@ -1066,6 +1067,8 @@ export component FrappeFormView inherits Rectangle {
                 Rectangle { x: 0px; y: 0px; width: parent.width; height: parent.height; background: FrappeTokens.surface; border-color: FrappeTokens.border; border-width: 1px; border-radius: 6px; }
                 Rectangle { x: 0px; y: 0px; width: parent.width; height: 32px; background: FrappeTokens.muted-bg; border-top-left-radius: 6px; border-top-right-radius: 6px; }
                 Rectangle { x: 9px; y: 9px; width: 14px; height: 14px; border-radius: 3px; border-width: 1px; border-color: FrappeTokens.checkbox-border; background: FrappeTokens.surface; }
+                // oracle grid: empty tables show a centered "No rows" placeholder band
+                if table.empty: Text { x: 0px; y: 32px; width: parent.width; height: 44px; text: "No rows"; accessible-role: text; accessible-label: "No rows"; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
             }
             for table in root.child-tables: Rectangle {
                 x: table.x - 296px; y: table.y + table.height + 7px - root.content-top; width: table.width; height: 28px;

@@ -957,7 +957,10 @@ def main() -> int:
     login = session.post(base + "/api/method/login", data={"usr": username, "pwd": password}, timeout=10)
     login.raise_for_status()
 
-    selected, skipped = select_holdouts(session, base, seed, size)
+    # draw twice the holdout size: the oracle desk itself cannot render some
+    # doctypes (its router redirects them home), and those must be substituted
+    # rather than counted as renderer failures.
+    selected, skipped = select_holdouts(session, base, seed, size * 2)
     all_types_response = session.get(
         base + "/api/resource/DocType",
         params={"fields": json.dumps(["name", "module", "istable", "issingle"]), "limit_page_length": 0, "order_by": "name"},
@@ -966,7 +969,10 @@ def main() -> int:
     all_types = all_types_response.json()["data"]
 
     results = []
+    evaluated = 0
     for index, selected_case in enumerate(selected):
+        if evaluated >= size:
+            break
         doctype = selected_case["name"]
         docname = selected_case["document"]
         slug = route_name(doctype)
@@ -999,6 +1005,16 @@ def main() -> int:
             encoded_doc = urllib.parse.quote(docname, safe="")
             reference_routes = [f"/app/{slug}", f"/app/{slug}/{encoded_doc}"]
             case["checks"]["referenceCapture"] = capture_reference(base, username, password, reference_routes, case_out / "oracle")
+            error_log = case_out / "oracle" / "reference-capture-error.log"
+            if not case["checks"]["referenceCapture"] and error_log.exists() and "interrupted by another navigation" in error_log.read_text():
+                # the oracle desk router itself redirects this doctype home — it
+                # has no canonical desk rendering to compare against. Record as
+                # ineligible and substitute the next randomized candidate instead
+                # of counting a renderer failure.
+                skipped.append({"doctype": doctype, "reason": "oracle desk router redirects this doctype; no canonical rendering exists"})
+                shutil.rmtree(case_out, ignore_errors=True)
+                continue
+            evaluated += 1
 
             proc = native_process(exe, base, username, password, doctype, port)
             deadline = time.time() + 10

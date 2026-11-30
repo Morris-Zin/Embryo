@@ -5180,7 +5180,7 @@ fn append_frappe_child_table(
                     let cell_text = if fieldtype == "Check" {
                         let checked = item.get(fieldname).and_then(|value| value.as_i64()).unwrap_or(0) != 0
                             || item.get(fieldname).and_then(|value| value.as_bool()).unwrap_or(false);
-                        if checked { "\u{2611}" } else { "" }.to_owned()
+                        if checked { "\u{2611}" } else { "\u{2610}" }.to_owned()
                     } else {
                         frappe_scalar_text_with_type(item.get(fieldname), fieldtype, *precision, default_currency_symbol)
                     };
@@ -5197,7 +5197,9 @@ fn append_frappe_child_table(
             }
         }
     }
-    let height = 33.0 + row_count as f32 * 44.0;
+    // oracle grid: empty tables still render a one-row-tall "No rows"
+    // placeholder band inside the bordered container.
+    let height = 33.0 + row_count.max(1) as f32 * 44.0;
     let description = table.get("description").and_then(|value| value.as_str()).unwrap_or_default();
     let desc_height = frappe_html_description_height(description, child_width);
     let show_add_multiple = frappe_child_table_multiple_add(metadata_payload, table_fieldname);
@@ -5212,6 +5214,7 @@ fn append_frappe_child_table(
         y: table_y,
         width: child_width,
         height,
+        empty: row_count == 0,
     });
     table_y + height + 35.0
 }
