@@ -4098,7 +4098,7 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         .map(|(key, label, fieldtype)| {
             if filter_x + 170.0 > 880.0 {
                 filter_x = 296.0;
-                filter_y += 39.5;
+                filter_y += 44.0;
             }
             filter_bottom = filter_bottom.max(filter_y + 28.0);
             let field = FrappeFilterField {
