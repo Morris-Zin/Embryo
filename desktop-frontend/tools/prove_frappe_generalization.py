@@ -753,6 +753,15 @@ def desk_boot(session: requests.Session, base: str) -> dict:
         pass
     return {}
 
+def list_order_by(docs: list, doctype: str) -> str:
+    """Resolve the list sort the way the native renderer does: user listview
+    settings, then DocType meta sort_field/sort_order, then creation desc."""
+    meta = root_meta(docs, doctype)
+    sort_field = meta.get("sort_field") or "creation"
+    sort_order = str(meta.get("sort_order") or "desc").lower()
+    return f"{sort_field} {'asc' if sort_order == 'asc' else 'desc'}"
+
+
 def prepare_save_probe(session: requests.Session, base: str, seed: int) -> dict:
     response = session.get(
         base + "/api/resource/DocType",
@@ -830,6 +839,20 @@ def prepare_save_probe(session: requests.Session, base: str, seed: int) -> dict:
             )
             if not created_name or not verify.ok or not verify.json().get("data"):
                 errors.append({"doctype": doctype, "error": "create response did not produce a retrievable document"})
+                continue
+            # The probe waits for the created document's label in the native list,
+            # which only renders the first page; doctypes whose listview sort keeps
+            # new documents off page one (for example UOM's reverse-name ordering)
+            # can never satisfy that wait. Skip them like any other unusable candidate.
+            first_page = session.get(
+                base + "/api/resource/" + urllib.parse.quote(doctype, safe=""),
+                params={"fields": json.dumps(["name"]), "limit_page_length": 20, "order_by": list_order_by(docs, doctype)},
+                timeout=10,
+            )
+            page_names = {str(row.get("name")) for row in first_page.json().get("data", [])} if first_page.ok else set()
+            if str(created_name) not in page_names:
+                errors.append({"doctype": doctype, "error": "created document does not surface on the first list page under the doctype sort order"})
+                session.delete(base + "/api/resource/" + urllib.parse.quote(doctype, safe="") + "/" + urllib.parse.quote(str(created_name), safe=""), timeout=10)
                 continue
             return {"doctype": doctype, "document": created_name, "field": editable, "createPayload": payload, "errors": errors[-5:]}
         except Exception as error:
