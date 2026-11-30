@@ -4619,6 +4619,7 @@ fn frappe_field_supported(fieldtype: &str) -> bool {
             | "Read Only"
             | "Attach"
             | "Attach Image"
+            | "Table MultiSelect"
     )
 }
 
@@ -5120,6 +5121,18 @@ fn append_frappe_child_table(
             .collect::<Vec<_>>();
         let selector_width = 32.0;
         let number_width = 40.0;
+        // oracle grid rows stretch columns proportionally to fill the grid width
+        // when their fixed widths sum to less than the available space (dense
+        // grids instead overflow horizontally). Scale widths up, never down.
+        let width_sum: f32 = in_list.iter().map(|entry| entry.5).sum();
+        let available = (child_width - selector_width - number_width - 30.0).max(60.0);
+        let fill_scale = if width_sum > 0.0 && width_sum < available { available / width_sum } else { 1.0 };
+        let in_list: Vec<_> = in_list
+            .into_iter()
+            .map(|(fieldname, label, numeric, fieldtype, precision, width, reqd)| {
+                (fieldname, label, numeric, fieldtype, precision, width * fill_scale, reqd)
+            })
+            .collect();
         let grid_x = child_x + selector_width + number_width;
         child_columns.push(FrappeChildColumn {
             label: "No.".into(),
@@ -5162,12 +5175,21 @@ fn append_frappe_child_table(
                 });
                 let mut cell_x = grid_x;
                 for (fieldname, _, numeric, fieldtype, precision, column_width, _) in in_list.iter() {
+                    // oracle grid rows render Check fields as checkbox glyphs,
+                    // never the raw 0/1 value; unchecked cells are empty.
+                    let cell_text = if fieldtype == "Check" {
+                        let checked = item.get(fieldname).and_then(|value| value.as_i64()).unwrap_or(0) != 0
+                            || item.get(fieldname).and_then(|value| value.as_bool()).unwrap_or(false);
+                        if checked { "\u{2611}" } else { "" }.to_owned()
+                    } else {
+                        frappe_scalar_text_with_type(item.get(fieldname), fieldtype, *precision, default_currency_symbol)
+                    };
                     child_cells.push(FrappeChildCell {
                         row_index: row_index as i32,
                         x: cell_x,
                         y,
                         width: *column_width,
-                        text: frappe_scalar_text_with_type(item.get(fieldname), fieldtype, *precision, default_currency_symbol).into(),
+                        text: cell_text.into(),
                         numeric: *numeric,
                     });
                     cell_x += *column_width;
@@ -5367,7 +5389,10 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
             current_columns.push(Vec::new());
             continue;
         }
-        if matches!(fieldtype, "Table" | "Table MultiSelect") {
+        // oracle architecture: Table renders as a child grid below the column
+        // flow, but Table MultiSelect is a compact in-column token control
+        // (multiselect.js) showing comma-joined link values.
+        if fieldtype == "Table" {
             let table_section_hidden = current_section
                 .as_ref()
                 .is_some_and(|section| frappe_boolish(section.get("hidden")) || !frappe_depends_visible(section, &document));
@@ -5789,6 +5814,26 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                     } else {
                         frappe_scalar_text(document.get(fieldname), false)
                     }
+                } else if fieldtype == "Table MultiSelect" {
+                    // oracle multiselect control: comma-joined link values from the
+                    // child rows; the display value is the row's first business
+                    // string field (the child doctype's link/title field).
+                    const META_KEYS: [&str; 11] = ["name", "owner", "creation", "modified", "modified_by", "parent", "parentfield", "parenttype", "idx", "doctype", "docstatus"];
+                    document
+                        .get(fieldname)
+                        .and_then(|value| value.as_array())
+                        .map(|rows| {
+                            rows.iter()
+                                .filter_map(|row| row.as_object())
+                                .filter_map(|row| {
+                                    row.iter()
+                                        .find(|(key, value)| !META_KEYS.contains(&key.as_str()) && value.as_str().is_some_and(|text| !text.is_empty()))
+                                        .and_then(|(_, value)| value.as_str().map(str::to_owned))
+                                })
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        })
+                        .unwrap_or_default()
                 } else {
                     let precision = field
                         .get("precision")
@@ -5812,6 +5857,8 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                     let chars_per_line = ((column_width - 18.0) / 6.8).max(12.0) as usize;
                     let content_lines = frappe_text_line_count(&display_value, chars_per_line);
                     match fieldtype {
+                        // oracle multiselect.js: the token control grows with content
+                        "Table MultiSelect" => (content_lines * 20.0 + 10.0).clamp(28.0, 200.0),
                         "Small Text" => 150.0,
                         "Text" | "Long Text" => 300.0,
                         "Text Editor" | "Markdown Editor" | "HTML Editor" => {

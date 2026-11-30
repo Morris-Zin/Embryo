@@ -129,6 +129,10 @@ def lint_frappe_generic_architecture() -> list[str]:
         errors.append("frappe.slint missing dashboard section border geometry required by original Frappe form dashboards")
     if "custom-actions" not in text:
         errors.append("frappe.slint missing bounded custom-action primitives for interpreted declarative subsets of form JavaScript")
+    if "title-prefix" not in text:
+        errors.append("frappe.slint missing two-tone breadcrumb title primitives (muted doctype prefix + strong document title)")
+    if 'y: parent.height - 1px; width: parent.width; height: 1px' not in text:
+        errors.append("frappe.slint missing oracle nav-link.active bottom-underline tab indicator; box-bordered tabs are a regression")
     for required in ("function column-x", "level-left-width", "right-rail-width", "row-inset", "row-index * 41px", "cell.row-index * 41px", "width-at", "natural-row-width", "right-rail-x"):
         if required not in text:
             errors.append(f"frappe.slint missing shared Frappe list flex geometry primitive {required}")
@@ -149,7 +153,8 @@ def lint_frappe_generic_architecture() -> list[str]:
         "append_frappe_child_table", "frappe_html_description_parts", "navigation_start", "value_text.split",
         "frappe_document_indicator", "frappe_relative_time", "FrappeSectionBreak", "field_read_only && is_multiline_control",
         "frappe_html_description_height", "frappe_child_table_multiple_add", "column_width",
-        "frappe_split_top_level", "frappe_array_member_search", "frappe_eval_in_list", "bounded_dependency_expressions_match_declarative_frappe_semantics"):
+        "frappe_split_top_level", "frappe_array_member_search", "frappe_eval_in_list", "bounded_dependency_expressions_match_declarative_frappe_semantics",
+        "LEGACY_COLSIZE_TO_PX", "legacy_px"):
         if required not in main_text:
             errors.append(f"main.rs missing metadata-driven architecture hook {required}")
     if re_search := __import__("re").search(r"frappe_(?:form|list)_(?:sales_invoice|stock_entry)", main_text):
