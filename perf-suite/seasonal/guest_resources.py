@@ -10,6 +10,7 @@ import time
 
 MAX_GAP_SECONDS = 5
 COUNTERS = ("cpu_usec", "oom", "oom_kill")
+INTEGER_FIELDS = ("memory_bytes", "swap_bytes", *COUNTERS)
 
 
 def read_int(path):
@@ -40,7 +41,19 @@ def summarize(path, events):
     if start >= end:
         raise ValueError("k6 measured window must have positive duration")
     with path.open(encoding="utf-8") as handle:
-        samples = [json.loads(line) for line in handle]
+        samples = []
+        for line_number, line in enumerate(handle, 1):
+            row = json.loads(line)
+            if not isinstance(row, dict):
+                raise ValueError(f"parent cgroup sample {line_number} is not a JSON object")
+            at = row.get("at")
+            if type(at) not in (int, float) or not 0 <= at < 2**64:
+                raise ValueError(f"invalid at timestamp in parent cgroup sample {line_number}")
+            for field in INTEGER_FIELDS:
+                value = row.get(field)
+                if type(value) is not int or not 0 <= value < 2**64:
+                    raise ValueError(f"invalid {field} in parent cgroup sample {line_number}")
+            samples.append(row)
     if any(new["at"] <= old["at"] for old, new in zip(samples, samples[1:])):
         raise ValueError("parent cgroup sample timestamps are out of order")
     first = next((index for index in reversed(range(len(samples))) if samples[index]["at"] <= start), None)
