@@ -67,9 +67,14 @@ async function findTarget(rootHandle, action) {
   const tree = await getTree(rootHandle);
   const elements = tree.elements || [];
   const matches = elements.filter((element) => matchesElement(element, action));
+  // Rows are the primary click target in list flows: when a sidebar link or other
+  // button happens to share the document label (for example the Maintenance nav
+  // link next to a list of Maintenance documents), the ListItem is the intended
+  // target. Buttons with unique labels are unaffected because they have no
+  // ListItem duplicate.
   const interactiveRank = action.type === 'fill'
     ? ((element) => element.accessibleRole === 'TextInput' ? 0 : element.accessibleRole === 'Button' || element.accessibleRole === 'ListItem' ? 1 : 2)
-    : ((element) => element.accessibleRole === 'Button' || element.accessibleRole === 'ListItem' ? 0 : element.accessibleRole === 'TextInput' ? 2 : 1);
+    : ((element) => element.accessibleRole === 'ListItem' ? 0 : element.accessibleRole === 'Button' ? 1 : element.accessibleRole === 'TextInput' ? 2 : 2);
   const found = matches.sort((left, right) => interactiveRank(left) - interactiveRank(right))[0];
   if (!found?.handle) throw new Error(`native target not found for action ${JSON.stringify(action)}`);
   return found;
@@ -157,8 +162,28 @@ async function main() {
         deltaY: Number(action.deltaY ?? -700),
       });
     } else if (action.type === 'click') {
-      const target = await findTarget(rootHandle, action);
-      await callTool('click_element', { elementHandle: target.handle });
+      // Row-open clicks race asynchronous list re-renders (link-title resolution
+      // rebuilds rows after the first paint), which can leave the resolved element
+      // handle stale and the click a no-op. For ListItem targets, verify navigation
+      // happened and retry with a freshly resolved handle; other click targets are
+      // single-fire (double-clicking Save or Filter would be harmful).
+      const first = await findTarget(rootHandle, action);
+      await callTool('click_element', { elementHandle: first.handle });
+      if (first.accessibleRole === 'ListItem') {
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 700));
+          const tree = await getTree(rootHandle);
+          const stillThere = (tree.elements || []).some((element) => element.accessibleRole === 'ListItem' && element.accessibleLabel === action.label);
+          const formVisible = (tree.elements || []).some((element) => element.accessibleLabel === '‹' || element.accessibleLabel === 'Comments');
+          if (!stillThere || formVisible) break;
+          try {
+            const retry = await findTarget(rootHandle, action);
+            await callTool('click_element', { elementHandle: retry.handle });
+          } catch (error) {
+            break;
+          }
+        }
+      }
     } else throw new Error(`unsupported native capture action type: ${action.type}`);
     await new Promise((resolve) => setTimeout(resolve, Number(action.settleMs ?? 150)));
   }

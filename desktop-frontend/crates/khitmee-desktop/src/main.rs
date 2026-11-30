@@ -7217,6 +7217,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let app = app.as_weak();
         let state = state.clone();
         move |name| {
+            eprintln!("OPEN-ROW FIRED: {name}");
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             state.frappe_active_tab = 0;
