@@ -238,10 +238,17 @@ def scheduled_large_sale_groups(events, min_lines=LARGE_BASKET_MIN_LINES):
 
 
 def missing_large_metric_tags(row):
+    phase = row.get("phase")
+    segment = row.get("segment")
+    # Archived ADR 0008 summaries identify their core groups by phase and line
+    # count. Reconciliation still requires events in that same phase segment.
+    if phase in CORE_PHASES and segment in ("", phase) and "basket_class" not in row["tags"]:
+        return []
+
     missing = []
-    if not row.get("phase"):
+    if not phase:
         missing.append("phase")
-    if not row.get("segment"):
+    if not segment:
         missing.append("segment")
     if row.get("basket_class") != "large":
         missing.append("basket_class")
