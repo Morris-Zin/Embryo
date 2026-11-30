@@ -2,11 +2,16 @@
 
 import sqlite3
 from contextlib import closing
+from types import SimpleNamespace
 from unittest import TestCase
 
 from hypothesis import given
 from hypothesis import strategies as st
-from probe_export_ledger_snapshot import LedgerSnapshot, has_pair_alias
+from probe_export_ledger_snapshot import (
+    LedgerSnapshot,
+    fetch_snapshot_chunk,
+    has_pair_alias,
+)
 
 ROWS = st.lists(
     st.tuples(
@@ -57,7 +62,7 @@ class TestLedgerSnapshot(TestCase):
         with closing(sqlite3.connect(":memory:")) as connection:
             snapshot = LedgerSnapshot(connection)
             self.assertEqual(snapshot.build(map(list, ordered)), len(rows))
-            actual = {row[:5]: row[5:] for row in snapshot.find(keys)}
+            actual = {row[:5]: row[5:8] for row in snapshot.find(keys)}
             self.assertEqual(actual, expected)
 
     def test_null_ordering_falls_back_without_affecting_other_pairs(self):
@@ -72,7 +77,7 @@ class TestLedgerSnapshot(TestCase):
             snapshot.build(rows)
             self.assertEqual(
                 list(snapshot.find([rows[1][:5], rows[3][:5]])),
-                [(*rows[3][:5], "8", "-1", "10")],
+                [(*rows[3][:5], "8", "-1", "10", 2)],
             )
 
     def test_tied_predecessors_defer_even_when_match_is_unique(self):
@@ -100,7 +105,7 @@ class TestLedgerSnapshot(TestCase):
             snapshot = LedgerSnapshot(connection)
             snapshot.build(rows)
             self.assertEqual(
-                {row[:5]: row[5:] for row in snapshot.find(keys)},
+                {row[:5]: row[5:8] for row in snapshot.find(keys)},
                 {
                     rows[1][:5]: ("38", "-1", "40"),
                     rows[2][:5]: ("33", "-1", "38"),
@@ -162,3 +167,54 @@ class TestLedgerSnapshot(TestCase):
         self.assertTrue(has_pair_alias(db, [*boundaries, last_pair]))
         self.assertEqual(db.sql.call_count, 2)
         self.assertEqual(db.sql.call_args.args[1], ["item-128", "ITEM-128", "warehouse", "warehouse"])
+
+    @given(
+        st.lists(st.tuples(st.sampled_from(["INV-1", "inv-1", "INV-2"]), st.booleans()), max_size=12),
+        st.integers(0, 14),
+    )
+    def test_bounded_lookup_matches_native_for_duplicate_and_case_variant_vouchers(self, vouchers, limit):
+        class BatchTooLarge(Exception):
+            pass
+
+        rows = [
+            ("other" if other_item else "item", "bin", "Sales Invoice", voucher, "line", order, 1, 10 - order, -1)
+            for order, (voucher, other_item) in enumerate(vouchers, start=1)
+        ]
+        keys = [
+            ("item", "bin", "Sales Invoice", "INV-1", "line"),
+            ("other", "bin", "Sales Invoice", "inv-1", "line"),
+            ("other", "bin", "Sales Invoice", "UNKNOWN", "line"),
+        ]
+
+        def native(generator, selected):
+            folded = {tuple(part.casefold() for part in key) for key in selected}
+            sql_rows = [row for row in rows if tuple(part.casefold() for part in row[:5]) in folded]
+            if len(sql_rows) > generator._invoice_row_limit:
+                raise BatchTooLarge()
+            for key in selected:
+                pair = key[:2]
+                history = [row for row in rows if row[:2] == pair]
+                generator._sle_pair_exists[pair] = bool(history)
+                match = next((row for row in reversed(history) if row[:5] == key), None)
+                if match is None:
+                    generator._matched_sles[key] = None
+                    continue
+                index = history.index(match)
+                generator._matched_sles[key] = {"stock_value": str(match[7]), "qty": str(match[8])}
+                generator._sle_predecessors[key] = {"stock_value": str(history[index - 1][7])} if index else None
+
+        def generator():
+            return SimpleNamespace(_invoice_row_limit=limit, _matched_sles={}, _sle_predecessors={}, _sle_pair_exists={})
+
+        expected, actual = generator(), generator()
+        with closing(sqlite3.connect(":memory:")) as connection:
+            snapshot = LedgerSnapshot(connection)
+            snapshot.build(sorted(rows, key=lambda row: row[:2]))
+            try:
+                native(expected, keys)
+            except BatchTooLarge:
+                with self.assertRaises(BatchTooLarge):
+                    fetch_snapshot_chunk(snapshot, actual, keys, native, BatchTooLarge)
+            else:
+                fetch_snapshot_chunk(snapshot, actual, keys, native, BatchTooLarge)
+            self.assertEqual(vars(actual), vars(expected))

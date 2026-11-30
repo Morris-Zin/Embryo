@@ -127,7 +127,7 @@ class LedgerSnapshot:
             PRAGMA synchronous = OFF;
             PRAGMA cache_size = -4096;
             CREATE TABLE coordinate (
-                id INTEGER PRIMARY KEY, item TEXT, warehouse TEXT, ambiguous BOOLEAN,
+                id INTEGER PRIMARY KEY, item TEXT, warehouse TEXT, ambiguous BOOLEAN, row_count INTEGER,
                 UNIQUE (item, warehouse)
             );
             CREATE TABLE movement (
@@ -149,8 +149,9 @@ class LedgerSnapshot:
             ambiguous = False
             indexed = False
             inserts = []
+            row_count = 0
             for row in rows:
-                scanned += 1
+                row_count += 1
                 key, next_order, value, quantity = row[:5], row[5:7], row[7], row[8]
                 ambiguous |= None in next_order or next_order == order
                 order = next_order
@@ -165,12 +166,13 @@ class LedgerSnapshot:
                         self.connection.executemany(WRITE_LEDGER, inserts)
                         inserts.clear()
                 previous_value = value
+            scanned += row_count
             self.connection.executemany(WRITE_LEDGER, inserts)
             if indexed:
                 self.connection.execute(
-                    "INSERT INTO coordinate VALUES (?, ?, ?, ?) "
+                    "INSERT INTO coordinate VALUES (?, ?, ?, ?, ?) "
                     "ON CONFLICT(item, warehouse) DO NOTHING",
-                    (coordinate, *pair, ambiguous),
+                    (coordinate, *pair, ambiguous, row_count),
                 )
         self.connection.commit()
         return scanned
@@ -190,7 +192,7 @@ class LedgerSnapshot:
             rows = self.connection.execute(
                 f"""
                 WITH wanted(item, warehouse, voucher_type, voucher, detail) AS (VALUES {values})
-                SELECT w.*, m.value, m.quantity, m.predecessor
+                SELECT w.*, m.value, m.quantity, m.predecessor, c.row_count
                 FROM wanted w
                 JOIN coordinate c USING (item, warehouse)
                 JOIN movement m ON m.coordinate = c.id AND m.voucher_type = w.voucher_type
@@ -252,6 +254,49 @@ def capture_ledger(frappe, company, output, index, *, single_scan=False):
     return scanned
 
 
+def fetch_snapshot_chunk(snapshot, generator, keys, fetch_native, batch_limit_error):
+    """Preserve the native matched-row limit, including collation-equal SQL rows."""
+    remaining = dict.fromkeys(keys)
+    matches = list(snapshot.find(tuple(remaining)))
+    row_limit = generator._invoice_row_limit
+    if not matches:
+        fetch_native(generator, remaining)
+        return 0, len(remaining)
+
+    for row in matches:
+        remaining.pop(row[:5])
+
+    if row_limit is None:
+        fetch_native(generator, remaining)
+    else:
+        # Every SQL row for a hit belongs to its coordinate, even when the
+        # voucher identifiers compare equal under MariaDB's collation.
+        coordinate_sizes = {row[:2]: row[-1] for row in matches}
+        miss_limit = row_limit - sum(coordinate_sizes.values())
+        if miss_limit < 0:
+            fetch_native(generator, keys)
+            return 0, len(keys)
+        generator._invoice_row_limit = miss_limit
+        try:
+            fetch_native(generator, remaining)
+        except batch_limit_error:
+            # The native limit check runs before touching its caches.
+            # A loose upper bound is not enough to reject the full batch.
+            remaining = None
+        finally:
+            generator._invoice_row_limit = row_limit
+        if remaining is None:
+            fetch_native(generator, keys)
+            return 0, len(keys)
+
+    for row in matches:
+        key = row[:5]
+        generator._matched_sles[key] = {"stock_value": row[5], "qty": row[6]}
+        generator._sle_predecessors[key] = None if row[7] is None else {"stock_value": row[7]}
+        generator._sle_pair_exists[key[:2]] = True
+    return len(matches), len(remaining)
+
+
 @contextmanager
 def ledger_snapshot_lookup(spool_dir, index, *, single_scan=False):
     from khitmee_ops.khitmee_ops.report.fast_gross_profit import (
@@ -293,21 +338,11 @@ def ledger_snapshot_lookup(spool_dir, index, *, single_scan=False):
                     native_keys += len(keys)
                     original(generator, keys)
                     return
-                remaining = dict.fromkeys(keys)
-                for row in snapshot.find(tuple(remaining)):
-                    key = row[:5]
-                    generator._matched_sles[key] = {
-                        "stock_value": row[5],
-                        "qty": row[6],
-                    }
-                    generator._sle_predecessors[key] = (
-                        None if row[7] is None else {"stock_value": row[7]}
-                    )
-                    generator._sle_pair_exists[key[:2]] = True
-                    remaining.pop(key)
-                    hits += 1
-                native_keys += len(remaining)
-                original(generator, remaining)
+                indexed, native = fetch_snapshot_chunk(
+                    snapshot, generator, keys, original, report.InvoiceBatchTooLarge
+                )
+                hits += indexed
+                native_keys += native
 
             with patch.object(report.FastGrossProfitGenerator, "_fetch_sle_chunk", fetch):
                 yield
