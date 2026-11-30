@@ -1714,7 +1714,7 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
     def test_large_basket_sla_verdict_is_inclusive_and_fails_closed_when_missing(self):
         evaluator = self.evaluator_module()
         events = self.complete_large_latency_events()
-        summary = self.modern_large_sale_summary()
+        summary = self.fixture("adr0008-k6-summary.json")
         gate = evaluator.large_basket_latency_gate("Large-basket acceptance p95", {"events": events}, summary, "acceptance_latency", 1500.0)
         self.assertEqual(gate.status, "PASS", gate)
         for metric in summary["metrics"].values():
@@ -1733,10 +1733,10 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
         def metric_summary(acceptance_count, confirmation_count):
             metrics = {}
             for phase in ("baseline", "margin", "recovery"):
-                metrics[f"acceptance_latency{{phase:{phase},segment:{phase},voucher_type:sale,line_count:200,basket_class:large}}"] = {
+                metrics[f"acceptance_latency{{phase:{phase},voucher_type:sale,line_count:200}}"] = {
                     "type": "trend", "values": {"count": acceptance_count if phase == "baseline" else 1, "p(95)": 500.0}
                 }
-                metrics[f"confirmation_latency{{phase:{phase},segment:{phase},voucher_type:sale,line_count:200,basket_class:large}}"] = {
+                metrics[f"confirmation_latency{{phase:{phase},voucher_type:sale,line_count:200}}"] = {
                     "type": "trend", "values": {"count": confirmation_count if phase == "baseline" else 1, "p(95)": 1000.0}
                 }
             return {"metrics": metrics}
