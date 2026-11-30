@@ -1,6 +1,7 @@
 """Exercise the ledger snapshot inside a disposable Frappe queue worker."""
 
 import json
+import os
 import resource
 import sys
 import time
@@ -19,7 +20,8 @@ def measure_export(export, **job_args):
     from khitmee_ops.profit_summary import export_service
 
     write_original = export_service.write_profit_csv
-    index = LEDGER_READ_INDEXES["ledger-snapshot-single-scan"]
+    mode = os.environ.get("KHITMEE_PROBE_LEDGER_MODE", "ledger-snapshot-single-scan")
+    index = LEDGER_READ_INDEXES[mode]
 
     def write_indexed(filters, path, **kwargs):
         if filters.get("group_by") != "Invoice":

@@ -36,10 +36,41 @@ READ_LEDGER = """
     WHERE company = %s AND is_cancelled = 0
     ORDER BY item_code, warehouse, posting_datetime, creation
 """
+COVERING_INDEX = "khitmee_probe_ledger_covering"
+# Six VARCHAR(140) utf8mb4 fields would exceed InnoDB's 3072-byte key limit.
+# Only exact report voucher types need a key. Other rows still supply predecessor values.
+REPORT_KIND_COLUMN = "khitmee_probe_report_kind"
+READ_COVERED_LEDGER = READ_LEDGER.replace(
+    "voucher_type,",
+    f"CASE {REPORT_KIND_COLUMN} WHEN 1 THEN 'Sales Invoice' "
+    "WHEN 2 THEN 'Delivery Note' END,",
+)
+COVERING_DDL = (
+    f"""
+        ALTER TABLE `tabStock Ledger Entry`
+            ADD COLUMN {REPORT_KIND_COLUMN} TINYINT UNSIGNED AS (
+                CASE CAST(voucher_type AS BINARY)
+                    WHEN CAST('Sales Invoice' AS BINARY) THEN 1
+                    WHEN CAST('Delivery Note' AS BINARY) THEN 2
+                    ELSE 0
+                END
+            ) VIRTUAL,
+            ALGORITHM=INSTANT, LOCK=NONE
+    """,
+    f"""
+        ALTER TABLE `tabStock Ledger Entry`
+            ADD INDEX {COVERING_INDEX} (
+                company, is_cancelled, item_code, warehouse, posting_datetime, creation,
+                {REPORT_KIND_COLUMN}, voucher_no, voucher_detail_no, stock_value, actual_qty
+            ),
+            ALGORITHM=NOCOPY, LOCK=NONE
+    """,
+)
 LEDGER_READ_INDEXES = {
     "ledger-snapshot": "item_code_warehouse_posting_datetime_creation_index",
     "ledger-snapshot-compact": "item_code_warehouse_posting_datetime_creation_index",
     "ledger-snapshot-single-scan": "item_code_warehouse_posting_datetime_creation_index",
+    "ledger-snapshot-covering": COVERING_INDEX,
     "ledger-snapshot-sort": "PRIMARY",
     "ledger-snapshot-drop-csv-cache": "item_code_warehouse_posting_datetime_creation_index",
 }
@@ -204,9 +235,10 @@ def capture_ledger(frappe, company, output, index, *, single_scan=False):
         }
     if not single_scan and frappe.db.sql(CHECK_PAIR_ALIASES, (company,)):
         return None
+    query = READ_COVERED_LEDGER if index == COVERING_INDEX else READ_LEDGER
     with frappe.db.unbuffered_cursor():
         rows = frappe.db.sql(
-            READ_LEDGER.format(index=index), (company,), as_list=True, as_iterator=True
+            query.format(index=index), (company,), as_list=True, as_iterator=True
         )
         scanned = output.build(rows, record_boundaries=single_scan)
     if single_scan:
