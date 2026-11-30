@@ -4135,7 +4135,7 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         state.frappe_filter_signature = filter_signature;
         app.set_frappe_filter_fields(slint_model(filter_fields));
     }
-    app.set_frappe_table_top(filter_bottom + 17.5);
+    app.set_frappe_table_top(filter_bottom + 13.0);
     let sidebar_items = {
         let app_name = frappe_app_for_shell(boot.as_ref(), &module);
         frappe_sidebar_nav_items(boot.as_ref(), &module, &doctype, |icon_name| {
