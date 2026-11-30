@@ -161,6 +161,8 @@ def lint_frappe_generic_architecture() -> list[str]:
         "LEGACY_COLSIZE_TO_PX", "legacy_px"):
         if required not in main_text:
             errors.append(f"main.rs missing metadata-driven architecture hook {required}")
+    if '"in_create"' in main_text and 'frappe_boot_user_can(boot.as_ref(), "in_create", &doctype)' in main_text:
+        errors.append("main.rs must not use in_create for the list Add button; oracle base_list.js uses can_create only")
     if re_search := __import__("re").search(r"frappe_(?:form|list)_(?:sales_invoice|stock_entry)", main_text):
         errors.append(f"main.rs contains doctype-specific layout hook {re_search.group(0)}")
     for forbidden in ("frappe_column_layout", "first_text_x", "level_left_width = 704"):
