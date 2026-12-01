@@ -12,7 +12,11 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Protocol, runtime_checkable
 
+from verify.kernel.codec import register_dataclass
 
+
+@register_dataclass
+@register_dataclass
 @dataclass(frozen=True)
 class SaleLine:
 	item_code: str
@@ -31,6 +35,7 @@ class Sale:
 	lines: tuple[SaleLine, ...]
 
 
+@register_dataclass
 @dataclass(frozen=True)
 class Return:
 	ref: str
@@ -39,11 +44,13 @@ class Return:
 	lines: tuple[SaleLine, ...]  # positive quantities being returned
 
 
+@register_dataclass
 @dataclass(frozen=True)
 class Cancel:
 	ref: str
 
 
+@register_dataclass
 @dataclass(frozen=True)
 class Receipt:
 	"""Stock receipt at a (possibly new) valuation rate; changes moving average."""
@@ -59,6 +66,7 @@ class Receipt:
 Operation = Sale | Return | Cancel | Receipt
 
 
+@register_dataclass
 @dataclass(frozen=True)
 class GLEntry:
 	voucher_ref: str
@@ -69,6 +77,7 @@ class GLEntry:
 	is_cancelled: bool = False
 
 
+@register_dataclass
 @dataclass(frozen=True)
 class StockEntry:
 	voucher_ref: str
@@ -80,6 +89,7 @@ class StockEntry:
 	is_cancelled: bool = False
 
 
+@register_dataclass
 @dataclass(frozen=True)
 class ProfitFilters:
 	company: str
