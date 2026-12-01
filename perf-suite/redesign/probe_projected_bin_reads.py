@@ -2,7 +2,7 @@
 
 import os
 import sys
-from functools import wraps
+from functools import lru_cache, wraps
 from hashlib import sha256
 from inspect import getsource
 from unittest.mock import patch
@@ -10,6 +10,14 @@ from unittest.mock import patch
 from probe_combined_cashier import ResolverSnapshot
 
 PINNED_STOCK_WRITER = "7a69e0793ea51b16a6c6e16638a4b9462fbfa9b72161f5ecccb37f1384916125"
+
+
+@lru_cache(maxsize=1)
+def matches_stock_writer(writer):
+    try:
+        return sha256(getsource(writer).encode()).hexdigest() == PINNED_STOCK_WRITER
+    except (OSError, TypeError):
+        return False
 
 
 def fetch_reserved_stock(sql, codes, warehouse):
@@ -91,16 +99,10 @@ def reservation_read_scope(frappe, writer, codes, warehouse, verify, counts, nat
 
 def create_application():
     import probe_sale_projection
-    from erpnext.stock import stock_ledger
-    from frappe.boot import get_additional_filters_from_hooks
     from probe_projected_http import request_kind
     from probe_sql_read_template import create_application as template_application
 
     application = template_application()
-    writer = stock_ledger.make_sl_entries
-    if sha256(getsource(writer).encode()).hexdigest() != PINNED_STOCK_WRITER:
-        return application
-
     verify = os.environ.get("KHM_PROJECTED_BIN_READS_VERIFY") == "1"
     native_post = probe_sale_projection.post_projected_stock
 
@@ -111,15 +113,21 @@ def create_application():
 
         @wraps(native_post)
         def post(frappe, doc, entries, projected, native, **options):
+            # Resolve ERPNext's writer inside the sale so the probe cannot
+            # change the shared parent's ERPNext import order.
+            from erpnext.stock import stock_ledger
+            from frappe.boot import get_additional_filters_from_hooks
+
             codes = frozenset(entry.item_code for entry in entries)
             warehouse = doc.set_warehouse
+            writer = stock_ledger.make_sl_entries
             if (
                 doc.doctype == "Sales Invoice"
                 and options.get("ledger_batch") is not None
                 and 2 <= len(codes) == len(entries) <= 200
                 and warehouse
                 and all(entry.warehouse == warehouse for entry in entries)
-                and stock_ledger.make_sl_entries is writer
+                and matches_stock_writer(writer)
                 and "=" not in get_additional_filters_from_hooks()
             ):
                 original = native

@@ -1,6 +1,7 @@
 """Test the lifetime and exact-key boundary of the combined resolver probe."""
 
 import json
+import sys
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -12,8 +13,23 @@ from probe_combined_cashier import ResolverSnapshot, read_bins
 from probe_compiled_fields import normalization_dispatcher
 from probe_item_document_batch import ItemDocumentReads, group_children
 from probe_ordered_stock_locks import OrderedReads, batch_input
-from probe_projected_bin_reads import fetch_reserved_stock, reservation_read_scope
+from probe_projected_bin_reads import (
+    create_application,
+    fetch_reserved_stock,
+    reservation_read_scope,
+)
 from probe_sql_read_template import BoundRead, compile_template, lookup_shape
+
+
+def test_bin_probe_factory_and_transfer_leave_erpnext_imports_to_the_application(monkeypatch):
+    template = Mock(return_value="transfer result")
+    monkeypatch.setitem(sys.modules, "erpnext.stock", None)
+    monkeypatch.setitem(sys.modules, "probe_sale_projection", SimpleNamespace(post_projected_stock=Mock()))
+    monkeypatch.setitem(sys.modules, "probe_projected_http", SimpleNamespace(request_kind=lambda _: "transfer"))
+    monkeypatch.setattr("probe_sql_read_template.create_application", lambda: template)
+    run = create_application()
+    assert run({}, None) == "transfer result"
+    template.assert_called_once_with({}, None)
 
 
 @given(st.lists(st.one_of(st.none(), st.decimals(allow_nan=False, allow_infinity=False)), min_size=2, max_size=12))
