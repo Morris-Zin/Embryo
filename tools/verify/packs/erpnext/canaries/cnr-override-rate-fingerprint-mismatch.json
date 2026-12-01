@@ -1,0 +1,8 @@
+{
+  "case_id": "cnr-override-rate-fingerprint-mismatch",
+  "description": "The sale fingerprint canonicalizes every other material field but omits the override-rate flag.",
+  "law_ids": [
+    "erpnext.idempotency_payload_completeness"
+  ],
+  "world": "erpnext.sale_fingerprint.omits_override_rate"
+}
