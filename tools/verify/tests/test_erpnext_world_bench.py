@@ -8,7 +8,7 @@ from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 TOOLS_DIR = Path(__file__).resolve().parents[2]
 if str(TOOLS_DIR) not in sys.path:
@@ -209,6 +209,24 @@ class BenchWorldTests(unittest.TestCase):
 		self.assertEqual(values["price_list_currency"], "MMK")
 		self.assertEqual(values["conversion_rate"], 1)
 		self.assertEqual(values["plc_conversion_rate"], 1)
+
+	def test_serial_repost_drains_only_its_local_file_link_cleanup(self):
+		self.world.reset()
+		method = "frappe.model.delete_doc.delete_dynamic_links"
+		cleanup = self.frappe.methods[method] = Mock()
+		payload = {"site": SITE, "method": method, "kwargs": {"doctype": "File", "name": "repost-data"}}
+		job = SimpleNamespace(
+			func_name="frappe.utils.background_jobs.execute_job", kwargs=payload, delete=Mock()
+		)
+		other_job = SimpleNamespace(
+			func_name=job.func_name, kwargs={**payload, "site": "verify-other.localhost"}, delete=Mock()
+		)
+		self.frappe.queue.jobs = [job, other_job]
+		self.world._settle_repost_cleanup(self.frappe)
+		cleanup.assert_called_once_with(doctype="File", name="repost-data")
+		self.assertEqual(self.frappe.db.commits, 1)
+		job.delete.assert_called_once()
+		other_job.delete.assert_not_called()
 
 	def test_failed_background_sale_invalidates_the_example(self):
 		self.world.reset()

@@ -84,6 +84,7 @@ RESET_DOCTYPES = (
 _POSTING_REQUEST = "Khitmee Sale Posting Request"
 _REPOST = "Repost Item Valuation"
 _REPOST_MODULE = "erpnext.stock.doctype.repost_item_valuation.repost_item_valuation"
+_DELETE_DYNAMIC_LINKS = "frappe.model.delete_doc.delete_dynamic_links"
 _VOUCHERS = "khitmee_ops.api.vouchers"
 _MAKE_RETURN = "erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return"
 _SUMMARY = "khitmee_ops.profit_summary"
@@ -455,6 +456,26 @@ class BenchWorld:
 			return doctype, name
 		raise KernelError(f"Unsupported operation: {type(op).__name__}")
 
+	def _settle_repost_cleanup(self, f) -> None:
+		queue = f.get_attr("frappe.utils.background_jobs.get_queue")("default")
+		for job in queue.jobs:
+			payload = job.kwargs
+			args = payload.get("kwargs") or {}
+			if (
+				job.func_name == "frappe.utils.background_jobs.execute_job"
+				and payload.get("site") == self.site
+				and payload.get("method") == _DELETE_DYNAMIC_LINKS
+				and isinstance(args, Mapping)
+				and set(args) == {"doctype", "name"}
+				and args["doctype"] == "File"
+				and isinstance(args["name"], str)
+			):
+				# Serial reposts delete their temporary attachment and enqueue
+				# link cleanup. This lane runs no default worker.
+				f.get_attr(_DELETE_DYNAMIC_LINKS)(**args)
+				f.db.commit()
+				job.delete()
+
 	def _settle_posting(self, f) -> None:
 		deadline = time.monotonic() + _POSTING_TIMEOUT
 		filters = {"company": self.company, "docstatus": 1, "status": ("in", ("Queued", "In Progress"))}
@@ -471,6 +492,7 @@ class BenchWorld:
 			if pending and not busy:
 				f.get_attr(f"{_REPOST_MODULE}.repost_entries")()
 				f.db.commit()
+				self._settle_repost_cleanup(f)
 			time.sleep(_POLL_INTERVAL)
 
 	@_in_sites_directory
