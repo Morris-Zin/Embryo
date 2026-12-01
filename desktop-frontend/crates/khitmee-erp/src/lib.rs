@@ -108,7 +108,7 @@ impl ErpClient {
             .json::<Value>()
             .unwrap_or_else(|_| json!({"error": "non-json ERP response"}));
         if !status.is_success() {
-            return Err(Box::new(ErpError(compact_error(&body))));
+            return Err(Box::new(ErpError(format!("HTTP {status}: {}", compact_error(&body)))));
         }
         Ok(body.get("message").cloned().unwrap_or(body))
     }
@@ -127,7 +127,7 @@ impl ErpClient {
             .json::<Value>()
             .unwrap_or_else(|_| json!({"error": "non-json ERP response"}));
         if !status.is_success() {
-            return Err(Box::new(ErpError(compact_error(&body))));
+            return Err(Box::new(ErpError(format!("HTTP {status}: {}", compact_error(&body)))));
         }
         Ok(body.get("message").cloned().unwrap_or(body))
     }
@@ -283,7 +283,7 @@ impl ErpClient {
             .json::<Value>()
             .unwrap_or_else(|_| json!({"error": "non-json ERP response"}));
         if !status.is_success() {
-            return Err(Box::new(ErpError(compact_error(&body))));
+            return Err(Box::new(ErpError(format!("HTTP {status}: {}", compact_error(&body)))));
         }
         Ok(body.get("data").cloned().unwrap_or(body))
     }
@@ -505,6 +505,12 @@ pub fn friendly_message(err: &(dyn Error + 'static)) -> String {
     friendly_erp_text(&err.to_string())
 }
 
+/// Returns true when an ERP failure indicates that the authenticated session is no longer valid.
+pub fn is_session_expired_error(err: &(dyn Error + 'static)) -> bool {
+    let text = err.to_string().to_ascii_lowercase();
+    text.contains("http 403") || text.contains("session expired") || text.contains("guest")
+}
+
 fn find_reqwest_error<'a>(
     mut err: &'a (dyn Error + 'static),
 ) -> Option<&'a reqwest::Error> {
@@ -695,6 +701,16 @@ mod friendly_message_tests {
     fn friendly_message_maps_compact_login_failure() {
         let err = ErpError("ERP login failed with HTTP 401".to_owned());
         assert_eq!(friendly_message(&err), "Wrong username or password");
+    }
+
+    #[test]
+    fn session_expiry_detects_http_403_and_guest() {
+        assert!(crate::is_session_expired_error(&ErpError(
+            "HTTP 403: forbidden".to_owned()
+        )));
+        assert!(crate::is_session_expired_error(&ErpError(
+            "Session expired (Guest)".to_owned()
+        )));
     }
 }
 

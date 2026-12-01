@@ -18,13 +18,42 @@ use crate::*;
 use chrono::Local;
 use khitmee_erp::report::ReportBuilderRequest;
 use khitmee_erp::workspace::{SessionInfo, WorkspacePage, WorkspaceSidebarItem};
-use khitmee_erp::{friendly_message, ErpClient};
+use khitmee_erp::{friendly_message, is_session_expired_error, ErpClient};
 use slint::{ComponentHandle, SharedString, Timer, TimerMode};
 use std::cell::RefCell;
 use std::env;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
+
+#[derive(Debug)]
+struct WorkspaceAsyncError {
+    message: String,
+    session_expired: bool,
+}
+
+fn workspace_async_error(err: &(dyn std::error::Error + 'static)) -> WorkspaceAsyncError {
+    WorkspaceAsyncError {
+        message: friendly_message(err),
+        session_expired: is_session_expired_error(err),
+    }
+}
+
+fn session_expired_error() -> WorkspaceAsyncError {
+    WorkspaceAsyncError {
+        message: "Session expired, please sign in again".to_owned(),
+        session_expired: true,
+    }
+}
+
+fn ensure_authenticated_session(client: &ErpClient) -> Result<(), WorkspaceAsyncError> {
+    match client.get_logged_user() {
+        Ok(user) if user.eq_ignore_ascii_case("Guest") => Err(session_expired_error()),
+        Ok(_) => Ok(()),
+        Err(err) if is_session_expired_error(err.as_ref()) => Err(session_expired_error()),
+        Err(_) => Ok(()),
+    }
+}
 
 enum WorkspaceAsyncMessage {
     Login {
@@ -35,11 +64,11 @@ enum WorkspaceAsyncMessage {
     },
     Sidebar {
         generation: u64,
-        result: Result<Vec<WorkspaceSidebarItem>, String>,
+        result: Result<Vec<WorkspaceSidebarItem>, WorkspaceAsyncError>,
     },
     WorkspacePage {
         generation: u64,
-        result: Result<WorkspacePage, String>,
+        result: Result<WorkspacePage, WorkspaceAsyncError>,
     },
 }
 
@@ -134,9 +163,10 @@ fn start_sidebar_async(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>)
     spawn_erp(
         app.as_weak(),
         move || {
+            ensure_authenticated_session(&client)?;
             client
                 .workspace_sidebar_items()
-                .map_err(|err| friendly_message(err.as_ref()))
+                .map_err(|err| workspace_async_error(err.as_ref()))
         },
         move |_app, result| {
             let _ = tx.send(WorkspaceAsyncMessage::Sidebar { generation, result });
@@ -161,19 +191,37 @@ fn start_workspace_page_async(
     spawn_erp(
         app.as_weak(),
         move || {
+            ensure_authenticated_session(&client)?;
             client
                 .workspace_desktop_page(&workspace_name)
                 .map(|mut page| {
                     WorkspaceController::hydrate_workspace_page(&client, &mut page);
                     page
                 })
-                .map_err(|err| friendly_message(err.as_ref()))
+                .map_err(|err| workspace_async_error(err.as_ref()))
         },
         move |_app, result| {
             let _ = tx.send(WorkspaceAsyncMessage::WorkspacePage { generation, result });
         },
     );
     Ok(())
+}
+
+fn force_session_expired(
+    app: &AppWindow,
+    state: &Rc<RefCell<PilotState>>,
+    desk: &Rc<RefCell<FullDeskControllers>>,
+) {
+    {
+        let mut desk_ref = desk.borrow_mut();
+        desk_ref
+            .workspace
+            .expire_local_session("Session expired, please sign in again");
+        sync_login_to_ui(app, &desk_ref);
+        sync_workspace_to_ui(app, &desk_ref);
+    }
+    state.borrow_mut().erp_client = None;
+    app.set_current_screen(8);
 }
 
 fn handle_workspace_async_message(
@@ -212,16 +260,32 @@ fn handle_workspace_async_message(
             }
         }
         WorkspaceAsyncMessage::Sidebar { generation, result } => {
+            let mut expired = false;
             let outcome = {
                 let mut desk_ref = desk.borrow_mut();
                 if !desk_ref.workspace_generation.is_current(generation) {
                     return;
                 }
-                let outcome = desk_ref.workspace.finish_load_sidebar(result);
-                sync_workspace_to_ui(app, &desk_ref);
-                outcome
+                let result = match result {
+                    Ok(items) => Ok(items),
+                    Err(err) => {
+                        expired = err.session_expired;
+                        Err(err.message)
+                    }
+                };
+                if expired {
+                    None
+                } else {
+                    let outcome = desk_ref.workspace.finish_load_sidebar(result);
+                    sync_workspace_to_ui(app, &desk_ref);
+                    Some(outcome)
+                }
             };
-            if outcome.is_ok() {
+            if expired {
+                force_session_expired(app, state, desk);
+                return;
+            }
+            if outcome.is_some_and(|outcome| outcome.is_ok()) {
                 let active = desk.borrow().workspace.workspace.active_workspace.clone();
                 if !active.is_empty() {
                     let _ = start_workspace_page_async(app, desk, &active);
@@ -230,13 +294,28 @@ fn handle_workspace_async_message(
             }
         }
         WorkspaceAsyncMessage::WorkspacePage { generation, result } => {
-            let mut desk_ref = desk.borrow_mut();
-            if !desk_ref.workspace_generation.is_current(generation) {
-                return;
+            let mut expired = false;
+            {
+                let mut desk_ref = desk.borrow_mut();
+                if !desk_ref.workspace_generation.is_current(generation) {
+                    return;
+                }
+                let result = match result {
+                    Ok(page) => Ok(page),
+                    Err(err) => {
+                        expired = err.session_expired;
+                        Err(err.message)
+                    }
+                };
+                if !expired {
+                    let _ = desk_ref.workspace.finish_select_workspace(result);
+                    sync_workspace_to_ui(app, &desk_ref);
+                    sync_awesomebar_to_ui(app, &desk_ref);
+                }
             }
-            let _ = desk_ref.workspace.finish_select_workspace(result);
-            sync_workspace_to_ui(app, &desk_ref);
-            sync_awesomebar_to_ui(app, &desk_ref);
+            if expired {
+                force_session_expired(app, state, desk);
+            }
         }
     }
 }
@@ -1039,32 +1118,18 @@ pub fn bind_full_desk_callbacks(
     });
     app.on_login_submitted({
         let app = app.as_weak();
-        let state = state.clone();
         let desk = desk.clone();
         move || {
             let app = app.unwrap();
-            let mut desk_ref = desk.borrow_mut();
-            desk_ref.workspace.login.server_url = app.get_login_server_url().to_string();
-            desk_ref.workspace.login.username = app.get_login_username().to_string();
-            desk_ref.workspace.login.password = app.get_login_password().to_string();
-            desk_ref.workspace.login.remember_server = app.get_login_remember_server();
-            match desk_ref.workspace.submit_login() {
-                Ok(_session) => {
-                    if let Some(c) = desk_ref.workspace.client().cloned() {
-                        state.borrow_mut().erp_client = Some(c);
-                    }
-                    let _ = desk_ref.workspace.load_sidebar();
-                    if !desk_ref.workspace.workspace.active_workspace.is_empty() {
-                        let active = desk_ref.workspace.workspace.active_workspace.clone();
-                        let _ = desk_ref.workspace.select_workspace(&active);
-                    }
-                    sync_login_to_ui(&app, &desk_ref);
-                    sync_workspace_to_ui(&app, &desk_ref);
-                    app.set_current_screen(9);
-                }
-                Err(_) => {
-                    sync_login_to_ui(&app, &desk_ref);
-                }
+            {
+                let mut desk_ref = desk.borrow_mut();
+                desk_ref.workspace.login.server_url = app.get_login_server_url().to_string();
+                desk_ref.workspace.login.username = app.get_login_username().to_string();
+                desk_ref.workspace.login.password = app.get_login_password().to_string();
+                desk_ref.workspace.login.remember_server = app.get_login_remember_server();
+            }
+            if start_login_async(&app, &desk).is_err() {
+                sync_login_to_ui(&app, &desk.borrow());
             }
         }
     });

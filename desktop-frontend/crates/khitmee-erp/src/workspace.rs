@@ -174,7 +174,7 @@ impl ErpClient {
             .json::<Value>()
             .unwrap_or_else(|_| json!({ "error": "non-json login response" }));
         if !status.is_success() {
-            return Err(Box::new(ErpError(compact_error(&body))));
+            return Err(Box::new(ErpError(format!("HTTP {status}: {}", compact_error(&body)))));
         }
 
         let full_name = body
@@ -224,7 +224,7 @@ impl ErpClient {
             .json::<Value>()
             .unwrap_or_else(|_| json!({ "error": "non-json ERP response" }));
         if !status.is_success() {
-            return Err(Box::new(ErpError(compact_error(&body))));
+            return Err(Box::new(ErpError(format!("HTTP {status}: {}", compact_error(&body)))));
         }
         let user = body
             .get("message")
@@ -256,7 +256,7 @@ impl ErpClient {
             let body = response
                 .json::<Value>()
                 .unwrap_or_else(|_| json!({ "error": format!("HTTP {status}") }));
-            return Err(Box::new(ErpError(compact_error(&body))));
+            return Err(Box::new(ErpError(format!("HTTP {status}: {}", compact_error(&body)))));
         }
         Ok(())
     }
@@ -513,7 +513,7 @@ pub fn parse_workspace_page(page_name: &str, payload: &Value) -> WorkspacePage {
                 .get("value")
                 .map(parse_number_card_value)
                 .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "—".to_owned());
+                .unwrap_or_else(|| "â€”".to_owned());
             Some(WorkspaceNumberCard {
                 name: resolved_name.clone(),
                 label: if label.is_empty() {
@@ -765,7 +765,7 @@ pub fn parse_global_search_results(payload: &Value) -> Vec<AwesomebarResult> {
                 doctype.clone()
             } else {
                 let snippet: String = content.chars().take(72).collect();
-                format!("{doctype} · {snippet}")
+                format!("{doctype} Â· {snippet}")
             };
             let rank = entry.get("rank").and_then(Value::as_f64).unwrap_or(0.0);
             Some(AwesomebarResult {
@@ -1052,7 +1052,7 @@ mod tests {
         let local = vec![
             AwesomebarResult {
                 title: "Stock Entry".to_owned(),
-                subtitle: "DocType · Stock".to_owned(),
+                subtitle: "DocType Â· Stock".to_owned(),
                 kind: AwesomebarResultKind::DocType,
                 route_type: "List".to_owned(),
                 doctype: "Stock Entry".to_owned(),
@@ -1061,7 +1061,7 @@ mod tests {
             },
             AwesomebarResult {
                 title: "Sales Invoice".to_owned(),
-                subtitle: "DocType · Accounts".to_owned(),
+                subtitle: "DocType Â· Accounts".to_owned(),
                 kind: AwesomebarResultKind::DocType,
                 route_type: "List".to_owned(),
                 doctype: "Sales Invoice".to_owned(),

@@ -217,6 +217,15 @@ impl WorkspaceController {
         result
     }
 
+    pub fn expire_local_session(&mut self, message: &str) {
+        self.client = None;
+        self.login.mark_logged_out();
+        self.login.error_message = message.to_owned();
+        self.workspace = WorkspaceState::default();
+        self.workspace.error_message = message.to_owned();
+        self.awesomebar.close_palette();
+    }
+
     pub fn begin_load_sidebar(&mut self) -> Result<ErpClient, String> {
         let Some(client) = self.client.as_ref() else {
             let message = "Cannot load workspaces before login".to_owned();
@@ -272,7 +281,7 @@ impl WorkspaceController {
     pub fn hydrate_workspace_page(client: &ErpClient, page: &mut WorkspacePage) {
         // Hydrate live number card values and shortcut counts when available.
         for card in &mut page.number_cards {
-            if card.value_text == "—" || card.value_text.is_empty() {
+            if card.value_text == "â€”" || card.value_text.is_empty() {
                 if let Ok(live) = client.workspace_number_card_value(
                     &card.name,
                     Some(&card.document_type),
