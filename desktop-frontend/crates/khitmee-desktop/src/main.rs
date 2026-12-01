@@ -5621,9 +5621,20 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
     app.set_frappe_show_submit_banner(show_submit_banner);
     let intro_text = frappe_form_intro_text(&meta, &document).unwrap_or_default();
     app.set_frappe_banner_text(intro_text.clone().into());
-    app.set_frappe_primary_action_text(if show_submit_banner { "Submit" } else { "Save" }.into());
+    let show_cancel_action = frappe_boolish(meta.get("is_submittable"))
+        && document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) == 1;
+    app.set_frappe_primary_action_text(
+        if show_submit_banner {
+            "Submit"
+        } else if show_cancel_action {
+            "Cancel"
+        } else {
+            "Save"
+        }
+        .into(),
+    );
     let form_js_save_disabled = frappe_form_js_save_disabled(&meta, &document);
-    app.set_frappe_show_primary_action(form_can_write && !form_js_disabled && !form_js_save_disabled);
+    app.set_frappe_show_primary_action(form_can_write && !form_js_disabled && (!form_js_save_disabled || show_cancel_action));
     app.set_frappe_show_form_sidebar(!single_column_form);
     let form_banner_offset = if show_submit_banner || !intro_text.is_empty() { 42.0 } else { 0.0 };
     let mut tabs: Vec<FrappeFormTab> = Vec::new();
@@ -7359,7 +7370,18 @@ fn main() -> Result<(), slint::PlatformError> {
                     frappe_boolish(meta.get("is_submittable"))
                         && document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) == 0
                 });
-            let result = if is_submit {
+            let is_cancel = state
+                .frappe_metadata
+                .get(&doctype)
+                .and_then(|payload| frappe_root_meta(payload, &doctype))
+                .is_some_and(|meta| {
+                    frappe_boolish(meta.get("is_submittable"))
+                        && document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) == 1
+                });
+            let result = if is_cancel {
+                let name = document.get("name").and_then(|value| value.as_str()).unwrap_or_default();
+                client.cancel_document(&doctype, name)
+            } else if is_submit {
                 client.submit_document(&document)
             } else {
                 client.save_document(&document)

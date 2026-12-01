@@ -285,6 +285,13 @@ impl ErpClient {
         self.post_method("frappe.client.submit", &json!({ "doc": doc.to_string() }))
     }
 
+    pub fn cancel_document(&self, doctype: &str, name: &str) -> ErpResult<Value> {
+        self.post_method(
+            "frappe.client.cancel",
+            &json!({ "doctype": doctype, "name": name }),
+        )
+    }
+
     pub fn save_sales_invoice(&self, doc: &Value) -> ErpResult<Value> {
         self.post_method("frappe.client.save", &json!({ "doc": doc.to_string() }))
     }
