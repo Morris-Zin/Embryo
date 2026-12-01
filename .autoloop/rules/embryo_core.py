@@ -1142,6 +1142,63 @@ def rule_no_silent_zero_coercion_in_ledgers(file_map: FileMap) -> list[Violation
     return violations
 
 
+
+def rule_frappe_list_shared_flex_geometry(file_map: FileMap) -> list[Violation]:
+    """Prevent detached Rust/Slint list-row geometry regressions.
+
+    Frappe's header checkbox, subject label, row checkbox and row subject are
+    inside the same subject column in a shared flex row. Native layout must be
+    owned by reusable Slint row primitives, never by separately hard-coded Rust
+    coordinates.
+    """
+    rule_id = "frappe-list-shared-flex-geometry"
+    violations: list[Violation] = []
+    main_path = "desktop-frontend/crates/khitmee-desktop/src/main.rs"
+    ui_path = "desktop-frontend/crates/khitmee-desktop/ui/frappe.slint"
+    if main_path not in file_map and ui_path not in file_map:
+        return violations
+    main = (file_map.get(main_path) or b"").decode("utf-8", errors="replace")
+    ui = (file_map.get(ui_path) or b"").decode("utf-8", errors="replace")
+    for token in ("frappe_column_layout", "first_text_x", "level_left_width = 704"):
+        line = main[: main.find(token)].count("\n") + 1 if token in main else 1
+        if token in main:
+            violations.append(_v(rule_id, main_path, line, f"detached absolute list geometry {token!r}; use shared Slint flex row primitives"))
+    for token in ("row-index * 40px", "cell.row-index * 40px", "root.rows.length * 40px"):
+        line = ui[: ui.find(token)].count("\n") + 1 if token in ui else 1
+        if token in ui:
+            violations.append(_v(rule_id, ui_path, line, f"obsolete detached 40px row pitch {token!r}; Frappe rows use shared 41px pitch"))
+    for token in ("function column-x", "level-left-width", "right-rail-width", "row-inset", "row-index * 41px", "cell.row-index * 41px", "width-at", "natural-row-width", "right-rail-x"):
+        if token not in ui:
+            violations.append(_v(rule_id, ui_path, 1, f"missing shared list flex geometry primitive {token!r}"))
+    for token in ("frappe_metadata_width", "frappe_boot_user_can", "hide_empty_read_only_fields", "set_frappe_show_add", "frappe_currency_symbol_for_field", "frappe_parse_list_js", "frappe_execute_list_formatter", "frappe_tab_has_visible_content", "frappe_meta_is_tree_view", "frappe_form_js_hidden_fields"):
+        if token not in main:
+            violations.append(_v(rule_id, main_path, 1, f"missing generic list/form permission or width hook {token!r}"))
+    return violations
+
+def rule_frappe_tree_view_metadata_architecture(file_map: FileMap) -> list[Violation]:
+    """Keep tree views metadata-driven instead of rendering trees as lists."""
+    rule_id = "frappe-tree-metadata-architecture"
+    violations: list[Violation] = []
+    main_path = "desktop-frontend/crates/khitmee-desktop/src/main.rs"
+    ui_path = "desktop-frontend/crates/khitmee-desktop/ui/frappe.slint"
+    proof_path = "desktop-frontend/tools/prove_frappe_generalization.py"
+    main = (file_map.get(main_path) or b"").decode("utf-8", errors="replace")
+    ui = (file_map.get(ui_path) or b"").decode("utf-8", errors="replace")
+    if main_path not in file_map and ui_path not in file_map and proof_path not in file_map:
+        return violations
+    proof = (file_map.get(proof_path) or b"").decode("utf-8", errors="replace")
+    for token in ("frappe_meta_is_tree", "default_view", "append_frappe_tree_nodes", "is_root"):
+        if token not in main:
+            violations.append(_v(rule_id, main_path, 1, f"missing metadata-driven tree hook {token!r}"))
+    for token in ("FrappeTreeView", "FrappeTreeNode", "toggle-node"):
+        if token not in ui:
+            violations.append(_v(rule_id, ui_path, 1, f"missing reusable tree primitive {token!r}"))
+    for token in ("tree_ancestor_chain", "treeShellPresent", "backToTreeRestoresNode"):
+        if token not in proof:
+            violations.append(_v(rule_id, proof_path, 1, f"missing tree regression verification hook {token!r}"))
+    return violations
+
+
 def rule_autoloop_skill_parity_and_optin(file_map: FileMap) -> list[Violation]:
     """Rule 7: Verify synced SKILL.md byte-parity, LF without BOM, and disable-model-invocation: true."""
     rule_id = "autoloop-skill-parity-and-optin"
@@ -1200,4 +1257,6 @@ RULES = [
     ("no-webview-in-native-desktop", rule_no_webview_in_native_desktop),
     ("no-silent-zero-coercion-in-ledgers", rule_no_silent_zero_coercion_in_ledgers),
     ("autoloop-skill-parity-and-optin", rule_autoloop_skill_parity_and_optin),
+    ("frappe-list-shared-flex-geometry", rule_frappe_list_shared_flex_geometry),
+    ("frappe-tree-metadata-architecture", rule_frappe_tree_view_metadata_architecture),
 ]

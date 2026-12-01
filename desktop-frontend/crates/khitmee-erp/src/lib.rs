@@ -1,7 +1,7 @@
 use reqwest::blocking::Client;
-use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::{json, Value};
 use std::error::Error;
+use std::sync::{Arc, RwLock};
 use std::fmt::{Display, Formatter};
 
 #[derive(Debug)]
@@ -21,6 +21,7 @@ type ErpResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 pub struct ErpClient {
     base_url: String,
     client: Client,
+    csrf_token: Arc<RwLock<Option<String>>>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -42,18 +43,6 @@ impl ErpClient {
             ))
             .json(&json!({"usr": username, "pwd": password}))
             .send()?;
-        let csrf = response
-            .headers()
-            .get_all(reqwest::header::SET_COOKIE)
-            .iter()
-            .filter_map(|value| value.to_str().ok())
-            .find_map(|cookie| {
-                cookie
-                    .split(';')
-                    .next()?
-                    .strip_prefix("csrf_token=")
-                    .map(str::to_owned)
-            });
         if !response.status().is_success() {
             return Err(Box::new(ErpError(format!(
                 "ERP login failed with HTTP {}",
@@ -61,14 +50,11 @@ impl ErpClient {
             ))));
         }
         let base_url = base_url.trim_end_matches('/').to_owned();
-        let mut headers = HeaderMap::new();
-        if let Some(csrf) = csrf {
-            headers.insert("X-Frappe-CSRF-Token", HeaderValue::from_str(&csrf)?);
-        }
-        let client = Client::builder()
-            .cookie_store(true)
-            .default_headers(headers)
-            .build()?;
+        // Frappe rotates/validates CSRF tokens in a browser-specific way. Reusing the
+        // first token as a static default header makes subsequent POSTs fail with
+        // CSRFTokenError; cookie-authenticated API calls are accepted without that
+        // stale header.
+        let client = Client::builder().cookie_store(true).build()?;
         // Re-login through the CSRF-aware client so its cookie jar is authoritative for calls.
         let response = client
             .post(format!("{base_url}/api/method/login"))
@@ -80,15 +66,22 @@ impl ErpClient {
                 response.status()
             ))));
         }
-        Ok(Self { base_url, client })
+        Ok(Self {
+            base_url,
+            client,
+            csrf_token: Arc::new(RwLock::new(None)),
+        })
     }
 
     pub fn post_method(&self, endpoint: &str, payload: &Value) -> ErpResult<Value> {
-        let response = self
+        let mut request = self
             .client
             .post(format!("{}/api/method/{endpoint}", self.base_url))
-            .json(payload)
-            .send()?;
+            .json(payload);
+        if let Some(token) = self.csrf_token.read().ok().and_then(|token| token.clone()) {
+            request = request.header("X-Frappe-CSRF-Token", token);
+        }
+        let response = request.send()?;
         let status = response.status();
         let body = response
             .json::<Value>()
@@ -97,6 +90,23 @@ impl ErpClient {
             return Err(Box::new(ErpError(compact_error(&body))));
         }
         Ok(body.get("message").cloned().unwrap_or(body))
+    }
+
+    pub fn app_html(&self) -> ErpResult<String> {
+        let response = self.client.get(format!("{}/app", self.base_url)).send()?;
+        if !response.status().is_success() {
+            return Err(Box::new(ErpError(format!(
+                "ERP desk boot page failed with HTTP {}",
+                response.status()
+            ))));
+        }
+        let html = response.text()?;
+        if let Some(token) = extract_csrf_token(&html) {
+            if let Ok(mut slot) = self.csrf_token.write() {
+                *slot = Some(token);
+            }
+        }
+        Ok(html)
     }
 
     pub fn sync_catalog(
@@ -115,6 +125,107 @@ impl ErpClient {
                 "customer": customer.unwrap_or(""),
             }),
         )
+    }
+
+    pub fn asset_text(&self, path: &str) -> ErpResult<String> {
+        let path = path.trim_start_matches('/');
+        let response = self.client.get(format!("{}/{}", self.base_url, path)).send()?;
+        if !response.status().is_success() {
+            return Err(Box::new(ErpError(format!(
+                "ERP asset {path} failed with HTTP {}",
+                response.status()
+            ))));
+        }
+        Ok(response.text()?)
+    }
+
+    pub fn doctype_metadata(&self, doctype: &str) -> ErpResult<Value> {
+        self.post_method(
+            "frappe.desk.form.load.getdoctype",
+            &json!({ "doctype": doctype }),
+        )
+    }
+
+    pub fn document_count(&self, doctype: &str, filters: &[(String, String)]) -> ErpResult<i64> {
+        let filters = json!(filters
+            .iter()
+            .filter(|(_, value)| !value.trim().is_empty())
+            .map(|(field, value)| json!([doctype, field, "like", format!("%{}%", value.trim())]))
+            .collect::<Vec<_>>());
+        self.document_count_raw(doctype, filters)
+    }
+
+    pub fn document_count_raw(&self, doctype: &str, filters: Value) -> ErpResult<i64> {
+        let payload = self.post_method(
+            "frappe.desk.reportview.get_count",
+            &json!({ "doctype": doctype, "filters": filters }),
+        )?;
+        Ok(payload.as_i64().unwrap_or(0))
+    }
+
+    pub fn document_list(
+        &self,
+        doctype: &str,
+        fieldnames: &[String],
+        filters: &[(String, String)],
+        start: usize,
+        limit: usize,
+        order_by: &str,
+    ) -> ErpResult<Value> {
+        let filters = json!(filters
+            .iter()
+            .filter(|(_, value)| !value.trim().is_empty())
+            .map(|(field, value)| json!([doctype, field, "like", format!("%{}%", value.trim())]))
+            .collect::<Vec<_>>());
+        self.document_list_raw(doctype, fieldnames, filters, start, limit, order_by)
+    }
+
+    pub fn document_list_raw(
+        &self,
+        doctype: &str,
+        fieldnames: &[String],
+        filters: Value,
+        start: usize,
+        limit: usize,
+        order_by: &str,
+    ) -> ErpResult<Value> {
+        let fields = std::iter::once("name".to_owned())
+            .chain(fieldnames.iter().cloned())
+            .map(|field| format!("`tab{}`.`{}`", doctype, field))
+            .collect::<Vec<_>>();
+        self.post_method(
+            "frappe.desk.reportview.get",
+            &json!({
+                "doctype": doctype,
+                "fields": fields,
+                "filters": filters,
+                "order_by": order_by,
+                "start": start,
+                "page_length": limit,
+                "view": "List",
+                "with_comment_count": true
+            }),
+        )
+    }
+
+    pub fn get_document(&self, doctype: &str, name: &str) -> ErpResult<Value> {
+        let response = self
+            .client
+            .get(format!(
+                "{}/api/resource/{}/{}",
+                self.base_url,
+                percent_encode(doctype),
+                percent_encode(name)
+            ))
+            .send()?;
+        let status = response.status();
+        let body = response
+            .json::<Value>()
+            .unwrap_or_else(|_| json!({"error": "non-json ERP response"}));
+        if !status.is_success() {
+            return Err(Box::new(ErpError(compact_error(&body))));
+        }
+        Ok(body.get("data").cloned().unwrap_or(body))
     }
 
     pub fn sales_invoice_list(
@@ -163,6 +274,21 @@ impl ErpClient {
                 "doctype": "Sales Invoice",
                 "name": name,
             }),
+        )
+    }
+
+    pub fn save_document(&self, doc: &Value) -> ErpResult<Value> {
+        self.post_method("frappe.client.save", &json!({ "doc": doc.to_string() }))
+    }
+
+    pub fn submit_document(&self, doc: &Value) -> ErpResult<Value> {
+        self.post_method("frappe.client.submit", &json!({ "doc": doc.to_string() }))
+    }
+
+    pub fn cancel_document(&self, doctype: &str, name: &str) -> ErpResult<Value> {
+        self.post_method(
+            "frappe.client.cancel",
+            &json!({ "doctype": doctype, "name": name }),
         )
     }
 
@@ -271,6 +397,29 @@ impl ErpClient {
         )
     }
 }
+
+fn extract_csrf_token(html: &str) -> Option<String> {
+    for marker in ["frappe.csrf_token = \"", "window.csrf_token = \""] {
+        if let Some(start) = html.find(marker) {
+            let rest = &html[start + marker.len()..];
+            if let Some(end) = rest.find('"') {
+                return Some(rest[..end].to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn percent_encode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (byte as char).to_string(),
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
 
 fn compact_error(body: &Value) -> String {
     for key in ["_error_message", "exception", "message"] {
