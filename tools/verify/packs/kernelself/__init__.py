@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from verify.packs.kernelself import laws as _laws
 from verify.packs.kernelself.canaries import canaries
-from verify.packs.kernelself.laws import LAW_IDS, register_laws
 from verify.packs.kernelself.worlds import HONEST, KernelWorld
+
+LAW_IDS = _laws.LAW_IDS
 
 DEFECTIVE_WORLDS = (
 	"aggregate-missing-pass",
@@ -29,7 +31,7 @@ def register(registry) -> None:
 	registry.register_world("kernelself", lambda: KernelWorld(HONEST))
 	for variant in DEFECTIVE_WORLDS:
 		registry.register_world(f"kernelself.{variant}", lambda variant=variant: KernelWorld(variant))
-	register_laws(registry)
+	_laws.register(registry)
 
 
 __all__ = ["DEFECTIVE_WORLDS", "LAW_IDS", "canaries", "register"]
