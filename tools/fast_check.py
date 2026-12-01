@@ -1241,10 +1241,9 @@ def check(root):
 
 		def tools_suite():
 			assert_tests_ran("tools", run(unittest_parallel_command(root), root))
-
-		def verify_suite():
-			# Separate invocation (own -t tools import root, own timeout) running
-			# alongside the shared tools suite so it does not extend the critical path.
+			# Separate invocation (own -t tools import root, own timeout). It runs after
+			# the shared tools suite rather than alongside it: a third concurrent
+			# suite starved the tools run past its timeout on 4-vCPU CI runners.
 			assert_tests_ran(
 				"tools/verify",
 				run(
@@ -1257,8 +1256,8 @@ def check(root):
 			# every run; offline packs only, so this stays in the edit tier.
 			run(verify_kernel_self_check_command(root), root, timeout=TOOLS_VERIFY_TEST_TIMEOUT)
 
-		with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-			futures = [pool.submit(serial_suites), pool.submit(tools_suite), pool.submit(verify_suite)]
+		with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+			futures = [pool.submit(serial_suites), pool.submit(tools_suite)]
 			for future in concurrent.futures.as_completed(futures):
 				future.result()
 

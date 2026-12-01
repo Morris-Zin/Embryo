@@ -114,7 +114,9 @@ def reuse_or_run(
 
 	key_digest = law_key_digest(spec, tier, key)
 	cached = store.get(key_digest)
-	if cached is not None and _reusable_pass(spec, cached):
+	# The law-id match is also inside _reusable_pass; it is spelled out here so
+	# the reuse guard stays visible (and checked by the verify-reuse-cached-law-matches rule).
+	if cached is not None and cached.law_id in (spec.id, spec.qualified_id) and _reusable_pass(spec, cached):
 		return replace(cached, fresh=False)
 
 	result = run()
