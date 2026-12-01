@@ -8,12 +8,67 @@ from unittest.mock import Mock
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-
 from probe_combined_cashier import ResolverSnapshot, read_bins
 from probe_compiled_fields import normalization_dispatcher
 from probe_item_document_batch import ItemDocumentReads, group_children
 from probe_ordered_stock_locks import OrderedReads, batch_input
+from probe_projected_bin_reads import fetch_reserved_stock, reservation_read_scope
 from probe_sql_read_template import BoundRead, compile_template, lookup_shape
+
+
+@given(st.lists(st.one_of(st.none(), st.decimals(allow_nan=False, allow_infinity=False)), min_size=2, max_size=12))
+def test_bin_batch_keeps_native_values_and_falls_back_on_ambiguous_coordinates(values):
+    codes = frozenset(f"item-{i}" for i in range(len(values)))
+    rows = [(f"bin-{i}", f"item-{i}", "Store", value) for i, value in enumerate(values)]
+    cursor = Mock(return_value=tuple(reversed(rows)))
+    result = fetch_reserved_stock(cursor, codes, "Store")
+    assert result == {f"bin-{i}": value for i, value in enumerate(values)}
+    assert all(result[f"bin-{i}"] is value for i, value in enumerate(values))
+    assert cursor.call_args.args[1] == (tuple(sorted(codes)), "Store", len(codes) + 1)
+
+    for invalid in (
+        ("bin-0", "Item-0", "Store", values[0]),
+        ("bin-0", "item-0", "Store ", values[0]),
+        ("bin-1", "item-0", "Store", values[0]),
+    ):
+        cursor.return_value = rows[1:] + [invalid]
+        assert fetch_reserved_stock(cursor, codes, "Store") == {}
+
+
+def test_bin_batch_is_scoped_to_the_writer_and_invalidated_by_sql_changes():
+    sql = Mock(side_effect=[
+        (("REPEATABLE-READ", 0),),
+        (("bin-A", "A", "Store", Decimal(0)),),
+        (),
+    ])
+    get_value = Mock(return_value=Decimal(0))
+    db = SimpleNamespace(
+        db_type="mariadb", sql=sql, get_value=get_value, transaction_writes=0,
+        begin=Mock(), commit=Mock(), rollback=Mock(),
+    )
+    frappe = SimpleNamespace(
+        local=SimpleNamespace(db=db), session=SimpleNamespace(user="cashier"), flags={},
+    )
+    counts = {"queries": 0, "reads": 0}
+
+    def unrelated():
+        return db.get_value("Bin", "bin-A", "reserved_stock")
+
+    def native():
+        assert unrelated() == Decimal(0)
+        assert db.get_value("Bin", "bin-A", "reserved_stock") == Decimal(0)
+        assert counts == {"queries": 1, "reads": 1}
+        db.sql("SET @probe = 1")
+        get_value.return_value = Decimal(1)
+        return db.get_value("Bin", "bin-A", "reserved_stock")
+
+    assert reservation_read_scope(
+        frappe, native.__code__, {"A", "B"}, "Store", True, counts, native
+    ) == Decimal(1)
+    assert counts == {"queries": 1, "reads": 1}
+    assert get_value.call_count == 3
+    assert db.get_value is get_value
+    assert db.sql is sql
 
 
 def test_compiled_fields_routes_ineligible_docs_without_repeating_failures():
