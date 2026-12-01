@@ -26,6 +26,7 @@ from verify.packs.erpnext.protocol import (
 )
 
 ZERO = Decimal(0)
+CURRENCY_PRECISION = Decimal("0.01")
 ONE_HUNDRED = Decimal(100)
 DEBTORS_ACCOUNT = "Debtors"
 INCOME_ACCOUNT = "Income"
@@ -563,7 +564,10 @@ class ModelWorld:
 		return _safe_divide(original_cost, original_qty)
 
 	def _cost_amount(self, qty: Decimal, rate: Decimal) -> Decimal:
-		return qty * rate
+		# ERPNext rounds stock_value_difference to currency precision, and the GL
+		# posts those rounded amounts. Without this, unrounded moving-average
+		# quotients leave Decimal context residue (~1E-26) between ledger and GL.
+		return (qty * rate).quantize(CURRENCY_PRECISION)
 
 	def _gl_cost_amount(self, cost: Decimal) -> Decimal:
 		return cost
