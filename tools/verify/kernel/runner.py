@@ -12,13 +12,14 @@ and injected ledgers must implement the S2 ``CoverageLedger`` API.
 from __future__ import annotations
 
 import json
+import shlex
 import time
 from builtins import ExceptionGroup
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import hypothesis
-from hypothesis import HealthCheck, given, seed, settings
+from hypothesis import HealthCheck, Phase, given, seed, settings
 from hypothesis import errors as hypothesis_errors
 from hypothesis import strategies as st
 
@@ -240,6 +241,7 @@ def _run_generated(
 	*,
 	seed_value: int,
 	example_count: int,
+	phases: Sequence[Phase] | None,
 	budget_s: float | None,
 	start: float,
 ) -> tuple[str, Any]:
@@ -313,6 +315,7 @@ def _run_generated(
 				deadline=None,
 				database=None,
 				derandomize=False,
+				phases=settings.default.phases if phases is None else phases,
 				suppress_health_check=[HealthCheck.too_slow],
 			)(given(st.data())(execute_example))
 		)
@@ -352,8 +355,10 @@ def run_law(
 	world_factory: Callable[[], Any],
 	*,
 	tier: Tier,
+	pack: str | None = None,
 	seed: int = 0,
 	max_examples: int | None = None,
+	phases: Sequence[Phase] | None = None,
 	budget_s: float | None = None,
 	fixtures: Sequence[Any] = (),
 	context_cls: type[Any] | None = None,
@@ -361,6 +366,8 @@ def run_law(
 ) -> LawResult:
 	"""Run one law and return its terminal result.
 
+	Pass the registered ``pack`` to include a CLI replay command on failure.
+	``phases`` overrides Hypothesis phases for this law only.
 	``context_cls`` and ``ledger_cls`` are dependency-injection hooks for tests.
 	They default to the real S2 classes, imported lazily only when needed.
 	"""
@@ -424,6 +431,7 @@ def run_law(
 				context_cls,
 				seed_value=seed,
 				example_count=example_count,
+				phases=phases,
 				budget_s=budget_s,
 				start=start,
 			)
@@ -442,13 +450,18 @@ def run_law(
 			detail = failure_detail or _compact_json({"law_id": spec.id, "drawn": failing_drawn})
 		except Exception as exc:
 			return _result(spec, Outcome.ERROR, ledger, start, detail=f"counterexample encoding: {exc}")
+		replay = None
+		if pack is not None:
+			replay = shlex.join(
+				["python", "tools/verify", "replay", "--pack", pack, "--tier", tier.value, "--law", spec.id, "--seed", str(seed)]
+			)
 		return _result(
 			spec,
 			Outcome.FAIL,
 			ledger,
 			start,
 			counterexample=counterexample,
-			replay=f"python tools/verify replay --law {spec.id} --seed {seed}",
+			replay=replay,
 			detail=detail,
 		)
 	if status == "budget" or _budget_exceeded(start, budget_s):
@@ -478,6 +491,7 @@ def run_laws(
 	registry: Any,
 	tier: Tier,
 	*,
+	packs_by_law: Mapping[str, str] | None = None,
 	seed: int = 0,
 	fixtures: Sequence[Any] = (),
 	budget_s: float | None = None,
@@ -491,6 +505,7 @@ def run_laws(
 	``SKIPPED`` result rather than omitted, preserving frozen-ID accounting.
 	``budget_s`` is treated as a budget for the whole run, with the remaining
 	time handed to each law.
+	``packs_by_law`` supplies the registering pack for each law's replay command.
 	"""
 
 	required_ids = tuple(sorted(registry.freeze(tier)))
@@ -531,6 +546,7 @@ def run_laws(
 				spec,
 				world_factory,
 				tier=tier,
+				pack=None if packs_by_law is None else packs_by_law.get(law_id),
 				seed=seed,
 				budget_s=remaining_budget,
 				fixtures=fixtures,

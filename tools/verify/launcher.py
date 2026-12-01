@@ -135,14 +135,18 @@ def _write_result_verdict(out_path: Path, required_ids: tuple[str, ...], results
 	_write_text(out_path, verdict_to_json(aggregate(required_ids, results, tier=tier)))
 
 
-def _load_registry_catching(registry: Registry, packs: tuple[str, ...]) -> tuple[str, ...]:
+def _load_registry_catching(registry: Registry, packs: tuple[str, ...]) -> tuple[tuple[str, ...], dict[str, str]]:
 	errors = []
+	packs_by_law: dict[str, str] = {}
 	for pack in packs:
 		try:
 			registry.load_pack(pack)
 		except BaseException as exc:  # worker boundary: pack SystemExit must become data, not a silent pass
 			errors.append(f"{pack}: {exc.__class__.__name__}: {exc}")
-	return tuple(errors)
+		else:
+			for spec in registry.laws():
+				packs_by_law.setdefault(spec.id, pack)
+	return tuple(errors), packs_by_law
 
 
 def _registration_error_ids(packs: tuple[str, ...]) -> tuple[str, ...]:
@@ -171,7 +175,7 @@ def judge_main(args) -> int:
 	tier = Tier(args.tier)
 	packs = tuple(args.pack)
 	registry = Registry()
-	load_errors = _load_registry_catching(registry, packs)
+	load_errors, packs_by_law = _load_registry_catching(registry, packs)
 	required_ids = tuple(sorted(registry.freeze(tier)))
 	law_ids = tuple(spec.id for spec in registry.laws())
 	out_path = Path(args.out)
@@ -191,6 +195,7 @@ def judge_main(args) -> int:
 	results = run_laws(
 		registry,
 		tier,
+		packs_by_law=packs_by_law,
 		seed=args.seed,
 		fixtures=fixtures,
 		budget_s=args.budget_s,
@@ -236,7 +241,7 @@ def candidate_main(args) -> int:
 	label = args.label
 	_validate_candidate_label(label)
 	registry = candidate_registry(label)
-	load_errors = _load_registry_catching(registry, (args.pack,))
+	load_errors, packs_by_law = _load_registry_catching(registry, (args.pack,))
 	required_ids = tuple(sorted(registry.freeze(tier)))
 	law_ids = tuple(spec.id for spec in registry.laws())
 	out_path = Path(args.out)
@@ -275,6 +280,7 @@ def candidate_main(args) -> int:
 				run_laws(
 					registry,
 					tier,
+					packs_by_law=packs_by_law,
 					seed=args.seed,
 					fixtures=fixtures,
 					budget_s=args.budget_s,
@@ -585,7 +591,8 @@ def _canaries_main() -> int:
 		return 0
 
 	registry = Registry()
-	if load_errors := _load_registry_catching(registry, tuple(args.pack)):
+	load_errors, _ = _load_registry_catching(registry, tuple(args.pack))
+	if load_errors:
 		raise KernelError("; ".join(load_errors))
 	corpus = corpus_from_pack(args.canary_pack)
 	matrix = run_canaries(corpus, registry, tier=Tier(args.tier), seed=args.seed)
@@ -811,6 +818,7 @@ def replay_law(
 			spec,
 			world_factory,
 			tier=tier,
+			pack=pack,
 			seed=seed,
 			budget_s=budget_s,
 			fixtures=load_fixtures(fixtures_dir, law_ids={law_id}),
