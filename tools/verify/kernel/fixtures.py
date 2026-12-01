@@ -1,0 +1,172 @@
+"""Append-only regression fixtures for the verification kernel (ADR 0011 section 6)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from verify.kernel.model import KernelError
+
+_FIXTURE_KEYS = frozenset({"case_id", "law_id", "law_version", "drawn", "note"})
+
+
+@dataclass(frozen=True)
+class Fixture:
+	case_id: str
+	law_id: str
+	law_version: int
+	drawn: tuple[Any, ...]
+	note: str = ""
+
+
+def _canonical_json(value: Any) -> str:
+	try:
+		return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+	except (TypeError, ValueError) as exc:
+		raise KernelError(f"fixture value is not canonical JSON: {exc}") from exc
+
+
+def case_id_for(law_id, drawn) -> str:
+	"""Return the stable case ID for a law ID and its recorded drawn values."""
+	if not isinstance(law_id, str) or not law_id:
+		raise KernelError("fixture law_id must be a non-empty string")
+	digest = hashlib.sha256(_canonical_json({"law_id": law_id, "drawn": drawn}).encode("utf-8")).hexdigest()
+	return f"fx-{digest[:16]}"
+
+
+def _normalise_drawn(drawn) -> tuple[Any, ...]:
+	if isinstance(drawn, tuple):
+		return drawn
+	if isinstance(drawn, list):
+		return tuple(drawn)
+	raise KernelError("fixture drawn values must be a tuple or list")
+
+
+def _validate_fields(case_id, law_id, law_version, note) -> None:
+	if not isinstance(case_id, str) or not case_id:
+		raise KernelError("fixture case_id must be a non-empty string")
+	if not isinstance(law_id, str) or not law_id:
+		raise KernelError("fixture law_id must be a non-empty string")
+	if not isinstance(law_version, int) or isinstance(law_version, bool):
+		raise KernelError("fixture law_version must be an integer")
+	if not isinstance(note, str):
+		raise KernelError("fixture note must be a string")
+
+
+def _payload(fixture: Fixture) -> dict[str, Any]:
+	return {
+		"case_id": fixture.case_id,
+		"law_id": fixture.law_id,
+		"law_version": fixture.law_version,
+		"drawn": list(fixture.drawn),
+		"note": fixture.note,
+	}
+
+
+def _reject_json_constant(value: str) -> None:
+	raise ValueError(f"invalid JSON constant {value}")
+
+
+def _load_fixture_file(path: Path) -> Fixture:
+	try:
+		text = path.read_text(encoding="utf-8")
+	except OSError as exc:
+		raise KernelError(f"cannot read fixture {path}: {exc}") from exc
+	try:
+		payload = json.loads(text, parse_constant=_reject_json_constant)
+	except (json.JSONDecodeError, ValueError) as exc:
+		raise KernelError(f"invalid fixture JSON in {path}: {exc}") from exc
+	if not isinstance(payload, dict) or set(payload) != _FIXTURE_KEYS:
+		raise KernelError(f"invalid fixture schema in {path}")
+	case_id = payload["case_id"]
+	law_id = payload["law_id"]
+	law_version = payload["law_version"]
+	drawn_json = payload["drawn"]
+	note = payload["note"]
+	_validate_fields(case_id, law_id, law_version, note)
+	if not isinstance(drawn_json, list):
+		raise KernelError(f"fixture drawn values in {path} must be a list")
+	fixture = Fixture(
+		case_id=case_id,
+		law_id=law_id,
+		law_version=law_version,
+		drawn=tuple(drawn_json),
+		note=note,
+	)
+	expected = case_id_for(fixture.law_id, fixture.drawn)
+	if fixture.case_id != expected:
+		raise KernelError(f"fixture case_id mismatch in {path}: {fixture.case_id} != {expected}")
+	return fixture
+
+
+def load_fixtures(directory) -> tuple[Fixture, ...]:
+	"""Load every fixture in *directory*, sorted by case ID."""
+	root = Path(directory)
+	if not root.is_dir():
+		raise KernelError(f"fixture directory does not exist: {root}")
+	fixtures = [_load_fixture_file(path) for path in root.glob("*.json") if path.is_file()]
+	fixtures.sort(key=lambda fixture: fixture.case_id)
+	seen: set[str] = set()
+	for fixture in fixtures:
+		if fixture.case_id in seen:
+			raise KernelError(f"duplicate fixture case_id: {fixture.case_id}")
+		seen.add(fixture.case_id)
+	return tuple(fixtures)
+
+
+def save_fixture(directory, law_id, law_version, drawn, note="") -> Fixture:
+	"""Append a fixture, refusing to replace any existing fixture with the same case ID."""
+	if not isinstance(note, str):
+		raise KernelError("fixture note must be a string")
+	if not isinstance(law_version, int) or isinstance(law_version, bool):
+		raise KernelError("fixture law_version must be an integer")
+	drawn_tuple = _normalise_drawn(drawn)
+	case_id = case_id_for(law_id, drawn_tuple)
+	fixture = Fixture(case_id=case_id, law_id=law_id, law_version=law_version, drawn=drawn_tuple, note=note)
+	root = Path(directory)
+	path = root / f"{case_id}.json"
+	if path.exists():
+		existing = _load_fixture_file(path)
+		if _canonical_json(_payload(existing)) != _canonical_json(_payload(fixture)):
+			raise KernelError(f"append-only fixture already exists with different content: {case_id}")
+		return fixture
+	root.mkdir(parents=True, exist_ok=True)
+	text = json.dumps(_payload(fixture), sort_keys=True, indent=2, allow_nan=False) + "\n"
+	try:
+		path.write_text(text, encoding="utf-8")
+	except OSError as exc:
+		raise KernelError(f"cannot write fixture {path}: {exc}") from exc
+	return fixture
+
+
+def _index_fixtures(fixtures: Iterable[Fixture], label: str) -> dict[str, str]:
+	indexed: dict[str, str] = {}
+	for fixture in fixtures:
+		if not isinstance(fixture, Fixture):
+			raise KernelError(f"{label} fixture set contains a non-Fixture value")
+		encoded = _canonical_json(_payload(fixture))
+		if fixture.case_id in indexed and indexed[fixture.case_id] != encoded:
+			raise KernelError(f"conflicting duplicate fixture case_id in {label}: {fixture.case_id}")
+		indexed[fixture.case_id] = encoded
+	return indexed
+
+
+def diff_fixture_sets(base: Iterable[Fixture], candidate: Iterable[Fixture]) -> dict:
+	"""Return sorted case IDs added, removed or modified in *candidate* relative to *base*."""
+	base_index = _index_fixtures(base, "base")
+	candidate_index = _index_fixtures(candidate, "candidate")
+	base_ids = set(base_index)
+	candidate_ids = set(candidate_index)
+	return {
+		"added": sorted(candidate_ids - base_ids),
+		"removed": sorted(base_ids - candidate_ids),
+		"modified": sorted(
+			case_id
+			for case_id in base_ids & candidate_ids
+			if base_index[case_id] != candidate_index[case_id]
+		),
+	}
