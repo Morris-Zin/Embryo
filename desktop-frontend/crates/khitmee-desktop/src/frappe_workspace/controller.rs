@@ -123,6 +123,7 @@ impl WorkspaceController {
 
     pub fn attach_authenticated_client(&mut self, client: ErpClient, session: SessionInfo) {
         self.login.mark_authenticated(&session);
+        crate::format::set_site_sysdefaults(client.system_defaults());
         self.client = Some(client);
     }
 
@@ -142,6 +143,7 @@ impl WorkspaceController {
         match ErpClient::login_with_session(&server_url, &username, &password) {
             Ok((client, session)) => {
                 self.login.mark_authenticated(&session);
+                crate::format::set_site_sysdefaults(client.system_defaults());
                 self.client = Some(client);
                 if self.login.remember_server {
                     let _ = save_remembered_server(
