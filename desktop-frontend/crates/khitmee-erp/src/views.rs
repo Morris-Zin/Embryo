@@ -1,0 +1,1005 @@
+use crate::{compact_error, percent_encode, ErpClient, ErpError, ErpResult};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DashboardChartSeries {
+    pub name: String,
+    pub values: Vec<f64>,
+    pub chart_type: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DashboardChartData {
+    pub chart_name: String,
+    pub chart_type: String,
+    pub labels: Vec<String>,
+    pub datasets: Vec<DashboardChartSeries>,
+    pub y_markers: Vec<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DashboardChartMeta {
+    pub name: String,
+    pub chart_name: String,
+    pub chart_type: String,
+    pub document_type: String,
+    pub color: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NumberCardMeta {
+    pub name: String,
+    pub label: String,
+    pub document_type: String,
+    pub function: String,
+    pub color: Option<String>,
+    pub raw: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NumberCardResult {
+    pub value: f64,
+    pub formatted_value: String,
+    pub fieldtype: String,
+    pub stats_time_interval: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KanbanColumn {
+    pub column_name: String,
+    pub status: String,
+    pub indicator: String,
+    pub order: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KanbanBoard {
+    pub name: String,
+    pub reference_doctype: String,
+    pub field_name: String,
+    pub private: bool,
+    pub columns: Vec<KanbanColumn>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarFieldMap {
+    pub start: String,
+    pub end: String,
+    pub id: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub all_day: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+impl Default for CalendarFieldMap {
+    fn default() -> Self {
+        Self {
+            start: "creation".to_owned(),
+            end: "modified".to_owned(),
+            id: "name".to_owned(),
+            title: "name".to_owned(),
+            all_day: None,
+            status: Some("status".to_owned()),
+            color: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarEvent {
+    pub id: String,
+    pub title: String,
+    pub start: String,
+    pub end: String,
+    pub all_day: bool,
+    pub status: String,
+    pub color: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrintFormatInfo {
+    pub name: String,
+    pub standard: bool,
+    pub default_print_language: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LetterHeadInfo {
+    pub name: String,
+    pub is_default: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrintHtmlAndStyle {
+    pub html: String,
+    pub style: String,
+}
+
+impl ErpClient {
+    pub fn dashboard_charts_for_doctype(&self, doctype: &str) -> ErpResult<Vec<DashboardChartMeta>> {
+        let payload = self.post_method(
+            "frappe.client.get_list",
+            &json!({
+                "doctype": "Dashboard Chart",
+                "fields": ["name", "chart_name", "type", "document_type", "color"],
+                "filters": [["Dashboard Chart", "document_type", "=", doctype]],
+                "limit_page_length": 20,
+            }),
+        )?;
+        Ok(parse_dashboard_chart_metas(&payload))
+    }
+
+    pub fn dashboard_chart_get_raw(
+        &self,
+        chart_name: &str,
+        filters: Option<&Value>,
+        refresh: bool,
+        time_interval: Option<&str>,
+        timespan: Option<&str>,
+        from_date: Option<&str>,
+        to_date: Option<&str>,
+    ) -> ErpResult<Value> {
+        let mut body = serde_json::Map::new();
+        body.insert("chart_name".to_owned(), json!(chart_name));
+        body.insert("refresh".to_owned(), json!(if refresh { 1 } else { 0 }));
+        if let Some(filters) = filters {
+            body.insert("filters".to_owned(), json!(filters.to_string()));
+        }
+        if let Some(time_interval) = time_interval {
+            body.insert("time_interval".to_owned(), json!(time_interval));
+        }
+        if let Some(timespan) = timespan {
+            body.insert("timespan".to_owned(), json!(timespan));
+        }
+        if let Some(from_date) = from_date {
+            body.insert("from_date".to_owned(), json!(from_date));
+        }
+        if let Some(to_date) = to_date {
+            body.insert("to_date".to_owned(), json!(to_date));
+        }
+        self.post_method(
+            "frappe.desk.doctype.dashboard_chart.dashboard_chart.get",
+            &Value::Object(body),
+        )
+    }
+
+    pub fn dashboard_chart_get(
+        &self,
+        chart_name: &str,
+        chart_type: &str,
+        filters: Option<&Value>,
+        refresh: bool,
+    ) -> ErpResult<DashboardChartData> {
+        let payload = self.dashboard_chart_get_raw(
+            chart_name,
+            filters,
+            refresh,
+            None,
+            None,
+            None,
+            None,
+        )?;
+        Ok(parse_dashboard_chart_response(
+            chart_name,
+            chart_type,
+            &payload,
+        ))
+    }
+
+    pub fn number_cards_for_doctype(&self, doctype: &str) -> ErpResult<Vec<NumberCardMeta>> {
+        let payload = self.post_method(
+            "frappe.client.get_list",
+            &json!({
+                "doctype": "Number Card",
+                "fields": [
+                    "name",
+                    "label",
+                    "document_type",
+                    "function",
+                    "aggregate_function_based_on",
+                    "filters_json",
+                    "dynamic_filters_json",
+                    "color",
+                    "type",
+                    "stats_time_interval",
+                    "show_percentage_stats"
+                ],
+                "filters": [["Number Card", "document_type", "=", doctype]],
+                "limit_page_length": 20,
+            }),
+        )?;
+        Ok(parse_number_card_metas(&payload))
+    }
+
+    pub fn number_card_get_result(
+        &self,
+        doc: &Value,
+        filters: Option<&Value>,
+    ) -> ErpResult<NumberCardResult> {
+        let filters_json = filters
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "[]".to_owned());
+        let payload = self.post_method(
+            "frappe.desk.doctype.number_card.number_card.get_result",
+            &json!({
+                "doc": doc.to_string(),
+                "filters": filters_json,
+            }),
+        )?;
+        Ok(parse_number_card_result(&payload))
+    }
+
+    pub fn get_kanban_boards(&self, doctype: &str) -> ErpResult<Vec<KanbanBoard>> {
+        let payload = self.post_method(
+            "frappe.desk.doctype.kanban_board.kanban_board.get_kanban_boards",
+            &json!({ "doctype": doctype }),
+        )?;
+        Ok(parse_kanban_boards(&payload))
+    }
+
+    pub fn update_kanban_order(
+        &self,
+        board_name: &str,
+        colname: &str,
+        order: &[String],
+    ) -> ErpResult<Value> {
+        self.post_method(
+            "frappe.desk.doctype.kanban_board.kanban_board.update_order",
+            &json!({
+                "board_name": board_name,
+                "colname": colname,
+                "order": serde_json::to_string(order).unwrap_or_else(|_| "[]".to_owned()),
+            }),
+        )
+    }
+
+    pub fn update_kanban_order_for_single_card(
+        &self,
+        board_name: &str,
+        docname: &str,
+        from_colname: &str,
+        to_colname: &str,
+        old_index: usize,
+        new_index: usize,
+    ) -> ErpResult<Value> {
+        self.post_method(
+            "frappe.desk.doctype.kanban_board.kanban_board.update_order_for_single_card",
+            &json!({
+                "board_name": board_name,
+                "docname": docname,
+                "from_colname": from_colname,
+                "to_colname": to_colname,
+                "old_index": old_index,
+                "new_index": new_index,
+            }),
+        )
+    }
+
+    pub fn get_calendar_events(
+        &self,
+        doctype: &str,
+        start: &str,
+        end: &str,
+        field_map: &CalendarFieldMap,
+        filters: Option<&Value>,
+    ) -> ErpResult<Vec<CalendarEvent>> {
+        let field_map_json = serde_json::to_string(field_map)
+            .map_err(|err| Box::new(ErpError(format!("invalid calendar field_map: {err}"))))?;
+        let mut body = serde_json::Map::new();
+        body.insert("doctype".to_owned(), json!(doctype));
+        body.insert("start".to_owned(), json!(start));
+        body.insert("end".to_owned(), json!(end));
+        body.insert("field_map".to_owned(), json!(field_map_json));
+        if let Some(filters) = filters {
+            body.insert("filters".to_owned(), json!(filters.to_string()));
+        }
+        let payload = self.post_method("frappe.desk.calendar.get_events", &Value::Object(body))?;
+        Ok(parse_calendar_events(&payload, field_map))
+    }
+
+    pub fn list_print_formats(&self, doctype: &str) -> ErpResult<Vec<PrintFormatInfo>> {
+        let payload = self.post_method(
+            "frappe.client.get_list",
+            &json!({
+                "doctype": "Print Format",
+                "fields": ["name", "standard", "default_print_language"],
+                "filters": [
+                    ["Print Format", "doc_type", "=", doctype],
+                    ["Print Format", "disabled", "=", 0]
+                ],
+                "limit_page_length": 50,
+            }),
+        )?;
+        Ok(parse_print_formats(&payload))
+    }
+
+    pub fn list_letter_heads(&self) -> ErpResult<Vec<LetterHeadInfo>> {
+        let payload = self.post_method(
+            "frappe.client.get_list",
+            &json!({
+                "doctype": "Letter Head",
+                "fields": ["name", "is_default"],
+                "filters": [["Letter Head", "disabled", "=", 0]],
+                "limit_page_length": 30,
+            }),
+        )?;
+        Ok(parse_letter_heads(&payload))
+    }
+
+    pub fn get_print_html_and_style(
+        &self,
+        doctype: &str,
+        name: &str,
+        print_format: Option<&str>,
+        no_letterhead: bool,
+        letterhead: Option<&str>,
+    ) -> ErpResult<PrintHtmlAndStyle> {
+        let mut body = serde_json::Map::new();
+        body.insert("doc".to_owned(), json!(doctype));
+        body.insert("name".to_owned(), json!(name));
+        if let Some(format) = print_format.filter(|value| !value.trim().is_empty()) {
+            body.insert("print_format".to_owned(), json!(format));
+        }
+        body.insert(
+            "no_letterhead".to_owned(),
+            json!(if no_letterhead { 1 } else { 0 }),
+        );
+        if !no_letterhead {
+            if let Some(lh) = letterhead.filter(|value| !value.trim().is_empty()) {
+                body.insert("letterhead".to_owned(), json!(lh));
+            }
+        }
+        let payload = self.post_method(
+            "frappe.www.printview.get_html_and_style",
+            &Value::Object(body),
+        )?;
+        Ok(parse_print_html_and_style(&payload))
+    }
+
+    pub fn download_print_pdf(
+        &self,
+        doctype: &str,
+        name: &str,
+        print_format: Option<&str>,
+        no_letterhead: bool,
+        letterhead: Option<&str>,
+    ) -> ErpResult<Vec<u8>> {
+        let url = build_download_pdf_url(
+            self.base_url(),
+            doctype,
+            name,
+            print_format,
+            no_letterhead,
+            letterhead,
+        );
+        let response = self.http_client().get(url).send()?;
+        let status = response.status();
+        let bytes = response.bytes()?.to_vec();
+        if !status.is_success() {
+            let error_msg = serde_json::from_slice::<Value>(&bytes)
+                .map(|body| compact_error(&body))
+                .unwrap_or_else(|_| format!("PDF download failed with HTTP {status}"));
+            return Err(Box::new(ErpError(error_msg)));
+        }
+        if bytes.is_empty() {
+            return Err(Box::new(ErpError(
+                "ERP PDF download returned an empty payload".to_owned(),
+            )));
+        }
+        Ok(bytes)
+    }
+}
+
+pub fn build_download_pdf_url(
+    base_url: &str,
+    doctype: &str,
+    name: &str,
+    print_format: Option<&str>,
+    no_letterhead: bool,
+    letterhead: Option<&str>,
+) -> String {
+    let base = base_url.trim_end_matches('/');
+    let mut query = vec![
+        format!("doctype={}", percent_encode(doctype)),
+        format!("name={}", percent_encode(name)),
+        format!("no_letterhead={}", if no_letterhead { "1" } else { "0" }),
+    ];
+    if let Some(format) = print_format.filter(|value| !value.trim().is_empty()) {
+        query.push(format!("format={}", percent_encode(format)));
+    }
+    if !no_letterhead {
+        if let Some(lh) = letterhead.filter(|value| !value.trim().is_empty()) {
+            query.push(format!("letterhead={}", percent_encode(lh)));
+        }
+    }
+    format!(
+        "{base}/api/method/frappe.utils.print_format.download_pdf?{}",
+        query.join("&")
+    )
+}
+
+pub fn parse_dashboard_chart_metas(payload: &Value) -> Vec<DashboardChartMeta> {
+    let Some(items) = payload.as_array() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let name = item.get("name")?.as_str()?.to_owned();
+            let chart_name = item
+                .get("chart_name")
+                .and_then(Value::as_str)
+                .unwrap_or(&name)
+                .to_owned();
+            let chart_type = item
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or("Bar")
+                .to_owned();
+            let document_type = item
+                .get("document_type")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let color = item
+                .get("color")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            Some(DashboardChartMeta {
+                name,
+                chart_name,
+                chart_type,
+                document_type,
+                color,
+            })
+        })
+        .collect()
+}
+
+pub fn parse_dashboard_chart_response(
+    chart_name: &str,
+    chart_type: &str,
+    payload: &Value,
+) -> DashboardChartData {
+    let labels = payload
+        .get("labels")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .map(value_to_display_string)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
+    let datasets = payload
+        .get("datasets")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .map(|series| {
+                    let name = series
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Series")
+                        .to_owned();
+                    let values = series
+                        .get("values")
+                        .and_then(Value::as_array)
+                        .map(|vals| vals.iter().map(value_to_f64).collect::<Vec<_>>())
+                        .unwrap_or_default();
+                    let series_chart_type = series
+                        .get("chartType")
+                        .or_else(|| series.get("chart_type"))
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned);
+                    DashboardChartSeries {
+                        name,
+                        values,
+                        chart_type: series_chart_type,
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
+    let y_markers = payload
+        .get("yMarkers")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.get("value").map(value_to_f64))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
+    let resolved_type = payload
+        .get("type")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(chart_type)
+        .to_owned();
+
+    DashboardChartData {
+        chart_name: chart_name.to_owned(),
+        chart_type: resolved_type,
+        labels,
+        datasets,
+        y_markers,
+    }
+}
+
+pub fn parse_number_card_metas(payload: &Value) -> Vec<NumberCardMeta> {
+    let Some(items) = payload.as_array() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let name = item.get("name")?.as_str()?.to_owned();
+            let label = item
+                .get("label")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&name)
+                .to_owned();
+            let document_type = item
+                .get("document_type")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let function = item
+                .get("function")
+                .and_then(Value::as_str)
+                .unwrap_or("Count")
+                .to_owned();
+            let color = item
+                .get("color")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            Some(NumberCardMeta {
+                name,
+                label,
+                document_type,
+                function,
+                color,
+                raw: item.clone(),
+            })
+        })
+        .collect()
+}
+
+pub fn parse_number_card_result(payload: &Value) -> NumberCardResult {
+    if let Some(number) = payload.as_f64() {
+        return NumberCardResult {
+            value: number,
+            formatted_value: format_compact_number(number),
+            fieldtype: "Float".to_owned(),
+            stats_time_interval: None,
+        };
+    }
+    if let Some(number) = payload.as_i64() {
+        return NumberCardResult {
+            value: number as f64,
+            formatted_value: format_compact_number(number as f64),
+            fieldtype: "Int".to_owned(),
+            stats_time_interval: None,
+        };
+    }
+    let value = payload
+        .get("value")
+        .map(value_to_f64)
+        .unwrap_or(0.0);
+    let fieldtype = payload
+        .get("fieldtype")
+        .and_then(Value::as_str)
+        .unwrap_or("Float")
+        .to_owned();
+    let formatted_value = payload
+        .get("formatted_value")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| format_compact_number(value));
+    let stats_time_interval = payload
+        .get("stats_time_interval")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+
+    NumberCardResult {
+        value,
+        formatted_value,
+        fieldtype,
+        stats_time_interval,
+    }
+}
+
+pub fn parse_kanban_boards(payload: &Value) -> Vec<KanbanBoard> {
+    let Some(items) = payload.as_array() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let name = item.get("name")?.as_str()?.to_owned();
+            let reference_doctype = item
+                .get("reference_doctype")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let field_name = item
+                .get("field_name")
+                .and_then(Value::as_str)
+                .unwrap_or("status")
+                .to_owned();
+            let private = value_to_bool(item.get("private"));
+            let columns = item
+                .get("columns")
+                .and_then(Value::as_array)
+                .map(|cols| cols.iter().filter_map(parse_kanban_column).collect())
+                .unwrap_or_default();
+            Some(KanbanBoard {
+                name,
+                reference_doctype,
+                field_name,
+                private,
+                columns,
+            })
+        })
+        .collect()
+}
+
+fn parse_kanban_column(item: &Value) -> Option<KanbanColumn> {
+    let column_name = item.get("column_name")?.as_str()?.to_owned();
+    let status = item
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("Active")
+        .to_owned();
+    let indicator = item
+        .get("indicator")
+        .and_then(Value::as_str)
+        .unwrap_or("Gray")
+        .to_owned();
+    let order = match item.get("order") {
+        Some(Value::String(raw)) => serde_json::from_str::<Vec<String>>(raw).unwrap_or_default(),
+        Some(Value::Array(arr)) => arr
+            .iter()
+            .filter_map(|v| v.as_str().map(ToOwned::to_owned))
+            .collect(),
+        _ => Vec::new(),
+    };
+    Some(KanbanColumn {
+        column_name,
+        status,
+        indicator,
+        order,
+    })
+}
+
+pub fn parse_calendar_events(payload: &Value, field_map: &CalendarFieldMap) -> Vec<CalendarEvent> {
+    let Some(items) = payload.as_array() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let id = item
+                .get(&field_map.id)
+                .or_else(|| item.get("name"))
+                .and_then(Value::as_str)?
+                .to_owned();
+            let title = item
+                .get(&field_map.title)
+                .or_else(|| item.get("title"))
+                .or_else(|| item.get("subject"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&id)
+                .to_owned();
+            let start = item
+                .get(&field_map.start)
+                .or_else(|| item.get("starts_on"))
+                .or_else(|| item.get("start"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let end = item
+                .get(&field_map.end)
+                .or_else(|| item.get("ends_on"))
+                .or_else(|| item.get("end"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&start)
+                .to_owned();
+            let all_day = field_map
+                .all_day
+                .as_deref()
+                .and_then(|key| item.get(key))
+                .or_else(|| item.get("allDay"))
+                .or_else(|| item.get("all_day"))
+                .map(|v| value_to_bool(Some(v)))
+                .unwrap_or(false);
+            let status = field_map
+                .status
+                .as_deref()
+                .and_then(|key| item.get(key))
+                .or_else(|| item.get("status"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let color = field_map
+                .color
+                .as_deref()
+                .and_then(|key| item.get(key))
+                .or_else(|| item.get("color"))
+                .and_then(Value::as_str)
+                .unwrap_or("blue")
+                .to_owned();
+            Some(CalendarEvent {
+                id,
+                title,
+                start,
+                end,
+                all_day,
+                status,
+                color,
+            })
+        })
+        .collect()
+}
+
+pub fn parse_print_formats(payload: &Value) -> Vec<PrintFormatInfo> {
+    let mut formats = vec![PrintFormatInfo {
+        name: "Standard".to_owned(),
+        standard: true,
+        default_print_language: None,
+    }];
+    if let Some(items) = payload.as_array() {
+        for item in items {
+            let Some(name) = item.get("name").and_then(Value::as_str) else {
+                continue;
+            };
+            if name.eq_ignore_ascii_case("Standard") {
+                continue;
+            }
+            let standard = item
+                .get("standard")
+                .and_then(Value::as_str)
+                .map(|v| v.eq_ignore_ascii_case("Yes"))
+                .unwrap_or(false);
+            let default_print_language = item
+                .get("default_print_language")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            formats.push(PrintFormatInfo {
+                name: name.to_owned(),
+                standard,
+                default_print_language,
+            });
+        }
+    }
+    formats
+}
+
+pub fn parse_letter_heads(payload: &Value) -> Vec<LetterHeadInfo> {
+    let Some(items) = payload.as_array() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let name = item.get("name")?.as_str()?.to_owned();
+            let is_default = value_to_bool(item.get("is_default"));
+            Some(LetterHeadInfo { name, is_default })
+        })
+        .collect()
+}
+
+pub fn parse_print_html_and_style(payload: &Value) -> PrintHtmlAndStyle {
+    let html = payload
+        .get("html")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let style = payload
+        .get("style")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    PrintHtmlAndStyle { html, style }
+}
+
+fn value_to_f64(value: &Value) -> f64 {
+    if let Some(n) = value.as_f64() {
+        n
+    } else if let Some(n) = value.as_i64() {
+        n as f64
+    } else if let Some(s) = value.as_str() {
+        s.replace(',', "").trim().parse::<f64>().unwrap_or(0.0)
+    } else {
+        0.0
+    }
+}
+
+fn value_to_bool(value: Option<&Value>) -> bool {
+    match value {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
+        Some(Value::String(s)) => matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"),
+        _ => false,
+    }
+}
+
+fn value_to_display_string(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        Value::Bool(b) => b.to_string(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+fn format_compact_number(value: f64) -> String {
+    if (value - value.round()).abs() < 1e-6 {
+        format!("{}", value.round() as i64)
+    } else {
+        format!("{value:.2}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_dashboard_chart_response_with_labels_and_datasets() {
+        let payload = json!({
+            "labels": ["Jan", "Feb", "Mar"],
+            "datasets": [
+                { "name": "Revenue", "values": [1200.5, 1850, "2400.25"], "chartType": "bar" }
+            ],
+            "yMarkers": [{ "label": "Target", "value": 2000 }],
+            "type": "Bar"
+        });
+        let parsed = parse_dashboard_chart_response("Monthly Revenue", "Line", &payload);
+        assert_eq!(parsed.chart_name, "Monthly Revenue");
+        assert_eq!(parsed.chart_type, "Bar");
+        assert_eq!(parsed.labels, vec!["Jan", "Feb", "Mar"]);
+        assert_eq!(parsed.datasets.len(), 1);
+        assert_eq!(parsed.datasets[0].name, "Revenue");
+        assert_eq!(parsed.datasets[0].values, vec![1200.5, 1850.0, 2400.25]);
+        assert_eq!(parsed.y_markers, vec![2000.0]);
+    }
+
+    #[test]
+    fn parses_number_card_scalar_and_object_results() {
+        let scalar = parse_number_card_result(&json!(42));
+        assert_eq!(scalar.value, 42.0);
+        assert_eq!(scalar.formatted_value, "42");
+
+        let obj = parse_number_card_result(&json!({
+            "value": 128450.5,
+            "fieldtype": "Currency",
+            "stats_time_interval": "Monthly"
+        }));
+        assert_eq!(obj.value, 128450.5);
+        assert_eq!(obj.formatted_value, "128450.50");
+        assert_eq!(obj.fieldtype, "Currency");
+        assert_eq!(obj.stats_time_interval.as_deref(), Some("Monthly"));
+    }
+
+    #[test]
+    fn parses_kanban_boards_with_stringified_and_array_orders() {
+        let payload = json!([
+            {
+                "name": "Task Board",
+                "reference_doctype": "Task",
+                "field_name": "status",
+                "private": 0,
+                "columns": [
+                    {
+                        "column_name": "Open",
+                        "status": "Active",
+                        "indicator": "Blue",
+                        "order": "[\"TASK-001\", \"TASK-002\"]"
+                    },
+                    {
+                        "column_name": "Completed",
+                        "status": "Active",
+                        "indicator": "Green",
+                        "order": ["TASK-003"]
+                    }
+                ]
+            }
+        ]);
+        let boards = parse_kanban_boards(&payload);
+        assert_eq!(boards.len(), 1);
+        assert_eq!(boards[0].name, "Task Board");
+        assert_eq!(boards[0].columns.len(), 2);
+        assert_eq!(boards[0].columns[0].order, vec!["TASK-001", "TASK-002"]);
+        assert_eq!(boards[0].columns[1].order, vec!["TASK-003"]);
+    }
+
+    #[test]
+    fn parses_calendar_events_using_field_map() {
+        let field_map = CalendarFieldMap {
+            start: "posting_date".to_owned(),
+            end: "due_date".to_owned(),
+            id: "name".to_owned(),
+            title: "customer_name".to_owned(),
+            all_day: Some("all_day".to_owned()),
+            status: Some("status".to_owned()),
+            color: Some("color".to_owned()),
+        };
+        let payload = json!([
+            {
+                "name": "DOC-001",
+                "customer_name": "Acme Trading",
+                "posting_date": "2026-12-03",
+                "due_date": "2026-12-05",
+                "all_day": 1,
+                "status": "Unpaid",
+                "color": "amber"
+            }
+        ]);
+        let events = parse_calendar_events(&payload, &field_map);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].id, "DOC-001");
+        assert_eq!(events[0].title, "Acme Trading");
+        assert_eq!(events[0].start, "2026-12-03");
+        assert_eq!(events[0].end, "2026-12-05");
+        assert!(events[0].all_day);
+        assert_eq!(events[0].status, "Unpaid");
+        assert_eq!(events[0].color, "amber");
+    }
+
+    #[test]
+    fn builds_encoded_download_pdf_url_and_parses_print_formats() {
+        let url = build_download_pdf_url(
+            "http://127.0.0.1:18086/",
+            "Sales Invoice",
+            "ACC-SINV-2026-0001",
+            Some("Pos Invoice Format"),
+            false,
+            Some("Main Letterhead"),
+        );
+        assert_eq!(
+            url,
+            "http://127.0.0.1:18086/api/method/frappe.utils.print_format.download_pdf?doctype=Sales%20Invoice&name=ACC-SINV-2026-0001&no_letterhead=0&format=Pos%20Invoice%20Format&letterhead=Main%20Letterhead"
+        );
+
+        let url_no_lh = build_download_pdf_url(
+            "http://127.0.0.1:18086",
+            "Task",
+            "TASK-1",
+            None,
+            true,
+            Some("Ignored"),
+        );
+        assert_eq!(
+            url_no_lh,
+            "http://127.0.0.1:18086/api/method/frappe.utils.print_format.download_pdf?doctype=Task&name=TASK-1&no_letterhead=1"
+        );
+
+        let formats = parse_print_formats(&json!([
+            {"name": "Standard", "standard": "Yes"},
+            {"name": "Compact Receipt", "standard": "No", "default_print_language": "en"}
+        ]));
+        assert_eq!(formats.len(), 2);
+        assert_eq!(formats[0].name, "Standard");
+        assert_eq!(formats[1].name, "Compact Receipt");
+        assert!(!formats[1].standard);
+    }
+}

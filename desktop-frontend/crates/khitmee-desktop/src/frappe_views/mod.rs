@@ -1,0 +1,217 @@
+pub mod calendar;
+pub mod dashboard;
+pub mod kanban;
+pub mod print_preview;
+pub mod windows_print;
+
+use chrono::NaiveDate;
+use khitmee_erp::ErpClient;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+pub use calendar::{
+    CalendarCellViewModel, CalendarEventPillViewModel, CalendarMode, CalendarViewState,
+};
+pub use dashboard::{
+    ChartCardViewModel, ChartPointViewModel, DashboardViewState, NumberCardViewModel,
+};
+pub use kanban::{KanbanCardViewModel, KanbanColumnViewModel, KanbanViewState};
+pub use print_preview::{parse_print_html_to_blocks, PrintBlockViewModel, PrintPreviewState};
+pub use windows_print::{
+    build_windows_print_command, default_export_dir, default_pdf_filename, list_windows_printers,
+    open_pdf_windows, print_pdf_windows, save_pdf_to_path, PrintCommandRunner,
+    PrintDispatchOutcome,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FrappeViewMode {
+    List,
+    Report,
+    Dashboard,
+    Kanban,
+    Calendar,
+    PrintPreview,
+}
+
+impl FrappeViewMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            FrappeViewMode::List => "list",
+            FrappeViewMode::Report => "report",
+            FrappeViewMode::Dashboard => "dashboard",
+            FrappeViewMode::Kanban => "kanban",
+            FrappeViewMode::Calendar => "calendar",
+            FrappeViewMode::PrintPreview => "print",
+        }
+    }
+
+    pub fn from_str(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "report" => FrappeViewMode::Report,
+            "dashboard" => FrappeViewMode::Dashboard,
+            "kanban" => FrappeViewMode::Kanban,
+            "calendar" => FrappeViewMode::Calendar,
+            "print" | "print-preview" | "print_preview" => FrappeViewMode::PrintPreview,
+            _ => FrappeViewMode::List,
+        }
+    }
+
+    /// Maps to `AppWindow.current-screen` IDs published by `shard-0-scaffold`.
+    pub fn screen_id(&self) -> i32 {
+        match self {
+            FrappeViewMode::List => 5,
+            FrappeViewMode::Report => 10,
+            FrappeViewMode::Dashboard => 11,
+            FrappeViewMode::Kanban => 12,
+            FrappeViewMode::Calendar => 13,
+            FrappeViewMode::PrintPreview => 14,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct FrappeViewsController {
+    pub active_doctype: String,
+    pub active_view: FrappeViewMode,
+    pub dashboard: DashboardViewState,
+    pub kanban: KanbanViewState,
+    pub calendar: CalendarViewState,
+    pub print_preview: PrintPreviewState,
+}
+
+impl FrappeViewsController {
+    pub fn new(doctype: &str, today: NaiveDate) -> Self {
+        Self {
+            active_doctype: doctype.to_owned(),
+            active_view: FrappeViewMode::List,
+            dashboard: DashboardViewState {
+                doctype: doctype.to_owned(),
+                ..DashboardViewState::default()
+            },
+            kanban: KanbanViewState {
+                doctype: doctype.to_owned(),
+                ..KanbanViewState::default()
+            },
+            calendar: CalendarViewState::new(doctype, today),
+            print_preview: PrintPreviewState::new(doctype, ""),
+        }
+    }
+
+    pub fn switch_view(
+        &mut self,
+        view: FrappeViewMode,
+        doctype: &str,
+        client: Option<&ErpClient>,
+    ) -> Result<i32, String> {
+        self.active_doctype = doctype.to_owned();
+        self.active_view = view;
+        if let Some(client) = client {
+            match view {
+                FrappeViewMode::Dashboard => {
+                    self.dashboard = DashboardViewState::load_from_erp(client, doctype)?;
+                }
+                FrappeViewMode::Kanban => {
+                    let preferred = if self.kanban.doctype == doctype
+                        && !self.kanban.active_board_name.is_empty()
+                    {
+                        Some(self.kanban.active_board_name.as_str())
+                    } else {
+                        None
+                    };
+                    self.kanban = KanbanViewState::load_from_erp(client, doctype, preferred)?;
+                }
+                FrappeViewMode::Calendar => {
+                    if self.calendar.doctype != doctype {
+                        self.calendar = CalendarViewState::new(doctype, self.calendar.today);
+                    }
+                    self.calendar.load_from_erp(client)?;
+                }
+                FrappeViewMode::List | FrappeViewMode::Report | FrappeViewMode::PrintPreview => {}
+            }
+        }
+        Ok(view.screen_id())
+    }
+
+    pub fn open_print_preview(
+        &mut self,
+        doctype: &str,
+        document_name: &str,
+        client: Option<&ErpClient>,
+    ) -> Result<i32, String> {
+        self.active_doctype = doctype.to_owned();
+        self.active_view = FrappeViewMode::PrintPreview;
+        self.print_preview = PrintPreviewState::new(doctype, document_name);
+        if let Some(client) = client {
+            self.print_preview.load_from_erp(client)?;
+        }
+        Ok(FrappeViewMode::PrintPreview.screen_id())
+    }
+
+    pub fn move_kanban_card(
+        &mut self,
+        client: Option<&ErpClient>,
+        card_name: &str,
+        from_column: &str,
+        to_column: &str,
+    ) -> Result<(), String> {
+        match client {
+            Some(client) => {
+                self.kanban
+                    .move_card_and_sync(client, card_name, from_column, to_column)
+            }
+            None => self
+                .kanban
+                .move_card_local(card_name, from_column, to_column)
+                .map(|_| ()),
+        }
+    }
+
+    pub fn save_current_print_pdf(
+        &mut self,
+        client: &ErpClient,
+        target_path: Option<&Path>,
+    ) -> Result<PathBuf, String> {
+        self.print_preview.save_pdf_to(client, target_path)
+    }
+
+    pub fn print_current_document(
+        &mut self,
+        client: &ErpClient,
+        printer_name: Option<&str>,
+    ) -> Result<PrintDispatchOutcome, String> {
+        self.print_preview
+            .print_to_windows_printer(client, printer_name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_view_modes_to_scaffold_screen_ids() {
+        assert_eq!(FrappeViewMode::from_str("list").screen_id(), 5);
+        assert_eq!(FrappeViewMode::from_str("report").screen_id(), 10);
+        assert_eq!(FrappeViewMode::from_str("dashboard").screen_id(), 11);
+        assert_eq!(FrappeViewMode::from_str("kanban").screen_id(), 12);
+        assert_eq!(FrappeViewMode::from_str("calendar").screen_id(), 13);
+        assert_eq!(FrappeViewMode::from_str("print").screen_id(), 14);
+    }
+
+    #[test]
+    fn controller_switches_views_and_opens_print_preview_offline() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let mut controller = FrappeViewsController::new("Sales Invoice", today);
+        let screen = controller
+            .switch_view(FrappeViewMode::Calendar, "Sales Invoice", None)
+            .expect("switch to calendar");
+        assert_eq!(screen, 13);
+        assert_eq!(controller.calendar.cells.len(), 42);
+
+        let print_screen = controller
+            .open_print_preview("Sales Invoice", "ACC-SINV-001", None)
+            .expect("open print preview");
+        assert_eq!(print_screen, 14);
+        assert_eq!(controller.print_preview.document_name, "ACC-SINV-001");
+    }
+}
