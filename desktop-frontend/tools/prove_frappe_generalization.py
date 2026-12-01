@@ -864,7 +864,19 @@ def run_save_probe(session: requests.Session, base: str, username: str, password
     doctype = probe["doctype"]
     docname = probe["document"]
     field = probe["field"]
-    value = f"Native generic save proof {time.time_ns()}"
+    # Frappe validates Data fields by their options metadata (URL, Email, Phone,
+    # Barcode): a plain-text probe value is server-rejected for constrained fields,
+    # producing false negatives even though the native save chain works end to end.
+    marker = str(time.time_ns())
+    options = str(field.get("options") or "")
+    if options == "URL" or "url" in str(field.get("fieldname") or ""):
+        value = f"https://native-save-proof.example/{marker}"
+    elif options == "Email" or "email" in str(field.get("fieldname") or ""):
+        value = f"native-save-proof-{marker}@example.com"
+    elif options == "Phone":
+        value = marker[-10:]
+    else:
+        value = f"Native generic save proof {marker}"
     port = free_port()
     proc = native_process(exe, base, username, password, doctype, port)
     try:
