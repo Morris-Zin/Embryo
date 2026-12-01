@@ -8,6 +8,7 @@ from unittest.mock import Mock
 from hypothesis import given
 from hypothesis import strategies as st
 from probe_combined_cashier import ResolverSnapshot, read_bins
+from probe_item_document_batch import ItemDocumentReads, group_children
 from probe_ordered_stock_locks import OrderedReads, batch_input
 from probe_sql_read_template import BoundRead, compile_template, lookup_shape
 
@@ -185,3 +186,62 @@ def test_template_compiler_rejects_nontrivial_binding_transforms():
         {"p1": "KHM_NATIVE_SQL_VALUE_0"},
     )
     assert compile_template(native, shape) is None
+
+
+@given(st.dictionaries(st.text(min_size=1), st.lists(st.integers(0, 20)), min_size=2))
+def test_child_batches_follow_native_order_and_handle_ties(indices):
+    rows = [
+        {"parent": parent, "idx": idx}
+        for parent, positions in indices.items()
+        for idx in sorted(positions)
+    ]
+    grouped = group_children(rows, indices.keys())
+    for parent, positions in indices.items():
+        expected = [row for row in rows if row["parent"] == parent]
+        assert grouped[parent] == (
+            None if len(set(positions)) < len(positions) else expected
+        )
+    assert group_children([{"parent": "", "idx": 1}, *rows], indices.keys()) is None
+
+
+def test_item_rows_require_exact_keys_and_matching_child_collation():
+    sql = Mock(
+        side_effect=[
+            [{"name": "aa"}, {"name": "bb"}, {"name": "CANONICAL"}],
+            [
+                ("tabItem", "utf8mb4_unicode_ci"),
+                ("tabItem Default", "utf8mb4_unicode_ci"),
+                ("tabItem Barcode", "utf8mb4_bin"),
+            ],
+            [{"parent": "AA", "idx": 1}],
+        ]
+    )
+    reads = ItemDocumentReads(sql, ("aa", "bb", "canonical"), ["Item Default"])
+    assert reads.read_parents() == {"aa": [{"name": "aa"}], "bb": [{"name": "bb"}]}
+    assert reads.read_children("Item Barcode", "barcodes", "aa") is None
+    assert reads.read_children("Item Default", "item_defaults", "aa") is None
+    assert reads.read_children("Item Default", "item_defaults", "bb") is None
+    assert sql.call_count == 3
+
+
+def test_barcode_batch_has_native_zero_and_singleton_results():
+    sql = Mock(
+        side_effect=[
+            [{"name": name} for name in ("empty", "single", "multi")],
+            [
+                ("tabItem", "utf8mb4_unicode_ci"),
+                ("tabItem Barcode", "utf8mb4_unicode_ci"),
+            ],
+            [
+                SimpleNamespace(parent="single", barcode="é"),
+                SimpleNamespace(parent="multi", barcode="1"),
+                SimpleNamespace(parent="multi", barcode="2"),
+            ],
+        ]
+    )
+    reads = ItemDocumentReads(sql, ("empty", "single", "multi"), [])
+    assert reads.read_barcodes("empty") == {}
+    assert reads.read_barcodes("single") == {"single": ["é"]}
+    assert reads.read_barcodes("multi") is None
+    assert reads.read_barcodes("missing") is None
+    assert sql.call_count == 3
