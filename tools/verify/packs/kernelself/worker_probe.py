@@ -25,6 +25,9 @@ def worker_exit(candidate, abnormal, timed_out):
 		patch.object(launcher, "_run_verify_process", transport),
 		patch.object(launcher, "_manifest_digest_or_error", return_value=("test", ())),
 		patch.object(launcher, "_materialize_committed_fixtures"),
+		# Canary supervision has its own laws and tests; here it would spawn real
+		# worker processes for every generated example.
+		patch.object(launcher, "_canary_errors", return_value=()),
 	):
 		verdict, _ = launcher.run_verification(
 			packs=("worker_probe",), tier=Tier.PR,
