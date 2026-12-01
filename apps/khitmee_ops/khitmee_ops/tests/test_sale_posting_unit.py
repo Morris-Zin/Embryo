@@ -15,6 +15,33 @@ from khitmee_ops.api import invoice_series, sale_posting, vouchers
 
 
 class TestSalePosting(unittest.TestCase):
+	def test_sale_fingerprint_binds_order_and_only_authorized_rate_inputs(self):
+		first = {"item_code": "SKU", "qty": 1, "rate": 10}
+		second = dict(first, qty=2)
+		def digest(rows, override=True):
+			return vouchers.sale_fingerprint(customer="C", warehouse="W", price_list="PL",
+				payment_mode="Cash", items=rows, override_rate=override)
+
+		changed = [dict(first, rate=12), second]
+		self.assertNotEqual(digest([first, second]), digest(changed))
+		self.assertNotEqual(digest([first, second]), digest([second, first]))
+		self.assertNotEqual(digest([first, second]), digest([first, second], False))
+		self.assertEqual(digest([first, second], False), digest(changed, False))
+
+	def test_legacy_pending_retry_still_requires_original_payload(self):
+		sale = {"items": [{"item_code": "SKU", "qty": 1, "rate": 10}], "override_rate": True}
+		terms = {"rates": [10], "amounts": [10], "total": 10}
+		row = SimpleNamespace(request_fingerprint="legacy",
+			payload_fingerprint=sale_posting._payload_fingerprint(sale_posting._request_payload(sale, terms, None)))
+		with (
+			patch.object(sale_posting, "_verify_actor"),
+			patch.object(sale_posting, "_status", return_value="pending"),
+			patch.object(sale_posting, "_conflict", return_value="conflict"),
+		):
+			self.assertEqual(sale_posting.replay(row, "new", sale, terms, None, "legacy"), "pending")
+			sale["items"][0]["rate"] = 12
+			self.assertEqual(sale_posting.replay(row, "changed", sale, terms, None, "legacy"), "conflict")
+
 	def test_historical_sync_replay_does_not_require_new_displayed_terms(self):
 		binding = SimpleNamespace(
 			request_fingerprint="same", reference_doctype="Sales Invoice", reference_name="old"
