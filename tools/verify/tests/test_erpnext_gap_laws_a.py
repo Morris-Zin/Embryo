@@ -13,13 +13,17 @@ from verify.kernel.model import LawKind, Outcome, Tier
 from verify.kernel.registry import Registry
 from verify.kernel.runner import run_law
 from verify.packs.erpnext.gap_defects import (
-	ExactProfitRoundingWorld,
+	BANKERS_ROUNDING,
+	COMMERCIAL_ROUNDING,
+	LEGACY_ROUNDING,
+	ROUNDING_METHODS,
 	FloatProfitRoundingWorld,
 	IdealSaleFingerprintWorld,
 	OverrideRateOmissionFingerprintWorld,
 	RealProfitRoundingWorld,
 	RealSaleFingerprintWorld,
 	SortedRowFloatQtyFingerprintWorld,
+	pinned_flt,
 )
 from verify.packs.erpnext.laws import idempotency_payload_completeness, rounding_exactness
 
@@ -42,9 +46,10 @@ ROUNDING_CASE = {
 	"currency_precision": 2,
 	"float_precision": 2,
 	"rows": [
-		{"qty": "1.000", "base_amount": "1.005", "buying_amount": "0.000", "tie": True, "negative": False},
-		{"qty": "2.000", "base_amount": "-2.675", "buying_amount": "0.015", "tie": True, "negative": True},
-		{"qty": "3.000", "base_amount": "0.084", "buying_amount": "-0.026", "tie": False, "negative": True},
+		{"qty": "1.000", "base_amount": "1.005", "buying_amount": "0.000"},
+		{"qty": "1.000", "base_amount": "1.60", "buying_amount": "1.49"},
+		{"qty": "2.000", "base_amount": "-2.675", "buying_amount": "0.015"},
+		{"qty": "3.000", "base_amount": "0.084", "buying_amount": "-0.026"},
 	],
 }
 
@@ -64,7 +69,7 @@ def run_idempotency(world_type):
 def run_rounding(world_type):
 	registry = Registry()
 	rounding_exactness.register(registry)
-	return run_law(registry.get(ROUNDING), world_type, tier=Tier.EDIT, max_examples=1)
+	return run_law(registry.get(ROUNDING), world_type, tier=Tier.EDIT)
 
 
 class IdempotencyPayloadCompletenessTests(unittest.TestCase):
@@ -115,33 +120,45 @@ class IdempotencyPayloadCompletenessTests(unittest.TestCase):
 
 
 class RoundingExactnessTests(unittest.TestCase):
-	def test_exact_reference_rounding_passes(self):
-		ctx = FixedContext(ExactProfitRoundingWorld(), ROUNDING_CASE)
-		rounding_exactness.rounding_exactness(ctx)
-		self.assertEqual(
-			ctx.commit(),
-			{
-				rounding_exactness.POSITIVE_HALF,
-				rounding_exactness.NEGATIVE_HALF,
-				rounding_exactness.NEAR_HALF,
-			},
-		)
+	def test_pinned_frappe_half_cent_results(self):
+		# Expected results from executing Frappe v16.60.2's flt/rounded.
+		inputs = ("1.005", "-1.005", "2.675", "-2.675", "1.00499999999")
+		for method, expected in (
+			(LEGACY_ROUNDING, [1.01, -1.00, 2.68, -2.67, 1.01]),
+			(BANKERS_ROUNDING, [1.00, -1.00, 2.68, -2.68, 1.00]),
+			(COMMERCIAL_ROUNDING, [1.01, -1.01, 2.68, -2.68, 1.00]),
+		):
+			with self.subTest(method=method):
+				self.assertEqual([pinned_flt(value, 2, rounding_method=method) for value in inputs], expected)
+		self.assertEqual(pinned_flt("1.005", 2), 1.01)
 
-	def test_real_rounding_misses_legacy_half_cent_tie(self):
-		ctx = FixedContext(RealProfitRoundingWorld(), ROUNDING_CASE)
-		with self.assertRaisesRegex(AssertionError, "selling amount"):
-			rounding_exactness.rounding_exactness(ctx)
+	def test_real_rounding_matches_oracle_in_every_mode(self):
+		for method in ROUNDING_METHODS:
+			with self.subTest(method=method):
+				ctx = FixedContext(RealProfitRoundingWorld(), dict(ROUNDING_CASE, rounding_method=method))
+				rounding_exactness.rounding_exactness(ctx)
+				self.assertEqual(
+					ctx.commit(),
+					{
+						method,
+						rounding_exactness.POSITIVE_HALF,
+						rounding_exactness.NEGATIVE_HALF,
+						rounding_exactness.NEAR_HALF,
+					},
+				)
 
 	def test_float_rounding_canary_is_killed(self):
-		ctx = FixedContext(FloatProfitRoundingWorld(), ROUNDING_CASE)
-		with self.assertRaisesRegex(AssertionError, "selling amount"):
-			rounding_exactness.rounding_exactness(ctx)
+		for method in ROUNDING_METHODS:
+			with self.subTest(method=method):
+				ctx = FixedContext(FloatProfitRoundingWorld(), dict(ROUNDING_CASE, rounding_method=method))
+				with self.assertRaisesRegex(AssertionError, "SHOP-1 gross profit percent"):
+					rounding_exactness.rounding_exactness(ctx)
 		result = run_rounding(FloatProfitRoundingWorld)
 		self.assertIs(result.outcome, Outcome.FAIL)
 
-	def test_real_rounding_runner_result_is_a_finding(self):
+	def test_real_rounding_runner_passes(self):
 		result = run_rounding(RealProfitRoundingWorld)
-		self.assertIs(result.outcome, Outcome.FAIL)
+		self.assertIs(result.outcome, Outcome.PASS)
 
 	def test_registration(self):
 		registry = Registry()

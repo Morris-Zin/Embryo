@@ -5,14 +5,19 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
+import math
 import sys
-from decimal import ROUND_FLOOR, ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
+from decimal import MAX_PREC, ROUND_HALF_UP, Decimal, localcontext
+from functools import partial
 from pathlib import Path
+from types import ModuleType
+from unittest.mock import patch
 
 APP_DIR = Path(__file__).resolve().parents[4] / "apps" / "khitmee_ops"
 LEGACY_ROUNDING = "Banker's Rounding (legacy)"
 BANKERS_ROUNDING = "Banker's Rounding"
 COMMERCIAL_ROUNDING = "Commercial Rounding"
+ROUNDING_METHODS = (LEGACY_ROUNDING, BANKERS_ROUNDING, COMMERCIAL_ROUNDING)
 _NUMERIC_ITEM_FIELDS = {
 	"conversion_factor",
 	"discount_amount",
@@ -107,130 +112,59 @@ class SortedRowFloatQtyFingerprintWorld(_StatelessWorld):
 		return ideal_sale_fingerprint(**parts)
 
 
-def round_decimal_erpnext(value, precision: int, rounding_method: str = LEGACY_ROUNDING) -> Decimal:
-	"""Round an exact Decimal once using ERPNext's rounding-method semantics."""
-	precision = int(precision)
-	number = value if isinstance(value, Decimal) else Decimal(str(value))
-	quantum = Decimal(1).scaleb(-precision)
-	if rounding_method == COMMERCIAL_ROUNDING:
-		return number.quantize(quantum, rounding=ROUND_HALF_UP)
-	if rounding_method == BANKERS_ROUNDING:
-		return number.quantize(quantum, rounding=ROUND_HALF_EVEN)
-	if rounding_method != LEGACY_ROUNDING:
-		raise ValueError(f"unsupported ERPNext rounding method: {rounding_method!r}")
+def pinned_flt(value, precision: int | None = None, *, rounding_method: str | None = None) -> float:
+	"""Numeric subset of Frappe v16.60.2 flt, for the offline report adapter."""
+	number = float(value)
+	if precision is None:
+		return number
+	method = rounding_method or LEGACY_ROUNDING
+	if method == COMMERCIAL_ROUNDING:
+		if not number:
+			return 0.0
+		ulp = math.ulp(number)
+		if ulp >= 10.0**-precision / 4:
+			with localcontext() as ctx:
+				ctx.prec = MAX_PREC
+				return float(Decimal(number).quantize(Decimal(1).scaleb(-precision), rounding=ROUND_HALF_UP))
+		return round(number + math.copysign(ulp, number), precision)
 
-	scaled = number.scaleb(precision)
-	floor = scaled.to_integral_value(rounding=ROUND_FLOOR)
-	fraction = scaled - floor
-	half = Decimal("0.5")
-	if fraction < half:
-		units = floor
-	elif fraction > half:
-		units = floor + 1
-	elif precision == 0:
-		units = floor if int(floor) % 2 == 0 else floor + 1
-	else:
-		units = floor + 1
-	return units.scaleb(-precision)
-
-
-def _ordered_groups(groups):
-	return sorted(
-		(groups or {}).values(),
-		key=lambda group: (group.get("first_seen_key") or "9|9999-12-31|999999999999", str(group.get("group_id") or "")),
-	)
-
-
-def _gross_profit(base_amount, buying_amount):
-	return base_amount + abs(buying_amount) if buying_amount < 0 else base_amount - buying_amount
-
-
-def _format_exact_groups(groups, filters, *, currency_precision: int, rounding_method: str = LEGACY_ROUNDING) -> list[dict]:
-	filters = filters or {}
-	group_field = "warehouse" if filters.get("group_by") == "Warehouse" else "monthly"
-	rows = []
-	total_base = Decimal(0)
-	total_buying = Decimal(0)
-	for group in _ordered_groups(groups):
-		base_amount = group["base_amount"]
-		buying_amount = group["buying_amount"]
-		selling = round_decimal_erpnext(base_amount, currency_precision, rounding_method)
-		buying = round_decimal_erpnext(buying_amount, currency_precision, rounding_method)
-		gross = round_decimal_erpnext(_gross_profit(base_amount, buying_amount), currency_precision, rounding_method)
-		rows.append(
-			{
-				group_field: group["group_id"],
-				"selling_amount": selling,
-				"buying_amount": buying,
-				"gross_profit": gross,
-				"currency": filters.get("currency"),
-			}
-		)
-		total_base += selling
-		total_buying += buying
-	total_gross = round_decimal_erpnext(
-		_gross_profit(total_base, total_buying), currency_precision, rounding_method
-	)
-	rows.append(
-		{
-			group_field: "Total",
-			"selling_amount": total_base,
-			"buying_amount": total_buying,
-			"gross_profit": total_gross,
-			"currency": filters.get("currency"),
-		}
-	)
-	return rows
-
-
-class ExactProfitRoundingWorld(_StatelessWorld):
-	def format_profit_groups(self, groups, filters, *, currency_precision: int, float_precision: int):
-		return _format_exact_groups(groups, filters, currency_precision=currency_precision)
+	scale = 10**precision
+	if method == LEGACY_ROUNDING:
+		units = round(number * scale, 8)
+		lower = math.floor(units)
+		if precision and units - lower == 0.5:
+			return (lower + 1) / scale
+		return round(units) / scale
+	if method == BANKERS_ROUNDING:
+		units = round(abs(number) * scale, 12)
+		if not units:
+			return 0.0
+		lower = math.floor(units)
+		epsilon = 2 ** (math.log(units, 2) - 52)
+		if epsilon < 0.5 and abs(units - (lower + 0.5)) < epsilon:
+			units = lower + lower % 2
+		return math.copysign(round(units) / scale, number)
+	raise ValueError(f"unsupported ERPNext rounding method: {method!r}")
 
 
 class RealProfitRoundingWorld(_StatelessWorld):
-	def format_profit_groups(self, groups, filters, *, currency_precision: int, float_precision: int):
+	_site_flt = staticmethod(pinned_flt)
+
+	def format_profit_groups(self, groups, filters, *, currency_precision: int, float_precision: int, rounding_method: str):
 		query = _load_khitmee("khitmee_ops.profit_summary.query")
-		return query.format_summary_groups(
-			groups,
-			filters,
-			currency_precision=currency_precision,
-			float_precision=float_precision,
-		)
-
-
-class FloatProfitRoundingWorld(_StatelessWorld):
-	def format_profit_groups(self, groups, filters, *, currency_precision: int, float_precision: int):
-		filters = filters or {}
-		group_field = "warehouse" if filters.get("group_by") == "Warehouse" else "monthly"
-		rows = []
-		total_base = 0.0
-		total_buying = 0.0
-		for group in _ordered_groups(groups):
-			base_amount = float(group["base_amount"])
-			buying_amount = float(group["buying_amount"])
-			gross_amount = float(_gross_profit(base_amount, buying_amount))
-			selling = round(base_amount, currency_precision)
-			buying = round(buying_amount, currency_precision)
-			gross = round(gross_amount, currency_precision)
-			rows.append(
-				{
-					group_field: group["group_id"],
-					"selling_amount": selling,
-					"buying_amount": buying,
-					"gross_profit": gross,
-					"currency": filters.get("currency"),
-				}
+		utils = ModuleType("frappe.utils")
+		utils.flt = partial(self._site_flt, rounding_method=rounding_method)
+		# The production formatter imports flt on demand from the active site.
+		with patch.object(query, "frappe", ModuleType("frappe")), patch.dict(sys.modules, {"frappe.utils": utils}):
+			return query.format_summary_groups(
+				groups,
+				filters,
+				currency_precision=currency_precision,
+				float_precision=float_precision,
 			)
-			total_base += selling
-			total_buying += buying
-		rows.append(
-			{
-				group_field: "Total",
-				"selling_amount": total_base,
-				"buying_amount": total_buying,
-				"gross_profit": round(float(_gross_profit(total_base, total_buying)), currency_precision),
-				"currency": filters.get("currency"),
-			}
-		)
-		return rows
+
+
+class FloatProfitRoundingWorld(RealProfitRoundingWorld):
+	@staticmethod
+	def _site_flt(value, precision=None, *, rounding_method=None):
+		return float(value) if precision is None else round(float(value), precision)
