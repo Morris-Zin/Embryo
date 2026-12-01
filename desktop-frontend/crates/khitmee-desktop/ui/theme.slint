@@ -2,8 +2,6 @@
 // Screens consume Theme (directly or through the legacy aliases below); they do
 // not declare their own color, type, spacing, or radius scales.
 export global Theme {
-    // Wave-2 shell code owns persistence and user-menu wiring. The design-system
-    // contract is deliberately just this switch: flipping it repaints every token.
     in-out property <bool> dark: false;
 
     // Semantic surfaces and text.
@@ -43,6 +41,11 @@ export global Theme {
     out property <color> warning-border: dark ? #76551e : #eed08a;
     out property <color> danger-border: dark ? #793638 : #f1b7b5;
     out property <color> info-border: dark ? #2c5d83 : #beddf2;
+
+    // Supplementary semantic aliases needed by legacy Frappe primitives.
+    out property <color> text-disabled: dark ? #6f7985 : #c4ccd4;
+    out property <color> checkbox-border: dark ? #8f99a5 : #999999;
+    out property <color> checkbox-checked: dark ? #c3cad2 : #4b5563;
 
     // Frappe heatmap greens. These remain data-visualization tokens rather than
     // interactive semantic colors, so one scale is shared by both palettes.
@@ -132,7 +135,7 @@ export global Design {
 }
 
 // Compatibility alias for the pre-R3 metadata-driven Frappe token global. It is
-// declared here so frappe.slint can re-export it without owning a second scale.
+// re-exported by frappe.slint so existing screens automatically follow Theme.
 export global FrappeTokens {
     out property <color> surface: Theme.surface;
     out property <color> text-strong: Theme.text;
@@ -156,4 +159,22 @@ export global FrappeTokens {
     out property <color> status-green-text: Theme.success;
     out property <color> status-red-bg: Theme.danger-soft;
     out property <color> status-red-border: Theme.danger-border;
-    out property <c
+    out property <color> status-red-text: Theme.danger;
+    out property <color> status-amber-bg: Theme.warning-soft;
+    out property <color> status-amber-border: Theme.warning-border;
+    out property <color> status-amber-text: Theme.warning;
+    out property <color> disabled-border: Theme.border-strong;
+    out property <color> disabled-text: Theme.text-disabled;
+    out property <color> info-banner-bg: Theme.info-soft;
+    out property <color> info-banner-border: Theme.info-border;
+    out property <color> info-banner-text: Theme.info;
+    out property <color> avatar-bg: Theme.success-soft;
+    out property <color> checkbox-border: Theme.checkbox-border;
+    out property <color> checkbox-checked-bg: Theme.checkbox-checked;
+    out property <color> heatmap-level-0: Theme.heatmap-level-0;
+    out property <color> heatmap-level-1: Theme.heatmap-level-1;
+    out property <color> heatmap-level-2: Theme.heatmap-level-2;
+    out property <color> heatmap-level-3: Theme.heatmap-level-3;
+    out property <color> heatmap-level-4: Theme.heatmap-level-4;
+    out property <color> description-text: Theme.text-subtle;
+}
