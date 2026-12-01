@@ -492,7 +492,7 @@ def _run_candidate_pack(
 def _canary_module_present(pack: str) -> bool:
 	try:
 		return importlib.util.find_spec(f"{pack}.canaries") is not None
-	except (ImportError, AttributeError, ValueError):
+	except (Exception, SystemExit):
 		return False
 
 
@@ -520,7 +520,7 @@ def _canary_errors(packs: tuple[str, ...], tier: Tier, seed: int) -> tuple[str, 
 	for pack in packs:
 		try:
 			registry.load_pack(pack)
-		except Exception as exc:
+		except (Exception, SystemExit) as exc:
 			load_errors.append(f"{pack}: {exc}")
 	if load_errors:
 		return tuple(load_errors)
@@ -533,7 +533,7 @@ def _canary_errors(packs: tuple[str, ...], tier: Tier, seed: int) -> tuple[str, 
 			assert_all_killed(matrix)
 		except KernelError as exc:
 			errors.append(str(exc))
-		except Exception as exc:
+		except (Exception, SystemExit) as exc:
 			errors.append(f"canary execution failed for {pack}: {exc}")
 	return tuple(errors)
 
@@ -547,9 +547,6 @@ def _manifest_digest_or_error(manifest_digest: str | None) -> tuple[str | None, 
 	except KernelError as exc:
 		return None, (str(exc),)
 
-
-def _candidate_label(base_label: str, index: int, count: int) -> str:
-	return base_label if count == 1 else f"{base_label}-{index + 1}"
 
 
 def run_verification(
@@ -601,9 +598,8 @@ def run_verification(
 					timeout_s=timeout_s,
 					fixtures_dir=fixtures_dir,
 				)
-				label_seed = candidate_label or (f"pr{pr}" if pr is not None else "candidate")
-				for index, pack in enumerate(candidate_packs):
-					label = _candidate_label(label_seed, index, len(candidate_packs))
+				label = candidate_label or (f"pr{pr}" if pr is not None else "candidate")
+				for pack in candidate_packs:
 					candidate_results.extend(
 						_run_candidate_pack(
 							pack,
