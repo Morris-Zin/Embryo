@@ -1192,6 +1192,10 @@ def unittest_parallel_command(root, suite="tools"):
 		str(TOOLS_TEST_PARALLEL_WORKERS),
 		"-q",
 	]
+	if suite != "tools":
+		# Nested suites (tools/verify) import their packages as `verify.*`; without the
+		# tools top level, discovery imports `packs.*` before `tools` is on sys.path.
+		command.extend(("-t", (Path(root) / "tools").as_posix()))
 	for pattern in unittest_parallel_include_patterns(root, suite):
 		command.extend(("-k", pattern))
 	return command

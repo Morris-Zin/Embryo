@@ -21,6 +21,7 @@ from hypothesis import HealthCheck, given, seed, settings
 from hypothesis import errors as hypothesis_errors
 from hypothesis import strategies as st
 
+from verify.kernel.codec import decode
 from verify.kernel.model import (
 	KernelError,
 	LawResult,
@@ -116,7 +117,7 @@ def _replay_draw(recorded: Sequence[Any]) -> Callable[[Any], Any]:
 	def draw(strategy: Any) -> Any:
 		if not remaining:
 			raise IndexError("fixture draw sequence exhausted")
-		return remaining.pop(0)
+		return decode(remaining.pop(0))
 
 	return draw
 

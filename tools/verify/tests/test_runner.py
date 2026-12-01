@@ -12,6 +12,7 @@ if str(TOOLS_DIR) not in sys.path:
 
 from hypothesis import strategies as st
 
+from verify.kernel.codec import encode
 from verify.kernel.model import (
 	KernelError,
 	LawKind,
@@ -34,12 +35,7 @@ class FakeContext:
 
 	def draw(self, strategy):
 		value = self._draw(strategy)
-		try:
-			json.dumps(value)
-			recorded = value
-		except (TypeError, ValueError):
-			recorded = repr(value)
-		self.drawn.append(recorded)
+		self.drawn.append(encode(value))
 		return value
 
 	def cover(self, cls):

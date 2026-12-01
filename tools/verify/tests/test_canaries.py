@@ -117,11 +117,22 @@ class KillMatrixTests(unittest.TestCase):
 		self.assertEqual(report.lost_kills, (key,))
 
 
+_TOY_MATRIX = None
+
+
+def _toy_matrix(registry):
+	# unittest_parallel --level test (the fast-check runner) never calls setUpClass,
+	# so share the expensive canary run through a module-level cache instead.
+	global _TOY_MATRIX
+	if _TOY_MATRIX is None:
+		_TOY_MATRIX = run_canaries(toy_corpus(), registry, tier=Tier.EDIT, seed=0)
+	return _TOY_MATRIX
+
+
 class RunCanariesTests(unittest.TestCase):
-	@classmethod
-	def setUpClass(cls):
-		cls.registry = toy_registry()
-		cls.matrix = run_canaries(toy_corpus(), cls.registry, tier=Tier.EDIT, seed=0)
+	def setUp(self):
+		self.registry = toy_registry()
+		self.matrix = _toy_matrix(self.registry)
 
 	def test_real_toy_pack_corpus_is_fully_killed(self):
 		self.assertEqual(set(self.matrix.values()), {"killed"})
