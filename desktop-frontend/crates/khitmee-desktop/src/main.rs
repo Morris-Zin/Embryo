@@ -2531,9 +2531,6 @@ fn frappe_html_description_parts(raw: &str) -> Vec<FrappeHtmlDescriptionPart> {
         } else if normalized == "pre" {
             flush(mode, &mut buffer, &mut parts);
             mode = if closing { "paragraph" } else { "pre" };
-        } else if normalized == "code" && mode != "pre" && !closing {
-            flush(mode, &mut buffer, &mut parts);
-            mode = "pre";
         } else if normalized == "p" {
             flush(mode, &mut buffer, &mut parts);
             mode = "paragraph";
@@ -2588,8 +2585,34 @@ fn frappe_text_line_count(text: &str, chars_per_line: usize) -> f32 {
     if text.trim().is_empty() {
         return 0.0;
     }
+    // Oracle-verified: browser word-wrap never packs lines to the theoretical
+    // character capacity — words that don't fit move whole to the next line, so
+    // real lines average far below capacity (oracle Flow Tool descriptions fit
+    // ~30 chars in a width that theoretically holds 41). Simulate greedy word
+    // wrapping instead of dividing total length by capacity.
+    let limit = chars_per_line.max(1);
     text.lines()
-        .map(|line| (line.chars().count().max(1) as f32 / chars_per_line.max(1) as f32).ceil())
+        .map(|line| {
+            let mut lines = 1usize;
+            let mut current = 0usize;
+            for word in line.split_whitespace() {
+                let word_len = word.chars().count();
+                if current == 0 {
+                    current = word_len;
+                } else if current + 1 + word_len <= limit {
+                    current += 1 + word_len;
+                } else {
+                    lines += 1;
+                    current = word_len;
+                }
+                // single words longer than the line break across lines
+                if word_len > limit {
+                    lines += word_len / limit;
+                    current = word_len % limit;
+                }
+            }
+            lines as f32
+        })
         .sum()
 }
 
