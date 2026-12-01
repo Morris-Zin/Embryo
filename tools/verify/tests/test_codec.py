@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 import unittest
 from dataclasses import dataclass
 from decimal import Decimal
@@ -15,7 +16,12 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from verify.kernel.codec import decode, encode, register_dataclass
-from verify.kernel.model import KernelError
+from verify.kernel.fixtures import load_fixtures, save_fixture
+from verify.kernel.model import KernelError, Outcome, Tier
+from verify.kernel.registry import Registry
+from verify.kernel.runner import run_law
+from verify.packs.toyledger import register as register_toyledger
+from verify.packs.toyledger.world import CancelLeaksLedger, ToyLedger
 
 
 @register_dataclass
@@ -119,6 +125,39 @@ class CodecTests(unittest.TestCase):
 			decode({"__t": "decimal", "value": 1})
 		with self.assertRaises(KernelError):
 			decode({"__t": "tuple", "items": [], "extra": True})
+
+	def test_toyledger_fixture_replays_exact_counterexample(self):
+		registry = Registry()
+		register_toyledger(registry)
+		spec = registry.get("toy.cancel_inverse")
+		failing = run_law(spec, CancelLeaksLedger, tier=Tier.EDIT, seed=0, max_examples=5)
+		self.assertEqual(failing.outcome, Outcome.FAIL)
+		drawn = json.loads(failing.detail)["drawn"]
+
+		with tempfile.TemporaryDirectory() as tmp:
+			save_fixture(tmp, spec.id, spec.version, drawn, note="codec end-to-end counterexample")
+			fixtures = load_fixtures(tmp)
+
+			replayed_failure = run_law(
+				spec,
+				CancelLeaksLedger,
+				tier=Tier.EDIT,
+				seed=0,
+				max_examples=0,
+				fixtures=fixtures,
+			)
+			self.assertEqual(replayed_failure.outcome, Outcome.FAIL)
+			self.assertEqual(replayed_failure.counterexample, failing.counterexample)
+
+			replayed_pass = run_law(
+				spec,
+				ToyLedger,
+				tier=Tier.EDIT,
+				seed=0,
+				max_examples=5,
+				fixtures=fixtures,
+			)
+			self.assertEqual(replayed_pass.outcome, Outcome.PASS)
 
 
 if __name__ == "__main__":

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from typing import Any
 
+from verify.kernel.codec import encode
 from verify.kernel.model import Rejected
 
 
@@ -14,11 +14,7 @@ class _CheckedEmptyCoverage(frozenset):
 
 
 def _jsonable(value: Any) -> Any:
-	try:
-		json.dumps(value)
-	except (TypeError, ValueError):
-		return repr(value)
-	return value
+	return encode(value)
 
 
 class LawContext:

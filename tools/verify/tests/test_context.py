@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 import unittest
+from decimal import Decimal
 from pathlib import Path
 
 TOOLS_DIR = Path(__file__).resolve().parents[2]
@@ -9,7 +10,7 @@ if str(TOOLS_DIR) not in sys.path:
 	sys.path.insert(0, str(TOOLS_DIR))
 
 from verify.kernel.context import CoverageLedger, LawContext
-from verify.kernel.model import Rejected
+from verify.kernel.model import KernelError, Rejected
 
 
 def _draw_values(values):
@@ -35,11 +36,26 @@ class LawContextTests(unittest.TestCase):
 		self.assertEqual(ctx.drawn, [{"qty": 2, "uom": "Nos"}])
 		self.assertEqual(ctx.world, "world")
 
-	def test_draw_records_repr_for_non_jsonable_values(self):
+	def test_draw_records_typed_json_for_non_jsonable_values(self):
+		value = {"amount": Decimal("0.005"), "pair": (1, "x")}
+		ctx = LawContext(world=None, draw=lambda _strategy: value)
+		self.assertIs(ctx.draw(None), value)
+		self.assertEqual(
+			ctx.drawn,
+			[
+				{
+					"amount": {"__t": "decimal", "value": "0.005"},
+					"pair": {"__t": "tuple", "items": [1, "x"]},
+				}
+			],
+		)
+
+	def test_draw_rejects_unknown_types_without_repr_fallback(self):
 		non_jsonable = object()
 		ctx = LawContext(world=None, draw=lambda _strategy: non_jsonable)
-		self.assertIs(ctx.draw(None), non_jsonable)
-		self.assertEqual(ctx.drawn, [repr(non_jsonable)])
+		with self.assertRaises(KernelError):
+			ctx.draw(None)
+		self.assertEqual(ctx.drawn, [])
 
 	def test_coverage_counts_only_after_completed_checked_example(self):
 		ctx = LawContext(world=None, draw=_draw_values([]))

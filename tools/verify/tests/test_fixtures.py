@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
+from decimal import Decimal
 from pathlib import Path
 
 TOOLS_DIR = Path(__file__).resolve().parents[2]
@@ -38,6 +39,22 @@ class FixtureTests(unittest.TestCase):
 			self.assertEqual(loaded, (saved,))
 			self.assertEqual(loaded[0].drawn, drawn)
 			self.assertTrue((Path(tmp) / f"{saved.case_id}.json").is_file())
+
+	def test_typed_values_are_saved_in_encoded_form_and_share_case_id(self):
+		raw = ({"amount": Decimal("0.005"), "pair": (1, "x")},)
+		encoded = (
+			{
+				"amount": {"__t": "decimal", "value": "0.005"},
+				"pair": {"__t": "tuple", "items": [1, "x"]},
+			},
+		)
+		self.assertEqual(case_id_for("law.a", raw), case_id_for("law.a", encoded))
+		with tempfile.TemporaryDirectory() as tmp:
+			saved = save_fixture(tmp, "law.a", 1, raw)
+			self.assertEqual(saved.drawn, encoded)
+			loaded = load_fixtures(tmp)
+			self.assertEqual(loaded, (saved,))
+			self.assertEqual(loaded[0].drawn, encoded)
 
 	def test_append_only_identical_save_is_noop_and_different_content_raises(self):
 		with tempfile.TemporaryDirectory() as tmp:
