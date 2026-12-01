@@ -1,7 +1,7 @@
 # Dimensional analysis for money and quantity
 
-Status: design prototype, not production enforcement  
-Scope: Khitmee counter APIs, Fast Gross Profit, and Daily Profit Summary code paths  
+Status: design prototype, not production enforcement
+Scope: Khitmee counter APIs, Fast Gross Profit, and Daily Profit Summary code paths
 Related: ADR-0001 (ERPNext Oracle), ADR-0011 (verification kernel)
 
 ## Why this needs units, not just numeric types
@@ -180,4 +180,60 @@ The recommended production end state is layered:
 
 ## Prototype output and false-positive classification
 
-Pending: the standalone prototype output will be pasted here after `tools/verify/units_lint.py` and its tests are implemented.
+Command: `python tools/verify/units_lint.py` (exit 1 because prototype findings exist)
+
+```text
+apps/khitmee_ops/khitmee_ops/api/voucher_fastpath.py:580: unit-assign-mismatch: target expects Qty but expression is StockQty
+apps/khitmee_ops/khitmee_ops/api/vouchers.py:662: unit-merge-mismatch: conditional operands have incompatible units Money[base] and Money[txn]
+apps/khitmee_ops/khitmee_ops/api/vouchers.py:666: unit-add-mismatch: cannot add/subtract Money[base] and Money[txn]
+apps/khitmee_ops/khitmee_ops/api/vouchers.py:692: unit-merge-mismatch: conditional operands have incompatible units Money[base] and Money[txn]
+apps/khitmee_ops/khitmee_ops/api/vouchers.py:816: unit-assign-mismatch: target expects StockQty but expression is Qty
+apps/khitmee_ops/khitmee_ops/khitmee_ops/report/fast_gross_profit/fast_gross_profit.py:486: unit-dict-mismatch: field 'qty' expects Qty but value is StockQty
+apps/khitmee_ops/khitmee_ops/khitmee_ops/report/fast_gross_profit/fast_gross_profit.py:949: unit-assign-mismatch: target expects Money[?]/Qty but expression is Money[base]/StockQty
+apps/khitmee_ops/khitmee_ops/khitmee_ops/report/fast_gross_profit/fast_gross_profit.py:1201: unit-rounding-mismatch: currency_precision rounds Percentage
+apps/khitmee_ops/khitmee_ops/khitmee_ops/report/fast_gross_profit/fast_gross_profit.py:1681: unit-assign-mismatch: target expects Money[base]/StockQty but expression is Money[base]/Qty
+apps/khitmee_ops/khitmee_ops/khitmee_ops/report/fast_gross_profit/fast_gross_profit.py:1708: unit-rounding-mismatch: currency_precision rounds Percentage
+apps/khitmee_ops/khitmee_ops/khitmee_ops/report/fast_gross_profit/fast_gross_profit.py:2378: unit-return-mismatch: function should return Money[base] but expression is Money[base]*Qty/StockQty
+apps/khitmee_ops/khitmee_ops/khitmee_ops/report/fast_gross_profit/fast_gross_profit.py:2389: unit-return-mismatch: function should return Money[base] but expression is Money[base]*Qty
+apps/khitmee_ops/khitmee_ops/khitmee_ops/report/fast_gross_profit/fast_gross_profit.py:2426: unit-dict-mismatch: field 'qty' expects Qty but value is StockQty
+apps/khitmee_ops/khitmee_ops/khitmee_ops/report/fast_gross_profit/fast_gross_profit.py:2579: unit-dict-mismatch: field 'qty' expects Qty but value is StockQty
+apps/khitmee_ops/khitmee_ops/khitmee_ops/report/fast_gross_profit/fast_gross_profit.py:2693: unit-assign-mismatch: target expects Money[?]/Qty but expression is Money[base]/StockQty
+apps/khitmee_ops/khitmee_ops/khitmee_ops/report/fast_gross_profit/fast_gross_profit.py:2712: unit-assign-mismatch: target expects Money[?]/Qty but expression is Money[base]/StockQty
+apps/khitmee_ops/khitmee_ops/profit_summary/query.py:399: unit-add-mismatch: cannot add/subtract StockQty and Qty
+apps/khitmee_ops/khitmee_ops/profit_summary/query.py:546: unit-dict-mismatch: field 'avg._selling_rate' expects Money[base]/StockQty but value is Money[base]/Qty
+apps/khitmee_ops/khitmee_ops/profit_summary/query.py:547: unit-dict-mismatch: field 'valuation_rate' expects Money[base]/StockQty but value is Money[base]/Qty
+apps/khitmee_ops/khitmee_ops/profit_summary/rebuilder.py:129: unit-add-mismatch: cannot add/subtract StockQty and Qty
+units-lint: 20 finding(s) in 24 file(s)
+```
+
+### Classification
+
+The 20 findings split into **1 real low-severity issue candidate** and **19 false positives**. No ledger-corrupting defect was confirmed by this prototype.
+
+| Finding(s) | Classification | Reason |
+|---|---|---|
+| `api/vouchers.py:816` | **Real issue candidate, low severity/display-only** | Stock-transfer receipt `total_qty` sums transaction-UOM `item.qty` across rows. Rows can use different UOMs, so the displayed total is not a well-defined physical quantity. It does not affect stock ledger quantities, which use ERPNext's row conversion logic. |
+| `api/voucher_fastpath.py:580` | False positive: local naming | Local variable `qty` holds `reserved_qty`, already a stock quantity. It is only stored in the reservation map; no missing conversion was found. |
+| `api/vouchers.py:662`, `:666`, `:692` | False positive: runtime currency guard | These transaction/base-money comparisons are inside the strict `conversion_rate ~= 1` fast-path guard and failure falls back to ERPNext's full totals calculation. The lint does not model that runtime proof. |
+| `fast_gross_profit.py:486` | False positive: intentional SLE normalization | Compact matched-SLE rows deliberately store `actual_qty` under the oracle-shaped key `qty`. |
+| `fast_gross_profit.py:1681`, `:2378`, `:2426`, `:2579`; `profit_summary/query.py:399`, `:546-547`; `profit_summary/rebuilder.py:129` | False positive: Oracle/report `qty` is `StockQty` | ERPNext v16 Gross Profit selects `SalesInvoiceItem.stock_qty.as_("qty")`. These expressions are correct once that context is known; the prototype treats every field named `qty` as transaction quantity. |
+| `fast_gross_profit.py:1201`, `:1708` | False positive: intentional Oracle rounding compatibility | ERPNext rounds gross-profit percentages with `currency_precision`. This is dimensionally odd but required to match the ERPNext Oracle and should become an explicit allowlist exception. |
+| `fast_gross_profit.py:949`, `:2693`, `:2712` | False positive: generic local rate names | `rate`, `in_rate`, and `fallback_rate` hold stock/valuation rates in these scopes. The calculation uses them consistently; the names are merely too generic for the lexical heuristic. |
+| `fast_gross_profit.py:2389` | False positive: upstream misleading name | `incoming_amount` is named like money but `get_buying_amount_from_so_dn` returns a weighted average incoming rate (`SUM(stock_qty * incoming_rate) / SUM(stock_qty)`). Multiplying by stock quantity is therefore correct. |
+
+False-positive root causes total 19: 9 Oracle/report `qty` aliases, 2 intentional Oracle percentage-rounding cases, 3 runtime-guarded currency comparisons, 4 overly generic local variable names, and 1 upstream misleading `incoming_amount` name.
+
+### What the prototype missed
+
+The prototype is deliberately incomplete:
+
+- It does not parse SQL expressions inside string constants, so SQL-side weighted averages and aliases are only inferred when they re-enter Python row access.
+- It cannot prove runtime UOM, item, or currency equality.
+- It has no interprocedural type propagation beyond a few function-name return heuristics.
+- It does not detect hard-coded dimensional tolerances such as the `0.005` money tolerance in `api/vouchers.py:503-504`.
+- It does not check business identities such as `amount == qty * rate` because ERPNext line amounts also include discounts, taxes, and Oracle-specific allocation behavior.
+- It treats all transaction UOMs as one `Qty` family, so it cannot directly prove the mixed-UOM transfer-receipt total; that finding was confirmed by reading the code, not by parameter-level UOM inference.
+
+### Prototype verdict
+
+The prototype is useful enough to justify the recommended path, but not yet enough to wire into `fast_check` as a hard gate. Before gating, it needs (1) a context declaration for Oracle-shaped rows where `qty` means `StockQty`, (2) a small reviewed allowlist for Oracle percentage rounding and guarded currency comparisons, and (3) tests pinned to the current false-positive classes. After that, residual findings like the transfer-receipt quantity total can be handled as either explicit display exceptions or small production fixes.

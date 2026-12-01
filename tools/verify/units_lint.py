@@ -792,8 +792,13 @@ def main(argv: list[str] | None = None) -> int:
 	roots = args.paths or [path for path in default_scan_roots(Path.cwd()) if path.exists()]
 	files = iter_python_files(roots)
 	violations: list[UnitViolation] = []
+	cwd = Path.cwd()
 	for path in files:
-		violations.extend(scan_file(path))
+		try:
+			display_path = path.relative_to(cwd).as_posix()
+		except ValueError:
+			display_path = path.as_posix()
+		violations.extend(scan_file(path, display_path))
 	for violation in violations:
 		print(violation.format())
 	print(f"units-lint: {len(violations)} finding(s) in {len(files)} file(s)")
