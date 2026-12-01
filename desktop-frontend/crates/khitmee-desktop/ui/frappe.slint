@@ -355,6 +355,7 @@ component FrappeButton inherits Rectangle {
 }
 
 export component FrappeShell inherits Rectangle {
+    in property <bool> embedded: false;
     in property <string> title-prefix: "";
     in property <string> module-title;
     in property <[FrappeNavItem]> nav-items;
@@ -364,9 +365,9 @@ export component FrappeShell inherits Rectangle {
     callback nav-selected(int);
     background: FrappeTokens.surface;
 
-    Rectangle { x: 0px; y: 0px; width: 57px; height: root.height; background: FrappeTokens.muted-bg; }
-    Rectangle { x: 56px; y: 0px; width: 1px; height: root.height; background: FrappeTokens.border; }
-    Rectangle { x: 12px; y: 12px; width: 28px; height: 28px; border-radius: 7px; background: FrappeTokens.brand; }
+    Rectangle { visible: !root.embedded; x: 0px; y: 0px; width: 57px; height: root.height; background: FrappeTokens.muted-bg; }
+    Rectangle { visible: !root.embedded; x: 56px; y: 0px; width: 1px; height: root.height; background: FrappeTokens.border; }
+    Rectangle { visible: !root.embedded; x: 12px; y: 12px; width: 28px; height: 28px; border-radius: 7px; background: FrappeTokens.brand; }
     Text { x: 12px; y: 12px; width: 28px; height: 28px; text: "E"; color: FrappeTokens.surface; font-size: 15px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
     for dock-item in root.dock-items: Rectangle {
         x: dock-item.utility ? 14px : 11px;
@@ -381,12 +382,13 @@ export component FrappeShell inherits Rectangle {
         accessible-label: dock-item.label;
         Image { x: dock-item.utility ? 6px : 6px; y: 6px; width: dock-item.utility ? 16px : 22px; height: dock-item.utility ? 16px : 22px; source: dock-item.icon; }
     }
-    Rectangle { x: 14px; y: root.height - 43px; width: 28px; height: 28px; border-radius: 14px; background: FrappeTokens.avatar-bg; }
+    Rectangle { visible: !root.embedded; x: 14px; y: root.height - 43px; width: 28px; height: 28px; border-radius: 14px; background: FrappeTokens.avatar-bg; }
     Text { x: 14px; y: root.height - 43px; width: 28px; height: 28px; text: "A"; color: FrappeTokens.text-strong; font-size: 13px; font-weight: 500; horizontal-alignment: center; vertical-alignment: center; }
-    Rectangle { x: 57px; y: 0px; width: 224px; height: root.height; background: FrappeTokens.muted-bg; }
-    Rectangle { x: 280px; y: 0px; width: 1px; height: root.height; background: FrappeTokens.border; }
+    Rectangle { visible: !root.embedded; x: 57px; y: 0px; width: 224px; height: root.height; background: FrappeTokens.muted-bg; }
+    Rectangle { visible: !root.embedded; x: 280px; y: 0px; width: 1px; height: root.height; background: FrappeTokens.border; }
     Text { x: 73px; y: 4px; width: 175px; height: 40px; text: root.module-title; color: FrappeTokens.text; font-family: "Inter"; font-size: 14px; font-weight: 500; vertical-alignment: center; }
     for item[index] in root.nav-items: Rectangle {
+        visible: !root.embedded;
         x: 65px; y: 50px + index * 30px; width: 207px; height: 28px;
         border-radius: 6px;
         background: item.active ? FrappeTokens.surface : transparent;
@@ -415,6 +417,7 @@ export component FrappeShell inherits Rectangle {
 }
 
 export component FrappeListView inherits Rectangle {
+    in property <bool> embedded: false;
     in property <string> module-title;
     in property <string> doctype-title;
     in property <string> add-label;
@@ -571,6 +574,7 @@ export component FrappeListView inherits Rectangle {
     callback refresh-clicked();
 
     shell := FrappeShell {
+        embedded: root.embedded;
         width: root.width;
         height: root.height;
         module-title: root.module-title;
@@ -702,6 +706,7 @@ export component FrappeListView inherits Rectangle {
 
 
 export component FrappeTreeView inherits Rectangle {
+    in property <bool> embedded: false;
     in property <string> module-title;
     in property <string> tree-title;
     in property <string> add-label;
@@ -717,6 +722,7 @@ export component FrappeTreeView inherits Rectangle {
     callback refresh-clicked();
 
     shell := FrappeShell {
+        embedded: root.embedded;
         width: root.width;
         height: root.height;
         module-title: root.module-title;
@@ -789,6 +795,7 @@ export component FrappeTreeView inherits Rectangle {
 }
 
 export component FrappeFormView inherits Rectangle {
+    in property <bool> embedded: false;
     in property <string> module-title;
     in property <string> doctype-title;
     in property <string> document-title;
@@ -847,6 +854,7 @@ export component FrappeFormView inherits Rectangle {
     callback primary-action();
 
     FrappeShell {
+        embedded: root.embedded;
         width: root.width;
         height: root.height;
         module-title: root.module-title;

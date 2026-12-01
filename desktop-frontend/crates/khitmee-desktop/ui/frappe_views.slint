@@ -233,6 +233,7 @@ component ChartSeriesSwatch inherits Rectangle {
 }
 
 export component FrappeDashboardView inherits Rectangle {
+    in property <bool> embedded: false;
     in property <string> module-title;
     in property <string> doctype-title;
     in property <[FrappeNavItem]> nav-items;
@@ -264,6 +265,7 @@ export component FrappeDashboardView inherits Rectangle {
     }
 
     shell := FrappeShell {
+        embedded: root.embedded;
         width: root.width;
         height: root.height;
         module-title: root.module-title;
@@ -689,6 +691,7 @@ export component FrappeDashboardView inherits Rectangle {
 }
 
 export component FrappeKanbanView inherits Rectangle {
+    in property <bool> embedded: false;
     in property <string> module-title;
     in property <string> doctype-title;
     in property <[FrappeNavItem]> nav-items;
@@ -734,6 +737,7 @@ export component FrappeKanbanView inherits Rectangle {
     }
 
     shell := FrappeShell {
+        embedded: root.embedded;
         width: root.width;
         height: root.height;
         module-title: root.module-title;
@@ -1010,6 +1014,7 @@ export component FrappeKanbanView inherits Rectangle {
 }
 
 export component FrappeCalendarView inherits Rectangle {
+    in property <bool> embedded: false;
     in property <string> module-title;
     in property <string> doctype-title;
     in property <[FrappeNavItem]> nav-items;
@@ -1053,6 +1058,7 @@ export component FrappeCalendarView inherits Rectangle {
     }
 
     shell := FrappeShell {
+        embedded: root.embedded;
         width: root.width;
         height: root.height;
         module-title: root.module-title;
@@ -1249,6 +1255,7 @@ export component FrappeCalendarView inherits Rectangle {
 }
 
 export component FrappePrintPreviewView inherits Rectangle {
+    in property <bool> embedded: false;
     in property <string> module-title;
     in property <string> doctype-title;
     in property <string> document-name;
@@ -1277,6 +1284,7 @@ export component FrappePrintPreviewView inherits Rectangle {
     property <length> paper-width: min(760px, root.content-width - 48px);
 
     shell := FrappeShell {
+        embedded: root.embedded;
         width: root.width;
         height: root.height;
         module-title: root.module-title;

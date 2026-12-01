@@ -996,6 +996,9 @@ pub fn dispatch_navigation_target(
                     sync_views_to_ui(app, desk);
                     navigate_route(app, state, desk, Route::Calendar { doctype });
                 }
+                Some("new") => {
+                    navigate_route(app, state, desk, Route::NewForm { doctype });
+                }
                 _ => {
                     navigate_frappe_browser(app, state, desk);
                 }
@@ -1253,6 +1256,24 @@ pub fn bind_full_desk_callbacks(
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             navigate_router_history(&app, &mut state_ref, &mut desk_ref, true);
+        }
+    });
+    app.on_shell_open_desk({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            navigate_route(
+                &app,
+                &mut state_ref,
+                &mut desk_ref,
+                Route::Home {
+                    workspace: String::new(),
+                },
+            );
         }
     });
 
