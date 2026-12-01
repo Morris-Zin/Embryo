@@ -118,16 +118,13 @@ fn group_digits(digits: &str, separator: char, indian: bool) -> String {
     }
     let mut groups = Vec::new();
     if indian {
-        let mut remaining = digits;
-        let last = &remaining[remaining.len() - 3..];
-        remaining = &remaining[..remaining.len() - 3];
-        while remaining.len() > 2 {
-            let split = remaining.len() - 2;
-            groups.push(&remaining[split..]);
-            remaining = &remaining[..split];
-        }
-        if !remaining.is_empty() {
-            groups.push(remaining);
+        let split = len - 3;
+        let last = &digits[split..];
+        let mut end = split;
+        while end > 0 {
+            let start = end.saturating_sub(2);
+            groups.push(&digits[start..end]);
+            end = start;
         }
         groups.reverse();
         let mut output = groups.join(&separator.to_string());
