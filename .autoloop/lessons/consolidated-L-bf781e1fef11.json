@@ -12,13 +12,13 @@
   "guards": [
     {
       "proof": {
-        "detail": "tools/autoloop/test_autoloop.py::TestWorkflowMetadata.test_shards_run_trusted_tools_and_only_promote_individual_passes passes (OK)",
-        "tree": "10bacab60a69affa54d7c43bbfe36d575d4ecd07"
+        "detail": "not mechanized: cli.py check --all-shards refuses a shard whose last_green_sha is not an ancestor of the integration HEAD, but no test pins that refusal yet. Add a regression test for it, then attach it as a process_guard.",
+        "tree": "7a8554c4d36bfb24d879a2affc7c2b5a5cdec4f4"
       },
-      "ref": "tools/autoloop/test_autoloop.py::TestWorkflowMetadata.test_shards_run_trusted_tools_and_only_promote_individual_passes",
-      "status": "proven",
-      "type": "process_guard",
-      "why_not": ""
+      "ref": "",
+      "status": "active",
+      "type": "none",
+      "why_not": "cli.py check --all-shards refuses a shard whose last_green_sha is not an ancestor of the integration HEAD, but no test pins that refusal yet. Add a regression test for it, then attach it as a process_guard."
     }
   ],
   "id": "L-bf781e1fef11",
@@ -38,7 +38,7 @@
   ],
   "run_id": "consolidated",
   "schema": 2,
-  "status": "guarded",
+  "status": "active",
   "summary": "Integrate shards only by merging each shard's recorded last_green_sha into the integration branch, then run check --all-shards, which verifies ancestry and gates the integrated tree. Never merge un-gated shard heads, never merge the integration branch back into shard branches, and do not contract speculative shards: they block --all-shards.",
   "theme": "shard-integration"
 }

@@ -1877,6 +1877,15 @@ def record_safeguard(
     _refuse_verification_options(repo, run_id, verification)
     if lesson_id and layer == "layer_1_architecture":
         raise IllegalTransitionError("--lesson-id needs a mechanical layer (2-7); architecture has no guard proof")
+    if lesson_id:
+        # Fail before the finding changes state, so a bad lesson id stays retryable.
+        from .guards import GuardError as LessonGuardError
+        from .guards import find_lesson
+
+        try:
+            find_lesson(repo, lesson_id)
+        except LessonGuardError as exc:
+            raise IllegalTransitionError(str(exc)) from exc
     if layer not in SAFEGUARD_LAYERS:
         raise IllegalTransitionError(
             f"invalid safeguard layer {layer!r} (must be one of {', '.join(SAFEGUARD_LAYERS)})"

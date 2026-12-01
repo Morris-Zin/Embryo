@@ -233,15 +233,32 @@ def apply(repo: Path, plan_data: dict[str, Any], *, now: str | None = None) -> d
     if plan_data.get("lesson_set_digest") != lesson_set_digest(repo):
         raise GuardError("stale consolidation plan: lessons changed since it was computed; re-run --plan")
     stamp = now or _now()
-    written, superseded, retired = [], [], []
+    # Validate the whole plan before writing anything, so a bad later cluster
+    # cannot leave a half-applied consolidation behind.
+    claimed: set[str] = set()
+    new_ids: list[str] = []
     for cluster in plan_data.get("clusters", []):
         missing = [source for source in cluster["sources"] if source not in index]
         if missing:
             raise GuardError(f"plan names unknown lessons: {', '.join(missing)}")
+        if len(cluster["sources"]) < 2 or claimed & set(cluster["sources"]):
+            raise GuardError("each cluster needs at least two sources, and no lesson may be in two clusters")
+        claimed |= set(cluster["sources"])
         canonical = cluster["canonical"]
         if not str(canonical.get("summary", "")).strip() or not canonical.get("applies_to"):
             raise GuardError("a consolidated lesson needs a summary and applies_to")
-        new_id = lesson_id("consolidated", canonical["summary"].strip(), stamp)
+        # Source ids are part of the identity: two clusters with the same wording
+        # must never write (and overwrite) the same canonical file.
+        identity = canonical["summary"].strip() + "\0" + ",".join(sorted(cluster["sources"]))
+        new_ids.append(lesson_id("consolidated", identity, stamp))
+    if len(set(new_ids)) != len(new_ids) or any(new_id in index for new_id in new_ids):
+        raise GuardError("plan would write duplicate consolidated lessons")
+    for entry in plan_data.get("retire", []):
+        if entry["id"] not in index or entry["id"] in claimed:
+            raise GuardError(f"cannot retire {entry['id']}: unknown or also being consolidated")
+    written, superseded, retired = [], [], []
+    for cluster, new_id in zip(plan_data.get("clusters", []), new_ids, strict=True):
+        canonical = cluster["canonical"]
         lesson = normalize_lesson(
             {
                 "schema": 2,

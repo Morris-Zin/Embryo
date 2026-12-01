@@ -1994,8 +1994,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
         elif cmd == "record-safeguard":
-            _emit(
-                record_safeguard(
+            safeguarded = record_safeguard(
                     repo,
                     args.run_id,
                     args.finding_id,
@@ -2007,7 +2006,10 @@ def main(argv: list[str] | None = None) -> int:
                     verification=_verification_options(args),
                     lesson_id=args.lesson_id,
                 )
-            )
+            # ADR 0012 §2: run closeout reports the consolidation cadence.
+            if safeguarded.get("status") == "ready_to_merge":
+                safeguarded = {**safeguarded, "consolidation_due": consolidation_due(repo)}
+            _emit(safeguarded)
         elif cmd == "resume":
             _emit(resume_run(repo, args.run_id))
         elif cmd == "sync-skill":

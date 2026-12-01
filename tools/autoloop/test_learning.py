@@ -118,6 +118,32 @@ class ConsolidationTests(unittest.TestCase):
         again = apply(self.repo.root, data, now="2026-12-01T00:00:00Z")
         self.assertTrue(again["already_applied"])
 
+    def test_two_clusters_with_the_same_wording_never_overwrite_each_other(self):
+        for name in ("a", "b", "c", "d"):
+            self.repo.lesson_file(f"{name}.json", {**V1, "summary": f"lesson {name}", "run_id": f"run-{name}"})
+        ids = {path.stem: lesson["id"] for path, lesson in iter_lessons(self.repo.root, drafts=False)}
+        canonical = {"kind": "process", "summary": "same words", "applies_to": ["apps/**"], "occurrences": [], "guards": []}
+        data = plan(self.repo.root)
+        data["clusters"] = [
+            {"sources": [ids["a"], ids["b"]], "canonical": dict(canonical)},
+            {"sources": [ids["c"], ids["d"]], "canonical": dict(canonical)},
+        ]
+        result = apply(self.repo.root, data, now="2026-12-01T00:00:00Z")
+        self.assertEqual(len(set(result["written"])), 2)
+
+    def test_invalid_later_cluster_writes_nothing(self):
+        self.repo.lesson_file("a.json", V1)
+        self.repo.lesson_file("b.json", {**V1, "summary": "another", "run_id": "run-b"})
+        ids = [lesson["id"] for _path, lesson in iter_lessons(self.repo.root, drafts=False)]
+        data = plan(self.repo.root)
+        data["clusters"] = [
+            {"sources": ids, "canonical": {"kind": "process", "summary": "ok", "applies_to": ["apps/**"]}},
+            {"sources": ["L-unknown00000", ids[0]], "canonical": {"kind": "process", "summary": "bad", "applies_to": ["apps/**"]}},
+        ]
+        with self.assertRaises(GuardError):
+            apply(self.repo.root, data)
+        self.assertEqual({lesson["status"] for _path, lesson in iter_lessons(self.repo.root, drafts=False)}, {"active"})
+
     def test_stale_plan_is_refused(self):
         self.repo.lesson_file("a.json", V1)
         self.repo.lesson_file("b.json", {**V1, "run_id": "run-b", "summary": V1["summary"] + " Always."})
@@ -207,6 +233,23 @@ class GuardTests(unittest.TestCase):
         result = attach_guard(self.repo.root, "a.json", guard_type="none", why_not="needs a human judgement")
         self.assertEqual(result["status"], "active")
         self.assertEqual(lesson_status({"guards": [{"type": "none", "status": "proven"}]}), "active")
+
+    def test_a_guard_that_can_no_longer_be_checked_is_a_regression_not_a_crash(self):
+        tests = self.repo.root / "apps" / "test_thing.py"
+        tests.write_text("import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n", encoding="utf-8")
+        self.repo.lesson_file("a.json", V1)
+        self.repo.lesson_file("b.json", {**V1, "summary": "second lesson", "run_id": "run-b"})
+        attach_guard(self.repo.root, "a.json", guard_type="unit_test", ref="apps/test_thing.py::T.test_ok")
+        attach_guard(self.repo.root, "b.json", guard_type="unit_test", ref="apps/test_thing.py::T.test_ok")
+        tests.unlink()
+        result = verify_lessons(self.repo.root)
+        self.assertEqual(len(result["regressions"]), 2)
+        self.assertEqual({lesson["status"] for _path, lesson in iter_lessons(self.repo.root, drafts=False)}, {"active"})
+
+    def test_executable_refs_must_be_test_files(self):
+        (self.repo.root / "apps" / "tool.py").write_text("print('x')\n", encoding="utf-8")
+        with self.assertRaises(Exception):
+            verify_guard(self.repo.root, {"type": "unit_test", "ref": "apps/tool.py::T.test"})
 
     def test_refs_outside_the_repo_are_refused(self):
         for guard in (

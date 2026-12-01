@@ -145,8 +145,11 @@ def _test_command(repo: Path, ref: str) -> tuple[list[str], Path]:
     """ref = '<path/to/test_file.py>::<TestCase>.<test_name>' (or ::<TestCase>)."""
     path_text, _, name = ref.partition("::")
     path = (repo / path_text).resolve()
-    if not path_text or not name or not path.is_file() or not path.is_relative_to(repo.resolve()):
-        raise GuardError("test ref must be '<repo test file>::<TestCase>[.<test>]' for an existing file")
+    if (
+        not path_text or not name or not path.is_file() or not path.is_relative_to(repo.resolve())
+        or not (path.name.startswith("test_") and path.suffix == ".py")
+    ):
+        raise GuardError("test ref must be '<repo test_*.py file>::<TestCase>[.<test>]' for an existing file")
     return [sys.executable, "-B", "-m", "unittest", f"{path.stem}.{name}"], path.parent
 
 
@@ -297,7 +300,12 @@ def verify_lessons(repo: Path, *, wanted: str | None = None, run: bool = False) 
         changed = False
         for guard in lesson["guards"]:
             before = guard.get("status")
-            outcome = verify_guard(repo, guard, run=run)
+            try:
+                outcome = verify_guard(repo, guard, run=run)
+            except Exception as exc:
+                # A guard that cannot even be checked (deleted snippet, bad ref) is
+                # not proven: demote it and keep verifying the rest of the batch.
+                outcome = {"status": "active", "detail": f"guard could not be verified: {exc}"}
             if before == "proven" and outcome["status"] != "proven":
                 regressions.append({"lesson": lesson["id"], "guard": guard.get("ref"), "detail": outcome["detail"]})
             if outcome["status"] != before:
