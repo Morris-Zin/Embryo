@@ -140,6 +140,20 @@ def run_spec(spec, **kwargs):
 
 
 class RunnerTests(unittest.TestCase):
+	def test_bench_laws_use_the_live_example_budget(self):
+		from verify.kernel.runner import LIVE_TIER_SETTINGS, TIER_SETTINGS
+
+		def law(ctx):
+			ctx.draw(st.integers(min_value=0, max_value=1_000_000))
+			ctx.cover("integer")
+			ctx.check(True)
+
+		live = spec_for("law.live", law, required_classes=frozenset({"integer"}), needs_bench=True, live=True)
+		offline = spec_for("law.offline", law, required_classes=frozenset({"integer"}))
+		self.assertEqual(run_spec(live, tier=Tier.PR, max_examples=None).examples, LIVE_TIER_SETTINGS[Tier.PR])
+		self.assertEqual(run_spec(offline, tier=Tier.PR, max_examples=None).examples, TIER_SETTINGS[Tier.PR])
+		self.assertLess(LIVE_TIER_SETTINGS[Tier.PR], TIER_SETTINGS[Tier.PR])
+
 	def test_pass_is_capped_at_tested_and_records_coverage(self):
 		def law(ctx):
 			value = ctx.draw(st.integers(min_value=0, max_value=3))
