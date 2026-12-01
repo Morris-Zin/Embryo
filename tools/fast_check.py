@@ -1171,7 +1171,17 @@ def unittest_parallel_include_patterns(root, suite="tools"):
 	if not suite_path.is_dir():
 		return patterns
 	for child in sorted(suite_path.iterdir()):
-		if child.name != "verify" and child.is_dir() and (child / "__init__.py").is_file():
+		if child.name == "verify" or not (child / "__init__.py").is_file():
+			continue
+		if child.name == "autoloop":
+			# Real Git and CLI acceptance tests run in the tools-integration CI job.
+			patterns.append("autoloop.test_*")
+			patterns.extend(
+				f"autoloop.{package.name}.*"
+				for package in sorted(child.iterdir())
+				if package.name != "integration_tests" and (package / "__init__.py").is_file()
+			)
+		else:
 			patterns.append(child.name + ".*")
 	return patterns
 

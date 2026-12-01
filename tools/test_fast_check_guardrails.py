@@ -472,17 +472,25 @@ class TestParallelUnittestSelection(unittest.TestCase):
 		self.assertEqual(command[command.index("-j") + 1], "12")
 		self.assertEqual(command[command.index("-s") + 1], "/repo/tools")
 
-	def test_shared_tools_suite_positive_patterns_include_existing_packages_but_not_verify(self):
+	def test_shared_tools_suite_selects_unit_tests_and_leaves_dedicated_ci_suites_out(self):
 		command = fc.unittest_parallel_command(TOOLS_DIR.parent)
 		patterns = [command[index + 1] for index, arg in enumerate(command[:-1]) if arg == "-k"]
 
-		self.assertIn("test_*", patterns)
-		self.assertIn("autoloop.*", patterns)
-		self.assertNotIn("verify.*", patterns)
-		verify_test = "verify.tests.test_model.ModelTests.test_level_rank_orders_strongest_first"
-		autoloop_test = "autoloop.admission.test_admission.AdmissionTests.test_each_cap_and_bounds_are_independently_required"
-		self.assertFalse(any(fnmatch.fnmatchcase(verify_test, pattern) for pattern in patterns))
-		self.assertTrue(any(fnmatch.fnmatchcase(autoloop_test, pattern) for pattern in patterns))
+		for test_id in (
+			"test_fast_check_guardrails.TestZizmorGate.test_zizmor_gate_is_explicitly_offline",
+			"autoloop.test_autoloop.TestReport.test_report",
+			"autoloop.admission.test_admission.AdmissionTests.test_each_cap_and_bounds_are_independently_required",
+		):
+			with self.subTest(test_id=test_id):
+				self.assertTrue(any(fnmatch.fnmatchcase(test_id, pattern) for pattern in patterns))
+
+		for test_id in (
+			"verify.tests.test_model.ModelTests.test_level_rank_orders_strongest_first",
+			"autoloop.integration_tests.test_integration.IntegrationTests.test_check_reports_added_skip_against_frozen_base",
+			"autoloop.integration_tests.test_stack_incidents.StackAcceptanceTests.test_declared_stack_passes_after_refresh_with_both_checkpoints_intact",
+		):
+			with self.subTest(test_id=test_id):
+				self.assertFalse(any(fnmatch.fnmatchcase(test_id, pattern) for pattern in patterns))
 
 	def test_verify_suite_has_own_unfiltered_command_and_timeout(self):
 		self.assertEqual(fc.VERIFY_FAST_SUITE, "tools/verify/tests")
