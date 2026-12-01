@@ -136,3 +136,19 @@ not wait for or change their file.
 ### S14 — boundary guardrail and suite wiring · `tools/fast_check.py` (minimal additive edit) + `tools/test_fast_check_guardrails.py`
 - Add a fast-check rule: modules under `tools/verify/kernel/` must not import `frappe`, `erpnext`, `khitmee_ops`, `autoloop` (or `tools.autoloop`). Add tests for the rule (one violating, one clean fixture).
 - Confirm that `tools/verify/tests/` is discovered by the existing tools suite and measure the suite time; if the kernel tests would push the 45 s timeout, add a separate `tools/verify` suite invocation with its own timeout instead of growing the shared one. Report the measured numbers in your summary.
+
+### S15 — adversarial self-verification (red team) · `verify/packs/kernelself/`, `.autoloop/rules/verify_kernel.py`, `.autoloop/rules/fixtures/<rule-id>/**`, `.autoloop/lessons/verify-kernel-*.json`, `tools/verify/tests/test_kernelself.py`
+- **The kernel verifies itself.** `kernelself` is a domain pack whose `World` is the kernel. Its laws state the kernel's own guarantees as properties, run by the kernel's own runner over Hypothesis-generated inputs, for example:
+  - `aggregate` never yields `PASS` if any required id is missing, duplicated, failing or vacuous; inconclusive never becomes pass; kernel errors always win (exit 3); candidate results can only add failures.
+  - `to_json`/`from_json` round-trip; `evidence_digest` ignores only duration and its own field.
+  - fixture `case_id` is a pure function of `(law_id, drawn)`; saving is append-only.
+  - weakening `compare` is never clean when any base-killed cell is missing or not killed in the candidate matrix.
+  - manifest digest changes on any content or mode change; `requires_rule_edit` never returns empty for a modification or removal.
+  - `reuse_or_run` never consults the store for live, bench or nightly laws, and never reuses a non-pass result.
+  - `production_bound` is `None` unless all three conditions hold.
+- **Kernel canaries.** Each law gets at least one defective kernel variant (e.g. an `aggregate` that treats `MISSING` as pass) registered as a canary world. The kernel must kill every one.
+- **Learning loop.** Every confirmed kernel defect found by S15 produces, in the same commit series:
+  1. a permanent regression fixture (S5 format) under `tools/verify/fixtures/`;
+  2. an autoloop lesson: `python tools/autoloop/cli.py record-lesson --run-id verify-kernel-20261201 --kind review_finding --summary "<mistake and rule of thumb>" --evidence "<commit or law id>" --applies-to "tools/verify/**"`;
+  3. when the mistake class is mechanically detectable, a static rule in `.autoloop/rules/verify_kernel.py` (`RULES` list, same structure as `.autoloop/rules/stub_cleanup.py`) plus a bad-example fixture under `.autoloop/rules/fixtures/<rule-id>/` mirroring a real `tools/verify/...` path.
+- S15 reports each defect to the orchestrator with the owning shard; it does not edit other shards' files.
