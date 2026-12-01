@@ -10,39 +10,16 @@ from __future__ import annotations
 
 import importlib
 import json
-from collections.abc import Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from hypothesis import Phase, settings
+from hypothesis import Phase
 
 from verify.kernel.model import KernelError, Outcome, Tier
 from verify.kernel.runner import run_law
 
 _CANARY_KEYS = frozenset({"case_id", "law_ids", "world", "description"})
-_CANARY_PROFILE = "verify.kernel.canaries.no-shrink"
-
-
-@contextmanager
-def _without_shrinking() -> Iterator[None]:
-	"""Use generation-only Hypothesis settings while preserving the caller's profile.
-
-	Canary cells consume only the terminal outcome, so paying the shrinker for a
-	counterexample that is immediately discarded makes the edit-tier budget much
-	harder to keep without changing the kill decision.
-	"""
-	previous_name = settings.get_current_profile_name()
-	settings.register_profile(
-		_CANARY_PROFILE,
-		parent=settings.get_profile(previous_name),
-		phases=[Phase.generate],
-	)
-	settings.load_profile(_CANARY_PROFILE)
-	try:
-		yield
-	finally:
-		settings.load_profile(previous_name)
 
 
 def _canonical_json(value: Any) -> str:
@@ -216,31 +193,27 @@ def run_canaries(corpus: CanaryCorpus, registry: Any, *, tier: Tier = Tier.EDIT,
 		raise KernelError(f"unknown verification tier: {tier!r}") from exc
 
 	matrix = KillMatrix()
-	with _without_shrinking():
-		for canary in corpus.canaries():
-			try:
-				world_factory = registry.world(canary.world)
-				if not callable(world_factory):
-					raise KernelError(f"world factory is not callable: {canary.world}")
-			except Exception:
-				world_factory = None
+	for canary in corpus.canaries():
+		try:
+			world_factory = registry.world(canary.world)
+			if not callable(world_factory):
+				raise KernelError(f"world factory is not callable: {canary.world}")
+		except Exception:
+			world_factory = None
 
-			for law_id in canary.law_ids:
-				key = (canary.case_id, law_id)
-				if world_factory is None:
-					matrix[key] = Outcome.ERROR.value
-					continue
-				try:
-					spec = registry.get(law_id)
-				except Exception:
-					matrix[key] = Outcome.ERROR.value
-					continue
-				try:
-					result = run_law(spec, world_factory, tier=tier, seed=seed)
-				except Exception:
-					matrix[key] = Outcome.ERROR.value
-					continue
-				matrix[key] = _cell_state(result.outcome)
+		for law_id in canary.law_ids:
+			key = (canary.case_id, law_id)
+			if world_factory is None:
+				matrix[key] = Outcome.ERROR.value
+				continue
+			try:
+				spec = registry.get(law_id)
+				# The kill matrix only uses the outcome, so skip shrinking the counterexample.
+				result = run_law(spec, world_factory, tier=tier, seed=seed, phases=(Phase.generate,))
+			except Exception:
+				matrix[key] = Outcome.ERROR.value
+				continue
+			matrix[key] = _cell_state(result.outcome)
 	return matrix
 
 

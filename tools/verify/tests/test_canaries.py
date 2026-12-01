@@ -4,6 +4,9 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+from hypothesis import settings
 
 TOOLS_DIR = Path(__file__).resolve().parents[2]
 if str(TOOLS_DIR) not in sys.path:
@@ -145,13 +148,25 @@ class RunCanariesTests(unittest.TestCase):
 		self.assertEqual(self.matrix.survivors(), ())
 		assert_all_killed(self.matrix)
 
-	def test_good_world_survives_and_assert_all_killed_raises(self):
+	def test_good_world_survives_without_changing_hypothesis_profiles(self):
 		corpus = CanaryCorpus(
 			[Canary("good-world", ("toy.double_entry",), "toyledger", "the good world passes")]
 		)
 
-		matrix = run_canaries(corpus, self.registry, tier=Tier.EDIT, seed=0)
+		default_settings = settings.default
+		world = self.registry.world
+		observed_settings = []
 
+		def lookup_world(name):
+			observed_settings.append(settings.default)
+			return world(name)
+
+		with patch.object(self.registry, "world", side_effect=lookup_world):
+			matrix = run_canaries(corpus, self.registry, tier=Tier.EDIT, seed=0)
+
+		self.assertEqual(len(observed_settings), 1)
+		self.assertIs(observed_settings[0], default_settings)
+		self.assertIs(settings.default, default_settings)
 		self.assertEqual(matrix[("good-world", "toy.double_entry")], "survived")
 		with self.assertRaises(KernelError):
 			assert_all_killed(matrix)
