@@ -164,7 +164,7 @@ class RedTeamBDefectTests(unittest.TestCase):
 			"a crashed worker must produce worker_death, not a trusted pass",
 		)
 
-	@unittest.expectedFailure  # B-2: defect, remove decorator when fixed
+	# B-2: fixed; regression test
 	def test_generation_exhaustion_after_partial_coverage_is_not_a_pass(self):
 		calls = {"count": 0}
 
@@ -182,7 +182,7 @@ class RedTeamBDefectTests(unittest.TestCase):
 
 		self.assertNotEqual(result.outcome, Outcome.PASS)
 
-	@unittest.expectedFailure  # B-3: defect, remove decorator when fixed
+	# B-3: fixed; regression test
 	def test_budget_expiry_must_not_rewrite_an_already_terminal_failure(self):
 		clock = {"now": 0.0}
 		calls = {"count": 0}
@@ -284,7 +284,7 @@ class RedTeamBDefectTests(unittest.TestCase):
 		report = compare({("case", "law"): "survived"}, matrix, {}, {}, {}, {})
 		self.assertFalse(report.is_clean)
 
-	@unittest.expectedFailure  # B-7: defect, remove decorator when fixed
+	# B-7: fixed; regression test
 	def test_cached_vacuous_pass_is_never_reused(self):
 		spec = law_spec("redteam.cache", passing_law, required_classes=frozenset({"required"}))
 		key = reuse_key()
@@ -316,7 +316,7 @@ class RedTeamBDefectTests(unittest.TestCase):
 		self.assertEqual(runs, [1])
 		self.assertIs(returned, fresh)
 
-	@unittest.expectedFailure  # B-10: defect, remove decorator when fixed
+	# B-10: fixed; regression test
 	def test_nightly_runs_never_consult_or_populate_reuse_store_even_when_tier_is_a_string(self):
 		spec = law_spec("redteam.nightly-cache", passing_law)
 		key = reuse_key()
@@ -342,7 +342,7 @@ class RedTeamBDefectTests(unittest.TestCase):
 		self.assertTrue(first.fresh)
 		self.assertTrue(second.fresh)
 
-	@unittest.expectedFailure  # B-8: defect, remove decorator when fixed
+	# B-8: fixed; regression test
 	def test_aggregate_never_accepts_a_pass_result_with_missing_coverage(self):
 		vacuous_pass = LawResult(
 			law_id="redteam.vacuous-pass",

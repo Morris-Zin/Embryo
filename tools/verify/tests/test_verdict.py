@@ -66,6 +66,22 @@ class VerdictAggregationTests(unittest.TestCase):
 				self.assertEqual(verdict.verdict, Verdict.FAIL)
 				self.assertEqual(verdict.exit, ExitCode.FAIL)
 
+	def test_pass_with_missing_coverage_is_an_error_for_required_and_candidate_laws(self):
+		for candidate in (False, True):
+			with self.subTest(candidate=candidate):
+				row = result("candidate:pr1/extra" if candidate else "base", missing_classes=frozenset({"class"}))
+				verdict = aggregate(
+					("base",),
+					(result("base") if candidate else row,),
+					tier=Tier.PR,
+					candidate_results=(row,) if candidate else (),
+				)
+				rows = verdict.candidate_results if candidate else verdict.results
+				self.assertEqual(verdict.exit, ExitCode.FAIL)
+				self.assertEqual(rows[0].outcome, Outcome.ERROR)
+				self.assertEqual(rows[0].missing_classes, row.missing_classes)
+				self.assertIn(row.law_id, failure_text(verdict))
+
 	def test_missing_required_id_is_synthesized_as_failure(self):
 		verdict = aggregate(("missing_law",), (), tier=Tier.PR)
 		self.assertEqual(verdict.exit, ExitCode.FAIL)
