@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -254,27 +255,43 @@ class LauncherTests(unittest.TestCase):
 	def test_failing_law_exits_one_prints_counterexample_and_proposes_fixture(self):
 		with tempfile.TemporaryDirectory() as directory:
 			root = Path(directory)
+			write_pack(root, "passpack", PASS_PACK.replace('"world"', '"pass_world"'))
 			write_pack(root, "failpack", FAIL_PACK)
 			proposed = root / "proposed"
+			env = self.env_with_pack(root)
 			result = self.run_cli(
 				[
 					"run",
 					"--pack",
+					"passpack",
+					"--pack",
 					"failpack",
 					"--tier",
-					"edit",
+					"pr",
+					"--seed",
+					"17",
 					"--timeout-s",
 					"20",
 					"--propose-fixtures",
 					str(proposed),
 				],
-				env=self.env_with_pack(root),
+				env=env,
 			)
 
 			self.assertEqual(result.returncode, 1, self.output(result))
 			self.assertIn("fail.law (fail)", result.stdout)
 			self.assertIn("  0", result.stdout)
-			self.assertIn("replay: python tools/verify replay --law fail.law --seed 0", result.stdout)
+			replay_line = next(line.strip() for line in result.stdout.splitlines() if line.strip().startswith("replay: "))
+			command = shlex.split(replay_line.removeprefix("replay: "))
+			self.assertEqual(
+				command,
+				["python", "tools/verify", "replay", "--pack", "failpack", "--tier", "pr", "--law", "fail.law", "--seed", "17"],
+			)
+			replay = self.run_cli(command[2:], env=env)
+			self.assertEqual(replay.returncode, ExitCode.FAIL, self.output(replay))
+			self.assertIn("fail.law (fail)", replay.stdout)
+			self.assertIn("  0", replay.stdout)
+			self.assertIn(replay_line, replay.stdout)
 			fixtures = list(proposed.glob("*.json"))
 			self.assertEqual(len(fixtures), 1)
 			payload = json.loads(fixtures[0].read_text(encoding="utf-8"))

@@ -197,16 +197,21 @@ def _lookup_idempotency(key, for_update=False):
 
 
 def _verify_replay(existing, fingerprint, key, legacy_fingerprint=None):
-	"""A replayed key must carry the identical canonical request fingerprint."""
+	"""Reject a different fingerprint and report whether only the legacy digest matched."""
 	stored = (existing.get("request_fingerprint") or "") if existing else ""
 	if stored and fingerprint and stored not in (fingerprint, legacy_fingerprint):
-		frappe.throw(
-			_(
-				"Idempotency key {0} was already used with a different request payload. "
-				"Use a new client_voucher_id for a different voucher."
-			).format(key),
-			frappe.ValidationError,
-		)
+		_throw_replay_conflict(key)
+	return bool(stored and stored != fingerprint and stored == legacy_fingerprint)
+
+
+def _throw_replay_conflict(key):
+	frappe.throw(
+		_(
+			"Idempotency key {0} was already used with a different request payload. "
+			"Use a new client_voucher_id for a different voucher."
+		).format(key),
+		frappe.ValidationError,
+	)
 
 
 def _load_idempotent_document(existing, for_update=False):
@@ -233,12 +238,19 @@ def _load_idempotent_document(existing, for_update=False):
 	return doc
 
 
-def _wait_for_idempotent_document(key, fingerprint, attempts=10, legacy_fingerprint=None):
+def _load_replay_document(existing, fingerprint, key, legacy_fingerprint, sale, *, for_update=False):
+	legacy_match = _verify_replay(existing, fingerprint, key, legacy_fingerprint)
+	doc = _load_idempotent_document(existing, for_update=for_update)
+	if legacy_match and doc and (sale is None or not _legacy_sale_matches(doc, sale)):
+		_throw_replay_conflict(key)
+	return doc
+
+
+def _wait_for_idempotent_document(key, fingerprint, attempts=10, *, legacy_fingerprint=None, sale=None):
 	for _attempt in range(attempts):
 		existing = _lookup_idempotency(key, for_update=True)
 		if existing and existing.reference_name:
-			_verify_replay(existing, fingerprint, key, legacy_fingerprint)
-			if doc := _load_idempotent_document(existing, for_update=True):
+			if doc := _load_replay_document(existing, fingerprint, key, legacy_fingerprint, sale, for_update=True):
 				return doc
 		frappe.db.rollback()
 		time.sleep(0.2)
@@ -348,14 +360,13 @@ def _bind_reservation(key, reference_doctype, reference_name):
 
 def _run_idempotent(
 	client_voucher_id, voucher_kind, reference_doctype, fingerprint, create_document, prepare=None, on_conflict=None,
-	legacy_fingerprint=None,
+	*, legacy_fingerprint=None, sale=None,
 ):
 	key = idempotency_key(voucher_kind, client_voucher_id, user=frappe.session.user)
 
 	existing = _lookup_idempotency(key)
 	if existing and existing.reference_name:
-		_verify_replay(existing, fingerprint, key, legacy_fingerprint)
-		if doc := _load_idempotent_document(existing):
+		if doc := _load_replay_document(existing, fingerprint, key, legacy_fingerprint, sale):
 			return doc, False
 
 	prepared = prepare() if callable(prepare) else None
@@ -374,7 +385,7 @@ def _run_idempotent(
 	if lock is None:
 		if on_conflict and (result := on_conflict()):
 			return result, False
-		if doc := _wait_for_idempotent_document(key, fingerprint, legacy_fingerprint=legacy_fingerprint):
+		if doc := _wait_for_idempotent_document(key, fingerprint, legacy_fingerprint=legacy_fingerprint, sale=sale):
 			return doc, False
 		frappe.throw(
 			_("Voucher {0} is already being submitted. Retry in a moment.").format(
@@ -392,7 +403,7 @@ def _run_idempotent(
 			lock_handled = True
 			if on_conflict and (result := on_conflict()):
 				return result, False
-			if doc := _wait_for_idempotent_document(key, fingerprint, legacy_fingerprint=legacy_fingerprint):
+			if doc := _wait_for_idempotent_document(key, fingerprint, legacy_fingerprint=legacy_fingerprint, sale=sale):
 				return doc, False
 			frappe.throw(
 				_("Voucher {0} is already being submitted. Retry in a moment.").format(
@@ -428,6 +439,31 @@ def _check_voucher_read_permission(doc_or_doctype, name=None):
 	frappe.has_permission(doc_or_doctype, ptype="read", doc=name, throw=True)
 
 
+def _sales_invoice_rate_precision(doc):
+	return frappe.get_precision("Sales Invoice Item", "rate", currency=doc.currency)
+
+
+def _legacy_sale_matches(doc, sale):
+	"""Check the ordered invoice fields omitted from the historical digest."""
+	if doc.doctype != "Sales Invoice" or len(doc.items) != len(sale["items"]):
+		return False
+	precision = None
+	if sale["override_rate"] and any(row["rate"] is not None for row in sale["items"]):
+		precision = _sales_invoice_rate_precision(doc)
+	for item, row in zip(doc.items, sale["items"], strict=True):
+		# ERPNext fills in the default UOM when the request omits it.
+		if (
+			item.item_code != row["item_code"]
+			or (row["uom"] and item.uom != row["uom"])
+			or flt(item.qty) != row["qty"]
+		):
+			return False
+		if sale["override_rate"] and row["rate"] is not None:
+			if item.rate is None or flt(item.rate, precision) != flt(row["rate"], precision):
+				return False
+	return True
+
+
 def _receipt_lines_from_sales_invoice(doc):
 	return [
 		{
@@ -443,7 +479,7 @@ def _receipt_lines_from_sales_invoice(doc):
 def _sale_response(doc, printer_type):
 	lines = _receipt_lines_from_sales_invoice(doc)
 	grand_total = flt(doc.rounded_total) or flt(doc.grand_total)
-	currency_precision = frappe.get_precision("Sales Invoice Item", "rate", currency=doc.currency)
+	currency_precision = _sales_invoice_rate_precision(doc)
 	receipt_payload = make_receipt_payload(
 		printer_type=printer_type,
 		voucher_no=doc.name,
@@ -793,6 +829,7 @@ def submit_sale(
 			prepare=lambda: _prepare_sale_metadata(warehouse, customer, price_list, payment_mode, cleaned_items),
 			on_conflict=queued_on_conflict if background_enabled else None,
 			legacy_fingerprint=legacy_fingerprint,
+			sale=sale,
 		)
 	)
 	if isinstance(doc, dict):
@@ -819,6 +856,8 @@ def _transfer_receipt_lines(doc):
 
 def _transfer_response(doc, printer_type):
 	total_qty = sum(flt(item.qty) for item in doc.items)
+	uoms = {item.uom for item in doc.items}
+	receipt_total = total_qty if len(uoms) == 1 and all(uoms) else None
 	receipt_payload = make_receipt_payload(
 		printer_type=printer_type,
 		voucher_no=doc.name,
@@ -827,7 +866,7 @@ def _transfer_response(doc, printer_type):
 		date=cstr(doc.posting_date),
 		party=doc.to_warehouse or "",
 		lines=_transfer_receipt_lines(doc),
-		total=total_qty,
+		total=receipt_total,
 		footer="",
 		currency_precision=None,
 	)

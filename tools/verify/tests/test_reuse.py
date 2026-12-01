@@ -4,6 +4,7 @@ import sys
 import unittest
 from dataclasses import fields, replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 TOOLS_DIR = Path(__file__).resolve().parents[2]
 if str(TOOLS_DIR) not in sys.path:
@@ -12,7 +13,7 @@ if str(TOOLS_DIR) not in sys.path:
 from autoloop.verification.cache import CheckCache
 
 from verify.adapters.autoloop_cache import AutoloopCacheStore
-from verify.kernel.model import LawKind, LawResult, LawSpec, Outcome, Tier
+from verify.kernel.model import LawKind, LawResult, LawSpec, Level, Outcome, Tier
 from verify.kernel.reuse import (
 	MemoryStore,
 	ReuseKey,
@@ -248,12 +249,101 @@ class ReuseTests(unittest.TestCase):
 		self.assertCountEqual(law_ids, ordered)
 		self.assertEqual(len(law_ids), len(ordered))
 
-	def test_autoloop_cache_adapter_is_documented_stub(self):
-		store = AutoloopCacheStore(CheckCache())
-		with self.assertRaisesRegex(NotImplementedError, "serialized LawResult JSON"):
-			store.get("digest")
-		with self.assertRaisesRegex(NotImplementedError, "serialized LawResult JSON"):
-			store.put("digest", result())
+
+class AutoloopCacheStoreTests(unittest.TestCase):
+	def setUp(self):
+		directory = self.enterContext(TemporaryDirectory())
+		self.cache = CheckCache(directory)
+		self.receipts = {}
+		self.store = self._open_store()
+		self.key = reuse_key()
+		self.spec = law_spec(required_classes=frozenset({"covered"}))
+		self.digest = law_key_digest(self.spec, Tier.EDIT, self.key)
+		self.passed = replace(
+			result(),
+			covered_classes=self.spec.required_classes,
+			level=Level.TESTED,
+			duration_s=0.125,
+			evidence_sha256="evidence",
+			detail="Law evidence",
+		)
+
+	def _open_store(self):
+		return AutoloopCacheStore(
+			CheckCache(self.cache.root),
+			issue_receipt=self._issue_receipt,
+			receipt_validator=self._validate_receipt,
+		)
+
+	def _issue_receipt(self, attestation):
+		receipt_id = f"receipt-{len(self.receipts)}"
+		self.receipts[receipt_id] = attestation
+		return receipt_id
+
+	def _validate_receipt(self, receipt_id, attestation):
+		return self.receipts.get(receipt_id) == attestation
+
+	def test_round_trip_and_kernel_reuse_with_reopened_cache(self):
+		fresh = reuse_or_run(self.spec, Tier.EDIT, self.key, self.store, lambda: self.passed)
+		self.assertIs(fresh, self.passed)
+		reopened = self._open_store()
+		self.assertEqual(reopened.get(self.digest), self.passed)
+		reused = reuse_or_run(self.spec, Tier.EDIT, self.key, reopened, lambda: self.fail("ran on a hit"))
+		self.assertEqual(reused, replace(self.passed, fresh=False))
+		self.assertEqual(len(self.receipts), 1)
+
+	def test_isolates_law_id_version_namespace_and_tier(self):
+		self.store.put(self.digest, self.passed)
+		variants = (
+			(replace(self.spec, id="test.other"), Tier.EDIT),
+			(replace(self.spec, version=2), Tier.EDIT),
+			(replace(self.spec, namespace="candidate:pr1"), Tier.EDIT),
+			(self.spec, Tier.PR),
+		)
+		for spec, tier in variants:
+			with self.subTest(spec=spec, tier=tier):
+				digest = law_key_digest(spec, tier, self.key)
+				self.assertIsNone(self.store.get(digest))
+				fresh = replace(self.passed, law_id=spec.qualified_id, examples=4)
+				self.assertIs(reuse_or_run(spec, tier, self.key, self.store, lambda: fresh), fresh)
+				self.assertEqual(self.store.get(digest), fresh)
+		self.assertEqual(self.store.get(self.digest), self.passed)
+
+	def test_corrupt_check_cache_entry_is_a_miss(self):
+		self.store.put(self.digest, self.passed)
+		entry, = self.cache.root.glob("??/*.json")
+		entry.write_text("{broken", encoding="utf-8")
+		self.assertIsNone(self.store.get(self.digest))
+		failure = result(Outcome.FAIL)
+		self.assertIs(reuse_or_run(self.spec, Tier.EDIT, self.key, self.store, lambda: failure), failure)
+
+	def test_corrupt_payload_is_a_miss_and_can_be_replaced(self):
+		self.store.put(self.digest, self.passed)
+		payload, = (self.cache.root / "verify-law-results").glob("??/*.json")
+		text = payload.read_text(encoding="utf-8")
+		payload.write_text(text.replace('"examples":3', '"examples":9'), encoding="utf-8")
+		self.assertIsNone(self.store.get(self.digest))
+		fresh = replace(self.passed, duration_s=0.25)
+		self.assertIs(reuse_or_run(self.spec, Tier.EDIT, self.key, self.store, lambda: fresh), fresh)
+		self.assertEqual(self.store.get(self.digest), fresh)
+
+	def test_revoked_receipt_is_a_miss(self):
+		self.store.put(self.digest, self.passed)
+		self.assertEqual(self.store.get(self.digest), self.passed)
+		self.receipts.clear()
+		self.assertIsNone(self.store.get(self.digest))
+
+	def test_ineligible_results_do_not_receive_execution_receipts(self):
+		for invalid in (
+			replace(self.passed, outcome=Outcome.FAIL),
+			replace(self.passed, examples=0),
+			replace(self.passed, missing_classes=self.spec.required_classes),
+			replace(self.passed, fresh=False),
+		):
+			with self.subTest(result=invalid):
+				self.store.put(self.digest, invalid)
+				self.assertIsNone(self.store.get(self.digest))
+		self.assertEqual(self.receipts, {})
 
 
 if __name__ == "__main__":

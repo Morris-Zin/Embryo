@@ -77,7 +77,8 @@ def sale_fingerprint(*, customer, warehouse, price_list, payment_mode, override_
 		row = _canonical_item(item)
 		if override_rate:
 			rate = item.get("rate")
-			row["rate"] = float(rate) if rate is not None else None
+			# + 0.0 folds -0.0 into 0.0: "-0.00" and 0 post the same invoice rate.
+			row["rate"] = float(rate) + 0.0 if rate is not None else None
 		rows.append(row)
 	return request_fingerprint(
 		customer=customer, warehouse=warehouse, price_list=price_list, payment_mode=payment_mode,
@@ -137,6 +138,6 @@ def make_receipt_payload(
 		"date": date,
 		"party": party or "",
 		"lines": receipt_lines,
-		"total": _money(total, currency_precision),
+		"total": None if total is None else _money(total, currency_precision),
 		"footer": footer or "",
 	}

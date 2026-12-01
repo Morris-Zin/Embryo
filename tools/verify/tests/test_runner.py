@@ -165,12 +165,15 @@ class RunnerTests(unittest.TestCase):
 			value = ctx.draw(st.integers(min_value=0, max_value=0))
 			ctx.check(value != 0, "zero is forbidden")
 
-		result = run_spec(spec_for("law.fail", law), seed=17)
+		result = run_spec(spec_for("law.fail", law), pack="example.pack", seed=17)
 
 		self.assertEqual(result.outcome, Outcome.FAIL)
 		self.assertLessEqual(len(result.counterexample.splitlines()), 10)
 		self.assertEqual(json.loads(result.counterexample), [0])
-		self.assertEqual(result.replay, "python tools/verify replay --law law.fail --seed 17")
+		self.assertEqual(
+			result.replay,
+			"python tools/verify replay --pack example.pack --tier edit --law law.fail --seed 17",
+		)
 		self.assertEqual(json.loads(result.detail), {"drawn": [0], "law_id": "law.fail"})
 
 	def test_exception_in_law_is_a_failure(self):
@@ -182,6 +185,7 @@ class RunnerTests(unittest.TestCase):
 
 		self.assertEqual(result.outcome, Outcome.FAIL)
 		self.assertEqual(json.loads(result.counterexample), [1])
+		self.assertIsNone(result.replay)
 
 	def test_kernel_error_raised_by_law_body_is_a_failure(self):
 		def law(ctx):

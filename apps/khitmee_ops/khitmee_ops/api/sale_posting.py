@@ -277,7 +277,7 @@ def accept(key, fingerprint, sale, displayed_terms, corrects, legacy_fingerprint
 	actor = frappe.session.user
 	_verify_actor(actor)
 	if (existing := vouchers._lookup_idempotency(key)) and existing.reference_name:
-		return _historical_receipt(existing, fingerprint, sale["printer_type"], legacy_fingerprint)
+		return _historical_receipt(existing, fingerprint, sale, legacy_fingerprint)
 	meta = vouchers._prepare_sale_metadata(
 		sale["warehouse"], sale["customer"], sale["price_list"], sale["payment_mode"], sale["items"]
 	)
@@ -300,7 +300,7 @@ def accept(key, fingerprint, sale, displayed_terms, corrects, legacy_fingerprint
 		frappe.db.rollback()
 		if row := request_for_key(key):
 			return replay(row, fingerprint, sale, displayed_terms, corrects, legacy_fingerprint)
-		return _historical_receipt(vouchers._lookup_idempotency(key), fingerprint, sale["printer_type"], legacy_fingerprint)
+		return _historical_receipt(vouchers._lookup_idempotency(key), fingerprint, sale, legacy_fingerprint)
 	# The independent admission series serializes this check without locking pending request rows.
 	from frappe.model.naming import getseries
 
@@ -356,14 +356,16 @@ def accept(key, fingerprint, sale, displayed_terms, corrects, legacy_fingerprint
 	return _status(row, replay=True)
 
 
-def _historical_receipt(existing, fingerprint, printer_type, legacy_fingerprint=None):
+def _historical_receipt(existing, fingerprint, sale, legacy_fingerprint=None):
 	from khitmee_ops.api import vouchers
 
 	if existing and (not existing.request_fingerprint or existing.request_fingerprint not in (fingerprint, legacy_fingerprint)):
 		return _conflict()
 	if existing and existing.reference_doctype == "Sales Invoice" and existing.reference_name:
 		if doc := vouchers._load_idempotent_document(existing):
-			return vouchers._sale_response(doc, printer_type)
+			if existing.request_fingerprint != fingerprint and not vouchers._legacy_sale_matches(doc, sale):
+				return _conflict()
+			return vouchers._sale_response(doc, sale["printer_type"])
 	_response(409)
 	return {"error": {"code": "needs_review", "message": _(FAILURES["needs_review"])}}
 

@@ -24,6 +24,14 @@ pub fn render_a4_html(payload: &ReceiptPayload) -> String {
         );
     }
 
+    if let Some(total) = payload.total {
+        let _ = write!(
+            rows,
+            r#"<tr class="total-row"><td colspan="4">TOTAL</td><td class="num">{}</td></tr>"#,
+            escape_html(&format_money(total)),
+        );
+    }
+
     format!(
         r##"<!doctype html>
 <html lang="en">
@@ -75,7 +83,6 @@ table.items {{ width: 100%; border-collapse: collapse; margin-top: 4mm; }}
     </thead>
     <tbody>
       {rows}
-      <tr class="total-row"><td colspan="4">TOTAL</td><td class="num">{total}</td></tr>
     </tbody>
   </table>
   <p class="footer-note">{footer}</p>
@@ -94,7 +101,6 @@ table.items {{ width: 100%; border-collapse: collapse; margin-top: 4mm; }}
         date = escape_html(&payload.date),
         party = escape_html(&payload.party),
         rows = rows,
-        total = escape_html(&format_money(payload.total)),
         footer = escape_html(&payload.footer),
     )
 }
@@ -133,7 +139,7 @@ mod tests {
                 rate: 11760.0,
                 amount: 58800.0,
             }],
-            total: 58800.0,
+            total: Some(58800.0),
             footer: "Thank you!".to_string(),
         }
     }

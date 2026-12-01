@@ -974,6 +974,26 @@ class TestIdempotencyKeys(unittest.TestCase):
 
 
 class TestReceiptPayloadShape(unittest.TestCase):
+	def test_transfer_receipt_totals_only_lines_with_the_same_uom(self):
+		doc = SimpleNamespace(
+			name="STE-0001",
+			company="Khitmee",
+			posting_date="2026-11-26",
+			from_warehouse="Source",
+			to_warehouse="Target",
+			items=[
+				SimpleNamespace(item_code="A", item_name="Item A", qty=2, uom="Box"),
+				SimpleNamespace(item_code="B", item_name="Item B", qty=3, uom="Box"),
+			],
+		)
+
+		for second_uom, expected_total in (("Box", 5.0), ("Nos", None)):
+			with self.subTest(second_uom=second_uom):
+				doc.items[1].uom = second_uom
+				payload = vouchers._transfer_response(doc, "voucher")["receipt_payload"]
+				self.assertEqual(payload["total"], expected_total)
+				self.assertEqual([line["qty"] for line in payload["lines"]], [2.0, 3.0])
+
 	def test_receipt_payload_matches_print_companion_contract(self):
 		payload = make_receipt_payload(
 			printer_type="voucher",
