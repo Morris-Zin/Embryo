@@ -347,6 +347,52 @@ class LauncherTests(unittest.TestCase):
 		self.assertEqual(result.returncode, 3, self.output(result))
 		self.assertIn("pinned canaries survived: surviving-canary", result.stdout)
 
+	def test_zero_exit_during_canary_discovery_is_kernel_error(self):
+		for source in (
+			"import os\nos._exit(0)",
+			"import os\ndef canaries():\n\tos._exit(0)",
+		):
+			with self.subTest(source=source):
+				result = self.run_canary_pack(canaries=source)
+
+				self.assertEqual(result.returncode, 3, self.output(result))
+				self.assertIn("canary discovery worker exited 0 without a corpus inventory", result.stdout)
+
+	def test_empty_canary_corpus_is_kernel_error(self):
+		result = self.run_canary_pack(canaries="def canaries():\n\treturn []")
+
+		self.assertEqual(result.returncode, 3, self.output(result))
+		self.assertIn("canary corpus inventory must contain at least one cell", result.stdout)
+
+	def test_invalid_candidate_label_is_kernel_error(self):
+		for label in ("pr/1", "pr 1", ""):
+			with self.subTest(label=label):
+				result = self.run_cli([
+					"run", "--pack", "verify.packs.toyledger", "--candidate-pack", "verify.packs.kernelself",
+					"--tier", "edit", "--candidate-label", label,
+				])
+
+				self.assertEqual(result.returncode, 3, self.output(result))
+				self.assertIn("candidate label must match [A-Za-z0-9._-]+", result.stderr)
+
+	def test_candidate_label_with_leading_dash_reaches_worker(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			write_pack(root, "passpack", PASS_PACK)
+			write_pack(root, "candidatepack", PASS_PACK.replace("pass.law", "candidate.law"))
+			json_path = root / "verdict.json"
+			result = self.run_cli(
+				[
+					"run", "--pack", "passpack", "--candidate-pack", "candidatepack",
+					"--tier", "edit", "--candidate-label=-pr_1.2", "--json", str(json_path),
+				],
+				env=self.env_with_pack(root),
+			)
+
+			self.assertEqual(result.returncode, 0, self.output(result))
+			verdict = verdict_from_json(json_path.read_text(encoding="utf-8"))
+			self.assertEqual([row.law_id for row in verdict.candidate_results], ["candidate:-pr_1.2/candidate.law"])
+
 	def test_zero_exit_in_canary_reset_is_kernel_error(self):
 		result = self.run_canary_pack(reset_body="import os\nos._exit(0)")
 

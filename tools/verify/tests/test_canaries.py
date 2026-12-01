@@ -99,6 +99,12 @@ class KillMatrixTests(unittest.TestCase):
 		with self.assertRaises(KernelError):
 			assert_all_killed(matrix)
 
+	def test_json_rejects_duplicate_cell_state_key(self):
+		with self.assertRaisesRegex(KernelError, "duplicate kill matrix JSON key 'state'"):
+			KillMatrix.from_json(
+				'{"cells":[{"case_id":"case","law_id":"law","state":"error","state":"killed"}]}'
+			)
+
 	def test_compare_reports_lost_kill_as_not_clean(self):
 		key = ("case", "law")
 		base = KillMatrix({key: "killed"})

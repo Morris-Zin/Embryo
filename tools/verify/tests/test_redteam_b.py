@@ -240,7 +240,7 @@ class RedTeamBDefectTests(unittest.TestCase):
 				report = compare({key: "survived"}, {key: state}, {}, {}, {}, {})
 				self.assertFalse(report.is_clean)
 
-	@unittest.expectedFailure  # B-6: defect, remove decorator when fixed
+	# B-6: fixed; regression test
 	def test_weakening_cli_returns_nonzero_for_a_weakened_report_by_default(self):
 		with tempfile.TemporaryDirectory() as directory:
 			root = Path(directory)

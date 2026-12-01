@@ -56,3 +56,15 @@ class MatrixParsingTests(unittest.TestCase):
 			["case", "law", "error"],
 			[["case", "law"], "killed"],
 		]))
+
+	def test_weakening_exit_codes_with_or_without_strict(self):
+		with tempfile.TemporaryDirectory() as directory:
+			base = Path(directory) / "base.json"
+			candidate = Path(directory) / "candidate.json"
+			base.write_text('{"case/law": "killed"}', encoding="utf-8")
+			args = ["weakening", "--base-matrix", str(base), "--cand-matrix", str(candidate)]
+			for state, expected_exit in (("killed", 0), ("survived", 1), ("error", 3)):
+				candidate.write_text(json.dumps({"case/law": state}), encoding="utf-8")
+				for flags in ([], ["--strict"]):
+					with self.subTest(state=state, flags=flags), contextlib.redirect_stdout(io.StringIO()):
+						self.assertEqual(main([*args, *flags]), expected_exit)
