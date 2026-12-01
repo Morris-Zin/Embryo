@@ -188,6 +188,7 @@ impl ErpClient {
             base_url: normalized_url.clone(),
             client,
             csrf_token: Arc::new(RwLock::new(None)),
+            sysdefaults_cache: Arc::new(RwLock::new(None)),
         };
 
         let verified_user = erp_client

@@ -235,4 +235,118 @@ impl ErpClient {
 
     fn user_default_company(&self) -> Option<(String, String)> {
         let company = self
-            .post_met
+            .post_method(
+                "frappe.defaults.get_user_default",
+                &json!({ "key": "Company" }),
+            )
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .filter(|value| !value.trim().is_empty())?;
+        self.company_currency(&company)
+            .map(|currency| (company.clone(), currency))
+            .or(Some((company, String::new())))
+    }
+
+    fn first_company(&self) -> Option<(String, String)> {
+        let rows = self
+            .post_method(
+                "frappe.client.get_list",
+                &json!({
+                    "doctype": "Company",
+                    "fields": ["name", "default_currency"],
+                    "limit_page_length": 1,
+                    "order_by": "name asc",
+                }),
+            )
+            .ok()?;
+        let row = rows.as_array()?.first()?;
+        let name = row.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
+        if name.is_empty() {
+            return None;
+        }
+        let currency = row
+            .get("default_currency")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        Some((name, currency))
+    }
+
+    fn company_currency(&self, company: &str) -> Option<String> {
+        self.post_method(
+            "frappe.client.get_value",
+            &json!({
+                "doctype": "Company",
+                "filters": company,
+                "fieldname": "default_currency",
+            }),
+        )
+        .ok()
+        .and_then(|value| json_string(&value, "default_currency").or_else(|| value.as_str().map(str::to_owned)))
+        .filter(|value| !value.trim().is_empty())
+    }
+}
+
+fn json_string(value: &Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+fn json_nullable_string(value: &Value, key: &str) -> Option<String> {
+    match value.get(key) {
+        Some(Value::String(text)) => Some(text.trim().to_owned()),
+        Some(Value::Null) | None => None,
+        Some(other) => other.as_str().map(|text| text.trim().to_owned()),
+    }
+}
+
+fn json_precision(value: &Value, key: &str) -> Option<usize> {
+    match value.get(key) {
+        Some(Value::Number(number)) => number.as_u64().map(|v| v as usize),
+        Some(Value::String(text)) => text.trim().parse::<usize>().ok(),
+        _ => None,
+    }
+}
+
+fn json_boolish(value: &Value, key: &str) -> Option<bool> {
+    match value.get(key) {
+        Some(Value::Bool(flag)) => Some(*flag),
+        Some(Value::Number(number)) => number.as_i64().map(|v| v != 0),
+        Some(Value::String(text)) => match text.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" | "yes" => Some(true),
+            "0" | "false" | "no" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_sysdefaults_are_mmk_safe_fallbacks() {
+        let defaults = SysDefaults::default();
+        assert_eq!(defaults.number_format, "#,###.##");
+        assert_eq!(defaults.date_format, "yyyy-mm-dd");
+        assert_eq!(defaults.currency_precision, 2);
+        assert_eq!(defaults.float_precision, 3);
+        assert_eq!(defaults.default_currency, "MMK");
+        assert_eq!(defaults.currency_symbol, "MMK");
+        assert!(!defaults.currency_symbol_on_right);
+    }
+
+    #[test]
+    fn json_helpers_parse_boolish_and_precision_values() {
+        let value = json!({"enabled": "1", "precision": "2", "number": 3});
+        assert_eq!(json_boolish(&value, "enabled"), Some(true));
+        assert_eq!(json_precision(&value, "precision"), Some(2));
+        assert_eq!(json_precision(&value, "number"), Some(3));
+        assert_eq!(json_boolish(&value, "missing"), None);
+    }
+}
