@@ -1,0 +1,331 @@
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from dataclasses import dataclass
+from pathlib import Path
+
+TOOLS_DIR = Path(__file__).resolve().parents[2]
+if str(TOOLS_DIR) not in sys.path:
+	sys.path.insert(0, str(TOOLS_DIR))
+
+from hypothesis import strategies as st
+
+from verify.kernel.model import (
+	KernelError,
+	LawKind,
+	LawSpec,
+	Level,
+	Outcome,
+	Rejected,
+	Tier,
+)
+from verify.kernel.runner import run_law, run_laws
+
+
+class FakeContext:
+	def __init__(self, world, draw):
+		self.world = world
+		self._draw = draw
+		self.drawn = []
+		self._pending = set()
+		self._checks = 0
+
+	def draw(self, strategy):
+		value = self._draw(strategy)
+		try:
+			json.dumps(value)
+			recorded = value
+		except (TypeError, ValueError):
+			recorded = repr(value)
+		self.drawn.append(recorded)
+		return value
+
+	def cover(self, cls):
+		self._pending.add(cls)
+
+	def reject(self, reason=""):
+		raise Rejected(reason)
+
+	def check(self, condition, message=""):
+		self._checks += 1
+		if not condition:
+			raise AssertionError(message)
+
+	def check_equal(self, actual, expected, message=""):
+		self.check(actual == expected, message or f"{actual!r} != {expected!r}")
+
+	def commit(self):
+		committed = frozenset(self._pending) if self._checks else frozenset()
+		self._pending.clear()
+		return committed
+
+
+class FakeLedger:
+	def __init__(self, required):
+		self.required = frozenset(required)
+		self.examples = 0
+		self.rejected = 0
+		self._covered = set()
+
+	def record_example(self, committed):
+		self.examples += 1
+		self._covered.update(committed)
+
+	def record_rejected(self):
+		self.rejected += 1
+
+	@property
+	def covered(self):
+		return frozenset(self._covered)
+
+	@property
+	def missing(self):
+		return self.required - self._covered
+
+	@property
+	def is_vacuous(self):
+		return self.examples == 0 or bool(self.missing)
+
+
+@dataclass(frozen=True)
+class FakeFixture:
+	case_id: str
+	law_id: str
+	law_version: int
+	drawn: tuple
+
+
+class FakeWorld:
+	def __init__(self):
+		self.reset_count = 0
+
+	def reset(self):
+		self.reset_count += 1
+
+	def snapshot(self):
+		return None
+
+
+class FakeRegistry:
+	def __init__(self, specs, worlds):
+		self._specs = dict(specs)
+		self._worlds = dict(worlds)
+
+	def freeze(self, tier):
+		return tuple(sorted(self._specs))
+
+	def laws(self, tier):
+		return tuple(self._specs[law_id] for law_id in sorted(self._specs))
+
+	def get(self, law_id):
+		return self._specs[law_id]
+
+	def world(self, name):
+		try:
+			return self._worlds[name]
+		except KeyError as exc:
+			raise KernelError(f"missing world {name}") from exc
+
+
+def spec_for(law_id, func, **kwargs):
+	return LawSpec(id=law_id, kind=LawKind.INVARIANT, func=func, **kwargs)
+
+
+def run_spec(spec, **kwargs):
+	kwargs.setdefault("tier", Tier.EDIT)
+	kwargs.setdefault("max_examples", 4)
+	kwargs.setdefault("context_cls", FakeContext)
+	kwargs.setdefault("ledger_cls", FakeLedger)
+	return run_law(spec, FakeWorld, **kwargs)
+
+
+class RunnerTests(unittest.TestCase):
+	def test_pass_is_capped_at_tested_and_records_coverage(self):
+		def law(ctx):
+			value = ctx.draw(st.integers(min_value=0, max_value=3))
+			ctx.cover("integer")
+			ctx.check(isinstance(value, int))
+
+		spec = spec_for(
+			"law.pass",
+			law,
+			required_classes=frozenset({"integer"}),
+			max_level=Level.PROVEN_MODEL,
+		)
+		result = run_spec(spec)
+
+		self.assertEqual(result.outcome, Outcome.PASS)
+		self.assertEqual(result.level, Level.TESTED)
+		self.assertEqual(result.examples, 4)
+		self.assertEqual(result.covered_classes, frozenset({"integer"}))
+		self.assertEqual(result.missing_classes, frozenset())
+
+	def test_failure_reports_drawn_json_replay_and_proposed_fixture(self):
+		def law(ctx):
+			value = ctx.draw(st.integers(min_value=0, max_value=0))
+			ctx.check(value != 0, "zero is forbidden")
+
+		result = run_spec(spec_for("law.fail", law), seed=17)
+
+		self.assertEqual(result.outcome, Outcome.FAIL)
+		self.assertLessEqual(len(result.counterexample.splitlines()), 10)
+		self.assertEqual(json.loads(result.counterexample), [0])
+		self.assertEqual(result.replay, "python tools/verify replay --law law.fail --seed 17")
+		self.assertEqual(json.loads(result.detail), {"drawn": [0], "law_id": "law.fail"})
+
+	def test_exception_in_law_is_a_failure(self):
+		def law(ctx):
+			ctx.draw(st.integers(min_value=1, max_value=1))
+			raise RuntimeError("broken law")
+
+		result = run_spec(spec_for("law.exception", law))
+
+		self.assertEqual(result.outcome, Outcome.FAIL)
+		self.assertEqual(json.loads(result.counterexample), [1])
+
+	def test_fixtures_run_first_and_replay_drawn_values(self):
+		seen = []
+
+		def law(ctx):
+			left = ctx.draw(st.integers(min_value=0, max_value=10))
+			right = ctx.draw(st.integers(min_value=0, max_value=10))
+			seen.append((left, right))
+			ctx.cover("pair")
+			ctx.check(isinstance(left, int) and isinstance(right, int))
+
+		spec = spec_for("law.fixture", law, required_classes=frozenset({"pair"}))
+		fixture = FakeFixture("fx-a", "law.fixture", 1, (1, 2))
+		result = run_spec(spec, fixtures=(fixture,), max_examples=2)
+
+		self.assertEqual(result.outcome, Outcome.PASS)
+		self.assertEqual(seen[0], (1, 2))
+		self.assertEqual(result.examples, 3)
+
+	def test_failing_fixture_is_the_counterexample(self):
+		seen = []
+
+		def law(ctx):
+			left = ctx.draw(st.integers(min_value=0, max_value=10))
+			right = ctx.draw(st.integers(min_value=0, max_value=10))
+			seen.append((left, right))
+			ctx.check(left <= right)
+
+		fixture = FakeFixture("fx-a", "law.fixture", 1, (5, 4))
+		result = run_spec(spec_for("law.fixture", law), fixtures=(fixture,))
+
+		self.assertEqual(result.outcome, Outcome.FAIL)
+		self.assertEqual(seen, [(5, 4)])
+		self.assertEqual(json.loads(result.counterexample), [5, 4])
+		self.assertEqual(json.loads(result.detail), {"drawn": [5, 4], "law_id": "law.fixture"})
+
+	def test_rejection_of_every_generated_example_is_vacuous(self):
+		def law(ctx):
+			ctx.reject("preconditions unmet")
+
+		result = run_spec(spec_for("law.reject", law), max_examples=2)
+
+		self.assertEqual(result.outcome, Outcome.VACUOUS)
+		self.assertEqual(result.examples, 0)
+		self.assertIsNone(result.counterexample)
+
+	def test_missing_required_coverage_is_vacuous(self):
+		def law(ctx):
+			ctx.check(True)
+
+		spec = spec_for("law.coverage", law, required_classes=frozenset({"required"}))
+		result = run_spec(spec)
+
+		self.assertEqual(result.outcome, Outcome.VACUOUS)
+		self.assertEqual(result.missing_classes, frozenset({"required"}))
+
+	def test_hypothesis_flaky_is_nondeterministic_error(self):
+		calls = {"count": 0}
+
+		def law(ctx):
+			calls["count"] += 1
+			ctx.check(calls["count"] != 1)
+
+		result = run_spec(spec_for("law.flaky", law), max_examples=2)
+
+		self.assertEqual(result.outcome, Outcome.ERROR)
+		self.assertEqual(result.detail, "nondeterministic")
+
+	def test_zero_budget_is_inconclusive_before_creating_worlds(self):
+		created = {"count": 0}
+
+		def factory():
+			created["count"] += 1
+			return FakeWorld()
+
+		def law(ctx):
+			ctx.check(True)
+
+		result = run_law(
+			spec_for("law.budget", law),
+			factory,
+			tier=Tier.EDIT,
+			max_examples=1,
+			budget_s=0,
+			context_cls=FakeContext,
+			ledger_cls=FakeLedger,
+		)
+
+		self.assertEqual(result.outcome, Outcome.INCONCLUSIVE)
+		self.assertEqual(result.detail, "budget exceeded")
+		self.assertEqual(created["count"], 0)
+
+	def test_run_laws_returns_sorted_results_and_contains_failures(self):
+		def passing(ctx):
+			ctx.check(True)
+
+		def failing(ctx):
+			raise RuntimeError("bad")
+
+		specs = {
+			"z.pass": spec_for("z.pass", passing, world="good"),
+			"a.fail": spec_for("a.fail", failing, world="good"),
+			"m.missing": spec_for("m.missing", passing, world="missing"),
+		}
+		registry = FakeRegistry(specs, {"good": FakeWorld})
+
+		results = run_laws(
+			registry,
+			Tier.EDIT,
+			seed=3,
+			context_cls=FakeContext,
+			ledger_cls=FakeLedger,
+		)
+
+		self.assertEqual([result.law_id for result in results], ["a.fail", "m.missing", "z.pass"])
+		self.assertEqual(
+			[result.outcome for result in results],
+			[Outcome.FAIL, Outcome.ERROR, Outcome.PASS],
+		)
+
+	def test_run_laws_marks_deselected_required_laws_skipped(self):
+		def passing(ctx):
+			ctx.check(True)
+
+		specs = {
+			"a": spec_for("a", passing, world="good"),
+			"b": spec_for("b", passing, world="good"),
+		}
+		registry = FakeRegistry(specs, {"good": FakeWorld})
+
+		results = run_laws(
+			registry,
+			Tier.EDIT,
+			only=("b",),
+			context_cls=FakeContext,
+			ledger_cls=FakeLedger,
+		)
+
+		self.assertEqual([result.law_id for result in results], ["a", "b"])
+		self.assertEqual(results[0].outcome, Outcome.SKIPPED)
+		self.assertEqual(results[1].outcome, Outcome.PASS)
+
+
+if __name__ == "__main__":
+	unittest.main()
