@@ -4,7 +4,7 @@ pub mod format;
 use self::export::{default_export_dir, export_report_to_dir, ExportFormat, ExportOutcome};
 use self::format::{
     format_cell_value, format_currency, format_grouped_decimal, format_grouped_int,
-    format_summary_value, normalize_indicator, strip_html_tags, value_as_f64, value_to_text,
+    format_summary_value, normalize_indicator, strip_html_tags, value_as_f64, value_to_text, currency_symbol,
 };
 use khitmee_erp::report::{
     ReportBuilderRequest, ReportColumn, ReportFilterDef, ReportMetadata, ReportResult, ReportRow,
@@ -861,7 +861,7 @@ mod tests {
         assert_eq!(view.rows.len(), 2);
         assert_eq!(view.total_cells.len(), 2);
         assert_eq!(view.total_cells[0].text, "Total");
-        assert_eq!(view.total_cells[1].text, "$ 200.00");
+        assert_eq!(view.total_cells[1].text, format_currency(200.0, currency_symbol("USD")));
     }
 
     #[test]

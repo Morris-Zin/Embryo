@@ -523,7 +523,7 @@ component InvoiceGeneratedRow inherits Rectangle {
     height: 41px;
     y: 190px + index * 41px;
     accessible-role: list-item;
-    accessible-label: invoice.customer + "|" + invoice.status + "|" + invoice.posting-date + "|" + invoice.due-date + "|" + "$ " + invoice.total-text + "|" + invoice.name;
+    accessible-label: invoice.customer + "|" + invoice.status + "|" + invoice.posting-date + "|" + invoice.due-date + "|" + invoice.total-text + "|" + invoice.name;
     property <length> content-width: root.width - 240px;
 
     TouchArea { clicked => { root.open-invoice(invoice.name); } }
@@ -564,9 +564,9 @@ component InvoiceGeneratedRow inherits Rectangle {
 
     Rectangle {
         x: 250px + root.content-width * 0.55; y: 0px; width: root.content-width * 0.12; height: 21px;
-        accessible-role: button; accessible-label: "$ " + invoice.total-text; accessible-enabled: true;
+        accessible-role: button; accessible-label: invoice.total-text; accessible-enabled: true;
         background: transparent;
-        Text { width: 100%; height: 100%; text: "$ " + invoice.total-text; color: Design.text; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
+        Text { width: 100%; height: 100%; text: invoice.total-text; color: Design.text; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
     }
 
     Rectangle {
