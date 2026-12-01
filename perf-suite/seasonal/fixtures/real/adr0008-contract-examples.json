@@ -1,0 +1,43 @@
+{
+  "accepted_202": {
+    "accepted_at": "2026-04-29T10:00:02Z",
+    "attempts": 1,
+    "client_voucher_id": "K6S-test-large-a",
+    "pending_age_seconds": 0.1,
+    "request_id": "8cc8d5d4-5d59-4b35-9c8a-example",
+    "status": "pending",
+    "status_url": "/api/method/khitmee_ops.api.vouchers.get_sale_status?client_voucher_id=K6S-test-large-a"
+  },
+  "failed_status": {
+    "accepted_at": "2026-04-29T10:00:04Z",
+    "attempts": 1,
+    "client_voucher_id": "K6S-test-large-c",
+    "error": {
+      "code": "stock_unavailable",
+      "message": "insufficient stock"
+    },
+    "pending_age_seconds": 0,
+    "request_id": "REQ-2",
+    "status": "failed"
+  },
+  "posted_status": {
+    "accepted_at": "2026-04-29T10:00:02Z",
+    "attempts": 1,
+    "client_voucher_id": "K6S-test-large-a",
+    "pending_age_seconds": 0,
+    "receipt": {
+      "doctype": "Sales Invoice",
+      "items": [
+        {
+          "item_code": "ITEM-0001",
+          "qty": 1,
+          "rate": 20.0
+        }
+      ],
+      "voucher_no": "SINV-0001"
+    },
+    "request_id": "8cc8d5d4-5d59-4b35-9c8a-example",
+    "status": "posted",
+    "voucher_no": "SINV-0001"
+  }
+}

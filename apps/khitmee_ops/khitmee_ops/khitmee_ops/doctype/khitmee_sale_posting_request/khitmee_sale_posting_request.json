@@ -1,0 +1,182 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-11-29 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "idempotency_key",
+  "request_fingerprint",
+  "payload_fingerprint",
+  "client_voucher_id",
+  "cashier",
+  "site",
+  "status",
+  "acceptance_sequence",
+  "accepted_at",
+  "business_date",
+  "payload",
+  "attempts",
+  "claim_token",
+  "claim_until",
+  "next_attempt_at",
+  "invoice",
+  "error_code",
+  "corrects_request",
+  "audit"
+ ],
+ "fields": [
+  {
+   "fieldname": "idempotency_key",
+   "fieldtype": "Data",
+   "label": "Idempotency Key",
+   "read_only": 1,
+   "unique": 1,
+   "length": 256,
+   "reqd": 1
+  },
+  {
+   "fieldname": "request_fingerprint",
+   "fieldtype": "Data",
+   "label": "Request Fingerprint",
+   "read_only": 1,
+   "length": 64,
+   "reqd": 1
+  },
+  {
+   "fieldname": "payload_fingerprint",
+   "fieldtype": "Data",
+   "label": "Payload Fingerprint",
+   "read_only": 1,
+   "length": 64,
+   "reqd": 1
+  },
+  {
+   "fieldname": "client_voucher_id",
+   "fieldtype": "Data",
+   "label": "Client Voucher Id",
+   "read_only": 1,
+   "length": 140,
+   "reqd": 1
+  },
+  {
+   "fieldname": "cashier",
+   "fieldtype": "Link",
+   "label": "Cashier",
+   "read_only": 1,
+   "options": "User",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "site",
+   "fieldtype": "Data",
+   "label": "Site",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "read_only": 1,
+   "options": "pending\nposting\nposted\nfailed\nneeds_review",
+   "default": "pending",
+   "reqd": 1,
+   "search_index": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "acceptance_sequence",
+   "fieldtype": "Data",
+   "label": "Acceptance Sequence",
+   "read_only": 1,
+   "length": 20,
+   "unique": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "accepted_at",
+   "fieldtype": "Datetime",
+   "label": "Accepted At",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "business_date",
+   "fieldtype": "Date",
+   "label": "Business Date",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "payload",
+   "fieldtype": "Long Text",
+   "label": "Payload",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "attempts",
+   "fieldtype": "Int",
+   "label": "Attempts",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "claim_token",
+   "fieldtype": "Data",
+   "label": "Claim Token",
+   "read_only": 1,
+   "length": 64
+  },
+  {
+   "fieldname": "claim_until",
+   "fieldtype": "Datetime",
+   "label": "Claim Until",
+   "read_only": 1
+  },
+  {
+   "fieldname": "next_attempt_at",
+   "fieldtype": "Datetime",
+   "label": "Next Attempt At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "invoice",
+   "fieldtype": "Link",
+   "label": "Invoice",
+   "read_only": 1,
+   "options": "Sales Invoice"
+  },
+  {
+   "fieldname": "error_code",
+   "fieldtype": "Data",
+   "label": "Error Code",
+   "read_only": 1
+  },
+  {
+   "fieldname": "corrects_request",
+   "fieldtype": "Link",
+   "label": "Corrects Request",
+   "read_only": 1,
+   "options": "Khitmee Sale Posting Request"
+  },
+  {
+   "fieldname": "audit",
+   "fieldtype": "Long Text",
+   "label": "Audit",
+   "read_only": 1,
+   "reqd": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-11-29 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Khitmee Ops",
+ "name": "Khitmee Sale Posting Request",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "acceptance_sequence",
+ "sort_order": "ASC"
+}

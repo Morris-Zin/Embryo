@@ -1,0 +1,21 @@
+# Optional ADR 0008 dedicated consumer. The parent guest limit remains authoritative.
+services:
+  sale-posting:
+    image: ${CUSTOM_IMAGE:-frappe/erpnext}:${CUSTOM_TAG:-v16.60.0}
+    pull_policy: ${PULL_POLICY:-missing}
+    restart: ${RESTART_POLICY:-unless-stopped}
+    platform: linux/amd64
+    profiles: [sale-posting]
+    cgroup_parent: khitmeeperf.slice
+    mem_limit: 256m
+    cpu_shares: 1024
+    environment:
+      PYTHONPATH: /home/frappe/frappe-bench/apps/khitmee_ops
+      MALLOC_ARENA_MAX: "2"
+    command: [bench, worker, --queue, sale-posting]
+    volumes:
+      - perf-sites:/home/frappe/frappe-bench/sites
+      - /srv/khitmee-perf/apps/khitmee_ops:/home/frappe/frappe-bench/apps/khitmee_ops:rw
+    depends_on:
+      configurator:
+        condition: service_completed_successfully
