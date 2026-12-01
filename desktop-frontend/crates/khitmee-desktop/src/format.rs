@@ -1,5 +1,22 @@
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Utc};
 use khitmee_erp::sysdefaults::{format_compact_number, format_number_with_format, SysDefaults};
+use std::sync::RwLock;
+
+static SITE_SYSDEFAULTS: RwLock<Option<SysDefaults>> = RwLock::new(None);
+
+pub fn set_site_sysdefaults(defaults: SysDefaults) {
+    if let Ok(mut slot) = SITE_SYSDEFAULTS.write() {
+        *slot = Some(defaults);
+    }
+}
+
+pub fn site_sysdefaults() -> SysDefaults {
+    SITE_SYSDEFAULTS
+        .read()
+        .ok()
+        .and_then(|slot| slot.clone())
+        .unwrap_or_default()
+}
 
 pub fn format_currency(value: f64, currency: Option<&str>, defaults: &SysDefaults) -> String {
     let requested = currency

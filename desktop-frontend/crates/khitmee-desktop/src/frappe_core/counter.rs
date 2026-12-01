@@ -504,15 +504,11 @@ pub(crate) fn detail_check(doc: &serde_json::Value, key: &str) -> String {
 }
 
 pub(crate) fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, invoice_name: &str) {
-    let Some(config) = state.runtime_config.clone() else {
+    if state.runtime_config.is_none() {
         app.set_status_text("Sales Invoice detail requires live ERP configuration".into());
         return;
-    };
-    if state.erp_client.is_none() {
-        state.erp_client =
-            ErpClient::login(&config.base_url, &config.username, &config.password).ok();
     }
-    let Some(client) = state.erp_client.clone() else {
+    let Some(client) = live_erp_client(state) else {
         app.set_status_text("ERP login failed while loading Sales Invoice detail".into());
         return;
     };
@@ -757,15 +753,11 @@ pub(crate) fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, in
 }
 
 pub(crate) fn detail_login(app: &AppWindow, state: &mut PilotState) -> Option<ErpClient> {
-    let config = state.runtime_config.clone()?;
-    if state.erp_client.is_none() {
-        state.erp_client =
-            ErpClient::login(&config.base_url, &config.username, &config.password).ok();
-    }
-    if state.erp_client.is_none() {
+    let client = live_erp_client(state);
+    if client.is_none() {
         app.set_status_text("ERP login failed for Sales Invoice detail".into());
     }
-    state.erp_client.clone()
+    client
 }
 
 pub(crate) fn invoice_detail_field_key(label: &str) -> Option<&'static str> {
@@ -1474,16 +1466,12 @@ pub(crate) fn invoice_error_text(error: &dyn std::error::Error) -> String {
 
 pub(crate) fn refresh_invoice_rows(app: &AppWindow, state: &mut PilotState) {
     let filter = state.invoice_filter.clone();
-    let Some(config) = state.runtime_config.clone() else {
+    if state.runtime_config.is_none() {
         app.set_invoice_rows(invoice_model(&state.invoices, &filter, &state.sysdefaults));
         app.set_invoice_error_text("".into());
         return;
-    };
-    if state.erp_client.is_none() {
-        state.erp_client =
-            ErpClient::login(&config.base_url, &config.username, &config.password).ok();
     }
-    let Some(client) = state.erp_client.clone() else {
+    let Some(client) = live_erp_client(state) else {
         app.set_invoice_error_text("ERP login failed while loading Sales Invoices".into());
         app.set_status_text("ERP login failed while loading Sales Invoices".into());
         return;

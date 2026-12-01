@@ -4,7 +4,6 @@ use crate::*;
 #[cfg(feature = "encrypted-catalog")]
 use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
 use khitmee_catalog::{CatalogIndex, CatalogItem};
-use khitmee_erp::sysdefaults::SysDefaults;
 use khitmee_erp::{ErpClient, SaleItem};
 use slint::{ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -15,8 +14,11 @@ use std::rc::Rc;
 pub(crate) fn live_erp_client(state: &mut PilotState) -> Option<ErpClient> {
     let config = state.runtime_config.clone()?;
     if state.erp_client.is_none() {
-        state.erp_client =
-            ErpClient::login(&config.base_url, &config.username, &config.password).ok();
+        if let Some(client) = ErpClient::login(&config.base_url, &config.username, &config.password).ok() {
+            state.sysdefaults = client.system_defaults();
+            crate::format::set_site_sysdefaults(state.sysdefaults.clone());
+            state.erp_client = Some(client);
+        }
     }
     state.erp_client.clone()
 }
@@ -727,7 +729,7 @@ pub(crate) fn frappe_scalar_text(value: Option<&serde_json::Value>, currency: bo
     if let Some(number) = value.as_f64() {
         let normalized = if number == 0.0 { 0.0 } else { number };
         return if currency {
-            crate::format::format_currency(normalized, None, &SysDefaults::default())
+            crate::format::format_currency(normalized, None, &crate::format::site_sysdefaults())
         } else if normalized.fract().abs() < f64::EPSILON {
             format!("{normalized:.0}")
         } else {
