@@ -4819,6 +4819,50 @@ fn frappe_field_required(field: &serde_json::Value, doc: &serde_json::Value) -> 
     false
 }
 
+// oracle form control rule: Link values display the target document's title_field
+// value when the target doctype opts in via show_title_field_in_link (same rule as
+// list columns) — otherwise the raw docname renders.
+fn frappe_resolve_link_title(
+    state: &mut PilotState,
+    client: &ErpClient,
+    meta: &serde_json::Value,
+    fieldname: &str,
+    raw: &str,
+) -> Option<String> {
+    if raw.trim().is_empty() {
+        return None;
+    }
+    let target = frappe_fields(meta)
+        .iter()
+        .find(|field| field.get("fieldname").and_then(|value| value.as_str()) == Some(fieldname))
+        .and_then(|field| field.get("options").and_then(|value| value.as_str()))?
+        .to_owned();
+    let target_meta_payload = frappe_metadata_for(state, client, &target)?;
+    let target_meta = frappe_root_meta(&target_meta_payload, &target)?;
+    if !frappe_boolish(target_meta.get("show_title_field_in_link")) {
+        return None;
+    }
+    let title_field = target_meta
+        .get("title_field")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty() && *value != "name")?;
+    let filters = serde_json::json!([[target, "name", "=", raw]]);
+    let payload = client
+        .document_list_raw(target.as_str(), &vec!["name".to_owned(), title_field.to_owned()], filters, 0, 1, "name asc")
+        .ok()?;
+    let keys = payload.get("keys").and_then(|value| value.as_array()).cloned().unwrap_or_default();
+    let title_pos = keys.iter().position(|key| key.as_str() == Some(title_field))?;
+    payload
+        .get("values")
+        .and_then(|value| value.as_array())
+        .and_then(|rows| rows.first())
+        .and_then(|row| row.as_array())
+        .and_then(|cells| cells.get(title_pos))
+        .and_then(|value| value.as_str())
+        .filter(|text| !text.trim().is_empty())
+        .map(str::to_owned)
+}
+
 fn frappe_depends_visible(field: &serde_json::Value, doc: &serde_json::Value) -> bool {
     let Some(expression) = field
         .get("depends_on")
@@ -6174,6 +6218,12 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                                 .join(", ")
                         })
                         .unwrap_or_default()
+                } else if fieldtype == "Link" {
+                    let raw = document.get(fieldname).and_then(|value| value.as_str()).unwrap_or_default();
+                    match frappe_resolve_link_title(state, &client, &meta, fieldname, raw) {
+                        Some(title) => title,
+                        None => frappe_scalar_text(document.get(fieldname), false),
+                    }
                 } else {
                     let precision = field
                         .get("precision")
