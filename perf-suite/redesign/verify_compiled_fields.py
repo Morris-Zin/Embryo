@@ -9,9 +9,20 @@ from time import process_time
 from types import SimpleNamespace
 
 from frappe.model.document import Document
-from khm_compiled_fields import SOURCE_SHA256, normalize
+from khm_compiled_fields import (
+    GET_SOURCE_SHA256,
+    SOURCE_SHA256,
+    document_get,
+    install_get,
+    normalize,
+)
 
-from probe_compiled_fields import PINNED_METHOD_SHA256, method_digest, same_fields
+from probe_compiled_fields import (
+    PINNED_GET_SHA256,
+    PINNED_METHOD_SHA256,
+    method_digest,
+    same_fields,
+)
 
 
 class Meta:
@@ -31,6 +42,9 @@ class Record:
 
     def _evaluate_virtual_field_options(self, options):
         return {"options": options}
+
+    def get_all_children(self):
+        return self.children
 
 
 def fixtures():
@@ -93,6 +107,7 @@ def main():
     doc.meta._fields["extra"] = SimpleNamespace(fieldtype="Int", is_virtual=False)
     doc.extra = "22"
     assert same_fields(native(doc), compiled(doc, True, False, False, False))
+    verify_get(records)
 
     repeat = 250
     measurements = Counter()
@@ -105,6 +120,41 @@ def main():
             measurements[operation.__name__] += process_time() - start
     print(
         f"Matched {len(records) * 16 + 1} field dictionaries. CPU seconds: {dict(measurements)}"
+    )
+
+
+def verify_get(records):
+    native = Document.get
+    assert (
+        method_digest(inspect.getsource(native))
+        == GET_SOURCE_SHA256
+        == PINNED_GET_SHA256
+    )
+    install_get(native)
+    sample_size = 0
+    for doc in records:
+        flag = object()
+        doc.children = [{"kind": "Sale", "qty": 1}, {"kind": "Transfer", "qty": 2}]
+        for key, filters, limit, default in (
+            ("children", None, None, None),
+            ("absent", None, None, flag),
+            ("absent", flag, None, None),
+            ("children", {"kind": "Transfer"}, 1, None),
+            ("children", None, 1, None),
+            ({"kind": "Sale"}, None, 1, None),
+        ):
+            expected = native(doc, key, filters, limit, default)
+            actual = document_get(doc, key, filters, limit, default)
+            assert type(actual) is type(expected) and (
+                actual is expected or actual == expected
+            )
+            if filters is None and limit is None:
+                assert actual is expected
+            sample_size += 1
+        doc.children = []
+        assert document_get(doc, "children") is doc.children
+    print(
+        f"Matched {sample_size} Document.get cases and {len(records)} live field replacements."
     )
 
 
