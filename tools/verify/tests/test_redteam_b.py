@@ -17,7 +17,7 @@ if str(TOOLS_DIR) not in sys.path:
 
 from hypothesis import strategies as st
 
-from verify.cli import main as cli_main
+from verify.cli import _parse_matrix_data, main as cli_main
 from verify.kernel.fixtures import load_fixtures
 from verify.kernel.model import (
 	ExitCode,
@@ -235,7 +235,7 @@ class RedTeamBDefectTests(unittest.TestCase):
 	@unittest.expectedFailure  # B-5: defect, remove decorator when fixed
 	def test_missing_duplicate_and_worker_death_cells_are_never_a_clean_weakening_report(self):
 		key = ("canary.case", "law.under.test")
-		for state in ("missing", "duplicate", "worker_death"):
+		for state in ("missing", "duplicate", "worker_death", "not-a-terminal-state"):
 			with self.subTest(state=state):
 				report = compare({key: "survived"}, {key: state}, {}, {}, {}, {})
 				self.assertFalse(report.is_clean)
@@ -267,6 +267,22 @@ class RedTeamBDefectTests(unittest.TestCase):
 				)
 
 		self.assertNotEqual(code, 0)
+
+	@unittest.expectedFailure  # B-9: defect, remove decorator when fixed
+	def test_duplicate_weakening_matrix_cells_are_rejected_or_nonclean(self):
+		data = {
+			"cells": [
+				{"case_id": "case", "law_id": "law", "state": "error"},
+				{"case_id": "case", "law_id": "law", "state": "killed"},
+			]
+		}
+		try:
+			matrix = _parse_matrix_data(data)
+		except KernelError:
+			return
+
+		report = compare({("case", "law"): "survived"}, matrix, {}, {}, {}, {})
+		self.assertFalse(report.is_clean)
 
 	@unittest.expectedFailure  # B-7: defect, remove decorator when fixed
 	def test_cached_vacuous_pass_is_never_reused(self):

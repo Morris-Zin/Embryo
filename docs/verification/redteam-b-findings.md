@@ -11,10 +11,11 @@ Executable attacks: `tools/verify/tests/test_redteam_b.py`
 | B-2 | `tools/verify/kernel/runner.py:220` | `test_generation_exhaustion_after_partial_coverage_is_not_a_pass`: the first generated example covers the required class and passes; later examples are rejected until Hypothesis reports generation exhaustion. | Expected: failure to produce the requested terminal example population is `VACUOUS`, `ERROR`, or `INCONCLUSIVE`, never PASS. Actual: the `"exhausted"` status falls through to the coverage-only vacuity check and returns PASS after one accepted example. | blocker |
 | B-3 | `tools/verify/kernel/runner.py:308` | `test_budget_expiry_must_not_rewrite_an_already_terminal_failure`: controlled monotonic time is inside budget when the first terminal failure is observed, then crosses the budget during Hypothesis's confirmation/shrinking work before runner classification. | Expected: the already observed terminal failure remains FAIL. Actual: the post-loop budget check runs before the failure branch and rewrites the result to INCONCLUSIVE. | major |
 | B-4 | `tools/verify/launcher.py:212` and `tools/verify/kernel/runner.py:267` | `test_candidate_regression_fixture_is_replayed`: save the launcher-produced candidate fixture proposal, whose detail law ID is namespace-qualified as `candidate:pr1/candidate.law`, then replay committed fixtures against the candidate law. | Expected: a permanent candidate counterexample fixture replays and fails the candidate law. Actual: fixture matching uses only unqualified `spec.id`, so the qualified fixture is ignored and the law passes. | major |
-| B-5 | `tools/verify/kernel/weakening.py:19` and `tools/verify/kernel/weakening.py:182` | `test_missing_duplicate_and_worker_death_cells_are_never_a_clean_weakening_report`: compare a base `survived` cell with candidate cells named `missing`, `duplicate`, or `worker_death`. | Expected: missing/crashed/duplicate candidate evidence is non-terminal or invalid and can never be clean. Actual: those states are absent from `NON_TERMINAL_CELL_STATES`, produce no report entries, and `is_clean` is true when the base cell was not a kill. | major |
+| B-5 | `tools/verify/kernel/weakening.py:19` and `tools/verify/kernel/weakening.py:182` | `test_missing_duplicate_and_worker_death_cells_are_never_a_clean_weakening_report`: compare a base `survived` cell with candidate cells named `missing`, `duplicate`, `worker_death`, or an unknown state. | Expected: missing/crashed/duplicate/unknown candidate evidence is non-terminal or invalid and can never be clean. Actual: those states are absent from `NON_TERMINAL_CELL_STATES`, produce no report entries, and `is_clean` is true when the base cell was not a kill. | major |
 | B-6 | `tools/verify/cli.py:246` | `test_weakening_cli_returns_nonzero_for_a_weakened_report_by_default`: run `verify weakening` without `--strict` for a base `killed` cell that becomes `survived`. | Expected: a weakened comparison is not a successful verification command and returns non-zero. Actual: the CLI prints `Status: weakened` and returns 0 unless the caller remembered `--strict`. | major |
 | B-7 | `tools/verify/kernel/reuse.py:115` | `test_cached_vacuous_pass_is_never_reused`: seed the result store with a PASS whose `missing_classes` is non-empty, under the correct closed-input digest. | Expected: cached evidence is validated as a non-vacuous PASS for this law or treated as a miss. Actual: only outcome and law ID are checked; the contradictory vacuous PASS is reused with `fresh=False` and the law never runs. | major |
 | B-8 | `tools/verify/kernel/verdict.py:71` | `test_aggregate_never_accepts_a_pass_result_with_missing_coverage`: aggregate a required result marked PASS with non-empty `missing_classes`. | Expected: the inconsistent/vacuous terminal result is rejected as a kernel error or counted as failure. Actual: aggregation trusts the PASS outcome and returns verdict PASS/exit 0. | major |
+| B-9 | `tools/verify/cli.py:136` | `test_duplicate_weakening_matrix_cells_are_rejected_or_nonclean`: provide one kill-matrix cell twice in list form, first as `error` and then as `killed`. | Expected: duplicate/ambiguous evidence is rejected as malformed or conservatively treated as non-clean. Actual: the later entry silently overwrites the earlier one, the comparison sees only `killed`, and the report can be clean. | major |
 
 ## Attack ledger
 
@@ -28,6 +29,7 @@ Executable attacks: `tools/verify/tests/test_redteam_b.py`
 | Invoke the weakening CLI without `--strict` on a lost kill | `test_weakening_cli_returns_nonzero_for_a_weakened_report_by_default` | broke kernel (B-6) |
 | Poison the result store with a PASS carrying missing coverage | `test_cached_vacuous_pass_is_never_reused` | broke kernel (B-7) |
 | Aggregate a PASS carrying missing coverage | `test_aggregate_never_accepts_a_pass_result_with_missing_coverage` | broke kernel (B-8) |
+| Repeat one kill-matrix cell with contradictory states in CLI input | `test_duplicate_weakening_matrix_cells_are_rejected_or_nonclean` | broke kernel (B-9) |
 | Register a candidate law with exactly a base law ID | `test_candidate_exact_collision_with_base_id_is_rejected` | held |
 | Use an unqualified candidate PASS with the same ID as a missing base law | `test_unqualified_candidate_pass_cannot_rescue_a_missing_base_law` | held |
 | Crash a worker that leaves no verdict output | `test_worker_death_is_synthesized_when_a_crashed_worker_leaves_no_output` | held |
@@ -37,6 +39,6 @@ Executable attacks: `tools/verify/tests/test_redteam_b.py`
 
 ## Hit rate
 
-Executable attack tests tried: **14**  
-Attacks that broke the kernel: **8** (each has an `@unittest.expectedFailure` regression test)  
+Executable attack tests tried: **15**  
+Attacks that broke the kernel: **9** (each has an `@unittest.expectedFailure` regression test)  
 Attacks that held: **6**
