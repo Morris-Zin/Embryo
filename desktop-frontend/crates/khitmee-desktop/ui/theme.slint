@@ -1,45 +1,159 @@
-// Central ERPNext-derived design tokens for native Slint screens.
-// Values are verification targets: update them only from captured ERPNext oracle evidence.
-export global Design {
-    out property <color> bg: #f4f6f8;
-    out property <color> panel: #ffffff;
-    out property <color> surface-subtle: #f8fafc;
-    out property <color> surface-muted: #f4f5f7;
-    out property <color> surface-soft: #e9eef3;
-    out property <color> surface-hover: #eef2f6;
-    out property <color> text: #17202a;
-    out property <color> text-secondary: #344054;
-    out property <color> text-tertiary: #475467;
-    out property <color> muted: #667085;
-    out property <color> muted-light: #98a2b3;
-    out property <color> line: #d8dee6;
-    out property <color> line-soft: #e4e7ec;
-    out property <color> line-strong: #d0d5dd;
-    out property <color> accent: #146c43;
-    out property <color> accent-strong: #0f5132;
-    out property <color> accent-soft: #e7f6ee;
-    out property <color> accent-blue: #175cd3;
-    out property <color> focus: #2e90fa;
-    out property <color> focus-soft: #86b7fe;
-    out property <color> danger: #b42318;
-    out property <color> danger-soft: #fff1f3;
-    out property <color> danger-border: #fecdd3;
-    out property <color> danger-strong: #c01048;
+// Unified ERPNext/Frappe design tokens for the native Slint desktop app.
+// Screens consume Theme (directly or through the legacy aliases below); they do
+// not declare their own color, type, spacing, or radius scales.
+export global Theme {
+    // Wave-2 shell code owns persistence and user-menu wiring. The design-system
+    // contract is deliberately just this switch: flipping it repaints every token.
+    in-out property <bool> dark: false;
 
+    // Semantic surfaces and text.
+    out property <color> bg: dark ? #17191d : #f4f6f8;
+    out property <color> surface: dark ? #20242a : #ffffff;
+    out property <color> surface-muted: dark ? #292e35 : #f3f5f7;
+    out property <color> surface-hover: dark ? #31373f : #eef2f6;
+    out property <color> border: dark ? #3a414a : #e2e6ea;
+    out property <color> border-strong: dark ? #4b535e : #c8d0d8;
+    out property <color> text: dark ? #f3f5f7 : #1f272e;
+    out property <color> text-muted: dark ? #c3cad2 : #525f6b;
+    out property <color> text-subtle: dark ? #8f99a5 : #7c8794;
+
+    // ERPNext blue (#2490ef family) and status colors.
+    out property <color> primary: #2490ef;
+    out property <color> primary-hover: dark ? #4aa3f2 : #1c7ed6;
+    out property <color> primary-active: dark ? #2479bd : #1864ab;
+    out property <color> primary-soft: dark ? #173d59 : #e7f3fe;
+    out property <color> on-primary: #ffffff;
+    out property <color> success: dark ? #4dab76 : #2f9e62;
+    out property <color> success-soft: dark ? #173d2c : #e4f6eb;
+    out property <color> warning: dark ? #d89b31 : #b36b00;
+    out property <color> warning-soft: dark ? #473414 : #fff3d6;
+    out property <color> danger: dark ? #e46a63 : #d64541;
+    out property <color> danger-hover: dark ? #ec817b : #b92f2b;
+    out property <color> danger-active: dark ? #b94f4b : #9e2522;
+    out property <color> danger-soft: dark ? #4c2427 : #fdeaea;
+    out property <color> on-danger: #ffffff;
+    out property <color> info: dark ? #59a9e8 : #1673c2;
+    out property <color> info-soft: dark ? #17364e : #e8f4fd;
+    out property <color> focus-ring: dark ? #76bef9 : #2490ef;
+    out property <color> overlay: dark ? #000000b3 : #1f272e66;
+    out property <color> shadow: dark ? #00000066 : #1f272e1f;
+
+    // Status border colors used by badges and metadata-driven pills.
+    out property <color> success-border: dark ? #2c6547 : #b9e6ca;
+    out property <color> warning-border: dark ? #76551e : #eed08a;
+    out property <color> danger-border: dark ? #793638 : #f1b7b5;
+    out property <color> info-border: dark ? #2c5d83 : #beddf2;
+
+    // Frappe heatmap greens. These remain data-visualization tokens rather than
+    // interactive semantic colors, so one scale is shared by both palettes.
+    out property <color> heatmap-level-0: dark ? #292e35 : #ebedf0;
+    out property <color> heatmap-level-1: #ace7ae;
+    out property <color> heatmap-level-2: #69cf8e;
+    out property <color> heatmap-level-3: #439b5e;
+    out property <color> heatmap-level-4: #2d6a3f;
+
+    // Type scale: 11 / 12 / 13 / 14 / 16 / 20 / 24 px, weights 400/500/600.
     out property <string> font-family: "Inter";
-    out property <length> font-size-caption: 11px;
-    out property <length> font-size-small: 12px;
-    out property <length> font-size-body: 13.76px;
-    out property <length> font-size-control-large: 16px;
-    out property <length> font-size-input-large: 17.28px;
-    out property <length> font-size-heading: 16px;
-    out property <length> font-size-title: 29px;
+    out property <length> font-size-11: 11px;
+    out property <length> font-size-12: 12px;
+    out property <length> font-size-13: 13px;
+    out property <length> font-size-14: 14px;
+    out property <length> font-size-16: 16px;
+    out property <length> font-size-20: 20px;
+    out property <length> font-size-24: 24px;
+    out property <int> font-weight-regular: 400;
+    out property <int> font-weight-medium: 500;
+    out property <int> font-weight-semibold: 600;
 
-    out property <length> radius-control: 10px;
-    out property <length> radius-button: 12px;
-    out property <length> radius-panel: 16px;
-    out property <length> radius-pill: 20px;
+    // Spacing scale: 4 / 8 / 12 / 16 / 24 / 32 px.
+    out property <length> spacing-1: 4px;
+    out property <length> spacing-2: 8px;
+    out property <length> spacing-3: 12px;
+    out property <length> spacing-4: 16px;
+    out property <length> spacing-5: 24px;
+    out property <length> spacing-6: 32px;
 
-    out property <length> control-height: 40px;
+    // Radius scale: 4 / 6 / 8 / 12 / full.
+    out property <length> radius-sm: 4px;
+    out property <length> radius-md: 6px;
+    out property <length> radius-lg: 8px;
+    out property <length> radius-xl: 12px;
+    out property <length> radius-full: 999px;
+
+    out property <length> control-height-sm: 28px;
+    out property <length> control-height-md: 32px;
+    out property <length> control-height-lg: 40px;
     out property <length> touch-target: 44px;
 }
+
+// Compatibility alias for the pre-R3 counter token global. New code uses Theme.
+export global Design {
+    out property <color> bg: Theme.bg;
+    out property <color> panel: Theme.surface;
+    out property <color> surface-subtle: Theme.surface;
+    out property <color> surface-muted: Theme.surface-muted;
+    out property <color> surface-soft: Theme.surface-muted;
+    out property <color> surface-hover: Theme.surface-hover;
+    out property <color> text: Theme.text;
+    out property <color> text-secondary: Theme.text-muted;
+    out property <color> text-tertiary: Theme.text-muted;
+    out property <color> muted: Theme.text-muted;
+    out property <color> muted-light: Theme.text-subtle;
+    out property <color> line: Theme.border;
+    out property <color> line-soft: Theme.border;
+    out property <color> line-strong: Theme.border-strong;
+    out property <color> accent: Theme.success;
+    out property <color> accent-strong: Theme.success;
+    out property <color> accent-soft: Theme.success-soft;
+    out property <color> accent-blue: Theme.primary;
+    out property <color> focus: Theme.focus-ring;
+    out property <color> focus-soft: Theme.primary-soft;
+    out property <color> danger: Theme.danger;
+    out property <color> danger-soft: Theme.danger-soft;
+    out property <color> danger-border: Theme.danger-border;
+    out property <color> danger-strong: Theme.danger-active;
+
+    out property <string> font-family: Theme.font-family;
+    out property <length> font-size-caption: Theme.font-size-11;
+    out property <length> font-size-small: Theme.font-size-12;
+    out property <length> font-size-body: Theme.font-size-13;
+    out property <length> font-size-control-large: Theme.font-size-14;
+    out property <length> font-size-input-large: Theme.font-size-16;
+    out property <length> font-size-heading: Theme.font-size-16;
+    out property <length> font-size-title: Theme.font-size-24;
+
+    out property <length> radius-control: Theme.radius-md;
+    out property <length> radius-button: Theme.radius-lg;
+    out property <length> radius-panel: Theme.radius-xl;
+    out property <length> radius-pill: Theme.radius-full;
+
+    out property <length> control-height: Theme.control-height-lg;
+    out property <length> touch-target: Theme.touch-target;
+}
+
+// Compatibility alias for the pre-R3 metadata-driven Frappe token global. It is
+// declared here so frappe.slint can re-export it without owning a second scale.
+export global FrappeTokens {
+    out property <color> surface: Theme.surface;
+    out property <color> text-strong: Theme.text;
+    out property <color> text: Theme.text-muted;
+    out property <color> border: Theme.border;
+    out property <color> muted-bg: Theme.surface-muted;
+    out property <color> control-bg: Theme.surface-muted;
+    out property <color> subtle-line: Theme.border;
+    out property <color> focus: Theme.focus-ring;
+    out property <color> placeholder: Theme.text-subtle;
+    out property <color> brand: Theme.primary;
+    out property <color> status-submitted-bg: Theme.info-soft;
+    out property <color> status-cancelled-bg: Theme.danger-soft;
+    out property <color> status-submitted-text: Theme.info;
+    out property <color> status-cancelled-text: Theme.danger;
+    out property <color> status-blue-bg: Theme.info-soft;
+    out property <color> status-blue-border: Theme.info-border;
+    out property <color> status-blue-text: Theme.info;
+    out property <color> status-green-bg: Theme.success-soft;
+    out property <color> status-green-border: Theme.success-border;
+    out property <color> status-green-text: Theme.success;
+    out property <color> status-red-bg: Theme.danger-soft;
+    out property <color> status-red-border: Theme.danger-border;
+    out property <c
