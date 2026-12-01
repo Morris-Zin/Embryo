@@ -1,4 +1,5 @@
 pub mod report;
+pub mod sysdefaults;
 pub mod views;
 pub mod workspace;
 pub mod write_path;
@@ -8,6 +9,7 @@ use serde_json::{json, Value};
 use std::error::Error;
 use std::sync::{Arc, RwLock};
 use std::fmt::{Display, Formatter};
+use sysdefaults::SysDefaults;
 
 #[derive(Debug)]
 pub struct ErpError(pub String);
@@ -27,6 +29,7 @@ pub struct ErpClient {
     base_url: String,
     client: Client,
     csrf_token: Arc<RwLock<Option<String>>>,
+    sysdefaults_cache: Arc<RwLock<Option<SysDefaults>>>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -75,6 +78,7 @@ impl ErpClient {
             base_url,
             client,
             csrf_token: Arc::new(RwLock::new(None)),
+            sysdefaults_cache: Arc::new(RwLock::new(None)),
         })
     }
 

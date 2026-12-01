@@ -79,9 +79,9 @@ impl FullDeskControllers {
 
 fn active_client(state: &mut PilotState, desk: &FullDeskControllers) -> Option<ErpClient> {
     if let Some(client) = desk.workspace.client() {
-        if state.erp_client.is_none() {
-            state.erp_client = Some(client.clone());
-        }
+        state.sysdefaults = client.system_defaults();
+        crate::format::set_site_sysdefaults(state.sysdefaults.clone());
+        state.erp_client = Some(client.clone());
         return Some(client.clone());
     }
     live_erp_client(state)

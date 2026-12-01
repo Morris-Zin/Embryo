@@ -4,6 +4,7 @@ use crate::*;
 #[cfg(feature = "encrypted-catalog")]
 use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
 use khitmee_catalog::{CatalogIndex, CatalogItem};
+use khitmee_erp::sysdefaults::SysDefaults;
 use khitmee_erp::{ErpClient, SaleItem};
 use slint::{ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -340,7 +341,7 @@ pub(crate) fn fixture_invoice_suffix(index: usize) -> String {
     suffix
 }
 
-pub(crate) fn invoice_model(rows: &[InvoiceSeed], filter: &str) -> ModelRc<InvoiceRow> {
+pub(crate) fn invoice_model(rows: &[InvoiceSeed], filter: &str, defaults: &SysDefaults) -> ModelRc<InvoiceRow> {
     let folded = filter.trim().to_lowercase();
     let rows = rows
         .iter()
@@ -355,7 +356,7 @@ pub(crate) fn invoice_model(rows: &[InvoiceSeed], filter: &str) -> ModelRc<Invoi
             customer: row.customer.clone().into(),
             posting_date: row.posting_date.clone().into(),
             due_date: row.due_date.clone().into(),
-            total_text: money(row.total).into(),
+            total_text: crate::format::format_currency(row.total, None, defaults).into(),
             status: row.status.clone().into(),
             customer_width: match row.customer.as_str() {
                 "Khit Customer 0006" => 134.125,
@@ -485,8 +486,13 @@ pub(crate) fn detail_number(doc: &serde_json::Value, key: &str) -> f64 {
     doc.get(key).and_then(|value| value.as_f64()).unwrap_or(0.0)
 }
 
-pub(crate) fn detail_money(doc: &serde_json::Value, key: &str) -> String {
-    format!("$ {}", money(detail_number(doc, key)))
+pub(crate) fn detail_money(doc: &serde_json::Value, key: &str, defaults: &SysDefaults) -> String {
+    detail_amount_text(doc, detail_number(doc, key), defaults)
+}
+
+fn detail_amount_text(doc: &serde_json::Value, amount: f64, defaults: &SysDefaults) -> String {
+    let currency = doc.get("currency").and_then(|value| value.as_str());
+    crate::format::format_currency(amount, currency, defaults)
 }
 
 pub(crate) fn detail_check(doc: &serde_json::Value, key: &str) -> String {
@@ -498,15 +504,11 @@ pub(crate) fn detail_check(doc: &serde_json::Value, key: &str) -> String {
 }
 
 pub(crate) fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, invoice_name: &str) {
-    let Some(config) = state.runtime_config.clone() else {
+    if state.runtime_config.is_none() {
         app.set_status_text("Sales Invoice detail requires live ERP configuration".into());
         return;
-    };
-    if state.erp_client.is_none() {
-        state.erp_client =
-            ErpClient::login(&config.base_url, &config.username, &config.password).ok();
     }
-    let Some(client) = state.erp_client.clone() else {
+    let Some(client) = live_erp_client(state) else {
         app.set_status_text("ERP login failed while loading Sales Invoice detail".into());
         return;
     };
@@ -614,10 +616,10 @@ pub(crate) fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, in
                     0,
                     true,
                 ),
-                ("Total (USD)", detail_money(&doc, "total"), 2, 0, true),
+                ("Total (USD)", detail_money(&doc, "total", &state.sysdefaults), 2, 0, true),
                 (
                     "Grand Total (USD)",
-                    detail_money(&doc, "grand_total"),
+                    detail_money(&doc, "grand_total", &state.sysdefaults),
                     0,
                     1,
                     true,
@@ -625,28 +627,28 @@ pub(crate) fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, in
                 ("In Words", detail_string(&doc, "in_words"), 1, 1, false),
                 (
                     "Rounding Adjustment (USD)",
-                    detail_money(&doc, "rounding_adjustment"),
+                    detail_money(&doc, "rounding_adjustment", &state.sysdefaults),
                     2,
                     1,
                     false,
                 ),
                 (
                     "Rounded Total (USD)",
-                    detail_money(&doc, "rounded_total"),
+                    detail_money(&doc, "rounded_total", &state.sysdefaults),
                     0,
                     2,
                     true,
                 ),
                 (
                     "Total Advance (USD)",
-                    detail_money(&doc, "total_advance"),
+                    detail_money(&doc, "total_advance", &state.sysdefaults),
                     1,
                     2,
                     false,
                 ),
                 (
                     "Outstanding Amount (USD)",
-                    detail_money(&doc, "outstanding_amount"),
+                    detail_money(&doc, "outstanding_amount", &state.sysdefaults),
                     2,
                     2,
                     true,
@@ -716,8 +718,8 @@ pub(crate) fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, in
                                 index_text: (index + 1).to_string().into(),
                                 item_text: format!("{item_code}: {item_name}").into(),
                                 qty_text: qty(detail_number(row, "qty")).into(),
-                                rate_text: detail_money(row, "rate").into(),
-                                amount_text: detail_money(row, "amount").into(),
+                                rate_text: detail_money(row, "rate", &state.sysdefaults).into(),
+                                amount_text: detail_money(row, "amount", &state.sysdefaults).into(),
                                 warehouse: detail_string(row, "warehouse").into(),
                                 editable: detail_number(&doc, "docstatus") == 0.0,
                                 item_code: item_code.clone().into(),
@@ -751,15 +753,11 @@ pub(crate) fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, in
 }
 
 pub(crate) fn detail_login(app: &AppWindow, state: &mut PilotState) -> Option<ErpClient> {
-    let config = state.runtime_config.clone()?;
-    if state.erp_client.is_none() {
-        state.erp_client =
-            ErpClient::login(&config.base_url, &config.username, &config.password).ok();
-    }
-    if state.erp_client.is_none() {
+    let client = live_erp_client(state);
+    if client.is_none() {
         app.set_status_text("ERP login failed for Sales Invoice detail".into());
     }
-    state.erp_client.clone()
+    client
 }
 
 pub(crate) fn invoice_detail_field_key(label: &str) -> Option<&'static str> {
@@ -892,12 +890,12 @@ pub(crate) fn detail_field_mut<'a>(fields: &'a mut [DetailField], label: &str) -
 pub(crate) fn set_detail_numeric_fields(state: &mut PilotState, doc: &serde_json::Value) {
     let updates = [
         ("Total Quantity", qty(detail_number(doc, "total_qty"))),
-        ("Total (USD)", detail_money(doc, "total")),
-        ("Grand Total (USD)", detail_money(doc, "grand_total")),
-        ("Rounded Total (USD)", detail_money(doc, "rounded_total")),
+        ("Total (USD)", detail_money(doc, "total", &state.sysdefaults)),
+        ("Grand Total (USD)", detail_money(doc, "grand_total", &state.sysdefaults)),
+        ("Rounded Total (USD)", detail_money(doc, "rounded_total", &state.sysdefaults)),
         (
             "Outstanding Amount (USD)",
-            detail_money(doc, "outstanding_amount"),
+            detail_money(doc, "outstanding_amount", &state.sysdefaults),
         ),
     ];
     for (label, value) in updates {
@@ -966,9 +964,10 @@ pub(crate) fn edit_invoice_detail_item_qty(app: &AppWindow, state: &mut PilotSta
     doc["rounded_total"] = serde_json::json!(total);
     doc["outstanding_amount"] = serde_json::json!(total);
     let doc_snapshot = doc.clone();
+    let amount_text = detail_amount_text(&doc_snapshot, amount, &state.sysdefaults);
     if let Some(item) = state.invoice_detail_items.get_mut(index as usize) {
         item.qty_text = qty(new_qty).into();
-        item.amount_text = format!("$ {}", money(amount)).into();
+        item.amount_text = amount_text.into();
         item.qty_value = format!("{new_qty:.3}").into();
         item.amount_value = money(amount).into();
     }
@@ -1023,9 +1022,11 @@ pub(crate) fn edit_invoice_detail_item_rate(app: &AppWindow, state: &mut PilotSt
     doc["rounded_total"] = serde_json::json!(total);
     doc["outstanding_amount"] = serde_json::json!(total);
     let doc_snapshot = doc.clone();
+    let rate_text = detail_amount_text(&doc_snapshot, new_rate, &state.sysdefaults);
+    let amount_text = detail_amount_text(&doc_snapshot, amount, &state.sysdefaults);
     if let Some(item) = state.invoice_detail_items.get_mut(index as usize) {
-        item.rate_text = format!("$ {}", money(new_rate)).into();
-        item.amount_text = format!("$ {}", money(amount)).into();
+        item.rate_text = rate_text.into();
+        item.amount_text = amount_text.into();
         item.rate_value = money(new_rate).into();
         item.amount_value = money(amount).into();
     }
@@ -1134,8 +1135,8 @@ pub(crate) fn edit_invoice_detail_item_code(app: &AppWindow, state: &mut PilotSt
         let item_name = catalog_item.item_name.clone().unwrap_or_default();
         item.item_text = format!("{}: {}", catalog_item.item_code, item_name).into();
         item.qty_text = "1".into();
-        item.rate_text = format!("$ {}", money(catalog_item.rate)).into();
-        item.amount_text = format!("$ {}", money(amount)).into();
+        item.rate_text = detail_amount_text(&doc_snapshot, catalog_item.rate, &state.sysdefaults).into();
+        item.amount_text = detail_amount_text(&doc_snapshot, amount, &state.sysdefaults).into();
         item.item_code = catalog_item.item_code.clone().into();
         item.qty_value = "1.000".into();
         item.rate_value = money(catalog_item.rate).into();
@@ -1465,16 +1466,12 @@ pub(crate) fn invoice_error_text(error: &dyn std::error::Error) -> String {
 
 pub(crate) fn refresh_invoice_rows(app: &AppWindow, state: &mut PilotState) {
     let filter = state.invoice_filter.clone();
-    let Some(config) = state.runtime_config.clone() else {
-        app.set_invoice_rows(invoice_model(&state.invoices, &filter));
+    if state.runtime_config.is_none() {
+        app.set_invoice_rows(invoice_model(&state.invoices, &filter, &state.sysdefaults));
         app.set_invoice_error_text("".into());
         return;
-    };
-    if state.erp_client.is_none() {
-        state.erp_client =
-            ErpClient::login(&config.base_url, &config.username, &config.password).ok();
     }
-    let Some(client) = state.erp_client.clone() else {
+    let Some(client) = live_erp_client(state) else {
         app.set_invoice_error_text("ERP login failed while loading Sales Invoices".into());
         app.set_status_text("ERP login failed while loading Sales Invoices".into());
         return;
@@ -1487,7 +1484,7 @@ pub(crate) fn refresh_invoice_rows(app: &AppWindow, state: &mut PilotState) {
     ) {
         Ok(payload) => {
             state.invoices = parse_invoice_rows(&payload);
-            app.set_invoice_rows(invoice_model(&state.invoices, ""));
+            app.set_invoice_rows(invoice_model(&state.invoices, "", &state.sysdefaults));
             app.set_invoice_error_text("".into());
             if let Ok(count) = client.sales_invoice_count(&filter) {
                 let total = if count > 1000 {
