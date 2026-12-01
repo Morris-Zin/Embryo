@@ -1,6 +1,6 @@
 # Red team B findings — verification kernel
 
-Branch: `verify/s16-redteam-b`  
+Branch: `verify/s16-redteam-b`
 Executable attacks: `tools/verify/tests/test_redteam_b.py`
 
 ## Confirmed defects
@@ -16,6 +16,7 @@ Executable attacks: `tools/verify/tests/test_redteam_b.py`
 | B-7 | `tools/verify/kernel/reuse.py:115` | `test_cached_vacuous_pass_is_never_reused`: seed the result store with a PASS whose `missing_classes` is non-empty, under the correct closed-input digest. | Expected: cached evidence is validated as a non-vacuous PASS for this law or treated as a miss. Actual: only outcome and law ID are checked; the contradictory vacuous PASS is reused with `fresh=False` and the law never runs. | major |
 | B-8 | `tools/verify/kernel/verdict.py:71` | `test_aggregate_never_accepts_a_pass_result_with_missing_coverage`: aggregate a required result marked PASS with non-empty `missing_classes`. | Expected: the inconsistent/vacuous terminal result is rejected as a kernel error or counted as failure. Actual: aggregation trusts the PASS outcome and returns verdict PASS/exit 0. | major |
 | B-9 | `tools/verify/cli.py:136` | `test_duplicate_weakening_matrix_cells_are_rejected_or_nonclean`: provide one kill-matrix cell twice in list form, first as `error` and then as `killed`. | Expected: duplicate/ambiguous evidence is rejected as malformed or conservatively treated as non-clean. Actual: the later entry silently overwrites the earlier one, the comparison sees only `killed`, and the report can be clean. | major |
+| B-10 | `tools/verify/kernel/reuse.py:22` | `test_nightly_runs_never_consult_or_populate_reuse_store_even_when_tier_is_a_string`: call `reuse_or_run` twice with the string tier `"nightly"` (a shape tolerated by other kernel entry points that coerce `Tier(value)`). | Expected: reject the non-enum tier or coerce it before applying the nightly no-cache rule; either way every nightly call runs fresh. Actual: identity comparison against `Tier.NIGHTLY` misses the string, so the first PASS is written to the store and the second `"nightly"` call reuses it without running. | minor |
 
 ## Attack ledger
 
@@ -30,6 +31,7 @@ Executable attacks: `tools/verify/tests/test_redteam_b.py`
 | Poison the result store with a PASS carrying missing coverage | `test_cached_vacuous_pass_is_never_reused` | broke kernel (B-7) |
 | Aggregate a PASS carrying missing coverage | `test_aggregate_never_accepts_a_pass_result_with_missing_coverage` | broke kernel (B-8) |
 | Repeat one kill-matrix cell with contradictory states in CLI input | `test_duplicate_weakening_matrix_cells_are_rejected_or_nonclean` | broke kernel (B-9) |
+| Pass the nightly tier as a string across the result-reuse boundary | `test_nightly_runs_never_consult_or_populate_reuse_store_even_when_tier_is_a_string` | broke kernel (B-10) |
 | Register a candidate law with exactly a base law ID | `test_candidate_exact_collision_with_base_id_is_rejected` | held |
 | Use an unqualified candidate PASS with the same ID as a missing base law | `test_unqualified_candidate_pass_cannot_rescue_a_missing_base_law` | held |
 | Crash a worker that leaves no verdict output | `test_worker_death_is_synthesized_when_a_crashed_worker_leaves_no_output` | held |
@@ -39,6 +41,6 @@ Executable attacks: `tools/verify/tests/test_redteam_b.py`
 
 ## Hit rate
 
-Executable attack tests tried: **15**  
-Attacks that broke the kernel: **9** (each has an `@unittest.expectedFailure` regression test)  
+Executable attack tests tried: **16**
+Attacks that broke the kernel: **10** (each has an `@unittest.expectedFailure` regression test)
 Attacks that held: **6**

@@ -316,6 +316,32 @@ class RedTeamBDefectTests(unittest.TestCase):
 		self.assertEqual(runs, [1])
 		self.assertIs(returned, fresh)
 
+	@unittest.expectedFailure  # B-10: defect, remove decorator when fixed
+	def test_nightly_runs_never_consult_or_populate_reuse_store_even_when_tier_is_a_string(self):
+		spec = law_spec("redteam.nightly-cache", passing_law)
+		key = reuse_key()
+		store = MemoryStore()
+		runs = []
+
+		def run():
+			runs.append(1)
+			return LawResult(
+				law_id="redteam.nightly-cache",
+				outcome=Outcome.PASS,
+				examples=1,
+				level=Level.TESTED,
+			)
+
+		try:
+			first = reuse_or_run(spec, "nightly", key, store, run)
+			second = reuse_or_run(spec, "nightly", key, store, run)
+		except KernelError:
+			return
+
+		self.assertEqual(len(runs), 2)
+		self.assertTrue(first.fresh)
+		self.assertTrue(second.fresh)
+
 	@unittest.expectedFailure  # B-8: defect, remove decorator when fixed
 	def test_aggregate_never_accepts_a_pass_result_with_missing_coverage(self):
 		vacuous_pass = LawResult(
