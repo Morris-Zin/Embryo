@@ -185,4 +185,5 @@ RULES = [
     ("verify-kernel-no-pass-from-except", rule_verify_kernel_no_pass_from_except),
     ("verify-kernel-no-swallowed-exceptions", rule_verify_kernel_no_swallowed_exceptions),
     ("verify-verdict-json-preserves-result-fields", rule_verify_verdict_json_preserves_result_fields),
+    ("verify-reuse-cached-law-matches", rule_verify_reuse_cached_law_matches),
 ]
