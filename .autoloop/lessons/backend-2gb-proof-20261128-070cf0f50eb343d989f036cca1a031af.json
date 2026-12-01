@@ -5,7 +5,22 @@
   "created_at": "2026-11-28T11:59:12Z",
   "draft": false,
   "evidence": "verify_tooling out-of-scope error after manual report_paths merge",
+  "guards": [],
+  "id": "L-7e9234b10b8e",
+  "invariant": "",
   "kind": "process",
+  "occurrences": [
+    {
+      "created_at": "2026-11-28T11:59:12Z",
+      "evidence": "verify_tooling out-of-scope error after manual report_paths merge",
+      "run_id": "backend-2gb-proof-20261128"
+    }
+  ],
   "run_id": "backend-2gb-proof-20261128",
-  "summary": "Never merge shard branches into the integration branch by hand; use check --all-shards. Manual merges make later shard diffs inherit other shards' files."
+  "schema": 2,
+  "status": "superseded",
+  "summary": "Never merge shard branches into the integration branch by hand; use check --all-shards. Manual merges make later shard diffs inherit other shards' files.",
+  "superseded_by": "L-bf781e1fef11",
+  "theme": "process-autoloop",
+  "theme_derived": true
 }

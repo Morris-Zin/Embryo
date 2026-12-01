@@ -87,6 +87,10 @@ SAFEGUARD_LAYERS = (
     "layer_2_type",
     "layer_3_static_lint",
     "layer_4_runtime_test",
+    # ADR 0012 §3: stronger guards from the verification kernel and TLA+.
+    "layer_5_property",
+    "layer_6_differential",
+    "layer_7_model_check",
 )
 
 DEFAULT_MAX_WORKER_STRIKES = 3
@@ -1868,8 +1872,20 @@ def record_safeguard(
     why_not_static: str | None = None,
     lock_dir: Path | None = None,
     verification: dict[str, Any] | None = None,
+    lesson_id: str | None = None,
 ) -> dict[str, Any]:
     _refuse_verification_options(repo, run_id, verification)
+    if lesson_id and layer == "layer_1_architecture":
+        raise IllegalTransitionError("--lesson-id needs a mechanical layer (2-7); architecture has no guard proof")
+    if lesson_id:
+        # Fail before the finding changes state, so a bad lesson id stays retryable.
+        from .guards import GuardError as LessonGuardError
+        from .guards import find_lesson
+
+        try:
+            find_lesson(repo, lesson_id)
+        except LessonGuardError as exc:
+            raise IllegalTransitionError(str(exc)) from exc
     if layer not in SAFEGUARD_LAYERS:
         raise IllegalTransitionError(
             f"invalid safeguard layer {layer!r} (must be one of {', '.join(SAFEGUARD_LAYERS)})"
@@ -1950,7 +1966,13 @@ def record_safeguard(
         )
         _save_run_unlocked(repo, run_id, state)
         _verify_ready_to_merge(repo, state, verification)
-        return state
+    if lesson_id:
+        # ADR 0012 §3: the safeguard also guards the lesson the finding produced.
+        from .guards import SAFEGUARD_LAYER_GUARD, attach_guard
+
+        ref = f"{artifact}::{rule_id or finding_id}" if layer == "layer_3_static_lint" else artifact
+        attach_guard(repo, lesson_id, guard_type=SAFEGUARD_LAYER_GUARD[layer], ref=ref)
+    return state
 
 
 def resume_run(repo: Path, run_id: str) -> dict[str, Any]:
