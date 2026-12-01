@@ -1,0 +1,119 @@
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TOOLS_DIR = Path(__file__).resolve().parents[2]
+if str(TOOLS_DIR) not in sys.path:
+	sys.path.insert(0, str(TOOLS_DIR))
+
+from verify.kernel.fixtures import (
+	Fixture,
+	case_id_for,
+	diff_fixture_sets,
+	load_fixtures,
+	save_fixture,
+)
+from verify.kernel.model import KernelError
+
+
+class FixtureTests(unittest.TestCase):
+	def test_case_id_is_stable_and_input_sensitive(self):
+		drawn = ({"qty": 2}, [1, 2], "sale")
+		first = case_id_for("law.a", drawn)
+		self.assertEqual(first, case_id_for("law.a", drawn))
+		self.assertTrue(first.startswith("fx-"))
+		self.assertEqual(len(first), len("fx-") + 16)
+		self.assertNotEqual(first, case_id_for("law.a", ({"qty": 3}, [1, 2], "sale")))
+		self.assertNotEqual(first, case_id_for("law.b", drawn))
+
+	def test_save_then_load_round_trip(self):
+		with tempfile.TemporaryDirectory() as tmp:
+			drawn = ({"qty": 2}, [1, 2], "sale")
+			saved = save_fixture(tmp, "law.a", 3, drawn, note="shrunk counterexample")
+			loaded = load_fixtures(tmp)
+			self.assertEqual(loaded, (saved,))
+			self.assertEqual(loaded[0].drawn, drawn)
+			self.assertTrue((Path(tmp) / f"{saved.case_id}.json").is_file())
+
+	def test_append_only_identical_save_is_noop_and_different_content_raises(self):
+		with tempfile.TemporaryDirectory() as tmp:
+			drawn = (1, "x")
+			saved = save_fixture(tmp, "law.a", 1, drawn, note="original")
+			again = save_fixture(tmp, "law.a", 1, drawn, note="original")
+			self.assertEqual(again, saved)
+			self.assertEqual(len(list(Path(tmp).glob("*.json"))), 1)
+			with self.assertRaises(KernelError):
+				save_fixture(tmp, "law.a", 1, drawn, note="changed")
+			with self.assertRaises(KernelError):
+				save_fixture(tmp, "law.a", 2, drawn, note="original")
+
+	def test_tampered_case_id_raises(self):
+		with tempfile.TemporaryDirectory() as tmp:
+			saved = save_fixture(tmp, "law.a", 1, (1,))
+			path = Path(tmp) / f"{saved.case_id}.json"
+			payload = json.loads(path.read_text(encoding="utf-8"))
+			payload["case_id"] = "fx-0000000000000000"
+			path.write_text(json.dumps(payload), encoding="utf-8")
+			with self.assertRaises(KernelError):
+				load_fixtures(tmp)
+
+	def test_bad_schema_raises(self):
+		with tempfile.TemporaryDirectory() as tmp:
+			path = Path(tmp) / "bad.json"
+			path.write_text(
+				json.dumps(
+					{
+						"case_id": "fx-0000000000000000",
+						"law_id": "law.a",
+						"law_version": "1",
+						"drawn": [],
+						"note": "",
+					}
+				),
+				encoding="utf-8",
+			)
+			with self.assertRaises(KernelError):
+				load_fixtures(tmp)
+
+	def test_invalid_json_raises(self):
+		with tempfile.TemporaryDirectory() as tmp:
+			(Path(tmp) / "bad.json").write_text("{not json", encoding="utf-8")
+			with self.assertRaises(KernelError):
+				load_fixtures(tmp)
+
+	def test_loading_is_sorted_by_case_id(self):
+		with tempfile.TemporaryDirectory() as tmp:
+			fixtures = [
+				save_fixture(tmp, "law.a", 1, (index,), note=str(index))
+				for index in range(5)
+			]
+			loaded = load_fixtures(tmp)
+			self.assertEqual([fixture.case_id for fixture in loaded], sorted(fixture.case_id for fixture in fixtures))
+
+	def test_diff_fixture_sets_reports_added_removed_and_modified(self):
+		base = (
+			Fixture("fx-aaaaaaaaaaaaaaaa", "law.a", 1, (1,)),
+			Fixture("fx-bbbbbbbbbbbbbbbb", "law.b", 1, (2,)),
+			Fixture("fx-cccccccccccccccc", "law.c", 1, (3,), note="before"),
+		)
+		candidate = (
+			Fixture("fx-aaaaaaaaaaaaaaaa", "law.a", 1, (1,)),
+			Fixture("fx-cccccccccccccccc", "law.c", 1, (3,), note="after"),
+			Fixture("fx-dddddddddddddddd", "law.d", 1, (4,)),
+		)
+		self.assertEqual(
+			diff_fixture_sets(base, candidate),
+			{
+				"added": ["fx-dddddddddddddddd"],
+				"removed": ["fx-bbbbbbbbbbbbbbbb"],
+				"modified": ["fx-cccccccccccccccc"],
+			},
+		)
+
+
+if __name__ == "__main__":
+	unittest.main()
