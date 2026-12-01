@@ -354,7 +354,9 @@ class LauncherTests(unittest.TestCase):
 		self.assertIn("canary worker exited 0 without a kill matrix", result.stdout)
 
 	def test_canary_timeout_is_kernel_error(self):
-		result = self.run_canary_pack(reset_body="import time\ntime.sleep(6)", timeout_s=2)
+		# --timeout-s bounds both workers; 8 s lets the base judge finish on slow CI
+		# runners while the canary world still sleeps far past it.
+		result = self.run_canary_pack(reset_body="import time\ntime.sleep(60)", timeout_s=8)
 
 		self.assertEqual(result.returncode, 3, self.output(result))
 		self.assertIn("canary worker timed out", result.stdout)
