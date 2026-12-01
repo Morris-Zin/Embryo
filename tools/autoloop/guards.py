@@ -163,8 +163,16 @@ def _verify_canary(repo: Path, ref: str, *, run: bool) -> dict[str, str]:
     """ref = repo path of a canary JSON under tools/verify/packs/<pack>/canaries/."""
     path = (repo / ref).resolve()
     parts = Path(ref).parts
-    if not path.is_file() or len(parts) < 6 or parts[:3] != ("tools", "verify", "packs") or parts[4] != "canaries":
-        raise GuardError("canary ref must be tools/verify/packs/<pack>/canaries/<case>.json")
+    packs_dir = (repo / "tools" / "verify" / "packs").resolve()
+    if (
+        len(parts) != 6
+        or parts[:3] != ("tools", "verify", "packs")
+        or parts[4] != "canaries"
+        or not parts[3].isidentifier()
+        or not path.is_relative_to(packs_dir)
+        or not path.is_file()
+    ):
+        raise GuardError("canary ref must be tools/verify/packs/<pack>/canaries/<case>.json inside the repo")
     canary = json.loads(path.read_text(encoding="utf-8"))
     law_ids = canary.get("law_ids") or []
     if not law_ids:
@@ -208,7 +216,7 @@ def _verify_units(repo: Path, ref: str) -> dict[str, str]:
     snippet = (repo / ref).resolve()
     if not lint.is_file():
         return {"status": "active", "detail": "units lint unavailable"}
-    if not snippet.is_file():
+    if not snippet.is_relative_to(repo.resolve()) or not snippet.is_file():
         raise GuardError("type_or_units ref must be a repo path to the recorded bad snippet")
     result = _run([sys.executable, "-B", str(lint), str(snippet)], repo)
     if result.returncode == 1:

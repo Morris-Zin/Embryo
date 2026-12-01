@@ -208,6 +208,15 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(result["status"], "active")
         self.assertEqual(lesson_status({"guards": [{"type": "none", "status": "proven"}]}), "active")
 
+    def test_refs_outside_the_repo_are_refused(self):
+        for guard in (
+            {"type": "property_law", "ref": "tools/verify/packs/x/canaries/../../../../../../etc/passwd"},
+            {"type": "type_or_units", "ref": "../outside.py"},
+            {"type": "unit_test", "ref": "../outside.py::T.test"},
+        ):
+            with self.subTest(guard=guard), self.assertRaises(Exception):
+                verify_guard(self.repo.root, guard)
+
     def test_model_check_without_runner_is_not_proven(self):
         self.assertEqual(verify_guard(self.repo.root, {"type": "model_check", "ref": "Spec"})["status"], "active")
 
