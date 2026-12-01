@@ -4,11 +4,11 @@ import sys
 import unittest
 from pathlib import Path
 
-TOOLS_DIR = Path(__file__).resolve().parents[2]
+TOOLS_DIR = Path(__file__).resolve().parent
 if str(TOOLS_DIR) not in sys.path:
 	sys.path.insert(0, str(TOOLS_DIR))
 
-from verify.units_lint import scan_source
+from units_lint import scan_source
 
 
 def scan(source: str):

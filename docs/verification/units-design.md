@@ -180,7 +180,7 @@ The recommended production end state is layered:
 
 ## Prototype output and false-positive classification
 
-Command: `python tools/verify/units_lint.py` (exit 1 because prototype findings exist)
+Command: `python tools/units_lint.py` (exit 1 because prototype findings exist)
 
 ```text
 apps/khitmee_ops/khitmee_ops/api/voucher_fastpath.py:580: unit-assign-mismatch: target expects Qty but expression is StockQty
