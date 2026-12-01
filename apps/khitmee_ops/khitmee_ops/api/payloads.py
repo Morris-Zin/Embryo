@@ -123,6 +123,6 @@ def make_receipt_payload(
 		"date": date,
 		"party": party or "",
 		"lines": receipt_lines,
-		"total": _money(total, currency_precision),
+		"total": None if total is None else _money(total, currency_precision),
 		"footer": footer or "",
 	}

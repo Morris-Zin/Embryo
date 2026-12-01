@@ -24,7 +24,7 @@ pub struct ReceiptPayload {
     pub date: String,
     pub party: String,
     pub lines: Vec<ReceiptLine>,
-    pub total: f64,
+    pub total: Option<f64>,
     pub footer: String,
 }
 
@@ -40,7 +40,7 @@ impl ReceiptPayload {
             .lines
             .iter()
             .any(|line| !line.qty.is_finite() || !line.rate.is_finite() || !line.amount.is_finite())
-            || !self.total.is_finite()
+            || self.total.is_some_and(|total| !total.is_finite())
         {
             return Err("numeric receipt values must be finite".to_string());
         }
@@ -102,7 +102,7 @@ mod tests {
         assert_eq!(payload.voucher_no, "SINV-0001");
         assert_eq!(payload.lines.len(), 1);
         assert_eq!(payload.lines[0].qty, 5.0);
-        assert_eq!(payload.total, 58800.0);
+        assert_eq!(payload.total, Some(58800.0));
         payload.validate().unwrap();
     }
 

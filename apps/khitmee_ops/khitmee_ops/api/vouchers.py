@@ -814,6 +814,8 @@ def _transfer_receipt_lines(doc):
 
 def _transfer_response(doc, printer_type):
 	total_qty = sum(flt(item.qty) for item in doc.items)
+	uoms = {item.uom for item in doc.items}
+	receipt_total = total_qty if len(uoms) == 1 and all(uoms) else None
 	receipt_payload = make_receipt_payload(
 		printer_type=printer_type,
 		voucher_no=doc.name,
@@ -822,7 +824,7 @@ def _transfer_response(doc, printer_type):
 		date=cstr(doc.posting_date),
 		party=doc.to_warehouse or "",
 		lines=_transfer_receipt_lines(doc),
-		total=total_qty,
+		total=receipt_total,
 		footer="",
 		currency_precision=None,
 	)
