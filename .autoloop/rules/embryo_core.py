@@ -1155,6 +1155,8 @@ def rule_frappe_list_shared_flex_geometry(file_map: FileMap) -> list[Violation]:
     violations: list[Violation] = []
     main_path = "desktop-frontend/crates/khitmee-desktop/src/main.rs"
     ui_path = "desktop-frontend/crates/khitmee-desktop/ui/frappe.slint"
+    if main_path not in file_map and ui_path not in file_map:
+        return violations
     main = (file_map.get(main_path) or b"").decode("utf-8", errors="replace")
     ui = (file_map.get(ui_path) or b"").decode("utf-8", errors="replace")
     for token in ("frappe_column_layout", "first_text_x", "level_left_width = 704"):
@@ -1182,6 +1184,8 @@ def rule_frappe_tree_view_metadata_architecture(file_map: FileMap) -> list[Viola
     proof_path = "desktop-frontend/tools/prove_frappe_generalization.py"
     main = (file_map.get(main_path) or b"").decode("utf-8", errors="replace")
     ui = (file_map.get(ui_path) or b"").decode("utf-8", errors="replace")
+    if main_path not in file_map and ui_path not in file_map and proof_path not in file_map:
+        return violations
     proof = (file_map.get(proof_path) or b"").decode("utf-8", errors="replace")
     for token in ("frappe_meta_is_tree", "default_view", "append_frappe_tree_nodes", "is_root"):
         if token not in main:
