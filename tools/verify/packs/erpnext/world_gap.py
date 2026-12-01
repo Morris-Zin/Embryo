@@ -26,6 +26,7 @@ rate can change historical profit rows.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -218,8 +219,165 @@ class IgnoresValuationDirtyWorld(GapModelWorld):
 		return None
 
 
+@register_dataclass
+@dataclass(frozen=True)
+class InvoiceSpec:
+	"""One invoice family in the offline pagination model."""
+
+	phase: int
+	posting_date: date
+	posting_time: int
+	name: str
+	row_count: int
+
+
+class InvoicePaginationWorld:
+	"""Offline model of the invoice keyset scan and page slicer.
+
+	The ordering mirrors ``invoice_batches._invoice_keys``: return phase 1
+	before phase 0, posting day descending, posting time descending inside one
+	day, and binary invoice name ascending as the tie-break.  Rows are stable
+	identifiers derived from the invoice name and family row number; ``Total``
+	is the terminal pseudo-row emitted by the real page reader.
+	"""
+
+	def reset(self) -> None:
+		return None
+
+	def snapshot(self) -> None:
+		return None
+
+	def expected_rows(self, invoices: tuple[InvoiceSpec, ...]) -> tuple[str, ...]:
+		"""Flatten the stated order directly, independently of key batching."""
+		rows = []
+		for invoice in self._ordered_invoices(invoices):
+			rows.extend(self._family_rows(invoice))
+		rows.append("Total")
+		return tuple(rows)
+
+	def read_invoice_pages(
+		self,
+		invoices: tuple[InvoiceSpec, ...],
+		*,
+		page_size: int,
+		key_batch_size: int,
+	) -> tuple[tuple[str, ...], ...]:
+		"""Read every page needed through the terminal Total row."""
+		if page_size < 1 or key_batch_size < 1:
+			raise ValueError("page and key batch sizes must be positive")
+		keys = self._invoice_keys(invoices, key_batch_size)
+		total_rows = sum(invoice.row_count for invoice in keys)
+		last_page = total_rows // page_size + 1
+		return tuple(self._read_invoice_page(keys, page, page_size) for page in range(1, last_page + 1))
+
+	def _ordered_invoices(self, invoices: tuple[InvoiceSpec, ...]) -> tuple[InvoiceSpec, ...]:
+		validated = self._validate_invoices(invoices)
+		return tuple(sorted(validated, key=self._sort_key))
+
+	def _validate_invoices(self, invoices: tuple[InvoiceSpec, ...]) -> tuple[InvoiceSpec, ...]:
+		items = tuple(invoices)
+		names = [invoice.name for invoice in items]
+		if len(names) != len(set(names)):
+			raise ValueError("invoice names must be unique in the pagination model")
+		for invoice in items:
+			if invoice.phase not in (0, 1):
+				raise ValueError("invoice phase must be 0 or 1")
+			if not isinstance(invoice.posting_date, date):
+				raise ValueError("invoice posting_date must be a date")
+			if not 0 <= invoice.posting_time < 24 * 60 * 60:
+				raise ValueError("invoice posting_time must be seconds after midnight")
+			if not invoice.name:
+				raise ValueError("invoice name must be non-empty")
+			if invoice.row_count < 1:
+				raise ValueError("invoice families must contain at least one row")
+		return items
+
+	def _sort_key(self, invoice: InvoiceSpec):
+		phase_order = 0 if invoice.phase == 1 else 1
+		return (phase_order, -invoice.posting_date.toordinal(), -invoice.posting_time, invoice.name)
+
+	def _daily_sort_key(self, invoice: InvoiceSpec):
+		return (-invoice.posting_time, invoice.name)
+
+	def _after_cursor(self, invoice: InvoiceSpec, cursor: InvoiceSpec) -> bool:
+		return invoice.posting_time < cursor.posting_time or (
+			invoice.posting_time == cursor.posting_time and invoice.name > cursor.name
+		)
+
+	def _invoice_keys(self, invoices: tuple[InvoiceSpec, ...], batch_size: int) -> tuple[InvoiceSpec, ...]:
+		"""Read keys in bounded keyset batches for one static invoice set."""
+		validated = self._validate_invoices(invoices)
+		ordered = []
+		for phase in (1, 0):
+			days = sorted({invoice.posting_date for invoice in validated if invoice.phase == phase}, reverse=True)
+			for day in days:
+				daily = sorted(
+					(invoice for invoice in validated if invoice.phase == phase and invoice.posting_date == day),
+					key=self._daily_sort_key,
+				)
+				cursor = None
+				while True:
+					candidates = [
+						invoice for invoice in daily if cursor is None or self._after_cursor(invoice, cursor)
+					]
+					batch = candidates[:batch_size]
+					if not batch:
+						break
+					ordered.extend(batch)
+					if len(batch) < batch_size:
+						break
+					cursor = batch[-1]
+		return tuple(ordered)
+
+	def _family_rows(self, invoice: InvoiceSpec) -> tuple[str, ...]:
+		return tuple(f"{invoice.name}#{row}" for row in range(invoice.row_count))
+
+	def _read_invoice_page(
+		self,
+		keys: tuple[InvoiceSpec, ...],
+		page: int,
+		page_size: int,
+	) -> tuple[str, ...]:
+		"""Slice family rows with the same skip/front-trim shape as the real reader."""
+		skip = (page - 1) * page_size
+		selected = []
+		remaining = page_size
+		front_trim = 0
+		for invoice in keys:
+			row_count = invoice.row_count
+			if skip >= row_count:
+				skip -= row_count
+				continue
+			if not selected:
+				front_trim = skip
+			selected.append(invoice)
+			remaining -= row_count - skip
+			skip = 0
+			if remaining <= 0:
+				break
+
+		flattened = []
+		for invoice in selected:
+			flattened.extend(self._family_rows(invoice))
+		front = min(front_trim, len(flattened))
+		rows = tuple(flattened[front : front + page_size])
+		if remaining > 0 and skip == 0:
+			rows = (*rows, "Total")
+		return rows
+
+
+class OffsetSkipsTiesPaginationWorld(InvoicePaginationWorld):
+	"""Defective world: offset-style cursor advancement skips same-time ties."""
+
+	def _after_cursor(self, invoice: InvoiceSpec, cursor: InvoiceSpec) -> bool:
+		return invoice.posting_time < cursor.posting_time
+
+
 __all__ = [
 	"GapModelWorld",
 	"IgnoresValuationDirtyWorld",
+	"InvoicePaginationWorld",
+	"InvoiceSpec",
+	"OffsetSkipsTiesPaginationWorld",
 	"ValuationMasterDataChange",
 ]

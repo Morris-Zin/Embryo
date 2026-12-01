@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sys
 import unittest
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -13,11 +13,19 @@ if str(TOOLS_DIR) not in sys.path:
 from verify.kernel.model import LawKind, Outcome, Tier
 from verify.kernel.registry import Registry
 from verify.kernel.runner import run_law
-from verify.packs.erpnext.laws import dirty_range_completeness
+from verify.packs.erpnext.laws import dirty_range_completeness, invoice_pagination_completeness
 from verify.packs.erpnext.protocol import Cancel, Receipt, Return, Sale, SaleLine
-from verify.packs.erpnext.world_gap import GapModelWorld, IgnoresValuationDirtyWorld, ValuationMasterDataChange
+from verify.packs.erpnext.world_gap import (
+	GapModelWorld,
+	IgnoresValuationDirtyWorld,
+	InvoicePaginationWorld,
+	InvoiceSpec,
+	OffsetSkipsTiesPaginationWorld,
+	ValuationMasterDataChange,
+)
 
 DIRTY_LAW = "erpnext.dirty_range_completeness"
+PAGINATION_LAW = "erpnext.invoice_pagination_completeness"
 WAREHOUSE = "SHOP-A"
 ITEM = "ITEM-A"
 
@@ -86,6 +94,48 @@ class DirtyRangeCompletenessTests(unittest.TestCase):
 		self.assertFalse(spec.needs_bench)
 		self.assertFalse(spec.live)
 		self.assertIn("valuation_master_change", spec.required_classes)
+
+
+class InvoicePaginationCompletenessTests(unittest.TestCase):
+	def law_spec(self):
+		registry = Registry()
+		invoice_pagination_completeness.register(registry)
+		return registry.get(PAGINATION_LAW)
+
+	def fixed_invoices(self):
+		return (
+			InvoiceSpec(1, date(2026, 1, 2), 3600, "SI-A", 3),
+			InvoiceSpec(1, date(2026, 1, 2), 3600, "SI-B", 2),
+			InvoiceSpec(0, date(2026, 1, 1), 3500, "RET-00", 2),
+		)
+
+	def test_correct_model_concatenates_split_families_ties_phases_and_total(self):
+		world = InvoicePaginationWorld()
+		invoices = self.fixed_invoices()
+		pages = world.read_invoice_pages(invoices, page_size=4, key_batch_size=1)
+		concatenated = tuple(row for page in pages for row in page)
+		self.assertEqual(concatenated, world.expected_rows(invoices))
+		self.assertEqual(concatenated[:5], ("SI-A#0", "SI-A#1", "SI-A#2", "SI-B#0", "SI-B#1"))
+		self.assertEqual(concatenated[-3:], ("RET-00#0", "RET-00#1", "Total"))
+
+	def test_pagination_law_passes_correct_model(self):
+		result = run_law(self.law_spec(), InvoicePaginationWorld, tier=Tier.EDIT, seed=0, max_examples=2)
+		self.assertIs(result.outcome, Outcome.PASS)
+		self.assertEqual(result.missing_classes, frozenset())
+
+	def test_pagination_law_kills_offset_tie_canary(self):
+		result = run_law(self.law_spec(), OffsetSkipsTiesPaginationWorld, tier=Tier.EDIT, seed=0, max_examples=1)
+		self.assertIs(result.outcome, Outcome.FAIL)
+
+	def test_pagination_law_registration_records_real_helper_finding(self):
+		spec = self.law_spec()
+		self.assertIs(spec.kind, LawKind.INVARIANT)
+		self.assertEqual(spec.world, "erpnext.model.invoice_pagination")
+		self.assertFalse(spec.needs_bench)
+		self.assertFalse(spec.live)
+		self.assertIn("cursor_tie_crossing_batch", spec.required_classes)
+		self.assertIn("no extract-free", invoice_pagination_completeness.REAL_PAGINATION_FINDING)
+		self.assertIn("not applicable", invoice_pagination_completeness.REAL_PAGINATION_FINDING)
 
 
 if __name__ == "__main__":

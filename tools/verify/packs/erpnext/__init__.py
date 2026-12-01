@@ -5,7 +5,12 @@ from importlib.util import find_spec
 
 from verify.kernel.registry import Registry
 from verify.packs.erpnext import laws as _laws
-from verify.packs.erpnext.world_gap import GapModelWorld, IgnoresValuationDirtyWorld
+from verify.packs.erpnext.world_gap import (
+	GapModelWorld,
+	IgnoresValuationDirtyWorld,
+	InvoicePaginationWorld,
+	OffsetSkipsTiesPaginationWorld,
+)
 from verify.packs.erpnext.world_model import (
 	FloatValuationWorld,
 	StockLeakOnReturnWorld,
@@ -18,6 +23,8 @@ def register(registry: Registry) -> None:
 	"""Register the ERPNext worlds and discover the pack's laws."""
 	registry.register_world("erpnext.model", GapModelWorld)
 	registry.register_world("erpnext.model.ignores_valuation_dirty", IgnoresValuationDirtyWorld)
+	registry.register_world("erpnext.model.invoice_pagination", InvoicePaginationWorld)
+	registry.register_world("erpnext.model.offset_pagination_skips_ties", OffsetSkipsTiesPaginationWorld)
 	registry.register_world("erpnext.model.unbalanced_gl", UnbalancedGLWorld)
 	registry.register_world("erpnext.model.stock_leak_on_return", StockLeakOnReturnWorld)
 	registry.register_world("erpnext.model.summary_counts_set_b", SummaryCountsSetBWorld)
