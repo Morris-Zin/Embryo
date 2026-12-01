@@ -58,6 +58,8 @@ class FakeDB:
 	def get_value(self, doctype, name, field):
 		if doctype == "Warehouse":
 			return "SHOP-A - TST"
+		if (doctype, name, field) == ("Company", "Test Co", "default_currency"):
+			return "MMK"
 		if (doctype, name, field) == ("Sales Invoice", "SINV-0001", "docstatus"):
 			return int(self.posted)
 		raise AssertionError((doctype, name, field))
@@ -154,7 +156,17 @@ class BenchWorldTests(unittest.TestCase):
 		self.template.touch()
 		self.frappe = FakeFrappe(self.template)
 		self.world = BenchWorld(SITE, frappe=self.frappe)
+		self.world._bench_root = self.template.parent
+		(self.template.parent / "sites").mkdir()
 		self.restore = self.enterContext(patch.object(self.world, "_restore_template"))
+
+	def test_frappe_uses_sites_directory_and_restores_caller_directory(self):
+		caller = Path.cwd()
+		directories = []
+		with patch.object(self.frappe, "connect", side_effect=lambda: directories.append(Path.cwd())):
+			self.world.reset()
+		self.assertEqual(directories, [self.template.parent / "sites"] * 2)
+		self.assertEqual(Path.cwd(), caller)
 
 	def test_reset_fingerprint_mismatch_raises(self):
 		self.restore.side_effect = lambda path: self.frappe.db.counts.update({"GL Entry": 1})
@@ -184,6 +196,19 @@ class BenchWorldTests(unittest.TestCase):
 		self.assertEqual(result, "SINV-0001")
 		self.assertEqual(self.frappe.status_checks, [("sale-1", 1, 2), ("sale-1", 1, 3)])
 		self.assertEqual(self.frappe.sale_args["displayed_terms"]["total"], "1500.0")
+
+	def test_native_sale_uses_template_company_currency(self):
+		self.world.reset()
+		line = SaleLine("ITEM-A", Decimal(1), Decimal(10))
+		sale = Sale("sale-1", "SHOP-A", POSTING, (line,))
+		with patch.object(self.world, "_submit", return_value="SINV-0001") as submit:
+			self.world._post_sale(self.frappe, sale)
+		_, doctype, values = submit.call_args.args
+		self.assertEqual(doctype, "Sales Invoice")
+		self.assertEqual(values["currency"], "MMK")
+		self.assertEqual(values["price_list_currency"], "MMK")
+		self.assertEqual(values["conversion_rate"], 1)
+		self.assertEqual(values["plc_conversion_rate"], 1)
 
 	def test_failed_background_sale_invalidates_the_example(self):
 		self.world.reset()
