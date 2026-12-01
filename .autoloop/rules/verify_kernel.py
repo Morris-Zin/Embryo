@@ -152,11 +152,17 @@ def compares_cached_law_to_spec(tree):
         )
 
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Compare) or len(node.ops) != 1 or not isinstance(node.ops[0], ast.Eq):
+        if not isinstance(node, ast.Compare) or len(node.ops) != 1:
             continue
-        sides = [node.left, *node.comparators]
+        right = node.comparators[0]
+        if isinstance(node.ops[0], ast.In) and isinstance(right, (ast.Tuple, ast.List)):
+            sides = [node.left, *right.elts]
+        elif isinstance(node.ops[0], ast.Eq):
+            sides = [node.left, right]
+        else:
+            continue
         if any(is_attr(side, "law_id", "cached") or is_attr(side, "law_id", "stored") for side in sides) and any(
-            is_attr(side, "id", "spec") for side in sides
+            is_attr(side, "id", "spec") or is_attr(side, "qualified_id", "spec") for side in sides
         ):
             return True
     return False
@@ -170,7 +176,7 @@ def rule_verify_reuse_cached_law_matches(file_map):
             if (
                 isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
                 and node.name == "reuse_or_run"
-                and not compares_cached_law_to_spec(tree)
+                and not compares_cached_law_to_spec(node)
             ):
                 issues.append(violation(
                     path,
@@ -180,7 +186,43 @@ def rule_verify_reuse_cached_law_matches(file_map):
     return issues
 
 
+def rule_verify_datetime_fold(file_map):
+    path = "tools/verify/kernel/codec.py"
+    tree = parse_python(path, file_map.get(path, b""))
+    issues = []
+    for branch in ast.walk(tree):
+        if not isinstance(branch, ast.If) or not isinstance(branch.test, ast.Call):
+            continue
+        test = branch.test
+        if dotted_name(test.func) != "isinstance" or len(test.args) != 2 or dotted_name(test.args[1]) != "datetime":
+            continue
+        body = list(walk_owned(branch.body))
+        if any(dotted_name(node).endswith(".isoformat") for node in body) and not any(
+            isinstance(node, ast.Attribute) and node.attr == "fold" for node in body
+        ):
+            issues.append(violation(path, branch.lineno, "datetime fixture encoding must preserve fold"))
+    return issues
+
+
+def rule_verify_worker_death(file_map):
+    path = "tools/verify/launcher.py"
+    tree = parse_python(path, file_map.get(path, b""))
+    for fn in ast.walk(tree):
+        if not isinstance(fn, ast.FunctionDef) or fn.name != "_fill_worker_death":
+            continue
+        body = list(walk_owned(fn.body))
+        copied = any(
+            isinstance(node, ast.Call) and dotted_name(node.func) == "list"
+            and len(node.args) == 1 and dotted_name(node.args[0]) == "results" for node in body
+        )
+        if copied and not any(isinstance(node, ast.Attribute) and node.attr == "outcome" for node in body):
+            return [violation(path, fn.lineno, "classify existing rows before accepting results from an abnormal worker")]
+    return []
+
+
 RULES = [
+    ("verify-datetime-fold", rule_verify_datetime_fold),
+    ("verify-worker-death-results", rule_verify_worker_death),
     ("verify-packs-no-float-money", rule_verify_packs_no_float_money),
     ("verify-kernel-no-pass-from-except", rule_verify_kernel_no_pass_from_except),
     ("verify-kernel-no-swallowed-exceptions", rule_verify_kernel_no_swallowed_exceptions),
