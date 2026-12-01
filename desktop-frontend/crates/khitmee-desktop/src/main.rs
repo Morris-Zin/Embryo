@@ -4761,6 +4761,11 @@ fn frappe_field_supported(fieldtype: &str) -> bool {
         "Data"
             | "HTML"
             | "Button"
+            | "Icon"
+            | "Signature"
+            | "Geolocation"
+            | "Vue Component"
+            | "Heading"
             | "Small Text"
             | "Text"
             | "Long Text"
@@ -5656,6 +5661,13 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                 )
                 .trim()
                 .is_empty())
+            || (fieldtype == "Heading"
+                && field
+                    .get("options")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_else(|| field.get("label").and_then(|value| value.as_str()).unwrap_or_default())
+                    .trim()
+                    .is_empty())
         {
             continue;
         }
@@ -6039,8 +6051,15 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
                 };
                 let input_max_width = column_count == 1 && !is_multiline_control;
                 let field_read_only = frappe_field_is_read_only(field, fieldtype, &document, form_read_only, &form_js_read_only_fields)
-                    || fieldtype == "HTML";
-                let display_value = if fieldtype == "HTML" {
+                    || fieldtype == "HTML"
+                    || fieldtype == "Heading";
+                let display_value = if fieldtype == "Heading" {
+                    field
+                        .get("options")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_else(|| field.get("label").and_then(|value| value.as_str()).unwrap_or_default())
+                        .to_owned()
+                } else if fieldtype == "HTML" {
                     frappe_html_description_text(
                         field.get("options").and_then(|value| value.as_str()).unwrap_or_default(),
                     )

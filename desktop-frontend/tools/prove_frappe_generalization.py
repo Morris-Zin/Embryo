@@ -39,7 +39,7 @@ MAX_MEAN_ABSOLUTE_CHANNEL_DELTA = 6.0
 # cross-renderer acceptance gate: one-bit font rasterization differences make it
 # measure renderer implementation details rather than user-visible correctness.
 SUPPORTED_FIELD_TYPES = {
-    "Data", "Small Text", "Text", "Long Text", "Text Editor", "Markdown Editor", "HTML Editor", "HTML", "Button",
+    "Data", "Small Text", "Text", "Long Text", "Text Editor", "Markdown Editor", "HTML Editor", "HTML", "Button", "Icon", "Signature", "Geolocation", "Vue Component", "Heading",
     "Code", "JSON", "Autocomplete", "Password", "Color", "Barcode", "Link", "Dynamic Link", "Select",
     "Date", "Datetime", "Time", "Check", "Currency", "Float", "Int", "Long Int", "Duration", "Percent",
     "Read Only", "Attach", "Attach Image",
