@@ -5,12 +5,44 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+
 from probe_combined_cashier import ResolverSnapshot, read_bins
+from probe_compiled_fields import normalization_dispatcher
 from probe_item_document_batch import ItemDocumentReads, group_children
 from probe_ordered_stock_locks import OrderedReads, batch_input
 from probe_sql_read_template import BoundRead, compile_template, lookup_shape
+
+
+def test_compiled_fields_routes_ineligible_docs_without_repeating_failures():
+    calls = []
+
+    def native(doc, *flags):
+        calls.append(("native", flags))
+        return doc.fields.copy()
+
+    def compiled(doc, bindings, *flags):
+        calls.append(("compiled", flags))
+        assert bindings is native.__globals__
+        if "error" in doc.fields:
+            raise ValueError("invalid field")
+        return doc.fields.copy()
+
+    counters = {"compiled": 0}
+    run = normalization_dispatcher(native, compiled, verify=False, counters=counters)
+    doc = SimpleNamespace(doctype="Purchase Invoice", fields={"qty": 1})
+    assert run(doc) == {"qty": 1}
+    doc.doctype = "Sales Invoice"
+    doc.fields["qty"] = 2
+    assert run(doc) == {"qty": 2}
+    assert run(doc, sanitize=1) == {"qty": 2}
+    doc.fields["error"] = True
+    with pytest.raises(ValueError, match="invalid field"):
+        run(doc)
+    assert [kind for kind, _ in calls] == ["native", "compiled", "native", "compiled"]
+    assert counters == {"compiled": 1}
 
 
 @given(st.integers(min_value=2, max_value=200), st.data())
