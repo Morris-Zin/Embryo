@@ -88,8 +88,17 @@ compose=(docker compose --project-name khitmee-verify --env-file "$env_file" -f 
 # Restores run as the site user from other containers (setup's run container, a
 # recreated bench), so the site user needs SET USER on this private server.
 grant_set_user() {
-    "${compose[@]}" exec -T db mariadb -uroot -p"$db_password" \
-        -e "GRANT SET USER ON *.* TO 'verify_e1'@'%'" 2>/dev/null
+    # Frappe creates one site-user account per client host it has seen, and a
+    # connection uses the most specific matching account, so grant every one.
+    local hosts host
+    hosts=$("${compose[@]}" exec -T db mariadb -uroot -p"$db_password" -N \
+        -e "SELECT host FROM mysql.user WHERE user = 'verify_e1'") || return 1
+    [[ -n $hosts ]] || return 1
+    for host in $hosts; do
+        [[ $host =~ ^[0-9A-Za-z.%_:-]+$ ]] || return 1
+        "${compose[@]}" exec -T db mariadb -uroot -p"$db_password" \
+            -e "GRANT SET USER ON *.* TO 'verify_e1'@'$host'" || return 1
+    done
 }
 grant_set_user || true  # absent on the very first setup; granted again below
 
