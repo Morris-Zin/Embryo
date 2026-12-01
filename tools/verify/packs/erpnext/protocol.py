@@ -16,7 +16,6 @@ from verify.kernel.codec import register_dataclass
 
 
 @register_dataclass
-@register_dataclass
 @dataclass(frozen=True)
 class SaleLine:
 	item_code: str
@@ -27,6 +26,7 @@ class SaleLine:
 	discount_amount: Decimal = Decimal(0)
 
 
+@register_dataclass
 @dataclass(frozen=True)
 class Sale:
 	ref: str
