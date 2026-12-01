@@ -183,4 +183,5 @@ def rule_verify_reuse_cached_law_matches(file_map):
 RULES = [
     ("verify-packs-no-float-money", rule_verify_packs_no_float_money),
     ("verify-kernel-no-pass-from-except", rule_verify_kernel_no_pass_from_except),
+    ("verify-kernel-no-swallowed-exceptions", rule_verify_kernel_no_swallowed_exceptions),
 ]
