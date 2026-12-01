@@ -95,6 +95,8 @@ def create_application():
     from frappe.app import application
     from frappe.boot import get_additional_filters_from_hooks
     from frappe.database.database import Database
+    from frappe.database.query import CORE_DOCTYPES
+    from frappe.model import child_table_fields, default_fields, optional_fields
     from frappe.query_builder.builder import Base, MariaDB
     from probe_combined_cashier import create_application as combined_application
     from probe_projected_http import request_kind
@@ -103,6 +105,20 @@ def create_application():
     caller = Database.get_values.__code__
     combined = combined_application()
     verify = os.environ.get("KHM_SQL_TEMPLATE_VERIFY") == "1"
+    standard_fields = frozenset(default_fields + optional_fields + child_table_fields)
+
+    def filters_stay_on_root(shape):
+        table, _, filter_fields, _, _ = shape
+        if table in CORE_DOCTYPES:
+            return True
+        try:
+            meta = frappe.get_meta(table)
+        except frappe.DoesNotExistError:
+            return False
+        return all(
+            name in standard_fields or meta.has_field(name)
+            for name in filter_fields or ("name",)
+        )
 
     def resolve(environ, start_response):
         if request_kind(environ) is None:
@@ -131,6 +147,8 @@ def create_application():
             ):
                 return native(**options)
             shape, values = matched
+            if not filters_stay_on_root(shape):
+                return native(**options)
             template = compile_once(shape)
             if template is None:
                 return native(**options)
