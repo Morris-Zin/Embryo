@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from .guard import GuardError, assert_safe_local_path
-from .leases import atomic_write_json
+from .leases import acquire_mutex, atomic_write_json, default_lock_dir, resource_key_hash
 from .lessons import (
     LESSONS_DIR,
     globs_overlap,
@@ -224,7 +224,24 @@ def _already_applied(index: dict[str, tuple[Path, dict[str, Any]]], plan_data: d
     return True
 
 
-def apply(repo: Path, plan_data: dict[str, Any], *, now: str | None = None) -> dict[str, Any]:
+def consolidation_mutex_path(repo: Path, lock_dir: Path | None = None) -> Path:
+    return (lock_dir or default_lock_dir(repo)) / f"{resource_key_hash('lessons:consolidate')}.state.lock"
+
+
+def apply(
+    repo: Path, plan_data: dict[str, Any], *, now: str | None = None, lock_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Apply a reviewed plan under the host-wide consolidation mutex.
+
+    Two coordinators applying plans at once could both pass the stale-plan check
+    and race on ``superseded_by``; the mutex makes digest check and writes atomic
+    with respect to each other.
+    """
+    with acquire_mutex(consolidation_mutex_path(repo, lock_dir)):
+        return _apply_unlocked(repo, plan_data, now=now)
+
+
+def _apply_unlocked(repo: Path, plan_data: dict[str, Any], *, now: str | None = None) -> dict[str, Any]:
     if plan_data.get("version") != PLAN_VERSION:
         raise GuardError("unsupported consolidation plan version")
     index = _lesson_index(repo)

@@ -144,6 +144,31 @@ class ConsolidationTests(unittest.TestCase):
             apply(self.repo.root, data)
         self.assertEqual({lesson["status"] for _path, lesson in iter_lessons(self.repo.root, drafts=False)}, {"active"})
 
+    def test_concurrent_appliers_apply_the_plan_exactly_once(self):
+        import threading
+
+        self.repo.lesson_file("a.json", V1)
+        self.repo.lesson_file("b.json", {**V1, "run_id": "run-b", "created_at": "2026-11-29T00:00:00Z",
+                                         "summary": "Never merge shard branches into integration by hand; use check --all-shards instead."})
+        data = plan(self.repo.root)
+        self.assertEqual(len(data["clusters"]), 1)
+        results, errors = [], []
+        with tempfile.TemporaryDirectory() as locks:
+            def worker():
+                try:
+                    results.append(apply(self.repo.root, data, now="2026-12-01T00:00:00Z", lock_dir=Path(locks)))
+                except Exception as exc:
+                    errors.append(exc)
+
+            threads = [threading.Thread(target=worker) for _ in range(4)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(sum(1 for result in results if result.get("applied")), 1, (results, errors))
+        canonical = [path for path, _lesson in iter_lessons(self.repo.root, drafts=False) if path.name.startswith("consolidated-")]
+        self.assertEqual(len(canonical), 1)
+
     def test_stale_plan_is_refused(self):
         self.repo.lesson_file("a.json", V1)
         self.repo.lesson_file("b.json", {**V1, "run_id": "run-b", "summary": V1["summary"] + " Always."})
