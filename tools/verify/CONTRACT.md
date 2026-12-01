@@ -13,6 +13,7 @@ not wait for or change their file.
 - **Boundary:** nothing under `tools/verify/kernel/` may import `frappe`, `erpnext`, `khitmee_ops`, `autoloop` or anything under `tools/autoloop`. Packs and adapters may.
 - **Fail closed:** any unexpected state raises `KernelError` or yields a failing `Outcome`. Never return a pass by default.
 - **Deterministic:** no wall-clock or randomness in outputs except measured durations. Sort everything that is serialized. JSON uses `sort_keys=True`, `separators=(",", ":")` for digests.
+- **Run tests the way CI does:** `python -m unittest_parallel -s tools/verify -t tools -p "test_*.py" --level test -j 4 -q`. It runs each test method alone and never calls `setUpClass`/`setUpModule`, so use `setUp` or a module-level cache.
 - **Fast tests.** CI runs all `tools/**/test_*.py` under a single 45 s timeout that is already close to its limit. Each shard's test module must finish in **under 2 s** on a laptop. Use small `max_examples`.
 - **Tabs for indentation**, matching `tools/fast_check.py` and `model.py`. Run `python -m ruff check --config apps/khitmee_ops/pyproject.toml tools/verify` before committing (the repo config; bare `ruff check` uses different rules).
 - Tests live in `tools/verify/tests/test_<module>.py` (one file per shard, owned by that shard).
