@@ -213,6 +213,8 @@ class VerdictOutputTests(unittest.TestCase):
 				"fresh",
 				"counterexample",
 				"replay",
+				"detail",
+				"duration_s",
 			},
 		)
 		self.assertEqual(payload["results"][0]["covered_classes"], ["multi_line", "return"])
@@ -282,6 +284,17 @@ class VerdictOutputTests(unittest.TestCase):
 		self.assertEqual(evidence_digest(base), evidence_digest(same_evidence))
 		self.assertNotEqual(evidence_digest(base), evidence_digest(different_evidence))
 		self.assertEqual(len(evidence_digest(base)), 64)
+
+
+
+class DetailRoundTripTests(unittest.TestCase):
+	def test_detail_and_duration_survive_json_for_fixture_proposals(self):
+		proposed = json.dumps({"law_id": "law.a", "drawn": [1, 2]})
+		failing = LawResult(law_id="law.a", outcome=Outcome.FAIL, examples=3, detail=proposed, duration_s=1.5)
+		verdict = aggregate(("law.a",), (failing,), tier=Tier.PR)
+		restored = from_json(to_json(verdict)).results[0]
+		self.assertEqual(restored.detail, proposed)
+		self.assertEqual(restored.duration_s, 1.5)
 
 
 if __name__ == "__main__":

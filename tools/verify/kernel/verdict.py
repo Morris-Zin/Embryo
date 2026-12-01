@@ -288,6 +288,8 @@ def _result_to_json(result: LawResult) -> dict[str, Any]:
 		"fresh": result.fresh,
 		"counterexample": result.counterexample,
 		"replay": result.replay,
+		"detail": result.detail,
+		"duration_s": result.duration_s,
 	}
 
 
@@ -385,8 +387,14 @@ def _result_from_json(value) -> LawResult:
 		fresh = _required_key(data, "fresh")
 		counterexample = _optional_str(_required_key(data, "counterexample"), "counterexample")
 		replay = _optional_str(_required_key(data, "replay"), "replay")
+		detail = data.get("detail", "")
+		duration_s = data.get("duration_s", 0.0)
 	except (KeyError, TypeError, ValueError) as exc:
 		raise KernelError("invalid law result JSON") from exc
+	if not isinstance(detail, str):
+		raise KernelError("result detail must be a string")
+	if not isinstance(duration_s, (int, float)) or isinstance(duration_s, bool) or duration_s < 0:
+		raise KernelError("result duration_s must be a non-negative number")
 	if not isinstance(law_id, str):
 		raise KernelError("result id must be a string")
 	if not isinstance(examples, int) or isinstance(examples, bool) or examples < 0:
@@ -404,4 +412,6 @@ def _result_from_json(value) -> LawResult:
 		counterexample=counterexample,
 		replay=replay,
 		evidence_sha256=evidence_sha256,
+		detail=detail,
+		duration_s=float(duration_s),
 	)
