@@ -16,7 +16,7 @@ Set up from the root of a dedicated Linux bench:
    configuration for noninteractive restore. The database is replaced on reset.
 3. Seed a perpetual-inventory company (`Test Co` by default), a same-currency
    untaxed Customer and selling Price List, and fiscal years and an opening date
-   that admit the examples (2024 through 2026 for E3). Use Moving Average, disable negative
+   that admit the examples (2023 opening receipts through 2026 for E3). Use Moving Average, disable negative
    stock, parallel valuation reposts and repost time limits. Create the leaf
    warehouses SHOP-A and SHOP-B with distinct stock accounts and stock items
    ITEM-A through ITEM-D (Nos, Pair x2, Box x6, Pack x12, fractional quantities
@@ -51,9 +51,11 @@ import re
 import subprocess
 import time
 from collections.abc import Mapping
+from contextlib import chdir
 from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
@@ -82,6 +84,7 @@ RESET_DOCTYPES = (
 _POSTING_REQUEST = "Khitmee Sale Posting Request"
 _REPOST = "Repost Item Valuation"
 _REPOST_MODULE = "erpnext.stock.doctype.repost_item_valuation.repost_item_valuation"
+_DELETE_DYNAMIC_LINKS = "frappe.model.delete_doc.delete_dynamic_links"
 _VOUCHERS = "khitmee_ops.api.vouchers"
 _MAKE_RETURN = "erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return"
 _SUMMARY = "khitmee_ops.profit_summary"
@@ -130,6 +133,17 @@ def _report_rows(columns, rows) -> tuple[dict[str, Any], ...]:
 		}
 		for row in rows
 	)
+
+
+def _in_sites_directory(method):
+	@wraps(method)
+	def call(self, *args, **kwargs):
+		# Frappe's CLI starts in sites/. Its log paths still depend on the
+		# working directory even when frappe.init receives an absolute path.
+		with chdir(self._bench_root / "sites"):
+			return method(self, *args, **kwargs)
+
+	return call
 
 
 class BenchWorld:
@@ -222,6 +236,7 @@ class BenchWorld:
 			timeout=_POSTING_TIMEOUT,
 		)
 
+	@_in_sites_directory
 	def reset(self) -> None:
 		self._ready = False
 		self._vouchers.clear()
@@ -284,6 +299,7 @@ class BenchWorld:
 		warehouse = self._warehouse(f, op.warehouse)
 		if self._settings.get("counter_sales") and len(op.lines) >= 100:
 			return self._post_counter_sale(f, op, warehouse)
+		currency = f.db.get_value("Company", self.company, "default_currency")
 		return self._submit(
 			f,
 			"Sales Invoice",
@@ -291,6 +307,10 @@ class BenchWorld:
 				"company": self.company,
 				"customer": self._settings["customer"],
 				"selling_price_list": self._settings["price_list"],
+				"currency": currency,
+				"conversion_rate": 1,
+				"price_list_currency": currency,
+				"plc_conversion_rate": 1,
 				"ignore_pricing_rule": 1,
 				"update_stock": 1,
 				"set_warehouse": warehouse,
@@ -436,6 +456,26 @@ class BenchWorld:
 			return doctype, name
 		raise KernelError(f"Unsupported operation: {type(op).__name__}")
 
+	def _settle_repost_cleanup(self, f) -> None:
+		queue = f.get_attr("frappe.utils.background_jobs.get_queue")("default")
+		for job in queue.jobs:
+			payload = job.kwargs
+			args = payload.get("kwargs") or {}
+			if (
+				job.func_name == "frappe.utils.background_jobs.execute_job"
+				and payload.get("site") == self.site
+				and payload.get("method") == _DELETE_DYNAMIC_LINKS
+				and isinstance(args, Mapping)
+				and set(args) == {"doctype", "name"}
+				and args["doctype"] == "File"
+				and isinstance(args["name"], str)
+			):
+				# Serial reposts delete their temporary attachment and enqueue
+				# link cleanup. This lane runs no default worker.
+				f.get_attr(_DELETE_DYNAMIC_LINKS)(**args)
+				f.db.commit()
+				job.delete()
+
 	def _settle_posting(self, f) -> None:
 		deadline = time.monotonic() + _POSTING_TIMEOUT
 		filters = {"company": self.company, "docstatus": 1, "status": ("in", ("Queued", "In Progress"))}
@@ -452,8 +492,10 @@ class BenchWorld:
 			if pending and not busy:
 				f.get_attr(f"{_REPOST_MODULE}.repost_entries")()
 				f.db.commit()
+				self._settle_repost_cleanup(f)
 			time.sleep(_POLL_INTERVAL)
 
+	@_in_sites_directory
 	def apply(self, op: Operation) -> str:
 		f = self._checked_frappe()
 		self._ready = False
@@ -471,6 +513,7 @@ class BenchWorld:
 		self._ready = True
 		return name
 
+	@_in_sites_directory
 	def snapshot(self) -> dict[str, Any]:
 		f = self._checked_frappe()
 		fields = f.get_attr(f"{_SUMMARY}.store.SHOP_DAY_FIELDS")
@@ -489,6 +532,7 @@ class BenchWorld:
 			"counts": {name: f.db.count(name) for name in RESET_DOCTYPES},
 		}
 
+	@_in_sites_directory
 	def gl_entries(self) -> tuple[GLEntry, ...]:
 		f = self._checked_frappe()
 		rows = f.get_all(
@@ -509,6 +553,7 @@ class BenchWorld:
 			for row in rows
 		)
 
+	@_in_sites_directory
 	def stock_entries(self) -> tuple[StockEntry, ...]:
 		f = self._checked_frappe()
 		warehouses = {
@@ -546,6 +591,7 @@ class BenchWorld:
 			for row in rows
 		)
 
+	@_in_sites_directory
 	def stock_on_hand(self, item_code: str, warehouse: str) -> Decimal:
 		f = self._checked_frappe()
 		qty = f.db.get_value(
@@ -555,6 +601,7 @@ class BenchWorld:
 		)
 		return _decimal(qty)
 
+	@_in_sites_directory
 	def stock_account_balance(self, warehouse: str) -> Decimal:
 		f = self._checked_frappe()
 		account = f.get_attr("erpnext.stock.get_warehouse_account")(
@@ -593,6 +640,7 @@ class BenchWorld:
 			for field, value in row.items()
 		}
 
+	@_in_sites_directory
 	def summary_rows(self, from_date: str, to_date: str) -> tuple[dict[str, Any], ...]:
 		f = self._checked_frappe()
 		rows = f.get_attr(f"{_SUMMARY}.store.get_shop_day_rows")(
@@ -600,6 +648,7 @@ class BenchWorld:
 		)
 		return tuple(self._summary_amounts(row) for row in rows)
 
+	@_in_sites_directory
 	def clean_set_a_contributions(self, from_date: str, to_date: str) -> tuple[dict[str, Any], ...]:
 		f = self._checked_frappe()
 		collect = f.get_attr(
@@ -641,6 +690,7 @@ class BenchWorld:
 			params["warehouse"] = self._warehouse(f, filters.warehouse)
 		return params
 
+	@_in_sites_directory
 	def _profit_report(self, filters: ProfitFilters, *, oracle: bool) -> tuple[dict[str, Any], ...]:
 		f = self._checked_frappe()
 		prior_user = f.session.user

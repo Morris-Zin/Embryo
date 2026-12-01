@@ -8,7 +8,7 @@ from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 TOOLS_DIR = Path(__file__).resolve().parents[2]
 if str(TOOLS_DIR) not in sys.path:
@@ -58,6 +58,8 @@ class FakeDB:
 	def get_value(self, doctype, name, field):
 		if doctype == "Warehouse":
 			return "SHOP-A - TST"
+		if (doctype, name, field) == ("Company", "Test Co", "default_currency"):
+			return "MMK"
 		if (doctype, name, field) == ("Sales Invoice", "SINV-0001", "docstatus"):
 			return int(self.posted)
 		raise AssertionError((doctype, name, field))
@@ -154,7 +156,17 @@ class BenchWorldTests(unittest.TestCase):
 		self.template.touch()
 		self.frappe = FakeFrappe(self.template)
 		self.world = BenchWorld(SITE, frappe=self.frappe)
+		self.world._bench_root = self.template.parent
+		(self.template.parent / "sites").mkdir()
 		self.restore = self.enterContext(patch.object(self.world, "_restore_template"))
+
+	def test_frappe_uses_sites_directory_and_restores_caller_directory(self):
+		caller = Path.cwd()
+		directories = []
+		with patch.object(self.frappe, "connect", side_effect=lambda: directories.append(Path.cwd())):
+			self.world.reset()
+		self.assertEqual(directories, [self.template.parent / "sites"] * 2)
+		self.assertEqual(Path.cwd(), caller)
 
 	def test_reset_fingerprint_mismatch_raises(self):
 		self.restore.side_effect = lambda path: self.frappe.db.counts.update({"GL Entry": 1})
@@ -184,6 +196,37 @@ class BenchWorldTests(unittest.TestCase):
 		self.assertEqual(result, "SINV-0001")
 		self.assertEqual(self.frappe.status_checks, [("sale-1", 1, 2), ("sale-1", 1, 3)])
 		self.assertEqual(self.frappe.sale_args["displayed_terms"]["total"], "1500.0")
+
+	def test_native_sale_uses_template_company_currency(self):
+		self.world.reset()
+		line = SaleLine("ITEM-A", Decimal(1), Decimal(10))
+		sale = Sale("sale-1", "SHOP-A", POSTING, (line,))
+		with patch.object(self.world, "_submit", return_value="SINV-0001") as submit:
+			self.world._post_sale(self.frappe, sale)
+		_, doctype, values = submit.call_args.args
+		self.assertEqual(doctype, "Sales Invoice")
+		self.assertEqual(values["currency"], "MMK")
+		self.assertEqual(values["price_list_currency"], "MMK")
+		self.assertEqual(values["conversion_rate"], 1)
+		self.assertEqual(values["plc_conversion_rate"], 1)
+
+	def test_serial_repost_drains_only_its_local_file_link_cleanup(self):
+		self.world.reset()
+		method = "frappe.model.delete_doc.delete_dynamic_links"
+		cleanup = self.frappe.methods[method] = Mock()
+		payload = {"site": SITE, "method": method, "kwargs": {"doctype": "File", "name": "repost-data"}}
+		job = SimpleNamespace(
+			func_name="frappe.utils.background_jobs.execute_job", kwargs=payload, delete=Mock()
+		)
+		other_job = SimpleNamespace(
+			func_name=job.func_name, kwargs={**payload, "site": "verify-other.localhost"}, delete=Mock()
+		)
+		self.frappe.queue.jobs = [job, other_job]
+		self.world._settle_repost_cleanup(self.frappe)
+		cleanup.assert_called_once_with(doctype="File", name="repost-data")
+		self.assertEqual(self.frappe.db.commits, 1)
+		job.delete.assert_called_once()
+		other_job.delete.assert_not_called()
 
 	def test_failed_background_sale_invalidates_the_example(self):
 		self.world.reset()
