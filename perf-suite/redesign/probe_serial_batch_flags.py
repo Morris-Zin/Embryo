@@ -32,19 +32,21 @@ def serial_flag_scope(frappe, checker, codes, verify, counts, native):
             snapshot.invalidate()
         return sql(query, *args, **kwargs)
 
-    def value(doctype, name, *args, **kwargs):
+    def value(*args, **kwargs):
         nonlocal rows
+        if len(args) not in (2, 3) or args[0] != "Item":
+            return get_value(*args, **kwargs)
+        name = args[1]
         caller = sys._getframe(1)
         existence = (
             caller.f_code is exists
             and caller.f_back.f_code is checker
-            and not args
+            and len(args) == 2
             and kwargs == {"ignore": True, "cache": False, "order_by": None, "debug": False}
         )
-        flags = caller.f_code is checker and args == (FLAGS,) and kwargs == {"as_dict": 1}
+        flags = caller.f_code is checker and args[2:] == (FLAGS,) and kwargs == {"as_dict": 1}
         if (
             (existence or flags)
-            and doctype == "Item"
             and type(name) is str
             and name in keys
             and snapshot.usable()
@@ -63,12 +65,12 @@ def serial_flag_scope(frappe, checker, codes, verify, counts, native):
             if name in rows:
                 result = name if existence else frappe._dict(zip(FLAGS, rows[name], strict=True))
                 if verify:
-                    expected = get_value(doctype, name, *args, **kwargs)
+                    expected = get_value(*args, **kwargs)
                     if type(result) is not type(expected) or result != expected:
                         raise AssertionError("Batched serial/batch Item flags differ from ERPNext")
                 counts["existence" if existence else "flags"] += 1
                 return result
-        return get_value(doctype, name, *args, **kwargs)
+        return get_value(*args, **kwargs)
 
     with snapshot.watch_boundaries(), patch.object(db, "sql", read), patch.object(db, "get_value", value):
         return native()

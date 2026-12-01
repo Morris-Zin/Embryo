@@ -133,9 +133,16 @@ def test_serial_flags_match_native_including_aliases_and_missing_rows(flags, req
         def exists(self, doctype, name):
             return self.get_value(doctype, name, ignore=True, cache=False, order_by=None, debug=False)
 
-        def get_value(self, doctype, name, fields=None, **options):
+        def get_value(self, doctype, filters=None, fields=None, **options):
+            if doctype == "Stock Settings":
+                assert filters is None
+                assert options == {"fieldname": "auto_create_serial_and_batch_bundle_for_outward"}
+                return 0
+            if doctype == "Item" and fields == "item_code":
+                assert options == {"cache": True}
+                return filters
             assert doctype == "Item"
-            key = next((code for code in flags if code.casefold() == name.casefold()), None)
+            key = next((code for code in flags if code.casefold() == filters.casefold()), None)
             if key is None:
                 return None
             if fields is None:
@@ -156,6 +163,8 @@ def test_serial_flags_match_native_including_aliases_and_missing_rows(flags, req
     exact = sum(code in flags for code in requested)
 
     def native():
+        assert db.get_value("Stock Settings", fieldname="auto_create_serial_and_batch_bundle_for_outward") == 0
+        assert db.get_value(doctype="Item", filters="SKU", fields="item_code", cache=True) == "SKU"
         answers = [check(code) for code in requested]
         db.sql("UPDATE tabItem")
         return answers, check("SKU")
