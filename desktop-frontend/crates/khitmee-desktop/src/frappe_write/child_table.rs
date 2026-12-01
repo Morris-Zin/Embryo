@@ -1,0 +1,360 @@
+use crate::frappe_write::state::{
+    coerce_field_json_value, json_value_to_display_string, DialogFieldSpec,
+};
+use khitmee_erp::write_path::{
+    collect_no_copy_fields, default_value_for_field, extract_doctype_meta, value_is_truthy,
+};
+use serde_json::{json, Map, Value};
+
+const CHILD_SERVER_FIELDS: &[&str] = &[
+    "name",
+    "creation",
+    "modified",
+    "modified_by",
+    "owner",
+];
+
+fn ensure_table_array<'a>(doc: &'a mut Value, table_fieldname: &str) -> Option<&'a mut Vec<Value>> {
+    let obj = doc.as_object_mut()?;
+    let entry = obj
+        .entry(table_fieldname.to_owned())
+        .or_insert_with(|| Value::Array(Vec::new()));
+    if !entry.is_array() {
+        *entry = Value::Array(Vec::new());
+    }
+    entry.as_array_mut()
+}
+
+fn renumber_child_rows(rows: &mut [Value]) {
+    for (index, row) in rows.iter_mut().enumerate() {
+        if let Some(obj) = row.as_object_mut() {
+            obj.insert("idx".to_owned(), json!(index + 1));
+        }
+    }
+}
+
+pub fn child_rows(doc: &Value, table_fieldname: &str) -> Vec<Value> {
+    doc.get(table_fieldname)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+pub fn child_row_count(doc: &Value, table_fieldname: &str) -> usize {
+    doc.get(table_fieldname)
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0)
+}
+
+pub fn add_child_row(
+    doc: &mut Value,
+    table_fieldname: &str,
+    child_doctype: &str,
+    child_meta: Option<&Value>,
+) -> usize {
+    let parent_doctype = doc
+        .get("doctype")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let parent_name = doc
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+
+    let mut row = Map::new();
+    row.insert("doctype".to_owned(), Value::String(child_doctype.to_owned()));
+    row.insert(
+        "parentfield".to_owned(),
+        Value::String(table_fieldname.to_owned()),
+    );
+    if !parent_doctype.is_empty() {
+        row.insert("parenttype".to_owned(), Value::String(parent_doctype));
+    }
+    if !parent_name.is_empty() {
+        row.insert("parent".to_owned(), Value::String(parent_name));
+    }
+    row.insert("docstatus".to_owned(), json!(0));
+    row.insert("__islocal".to_owned(), json!(1));
+    row.insert("__unsaved".to_owned(), json!(1));
+
+    if let Some(meta) = child_meta {
+        let resolved = extract_doctype_meta(meta, child_doctype).unwrap_or_else(|| meta.clone());
+        if let Some(fields) = resolved.get("fields").and_then(Value::as_array) {
+            for field in fields {
+                let Some(fieldname) = field.get("fieldname").and_then(Value::as_str) else {
+                    continue;
+                };
+                if fieldname.is_empty() || row.contains_key(fieldname) {
+                    continue;
+                }
+                if let Some(default_val) = default_value_for_field(field) {
+                    row.insert(fieldname.to_owned(), default_val);
+                }
+            }
+        }
+    }
+
+    let Some(rows) = ensure_table_array(doc, table_fieldname) else {
+        return 0;
+    };
+    rows.push(Value::Object(row));
+    renumber_child_rows(rows);
+    rows.len() - 1
+}
+
+pub fn update_child_row_field(
+    doc: &mut Value,
+    table_fieldname: &str,
+    row_index: usize,
+    fieldname: &str,
+    raw_value: &str,
+    fieldtype: &str,
+) -> bool {
+    let Some(rows) = ensure_table_array(doc, table_fieldname) else {
+        return false;
+    };
+    let Some(row) = rows.get_mut(row_index).and_then(Value::as_object_mut) else {
+        return false;
+    };
+    row.insert(
+        fieldname.to_owned(),
+        coerce_field_json_value(fieldtype, raw_value),
+    );
+    row.insert("__unsaved".to_owned(), json!(1));
+    true
+}
+
+pub fn delete_child_row(doc: &mut Value, table_fieldname: &str, row_index: usize) -> bool {
+    let Some(rows) = ensure_table_array(doc, table_fieldname) else {
+        return false;
+    };
+    if row_index >= rows.len() {
+        return false;
+    }
+    rows.remove(row_index);
+    renumber_child_rows(rows);
+    true
+}
+
+pub fn duplicate_child_row(
+    doc: &mut Value,
+    table_fieldname: &str,
+    row_index: usize,
+    child_meta: Option<&Value>,
+) -> Option<usize> {
+    let no_copy = child_meta.map(collect_no_copy_fields).unwrap_or_default();
+    let rows = ensure_table_array(doc, table_fieldname)?;
+    let source = rows.get(row_index)?.clone();
+    let mut cloned = source.as_object().cloned()?;
+    for field in CHILD_SERVER_FIELDS {
+        cloned.remove(*field);
+    }
+    for field in &no_copy {
+        cloned.remove(field);
+    }
+    cloned.insert("__islocal".to_owned(), json!(1));
+    cloned.insert("__unsaved".to_owned(), json!(1));
+    cloned.insert("docstatus".to_owned(), json!(0));
+    let insert_at = row_index + 1;
+    rows.insert(insert_at, Value::Object(cloned));
+    renumber_child_rows(rows);
+    Some(insert_at)
+}
+
+pub fn reorder_child_row(
+    doc: &mut Value,
+    table_fieldname: &str,
+    from_index: usize,
+    to_index: usize,
+) -> bool {
+    let Some(rows) = ensure_table_array(doc, table_fieldname) else {
+        return false;
+    };
+    if from_index >= rows.len() || to_index >= rows.len() {
+        return false;
+    }
+    if from_index == to_index {
+        return true;
+    }
+    let item = rows.remove(from_index);
+    rows.insert(to_index, item);
+    renumber_child_rows(rows);
+    true
+}
+
+pub fn extract_child_row_fields(
+    row: &Value,
+    child_meta: Option<&Value>,
+) -> Vec<DialogFieldSpec> {
+    if let Some(meta) = child_meta {
+        let resolved = extract_doctype_meta(meta, "").unwrap_or_else(|| meta.clone());
+        if let Some(fields) = resolved.get("fields").and_then(Value::as_array) {
+            return fields
+                .iter()
+                .filter_map(|field| {
+                    let fieldtype = field.get("fieldtype").and_then(Value::as_str).unwrap_or("");
+                    if matches!(
+                        fieldtype,
+                        "Section Break"
+                            | "Column Break"
+                            | "Tab Break"
+                            | "HTML"
+                            | "Button"
+                            | "Heading"
+                    ) {
+                        return None;
+                    }
+                    if value_is_truthy(field.get("hidden")) {
+                        return None;
+                    }
+                    let key = field.get("fieldname").and_then(Value::as_str)?.to_owned();
+                    if key.is_empty() {
+                        return None;
+                    }
+                    let label = field
+                        .get("label")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&key)
+                        .to_owned();
+                    let val = row.get(&key);
+                    Some(DialogFieldSpec {
+                        key,
+                        label,
+                        value: json_value_to_display_string(val),
+                        fieldtype: fieldtype.to_owned(),
+                        options: field
+                            .get("options")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                        required: value_is_truthy(field.get("reqd")),
+                        checked: value_is_truthy(val),
+                        read_only: value_is_truthy(field.get("read_only")),
+                        description: field
+                            .get("description")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                    })
+                })
+                .collect();
+        }
+    }
+
+    // Fallback when child metadata is not preloaded: expose editable scalar keys from the row.
+    let Some(obj) = row.as_object() else {
+        return Vec::new();
+    };
+    obj.iter()
+        .filter(|(key, _)| {
+            !matches!(
+                key.as_str(),
+                "name"
+                    | "doctype"
+                    | "parent"
+                    | "parentfield"
+                    | "parenttype"
+                    | "idx"
+                    | "docstatus"
+                    | "creation"
+                    | "modified"
+                    | "modified_by"
+                    | "owner"
+                    | "__islocal"
+                    | "__unsaved"
+            )
+        })
+        .map(|(key, val)| DialogFieldSpec {
+            key: key.clone(),
+            label: key.replace('_', " "),
+            value: json_value_to_display_string(Some(val)),
+            fieldtype: "Data".to_owned(),
+            options: String::new(),
+            required: false,
+            checked: value_is_truthy(Some(val)),
+            read_only: false,
+            description: String::new(),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn child_table_crud_add_edit_duplicate_reorder_delete() {
+        let child_meta = json!({
+            "name": "Voucher Line",
+            "fields": [
+                {"fieldname": "item_code", "label": "Item", "fieldtype": "Link", "options": "Item", "reqd": 1},
+                {"fieldname": "qty", "label": "Qty", "fieldtype": "Float", "default": "1"},
+                {"fieldname": "rate", "label": "Rate", "fieldtype": "Currency", "default": "0"},
+                {"fieldname": "batch_no", "label": "Batch", "fieldtype": "Data", "no_copy": 1}
+            ]
+        });
+        let mut doc = json!({
+            "doctype": "Voucher",
+            "name": "VCH-001",
+            "items": []
+        });
+
+        let idx0 = add_child_row(&mut doc, "items", "Voucher Line", Some(&child_meta));
+        assert_eq!(idx0, 0);
+        assert_eq!(doc["items"][0]["idx"], 1);
+        assert_eq!(doc["items"][0]["qty"], 1.0);
+
+        assert!(update_child_row_field(
+            &mut doc,
+            "items",
+            0,
+            "item_code",
+            "ITEM-A",
+            "Link"
+        ));
+        assert!(update_child_row_field(
+            &mut doc,
+            "items",
+            0,
+            "batch_no",
+            "BATCH-9",
+            "Data"
+        ));
+
+        let dup_idx = duplicate_child_row(&mut doc, "items", 0, Some(&child_meta)).expect("duplicate");
+        assert_eq!(dup_idx, 1);
+        assert_eq!(doc["items"].as_array().unwrap().len(), 2);
+        assert_eq!(doc["items"][1]["item_code"], "ITEM-A");
+        assert!(doc["items"][1].get("batch_no").is_none());
+        assert_eq!(doc["items"][1]["idx"], 2);
+
+        assert!(update_child_row_field(
+            &mut doc,
+            "items",
+            1,
+            "item_code",
+            "ITEM-B",
+            "Link"
+        ));
+        assert!(reorder_child_row(&mut doc, "items", 1, 0));
+        assert_eq!(doc["items"][0]["item_code"], "ITEM-B");
+        assert_eq!(doc["items"][0]["idx"], 1);
+        assert_eq!(doc["items"][1]["item_code"], "ITEM-A");
+        assert_eq!(doc["items"][1]["idx"], 2);
+
+        assert!(delete_child_row(&mut doc, "items", 0));
+        assert_eq!(child_row_count(&doc, "items"), 1);
+        assert_eq!(doc["items"][0]["item_code"], "ITEM-A");
+        assert_eq!(doc["items"][0]["idx"], 1);
+
+        let fields = extract_child_row_fields(&doc["items"][0], Some(&child_meta));
+        assert_eq!(fields.len(), 4);
+        assert_eq!(fields[0].key, "item_code");
+        assert_eq!(fields[0].value, "ITEM-A");
+        assert!(fields[0].required);
+    }
+}
