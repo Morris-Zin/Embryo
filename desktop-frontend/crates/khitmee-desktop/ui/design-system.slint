@@ -1,4 +1,4 @@
-import { Design } from "theme.slint";
+import { Design, Theme } from "theme.slint";
 
 // Reusable ERPNext-native primitives. Styling belongs here or in theme.slint,
 // not in individual migration screens.
@@ -142,3 +142,231 @@ export component PanelBox inherits Rectangle {
     clip: false;
     @children
 }
+
+// R3 primitives. Interactive controls expose hover, pressed, focus-visible and
+// disabled states and are token-driven so light/dark switching is automatic.
+export component Spinner inherits Rectangle {
+    in property <color> foreground: Theme.primary;
+    in property <color> track-color: Theme.border-strong;
+    in property <length> thickness: 2px;
+    width: 18px;
+    height: 18px;
+    accessible-role: progress-indicator;
+    accessible-label: "Loading";
+
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: self.width / 2;
+        border-width: root.thickness;
+        border-color: root.track-color;
+        opacity: 0.35;
+    }
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        transform-rotation: 360deg * animation-tick() / 900ms;
+        Rectangle {
+            x: parent.width / 2 - root.thickness;
+            y: 0px;
+            width: root.thickness * 2;
+            height: root.thickness * 2;
+            border-radius: root.thickness;
+            background: root.foreground;
+        }
+    }
+}
+
+export component Button inherits FocusScope {
+    in property <string> text;
+    in property <string> accessible-name: "";
+    in property <string> variant: "primary";
+    in property <string> size: "md";
+    in property <bool> loading: false;
+    callback clicked;
+
+    width: root.size == "sm" ? 72px : 88px;
+    height: root.size == "sm" ? Theme.control-height-sm : Theme.control-height-md;
+    accessible-role: button;
+    accessible-label: root.accessible-name != "" ? root.accessible-name : root.text;
+    accessible-enabled: root.enabled && !root.loading;
+
+    key-pressed(event) => {
+        if ((event.text == Key.Return || event.text == " ") && root.enabled && !root.loading) {
+            root.clicked();
+            accept
+        } else {
+            reject
+        }
+    }
+
+    body := Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: Theme.radius-md;
+        border-width: root.variant == "secondary" || root.has-focus ? 1px : 0px;
+        border-color: root.has-focus ? Theme.focus-ring : (root.variant == "secondary" ? Theme.border-strong : transparent);
+        opacity: root.enabled ? 1.0 : 0.56;
+        background: !root.enabled ? Theme.surface-muted :
+            root.variant == "danger" ? (touch.pressed ? Theme.danger-active : (touch.has-hover ? Theme.danger-hover : Theme.danger)) :
+            root.variant == "secondary" ? (touch.pressed ? Theme.surface-muted : (touch.has-hover ? Theme.surface-hover : Theme.surface)) :
+            root.variant == "ghost" ? (touch.pressed ? Theme.surface-muted : (touch.has-hover ? Theme.surface-hover : transparent)) :
+            (touch.pressed ? Theme.primary-active : (touch.has-hover ? Theme.primary-hover : Theme.primary));
+
+        touch := TouchArea {
+            width: parent.width;
+            height: parent.height;
+            enabled: root.enabled && !root.loading;
+            mouse-cursor: root.enabled ? pointer : not-allowed;
+            clicked => { root.clicked(); }
+        }
+
+        HorizontalLayout {
+            padding-left: Theme.spacing-3;
+            padding-right: Theme.spacing-3;
+            spacing: Theme.spacing-2;
+            alignment: center;
+
+            if root.loading: Spinner {
+                width: root.size == "sm" ? 12px : 14px;
+                height: root.size == "sm" ? 12px : 14px;
+                foreground: root.variant == "primary" || root.variant == "danger" ? Theme.on-primary : Theme.primary;
+                track-color: root.variant == "primary" || root.variant == "danger" ? Theme.on-primary : Theme.border-strong;
+                thickness: 2px;
+            }
+            Text {
+                text: root.text;
+                color: !root.enabled ? Theme.text-subtle :
+                    root.variant == "primary" ? Theme.on-primary :
+                    root.variant == "danger" ? Theme.on-danger :
+                    root.variant == "ghost" ? Theme.primary : Theme.text;
+                font-family: Theme.font-family;
+                font-size: root.size == "sm" ? Theme.font-size-12 : Theme.font-size-13;
+                font-weight: Theme.font-weight-medium;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component IconButton inherits FocusScope {
+    in property <image> icon;
+    in property <string> accessible-name;
+    in property <string> variant: "ghost";
+    in property <string> size: "md";
+    in property <bool> loading: false;
+    callback clicked;
+
+    width: root.size == "sm" ? Theme.control-height-sm : Theme.control-height-md;
+    height: root.size == "sm" ? Theme.control-height-sm : Theme.control-height-md;
+    accessible-role: button;
+    accessible-label: root.accessible-name;
+    accessible-enabled: root.enabled && !root.loading;
+
+    key-pressed(event) => {
+        if ((event.text == Key.Return || event.text == " ") && root.enabled && !root.loading) {
+            root.clicked();
+            accept
+        } else {
+            reject
+        }
+    }
+
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: Theme.radius-md;
+        border-width: root.has-focus ? 1px : 0px;
+        border-color: root.has-focus ? Theme.focus-ring : transparent;
+        opacity: root.enabled ? 1.0 : 0.48;
+        background: !root.enabled ? transparent :
+            root.variant == "primary" ? (touch.pressed ? Theme.primary-active : (touch.has-hover ? Theme.primary-hover : Theme.primary)) :
+            root.variant == "danger" ? (touch.pressed ? Theme.danger-active : (touch.has-hover ? Theme.danger-hover : Theme.danger)) :
+            root.variant == "secondary" ? (touch.pressed ? Theme.surface-muted : (touch.has-hover ? Theme.surface-hover : Theme.surface)) :
+            (touch.pressed ? Theme.surface-muted : (touch.has-hover ? Theme.surface-hover : transparent));
+
+        touch := TouchArea {
+            width: parent.width;
+            height: parent.height;
+            enabled: root.enabled && !root.loading;
+            mouse-cursor: root.enabled ? pointer : not-allowed;
+            clicked => { root.clicked(); }
+        }
+
+        if root.loading: Spinner {
+            x: parent.width / 2 - 7px;
+            y: parent.height / 2 - 7px;
+            width: 14px;
+            height: 14px;
+            foreground: root.variant == "primary" || root.variant == "danger" ? Theme.on-primary : Theme.primary;
+        }
+        if !root.loading: Image {
+            x: parent.width / 2 - (root.size == "sm" ? 7px : 8px);
+            y: parent.height / 2 - (root.size == "sm" ? 7px : 8px);
+            width: root.size == "sm" ? 14px : 16px;
+            height: root.size == "sm" ? 14px : 16px;
+            source: root.icon;
+            colorize: !root.enabled ? Theme.text-subtle :
+                root.variant == "primary" || root.variant == "danger" ? Theme.on-primary : Theme.text-muted;
+        }
+    }
+}
+
+component DSLineInput inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder-text: "";
+    in property <string> accessible-name: "";
+    in property <bool> enabled: true;
+    in property <bool> read-only: false;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(string);
+    callback accepted(string);
+
+    width: 220px;
+    height: Theme.control-height-md;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.focus-ring : Theme.border;
+    background: !root.enabled || root.read-only ? Theme.surface-muted : Theme.surface;
+    opacity: root.enabled ? 1.0 : 0.62;
+    forward-focus: input;
+    accessible-role: text-input;
+    accessible-label: root.accessible-name != "" ? root.accessible-name : root.placeholder-text;
+    accessible-enabled: root.enabled;
+    accessible-value: root.text;
+
+    input := TextInput {
+        x: Theme.spacing-3;
+        width: parent.width - Theme.spacing-3 * 2;
+        height: parent.height;
+        enabled: root.enabled;
+        read-only: root.read-only;
+        color: root.enabled ? Theme.text : Theme.text-subtle;
+        selection-foreground-color: Theme.on-primary;
+        selection-background-color: Theme.primary;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-13;
+        font-weight: Theme.font-weight-regular;
+        vertical-alignment: center;
+        accessible-role: none;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(self.text); }
+    }
+    if root.text == "": Text {
+        x: Theme.spacing-3;
+        width: parent.width - Theme.spacing-3 * 2;
+        height: parent.height;
+        text: root.placeholder-text;
+        color: Theme.text-subtle;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-13;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+}
+
+export { DSLineInput as TextInput }
+
