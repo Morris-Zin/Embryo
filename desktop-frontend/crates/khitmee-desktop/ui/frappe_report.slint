@@ -1,0 +1,941 @@
+import { Design } from "theme.slint";
+import { FrappeTokens, FrappeShell, FrappeNavItem, FrappeDockItem } from "frappe.slint";
+
+// Native Slint 1.19.1 Query Report, Script Report, and Report Builder primitives.
+// Uses shared flex column geometry (width-at / column-x) across headers, virtualized
+// data cells, and the sticky total row — never detached absolute x coordinates.
+
+export struct ReportFilterItem {
+    fieldname: string,
+    label: string,
+    fieldtype: string,
+    value: string,
+    checked: bool,
+    mandatory: bool,
+    options-text: string,
+}
+
+export struct ReportSummaryCard {
+    label: string,
+    value-text: string,
+    indicator: string,
+}
+
+export struct ReportGridColumn {
+    fieldname: string,
+    label: string,
+    numeric: bool,
+    width: length,
+}
+
+export struct ReportGridRow {
+    row-index: int,
+    indent: int,
+    is-total: bool,
+    bold: bool,
+}
+
+export struct ReportGridCell {
+    row-index: int,
+    column-index: int,
+    text: string,
+    numeric: bool,
+    bold: bool,
+    indent: int,
+    is-link: bool,
+    link-doctype: string,
+    link-name: string,
+}
+
+export struct ReportTotalCell {
+    column-index: int,
+    text: string,
+    numeric: bool,
+}
+
+component ReportActionButton inherits Rectangle {
+    in property <string> text;
+    in property <string> accessible-name: "";
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 28px;
+    border-radius: 8px;
+    border-width: primary ? 0px : 1px;
+    border-color: primary ? transparent : FrappeTokens.border;
+    background: primary ? FrappeTokens.text-strong : (touch.has-hover ? Design.surface-hover : FrappeTokens.control-bg);
+    opacity: enabled ? 1.0 : 0.55;
+    accessible-role: button;
+    accessible-label: root.accessible-name != "" ? root.accessible-name : root.text;
+    accessible-enabled: root.enabled;
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Text {
+            text: root.text;
+            color: root.primary ? FrappeTokens.surface : FrappeTokens.text-strong;
+            font-family: Design.font-family;
+            font-size: 13px;
+            font-weight: root.primary ? 500 : 420;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component ReportFilterTextInput inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder-text;
+    in property <string> accessible-name;
+    in property <bool> show-chevron: false;
+    in property <bool> show-date-hint: false;
+    callback edited(string);
+    callback accepted(string);
+    callback chevron-clicked();
+
+    height: 30px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: input.has-focus ? FrappeTokens.focus : FrappeTokens.border;
+    background: FrappeTokens.control-bg;
+    forward-focus: input;
+    accessible-role: text-input;
+    accessible-label: root.accessible-name != "" ? root.accessible-name : root.placeholder-text;
+
+    input := TextInput {
+        x: 8px;
+        width: parent.width - (root.show-chevron || root.show-date-hint ? 28px : 16px);
+        height: parent.height;
+        color: FrappeTokens.text-strong;
+        font-family: Design.font-family;
+        font-size: 13px;
+        font-weight: 500;
+        vertical-alignment: center;
+        accessible-role: none;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(self.text); }
+    }
+
+    if root.text == "": Text {
+        x: 8px;
+        width: parent.width - (root.show-chevron || root.show-date-hint ? 28px : 16px);
+        height: parent.height;
+        text: root.placeholder-text;
+        color: FrappeTokens.placeholder;
+        font-family: Design.font-family;
+        font-size: 13px;
+        font-weight: 400;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+
+    if root.show-chevron: Rectangle {
+        x: parent.width - 24px;
+        y: 0px;
+        width: 24px;
+        height: parent.height;
+        TouchArea { clicked => { root.chevron-clicked(); } }
+        Text {
+            width: parent.width;
+            height: parent.height;
+            text: "⌄";
+            color: FrappeTokens.text;
+            font-family: Design.font-family;
+            font-size: 14px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    if !root.show-chevron && root.show-date-hint: Text {
+        x: parent.width - 22px;
+        y: 0px;
+        width: 18px;
+        height: parent.height;
+        text: "📅";
+        color: FrappeTokens.text;
+        font-size: 11px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component FrappeReportPanel inherits Rectangle {
+    in property <string> report-name: "Report";
+    in property <string> report-type: "Query Report";
+    in property <string> meta-subtitle: "";
+    in property <bool> is-loading: false;
+    in property <string> error-message: "";
+    in property <string> status-message: "";
+    in property <bool> skip-total-row: false;
+    in property <int> sort-column-index: -1;
+    in property <bool> sort-ascending: true;
+    in property <string> empty-message: "No records match the current report filters.";
+
+    in property <[ReportFilterItem]> filters: [];
+    in property <[ReportSummaryCard]> summary-cards: [];
+    in property <[ReportGridColumn]> columns: [];
+    in property <[ReportGridRow]> rows: [];
+    in property <[ReportGridCell]> cells: [];
+    in property <[ReportTotalCell]> total-cells: [];
+
+    callback refresh-clicked();
+    callback run-report-clicked();
+    callback clear-filters-clicked();
+    callback export-csv-clicked();
+    callback export-xlsx-clicked();
+    callback print-clicked();
+    callback switch-view-clicked();
+    callback filter-edited(string, string);
+    callback filter-accepted(string, string);
+    callback filter-toggled(string, bool);
+    callback filter-select-clicked(string);
+    callback sort-column(int);
+    callback cell-link-clicked(string, string);
+
+    // Shared flex column geometry (computed directly from viewport width + column metadata).
+    property <length> col-gap: 12px;
+    property <length> grid-inset: 12px;
+    property <length> row-pitch: 36px;
+    property <length> grid-viewport-width: max(320px, grid-host.width - 2 * root.grid-inset);
+
+    property <length> fixed-width-sum:
+        (root.columns.length > 0 && root.columns[0].width > 0px ? root.columns[0].width : 0px)
+        + (root.columns.length > 1 && root.columns[1].width > 0px ? root.columns[1].width : 0px)
+        + (root.columns.length > 2 && root.columns[2].width > 0px ? root.columns[2].width : 0px)
+        + (root.columns.length > 3 && root.columns[3].width > 0px ? root.columns[3].width : 0px)
+        + (root.columns.length > 4 && root.columns[4].width > 0px ? root.columns[4].width : 0px)
+        + (root.columns.length > 5 && root.columns[5].width > 0px ? root.columns[5].width : 0px)
+        + (root.columns.length > 6 && root.columns[6].width > 0px ? root.columns[6].width : 0px)
+        + (root.columns.length > 7 && root.columns[7].width > 0px ? root.columns[7].width : 0px)
+        + (root.columns.length > 8 && root.columns[8].width > 0px ? root.columns[8].width : 0px)
+        + (root.columns.length > 9 && root.columns[9].width > 0px ? root.columns[9].width : 0px)
+        + (root.columns.length > 10 && root.columns[10].width > 0px ? root.columns[10].width : 0px)
+        + (root.columns.length > 11 && root.columns[11].width > 0px ? root.columns[11].width : 0px)
+        + (root.columns.length > 12 && root.columns[12].width > 0px ? root.columns[12].width : 0px)
+        + (root.columns.length > 13 && root.columns[13].width > 0px ? root.columns[13].width : 0px)
+        + (root.columns.length > 14 && root.columns[14].width > 0px ? root.columns[14].width : 0px)
+        + (root.columns.length > 15 && root.columns[15].width > 0px ? root.columns[15].width : 0px)
+        + (root.columns.length > 16 && root.columns[16].width > 0px ? root.columns[16].width : 0px)
+        + (root.columns.length > 17 && root.columns[17].width > 0px ? root.columns[17].width : 0px)
+        + (root.columns.length > 18 && root.columns[18].width > 0px ? root.columns[18].width : 0px)
+        + (root.columns.length > 19 && root.columns[19].width > 0px ? root.columns[19].width : 0px);
+
+    property <int> flex-column-count:
+        (root.columns.length > 0 && root.columns[0].width <= 0px ? 1 : 0)
+        + (root.columns.length > 1 && root.columns[1].width <= 0px ? 1 : 0)
+        + (root.columns.length > 2 && root.columns[2].width <= 0px ? 1 : 0)
+        + (root.columns.length > 3 && root.columns[3].width <= 0px ? 1 : 0)
+        + (root.columns.length > 4 && root.columns[4].width <= 0px ? 1 : 0)
+        + (root.columns.length > 5 && root.columns[5].width <= 0px ? 1 : 0)
+        + (root.columns.length > 6 && root.columns[6].width <= 0px ? 1 : 0)
+        + (root.columns.length > 7 && root.columns[7].width <= 0px ? 1 : 0)
+        + (root.columns.length > 8 && root.columns[8].width <= 0px ? 1 : 0)
+        + (root.columns.length > 9 && root.columns[9].width <= 0px ? 1 : 0)
+        + (root.columns.length > 10 && root.columns[10].width <= 0px ? 1 : 0)
+        + (root.columns.length > 11 && root.columns[11].width <= 0px ? 1 : 0)
+        + (root.columns.length > 12 && root.columns[12].width <= 0px ? 1 : 0)
+        + (root.columns.length > 13 && root.columns[13].width <= 0px ? 1 : 0)
+        + (root.columns.length > 14 && root.columns[14].width <= 0px ? 1 : 0)
+        + (root.columns.length > 15 && root.columns[15].width <= 0px ? 1 : 0)
+        + (root.columns.length > 16 && root.columns[16].width <= 0px ? 1 : 0)
+        + (root.columns.length > 17 && root.columns[17].width <= 0px ? 1 : 0)
+        + (root.columns.length > 18 && root.columns[18].width <= 0px ? 1 : 0)
+        + (root.columns.length > 19 && root.columns[19].width <= 0px ? 1 : 0);
+
+    property <length> flex-column-width: min(
+        360px,
+        max(
+            110px,
+            (root.grid-viewport-width - root.fixed-width-sum - root.col-gap * max(1, root.columns.length)) / max(1, root.flex-column-count)
+        )
+    );
+
+    function width-at(index: int) -> length {
+        return index < root.columns.length && root.columns[index].width > 0px
+            ? min(420px, max(72px, root.columns[index].width))
+            : root.flex-column-width;
+    }
+
+    function column-x(index: int) -> length {
+        return root.grid-inset
+            + (index > 0 ? root.width-at(0) + root.col-gap : 0px)
+            + (index > 1 ? root.width-at(1) + root.col-gap : 0px)
+            + (index > 2 ? root.width-at(2) + root.col-gap : 0px)
+            + (index > 3 ? root.width-at(3) + root.col-gap : 0px)
+            + (index > 4 ? root.width-at(4) + root.col-gap : 0px)
+            + (index > 5 ? root.width-at(5) + root.col-gap : 0px)
+            + (index > 6 ? root.width-at(6) + root.col-gap : 0px)
+            + (index > 7 ? root.width-at(7) + root.col-gap : 0px)
+            + (index > 8 ? root.width-at(8) + root.col-gap : 0px)
+            + (index > 9 ? root.width-at(9) + root.col-gap : 0px)
+            + (index > 10 ? root.width-at(10) + root.col-gap : 0px)
+            + (index > 11 ? root.width-at(11) + root.col-gap : 0px)
+            + (index > 12 ? root.width-at(12) + root.col-gap : 0px)
+            + (index > 13 ? root.width-at(13) + root.col-gap : 0px)
+            + (index > 14 ? root.width-at(14) + root.col-gap : 0px)
+            + (index > 15 ? root.width-at(15) + root.col-gap : 0px)
+            + (index > 16 ? root.width-at(16) + root.col-gap : 0px)
+            + (index > 17 ? root.width-at(17) + root.col-gap : 0px)
+            + (index > 18 ? root.width-at(18) + root.col-gap : 0px)
+            + (index > 19 ? root.width-at(19) + root.col-gap : 0px);
+    }
+
+    property <length> natural-grid-width: max(
+        grid-host.width,
+        root.column-x(min(20, root.columns.length)) + root.grid-inset
+    );
+
+    background: FrappeTokens.surface;
+
+    VerticalLayout {
+        width: parent.width;
+        height: parent.height;
+        spacing: 0px;
+
+        // 1. Report Header Bar
+        Rectangle {
+            height: 52px;
+            background: FrappeTokens.surface;
+            border-width: 0px;
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                spacing: 8px;
+                alignment: space-between;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    horizontal-stretch: 1;
+                    alignment: start;
+
+                    Text {
+                        text: root.report-name;
+                        color: FrappeTokens.text-strong;
+                        font-family: Design.font-family;
+                        font-size: 16px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    Rectangle {
+                        height: 22px;
+                        border-radius: 6px;
+                        background: FrappeTokens.control-bg;
+                        border-width: 1px;
+                        border-color: FrappeTokens.border;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            Text {
+                                text: root.report-type;
+                                color: FrappeTokens.text;
+                                font-family: Design.font-family;
+                                font-size: 11px;
+                                font-weight: 500;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    if root.meta-subtitle != "": Text {
+                        text: root.meta-subtitle;
+                        color: FrappeTokens.description-text;
+                        font-family: Design.font-family;
+                        font-size: 12px;
+                        font-weight: 400;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    horizontal-stretch: 0;
+                    alignment: end;
+
+                    ReportActionButton {
+                        text: "Switch View";
+                        clicked => { root.switch-view-clicked(); }
+                    }
+                    ReportActionButton {
+                        text: "↻ Refresh";
+                        enabled: !root.is-loading;
+                        clicked => { root.refresh-clicked(); }
+                    }
+                    ReportActionButton {
+                        text: "Export CSV";
+                        enabled: root.rows.length > 0;
+                        clicked => { root.export-csv-clicked(); }
+                    }
+                    ReportActionButton {
+                        text: "Export XLSX";
+                        enabled: root.rows.length > 0;
+                        clicked => { root.export-xlsx-clicked(); }
+                    }
+                    ReportActionButton {
+                        text: "Print";
+                        enabled: root.rows.length > 0;
+                        clicked => { root.print-clicked(); }
+                    }
+                }
+            }
+
+            Rectangle {
+                x: 0px;
+                y: parent.height - 1px;
+                width: parent.width;
+                height: 1px;
+                background: FrappeTokens.border;
+            }
+        }
+
+        // 2. Dynamic Filter Bar
+        if root.filters.length > 0: Rectangle {
+            height: 62px;
+            background: FrappeTokens.muted-bg;
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 10px;
+
+                filter-scroll := Flickable {
+                    horizontal-stretch: 1;
+                    height: 46px;
+                    content-width: max(self.width, root.filters.length * 176px);
+                    content-height: 46px;
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+
+                        for filter in root.filters: Rectangle {
+                            width: filter.fieldtype == "Check" ? 156px : 166px;
+                            height: 46px;
+                            background: transparent;
+
+                            if filter.fieldtype != "Check": VerticalLayout {
+                                spacing: 2px;
+                                HorizontalLayout {
+                                    spacing: 3px;
+                                    alignment: start;
+                                    Text {
+                                        text: filter.label;
+                                        color: FrappeTokens.text;
+                                        font-family: Design.font-family;
+                                        font-size: 11px;
+                                        font-weight: 500;
+                                        overflow: elide;
+                                    }
+                                    if filter.mandatory: Text {
+                                        text: "*";
+                                        color: Design.danger;
+                                        font-family: Design.font-family;
+                                        font-size: 11px;
+                                        font-weight: 700;
+                                    }
+                                }
+                                ReportFilterTextInput {
+                                    text: filter.value;
+                                    placeholder-text: filter.fieldtype == "Date"
+                                        ? "YYYY-MM-DD"
+                                        : (filter.options-text != "" ? filter.options-text : filter.label);
+                                    accessible-name: filter.label;
+                                    show-chevron: filter.fieldtype == "Select" || filter.fieldtype == "Link";
+                                    show-date-hint: filter.fieldtype == "Date";
+                                    edited(val) => { root.filter-edited(filter.fieldname, val); }
+                                    accepted(val) => { root.filter-accepted(filter.fieldname, val); }
+                                    chevron-clicked => { root.filter-select-clicked(filter.fieldname); }
+                                }
+                            }
+
+                            if filter.fieldtype == "Check": HorizontalLayout {
+                                padding-top: 14px;
+                                spacing: 8px;
+                                alignment: start;
+
+                                Rectangle {
+                                    width: 16px;
+                                    height: 16px;
+                                    border-radius: 4px;
+                                    border-width: 1px;
+                                    border-color: FrappeTokens.checkbox-border;
+                                    background: filter.checked ? FrappeTokens.checkbox-checked-bg : FrappeTokens.surface;
+                                    accessible-role: checkbox;
+                                    accessible-label: filter.label;
+                                    accessible-enabled: true;
+                                    TouchArea {
+                                        clicked => { root.filter-toggled(filter.fieldname, !filter.checked); }
+                                    }
+                                    Text {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        text: filter.checked ? "✓" : "";
+                                        color: FrappeTokens.surface;
+                                        font-family: Design.font-family;
+                                        font-size: 11px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                Text {
+                                    text: filter.label;
+                                    color: FrappeTokens.text-strong;
+                                    font-family: Design.font-family;
+                                    font-size: 12px;
+                                    font-weight: 500;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    horizontal-stretch: 0;
+                    spacing: 6px;
+                    padding-top: 12px;
+                    alignment: end;
+
+                    ReportActionButton {
+                        text: "Clear";
+                        enabled: !root.is-loading;
+                        clicked => { root.clear-filters-clicked(); }
+                    }
+                    ReportActionButton {
+                        text: root.is-loading ? "Running..." : "Run";
+                        primary: true;
+                        enabled: !root.is-loading;
+                        clicked => { root.run-report-clicked(); }
+                    }
+                }
+            }
+
+            Rectangle {
+                x: 0px;
+                y: parent.height - 1px;
+                width: parent.width;
+                height: 1px;
+                background: FrappeTokens.border;
+            }
+        }
+
+        // 3. Conditional Error / Status Banner
+        if root.error-message != "": Rectangle {
+            height: 36px;
+            background: Design.danger-soft;
+            border-width: 1px;
+            border-color: Design.danger-border;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                Text {
+                    text: root.error-message;
+                    color: Design.danger;
+                    font-family: Design.font-family;
+                    font-size: 13px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+
+        if root.error-message == "" && root.status-message != "": Rectangle {
+            height: 34px;
+            background: FrappeTokens.info-banner-bg;
+            border-width: 1px;
+            border-color: FrappeTokens.info-banner-border;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                Text {
+                    text: root.status-message;
+                    color: FrappeTokens.info-banner-text;
+                    font-family: Design.font-family;
+                    font-size: 12px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+
+        // 4. Report Summary KPI Cards Row
+        if root.summary-cards.length > 0: Rectangle {
+            height: 82px;
+            background: FrappeTokens.surface;
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                spacing: 12px;
+
+                for card in root.summary-cards: Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 140px;
+                    height: 62px;
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: FrappeTokens.border;
+                    background: FrappeTokens.muted-bg;
+
+                    Rectangle {
+                        x: 0px;
+                        y: 10px;
+                        width: 4px;
+                        height: parent.height - 20px;
+                        border-radius: 2px;
+                        background: card.indicator == "green"
+                            ? FrappeTokens.status-green-text
+                            : card.indicator == "red"
+                                ? FrappeTokens.status-red-text
+                                : card.indicator == "blue"
+                                    ? FrappeTokens.status-blue-text
+                                    : card.indicator == "amber"
+                                        ? FrappeTokens.status-amber-text
+                                        : FrappeTokens.text;
+                    }
+
+                    VerticalLayout {
+                        padding-left: 14px;
+                        padding-right: 12px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 4px;
+
+                        Text {
+                            text: card.label;
+                            color: FrappeTokens.text;
+                            font-family: Design.font-family;
+                            font-size: 12px;
+                            font-weight: 500;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: card.value-text;
+                            color: card.indicator == "green"
+                                ? FrappeTokens.status-green-text
+                                : card.indicator == "red"
+                                    ? FrappeTokens.status-red-text
+                                    : card.indicator == "blue"
+                                        ? FrappeTokens.status-blue-text
+                                        : card.indicator == "amber"
+                                            ? FrappeTokens.status-amber-text
+                                            : FrappeTokens.text-strong;
+                            font-family: Design.font-family;
+                            font-size: 16px;
+                            font-weight: 700;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                x: 0px;
+                y: parent.height - 1px;
+                width: parent.width;
+                height: 1px;
+                background: FrappeTokens.subtle-line;
+            }
+        }
+
+        // 5. Virtualized Scrollable Data Grid + Aligned Header + Sticky Total Row
+        grid-host := Rectangle {
+            vertical-stretch: 1;
+            background: FrappeTokens.surface;
+            clip: true;
+
+            VerticalLayout {
+                width: parent.width;
+                height: parent.height;
+                spacing: 0px;
+
+                // Aligned Column Header Row (tracks horizontal scroll via grid-scroll.viewport-x)
+                Rectangle {
+                    height: 34px;
+                    background: FrappeTokens.control-bg;
+                    clip: true;
+
+                    for col[index] in root.columns: Rectangle {
+                        x: root.column-x(index) + grid-scroll.viewport-x;
+                        y: 0px;
+                        width: root.width-at(index);
+                        height: parent.height;
+                        accessible-role: button;
+                        accessible-label: col.label;
+                        accessible-enabled: true;
+
+                        TouchArea { clicked => { root.sort-column(index); } }
+
+                        Text {
+                            x: 0px;
+                            y: 0px;
+                            width: parent.width;
+                            height: parent.height;
+                            text: root.sort-column-index == index
+                                ? (col.label + (root.sort-ascending ? " ↑" : " ↓"))
+                                : col.label;
+                            color: root.sort-column-index == index ? FrappeTokens.text-strong : FrappeTokens.text;
+                            font-family: Design.font-family;
+                            font-size: 12px;
+                            font-weight: 600;
+                            horizontal-alignment: col.numeric ? right : left;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+
+                    Rectangle {
+                        x: 0px;
+                        y: parent.height - 1px;
+                        width: parent.width;
+                        height: 1px;
+                        background: FrappeTokens.border;
+                    }
+                }
+
+                // Scrollable Virtualized Rows Area
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: FrappeTokens.surface;
+                    clip: true;
+
+                    if root.rows.length == 0 && !root.is-loading: Text {
+                        width: parent.width;
+                        height: parent.height;
+                        text: root.empty-message;
+                        color: FrappeTokens.description-text;
+                        font-family: Design.font-family;
+                        font-size: 14px;
+                        font-weight: 420;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    if root.is-loading: Text {
+                        width: parent.width;
+                        height: parent.height;
+                        text: "Loading report data...";
+                        color: FrappeTokens.text;
+                        font-family: Design.font-family;
+                        font-size: 14px;
+                        font-weight: 500;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    grid-scroll := Flickable {
+                        visible: root.rows.length > 0;
+                        width: parent.width;
+                        height: parent.height;
+                        content-width: root.natural-grid-width;
+                        content-height: max(self.height, root.rows.length * root.row-pitch);
+
+                        // Row backgrounds & dividers
+                        for row[idx] in root.rows: Rectangle {
+                            x: 0px;
+                            y: idx * root.row-pitch;
+                            width: root.natural-grid-width;
+                            height: root.row-pitch;
+                            background: row.is-total
+                                ? FrappeTokens.muted-bg
+                                : (Math.mod(idx, 2) == 1 ? Design.surface-subtle : FrappeTokens.surface);
+
+                            Rectangle {
+                                x: 0px;
+                                y: parent.height - 1px;
+                                width: parent.width;
+                                height: 1px;
+                                background: FrappeTokens.subtle-line;
+                            }
+                        }
+
+                        // Aligned data cells with tree indentation & currency/number right-alignment
+                        for cell in root.cells: Rectangle {
+                            x: root.column-x(cell.column-index) + (cell.column-index == 0 ? cell.indent * 18px : 0px);
+                            y: cell.row-index * root.row-pitch;
+                            width: max(24px, root.width-at(cell.column-index) - (cell.column-index == 0 ? cell.indent * 18px : 0px));
+                            height: root.row-pitch;
+                            background: transparent;
+
+                            if cell.column-index == 0 && cell.indent > 0: Rectangle {
+                                x: -10px;
+                                y: parent.height / 2;
+                                width: 6px;
+                                height: 1px;
+                                background: FrappeTokens.border;
+                            }
+
+                            if cell.is-link: TouchArea {
+                                clicked => { root.cell-link-clicked(cell.link-doctype, cell.link-name); }
+                            }
+
+                            Text {
+                                x: 0px;
+                                y: 0px;
+                                width: parent.width;
+                                height: parent.height;
+                                text: cell.text;
+                                color: cell.is-link
+                                    ? Design.accent-blue
+                                    : (cell.bold ? FrappeTokens.text-strong : FrappeTokens.text);
+                                font-family: Design.font-family;
+                                font-size: 13px;
+                                font-weight: cell.bold ? 600 : 420;
+                                horizontal-alignment: cell.numeric ? right : left;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+
+                // Sticky Total Row (pinned to bottom of grid, horizontally synced with grid-scroll)
+                if root.total-cells.length > 0 && !root.skip-total-row: Rectangle {
+                    height: 38px;
+                    background: FrappeTokens.muted-bg;
+                    clip: true;
+
+                    Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: 1px;
+                        background: FrappeTokens.border;
+                    }
+
+                    for total in root.total-cells: Rectangle {
+                        x: root.column-x(total.column-index) + grid-scroll.viewport-x;
+                        y: 1px;
+                        width: root.width-at(total.column-index);
+                        height: parent.height - 1px;
+                        background: transparent;
+
+                        Text {
+                            x: 0px;
+                            y: 0px;
+                            width: parent.width;
+                            height: parent.height;
+                            text: total.text;
+                            color: FrappeTokens.text-strong;
+                            font-family: Design.font-family;
+                            font-size: 13px;
+                            font-weight: 700;
+                            horizontal-alignment: total.numeric ? right : left;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component FrappeReportView inherits Rectangle {
+    in property <string> module-title: "Reports";
+    in property <string> report-name: "Report";
+    in property <string> report-type: "Query Report";
+    in property <string> meta-subtitle: "";
+    in property <bool> is-loading: false;
+    in property <string> error-message: "";
+    in property <string> status-message: "";
+    in property <bool> skip-total-row: false;
+    in property <int> sort-column-index: -1;
+    in property <bool> sort-ascending: true;
+    in property <string> empty-message: "No records match the current report filters.";
+
+    in property <[FrappeNavItem]> nav-items: [];
+    in property <[FrappeDockItem]> dock-items: [];
+    in property <[ReportFilterItem]> filters: [];
+    in property <[ReportSummaryCard]> summary-cards: [];
+    in property <[ReportGridColumn]> columns: [];
+    in property <[ReportGridRow]> rows: [];
+    in property <[ReportGridCell]> cells: [];
+    in property <[ReportTotalCell]> total-cells: [];
+
+    callback nav-selected(int);
+    callback refresh-clicked();
+    callback run-report-clicked();
+    callback clear-filters-clicked();
+    callback export-csv-clicked();
+    callback export-xlsx-clicked();
+    callback print-clicked();
+    callback switch-view-clicked();
+    callback filter-edited(string, string);
+    callback filter-accepted(string, string);
+    callback filter-toggled(string, bool);
+    callback filter-select-clicked(string);
+    callback sort-column(int);
+    callback cell-link-clicked(string, string);
+
+    FrappeShell {
+        width: root.width;
+        height: root.height;
+        module-title: root.module-title;
+        title-prefix: "Report / ";
+        title: root.report-name;
+        nav-items: root.nav-items;
+        dock-items: root.dock-items;
+        nav-selected(index) => { root.nav-selected(index); }
+
+        FrappeReportPanel {
+            x: 281px;
+            y: 49px;
+            width: parent.width - 281px;
+            height: parent.height - 49px;
+            report-name: root.report-name;
+            report-type: root.report-type;
+            meta-subtitle: root.meta-subtitle;
+            is-loading: root.is-loading;
+            error-message: root.error-message;
+            status-message: root.status-message;
+            skip-total-row: root.skip-total-row;
+            sort-column-index: root.sort-column-index;
+            sort-ascending: root.sort-ascending;
+            empty-message: root.empty-message;
+            filters: root.filters;
+            summary-cards: root.summary-cards;
+            columns: root.columns;
+            rows: root.rows;
+            cells: root.cells;
+            total-cells: root.total-cells;
+
+            refresh-clicked => { root.refresh-clicked(); }
+            run-report-clicked => { root.run-report-clicked(); }
+            clear-filters-clicked => { root.clear-filters-clicked(); }
+            export-csv-clicked => { root.export-csv-clicked(); }
+            export-xlsx-clicked => { root.export-xlsx-clicked(); }
+            print-clicked => { root.print-clicked(); }
+            switch-view-clicked => { root.switch-view-clicked(); }
+            filter-edited(f, v) => { root.filter-edited(f, v); }
+            filter-accepted(f, v) => { root.filter-accepted(f, v); }
+            filter-toggled(f, c) => { root.filter-toggled(f, c); }
+            filter-select-clicked(f) => { root.filter-select-clicked(f); }
+            sort-column(idx) => { root.sort-column(idx); }
+            cell-link-clicked(dt, name) => { root.cell-link-clicked(dt, name); }
+        }
+    }
+}

@@ -1,0 +1,891 @@
+pub mod export;
+pub mod format;
+
+use self::export::{default_export_dir, export_report_to_dir, ExportFormat, ExportOutcome};
+use self::format::{
+    format_cell_value, format_currency, format_grouped_decimal, format_grouped_int,
+    format_summary_value, normalize_indicator, strip_html_tags, value_as_f64, value_to_text,
+};
+use khitmee_erp::report::{
+    ReportBuilderRequest, ReportColumn, ReportFilterDef, ReportMetadata, ReportResult, ReportRow,
+};
+use khitmee_erp::ErpClient;
+use serde_json::{json, Map, Value};
+use std::cmp::Ordering;
+use std::path::Path;
+
+/// Active execution mode for the Frappe Report screen.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReportMode {
+    QueryOrScript,
+    ReportBuilder(ReportBuilderRequest),
+}
+
+/// Interactive state for a single dynamic filter control in the report filter bar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FilterState {
+    pub def: ReportFilterDef,
+    pub value: String,
+    pub checked: bool,
+    pub select_options: Vec<String>,
+}
+
+impl FilterState {
+    pub fn from_def(def: ReportFilterDef) -> Self {
+        let select_options = if def.fieldtype == "Select" {
+            def.options
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let checked = def.fieldtype == "Check"
+            && matches!(
+                def.default_value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes"
+            );
+        let value = if def.fieldtype == "Check" {
+            if checked { "1".to_owned() } else { String::new() }
+        } else if !def.default_value.is_empty() {
+            def.default_value.clone()
+        } else {
+            String::new()
+        };
+        Self {
+            def,
+            value,
+            checked,
+            select_options,
+        }
+    }
+}
+
+/// Plain Rust DTO mirroring `ReportFilterItem` in `ui/frappe_report.slint`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FilterRowDto {
+    pub fieldname: String,
+    pub label: String,
+    pub fieldtype: String,
+    pub value: String,
+    pub checked: bool,
+    pub mandatory: bool,
+    pub options_text: String,
+}
+
+/// Plain Rust DTO mirroring `ReportSummaryCard` in `ui/frappe_report.slint`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SummaryCardDto {
+    pub label: String,
+    pub value_text: String,
+    pub indicator: String,
+}
+
+/// Plain Rust DTO mirroring `ReportGridColumn` in `ui/frappe_report.slint`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GridColumnDto {
+    pub fieldname: String,
+    pub label: String,
+    pub numeric: bool,
+    pub width_px: f32,
+}
+
+/// Plain Rust DTO mirroring `ReportGridRow` in `ui/frappe_report.slint`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GridRowDto {
+    pub row_index: i32,
+    pub indent: i32,
+    pub is_total: bool,
+    pub bold: bool,
+}
+
+/// Plain Rust DTO mirroring `ReportGridCell` in `ui/frappe_report.slint`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GridCellDto {
+    pub row_index: i32,
+    pub column_index: i32,
+    pub text: String,
+    pub numeric: bool,
+    pub bold: bool,
+    pub indent: i32,
+    pub is_link: bool,
+    pub link_doctype: String,
+    pub link_name: String,
+}
+
+/// Plain Rust DTO mirroring `ReportTotalCell` in `ui/frappe_report.slint`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TotalCellDto {
+    pub column_index: i32,
+    pub text: String,
+    pub numeric: bool,
+}
+
+/// Ready-to-bind projection of the active report for `FrappeReportView` / `FrappeReportPanel`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectedReportView {
+    pub report_name: String,
+    pub report_type: String,
+    pub meta_subtitle: String,
+    pub is_loading: bool,
+    pub error_message: String,
+    pub status_message: String,
+    pub skip_total_row: bool,
+    pub sort_column_index: i32,
+    pub sort_ascending: bool,
+    pub filters: Vec<FilterRowDto>,
+    pub summary_cards: Vec<SummaryCardDto>,
+    pub columns: Vec<GridColumnDto>,
+    pub rows: Vec<GridRowDto>,
+    pub cells: Vec<GridCellDto>,
+    pub total_cells: Vec<TotalCellDto>,
+}
+
+/// In-memory state for the Frappe Report screen.
+#[derive(Clone, Debug)]
+pub struct ReportViewState {
+    pub report_name: String,
+    pub report_type: String,
+    pub ref_doctype: String,
+    pub mode: ReportMode,
+    pub filters: Vec<FilterState>,
+    pub result: Option<ReportResult>,
+    pub sort_column: Option<usize>,
+    pub sort_ascending: bool,
+    pub default_currency: String,
+    pub is_loading: bool,
+    pub error_message: Option<String>,
+    pub status_message: Option<String>,
+    pub available_reports: Vec<ReportMetadata>,
+}
+
+impl Default for ReportViewState {
+    fn default() -> Self {
+        Self {
+            report_name: "Report".to_owned(),
+            report_type: "Query Report".to_owned(),
+            ref_doctype: String::new(),
+            mode: ReportMode::QueryOrScript,
+            filters: Vec::new(),
+            result: None,
+            sort_column: None,
+            sort_ascending: true,
+            default_currency: "MMK".to_owned(),
+            is_loading: false,
+            error_message: None,
+            status_message: None,
+            available_reports: Vec::new(),
+        }
+    }
+}
+
+/// Stateful controller coordinating Frappe Query Reports, Script Reports, and Report Builder.
+#[derive(Clone, Debug)]
+pub struct ReportController {
+    state: ReportViewState,
+}
+
+impl ReportController {
+    pub fn new(default_currency: impl Into<String>) -> Self {
+        Self {
+            state: ReportViewState {
+                default_currency: default_currency.into(),
+                ..ReportViewState::default()
+            },
+        }
+    }
+
+    pub fn state(&self) -> &ReportViewState {
+        &self.state
+    }
+
+    pub fn state_mut(&mut self) -> &mut ReportViewState {
+        &mut self.state
+    }
+
+    /// Loads the catalog of available enabled Frappe reports into `state.available_reports`.
+    pub fn load_available_reports(
+        &mut self,
+        client: &ErpClient,
+        module: Option<&str>,
+        ref_doctype: Option<&str>,
+    ) -> Result<usize, String> {
+        let reports = client
+            .list_reports(module, ref_doctype, 200)
+            .map_err(|err| err.to_string())?;
+        let count = reports.len();
+        self.state.available_reports = reports;
+        Ok(count)
+    }
+
+    /// Applies `ReportMetadata` (name, type, ref_doctype, and dynamic filter definitions) to state.
+    pub fn set_metadata(&mut self, meta: ReportMetadata) {
+        self.state.report_name = meta.name;
+        self.state.report_type = if meta.report_type.is_empty() {
+            "Query Report".to_owned()
+        } else {
+            meta.report_type
+        };
+        self.state.ref_doctype = meta.ref_doctype;
+        self.state.mode = ReportMode::QueryOrScript;
+        self.state.filters = meta
+            .filters
+            .into_iter()
+            .map(FilterState::from_def)
+            .collect();
+        self.state.sort_column = None;
+        self.state.sort_ascending = true;
+        self.state.error_message = None;
+        self.state.status_message = None;
+    }
+
+    /// Loads report metadata + filters from Frappe and immediately runs the report if mandatory filters are present.
+    pub fn open_query_report(
+        &mut self,
+        client: &ErpClient,
+        report_name: &str,
+    ) -> Result<(), String> {
+        self.state.is_loading = true;
+        self.state.error_message = None;
+        self.state.status_message = None;
+
+        match client.get_report_metadata(report_name) {
+            Ok(meta) => {
+                self.set_metadata(meta);
+            }
+            Err(err) => {
+                // Allow running standard reports even when `Report` doc read is restricted.
+                self.state.report_name = report_name.to_owned();
+                self.state.report_type = "Query Report".to_owned();
+                self.state.mode = ReportMode::QueryOrScript;
+                self.state.status_message = Some(format!("Metadata fallback: {err}"));
+            }
+        }
+
+        let missing = self.missing_mandatory_filters();
+        if !missing.is_empty() {
+            self.state.is_loading = false;
+            self.state.status_message = Some(format!(
+                "Set required filters before running: {}",
+                missing.join(", ")
+            ));
+            return Ok(());
+        }
+
+        self.run_active_report(client, false)
+    }
+
+    /// Configures Report Builder mode and executes the query via `frappe.desk.reportview.get`.
+    pub fn open_report_builder(
+        &mut self,
+        client: &ErpClient,
+        request: ReportBuilderRequest,
+    ) -> Result<(), String> {
+        self.state.report_name = format!("{} Report", request.doctype);
+        self.state.report_type = "Report Builder".to_owned();
+        self.state.ref_doctype = request.doctype.clone();
+        self.state.mode = ReportMode::ReportBuilder(request);
+        self.state.sort_column = None;
+        self.state.sort_ascending = true;
+        self.run_active_report(client, false)
+    }
+
+    /// Updates a text/date/link/select filter value by `fieldname`.
+    pub fn set_filter_value(&mut self, fieldname: &str, value: impl Into<String>) {
+        let value = value.into();
+        if let Some(filter) = self
+            .state
+            .filters
+            .iter_mut()
+            .find(|f| f.def.fieldname == fieldname)
+        {
+            filter.value = value;
+        }
+    }
+
+    /// Toggles a `Check` filter by `fieldname`.
+    pub fn toggle_filter_check(&mut self, fieldname: &str, checked: bool) {
+        if let Some(filter) = self
+            .state
+            .filters
+            .iter_mut()
+            .find(|f| f.def.fieldname == fieldname)
+        {
+            filter.checked = checked;
+            filter.value = if checked { "1".to_owned() } else { String::new() };
+        }
+    }
+
+    /// Cycles a `Select` filter to its next defined option, returning the newly selected value.
+    pub fn cycle_select_filter(&mut self, fieldname: &str) -> Option<String> {
+        let filter = self
+            .state
+            .filters
+            .iter_mut()
+            .find(|f| f.def.fieldname == fieldname)?;
+        if filter.select_options.is_empty() {
+            return None;
+        }
+        let next_idx = filter
+            .select_options
+            .iter()
+            .position(|opt| opt == &filter.value)
+            .map(|i| (i + 1) % filter.select_options.len())
+            .unwrap_or(0);
+        let next_val = filter.select_options[next_idx].clone();
+        filter.value = next_val.clone();
+        Some(next_val)
+    }
+
+    /// Resets all dynamic filters back to empty / unchecked.
+    pub fn clear_filters(&mut self) {
+        for filter in &mut self.state.filters {
+            filter.value.clear();
+            filter.checked = false;
+        }
+        self.state.error_message = None;
+        self.state.status_message = Some("Filters cleared.".to_owned());
+    }
+
+    /// Returns labels of mandatory filters that currently have no value.
+    pub fn missing_mandatory_filters(&self) -> Vec<String> {
+        self.state
+            .filters
+            .iter()
+            .filter(|f| f.def.mandatory)
+            .filter(|f| {
+                if f.def.fieldtype == "Check" {
+                    false
+                } else {
+                    f.value.trim().is_empty()
+                }
+            })
+            .map(|f| f.def.label.clone())
+            .collect()
+    }
+
+    /// Serializes active non-empty filter states into the JSON object expected by `frappe.desk.query_report.run`.
+    pub fn filters_json(&self) -> Value {
+        let mut map = Map::new();
+        for filter in &self.state.filters {
+            if filter.def.fieldtype == "Check" {
+                map.insert(filter.def.fieldname.clone(), json!(if filter.checked { 1 } else { 0 }));
+            } else if !filter.value.trim().is_empty() {
+                map.insert(
+                    filter.def.fieldname.clone(),
+                    Value::String(filter.value.trim().to_owned()),
+                );
+            }
+        }
+        Value::Object(map)
+    }
+
+    /// Executes the currently configured report (Query/Script or Report Builder) against ERPNext.
+    pub fn run_active_report(
+        &mut self,
+        client: &ErpClient,
+        ignore_prepared_report: bool,
+    ) -> Result<(), String> {
+        let missing = self.missing_mandatory_filters();
+        if !missing.is_empty() {
+            let msg = format!("Missing required filters: {}", missing.join(", "));
+            self.state.error_message = Some(msg.clone());
+            self.state.is_loading = false;
+            return Err(msg);
+        }
+
+        self.state.is_loading = true;
+        self.state.error_message = None;
+
+        let outcome = match &self.state.mode {
+            ReportMode::QueryOrScript => {
+                let filters = self.filters_json();
+                client.run_query_report(&self.state.report_name, &filters, ignore_prepared_report)
+            }
+            ReportMode::ReportBuilder(req) => client.run_report_builder(req),
+        };
+
+        self.state.is_loading = false;
+        match outcome {
+            Ok(result) => {
+                self.apply_report_result(result);
+                Ok(())
+            }
+            Err(err) => {
+                let msg = format!("Failed to run report: {err}");
+                self.state.error_message = Some(msg.clone());
+                Err(msg)
+            }
+        }
+    }
+
+    /// Stores a `ReportResult` directly in state (re-applying active sort if any).
+    pub fn apply_report_result(&mut self, result: ReportResult) {
+        self.state.report_name = result.report_name.clone();
+        self.state.status_message = result.message.clone();
+        self.state.error_message = None;
+        self.state.result = Some(result);
+        if let Some(col_idx) = self.state.sort_column {
+            self.sort_rows_in_place(col_idx, self.state.sort_ascending);
+        }
+    }
+
+    /// Toggles sorting on `column_index` (ascending -> descending -> ascending) while keeping total rows pinned.
+    pub fn toggle_sort(&mut self, column_index: usize) {
+        if self.state.sort_column == Some(column_index) {
+            self.state.sort_ascending = !self.state.sort_ascending;
+        } else {
+            self.state.sort_column = Some(column_index);
+            self.state.sort_ascending = true;
+        }
+        let asc = self.state.sort_ascending;
+        self.sort_rows_in_place(column_index, asc);
+    }
+
+    fn sort_rows_in_place(&mut self, column_index: usize, ascending: bool) {
+        let Some(result) = self.state.result.as_mut() else {
+            return;
+        };
+        let Some(col) = result.columns.get(column_index) else {
+            return;
+        };
+        let numeric = col.is_numeric();
+
+        let (mut totals, mut data): (Vec<ReportRow>, Vec<ReportRow>) =
+            result.rows.drain(..).partition(|r| r.is_total_row);
+
+        data.sort_by(|a, b| {
+            let va = a.values.get(column_index);
+            let vb = b.values.get(column_index);
+            let ord = if numeric {
+                let na = va.and_then(value_as_f64).unwrap_or(f64::NEG_INFINITY);
+                let nb = vb.and_then(value_as_f64).unwrap_or(f64::NEG_INFINITY);
+                na.partial_cmp(&nb).unwrap_or(Ordering::Equal)
+            } else {
+                let sa = va
+                    .map(|v| strip_html_tags(&value_to_text(v)).to_ascii_lowercase())
+                    .unwrap_or_default();
+                let sb = vb
+                    .map(|v| strip_html_tags(&value_to_text(v)).to_ascii_lowercase())
+                    .unwrap_or_default();
+                sa.cmp(&sb)
+            };
+            if ascending { ord } else { ord.reverse() }
+        });
+
+        data.append(&mut totals);
+        result.rows = data;
+    }
+
+    /// Exports the currently loaded report to disk as CSV or Excel-compatible TSV.
+    pub fn export_current(
+        &mut self,
+        format: ExportFormat,
+        target_dir: Option<&Path>,
+    ) -> Result<ExportOutcome, String> {
+        let Some(result) = self.state.result.as_ref() else {
+            let msg = "No report data loaded to export.".to_owned();
+            self.state.error_message = Some(msg.clone());
+            return Err(msg);
+        };
+        let dir = target_dir
+            .map(Path::to_path_buf)
+            .unwrap_or_else(default_export_dir);
+        match export_report_to_dir(result, &dir, format) {
+            Ok(outcome) => {
+                self.state.error_message = None;
+                self.state.status_message = Some(format!(
+                    "Exported {} rows ({}) to {}",
+                    outcome.rows_written,
+                    outcome.format.display_name(),
+                    outcome.path.display()
+                ));
+                Ok(outcome)
+            }
+            Err(err) => {
+                let msg = format!("Export failed: {err}");
+                self.state.error_message = Some(msg.clone());
+                Err(msg)
+            }
+        }
+    }
+
+    /// Projects current controller state into flat DTO vectors ready for Slint `ModelRc` binding.
+    pub fn project_view(&self) -> ProjectedReportView {
+        let filters: Vec<FilterRowDto> = self
+            .state
+            .filters
+            .iter()
+            .map(|f| FilterRowDto {
+                fieldname: f.def.fieldname.clone(),
+                label: f.def.label.clone(),
+                fieldtype: f.def.fieldtype.clone(),
+                value: f.value.clone(),
+                checked: f.checked,
+                mandatory: f.def.mandatory,
+                options_text: if f.def.fieldtype == "Link" && !f.def.options.is_empty() {
+                    format!("Select {}", f.def.options)
+                } else if !f.select_options.is_empty() {
+                    f.select_options.join(" / ")
+                } else {
+                    String::new()
+                },
+            })
+            .collect();
+
+        let Some(result) = self.state.result.as_ref() else {
+            return ProjectedReportView {
+                report_name: self.state.report_name.clone(),
+                report_type: self.state.report_type.clone(),
+                meta_subtitle: String::new(),
+                is_loading: self.state.is_loading,
+                error_message: self.state.error_message.clone().unwrap_or_default(),
+                status_message: self.state.status_message.clone().unwrap_or_default(),
+                skip_total_row: false,
+                sort_column_index: self.state.sort_column.map(|i| i as i32).unwrap_or(-1),
+                sort_ascending: self.state.sort_ascending,
+                filters,
+                summary_cards: Vec::new(),
+                columns: Vec::new(),
+                rows: Vec::new(),
+                cells: Vec::new(),
+                total_cells: Vec::new(),
+            };
+        };
+
+        let summary_cards: Vec<SummaryCardDto> = result
+            .report_summary
+            .iter()
+            .map(|item| SummaryCardDto {
+                label: item.label.clone(),
+                value_text: format_summary_value(item, &self.state.default_currency),
+                indicator: normalize_indicator(&item.indicator).to_owned(),
+            })
+            .collect();
+
+        let columns: Vec<GridColumnDto> = result
+            .columns
+            .iter()
+            .map(|col| GridColumnDto {
+                fieldname: col.fieldname.clone(),
+                label: col.label.clone(),
+                numeric: col.is_numeric(),
+                width_px: col.width,
+            })
+            .collect();
+
+        let mut body_rows = Vec::new();
+        let mut cells = Vec::new();
+        let mut explicit_total_row: Option<&ReportRow> = None;
+
+        for row in &result.rows {
+            if !result.skip_total_row && row.is_total_row {
+                explicit_total_row = Some(row);
+                continue;
+            }
+            let row_index = body_rows.len() as i32;
+            body_rows.push(GridRowDto {
+                row_index,
+                indent: row.indent as i32,
+                is_total: row.is_total_row,
+                bold: row.bold,
+            });
+            for (col_idx, col) in result.columns.iter().enumerate() {
+                let raw_val = row.values.get(col_idx).unwrap_or(&Value::Null);
+                let text = format_cell_value(raw_val, col, &self.state.default_currency);
+                let is_link = col.fieldtype == "Link" && !col.options.is_empty() && !text.is_empty();
+                let link_name = if is_link { text.clone() } else { String::new() };
+                cells.push(GridCellDto {
+                    row_index,
+                    column_index: col_idx as i32,
+                    text,
+                    numeric: col.is_numeric(),
+                    bold: row.bold,
+                    indent: if col_idx == 0 { row.indent as i32 } else { 0 },
+                    is_link,
+                    link_doctype: if is_link { col.options.clone() } else { String::new() },
+                    link_name,
+                });
+            }
+        }
+
+        let total_cells = if result.skip_total_row {
+            Vec::new()
+        } else if let Some(total_row) = explicit_total_row {
+            project_explicit_total_row(total_row, &result.columns, &self.state.default_currency)
+        } else if result.add_total_row && !result.rows.is_empty() {
+            compute_sticky_totals(&result.rows, &result.columns, &self.state.default_currency)
+        } else {
+            Vec::new()
+        };
+
+        let meta_subtitle = match result.execution_time {
+            Some(secs) => format!("{} rows · {:.2}s", body_rows.len(), secs),
+            None => format!("{} rows", body_rows.len()),
+        };
+
+        ProjectedReportView {
+            report_name: self.state.report_name.clone(),
+            report_type: self.state.report_type.clone(),
+            meta_subtitle,
+            is_loading: self.state.is_loading,
+            error_message: self.state.error_message.clone().unwrap_or_default(),
+            status_message: self.state.status_message.clone().unwrap_or_default(),
+            skip_total_row: result.skip_total_row,
+            sort_column_index: self.state.sort_column.map(|i| i as i32).unwrap_or(-1),
+            sort_ascending: self.state.sort_ascending,
+            filters,
+            summary_cards,
+            columns,
+            rows: body_rows,
+            cells,
+            total_cells,
+        }
+    }
+}
+
+fn project_explicit_total_row(
+    row: &ReportRow,
+    columns: &[ReportColumn],
+    default_currency: &str,
+) -> Vec<TotalCellDto> {
+    columns
+        .iter()
+        .enumerate()
+        .map(|(col_idx, col)| {
+            let raw_val = row.values.get(col_idx).unwrap_or(&Value::Null);
+            let mut text = format_cell_value(raw_val, col, default_currency);
+            if col_idx == 0 && text.trim().is_empty() {
+                text = "Total".to_owned();
+            }
+            TotalCellDto {
+                column_index: col_idx as i32,
+                text,
+                numeric: col.is_numeric(),
+            }
+        })
+        .collect()
+}
+
+fn compute_sticky_totals(
+    rows: &[ReportRow],
+    columns: &[ReportColumn],
+    default_currency: &str,
+) -> Vec<TotalCellDto> {
+    columns
+        .iter()
+        .enumerate()
+        .map(|(col_idx, col)| {
+            if col_idx == 0 && !col.is_numeric() {
+                return TotalCellDto {
+                    column_index: 0,
+                    text: "Total".to_owned(),
+                    numeric: false,
+                };
+            }
+            if !col.is_numeric() {
+                return TotalCellDto {
+                    column_index: col_idx as i32,
+                    text: String::new(),
+                    numeric: false,
+                };
+            }
+            let sum: f64 = rows
+                .iter()
+                .filter(|r| !r.is_total_row)
+                .filter_map(|r| r.values.get(col_idx).and_then(value_as_f64))
+                .sum();
+            let text = match col.fieldtype.as_str() {
+                "Currency" => {
+                    let sym = format::currency_symbol(
+                        if col.options.is_empty() || col.options.eq_ignore_ascii_case("currency") {
+                            default_currency
+                        } else {
+                            &col.options
+                        },
+                    );
+                    format_currency(sum, sym)
+                }
+                "Int" => format_grouped_int(sum.round() as i64),
+                "Percent" => format!("{}%", format_grouped_decimal(sum, 2)),
+                _ => format_grouped_decimal(sum, 2),
+            };
+            TotalCellDto {
+                column_index: col_idx as i32,
+                text,
+                numeric: true,
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use khitmee_erp::report::parse_query_report_response;
+
+    fn sample_metadata() -> ReportMetadata {
+        ReportMetadata {
+            name: "Trial Balance".to_owned(),
+            ref_doctype: "GL Entry".to_owned(),
+            report_type: "Script Report".to_owned(),
+            module: "Accounts".to_owned(),
+            is_standard: "Yes".to_owned(),
+            disabled: false,
+            add_total_row: true,
+            filters: vec![
+                ReportFilterDef {
+                    fieldname: "company".to_owned(),
+                    label: "Company".to_owned(),
+                    fieldtype: "Link".to_owned(),
+                    options: "Company".to_owned(),
+                    default_value: "Khitmee Co".to_owned(),
+                    mandatory: true,
+                    wildcard_filter: false,
+                },
+                ReportFilterDef {
+                    fieldname: "periodicity".to_owned(),
+                    label: "Periodicity".to_owned(),
+                    fieldtype: "Select".to_owned(),
+                    options: "Monthly\nQuarterly\nYearly".to_owned(),
+                    default_value: "Monthly".to_owned(),
+                    mandatory: false,
+                    wildcard_filter: false,
+                },
+                ReportFilterDef {
+                    fieldname: "show_zero".to_owned(),
+                    label: "Show Zero".to_owned(),
+                    fieldtype: "Check".to_owned(),
+                    options: String::new(),
+                    default_value: String::new(),
+                    mandatory: false,
+                    wildcard_filter: false,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn manages_dynamic_filters_select_cycling_and_validation() {
+        let mut ctrl = ReportController::new("MMK");
+        ctrl.set_metadata(sample_metadata());
+
+        assert!(ctrl.missing_mandatory_filters().is_empty());
+        assert_eq!(ctrl.cycle_select_filter("periodicity").as_deref(), Some("Quarterly"));
+        assert_eq!(ctrl.cycle_select_filter("periodicity").as_deref(), Some("Yearly"));
+        assert_eq!(ctrl.cycle_select_filter("periodicity").as_deref(), Some("Monthly"));
+
+        ctrl.toggle_filter_check("show_zero", true);
+        let payload = ctrl.filters_json();
+        assert_eq!(payload["company"], "Khitmee Co");
+        assert_eq!(payload["periodicity"], "Monthly");
+        assert_eq!(payload["show_zero"], 1);
+
+        ctrl.clear_filters();
+        assert_eq!(ctrl.missing_mandatory_filters(), vec!["Company".to_owned()]);
+    }
+
+    #[test]
+    fn projects_summary_cards_tree_indent_sorting_and_sticky_total_row() {
+        let mut ctrl = ReportController::new("MMK");
+        ctrl.set_metadata(sample_metadata());
+
+        let payload = json!({
+            "columns": [
+                {"fieldname": "account", "label": "Account", "fieldtype": "Link", "options": "Account", "width": 240},
+                {"fieldname": "debit", "label": "Debit", "fieldtype": "Currency", "width": 140},
+                {"fieldname": "credit", "label": "Credit", "fieldtype": "Currency", "width": 140}
+            ],
+            "result": [
+                {"account": "Assets", "debit": 5000.0, "credit": 0.0, "indent": 0, "bold": 1},
+                {"account": "Bank", "debit": 3000.0, "credit": 0.0, "indent": 1},
+                {"account": "Cash", "debit": 2000.0, "credit": 0.0, "indent": 1},
+                {"account": "Total", "debit": 10000.0, "credit": 0.0, "is_total_row": 1}
+            ],
+            "report_summary": [
+                {"label": "Total Debit", "value": 10000.0, "datatype": "Currency", "currency": "MMK", "indicator": "Green"}
+            ],
+            "skip_total_row": 0,
+            "add_total_row": 1,
+            "execution_time": 0.15
+        });
+
+        let parsed = parse_query_report_response("Trial Balance", &payload);
+        ctrl.apply_report_result(parsed);
+
+        let view = ctrl.project_view();
+        assert_eq!(view.summary_cards.len(), 1);
+        assert_eq!(view.summary_cards[0].value_text, "Ks 10,000.00");
+        assert_eq!(view.summary_cards[0].indicator, "green");
+        // Explicit total row is extracted into sticky total_cells, leaving 3 body rows.
+        assert_eq!(view.rows.len(), 3);
+        assert_eq!(view.rows[1].indent, 1);
+        assert_eq!(view.total_cells.len(), 3);
+        assert_eq!(view.total_cells[0].text, "Total");
+        assert_eq!(view.total_cells[1].text, "Ks 10,000.00");
+
+        // Sort by Debit ascending: Cash (2000), Bank (3000), Assets (5000), Total stays pinned.
+        ctrl.toggle_sort(1);
+        let sorted = ctrl.project_view();
+        assert_eq!(sorted.sort_column_index, 1);
+        assert!(sorted.sort_ascending);
+        assert_eq!(sorted.cells[0].text, "Cash");
+        assert_eq!(sorted.total_cells[1].text, "Ks 10,000.00");
+
+        // Toggle sort descending: Assets (5000) first.
+        ctrl.toggle_sort(1);
+        let desc = ctrl.project_view();
+        assert!(!desc.sort_ascending);
+        assert_eq!(desc.cells[0].text, "Assets");
+    }
+
+    #[test]
+    fn computes_sticky_totals_when_add_total_row_true_without_explicit_row() {
+        let mut ctrl = ReportController::new("USD");
+        let payload = json!({
+            "columns": [
+                {"fieldname": "item", "label": "Item", "fieldtype": "Data", "width": 160},
+                {"fieldname": "amount", "label": "Amount", "fieldtype": "Currency", "width": 120}
+            ],
+            "result": [
+                {"item": "Widget A", "amount": 120.5},
+                {"item": "Widget B", "amount": 79.5}
+            ],
+            "skip_total_row": 0,
+            "add_total_row": 1
+        });
+        ctrl.apply_report_result(parse_query_report_response("Sales Items", &payload));
+        let view = ctrl.project_view();
+        assert_eq!(view.rows.len(), 2);
+        assert_eq!(view.total_cells.len(), 2);
+        assert_eq!(view.total_cells[0].text, "Total");
+        assert_eq!(view.total_cells[1].text, "$ 200.00");
+    }
+
+    #[test]
+    fn exports_loaded_report_and_updates_status_message() {
+        let mut ctrl = ReportController::new("MMK");
+        let payload = json!({
+            "columns": [{"fieldname": "name", "label": "Name", "fieldtype": "Data"}],
+            "result": [{"name": "Row 1"}]
+        });
+        ctrl.apply_report_result(parse_query_report_response("Quick Report", &payload));
+
+        let dir = std::env::temp_dir().join("khitmee_controller_export_test");
+        let outcome = ctrl
+            .export_current(ExportFormat::Csv, Some(&dir))
+            .expect("export succeeds");
+        assert_eq!(outcome.rows_written, 1);
+        assert!(outcome.path.exists());
+        assert!(ctrl
+            .state()
+            .status_message
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Exported 1 rows"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
