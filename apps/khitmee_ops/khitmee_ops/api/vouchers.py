@@ -18,6 +18,7 @@ from khitmee_ops.api.payloads import (
 	make_receipt_payload,
 	normalize_client_voucher_id,
 	request_fingerprint,
+	sale_fingerprint,
 )
 from khitmee_ops.api.stock_locks import (
 	StockLockRestart,
@@ -195,10 +196,10 @@ def _lookup_idempotency(key, for_update=False):
 	return rows[0] if rows else None
 
 
-def _verify_replay(existing, fingerprint, key):
+def _verify_replay(existing, fingerprint, key, legacy_fingerprint=None):
 	"""A replayed key must carry the identical canonical request fingerprint."""
 	stored = (existing.get("request_fingerprint") or "") if existing else ""
-	if stored and fingerprint and stored != fingerprint:
+	if stored and fingerprint and stored not in (fingerprint, legacy_fingerprint):
 		frappe.throw(
 			_(
 				"Idempotency key {0} was already used with a different request payload. "
@@ -232,11 +233,11 @@ def _load_idempotent_document(existing, for_update=False):
 	return doc
 
 
-def _wait_for_idempotent_document(key, fingerprint, attempts=10):
+def _wait_for_idempotent_document(key, fingerprint, attempts=10, legacy_fingerprint=None):
 	for _attempt in range(attempts):
 		existing = _lookup_idempotency(key, for_update=True)
 		if existing and existing.reference_name:
-			_verify_replay(existing, fingerprint, key)
+			_verify_replay(existing, fingerprint, key, legacy_fingerprint)
 			if doc := _load_idempotent_document(existing, for_update=True):
 				return doc
 		frappe.db.rollback()
@@ -346,13 +347,14 @@ def _bind_reservation(key, reference_doctype, reference_name):
 
 
 def _run_idempotent(
-	client_voucher_id, voucher_kind, reference_doctype, fingerprint, create_document, prepare=None, on_conflict=None
+	client_voucher_id, voucher_kind, reference_doctype, fingerprint, create_document, prepare=None, on_conflict=None,
+	legacy_fingerprint=None,
 ):
 	key = idempotency_key(voucher_kind, client_voucher_id, user=frappe.session.user)
 
 	existing = _lookup_idempotency(key)
 	if existing and existing.reference_name:
-		_verify_replay(existing, fingerprint, key)
+		_verify_replay(existing, fingerprint, key, legacy_fingerprint)
 		if doc := _load_idempotent_document(existing):
 			return doc, False
 
@@ -372,7 +374,7 @@ def _run_idempotent(
 	if lock is None:
 		if on_conflict and (result := on_conflict()):
 			return result, False
-		if doc := _wait_for_idempotent_document(key, fingerprint):
+		if doc := _wait_for_idempotent_document(key, fingerprint, legacy_fingerprint=legacy_fingerprint):
 			return doc, False
 		frappe.throw(
 			_("Voucher {0} is already being submitted. Retry in a moment.").format(
@@ -390,7 +392,7 @@ def _run_idempotent(
 			lock_handled = True
 			if on_conflict and (result := on_conflict()):
 				return result, False
-			if doc := _wait_for_idempotent_document(key, fingerprint):
+			if doc := _wait_for_idempotent_document(key, fingerprint, legacy_fingerprint=legacy_fingerprint):
 				return doc, False
 			frappe.throw(
 				_("Voucher {0} is already being submitted. Retry in a moment.").format(
@@ -747,26 +749,28 @@ def submit_sale(
 	else:
 		_check_sale_permissions(override_rate)
 		cleaned_items = _validate_items(items)
-	fingerprint = request_fingerprint(
+	parts = dict(
 		customer=customer,
 		warehouse=warehouse,
 		price_list=price_list,
 		payment_mode=payment_mode,
 		items=cleaned_items,
 	)
+	fingerprint = sale_fingerprint(override_rate=override_rate, **parts)
+	legacy_fingerprint = request_fingerprint(**parts)
 	sale = {"client_voucher_id": client_voucher_id, "warehouse": warehouse, "customer": customer,
 		"price_list": price_list, "payment_mode": payment_mode, "printer_type": printer_type,
 		"override_rate": override_rate, "items": cleaned_items}
 	if queued:
-		return sale_posting.replay(queued, fingerprint, sale, displayed_terms, corrects_client_voucher_id)
+		return sale_posting.replay(queued, fingerprint, sale, displayed_terms, corrects_client_voucher_id, legacy_fingerprint)
 	background_enabled = sale_posting.enabled()
 	if background_enabled and len(cleaned_items) >= 100:
-		return sale_posting.accept(key, fingerprint, sale, displayed_terms, corrects_client_voucher_id)
+		return sale_posting.accept(key, fingerprint, sale, displayed_terms, corrects_client_voucher_id, legacy_fingerprint)
 
 	def queued_on_conflict():
 		frappe.db.rollback()
 		if request := sale_posting.request_for_key(key):
-			return sale_posting.replay(request, fingerprint, sale, displayed_terms, corrects_client_voucher_id)
+			return sale_posting.replay(request, fingerprint, sale, displayed_terms, corrects_client_voucher_id, legacy_fingerprint)
 		return None
 
 	doc, _created = _execute_with_deadlock_retry(
@@ -788,6 +792,7 @@ def submit_sale(
 			),
 			prepare=lambda: _prepare_sale_metadata(warehouse, customer, price_list, payment_mode, cleaned_items),
 			on_conflict=queued_on_conflict if background_enabled else None,
+			legacy_fingerprint=legacy_fingerprint,
 		)
 	)
 	if isinstance(doc, dict):
