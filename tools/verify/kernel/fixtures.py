@@ -40,6 +40,11 @@ def case_id_for(law_id, drawn) -> str:
 	return f"fx-{digest[:16]}"
 
 
+def _case_id_from_encoded(law_id: str, drawn_json: tuple[Any, ...]) -> str:
+	digest = hashlib.sha256(_canonical_json({"law_id": law_id, "drawn": tuple(drawn_json)}).encode("utf-8")).hexdigest()
+	return f"fx-{digest[:16]}"
+
+
 def _encoded_form(value: Any) -> Any:
 	"""Return the canonical encoded form of a raw or already encoded draw value."""
 	try:
@@ -90,7 +95,7 @@ def _reject_json_constant(value: str) -> None:
 	raise ValueError(f"invalid JSON constant {value}")
 
 
-def _load_fixture_file(path: Path) -> Fixture:
+def _load_fixture_file(path: Path, *, decode_types: bool = True) -> Fixture:
 	try:
 		text = path.read_text(encoding="utf-8")
 	except OSError as exc:
@@ -109,7 +114,8 @@ def _load_fixture_file(path: Path) -> Fixture:
 	_validate_fields(case_id, law_id, law_version, note)
 	if not isinstance(drawn_json, list):
 		raise KernelError(f"fixture drawn values in {path} must be a list")
-	_validate_encoded_drawn(drawn_json, path)
+	if decode_types:
+		_validate_encoded_drawn(drawn_json, path)
 	fixture = Fixture(
 		case_id=case_id,
 		law_id=law_id,
@@ -117,18 +123,27 @@ def _load_fixture_file(path: Path) -> Fixture:
 		drawn=tuple(drawn_json),
 		note=note,
 	)
-	expected = case_id_for(fixture.law_id, fixture.drawn)
+	# With decode_types, the drawn values were just proven canonical, so hashing the
+	# stored form equals case_id_for(). Without it, they cannot be re-encoded (pack
+	# dataclasses may be unregistered here), so hash the stored form directly.
+	expected = _case_id_from_encoded(fixture.law_id, fixture.drawn)
 	if fixture.case_id != expected:
 		raise KernelError(f"fixture case_id mismatch in {path}: {fixture.case_id} != {expected}")
 	return fixture
 
 
-def load_fixtures(directory) -> tuple[Fixture, ...]:
-	"""Load every fixture in *directory*, sorted by case ID."""
+def load_fixtures(directory, *, decode_types: bool = True) -> tuple[Fixture, ...]:
+	"""Load every fixture in *directory*, sorted by case ID.
+
+	``decode_types=False`` still checks the schema, the case ID and duplicates, but
+	does not construct typed values. Pack dataclasses register in the process that
+	loads the pack, so a process that has not loaded packs (the launcher) must not
+	decode them; the judge decodes after registering its packs.
+	"""
 	root = Path(directory)
 	if not root.is_dir():
 		raise KernelError(f"fixture directory does not exist: {root}")
-	fixtures = [_load_fixture_file(path) for path in root.glob("*.json") if path.is_file()]
+	fixtures = [_load_fixture_file(path, decode_types=decode_types) for path in root.glob("*.json") if path.is_file()]
 	fixtures.sort(key=lambda fixture: fixture.case_id)
 	seen: set[str] = set()
 	for fixture in fixtures:

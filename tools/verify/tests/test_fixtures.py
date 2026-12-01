@@ -132,5 +132,24 @@ class FixtureTests(unittest.TestCase):
 		)
 
 
+
+class UnregisteredTypeFixtureTests(unittest.TestCase):
+	def test_launcher_preflight_accepts_fixtures_whose_pack_types_are_not_registered(self):
+		import hashlib
+		import json
+		import tempfile
+
+		drawn = [{"__t": "dataclass", "type": "some.pack.Unregistered", "fields": {"qty": {"__t": "decimal", "value": "1.5"}}}]
+		canonical = json.dumps({"law_id": "pack.law", "drawn": drawn}, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+		case_id = "fx-" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+		with tempfile.TemporaryDirectory() as directory:
+			payload = {"case_id": case_id, "law_id": "pack.law", "law_version": 1, "drawn": drawn, "note": ""}
+			(Path(directory) / f"{case_id}.json").write_text(json.dumps(payload, sort_keys=True, indent=2), encoding="utf-8")
+			loaded = load_fixtures(directory, decode_types=False)
+			self.assertEqual([fixture.case_id for fixture in loaded], [case_id])
+			with self.assertRaises(KernelError):
+				load_fixtures(directory)
+
+
 if __name__ == "__main__":
 	unittest.main()

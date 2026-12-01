@@ -593,7 +593,7 @@ def run_verification(
 			fixtures_dir = Path(fixture_directory)
 			try:
 				_materialize_committed_fixtures(fixtures_dir)
-				load_fixtures(fixtures_dir)
+				load_fixtures(fixtures_dir, decode_types=False)
 			except KernelError as exc:
 				kernel_errors.append(str(exc))
 
