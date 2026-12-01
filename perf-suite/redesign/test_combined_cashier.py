@@ -2,6 +2,7 @@
 
 import json
 import sys
+from datetime import datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -12,6 +13,7 @@ from hypothesis import strategies as st
 from probe_combined_cashier import ResolverSnapshot, read_bins
 from probe_compiled_fields import normalization_dispatcher
 from probe_deferred_series import DeferredSeriesUnsupported, measure_series
+from probe_incoming_ledger_reads import incoming_read_scope
 from probe_item_document_batch import ItemDocumentReads, group_children
 from probe_ordered_stock_locks import OrderedReads, batch_input
 from probe_packing_bundle_reads import packing_read_scope
@@ -23,6 +25,87 @@ from probe_projected_bin_reads import (
 )
 from probe_serial_batch_flags import serial_flag_scope
 from probe_sql_read_template import BoundRead, compile_template, lookup_shape
+
+
+@given(
+    shape=st.sampled_from(("unique", "tie", "missing")),
+    operation=st.sampled_from(("none", "write", "commit", "actor", "cutoff", "locking", "other-caller")),
+    count=st.integers(2, 8),
+)
+def test_incoming_read_batch_preserves_native_selection(shape, operation, count):
+    cutoff = datetime(2026, 6, 30, 10)
+    pairs = tuple((f"A{i}", "Warehouse") for i in range(count))
+    trace = []
+
+    class Row(dict):
+        __getattr__ = dict.__getitem__
+
+    newest = Row(name="new", posting_datetime=cutoff, creation=cutoff, timestamp=cutoff)
+    older = Row(
+        name="old",
+        posting_datetime=cutoff if shape == "tie" else cutoff - timedelta(seconds=1),
+        creation=cutoff,
+        timestamp=cutoff if shape == "tie" else cutoff - timedelta(seconds=1),
+    )
+    opening = [] if shape == "missing" else [newest, older]
+
+    def sql(query, values=None, as_dict=False):
+        if query.startswith("SELECT @@"):
+            return (("REPEATABLE-READ", 0),)
+        if query.startswith("(SELECT"):
+            assert as_dict == 1
+            assert values == tuple(value for i, pair in enumerate(pairs) for value in (i, cutoff, *pair))
+            # UNION branch order is immaterial.
+            return [Row(__khitmee_lookup=i, **row) for i in range(count) for row in reversed(opening)]
+        assert query == "UPDATE x"
+        trace.append("write")
+        return ()
+
+    def native_previous(args, *positional, **kwargs):
+        trace.append("native")
+        args["name"] = ""
+        return Row(newest) if opening else {}
+
+    def caller(args, **kwargs):
+        return ledger.get_previous_sle(args, **kwargs)
+
+    db = SimpleNamespace(
+        db_type="mariadb", sql=sql, transaction_writes=0, begin=Mock(), rollback=Mock(), commit=Mock()
+    )
+    frappe = SimpleNamespace(
+        local=SimpleNamespace(db=db), session=SimpleNamespace(user="cashier"), flags={}, _dict=Row
+    )
+    ledger = SimpleNamespace(get_previous_sle=native_previous)
+    counts = {"queries": 0, "rows": 0}
+    expected = Row(newest) if opening else {}
+
+    def flow():
+        args = {"item_code": pairs[0][0], "warehouse": pairs[0][1], "posting_datetime": cutoff}
+        result = caller(args)
+        assert result == expected
+        assert args["name"] == ""
+        result["name"] = "mutated returned copy"
+        if operation == "write":
+            db.sql("UPDATE x")
+        elif operation == "commit":
+            db.commit()
+        elif operation == "actor":
+            frappe.session.user = "other"
+        elif operation == "cutoff":
+            args["posting_datetime"] = cutoff + timedelta(seconds=1)
+        if operation == "other-caller":
+            assert ledger.get_previous_sle(args) == expected
+        elif operation == "locking":
+            assert caller(args, for_update=True) == expected
+        else:
+            assert caller(args) == expected
+
+    incoming_read_scope(frappe, ledger, caller.__code__, pairs, True, counts, flow)
+    assert counts == {
+        "queries": 1,
+        "rows": (1 + int(operation == "none")) if shape == "unique" else 0,
+    }
+    assert trace.count("native") == 2
 
 
 @given(
