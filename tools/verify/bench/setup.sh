@@ -84,6 +84,15 @@ mv -T "$env_file.new" "$env_file"
 compose=(docker compose --project-name khitmee-verify --env-file "$env_file" -f "$bench_dir/compose.verify.yml")
 "${compose[@]}" up -d --wait db redis-cache redis-queue
 
+# Template dumps carry trigger DEFINERs bound to the container that created them.
+# Restores run as the site user from other containers (setup's run container, a
+# recreated bench), so the site user needs SET USER on this private server.
+grant_set_user() {
+    "${compose[@]}" exec -T db mariadb -uroot -p"$db_password" \
+        -e "GRANT SET USER ON *.* TO 'verify_e1'@'%'" 2>/dev/null
+}
+grant_set_user || true  # absent on the very first setup; granted again below
+
 "${compose[@]}" run --rm --no-deps -T bench bash -se -- "$site" "$app_digest" <<'BENCH'
 site=$1
 app_digest=$2
@@ -155,5 +164,7 @@ bench --site "$site" backup --backup-path-db "$PWD/sites/.verify/template.sql.gz
 (cd sites && "$bench_root/env/bin/python" "$bench_root/tools/verify/bench/seed.py" "$site" fingerprint)
 printf '%s' "$app_digest" > sites/.verify/template-ready
 BENCH
+
+grant_set_user  # the site user exists now; live resets restore from the bench container
 
 "${compose[@]}" up -d --wait sale-posting
