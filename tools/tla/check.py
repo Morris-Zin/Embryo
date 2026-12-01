@@ -15,8 +15,10 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC_DIR = Path(__file__).resolve().parent / "specs"
-TLA2TOOLS_VERSION = "1.8.0"
-TLA2TOOLS_SHA256 = "df7cef5d37bcca879817424c001696e07fd094d68a72690449af3045fd972469"
+# Pin a stable release only: TLA+ pre-releases (e.g. v1.8.0, "rolling") are
+# republished under the same tag, so their hash changes and the pin breaks.
+TLA2TOOLS_VERSION = "1.7.4"
+TLA2TOOLS_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 TLA2TOOLS_URL = (
     "https://github.com/tlaplus/tlaplus/releases/download/"
     f"v{TLA2TOOLS_VERSION}/tla2tools.jar"
