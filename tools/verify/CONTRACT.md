@@ -152,3 +152,7 @@ not wait for or change their file.
   2. an autoloop lesson: `python tools/autoloop/cli.py record-lesson --run-id verify-kernel-20261201 --kind review_finding --summary "<mistake and rule of thumb>" --evidence "<commit or law id>" --applies-to "tools/verify/**"`;
   3. when the mistake class is mechanically detectable, a static rule in `.autoloop/rules/verify_kernel.py` (`RULES` list, same structure as `.autoloop/rules/stub_cleanup.py`) plus a bad-example fixture under `.autoloop/rules/fixtures/<rule-id>/` mirroring a real `tools/verify/...` path.
 - S15 reports each defect to the orchestrator with the owning shard; it does not edit other shards' files.
+
+## Pack layout (applies to every pack, including S15 `kernelself`)
+
+Follow `tools/verify/packs/toyledger/`: one module per law under `packs/<pack>/laws/<law>.py`, each exposing `register(registry)` and discovered in sorted order by `laws/__init__.py`; one JSON file per canary under `packs/<pack>/canaries/<case_id>.json` (keys `case_id`, `law_ids`, `world`, `description`), loaded by `canaries/__init__.py: canaries()`. Shared strategies and helpers go in a separate module (editing them needs `allow-rule-edit`). This keeps adding a law or canary additive under the judge inventory (`packs/*/laws/**`, `packs/*/canaries/**`).
