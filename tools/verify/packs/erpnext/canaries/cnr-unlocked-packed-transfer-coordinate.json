@@ -1,0 +1,6 @@
+{
+  "case_id": "cnr-unlocked-packed-transfer-coordinate",
+  "description": "The counter transfer coordinate planner ignores the target warehouse, leaving incoming stock ledger legs uncovered.",
+  "law_ids": ["erpnext.lock_coordinate_completeness"],
+  "world": "erpnext.stock_coordinates.source_only_transfer"
+}
