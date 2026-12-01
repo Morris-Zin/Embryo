@@ -78,6 +78,10 @@ from autoloop.leases import (
     resource_lease_key,
     resource_lock_dir,
 )
+from autoloop.consolidate import apply as apply_consolidation
+from autoloop.consolidate import consolidation_due
+from autoloop.consolidate import plan as consolidation_plan
+from autoloop.guards import GUARD_TYPES, attach_guard, find_lesson, plan_guard, verify_lessons
 from autoloop.lessons import LESSON_KINDS, matching_lessons, record_lesson
 from autoloop.routing import (
     NUMBER_FIELDS,
@@ -107,6 +111,7 @@ from autoloop.state import (
     record_legacy_rejection,
     record_oracle_mismatch,
     record_review,
+    SAFEGUARD_LAYERS,
     record_safeguard,
     record_shard_pass,
     refresh_base,
@@ -1352,9 +1357,33 @@ def _build_parser() -> argparse.ArgumentParser:
     p_lesson.add_argument("--summary", required=True)
     p_lesson.add_argument("--evidence", required=True)
     p_lesson.add_argument("--applies-to", action="append", required=True, help="Path glob; repeatable")
+    p_lesson.add_argument("--theme", default="", help="Canonical theme key, e.g. sale-idempotency")
+    p_lesson.add_argument("--invariant", default="", help="One sentence: what must always hold")
 
     p_lessons = sub.add_parser("lessons", help="List lessons whose globs overlap the supplied paths")
     p_lessons.add_argument("--paths", action="append", default=[], help="Path glob; repeatable")
+    p_lessons.add_argument("--all", action="store_true", help="Include superseded and retired lessons")
+    p_lessons.add_argument("--unguarded", action="store_true", help="Only lessons without a proven guard")
+
+    # --- learning: consolidation (ADR 0012 §2) ---
+    p_consolidate = sub.add_parser("consolidate-lessons", help="Plan or apply lesson consolidation")
+    consolidate_mode = p_consolidate.add_mutually_exclusive_group(required=True)
+    consolidate_mode.add_argument("--plan", type=Path, help="Write a consolidation plan JSON to this path")
+    consolidate_mode.add_argument("--apply", type=Path, help="Apply a reviewed consolidation plan JSON")
+    consolidate_mode.add_argument("--due", action="store_true", help="Report whether consolidation is due")
+
+    # --- learning: guards (ADR 0012 §3) ---
+    p_gplan = sub.add_parser("guard-plan", help="Propose the strongest feasible guard type for a lesson")
+    p_gplan.add_argument("--lesson", required=True, help="Lesson id (L-...) or file name")
+    p_gattach = sub.add_parser("guard-attach", help="Attach a guard to a lesson and verify its red proof")
+    p_gattach.add_argument("--lesson", required=True)
+    p_gattach.add_argument("--type", required=True, choices=GUARD_TYPES)
+    p_gattach.add_argument("--ref", default="", help="static_rule: <module>::<rule id>; tests: <file>::<Case.test>; laws: canary JSON path; model_check: spec name")
+    p_gattach.add_argument("--why-not", default="", help="Required for type none")
+    p_gattach.add_argument("--run", action="store_true", help="Run expensive proofs (canary kill matrix)")
+    p_gverify = sub.add_parser("guard-verify", help="Re-run every recorded guard proof")
+    p_gverify.add_argument("--lesson", default=None)
+    p_gverify.add_argument("--run", action="store_true", help="Run expensive proofs (canary kill matrix)")
 
     p_attempt = sub.add_parser("record-attempt", help="Append a delegated attempt to the external routing log")
     p_attempt.add_argument("--log", type=Path)
@@ -1445,13 +1474,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_sg.add_argument("--finding-id", required=True)
     p_sg.add_argument(
         "--layer",
-        choices=("layer_1_architecture", "layer_2_type", "layer_3_static_lint", "layer_4_runtime_test"),
+        choices=SAFEGUARD_LAYERS,
         required=True,
     )
     p_sg.add_argument("--artifact", required=True)
     p_sg.add_argument("--summary", required=True)
     p_sg.add_argument("--rule-id", help="Registered static rule ID (defaults to the finding ID)")
     p_sg.add_argument("--why-not-static", default=None)
+    p_sg.add_argument("--lesson-id", default=None, help="Attach this safeguard as a proven guard on a lesson (ADR 0012)")
     _add_verification_options(p_sg)
 
     # resume
@@ -1828,6 +1858,11 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"ERROR: {exc}", file=sys.stderr)
                     return 3
             result = doctor()
+            # ADR 0012 §2: surface the consolidation cadence; due is advisory, not a failure.
+            try:
+                result["learning"] = consolidation_due(repo)
+            except (OSError, ValueError, GuardError) as exc:
+                result["learning"] = {"due": None, "error": str(exc)}
             _emit(result)
             return EXIT_OK if result["ok"] else EXIT_ERROR
         elif cmd == "check":
@@ -1846,10 +1881,35 @@ def main(argv: list[str] | None = None) -> int:
         elif cmd == "record-lesson":
             _emit(record_lesson(
                 repo, args.run_id, kind=args.kind, summary=args.summary, evidence=args.evidence,
-                applies_to=args.applies_to, created_at=utc_now(),
+                applies_to=args.applies_to, created_at=utc_now(), theme=args.theme, invariant=args.invariant,
             ))
         elif cmd == "lessons":
-            _emit({"lessons": matching_lessons(repo, args.paths)})
+            _emit({"lessons": matching_lessons(repo, args.paths, include_all=args.all, unguarded_only=args.unguarded)})
+        elif cmd == "consolidate-lessons":
+            if args.due:
+                _emit(consolidation_due(repo))
+            elif args.plan:
+                plan_data = consolidation_plan(repo)
+                args.plan.parent.mkdir(parents=True, exist_ok=True)
+                args.plan.write_text(json.dumps(plan_data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+                _emit({
+                    "plan": str(args.plan), "clusters": len(plan_data["clusters"]),
+                    "candidates": len(plan_data["candidates"]),
+                    "retire": len(plan_data["retire"]), "escalate": len(plan_data["escalate"]),
+                    "active": plan_data["active_count"],
+                })
+            else:
+                _emit(apply_consolidation(repo, json.loads(args.apply.read_text(encoding="utf-8"))))
+        elif cmd == "guard-plan":
+            _path, lesson = find_lesson(repo, args.lesson)
+            _emit({"lesson": lesson["id"], "summary": lesson["summary"], **plan_guard(lesson)})
+        elif cmd == "guard-attach":
+            _emit(attach_guard(repo, args.lesson, guard_type=args.type, ref=args.ref, why_not=args.why_not, run=args.run))
+        elif cmd == "guard-verify":
+            result = verify_lessons(repo, wanted=args.lesson, run=args.run)
+            _emit(result)
+            if result["regressions"]:
+                return EXIT_ERROR
         elif cmd == "record-attempt":
             fields = {key: getattr(args, key) for key in (*REQUIRED_FIELDS, *OPTIONAL_FIELDS)}
             if args.checks_passed is not None:
@@ -1945,6 +2005,7 @@ def main(argv: list[str] | None = None) -> int:
                     rule_id=args.rule_id,
                     why_not_static=args.why_not_static,
                     verification=_verification_options(args),
+                    lesson_id=args.lesson_id,
                 )
             )
         elif cmd == "resume":
