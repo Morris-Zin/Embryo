@@ -1,5 +1,6 @@
 """Test the lifetime and exact-key boundary of the combined resolver probe."""
 
+import json
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -7,7 +8,40 @@ from unittest.mock import Mock
 from hypothesis import given
 from hypothesis import strategies as st
 from probe_combined_cashier import ResolverSnapshot, read_bins
+from probe_ordered_stock_locks import OrderedReads, batch_input
 from probe_sql_read_template import BoundRead, compile_template, lookup_shape
+
+
+@given(st.integers(min_value=2, max_value=200), st.data())
+def test_ordered_lock_reads_preserve_types_and_bindings(size, data):
+    codes = tuple(f"item-{i:03d}" for i in range(size))
+    pairs = tuple((code, "Warehouse") for code in codes)
+    plan = SimpleNamespace(
+        items=codes, pairs=pairs, shared=dict.fromkeys(codes, "FIFO")
+    )
+    payload = batch_input(plan, fresh_snapshot=True)
+    assert json.loads(payload)["items"] == [[code, "FIFO"] for code in codes]
+    assert batch_input(plan, fresh_snapshot=False) is None
+    mismatch = data.draw(st.integers(min_value=0, max_value=size))
+    read_codes = codes[: mismatch + 1]
+    returned = [[code, "1", "0", None, "0", "FIFO"] for code in read_codes]
+    if mismatch < size:
+        returned[-1] = []
+    cursor = Mock(return_value=[(json.dumps(returned), "[]")])
+    reads = OrderedReads(cursor, plan, payload)
+
+    for i, code in enumerate(read_codes):
+        assert reads(
+            "SELECT item.name FROM `tabItem` AS item WHERE item.name = %s LOCK IN SHARE MODE",
+            (code,),
+        ) == (((code, 1, 0, None, 0, "FIFO"),) if i != mismatch else ())
+    assert not reads.pending
+    cursor.assert_called_once_with(
+        "CALL khitmee_probe_ordered_stock_locks(%s)", (payload,)
+    )
+
+    del plan.shared[codes[-1]]
+    assert batch_input(plan, fresh_snapshot=True) is None
 
 
 @given(
