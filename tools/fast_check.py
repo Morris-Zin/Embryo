@@ -864,7 +864,9 @@ def _summary_boundary_allowed(app_rel, tools_rel):
 	parts = _path_parts(rel)
 	if "doctype" in parts or "setup" in parts or "tests" in parts:
 		return True
-	return rel in ("profit_summary/store.py", "khitmee_ops/patches.txt")
+	# The live verification world must read stored summaries to compare them with
+	# the ERPNext Oracle (ADR 0011); like tests, it inspects storage, it does not serve it.
+	return rel in ("profit_summary/store.py", "khitmee_ops/patches.txt", "verify/packs/erpnext/world_bench.py")
 
 
 def _export_boundary_allowed(app_rel, tools_rel):

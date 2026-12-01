@@ -1,0 +1,8 @@
+{
+  "case_id": "cnr-posting-time-cursor-tie",
+  "description": "Offset-style invoice pagination advances past a posting-time cursor without the binary-name tie predicate, skipping tied invoices.",
+  "law_ids": [
+    "erpnext.invoice_pagination_completeness"
+  ],
+  "world": "erpnext.model.offset_pagination_skips_ties"
+}

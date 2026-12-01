@@ -35,6 +35,10 @@ from verify.kernel.model import (
 )
 
 TIER_SETTINGS = {Tier.EDIT: 25, Tier.PR: 200, Tier.NIGHTLY: 2000}
+# Laws that need a live bench restore a database template per example (about a
+# minute on the WSL bench), so they get their own, smaller budgets. Nightly is
+# where live laws get depth; the PR tier proves the live path works at all.
+LIVE_TIER_SETTINGS = {Tier.EDIT: 0, Tier.PR: 20, Tier.NIGHTLY: 200}
 
 
 class _BudgetExceeded(Exception):
@@ -385,7 +389,8 @@ def run_law(
 		tier = Tier(tier)
 	except ValueError as exc:
 		raise KernelError(f"unknown verification tier: {tier!r}") from exc
-	example_count = TIER_SETTINGS[tier] if max_examples is None else max_examples
+	settings = LIVE_TIER_SETTINGS if spec.needs_bench else TIER_SETTINGS
+	example_count = settings[tier] if max_examples is None else max_examples
 	if example_count < 0:
 		raise KernelError("max_examples must be non-negative")
 	context_cls = _guarded_context(context_cls)

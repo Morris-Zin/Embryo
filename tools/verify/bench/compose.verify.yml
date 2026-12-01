@@ -1,0 +1,88 @@
+name: khitmee-verify
+
+x-bench: &bench
+  image: frappe/erpnext@sha256:3847babae025dae001e638b7fc5503c944fd968216b3074e60edfcc240fb2db6
+  working_dir: /home/frappe/frappe-bench
+  environment: &bench-env
+    PYTHONPATH: /home/frappe/frappe-bench/apps/khitmee_ops:/home/frappe/frappe-bench/tools:/home/frappe/frappe-bench/sites/.verify/deps
+    PYTHONDONTWRITEBYTECODE: "1"
+    HYPOTHESIS_STORAGE_DIRECTORY: /home/frappe/frappe-bench/sites/.verify/hypothesis
+    KHITMEE_VERIFY_BENCH_SITE: verify-e1.localhost
+  volumes:
+    - sites:/home/frappe/frappe-bench/sites
+    - type: bind
+      source: ${VERIFY_APP_DIR:?Run setup.sh or load its Compose environment}
+      target: /home/frappe/frappe-bench/apps/khitmee_ops
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ../..
+      target: /home/frappe/frappe-bench/tools
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${VERIFY_JUDGE_GIT_DIR:?Run setup.sh or load its Compose environment}
+      target: /verify-judge.git
+      read_only: true
+      bind:
+        create_host_path: false
+
+services:
+  db:
+    image: mariadb@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-buffer-pool-size=128M
+    environment:
+      MARIADB_ROOT_PASSWORD: ${VERIFY_DB_PASSWORD:?Run setup.sh or load its Compose environment}
+    volumes:
+      - db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    mem_limit: 640m
+
+  redis-queue:
+    image: redis@sha256:91c71f9ea78fa3fe268ff832a985c48e592244f707993773f8b3e1b244ac1137
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - queue:/data
+    mem_limit: 64m
+
+  redis-cache:
+    image: redis@sha256:91c71f9ea78fa3fe268ff832a985c48e592244f707993773f8b3e1b244ac1137
+    mem_limit: 64m
+
+  bench:
+    <<: *bench
+    command: ["sleep", "infinity"]
+    environment:
+      <<: *bench-env
+      VERIFY_DB_PASSWORD: ${VERIFY_DB_PASSWORD:?Run setup.sh or load its Compose environment}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis-cache:
+        condition: service_started
+      redis-queue:
+        condition: service_started
+    mem_limit: 1024m
+
+  sale-posting:
+    <<: *bench
+    command: ["bench", "worker", "--queue", "sale-posting"]
+    restart: unless-stopped
+    depends_on:
+      bench:
+        condition: service_started
+    mem_limit: 384m
+
+volumes:
+  db:
+  sites:
+  queue:
