@@ -489,7 +489,7 @@ class TestParallelUnittestSelection(unittest.TestCase):
 
 		self.assertEqual(command[command.index("-s") + 1], (TOOLS_DIR.parent / "tools/verify").as_posix())
 		self.assertNotIn("-k", command)
-		self.assertEqual(fc.TOOLS_VERIFY_TEST_TIMEOUT, 10)
+		self.assertEqual(fc.TOOLS_VERIFY_TEST_TIMEOUT, 60)
 
 	def test_windows_paths_normalize_to_posix_for_unittest_and_git(self):
 		from pathlib import PureWindowsPath
