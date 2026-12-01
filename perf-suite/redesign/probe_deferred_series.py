@@ -1,6 +1,6 @@
 """Rollback-only diagnostic for moving the native series lock after validation."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from functools import wraps
 from time import perf_counter_ns
 from traceback import extract_stack
@@ -12,7 +12,7 @@ class DeferredSeriesUnsupported(RuntimeError):
 
 
 @contextmanager
-def measure_series(frappe, *, defer, observations):
+def measure_series(frappe, *, defer, observations, fence_on_first_effect=False):
     from frappe.model import naming
     from frappe.model.document import Document
 
@@ -63,40 +63,60 @@ def measure_series(frappe, *, defer, observations):
     def execute(query, values=None):
         if predicted is not None and not allocating:
             normalized = query.upper().lstrip()
+            name = document.name
             if (
                 not normalized.startswith("SELECT ")
                 or "FOR UPDATE" in normalized
                 or "LOCK IN SHARE MODE" in normalized
                 or "`TABSERIES`" in normalized
+                or (name and (name in query or name in repr(values)))
             ):
                 kind = normalized.split(maxsplit=1)[0]
                 observations["first_dependent_query_callers"] = [
                     f"{frame.filename.rsplit('/', 1)[-1]}:{frame.name}"
                     for frame in extract_stack(limit=12)[:-1]
                 ]
-                raise DeferredSeriesUnsupported(f"{kind} or dependent read before invoice persistence")
-            observations["validation_reads"] = observations.get("validation_reads", 0) + 1
+                if not fence_on_first_effect:
+                    raise DeferredSeriesUnsupported(f"{kind} or dependent read before invoice persistence")
+                observations["fence_before"] = kind
+                fence()
+            else:
+                observations["validation_reads"] = observations.get("validation_reads", 0) + 1
         return native_execute(query, values)
+
+    def fence():
+        nonlocal predicted, allocating
+        key, digits, expected = predicted
+        allocating = True
+        try:
+            actual = allocate(key, digits)
+        finally:
+            allocating = False
+        if actual != expected:
+            raise DeferredSeriesUnsupported("series changed during validation")
+        predicted = None
 
     @wraps(native_insert)
     def insert(doc, *args, **kwargs):
-        nonlocal predicted, allocating
         if doc is document and predicted is not None:
-            key, digits, expected = predicted
-            allocating = True
-            try:
-                actual = allocate(key, digits)
-            finally:
-                allocating = False
-            if actual != expected:
-                raise DeferredSeriesUnsupported("series changed during validation")
-            predicted = None
+            observations["fence_before"] = "document_insert"
+            fence()
         return native_insert(doc, *args, **kwargs)
 
-    with (
-        patch.object(Document, "set_new_name", name),
-        patch.object(Document, "db_insert", insert),
-        patch.object(naming, "getseries", search),
-        patch.object(db, "execute_query", execute),
-    ):
+    def boundary(native):
+        @wraps(native)
+        def guarded(*args, **kwargs):
+            if predicted is not None:
+                raise DeferredSeriesUnsupported("transaction boundary before series allocation")
+            return native(*args, **kwargs)
+
+        return guarded
+
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(Document, "set_new_name", name))
+        stack.enter_context(patch.object(Document, "db_insert", insert))
+        stack.enter_context(patch.object(naming, "getseries", search))
+        stack.enter_context(patch.object(db, "execute_query", execute))
+        for method in ("begin", "commit", "rollback"):
+            stack.enter_context(patch.object(db, method, boundary(getattr(db, method))))
         yield
