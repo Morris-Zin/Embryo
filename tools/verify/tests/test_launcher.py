@@ -1,0 +1,375 @@
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+TOOLS_DIR = Path(__file__).resolve().parents[2]
+if str(TOOLS_DIR) not in sys.path:
+	sys.path.insert(0, str(TOOLS_DIR))
+
+from verify.kernel.model import ExitCode, Outcome
+from verify.kernel.verdict import from_json as verdict_from_json
+from verify.kernel.verdict import to_json as verdict_to_json
+
+REPO_ROOT = TOOLS_DIR.parent
+
+
+PASS_PACK = """
+from hypothesis import strategies as st
+
+from verify.kernel.model import LawKind
+
+
+class World:
+	def reset(self):
+		pass
+
+	def snapshot(self):
+		return {}
+
+
+def register(registry):
+	registry.register_world("world", World)
+
+	@registry.law("pass.law", LawKind.INVARIANT, world="world")
+	def law(ctx):
+		ctx.draw(st.integers(min_value=0, max_value=1))
+		ctx.check(True)
+"""
+
+FAIL_PACK = """
+from hypothesis import strategies as st
+
+from verify.kernel.model import LawKind
+
+
+class World:
+	def reset(self):
+		pass
+
+	def snapshot(self):
+		return {}
+
+
+def register(registry):
+	registry.register_world("world", World)
+
+	@registry.law("fail.law", LawKind.INVARIANT, world="world", version=2)
+	def law(ctx):
+		value = ctx.draw(st.integers(min_value=0, max_value=0))
+		ctx.check(value != 0, "zero is forbidden")
+"""
+
+RAISE_PACK = """
+from verify.kernel.model import LawKind
+
+
+class World:
+	def reset(self):
+		pass
+
+	def snapshot(self):
+		return {}
+
+
+def register(registry):
+	registry.register_world("world", World)
+
+	@registry.law("raise.law", LawKind.INVARIANT, world="world")
+	def law(ctx):
+		ctx.check(True)
+
+	raise RuntimeError("register exploded")
+"""
+
+CRASH_PACK = """
+import os
+
+from verify.kernel.model import LawKind
+
+
+class World:
+	def reset(self):
+		pass
+
+	def snapshot(self):
+		return {}
+
+
+def register(registry):
+	registry.register_world("world", World)
+
+	@registry.law("crash.law", LawKind.INVARIANT, world="world")
+	def law(ctx):
+		os._exit(9)
+"""
+
+COLLISION_PACK = """
+from verify.kernel.model import LawKind
+
+
+class CandidateWorld:
+	def reset(self):
+		pass
+
+	def snapshot(self):
+		return {}
+
+
+def register(registry):
+	registry.register_world("candidate-world", CandidateWorld)
+
+	@registry.law("pass.law", LawKind.INVARIANT, world="candidate-world")
+	def law(ctx):
+		ctx.check(True)
+"""
+
+SURVIVING_CANARY_PACK = """
+from verify.kernel.model import LawKind
+
+
+class World:
+	def reset(self):
+		pass
+
+	def snapshot(self):
+		return {}
+
+
+def register(registry):
+	registry.register_world("world", World)
+	registry.register_world("defective-but-passing", World)
+
+	@registry.law("survive.law", LawKind.INVARIANT, world="world")
+	def law(ctx):
+		ctx.check(True)
+"""
+
+SURVIVING_CANARIES = """
+def canaries():
+	return [
+		{
+			"case_id": "surviving-canary",
+			"law_ids": ["survive.law"],
+			"world": "defective-but-passing",
+			"description": "a defective world that the law wrongly accepts",
+		}
+	]
+"""
+
+
+def write_pack(root: Path, name: str, source: str) -> None:
+	path = root / name
+	path.mkdir(parents=True)
+	(path / "__init__.py").write_text(textwrap.dedent(source).lstrip(), encoding="utf-8", newline="\n")
+
+
+def write_canaries(root: Path, pack_name: str, source: str) -> None:
+	path = root / pack_name / "canaries"
+	path.mkdir(parents=True)
+	(path / "__init__.py").write_text(textwrap.dedent(source).lstrip(), encoding="utf-8", newline="\n")
+
+
+class LauncherTests(unittest.TestCase):
+	def run_cli(self, args, *, env=None):
+		return subprocess.run(
+			[sys.executable, "tools/verify", *args],
+			cwd=REPO_ROOT,
+			env=env,
+			stdin=subprocess.DEVNULL,
+			capture_output=True,
+			text=True,
+			encoding="utf-8",
+			errors="replace",
+			timeout=30,
+			check=False,
+		)
+
+	def env_with_pack(self, root: Path):
+		env = os.environ.copy()
+		existing = env.get("PYTHONPATH")
+		env["PYTHONPATH"] = str(root) if not existing else str(root) + os.pathsep + existing
+		return env
+
+	def output(self, result) -> str:
+		return result.stdout + result.stderr
+
+	def test_passing_temp_pack_exits_zero_and_json_round_trips(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			write_pack(root, "passpack", PASS_PACK)
+			json_path = root / "verdict.json"
+			result = self.run_cli(
+				[
+					"run",
+					"--pack",
+					"passpack",
+					"--tier",
+					"edit",
+					"--timeout-s",
+					"20",
+					"--json",
+					str(json_path),
+				],
+				env=self.env_with_pack(root),
+			)
+
+			self.assertEqual(result.returncode, 0, self.output(result))
+			self.assertIn("verify: 1 laws pass", result.stdout)
+			text = json_path.read_text(encoding="utf-8")
+			verdict = verdict_from_json(text)
+			self.assertEqual(verdict.exit, ExitCode.PASS)
+			self.assertEqual(verdict.required_ids, ("pass.law",))
+			self.assertEqual(verdict.results[0].outcome, Outcome.PASS)
+			self.assertEqual(verdict_to_json(verdict), text)
+
+	def test_toyledger_edit_tier_passes(self):
+		if importlib.util.find_spec("verify.kernel.canaries") is None:
+			self.skipTest("awaiting-shard: S6")
+		result = self.run_cli(["run", "--pack", "verify.packs.toyledger", "--tier", "edit", "--timeout-s", "20"])
+
+		self.assertEqual(result.returncode, 0, self.output(result))
+		self.assertIn("verify: 3 laws pass", result.stdout)
+
+	def test_failing_law_exits_one_prints_counterexample_and_proposes_fixture(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			write_pack(root, "failpack", FAIL_PACK)
+			proposed = root / "proposed"
+			result = self.run_cli(
+				[
+					"run",
+					"--pack",
+					"failpack",
+					"--tier",
+					"edit",
+					"--timeout-s",
+					"20",
+					"--propose-fixtures",
+					str(proposed),
+				],
+				env=self.env_with_pack(root),
+			)
+
+			self.assertEqual(result.returncode, 1, self.output(result))
+			self.assertIn("fail.law (fail)", result.stdout)
+			self.assertIn("  0", result.stdout)
+			self.assertIn("replay: python tools/verify replay --law fail.law --seed 0", result.stdout)
+			fixtures = list(proposed.glob("*.json"))
+			self.assertEqual(len(fixtures), 1)
+			payload = json.loads(fixtures[0].read_text(encoding="utf-8"))
+			self.assertEqual(payload["law_id"], "fail.law")
+			self.assertEqual(payload["law_version"], 2)
+			self.assertEqual(payload["drawn"], [0])
+
+	def test_register_error_is_an_error_result_and_never_passes(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			write_pack(root, "raisepack", RAISE_PACK)
+			json_path = root / "verdict.json"
+			result = self.run_cli(
+				["run", "--pack", "raisepack", "--tier", "edit", "--timeout-s", "20", "--json", str(json_path)],
+				env=self.env_with_pack(root),
+			)
+
+			self.assertEqual(result.returncode, 1, self.output(result))
+			verdict = verdict_from_json(json_path.read_text(encoding="utf-8"))
+			self.assertEqual(verdict.results[0].law_id, "raise.law")
+			self.assertIn(verdict.results[0].outcome, {Outcome.ERROR, Outcome.WORKER_DEATH})
+
+	def test_worker_crash_is_worker_death_and_never_passes(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			write_pack(root, "crashpack", CRASH_PACK)
+			json_path = root / "verdict.json"
+			result = self.run_cli(
+				["run", "--pack", "crashpack", "--tier", "edit", "--timeout-s", "20", "--json", str(json_path)],
+				env=self.env_with_pack(root),
+			)
+
+			self.assertEqual(result.returncode, 1, self.output(result))
+			verdict = verdict_from_json(json_path.read_text(encoding="utf-8"))
+			self.assertEqual(verdict.results[0].law_id, "crash.law")
+			self.assertEqual(verdict.results[0].outcome, Outcome.WORKER_DEATH)
+
+	def test_candidate_collision_with_base_id_fails(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			write_pack(root, "passpack", PASS_PACK)
+			write_pack(root, "collisionpack", COLLISION_PACK)
+			json_path = root / "verdict.json"
+			result = self.run_cli(
+				[
+					"run",
+					"--pack",
+					"passpack",
+					"--candidate-pack",
+					"collisionpack",
+					"--tier",
+					"edit",
+					"--timeout-s",
+					"20",
+					"--json",
+					str(json_path),
+				],
+				env=self.env_with_pack(root),
+			)
+
+			self.assertNotEqual(result.returncode, 0, self.output(result))
+			verdict = verdict_from_json(json_path.read_text(encoding="utf-8"))
+			self.assertEqual(len(verdict.candidate_results), 1)
+			self.assertEqual(verdict.candidate_results[0].outcome, Outcome.ERROR)
+			self.assertIn("collide with base", verdict.candidate_results[0].detail)
+
+	def test_surviving_canary_exits_three(self):
+		if importlib.util.find_spec("verify.kernel.canaries") is None:
+			self.skipTest("awaiting-shard: S6")
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			write_pack(root, "survivepack", SURVIVING_CANARY_PACK)
+			write_canaries(root, "survivepack", SURVIVING_CANARIES)
+			result = self.run_cli(
+				["run", "--pack", "survivepack", "--tier", "edit", "--timeout-s", "20"],
+				env=self.env_with_pack(root),
+			)
+
+			self.assertEqual(result.returncode, 3, self.output(result))
+			self.assertIn("pinned canaries survived: surviving-canary", result.stdout)
+
+	def test_rule_edit_check_delegates_to_s8(self):
+		if importlib.util.find_spec("verify.rule_edit") is None:
+			self.skipTest("awaiting-shard: S8")
+		result = self.run_cli(["rule-edit-check", "--help"])
+
+		self.assertIn(result.returncode, {0, 2}, self.output(result))
+
+	def test_manifest_digest_mismatch_exits_three(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			write_pack(root, "passpack", PASS_PACK)
+			result = self.run_cli(
+				[
+					"run",
+					"--pack",
+					"passpack",
+					"--tier",
+					"edit",
+					"--manifest-digest",
+					"0" * 64,
+				],
+				env=self.env_with_pack(root),
+			)
+
+			self.assertEqual(result.returncode, 3, self.output(result))
+			self.assertIn("judge manifest digest mismatch", result.stdout)
+
+
+if __name__ == "__main__":
+	unittest.main()
