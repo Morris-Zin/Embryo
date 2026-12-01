@@ -16,9 +16,9 @@ from verify.kernel.canaries import corpus_from_pack
 from verify.kernel.model import KernelError
 from verify.kernel.registry import Registry
 from verify.packs.erpnext import laws, register
+from verify.packs.erpnext.world_gap import GapModelWorld
 from verify.packs.erpnext.world_model import (
 	FloatValuationWorld,
-	ModelWorld,
 	StockLeakOnReturnWorld,
 	SummaryCountsSetBWorld,
 	UnbalancedGLWorld,
@@ -34,7 +34,7 @@ class ErpNextPackTests(unittest.TestCase):
 		with patch.dict(os.environ, {BENCH_SITE: "verify.test"}), patch.dict(sys.modules, {"frappe": None}):
 			registry.load_pack(PACK)
 		worlds = {
-			"erpnext.model": ModelWorld,
+			"erpnext.model": GapModelWorld,
 			"erpnext.model.unbalanced_gl": UnbalancedGLWorld,
 			"erpnext.model.stock_leak_on_return": StockLeakOnReturnWorld,
 			"erpnext.model.summary_counts_set_b": SummaryCountsSetBWorld,
@@ -73,10 +73,11 @@ class ErpNextPackTests(unittest.TestCase):
 		with patch.dict(os.environ, {BENCH_SITE: ""}):
 			register(registry)
 		entries = corpus_from_pack(PACK).canaries()
-		self.assertEqual(len(entries), 4)
+		self.assertEqual(len(entries), 5)
 		self.assertEqual(
 			{entry.world: entry.law_ids for entry in entries},
 			{
+				"erpnext.model.ignores_valuation_dirty": ("erpnext.dirty_range_completeness",),
 				"erpnext.model.unbalanced_gl": ("erpnext.double_entry",),
 				"erpnext.model.stock_leak_on_return": ("erpnext.stock_conservation", "erpnext.stock_gl_match"),
 				"erpnext.model.summary_counts_set_b": (
