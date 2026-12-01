@@ -15,6 +15,7 @@ slint::include_modules!();
 
 pub mod frappe_core;
 pub mod format;
+pub mod runtime;
 pub mod frappe_report;
 pub mod frappe_views;
 pub mod frappe_workspace;
