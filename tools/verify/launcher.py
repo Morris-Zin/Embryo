@@ -57,6 +57,9 @@ class _WorkerInventory:
 	required_ids: tuple[str, ...] = ()
 	law_ids: tuple[str, ...] = ()
 	errors: tuple[str, ...] = ()
+	# Set only by _read_inventory: the worker wrote a well-formed required_ids list
+	# (possibly empty). Absent or malformed inventories read as invalid.
+	valid: bool = False
 
 
 def _compact_json(value: Any) -> str:
@@ -97,7 +100,9 @@ def _read_inventory(out_path: Path) -> _WorkerInventory:
 		return _WorkerInventory()
 	if not isinstance(payload, dict):
 		return _WorkerInventory()
+	declared = payload.get("required_ids")
 	return _WorkerInventory(
+		valid=isinstance(declared, list) and all(isinstance(item, str) and item for item in declared),
 		required_ids=_string_tuple(payload.get("required_ids")),
 		law_ids=_string_tuple(payload.get("law_ids")),
 		errors=_string_tuple(payload.get("errors")),
@@ -518,16 +523,37 @@ def _run_candidate_pack(
 		inventory = _read_inventory(out_path)
 		verdict = _read_verdict(out_path)
 
-		if inventory.required_ids:
-			required_ids = tuple(_candidate_worker_id(label, law_id) for law_id in inventory.required_ids)
-		elif verdict is not None:
-			required_ids = verdict.required_ids
-		else:
-			required_ids = (_candidate_worker_id(label, "__worker__"),)
+		worker_id = _candidate_worker_id(label, "__worker__")
+		inventory_ids = tuple(_candidate_worker_id(label, law_id) for law_id in inventory.required_ids)
 		if verdict is None or outcome.timed_out or outcome.returncode != 0:
 			results = () if verdict is None else verdict.results
+			# Abnormal termination must always leave a failing row, even for a pack
+			# that declared (or claimed) zero laws in this tier.
+			required_ids = inventory_ids or (verdict.required_ids if verdict is not None else ()) or (worker_id,)
 			return _fill_worker_death(required_ids, tuple(results), _worker_detail("candidate judge", outcome))
-		return _with_evidence_all(_require_all_ids(required_ids, verdict.required_ids, tuple(verdict.results)))
+		results = tuple(verdict.results)
+		if not inventory.valid:
+			# A successful worker must declare its laws; an absent or malformed
+			# inventory cannot be told apart from rows dropped on the way out.
+			error = LawResult(
+				law_id=worker_id,
+				outcome=Outcome.ERROR,
+				detail="candidate worker exited 0 without a valid law inventory",
+			)
+			return _with_evidence_all((*results, error))
+		if set(inventory_ids) != set(verdict.required_ids):
+			results = (
+				*results,
+				LawResult(
+					law_id=worker_id,
+					outcome=Outcome.ERROR,
+					detail=(
+						"candidate verdict required ids disagree with the worker's law inventory: "
+						f"inventory {sorted(inventory_ids)}, verdict {sorted(verdict.required_ids)}"
+					),
+				),
+			)
+		return _with_evidence_all(_require_all_ids(inventory_ids, verdict.required_ids, results))
 
 
 def _discover_canary_cells(pack: str) -> list[tuple[str, str]] | None:

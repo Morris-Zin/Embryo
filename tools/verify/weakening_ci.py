@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+import sysconfig
 import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
@@ -85,17 +86,106 @@ def _fixture_outcomes(registry: Registry, directory: Path) -> KillMatrix:
 	return outcomes
 
 
+def _installed_roots() -> tuple[Path, ...]:
+	paths = sysconfig.get_paths()
+	return tuple(
+		Path(paths[key]).resolve() for key in ("stdlib", "platstdlib", "purelib", "platlib") if paths.get(key)
+	)
+
+
+class _UnknownIdentity(Exception):
+	"""A canary world's implementation cannot be pinned down."""
+
+
+def _is_pack_code(obj) -> bool:
+	"""True for code under review (anything outside the stdlib and installed packages)."""
+	try:
+		source_file = inspect.getsourcefile(obj)
+	except TypeError:
+		return False  # builtins
+	if source_file is None:
+		return False
+	path = Path(source_file).resolve()
+	return not any(path.is_relative_to(root) for root in _installed_roots())
+
+
+def _code_objects(obj):
+	if inspect.isclass(obj):
+		for value in vars(obj).values():
+			if isinstance(value, (staticmethod, classmethod)):
+				value = value.__func__
+			if isinstance(value, property):
+				yield from (accessor.__code__ for accessor in (value.fget, value.fset, value.fdel) if accessor)
+			elif inspect.isfunction(value):
+				yield value.__code__
+	elif inspect.isfunction(obj):
+		yield obj.__code__
+
+
+def _nested_names(code) -> set[str]:
+	names = set(code.co_names)
+	for constant in code.co_consts:
+		if inspect.iscode(constant):
+			names |= _nested_names(constant)
+	return names
+
+
+def _bound_values(factory) -> list[str]:
+	values = []
+	for value in (*(factory.__defaults__ or ()), *(factory.__kwdefaults__ or {}).values()):
+		values.append(repr(value))
+	for cell in factory.__closure__ or ():
+		try:
+			values.append(repr(cell.cell_contents))
+		except ValueError:
+			values.append("<empty cell>")
+	return values
+
+
+def _world_identity(factory) -> list[str]:
+	"""Source text that determines what a canary factory builds.
+
+	Factories are often thin wrappers (``lambda variant=variant: World(variant)``
+	in a pack's __init__), so the factory's own file says nothing about the
+	defect. The identity is the factory's source and bound values, the source of
+	every repo-defined class in the built world's MRO, and, transitively, the
+	repo-defined functions and classes their code refers to by global name. Law
+	modules are not reached unless the world calls into them. Any repo object
+	whose source cannot be read makes the identity unknown (incomparable).
+	"""
+	if not inspect.isfunction(factory) and not inspect.isclass(factory):
+		raise _UnknownIdentity(f"unsupported factory type {type(factory).__name__}")
+	parts = [inspect.getsource(factory)]
+	if inspect.isfunction(factory):
+		parts.extend(_bound_values(factory))
+	world = factory()
+	pending = [factory, *(cls for cls in type(world).__mro__ if _is_pack_code(cls))]
+	seen: set[int] = set()
+	while pending:
+		obj = pending.pop()
+		if id(obj) in seen:
+			continue
+		seen.add(id(obj))
+		if obj is not factory:
+			parts.append(f"{obj.__module__}.{obj.__qualname__}\0{inspect.getsource(obj)}")
+		module_globals = vars(inspect.getmodule(obj) or object())
+		for code in _code_objects(obj):
+			for name in sorted(_nested_names(code)):
+				target = module_globals.get(name)
+				if (inspect.isfunction(target) or inspect.isclass(target)) and _is_pack_code(target):
+					pending.append(target)
+	return parts
+
+
 def _canary_world_digest(registry: Registry, world_name: str) -> str | None:
 	try:
-		factory = registry.world(world_name)
-		source_file = inspect.getsourcefile(factory)
-		if source_file is None:
-			return None
-		name = factory.__qualname__.encode("utf-8")
-		source = Path(source_file).read_bytes()
-	except (KernelError, AttributeError, OSError, TypeError):
+		parts = _world_identity(registry.world(world_name))
+	except Exception:  # any failure means the identity is unknown: incomparable
 		return None
-	return hashlib.sha256(name + b"\0" + source).hexdigest()
+	digest = hashlib.sha256()
+	for part in parts:
+		digest.update(part.encode("utf-8") + b"\0\0")
+	return digest.hexdigest()
 
 
 def _judge(packs: Sequence[str], corpus: CanaryCorpus, fixtures: Path) -> dict:

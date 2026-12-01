@@ -514,5 +514,47 @@ class CandidateCompletenessTests(unittest.TestCase):
 		self.assertNotEqual(verdict.exit, ExitCode.PASS)
 
 
+
+class CandidateWorkerOutputTests(unittest.TestCase):
+	def run_candidate(self, *, returncode, inventory, verdict_ids=(), rows=()):
+		from unittest.mock import patch
+
+		from verify import launcher
+		from verify.kernel.model import Tier
+
+		def transport(arguments, timeout_s):
+			path = Path(arguments[arguments.index("--out") + 1])
+			if inventory is not None:
+				launcher._write_inventory(path, launcher._WorkerInventory(tuple(inventory), tuple(inventory)))
+			launcher._write_result_verdict(path, tuple(verdict_ids), tuple(rows), Tier.EDIT)
+			return launcher._ProcessOutcome(returncode, False, "", "")
+
+		with tempfile.TemporaryDirectory() as directory, patch.object(launcher, "_run_verify_process", transport):
+			return launcher._run_candidate_pack(
+				"cand", "lbl", (), Tier.EDIT, seed=0, budget_s=None, timeout_s=5, fixtures_dir=Path(directory)
+			)
+
+	def test_crash_after_an_empty_verdict_still_fails(self):
+		results = self.run_candidate(returncode=1, inventory=[])
+		self.assertTrue(results)
+		self.assertTrue(all(result.outcome.is_failure for result in results))
+
+	def test_successful_worker_without_inventory_fails(self):
+		results = self.run_candidate(returncode=0, inventory=None)
+		self.assertTrue(any(result.outcome is Outcome.ERROR for result in results))
+
+	def test_inventory_and_verdict_must_agree(self):
+		from verify.kernel.model import LawResult
+
+		row = LawResult(law_id="candidate:lbl/a", outcome=Outcome.PASS, examples=3)
+		results = self.run_candidate(returncode=0, inventory=["a", "b"], verdict_ids=["candidate:lbl/a"], rows=[row])
+		outcomes = {result.law_id: result.outcome for result in results}
+		self.assertEqual(outcomes["candidate:lbl/b"], Outcome.MISSING)
+		self.assertEqual(outcomes["candidate:lbl/__worker__"], Outcome.ERROR)
+
+	def test_declared_zero_laws_with_clean_exit_is_accepted(self):
+		self.assertEqual(self.run_candidate(returncode=0, inventory=[]), ())
+
+
 if __name__ == "__main__":
 	unittest.main()
