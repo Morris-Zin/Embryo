@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import importlib
+import argparse
 import importlib.util
 import json
 import os
@@ -15,6 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from verify.kernel.canaries import KillMatrix, assert_all_killed, corpus_from_pack, run_canaries
 from verify.kernel.fixtures import load_fixtures, save_fixture
 from verify.kernel.manifest import manifest_from_git, manifest_from_worktree, verify_manifest
 from verify.kernel.model import (
@@ -354,8 +355,8 @@ def _coerce_output(value: Any) -> str:
 	return str(value)
 
 
-def _run_verify_process(arguments: list[str], timeout_s: float) -> _ProcessOutcome:
-	command = [sys.executable, str(VERIFY_DIR), *arguments]
+def _run_verify_process(arguments: list[str], timeout_s: float, *, entrypoint: Path = VERIFY_DIR) -> _ProcessOutcome:
+	command = [sys.executable, str(entrypoint), *arguments]
 	try:
 		completed = subprocess.run(
 			command,
@@ -504,45 +505,68 @@ def _canary_module_present(pack: str) -> bool:
 		return False
 
 
-def _corpus_from_pack(corpus_from_pack, pack: str):
-	try:
-		return corpus_from_pack(pack)
-	except TypeError as first_error:
-		try:
-			return corpus_from_pack(importlib.import_module(pack))
-		except Exception:
-			raise first_error
-
-
-def _canary_errors(packs: tuple[str, ...], tier: Tier, seed: int) -> tuple[str, ...]:
-	packs_with_canaries = tuple(pack for pack in packs if _canary_module_present(pack))
-	if not packs_with_canaries:
-		return ()
-	try:
-		from verify.kernel.canaries import assert_all_killed, corpus_from_pack, run_canaries
-	except ModuleNotFoundError as exc:
-		return (f"verification canary kernel is unavailable: {exc}",)
+def _canaries_main() -> int:
+	parser = argparse.ArgumentParser()
+	parser.add_argument("command", choices=["_canaries"])
+	parser.add_argument("--pack", action="append", required=True)
+	parser.add_argument("--canary-pack", required=True)
+	parser.add_argument("--tier", required=True, choices=[tier.value for tier in Tier])
+	parser.add_argument("--seed", type=int, required=True)
+	parser.add_argument("--out", type=Path, required=True)
+	args = parser.parse_args()
 
 	registry = Registry()
-	load_errors = []
-	for pack in packs:
-		try:
-			registry.load_pack(pack)
-		except (Exception, SystemExit) as exc:
-			load_errors.append(f"{pack}: {exc}")
-	if load_errors:
-		return tuple(load_errors)
+	if load_errors := _load_registry_catching(registry, tuple(args.pack)):
+		raise KernelError("; ".join(load_errors))
+	corpus = corpus_from_pack(args.canary_pack)
+	matrix = run_canaries(corpus, registry, tier=Tier(args.tier), seed=args.seed)
+	_write_text(args.out, matrix.to_json())
+	return 0
 
-	errors = []
-	for pack in packs_with_canaries:
+
+def _run_canary_worker(
+	pack: str,
+	packs: tuple[str, ...],
+	tier: Tier,
+	seed: int,
+	timeout_s: float,
+) -> KillMatrix:
+	with tempfile.TemporaryDirectory(prefix="verify-canaries-") as directory:
+		out_path = Path(directory) / "matrix.json"
+		arguments = ["_canaries", "--canary-pack", pack, "--tier", tier.value, "--seed", str(seed), "--out", str(out_path)]
+		for base_pack in packs:
+			arguments.extend(["--pack", base_pack])
+		outcome = _run_verify_process(arguments, timeout_s, entrypoint=VERIFY_DIR / "launcher.py")
+		if outcome.timed_out or outcome.returncode != 0:
+			raise KernelError(_worker_detail("canary", outcome))
 		try:
-			corpus = _corpus_from_pack(corpus_from_pack, pack)
-			matrix = run_canaries(corpus, registry, tier=tier, seed=seed)
+			matrix_json = out_path.read_text(encoding="utf-8")
+		except FileNotFoundError as exc:
+			raise KernelError("canary worker exited 0 without a kill matrix") from exc
+		except (OSError, UnicodeError) as exc:
+			raise KernelError(f"cannot read canary worker kill matrix: {exc}") from exc
+		return KillMatrix.from_json(matrix_json)
+
+
+def _canary_errors(
+	packs: tuple[str, ...], tier: Tier, seed: int, *, budget_s: float | None, timeout_s: float | None
+) -> tuple[str, ...]:
+	errors = []
+	for pack in packs:
+		if not _canary_module_present(pack):
+			continue
+		try:
+			# Freeze the expected cells independently of the worker's output.
+			corpus = corpus_from_pack(pack)
+			expected = {(case.case_id, law_id) for case in corpus.canaries() for law_id in case.law_ids}
+			matrix = _run_canary_worker(pack, packs, tier, seed, _timeout_for(budget_s, timeout_s))
+			missing = sorted(expected - matrix.keys())
+			extra = sorted(matrix.keys() - expected)
+			if missing or extra:
+				raise KernelError(f"canary worker returned an incomplete kill matrix: missing cells {missing}, extra cells {extra}")
 			assert_all_killed(matrix)
-		except KernelError as exc:
-			errors.append(str(exc))
 		except (Exception, SystemExit) as exc:
-			errors.append(f"canary execution failed for {pack}: {exc}")
+			errors.append(f"canary verification failed for {pack}: {exc}")
 	return tuple(errors)
 
 
@@ -628,7 +652,7 @@ def run_verification(
 				)
 				if duplicates:
 					kernel_errors.append(f"duplicate candidate result ids: {', '.join(duplicates)}")
-				kernel_errors.extend(_canary_errors(packs, tier, seed))
+				kernel_errors.extend(_canary_errors(packs, tier, seed, budget_s=budget_s, timeout_s=timeout_s))
 
 	binding = Binding(
 		repository=repository,
@@ -734,3 +758,7 @@ def save_proposed_fixtures(directory: str, verdict: RunVerdict) -> tuple:
 			)
 		)
 	return tuple(saved)
+
+
+if __name__ == "__main__":
+	raise SystemExit(_canaries_main())
