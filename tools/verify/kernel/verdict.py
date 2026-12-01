@@ -96,7 +96,18 @@ def aggregate(
 
 
 def _check_pass_coverage(result: LawResult) -> LawResult:
-	if result.outcome is Outcome.PASS and result.missing_classes:
+	if result.outcome is not Outcome.PASS:
+		return result
+	if result.examples <= 0:
+		return replace(
+			result,
+			outcome=Outcome.VACUOUS,
+			examples=0,
+			level=Level.UNVERIFIED,
+			evidence_sha256=None,
+			detail="pass reported with no completed examples",
+		)
+	if result.missing_classes:
 		return replace(
 			result,
 			outcome=Outcome.ERROR,
