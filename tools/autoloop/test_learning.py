@@ -174,6 +174,8 @@ class GuardTests(unittest.TestCase):
             with self.subTest(summary=summary):
                 self.assertEqual(plan_guard({"kind": "review_finding", "summary": summary})["type"], expected)
         self.assertEqual(plan_guard({"kind": "process", "summary": "anything"})["type"], "process_guard")
+        # A perf insight is a measurement, even when it mentions locks.
+        self.assertEqual(plan_guard({"kind": "perf_insight", "summary": "throughput bounded by a lock"})["type"], "none")
 
     def test_attach_a_passing_test_guard_marks_the_lesson_guarded(self):
         tests = self.repo.root / "apps" / "test_thing.py"

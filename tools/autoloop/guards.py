@@ -101,6 +101,11 @@ def plan_guard(lesson: dict[str, Any]) -> dict[str, str]:
     """Pick the strongest feasible guard type for a lesson (deterministic)."""
     if lesson.get("kind") == "process":
         return {"type": "process_guard", "rationale": "process lesson: make the CLI refuse the wrong step, with a test"}
+    if lesson.get("kind") == "perf_insight":
+        return {
+            "type": "none",
+            "rationale": "a measurement, not a mistake: guard it with a perf budget in the evaluator, then record why_not",
+        }
     text = " ".join(
         str(lesson.get(field) or "") for field in ("theme", "invariant", "summary")
     ).lower()

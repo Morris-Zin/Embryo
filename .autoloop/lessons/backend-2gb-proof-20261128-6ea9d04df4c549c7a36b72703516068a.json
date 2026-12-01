@@ -6,7 +6,32 @@
   "created_at": "2026-11-28T11:59:12Z",
   "draft": false,
   "evidence": "verify_tooling gate 58s Windows vs 10.5s Linux; autoloop suite 43.9s vs 8.7s",
+  "guards": [
+    {
+      "proof": {
+        "detail": "not mechanized: Environment choice (run gates on the Linux gate host); no repo artifact can enforce where an agent runs a command.",
+        "tree": "10bacab60a69affa54d7c43bbfe36d575d4ecd07"
+      },
+      "ref": "",
+      "status": "active",
+      "type": "none",
+      "why_not": "Environment choice (run gates on the Linux gate host); no repo artifact can enforce where an agent runs a command."
+    }
+  ],
+  "id": "L-759ff9360813",
+  "invariant": "",
   "kind": "process",
+  "occurrences": [
+    {
+      "created_at": "2026-11-28T11:59:12Z",
+      "evidence": "verify_tooling gate 58s Windows vs 10.5s Linux; autoloop suite 43.9s vs 8.7s",
+      "run_id": "backend-2gb-proof-20261128"
+    }
+  ],
   "run_id": "backend-2gb-proof-20261128",
-  "summary": "Run autoloop shard gates on the Linux gate host (WSL KhitmeeERPNext /root/gate: venv with pinned dev group + pip nodejs wheel). Windows gates are 5-10x slower and base tooling lacks Windows support (compose, fcntl, CRLF)."
+  "schema": 2,
+  "status": "active",
+  "summary": "Run autoloop shard gates on the Linux gate host (WSL KhitmeeERPNext /root/gate: venv with pinned dev group + pip nodejs wheel). Windows gates are 5-10x slower and base tooling lacks Windows support (compose, fcntl, CRLF).",
+  "theme": "process-tools",
+  "theme_derived": true
 }

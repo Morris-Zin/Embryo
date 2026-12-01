@@ -1,0 +1,44 @@
+{
+  "applies_to": [
+    ".autoloop/**"
+  ],
+  "consolidates": [
+    "L-7e9234b10b8e",
+    "L-f7a5e13f75e2"
+  ],
+  "created_at": "2026-12-01T16:00:00Z",
+  "draft": false,
+  "evidence": "verify_tooling out-of-scope error after manual report_paths merge; all-shards refused: last_green_sha not ancestor; native_accel locked",
+  "guards": [
+    {
+      "proof": {
+        "detail": "tools/autoloop/test_autoloop.py::TestWorkflowMetadata.test_shards_run_trusted_tools_and_only_promote_individual_passes passes (OK)",
+        "tree": "10bacab60a69affa54d7c43bbfe36d575d4ecd07"
+      },
+      "ref": "tools/autoloop/test_autoloop.py::TestWorkflowMetadata.test_shards_run_trusted_tools_and_only_promote_individual_passes",
+      "status": "proven",
+      "type": "process_guard",
+      "why_not": ""
+    }
+  ],
+  "id": "L-bf781e1fef11",
+  "invariant": "The integrated tree contains exactly the gated commits of each shard and nothing else.",
+  "kind": "process",
+  "occurrences": [
+    {
+      "created_at": "2026-11-28T11:59:12Z",
+      "evidence": "verify_tooling out-of-scope error after manual report_paths merge",
+      "run_id": "backend-2gb-proof-20261128"
+    },
+    {
+      "created_at": "2026-11-28T12:56:10Z",
+      "evidence": "all-shards refused: last_green_sha not ancestor; native_accel locked",
+      "run_id": "backend-2gb-proof-20261128"
+    }
+  ],
+  "run_id": "consolidated",
+  "schema": 2,
+  "status": "guarded",
+  "summary": "Integrate shards only by merging each shard's recorded last_green_sha into the integration branch, then run check --all-shards, which verifies ancestry and gates the integrated tree. Never merge un-gated shard heads, never merge the integration branch back into shard branches, and do not contract speculative shards: they block --all-shards.",
+  "theme": "shard-integration"
+}
