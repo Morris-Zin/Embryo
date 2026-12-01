@@ -7,8 +7,12 @@ KERNEL_PREFIX = "tools/verify/kernel/"
 PACKS_PREFIX = "tools/verify/packs/"
 MONEY_TERM = re.compile(r"(?:money|amount|price|rate|balance|debit|credit|profit|valuation|cost)")
 SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+# Deliberately defective canary worlds whose defect IS float money; each must be
+# killed by a law (canary JSON), so the float use is the point, not a bug.
 INTENTIONAL_CANARY_CLASSES = {
     ("tools/verify/packs/toyledger/world.py", "FloatRoundingLedger"),
+    ("tools/verify/packs/erpnext/world_model.py", "FloatValuationWorld"),
+    ("tools/verify/packs/erpnext/gap_defects.py", "FloatProfitRoundingWorld"),
 }
 
 
