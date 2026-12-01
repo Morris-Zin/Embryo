@@ -1,0 +1,1942 @@
+// Khitmee Desktop native Frappe rendering engine.
+#![allow(dead_code)]
+
+use crate::frappe_core::{
+    active_frappe_doctype, live_erp_client, refresh_frappe_form, refresh_frappe_tree,
+    show_frappe_browser, slint_model, PilotState,
+};
+use crate::frappe_report::export::ExportFormat;
+use crate::frappe_report::ReportController;
+use crate::frappe_views::{CalendarMode, FrappeViewMode, FrappeViewsController};
+use crate::frappe_workspace::{WorkspaceController, WorkspaceNavigationTarget};
+use crate::frappe_write::{
+    CommentAssignState, ConfirmActionKind, ConfirmedActionOutcome, DialogFieldSpec,
+    FrappeWriteController,
+};
+use crate::*;
+use chrono::Local;
+use khitmee_erp::report::ReportBuilderRequest;
+use khitmee_erp::workspace::SessionInfo;
+use khitmee_erp::ErpClient;
+use slint::{ComponentHandle, SharedString};
+use std::cell::RefCell;
+use std::env;
+use std::rc::Rc;
+
+pub struct FullDeskControllers {
+    pub workspace: WorkspaceController,
+    pub report: ReportController,
+    pub write: FrappeWriteController,
+    pub views: FrappeViewsController,
+    pub active_doctype: String,
+    pub active_document: String,
+}
+
+impl FullDeskControllers {
+    pub fn new(default_server_url: &str) -> Self {
+        let today = Local::now().date_naive();
+        Self {
+            workspace: WorkspaceController::new(default_server_url),
+            report: ReportController::new("MMK"),
+            write: FrappeWriteController::new(),
+            views: FrappeViewsController::new("Sales Invoice", today),
+            active_doctype: "Sales Invoice".to_owned(),
+            active_document: String::new(),
+        }
+    }
+}
+
+fn active_client(state: &mut PilotState, desk: &FullDeskControllers) -> Option<ErpClient> {
+    if let Some(client) = desk.workspace.client() {
+        if state.erp_client.is_none() {
+            state.erp_client = Some(client.clone());
+        }
+        return Some(client.clone());
+    }
+    live_erp_client(state)
+}
+
+pub fn sync_login_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
+    app.set_login_server_url(desk.workspace.login.server_url.clone().into());
+    app.set_login_username(desk.workspace.login.username.clone().into());
+    app.set_login_password(desk.workspace.login.password.clone().into());
+    app.set_login_remember_server(desk.workspace.login.remember_server);
+    app.set_login_error_message(desk.workspace.login.error_message.clone().into());
+    app.set_login_busy(desk.workspace.login.busy);
+}
+
+pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
+    let snap = desk.workspace.snapshot();
+    app.set_workspace_title(snap.workspace_title.into());
+    app.set_workspace_user_display(snap.user_display.into());
+    app.set_workspace_server_display(snap.server_display.into());
+    app.set_workspace_loading(snap.loading);
+    app.set_workspace_error_message(snap.error_message.into());
+    app.set_workspace_sidebar_items(slint_model(
+        snap.sidebar_items
+            .into_iter()
+            .map(|item| WorkspaceSidebarEntry {
+                name: item.name.into(),
+                label: item.label.into(),
+                module: item.module.into(),
+                active: item.active,
+                indent: item.indent,
+            })
+            .collect(),
+    ));
+    app.set_workspace_shortcuts(slint_model(
+        snap.shortcuts
+            .into_iter()
+            .map(|tile| WorkspaceShortcutTile {
+                label: tile.label.into(),
+                link_to: tile.link_to.into(),
+                shortcut_type: tile.shortcut_type.into(),
+                count_text: tile.count_text.into(),
+                badge_theme: tile.badge_theme.into(),
+                doc_view: tile.doc_view.into(),
+            })
+            .collect(),
+    ));
+    app.set_workspace_number_cards(slint_model(
+        snap.number_cards
+            .into_iter()
+            .map(|card| WorkspaceNumberCardItem {
+                name: card.name.into(),
+                label: card.label.into(),
+                value_text: card.value_text.into(),
+                subtitle: card.subtitle.into(),
+                accent_theme: card.accent_theme.into(),
+                document_type: card.document_type.into(),
+            })
+            .collect(),
+    ));
+    app.set_workspace_link_groups(slint_model(
+        snap.link_groups
+            .into_iter()
+            .map(|group| WorkspaceLinkCardGroup {
+                title: group.title.into(),
+                item_count: group.item_count,
+            })
+            .collect(),
+    ));
+    app.set_workspace_links(slint_model(
+        snap.links
+            .into_iter()
+            .map(|link| WorkspaceLinkEntry {
+                group_index: link.group_index,
+                label: link.label.into(),
+                link_to: link.link_to.into(),
+                link_type: link.link_type.into(),
+                description: link.description.into(),
+            })
+            .collect(),
+    ));
+    app.set_workspace_charts(slint_model(
+        snap.charts
+            .into_iter()
+            .map(|chart| WorkspaceChartCard {
+                chart_name: chart.chart_name.into(),
+                label: chart.label.into(),
+                chart_type: chart.chart_type.into(),
+                summary_text: chart.summary_text.into(),
+                bar_1: chart.bars[0],
+                bar_2: chart.bars[1],
+                bar_3: chart.bars[2],
+                bar_4: chart.bars[3],
+                bar_5: chart.bars[4],
+                bar_6: chart.bars[5],
+            })
+            .collect(),
+    ));
+}
+
+pub fn sync_awesomebar_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
+    app.set_awesomebar_open(desk.workspace.awesomebar.open);
+    app.set_awesomebar_query(desk.workspace.awesomebar.query.clone().into());
+    app.set_awesomebar_searching(desk.workspace.awesomebar.searching);
+    app.set_awesomebar_selected_index(desk.workspace.awesomebar.selected_index as i32);
+    app.set_awesomebar_items(slint_model(
+        desk.workspace
+            .awesomebar_view_models()
+            .into_iter()
+            .map(|item| AwesomebarItem {
+                title: item.title.into(),
+                subtitle: item.subtitle.into(),
+                kind_label: item.kind_label.into(),
+                route_type: item.route_type.into(),
+                doctype: item.doctype.into(),
+                target: item.target.into(),
+                selected: item.selected,
+            })
+            .collect(),
+    ));
+}
+
+pub fn sync_report_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
+    let view = desk.report.project_view();
+    app.set_report_name(view.report_name.into());
+    app.set_report_type(view.report_type.into());
+    app.set_report_meta_subtitle(view.meta_subtitle.into());
+    app.set_report_is_loading(view.is_loading);
+    app.set_report_error_message(view.error_message.into());
+    app.set_report_status_message(view.status_message.into());
+    app.set_report_skip_total_row(view.skip_total_row);
+    app.set_report_sort_column_index(view.sort_column_index);
+    app.set_report_sort_ascending(view.sort_ascending);
+    app.set_report_filters(slint_model(
+        view.filters
+            .into_iter()
+            .map(|f| ReportFilterItem {
+                fieldname: f.fieldname.into(),
+                label: f.label.into(),
+                fieldtype: f.fieldtype.into(),
+                value: f.value.into(),
+                checked: f.checked,
+                mandatory: f.mandatory,
+                options_text: f.options_text.into(),
+            })
+            .collect(),
+    ));
+    app.set_report_summary_cards(slint_model(
+        view.summary_cards
+            .into_iter()
+            .map(|c| ReportSummaryCard {
+                label: c.label.into(),
+                value_text: c.value_text.into(),
+                indicator: c.indicator.into(),
+            })
+            .collect(),
+    ));
+    app.set_report_columns(slint_model(
+        view.columns
+            .into_iter()
+            .map(|col| ReportGridColumn {
+                fieldname: col.fieldname.into(),
+                label: col.label.into(),
+                numeric: col.numeric,
+                width: col.width_px,
+            })
+            .collect(),
+    ));
+    app.set_report_rows(slint_model(
+        view.rows
+            .into_iter()
+            .map(|r| ReportGridRow {
+                row_index: r.row_index,
+                indent: r.indent,
+                is_total: r.is_total,
+                bold: r.bold,
+            })
+            .collect(),
+    ));
+    app.set_report_cells(slint_model(
+        view.cells
+            .into_iter()
+            .map(|c| ReportGridCell {
+                row_index: c.row_index,
+                column_index: c.column_index,
+                text: c.text.into(),
+                numeric: c.numeric,
+                bold: c.bold,
+                indent: c.indent,
+                is_link: c.is_link,
+                link_doctype: c.link_doctype.into(),
+                link_name: c.link_name.into(),
+            })
+            .collect(),
+    ));
+    app.set_report_total_cells(slint_model(
+        view.total_cells
+            .into_iter()
+            .map(|t| ReportTotalCell {
+                column_index: t.column_index,
+                text: t.text.into(),
+                numeric: t.numeric,
+            })
+            .collect(),
+    ));
+}
+
+fn dialog_field_to_slint(spec: &DialogFieldSpec) -> FrappeDialogField {
+    FrappeDialogField {
+        key: spec.key.clone().into(),
+        label: spec.label.clone().into(),
+        value: spec.value.clone().into(),
+        fieldtype: spec.fieldtype.clone().into(),
+        options: spec.options.clone().into(),
+        required: spec.required,
+        checked: spec.checked,
+        read_only: spec.read_only,
+        description: spec.description.clone().into(),
+    }
+}
+
+pub fn sync_write_dialogs_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
+    let ws = &desk.write.state;
+    app.set_link_popup_open(ws.link_popup.open);
+    app.set_link_popup_doctype(ws.link_popup.target_doctype.clone().into());
+    app.set_link_popup_label(ws.link_popup.field_label.clone().into());
+    app.set_link_popup_query(ws.link_popup.query.clone().into());
+    app.set_link_popup_selected_index(ws.link_popup.selected_index as i32);
+    app.set_link_popup_loading(ws.link_popup.loading);
+    app.set_link_popup_options(slint_model(
+        ws.link_popup
+            .options
+            .iter()
+            .map(|o| FrappeLinkOption {
+                value: o.value.clone().into(),
+                description: o.description.clone().into(),
+            })
+            .collect(),
+    ));
+
+    app.set_quick_entry_open(ws.quick_entry.open);
+    app.set_quick_entry_doctype(ws.quick_entry.doctype.clone().into());
+    app.set_quick_entry_error(ws.quick_entry.error_message.clone().into());
+    app.set_quick_entry_busy(ws.quick_entry.busy);
+    app.set_quick_entry_fields(slint_model(
+        ws.quick_entry.fields.iter().map(dialog_field_to_slint).collect(),
+    ));
+
+    app.set_child_modal_open(ws.child_row_modal.open);
+    app.set_child_modal_title(ws.child_row_modal.table_title.clone().into());
+    app.set_child_modal_row_index(ws.child_row_modal.row_index as i32);
+    app.set_child_modal_total_rows(ws.child_row_modal.total_rows as i32);
+    app.set_child_modal_read_only(ws.child_row_modal.read_only);
+    app.set_child_modal_fields(slint_model(
+        ws.child_row_modal
+            .fields
+            .iter()
+            .map(dialog_field_to_slint)
+            .collect(),
+    ));
+
+    app.set_confirm_dialog_open(ws.confirm_dialog.open);
+    app.set_confirm_dialog_title(ws.confirm_dialog.title.clone().into());
+    app.set_confirm_dialog_message(ws.confirm_dialog.message.clone().into());
+    app.set_confirm_dialog_confirm_label(ws.confirm_dialog.confirm_label.clone().into());
+    app.set_confirm_dialog_cancel_label("Cancel".into());
+    app.set_confirm_dialog_action_kind(
+        ws.confirm_dialog
+            .kind
+            .map(|k| k.as_str())
+            .unwrap_or("delete")
+            .into(),
+    );
+    app.set_confirm_dialog_destructive(ws.confirm_dialog.destructive);
+    app.set_confirm_dialog_busy(ws.confirm_dialog.busy);
+
+    app.set_comment_panel_status(ws.collaboration.status_message.clone().into());
+    app.set_comment_panel_busy(ws.collaboration.busy);
+    app.set_comment_panel_comments(slint_model(
+        ws.collaboration
+            .comments
+            .iter()
+            .map(|c| FrappeCommentItem {
+                name: c.name.clone().into(),
+                author: c.owner.clone().into(),
+                content: c.content.clone().into(),
+                timestamp: c.creation.clone().into(),
+            })
+            .collect(),
+    ));
+    app.set_comment_panel_assignments(slint_model(
+        ws.collaboration
+            .assignments
+            .iter()
+            .map(|a| FrappeAssignmentItem {
+                user: a.owner.clone().into(),
+                status: a.status.clone().into(),
+                description: a.description.clone().into(),
+            })
+            .collect(),
+    ));
+    app.set_comment_panel_attachments(slint_model(
+        ws.collaboration
+            .attachments
+            .iter()
+            .map(|a| FrappeAttachmentItem {
+                name: a.name.clone().into(),
+                file_name: a.file_name.clone().into(),
+                file_url: a.file_url.clone().into(),
+                size_text: CommentAssignState::format_file_size(a.file_size).into(),
+                is_private: a.is_private,
+            })
+            .collect(),
+    ));
+}
+
+pub fn sync_views_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
+    let v = &desk.views;
+    app.set_frappe_active_view(v.active_view.as_str().into());
+    app.set_dashboard_status_message(v.dashboard.status_message.clone().into());
+    app.set_dashboard_loading(v.dashboard.loading);
+    app.set_dashboard_number_cards(slint_model(
+        v.dashboard
+            .number_cards
+            .iter()
+            .map(|c| FrappeNumberCard {
+                name: c.name.clone().into(),
+                label: c.label.clone().into(),
+                value: c.value.clone().into(),
+                subtitle: c.subtitle.clone().into(),
+                trend: c.trend.clone().into(),
+                trend_positive: c.trend_positive,
+                accent_index: c.accent_index,
+            })
+            .collect(),
+    ));
+    app.set_dashboard_chart_cards(slint_model(
+        v.dashboard
+            .chart_cards
+            .iter()
+            .map(|c| FrappeChartCard {
+                name: c.name.clone().into(),
+                title: c.title.clone().into(),
+                chart_type: c.chart_type.clone().into(),
+                subtitle: c.subtitle.clone().into(),
+                total_text: c.total_text.clone().into(),
+                points: slint_model(
+                    c.points
+                        .iter()
+                        .map(|p| FrappeChartPoint {
+                            label: p.label.clone().into(),
+                            value_text: p.value_text.clone().into(),
+                            ratio: p.ratio,
+                            color_index: p.color_index,
+                        })
+                        .collect(),
+                ),
+            })
+            .collect(),
+    ));
+
+    app.set_kanban_boards(slint_model(
+        v.kanban
+            .boards
+            .iter()
+            .map(|b| SharedString::from(b.name.as_str()))
+            .collect(),
+    ));
+    app.set_kanban_active_board(v.kanban.active_board_name.clone().into());
+    app.set_kanban_status_message(v.kanban.status_message.clone().into());
+    app.set_kanban_loading(v.kanban.loading);
+    app.set_kanban_columns(slint_model(
+        v.kanban
+            .columns
+            .iter()
+            .map(|col| FrappeKanbanColumn {
+                name: col.name.clone().into(),
+                title: col.title.clone().into(),
+                indicator: col.indicator.clone().into(),
+                count_text: col.count_text.clone().into(),
+                cards: slint_model(
+                    col.cards
+                        .iter()
+                        .map(|card| FrappeKanbanCard {
+                            name: card.name.clone().into(),
+                            title: card.title.clone().into(),
+                            subtitle: card.subtitle.clone().into(),
+                            meta: card.meta.clone().into(),
+                            badge: card.badge.clone().into(),
+                            badge_theme: card.badge_theme.clone().into(),
+                            column_name: card.column_name.clone().into(),
+                            can_move_left: card.can_move_left,
+                            can_move_right: card.can_move_right,
+                            left_column: card.left_column.clone().into(),
+                            right_column: card.right_column.clone().into(),
+                        })
+                        .collect(),
+                ),
+            })
+            .collect(),
+    ));
+
+    app.set_calendar_period_label(v.calendar.period_label.clone().into());
+    app.set_calendar_view_mode(v.calendar.mode.as_str().into());
+    app.set_calendar_status_message(v.calendar.status_message.clone().into());
+    app.set_calendar_loading(v.calendar.loading);
+    app.set_calendar_cells(slint_model(
+        v.calendar
+            .cells
+            .iter()
+            .map(|cell| FrappeCalendarCell {
+                date_iso: cell.date_iso.clone().into(),
+                day_number: cell.day_number.clone().into(),
+                in_current_month: cell.in_current_month,
+                is_today: cell.is_today,
+                row: cell.row,
+                col: cell.col,
+                overflow_text: cell.overflow_text.clone().into(),
+                events: slint_model(
+                    cell.events
+                        .iter()
+                        .map(|ev| FrappeCalendarEventPill {
+                            id: ev.id.clone().into(),
+                            title: ev.title.clone().into(),
+                            time_label: ev.time_label.clone().into(),
+                            color_theme: ev.color_theme.clone().into(),
+                        })
+                        .collect(),
+                ),
+            })
+            .collect(),
+    ));
+
+    app.set_print_formats(slint_model(
+        v.print_preview
+            .print_formats
+            .iter()
+            .map(|f| SharedString::from(f.name.as_str()))
+            .collect(),
+    ));
+    app.set_print_active_format(v.print_preview.active_print_format.clone().into());
+    app.set_print_include_letterhead(v.print_preview.include_letterhead);
+    app.set_print_letterheads(slint_model(
+        v.print_preview
+            .letterheads
+            .iter()
+            .map(|lh| SharedString::from(lh.name.as_str()))
+            .collect(),
+    ));
+    app.set_print_active_letterhead(v.print_preview.active_letterhead.clone().into());
+    app.set_print_status_message(v.print_preview.status_message.clone().into());
+    app.set_print_status_is_error(v.print_preview.status_is_error);
+    app.set_print_loading(v.print_preview.loading);
+    app.set_print_preview_blocks(slint_model(
+        v.print_preview
+            .preview_blocks
+            .iter()
+            .map(|b| FrappePrintBlock {
+                kind: b.kind.clone().into(),
+                label: b.label.clone().into(),
+                text: b.text.clone().into(),
+                secondary: b.secondary.clone().into(),
+                col1: b.col1.clone().into(),
+                col2: b.col2.clone().into(),
+                col3: b.col3.clone().into(),
+                col4: b.col4.clone().into(),
+            })
+            .collect(),
+    ));
+}
+
+fn select_or_push_doctype(state: &mut PilotState, doctype: &str) {
+    if let Some(idx) = state.frappe_doctypes.iter().position(|d| d == doctype) {
+        state.frappe_active_doctype = idx;
+    } else {
+        state.frappe_doctypes.push(doctype.to_owned());
+        state.frappe_active_doctype = state.frappe_doctypes.len() - 1;
+    }
+    state.frappe_filter.clear();
+    state.frappe_filters.clear();
+    state.frappe_filter_signature.clear();
+}
+
+pub fn dispatch_navigation_target(
+    app: &AppWindow,
+    state: &mut PilotState,
+    desk: &mut FullDeskControllers,
+    target: WorkspaceNavigationTarget,
+) {
+    match target {
+        WorkspaceNavigationTarget::Workspace { name } => {
+            let _ = desk.workspace.select_workspace(&name);
+            sync_workspace_to_ui(app, desk);
+            app.set_current_screen(9);
+        }
+        WorkspaceNavigationTarget::DocTypeList { doctype, view } => {
+            desk.active_doctype = doctype.clone();
+            select_or_push_doctype(state, &doctype);
+            match view.as_deref().map(|s| s.to_ascii_lowercase()).as_deref() {
+                Some("tree") => {
+                    show_frappe_browser(app, state);
+                }
+                Some("report") => {
+                    if let Some(client) = active_client(state, desk) {
+                        let req = ReportBuilderRequest::new(doctype.clone(), vec!["name".into()]);
+                        let _ = desk.report.open_report_builder(&client, req);
+                        sync_report_to_ui(app, desk);
+                    }
+                    app.set_current_screen(10);
+                }
+                Some("dashboard") => {
+                    let client = active_client(state, desk);
+                    let _ = desk
+                        .views
+                        .switch_view(FrappeViewMode::Dashboard, &doctype, client.as_ref());
+                    sync_views_to_ui(app, desk);
+                    app.set_current_screen(11);
+                }
+                Some("kanban") => {
+                    let client = active_client(state, desk);
+                    let _ = desk
+                        .views
+                        .switch_view(FrappeViewMode::Kanban, &doctype, client.as_ref());
+                    sync_views_to_ui(app, desk);
+                    app.set_current_screen(12);
+                }
+                Some("calendar") => {
+                    let client = active_client(state, desk);
+                    let _ = desk
+                        .views
+                        .switch_view(FrappeViewMode::Calendar, &doctype, client.as_ref());
+                    sync_views_to_ui(app, desk);
+                    app.set_current_screen(13);
+                }
+                _ => {
+                    show_frappe_browser(app, state);
+                }
+            }
+        }
+        WorkspaceNavigationTarget::DocTypeTree { doctype } => {
+            desk.active_doctype = doctype.clone();
+            select_or_push_doctype(state, &doctype);
+            show_frappe_browser(app, state);
+        }
+        WorkspaceNavigationTarget::DocumentForm { doctype, name } => {
+            desk.active_doctype = doctype.clone();
+            desk.active_document = name.clone();
+            select_or_push_doctype(state, &doctype);
+            state.frappe_form_dirty = false;
+            refresh_frappe_form(app, state, &name);
+            app.set_current_screen(6);
+        }
+        WorkspaceNavigationTarget::Report { report_name } => {
+            if let Some(client) = active_client(state, desk) {
+                let _ = desk.report.open_query_report(&client, &report_name);
+                sync_report_to_ui(app, desk);
+            }
+            app.set_current_screen(10);
+        }
+        WorkspaceNavigationTarget::Dashboard { dashboard_name } => {
+            let client = active_client(state, desk);
+            let _ = desk
+                .views
+                .switch_view(FrappeViewMode::Dashboard, &dashboard_name, client.as_ref());
+            sync_views_to_ui(app, desk);
+            app.set_current_screen(11);
+        }
+        WorkspaceNavigationTarget::Page { page_name } => {
+            app.set_status_text(format!("Page navigation: {page_name}").into());
+        }
+        WorkspaceNavigationTarget::ExternalUrl { url } => {
+            app.set_status_text(format!("External URL: {url}").into());
+        }
+    }
+}
+
+pub fn resolve_initial_screen_and_bootstrap(
+    app: &AppWindow,
+    state: &Rc<RefCell<PilotState>>,
+    desk: &Rc<RefCell<FullDeskControllers>>,
+) -> i32 {
+    let explicit = env::var("KHITMEE_INITIAL_SCREEN").ok();
+    let has_warehouse = env::var("KHITMEE_ERP_WAREHOUSE").is_ok();
+    let env_url = env::var("KHITMEE_ERP_URL").ok().filter(|s| !s.trim().is_empty());
+    let env_user = env::var("KHITMEE_ERP_USER")
+        .or_else(|_| env::var("KHITMEE_ERP_USERNAME"))
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    let env_pass = env::var("KHITMEE_ERP_PASS")
+        .or_else(|_| env::var("KHITMEE_ERP_PASSWORD"))
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+
+    let screen = match explicit.as_deref() {
+        Some("sales") | Some("0") => 0,
+        Some("stock-transfer") | Some("transfer") | Some("1") => 1,
+        Some("invoice-list") | Some("invoices") | Some("2") => 2,
+        Some("invoice-detail") | Some("invoice") | Some("3") => 3,
+        Some("item-search") | Some("4") => 4,
+        Some("frappe-list") | Some("5") => 5,
+        Some("frappe-form") | Some("6") => 6,
+        Some("frappe-tree") | Some("7") => 7,
+        Some("login") | Some("frappe-login") | Some("8") => 8,
+        Some("workspace") | Some("frappe-workspace") | Some("home") | Some("9") => 9,
+        Some("report") | Some("frappe-report") | Some("10") => 10,
+        Some("dashboard") | Some("frappe-dashboard") | Some("11") => 11,
+        Some("kanban") | Some("frappe-kanban") | Some("12") => 12,
+        Some("calendar") | Some("frappe-calendar") | Some("13") => 13,
+        Some("print") | Some("frappe-print") | Some("14") => 14,
+        None => {
+            if has_warehouse {
+                0
+            } else if env_user.is_some() && env_pass.is_some() {
+                9
+            } else {
+                8
+            }
+        }
+        _ => 0,
+    };
+
+    {
+        let mut desk_ref = desk.borrow_mut();
+        if let Some(url) = env_url.clone() {
+            desk_ref.workspace.login.server_url = url;
+        }
+        if let Some(user) = env_user.clone() {
+            desk_ref.workspace.login.username = user;
+        }
+        if let Some(pass) = env_pass.clone() {
+            desk_ref.workspace.login.password = pass;
+        }
+
+        if screen >= 9 {
+            let mut state_ref = state.borrow_mut();
+            if let Some(client) = live_erp_client(&mut state_ref) {
+                let server = desk_ref.workspace.login.server_url.clone();
+                let user = desk_ref.workspace.login.username.clone();
+                desk_ref.workspace.attach_authenticated_client(
+                    client,
+                    SessionInfo {
+                        base_url: server,
+                        user: if user.is_empty() {
+                            "Administrator".into()
+                        } else {
+                            user
+                        },
+                        full_name: None,
+                        authenticated: true,
+                    },
+                );
+            } else if env_user.is_some() && env_pass.is_some() {
+                let _ = desk_ref.workspace.submit_login();
+                if let Some(c) = desk_ref.workspace.client().cloned() {
+                    state_ref.erp_client = Some(c);
+                }
+            }
+        }
+
+        sync_login_to_ui(app, &desk_ref);
+        sync_workspace_to_ui(app, &desk_ref);
+        sync_awesomebar_to_ui(app, &desk_ref);
+        sync_report_to_ui(app, &desk_ref);
+        sync_write_dialogs_to_ui(app, &desk_ref);
+        sync_views_to_ui(app, &desk_ref);
+    }
+
+    let mut state_ref = state.borrow_mut();
+    let mut desk_ref = desk.borrow_mut();
+    match screen {
+        9 => {
+            let _ = desk_ref.workspace.load_sidebar();
+            if !desk_ref.workspace.workspace.active_workspace.is_empty() {
+                let active = desk_ref.workspace.workspace.active_workspace.clone();
+                let _ = desk_ref.workspace.select_workspace(&active);
+            }
+            sync_workspace_to_ui(app, &desk_ref);
+        }
+        10 => {
+            let report_name = env::var("KHITMEE_REPORT_NAME")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "General Ledger".to_owned());
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let _ = desk_ref.report.open_query_report(&client, &report_name);
+                sync_report_to_ui(app, &desk_ref);
+            }
+        }
+        11 => {
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let client = active_client(&mut state_ref, &desk_ref);
+            let _ = desk_ref
+                .views
+                .switch_view(FrappeViewMode::Dashboard, &doctype, client.as_ref());
+            sync_views_to_ui(app, &desk_ref);
+        }
+        12 => {
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let client = active_client(&mut state_ref, &desk_ref);
+            let _ = desk_ref
+                .views
+                .switch_view(FrappeViewMode::Kanban, &doctype, client.as_ref());
+            sync_views_to_ui(app, &desk_ref);
+        }
+        13 => {
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let client = active_client(&mut state_ref, &desk_ref);
+            let _ = desk_ref
+                .views
+                .switch_view(FrappeViewMode::Calendar, &doctype, client.as_ref());
+            sync_views_to_ui(app, &desk_ref);
+        }
+        14 => {
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let docname = env::var("KHITMEE_FRAPPE_DOCUMENT")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_default();
+            let client = active_client(&mut state_ref, &desk_ref);
+            let _ = desk_ref
+                .views
+                .open_print_preview(&doctype, &docname, client.as_ref());
+            sync_views_to_ui(app, &desk_ref);
+        }
+        _ => {}
+    }
+
+    screen
+}
+
+pub fn bind_full_desk_callbacks(
+    app: &AppWindow,
+    state: &Rc<RefCell<PilotState>>,
+    desk: &Rc<RefCell<FullDeskControllers>>,
+) {
+    // --- Shard 1: Login ---
+    app.on_login_server_url_edited({
+        let desk = desk.clone();
+        move |val| {
+            desk.borrow_mut().workspace.login.server_url = val.to_string();
+        }
+    });
+    app.on_login_username_edited({
+        let desk = desk.clone();
+        move |val| {
+            desk.borrow_mut().workspace.login.username = val.to_string();
+        }
+    });
+    app.on_login_password_edited({
+        let desk = desk.clone();
+        move |val| {
+            desk.borrow_mut().workspace.login.password = val.to_string();
+        }
+    });
+    app.on_login_remember_toggled({
+        let desk = desk.clone();
+        move |val| {
+            desk.borrow_mut().workspace.login.remember_server = val;
+        }
+    });
+    app.on_login_submitted({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            desk_ref.workspace.login.server_url = app.get_login_server_url().to_string();
+            desk_ref.workspace.login.username = app.get_login_username().to_string();
+            desk_ref.workspace.login.password = app.get_login_password().to_string();
+            desk_ref.workspace.login.remember_server = app.get_login_remember_server();
+            match desk_ref.workspace.submit_login() {
+                Ok(_session) => {
+                    if let Some(c) = desk_ref.workspace.client().cloned() {
+                        state.borrow_mut().erp_client = Some(c);
+                    }
+                    let _ = desk_ref.workspace.load_sidebar();
+                    if !desk_ref.workspace.workspace.active_workspace.is_empty() {
+                        let active = desk_ref.workspace.workspace.active_workspace.clone();
+                        let _ = desk_ref.workspace.select_workspace(&active);
+                    }
+                    sync_login_to_ui(&app, &desk_ref);
+                    sync_workspace_to_ui(&app, &desk_ref);
+                    app.set_current_screen(9);
+                }
+                Err(_) => {
+                    sync_login_to_ui(&app, &desk_ref);
+                }
+            }
+        }
+    });
+
+    // --- Shard 1: Workspace & Awesomebar ---
+    app.on_workspace_selected({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move |name| {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            let _ = desk_ref.workspace.select_workspace(name.as_str());
+            sync_workspace_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_workspace_refresh_clicked({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            let _ = desk_ref.workspace.refresh_current_workspace();
+            sync_workspace_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_workspace_logout_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            let _ = desk_ref.workspace.logout();
+            state.borrow_mut().erp_client = None;
+            sync_login_to_ui(&app, &desk_ref);
+            app.set_current_screen(8);
+        }
+    });
+    app.on_workspace_shortcut_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |shortcut_type, link_to, doc_view| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let target = desk_ref.workspace.handle_shortcut_click(
+                shortcut_type.as_str(),
+                link_to.as_str(),
+                doc_view.as_str(),
+            );
+            dispatch_navigation_target(&app, &mut state_ref, &mut desk_ref, target);
+        }
+    });
+    app.on_workspace_link_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |link_type, link_to| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let target = desk_ref
+                .workspace
+                .handle_link_click(link_type.as_str(), link_to.as_str());
+            dispatch_navigation_target(&app, &mut state_ref, &mut desk_ref, target);
+        }
+    });
+    app.on_workspace_number_card_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |name, doctype| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let target = desk_ref
+                .workspace
+                .handle_number_card_click(name.as_str(), doctype.as_str());
+            dispatch_navigation_target(&app, &mut state_ref, &mut desk_ref, target);
+        }
+    });
+    app.on_workspace_chart_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |chart_name| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let target = desk_ref.workspace.handle_chart_click(chart_name.as_str());
+            dispatch_navigation_target(&app, &mut state_ref, &mut desk_ref, target);
+        }
+    });
+    app.on_awesomebar_open_requested({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            desk_ref.workspace.open_awesomebar();
+            sync_awesomebar_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_awesomebar_close_requested({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            desk_ref.workspace.close_awesomebar();
+            sync_awesomebar_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_awesomebar_query_edited({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move |query| {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            let _ = desk_ref.workspace.query_awesomebar(query.as_str());
+            sync_awesomebar_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_awesomebar_move_selection({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move |delta| {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            desk_ref.workspace.move_awesomebar_selection(delta);
+            sync_awesomebar_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_awesomebar_activate_selected({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            if let Some(target) = desk_ref.workspace.activate_awesomebar(None) {
+                sync_awesomebar_to_ui(&app, &desk_ref);
+                dispatch_navigation_target(&app, &mut state_ref, &mut desk_ref, target);
+            }
+        }
+    });
+    app.on_awesomebar_item_activated({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |idx| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            if idx >= 0 {
+                if let Some(target) = desk_ref.workspace.activate_awesomebar(Some(idx as usize)) {
+                    sync_awesomebar_to_ui(&app, &desk_ref);
+                    dispatch_navigation_target(&app, &mut state_ref, &mut desk_ref, target);
+                }
+            }
+        }
+    });
+
+    // --- Shard 2: Reports ---
+    app.on_report_refresh_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let _ = desk_ref.report.run_active_report(&client, true);
+                sync_report_to_ui(&app, &desk_ref);
+            }
+        }
+    });
+    app.on_report_run_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let _ = desk_ref.report.run_active_report(&client, false);
+                sync_report_to_ui(&app, &desk_ref);
+            }
+        }
+    });
+    app.on_report_clear_filters_clicked({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            desk_ref.report.clear_filters();
+            sync_report_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_report_filter_edited({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move |key, val| {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            desk_ref.report.set_filter_value(key.as_str(), val.to_string());
+            sync_report_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_report_filter_accepted({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |key, val| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            desk_ref.report.set_filter_value(key.as_str(), val.to_string());
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let _ = desk_ref.report.run_active_report(&client, false);
+            }
+            sync_report_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_report_filter_toggled({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move |key, checked| {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            desk_ref.report.toggle_filter_check(key.as_str(), checked);
+            sync_report_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_report_filter_select_clicked({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move |key| {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            let _ = desk_ref.report.cycle_select_filter(key.as_str());
+            sync_report_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_report_sort_column({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move |col_idx| {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            if col_idx >= 0 {
+                desk_ref.report.toggle_sort(col_idx as usize);
+                sync_report_to_ui(&app, &desk_ref);
+            }
+        }
+    });
+    app.on_report_export_csv_clicked({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            let _ = desk_ref.report.export_current(ExportFormat::Csv, None);
+            sync_report_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_report_export_xlsx_clicked({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            let _ = desk_ref.report.export_current(ExportFormat::ExcelTsv, None);
+            sync_report_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_report_cell_link_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |dt, name| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            dispatch_navigation_target(
+                &app,
+                &mut state_ref,
+                &mut desk_ref,
+                WorkspaceNavigationTarget::DocumentForm {
+                    doctype: dt.to_string(),
+                    name: name.to_string(),
+                },
+            );
+        }
+    });
+    app.on_report_switch_view_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            show_frappe_browser(&app, &mut state_ref);
+        }
+    });
+    app.on_report_print_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let report_name = desk_ref.report.state().report_name.clone();
+            let client = active_client(&mut state_ref, &desk_ref);
+            let _ = desk_ref
+                .views
+                .open_print_preview("Report", &report_name, client.as_ref());
+            sync_views_to_ui(&app, &desk_ref);
+            app.set_current_screen(14);
+        }
+    });
+
+    // --- Shard 3: Write Path Dialogs & Collaboration ---
+    app.on_link_popup_query_edited({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |query| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let field_key = desk_ref.write.state.link_popup.field_key.clone();
+                let field_label = desk_ref.write.state.link_popup.field_label.clone();
+                let target_dt = desk_ref.write.state.link_popup.target_doctype.clone();
+                let _ = desk_ref.write.trigger_link_search(
+                    &client,
+                    &field_key,
+                    &field_label,
+                    &target_dt,
+                    query.as_str(),
+                    None,
+                );
+                sync_write_dialogs_to_ui(&app, &desk_ref);
+            }
+        }
+    });
+    app.on_link_popup_option_selected({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move |value| {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            if let Some((key, chosen)) = desk_ref.write.select_link_option(value.as_str()) {
+                if desk_ref.write.state.quick_entry.open {
+                    desk_ref.write.edit_quick_entry_field(&key, &chosen);
+                }
+            }
+            sync_write_dialogs_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_link_popup_dismissed({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            desk_ref.write.dismiss_link_popup();
+            sync_write_dialogs_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_quick_entry_field_edited({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move |key, val| {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            desk_ref.write.edit_quick_entry_field(key.as_str(), val.as_str());
+            sync_write_dialogs_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_quick_entry_link_search_requested({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |key, target_dt| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let _ = desk_ref.write.trigger_link_search(
+                    &client,
+                    key.as_str(),
+                    key.as_str(),
+                    target_dt.as_str(),
+                    "",
+                    None,
+                );
+                sync_write_dialogs_to_ui(&app, &desk_ref);
+            }
+        }
+    });
+    app.on_quick_entry_save_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                if let Ok(saved) = desk_ref.write.save_quick_entry(&client) {
+                    let name = saved
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_owned();
+                    sync_write_dialogs_to_ui(&app, &desk_ref);
+                    if !name.is_empty() {
+                        refresh_frappe_form(&app, &mut state_ref, &name);
+                        app.set_current_screen(6);
+                    }
+                } else {
+                    sync_write_dialogs_to_ui(&app, &desk_ref);
+                }
+            }
+        }
+    });
+    app.on_quick_entry_edit_full_form_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            if let Some(draft) = desk_ref.write.promote_quick_entry_to_full_form() {
+                state_ref.frappe_current_document_payload = Some(draft);
+                state_ref.frappe_form_dirty = true;
+                sync_write_dialogs_to_ui(&app, &desk_ref);
+                app.set_current_screen(6);
+                refresh_frappe_form(&app, &mut state_ref, "");
+            }
+        }
+    });
+    app.on_quick_entry_cancelled({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            desk_ref.write.state.quick_entry.close();
+            sync_write_dialogs_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_child_modal_closed({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            desk_ref.write.state.child_row_modal.close();
+            sync_write_dialogs_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_child_modal_field_edited({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |key, val| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
+                desk_ref.write.edit_child_row_field(doc, key.as_str(), val.as_str());
+                state_ref.frappe_form_dirty = true;
+            }
+            sync_write_dialogs_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_child_modal_add_row_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let meta = state_ref.frappe_metadata.get(&doctype).cloned();
+            if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
+                desk_ref.write.add_child_row_in_modal(doc, meta.as_ref());
+                state_ref.frappe_form_dirty = true;
+            }
+            sync_write_dialogs_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_child_modal_duplicate_row_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let meta = state_ref.frappe_metadata.get(&doctype).cloned();
+            if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
+                desk_ref
+                    .write
+                    .duplicate_child_row_in_modal(doc, meta.as_ref());
+                state_ref.frappe_form_dirty = true;
+            }
+            sync_write_dialogs_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_child_modal_delete_row_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let meta = state_ref.frappe_metadata.get(&doctype).cloned();
+            if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
+                desk_ref.write.delete_child_row_in_modal(doc, meta.as_ref());
+                state_ref.frappe_form_dirty = true;
+            }
+            sync_write_dialogs_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_child_modal_move_row_up({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let meta = state_ref.frappe_metadata.get(&doctype).cloned();
+            if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
+                desk_ref
+                    .write
+                    .move_child_row_in_modal(doc, -1, meta.as_ref());
+                state_ref.frappe_form_dirty = true;
+            }
+            sync_write_dialogs_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_child_modal_move_row_down({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let meta = state_ref.frappe_metadata.get(&doctype).cloned();
+            if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
+                desk_ref
+                    .write
+                    .move_child_row_in_modal(doc, 1, meta.as_ref());
+                state_ref.frappe_form_dirty = true;
+            }
+            sync_write_dialogs_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_child_modal_navigate_row({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |delta| {
+            let app = app.unwrap();
+            let state_ref = state.borrow();
+            let mut desk_ref = desk.borrow_mut();
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let meta = state_ref.frappe_metadata.get(&doctype);
+            if let Some(doc) = state_ref.frappe_current_document_payload.as_ref() {
+                let current = desk_ref.write.state.child_row_modal.row_index as i32;
+                let total = desk_ref.write.state.child_row_modal.total_rows as i32;
+                if total > 0 {
+                    let target = (current + delta).clamp(0, total - 1) as usize;
+                    desk_ref.write.navigate_child_row_in_modal(doc, target, meta);
+                }
+            }
+            sync_write_dialogs_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_confirm_dialog_cancelled({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            desk_ref.write.state.confirm_dialog.close();
+            sync_write_dialogs_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_confirm_dialog_confirmed({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |kind_str| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            if let Some(kind) = ConfirmActionKind::from_action_str(kind_str.as_str()) {
+                desk_ref.write.state.confirm_dialog.kind = Some(kind);
+            }
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let meta = state_ref.frappe_metadata.get(&doctype).cloned();
+            let current_doc = state_ref.frappe_current_document_payload.clone();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                if let Ok(outcome) = desk_ref.write.execute_confirmed_action(
+                    &client,
+                    current_doc.as_ref(),
+                ) {
+                    sync_write_dialogs_to_ui(&app, &desk_ref);
+                    match outcome {
+                        ConfirmedActionOutcome::Deleted { .. } => {
+                            show_frappe_browser(&app, &mut state_ref);
+                        }
+                        ConfirmedActionOutcome::Cancelled { name, .. } => {
+                            refresh_frappe_form(&app, &mut state_ref, &name);
+                        }
+                        ConfirmedActionOutcome::Amended { doc } => {
+                            state_ref.frappe_current_document_payload = Some(doc);
+                            state_ref.frappe_form_dirty = true;
+                            refresh_frappe_form(&app, &mut state_ref, "");
+                        }
+                    }
+                } else {
+                    sync_write_dialogs_to_ui(&app, &desk_ref);
+                }
+            }
+        }
+    });
+    app.on_comment_panel_add_comment({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |text| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let docname = state_ref.frappe_current_document.clone();
+            let user_name = desk_ref.workspace.login.user_display_name();
+            let user_email = desk_ref.workspace.login.username.clone();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let _ = desk_ref.write.submit_comment(
+                    &client,
+                    &doctype,
+                    &docname,
+                    text.as_str(),
+                    &user_email,
+                    &user_name,
+                );
+                sync_write_dialogs_to_ui(&app, &desk_ref);
+            }
+        }
+    });
+    app.on_comment_panel_add_assignment({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |user, desc| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let docname = state_ref.frappe_current_document.clone();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let _ = desk_ref
+                    .write
+                    .assign_user(&client, &doctype, &docname, user.as_str(), desc.as_str());
+                sync_write_dialogs_to_ui(&app, &desk_ref);
+            }
+        }
+    });
+    app.on_comment_panel_remove_assignment({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |user| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let docname = state_ref.frappe_current_document.clone();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let _ = desk_ref
+                    .write
+                    .unassign_user(&client, &doctype, &docname, user.as_str());
+                sync_write_dialogs_to_ui(&app, &desk_ref);
+            }
+        }
+    });
+    app.on_comment_panel_attach_file({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |path, is_private| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let docname = state_ref.frappe_current_document.clone();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let _ = desk_ref.write.attach_local_file(
+                    &client,
+                    &doctype,
+                    &docname,
+                    std::path::Path::new(path.as_str()),
+                    is_private,
+                );
+                sync_write_dialogs_to_ui(&app, &desk_ref);
+            }
+        }
+    });
+    app.on_comment_panel_refresh_attachments({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let docname = state_ref.frappe_current_document.clone();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let _ = desk_ref.write.refresh_attachments(&client, &doctype, &docname);
+                sync_write_dialogs_to_ui(&app, &desk_ref);
+            }
+        }
+    });
+
+    // --- Shard 4: View Switcher, Dashboard, Kanban, Calendar, Print Preview ---
+    app.on_frappe_view_selected({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |view_str| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let mode = FrappeViewMode::from_str(view_str.as_str());
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            match mode {
+                FrappeViewMode::List => {
+                    desk_ref.views.active_view = FrappeViewMode::List;
+                    desk_ref.views.active_doctype = doctype;
+                    sync_views_to_ui(&app, &desk_ref);
+                    show_frappe_browser(&app, &mut state_ref);
+                }
+                FrappeViewMode::Report => {
+                    desk_ref.views.active_view = FrappeViewMode::Report;
+                    desk_ref.views.active_doctype = doctype.clone();
+                    if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                        let req = ReportBuilderRequest::new(doctype, vec!["name".into()]);
+                        let _ = desk_ref.report.open_report_builder(&client, req);
+                        sync_report_to_ui(&app, &desk_ref);
+                    }
+                    sync_views_to_ui(&app, &desk_ref);
+                    app.set_current_screen(10);
+                }
+                FrappeViewMode::Dashboard | FrappeViewMode::Kanban | FrappeViewMode::Calendar => {
+                    let client = active_client(&mut state_ref, &desk_ref);
+                    let _ = desk_ref.views.switch_view(mode, &doctype, client.as_ref());
+                    sync_views_to_ui(&app, &desk_ref);
+                    app.set_current_screen(mode.screen_id());
+                }
+                FrappeViewMode::PrintPreview => {
+                    let docname = state_ref.frappe_current_document.clone();
+                    let client = active_client(&mut state_ref, &desk_ref);
+                    let _ = desk_ref
+                        .views
+                        .open_print_preview(&doctype, &docname, client.as_ref());
+                    sync_views_to_ui(&app, &desk_ref);
+                    app.set_current_screen(14);
+                }
+            }
+        }
+    });
+    app.on_frappe_open_print_preview({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let docname = state_ref.frappe_current_document.clone();
+            let client = active_client(&mut state_ref, &desk_ref);
+            let _ = desk_ref
+                .views
+                .open_print_preview(&doctype, &docname, client.as_ref());
+            sync_views_to_ui(&app, &desk_ref);
+            app.set_current_screen(14);
+        }
+    });
+    app.on_dashboard_refresh_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let doctype = desk_ref.views.active_doctype.clone();
+            let client = active_client(&mut state_ref, &desk_ref);
+            let _ = desk_ref
+                .views
+                .switch_view(FrappeViewMode::Dashboard, &doctype, client.as_ref());
+            sync_views_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_dashboard_card_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |dt| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            if !dt.is_empty() {
+                dispatch_navigation_target(
+                    &app,
+                    &mut state_ref,
+                    &mut desk_ref,
+                    WorkspaceNavigationTarget::DocTypeList {
+                        doctype: dt.to_string(),
+                        view: None,
+                    },
+                );
+            }
+        }
+    });
+    app.on_kanban_board_selected({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move |board| {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            desk_ref.views.kanban.select_board(board.as_str());
+            sync_views_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_kanban_card_opened({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |name| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let dt = desk_ref.views.active_doctype.clone();
+            dispatch_navigation_target(
+                &app,
+                &mut state_ref,
+                &mut desk_ref,
+                WorkspaceNavigationTarget::DocumentForm {
+                    doctype: dt,
+                    name: name.to_string(),
+                },
+            );
+        }
+    });
+    app.on_kanban_card_moved({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |name, from_col, to_col| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let client = active_client(&mut state_ref, &desk_ref);
+            let _ = desk_ref.views.move_kanban_card(
+                client.as_ref(),
+                name.as_str(),
+                from_col.as_str(),
+                to_col.as_str(),
+            );
+            sync_views_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_kanban_refresh_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let doctype = desk_ref.views.active_doctype.clone();
+            let client = active_client(&mut state_ref, &desk_ref);
+            let _ = desk_ref
+                .views
+                .switch_view(FrappeViewMode::Kanban, &doctype, client.as_ref());
+            sync_views_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_calendar_prev_period({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            desk_ref.views.calendar.prev_period();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let _ = desk_ref.views.calendar.load_from_erp(&client);
+            }
+            sync_views_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_calendar_next_period({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            desk_ref.views.calendar.next_period();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let _ = desk_ref.views.calendar.load_from_erp(&client);
+            }
+            sync_views_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_calendar_today_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            desk_ref.views.calendar.go_today();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let _ = desk_ref.views.calendar.load_from_erp(&client);
+            }
+            sync_views_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_calendar_mode_changed({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |mode_str| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let mode = CalendarMode::from_str(mode_str.as_str());
+            desk_ref.views.calendar.set_mode(mode);
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let _ = desk_ref.views.calendar.load_from_erp(&client);
+            }
+            sync_views_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_calendar_event_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |name| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let dt = desk_ref.views.active_doctype.clone();
+            dispatch_navigation_target(
+                &app,
+                &mut state_ref,
+                &mut desk_ref,
+                WorkspaceNavigationTarget::DocumentForm {
+                    doctype: dt,
+                    name: name.to_string(),
+                },
+            );
+        }
+    });
+    app.on_calendar_refresh_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let _ = desk_ref.views.calendar.load_from_erp(&client);
+                sync_views_to_ui(&app, &desk_ref);
+            }
+        }
+    });
+    app.on_print_preview_close_clicked({
+        let app = app.as_weak();
+        move || {
+            let app = app.unwrap();
+            app.set_current_screen(6);
+        }
+    });
+    app.on_print_format_changed({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |fmt| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            desk_ref.views.print_preview.active_print_format = fmt.to_string();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let _ = desk_ref.views.print_preview.refresh_preview(&client);
+                sync_views_to_ui(&app, &desk_ref);
+            }
+        }
+    });
+    app.on_print_letterhead_toggled({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |include| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            desk_ref.views.print_preview.include_letterhead = include;
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let _ = desk_ref.views.print_preview.refresh_preview(&client);
+                sync_views_to_ui(&app, &desk_ref);
+            }
+        }
+    });
+    app.on_print_letterhead_selected({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |lh| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            desk_ref.views.print_preview.active_letterhead = lh.to_string();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let _ = desk_ref.views.print_preview.refresh_preview(&client);
+                sync_views_to_ui(&app, &desk_ref);
+            }
+        }
+    });
+    app.on_print_save_pdf_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let _ = desk_ref.views.save_current_print_pdf(&client, None);
+                sync_views_to_ui(&app, &desk_ref);
+            }
+        }
+    });
+    app.on_print_to_printer_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let _ = desk_ref.views.print_current_document(&client, None);
+                sync_views_to_ui(&app, &desk_ref);
+            }
+        }
+    });
+    app.on_print_refresh_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let _ = desk_ref.views.print_preview.refresh_preview(&client);
+                sync_views_to_ui(&app, &desk_ref);
+            }
+        }
+    });
+}

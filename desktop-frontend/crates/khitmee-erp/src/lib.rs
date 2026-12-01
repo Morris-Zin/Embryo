@@ -1,3 +1,8 @@
+pub mod report;
+pub mod views;
+pub mod workspace;
+pub mod write_path;
+
 use reqwest::blocking::Client;
 use serde_json::{json, Value};
 use std::error::Error;
@@ -5,7 +10,7 @@ use std::sync::{Arc, RwLock};
 use std::fmt::{Display, Formatter};
 
 #[derive(Debug)]
-pub struct ErpError(String);
+pub struct ErpError(pub String);
 
 impl Display for ErpError {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
@@ -15,7 +20,7 @@ impl Display for ErpError {
 
 impl Error for ErpError {}
 
-type ErpResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
+pub type ErpResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 #[derive(Clone)]
 pub struct ErpClient {
@@ -73,12 +78,24 @@ impl ErpClient {
         })
     }
 
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
+    pub fn http_client(&self) -> &Client {
+        &self.client
+    }
+
+    pub fn csrf_token(&self) -> Option<String> {
+        self.csrf_token.read().ok().and_then(|token| token.clone())
+    }
+
     pub fn post_method(&self, endpoint: &str, payload: &Value) -> ErpResult<Value> {
         let mut request = self
             .client
             .post(format!("{}/api/method/{endpoint}", self.base_url))
             .json(payload);
-        if let Some(token) = self.csrf_token.read().ok().and_then(|token| token.clone()) {
+        if let Some(token) = self.csrf_token() {
             request = request.header("X-Frappe-CSRF-Token", token);
         }
         let response = request.send()?;
@@ -90,6 +107,45 @@ impl ErpClient {
             return Err(Box::new(ErpError(compact_error(&body))));
         }
         Ok(body.get("message").cloned().unwrap_or(body))
+    }
+
+    pub fn get_method(&self, endpoint: &str, query: &[(&str, &str)]) -> ErpResult<Value> {
+        let mut request = self
+            .client
+            .get(format!("{}/api/method/{endpoint}", self.base_url))
+            .query(query);
+        if let Some(token) = self.csrf_token() {
+            request = request.header("X-Frappe-CSRF-Token", token);
+        }
+        let response = request.send()?;
+        let status = response.status();
+        let body = response
+            .json::<Value>()
+            .unwrap_or_else(|_| json!({"error": "non-json ERP response"}));
+        if !status.is_success() {
+            return Err(Box::new(ErpError(compact_error(&body))));
+        }
+        Ok(body.get("message").cloned().unwrap_or(body))
+    }
+
+    pub fn get_bytes(&self, path_and_query: &str) -> ErpResult<Vec<u8>> {
+        let trimmed = path_and_query.trim_start_matches('/');
+        let mut request = self
+            .client
+            .get(format!("{}/{}", self.base_url, trimmed));
+        if let Some(token) = self.csrf_token() {
+            request = request.header("X-Frappe-CSRF-Token", token);
+        }
+        let response = request.send()?;
+        let status = response.status();
+        if !status.is_success() {
+            let text = response.text().unwrap_or_default();
+            return Err(Box::new(ErpError(format!(
+                "ERP request {trimmed} failed with HTTP {status}: {}",
+                text.chars().take(240).collect::<String>()
+            ))));
+        }
+        Ok(response.bytes()?.to_vec())
     }
 
     pub fn app_html(&self) -> ErpResult<String> {
@@ -410,7 +466,7 @@ fn extract_csrf_token(html: &str) -> Option<String> {
     None
 }
 
-fn percent_encode(value: &str) -> String {
+pub fn percent_encode(value: &str) -> String {
     value
         .bytes()
         .map(|byte| match byte {
@@ -421,7 +477,7 @@ fn percent_encode(value: &str) -> String {
 }
 
 
-fn compact_error(body: &Value) -> String {
+pub fn compact_error(body: &Value) -> String {
     for key in ["_error_message", "exception", "message"] {
         if let Some(message) = body.get(key).and_then(|value| value.as_str()) {
             return message.to_owned();

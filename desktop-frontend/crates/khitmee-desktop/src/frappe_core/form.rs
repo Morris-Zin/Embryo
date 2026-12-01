@@ -1,0 +1,1952 @@
+// Khitmee Desktop native Frappe rendering engine.
+#![allow(unused_imports, dead_code)]
+use crate::*;
+#[cfg(feature = "encrypted-catalog")]
+use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
+use khitmee_catalog::{CatalogIndex, CatalogItem};
+use khitmee_erp::{ErpClient, SaleItem};
+use slint::{ModelRc, SharedString, VecModel};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::env;
+use std::rc::Rc;
+
+pub(crate) fn frappe_build_timeline_entries(client: &ErpClient, doctype: &str, document: &serde_json::Value, activity_y: f32, tz_offset: i64) -> Vec<FrappeTimelineEntry> {
+    let mut raw: Vec<(String, String, f32)> = Vec::new(); // (text, sort-key-ish creation iso, unused)
+    let document_name = document.get("name").and_then(|value| value.as_str()).unwrap_or_default();
+    if !document_name.is_empty() && !frappe_truthy(document.get("__islocal")) {
+        let filters = serde_json::json!([["Version", "ref_doctype", "=", doctype], ["Version", "docname", "=", document_name]]);
+        let fieldnames = vec!["data".to_owned(), "owner".to_owned(), "creation".to_owned()];
+        if let Ok(result) = client.document_list_raw(
+            "Version",
+            &fieldnames,
+            filters,
+            0,
+            5,
+            "creation desc",
+        ) {
+            let keys = result.get("keys").and_then(|value| value.as_array()).cloned().unwrap_or_default();
+            let key_pos = |wanted: &str| keys.iter().position(|key| key.as_str().map(|text| text.trim_start_matches(|c: char| !char::is_alphanumeric(c)).replace('`', "").split('.').last().unwrap_or("") == wanted || key.as_str() == Some(wanted)).unwrap_or(false));
+            let data_pos = key_pos("data");
+            let creation_pos = key_pos("creation");
+            let versions = result.get("values").and_then(|value| value.as_array()).cloned().unwrap_or_default();
+            for version in &versions {
+                let row = version.as_array().cloned().unwrap_or_default();
+                let cell = |pos: Option<usize>| pos.and_then(|index| row.get(index)).cloned().unwrap_or(serde_json::Value::Null);
+                let data_text = cell(data_pos).as_str().unwrap_or_default().to_owned();
+                let parsed: serde_json::Value = serde_json::from_str(&data_text).unwrap_or_default();
+                let creation_value = cell(creation_pos);
+                let creation = creation_value.as_str().unwrap_or_default().to_owned();
+                let reltime = frappe_relative_time(Some(&creation_value), tz_offset);
+                if let Some(changed) = parsed.get("changed").and_then(|value| value.as_array()) {
+                    for change in changed.iter().take(2) {
+                        let row = change.as_array().cloned().unwrap_or_default();
+                        if row.len() < 3 { continue; }
+                        let fieldname = row[0].as_str().unwrap_or_default();
+                        let label = fieldname.replace('_', " ");
+                        let mut label_chars = label.chars();
+                        let label = match label_chars.next() {
+                            Some(first) => first.to_uppercase().collect::<String>() + label_chars.as_str(),
+                            None => label,
+                        };
+                        let old_v = row[1].as_str().unwrap_or_default();
+                        let new_v = row[2].as_str().unwrap_or_default();
+                        let mut text = format!("You changed the value of {} from {} to {}", label, old_v, new_v);
+                        if text.len() > 110 {
+                        let boundary = text.char_indices().map(|(index, _)| index).take(108).last().unwrap_or(0);
+                        text.truncate(boundary);
+                        text.push_str("...");
+                    }
+                        text.push_str(&format!(" · {}", reltime));
+                        raw.push((text, creation.to_owned(), 0.0));
+                    }
+                }
+            }
+        }
+    }
+    let modified_rel = frappe_relative_time(document.get("modified"), tz_offset);
+    let created_rel = frappe_relative_time(document.get("creation"), tz_offset);
+    let creation_iso = document.get("creation").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
+    let modified_iso = document.get("modified").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
+    // oracle insertion order (form_timeline.js prepare_timeline_contents): creation first,
+    // then modified — the descending stable sort keeps created-before-edited on tied timestamps.
+    raw.push((format!("You created this · {}", created_rel), creation_iso, 0.0));
+    if !modified_iso.is_empty() {
+        raw.push((format!("You last edited this · {}", modified_rel), modified_iso.clone(), 0.0));
+    }
+    raw.sort_by(|a, b| b.1.cmp(&a.1));
+    let mut entries = Vec::new();
+    let mut y = activity_y + 148.0;
+    for (text, _iso, _) in raw.into_iter().take(6) {
+        let chars_per_line = 80.0f32;
+        let lines = (text.chars().count() as f32 / chars_per_line).ceil().max(1.0);
+        let height = (lines * 20.0 + 24.0).max(41.0);
+        entries.push(FrappeTimelineEntry {
+            text: text.into(),
+            time_text: "".into(),
+            y,
+            height,
+        });
+        y += height;
+    }
+    entries
+}
+
+
+pub(crate) fn frappe_truthy(value: Option<&serde_json::Value>) -> bool {
+    match value {
+        Some(serde_json::Value::Bool(flag)) => *flag,
+        Some(serde_json::Value::Number(number)) => number.as_f64().unwrap_or(0.0) != 0.0,
+        Some(serde_json::Value::String(text)) => !text.trim().is_empty() && text.trim() != "0",
+        Some(serde_json::Value::Null) | None => false,
+        Some(_) => true,
+    }
+}
+
+pub(crate) fn frappe_compare_text(value: Option<&serde_json::Value>) -> String {
+    match value {
+        Some(serde_json::Value::Bool(flag)) => flag.to_string(),
+        Some(serde_json::Value::Number(number)) => number.to_string(),
+        Some(serde_json::Value::String(text)) => text.clone(),
+        _ => String::new(),
+    }
+}
+
+pub(crate) fn frappe_split_top_level<'a>(expression: &'a str, operator: &str) -> Vec<&'a str> {
+    let chars = expression.char_indices().collect::<Vec<_>>();
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut quote = None;
+    let mut start = 0usize;
+    let mut index = 0usize;
+    while index < chars.len() {
+        let (byte, ch) = chars[index];
+        if let Some(active_quote) = quote {
+            if ch == '\\' {
+                index += 2;
+                continue;
+            }
+            if ch == active_quote {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        match ch {
+            '\'' | '"' => quote = Some(ch),
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            _ if depth == 0 && expression[byte..].starts_with(operator) => {
+                parts.push(expression[start..byte].trim());
+                start = byte + operator.len();
+                index += operator.chars().count();
+                continue;
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    parts.push(expression[start..].trim());
+    parts
+}
+
+pub(crate) fn frappe_strip_outer_parens(mut expression: &str) -> &str {
+    loop {
+        let trimmed = expression.trim();
+        if !(trimmed.starts_with('(') && trimmed.ends_with(')')) {
+            return trimmed;
+        }
+        let mut depth = 0i32;
+        let mut quote = None;
+        let mut balanced_outer = true;
+        for (index, ch) in trimmed.char_indices() {
+            if let Some(active_quote) = quote {
+                if ch == active_quote {
+                    quote = None;
+                }
+                continue;
+            }
+            match ch {
+                '\'' | '"' => quote = Some(ch),
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 && index != trimmed.len() - 1 {
+                        balanced_outer = false;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !balanced_outer || depth != 0 {
+            return trimmed;
+        }
+        expression = trimmed[1..trimmed.len() - 1].trim();
+    }
+}
+
+pub(crate) fn frappe_matching_bracket_end(expression: &str, open: char, close: char) -> Option<usize> {
+    if !expression.starts_with(open) {
+        return None;
+    }
+    let mut depth = 0i32;
+    let mut quote = None;
+    for (index, ch) in expression.char_indices() {
+        if let Some(active_quote) = quote {
+            if ch == active_quote {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '\'' | '"' => quote = Some(ch),
+            c if c == open => depth += 1,
+            c if c == close => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+pub(crate) fn frappe_array_values(expression: &str, doc: &serde_json::Value) -> Option<Vec<serde_json::Value>> {
+    let end = frappe_matching_bracket_end(expression, '[', ']')?;
+    if end != expression.len() - 1 {
+        return None;
+    }
+    let inner = &expression[1..end];
+    if inner.trim().is_empty() {
+        return Some(Vec::new());
+    }
+    Some(frappe_split_top_level(inner, ",")
+        .into_iter()
+        .map(|part| frappe_condition_value(part, doc))
+        .collect())
+}
+
+pub(crate) fn frappe_array_member_search(expression: &str, doc: &serde_json::Value) -> Option<serde_json::Value> {
+    let end = frappe_matching_bracket_end(expression, '[', ']')?;
+    let inner = &expression[1..end];
+    let values = if inner.trim().is_empty() {
+        Vec::new()
+    } else {
+        frappe_split_top_level(inner, ",")
+            .into_iter()
+            .map(|part| frappe_condition_value(part, doc))
+            .collect::<Vec<_>>()
+    };
+    let suffix = &expression[end + 1..];
+    for (method, returns_index) in [(".includes(", false), (".indexOf(", true)] {
+        if let Some(argument) = suffix.strip_prefix(method).and_then(|value| value.strip_suffix(')')) {
+            let needle = frappe_condition_value(argument, doc);
+            let position = values.iter().position(|value| frappe_condition_equal(value, &needle, false));
+            return Some(if returns_index {
+                serde_json::json!(position.map(|index| index as i64).unwrap_or(-1))
+            } else {
+                serde_json::Value::Bool(position.is_some())
+            });
+        }
+    }
+    None
+}
+
+pub(crate) fn frappe_condition_value(expression: &str, doc: &serde_json::Value) -> serde_json::Value {
+    let expression = frappe_strip_outer_parens(expression).trim().trim_end_matches(';').trim();
+    if let Some(text) = expression.strip_prefix('\'').and_then(|value| value.strip_suffix('\''))
+        .or_else(|| expression.strip_prefix('"').and_then(|value| value.strip_suffix('"')))
+    {
+        return serde_json::Value::String(text.to_owned());
+    }
+    if expression == "true" {
+        return serde_json::Value::Bool(true);
+    }
+    if expression == "false" {
+        return serde_json::Value::Bool(false);
+    }
+    if expression == "null" || expression == "undefined" || expression.is_empty() {
+        return serde_json::Value::Null;
+    }
+    if let Ok(number) = expression.parse::<f64>() {
+        return serde_json::json!(number);
+    }
+    if expression.starts_with('[') {
+        if let Some(result) = frappe_array_member_search(expression, doc) {
+            return result;
+        }
+        if let Some(values) = frappe_array_values(expression, doc) {
+            return serde_json::Value::Array(values);
+        }
+        return serde_json::Value::Null;
+    }
+    let path = expression.strip_prefix("doc.").unwrap_or(expression);
+    if path.contains('(') || path.contains(')') || path.contains('[') || path.contains(']') {
+        return serde_json::Value::Null;
+    }
+    let mut value = doc.clone();
+    for part in path.replace("?.", ".").split('.') {
+        if part == "length" {
+            let length = match &value {
+                serde_json::Value::Array(items) => items.len(),
+                serde_json::Value::String(text) => text.chars().count(),
+                _ => 0,
+            };
+            value = serde_json::json!(length);
+        } else {
+            value = value.get(part).cloned().unwrap_or(serde_json::Value::Null);
+        }
+    }
+    value
+}
+
+pub(crate) fn frappe_condition_equal(left: &serde_json::Value, right: &serde_json::Value, strict: bool) -> bool {
+    if strict && std::mem::discriminant(left) != std::mem::discriminant(right) {
+        return false;
+    }
+    let numeric = |value: &serde_json::Value| match value {
+        serde_json::Value::Number(number) => number.as_f64(),
+        serde_json::Value::Bool(flag) => Some(if *flag { 1.0 } else { 0.0 }),
+        serde_json::Value::String(text) => text.trim().parse::<f64>().ok(),
+        _ => None,
+    };
+    if let (Some(left), Some(right)) = (numeric(left), numeric(right)) {
+        return (left - right).abs() < f64::EPSILON;
+    }
+    frappe_compare_text(Some(left)) == frappe_compare_text(Some(right))
+}
+
+pub(crate) fn frappe_eval_in_list(expression: &str, doc: &serde_json::Value) -> Option<bool> {
+    let inner = expression.strip_prefix("in_list(")?.strip_suffix(')')?;
+    let parts = frappe_split_top_level(inner, ",");
+    if parts.len() != 2 {
+        return None;
+    }
+    let list_text = parts[0].trim().strip_prefix('[')?.strip_suffix(']')?;
+    let values = frappe_split_top_level(list_text, ",")
+        .into_iter()
+        .filter(|part| !part.trim().is_empty())
+        .map(|part| frappe_condition_value(part, doc))
+        .collect::<Vec<_>>();
+    let needle = frappe_condition_value(parts[1], doc);
+    Some(values.iter().any(|value| frappe_condition_equal(value, &needle, false)))
+}
+
+pub(crate) fn frappe_eval_condition_expression(expression: &str, doc: &serde_json::Value) -> bool {
+    let normalized_source = frappe_normalize_js_idioms(expression, doc, &std::collections::HashMap::new());
+    let expression = frappe_strip_outer_parens(&normalized_source).trim().trim_end_matches(';').trim();
+    if expression.is_empty() {
+        return false;
+    }
+    let alternatives = frappe_split_top_level(expression, "||");
+    if alternatives.len() > 1 {
+        return alternatives.iter().any(|part| frappe_eval_condition_expression(part, doc));
+    }
+    let requirements = frappe_split_top_level(expression, "&&");
+    if requirements.len() > 1 {
+        return requirements.iter().all(|part| frappe_eval_condition_expression(part, doc));
+    }
+    if let Some(inner) = expression.strip_prefix('!') {
+        if !inner.trim_start().starts_with('=') {
+            return !frappe_eval_condition_expression(inner, doc);
+        }
+    }
+    if expression.starts_with("in_list(") && expression.ends_with(')') {
+        return frappe_eval_in_list(expression, doc).unwrap_or(false);
+    }
+    for operator in ["===", "!==", "==", "!=", ">=", "<=", ">", "<"] {
+        let parts = frappe_split_top_level(expression, operator);
+        if parts.len() == 2 {
+            let left = frappe_condition_value(parts[0], doc);
+            let right = frappe_condition_value(parts[1], doc);
+            let equal = frappe_condition_equal(&left, &right, matches!(operator, "===" | "!=="));
+            return match operator {
+                "==" | "===" => equal,
+                "!=" | "!==" => !equal,
+                _ => {
+                    let numeric = |value: &serde_json::Value| match value {
+                        serde_json::Value::Number(number) => number.as_f64(),
+                        serde_json::Value::Bool(flag) => Some(if *flag { 1.0 } else { 0.0 }),
+                        serde_json::Value::String(text) => text.trim().parse::<f64>().ok(),
+                        _ => None,
+                    };
+                    let (Some(left), Some(right)) = (numeric(&left), numeric(&right)) else {
+                        return false;
+                    };
+                    match operator {
+                        ">" => left > right,
+                        "<" => left < right,
+                        ">=" => left >= right,
+                        _ => left <= right,
+                    }
+                }
+            };
+        }
+    }
+    frappe_truthy(Some(&frappe_condition_value(expression, doc)))
+}
+
+pub(crate) fn frappe_field_required(field: &serde_json::Value, doc: &serde_json::Value) -> bool {
+    if frappe_boolish(field.get("reqd")) {
+        return true;
+    }
+    // oracle semantics: mandatory_depends_on eval-expressions make the asterisk conditional
+    // on live document state (e.g. Onboarding Step module_onboarding when action == "Complete Onboarding").
+    if let Some(expression) = field
+        .get("mandatory_depends_on")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+    {
+        let expression = expression.trim().trim_start_matches("eval:").trim().trim_end_matches(';');
+        return frappe_eval_condition_expression(expression, doc);
+    }
+    false
+}
+
+// oracle form control rule: Link values display the target document's title_field
+// value when the target doctype opts in via show_title_field_in_link (same rule as
+// list columns) — otherwise the raw docname renders.
+pub(crate) fn frappe_resolve_link_title(
+    state: &mut PilotState,
+    client: &ErpClient,
+    meta: &serde_json::Value,
+    fieldname: &str,
+    raw: &str,
+) -> Option<String> {
+    if raw.trim().is_empty() {
+        return None;
+    }
+    let target = frappe_fields(meta)
+        .iter()
+        .find(|field| field.get("fieldname").and_then(|value| value.as_str()) == Some(fieldname))
+        .and_then(|field| field.get("options").and_then(|value| value.as_str()))?
+        .to_owned();
+    let target_meta_payload = frappe_metadata_for(state, client, &target)?;
+    let target_meta = frappe_root_meta(&target_meta_payload, &target)?;
+    if !frappe_boolish(target_meta.get("show_title_field_in_link")) {
+        return None;
+    }
+    let title_field = target_meta
+        .get("title_field")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty() && *value != "name")?;
+    let filters = serde_json::json!([[target, "name", "=", raw]]);
+    let payload = client
+        .document_list_raw(target.as_str(), &vec!["name".to_owned(), title_field.to_owned()], filters, 0, 1, "name asc")
+        .ok()?;
+    let keys = payload.get("keys").and_then(|value| value.as_array()).cloned().unwrap_or_default();
+    let title_pos = keys.iter().position(|key| key.as_str() == Some(title_field))?;
+    payload
+        .get("values")
+        .and_then(|value| value.as_array())
+        .and_then(|rows| rows.first())
+        .and_then(|row| row.as_array())
+        .and_then(|cells| cells.get(title_pos))
+        .and_then(|value| value.as_str())
+        .filter(|text| !text.trim().is_empty())
+        .map(str::to_owned)
+}
+
+pub(crate) fn frappe_depends_visible(field: &serde_json::Value, doc: &serde_json::Value) -> bool {
+    let Some(expression) = field
+        .get("depends_on")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+    else {
+        return true;
+    };
+    let expression = expression.trim().trim_start_matches("eval:").trim();
+    let visible = frappe_eval_condition_expression(expression, doc);
+    if std::env::var("KHITMEE_DEBUG_DEPENDS").is_ok() {
+        eprintln!(
+            "depends {} | {} -> {}",
+            field.get("fieldname").and_then(|value| value.as_str()).unwrap_or_default(),
+            expression,
+            visible
+        );
+    }
+    visible
+}
+
+pub(crate) fn frappe_field_supported(fieldtype: &str) -> bool {
+    matches!(
+        fieldtype,
+        "Data"
+            | "HTML"
+            | "Button"
+            | "Icon"
+            | "Signature"
+            | "Geolocation"
+            | "Vue Component"
+            | "Heading"
+            | "Small Text"
+            | "Text"
+            | "Long Text"
+            | "Text Editor"
+            | "Markdown Editor"
+            | "HTML Editor"
+            | "Code"
+            | "JSON"
+            | "Autocomplete"
+            | "Password"
+            | "Color"
+            | "Barcode"
+            | "Link"
+            | "Dynamic Link"
+            | "Select"
+            | "Date"
+            | "Datetime"
+            | "Time"
+            | "Check"
+            | "Currency"
+            | "Float"
+            | "Int"
+            | "Long Int"
+            | "Duration"
+            | "Percent"
+            | "Read Only"
+            | "Attach"
+            | "Attach Image"
+            | "Table MultiSelect"
+    )
+}
+
+pub(crate) fn frappe_input_json_value(fieldtype: &str, text: &str) -> serde_json::Value {
+    match fieldtype {
+        "Check" => serde_json::json!(if text == "1" || text.eq_ignore_ascii_case("true") { 1 } else { 0 }),
+        "Int" | "Long Int" => text
+            .trim()
+            .parse::<i64>()
+            .map(serde_json::Value::from)
+            .unwrap_or_else(|_| serde_json::Value::String(text.to_owned())),
+        "Float" | "Currency" | "Percent" | "Duration" => text
+            .trim()
+            .replace(',', "")
+            .parse::<f64>()
+            .map(serde_json::Value::from)
+            .unwrap_or_else(|_| serde_json::Value::String(text.to_owned())),
+        _ => serde_json::Value::String(text.to_owned()),
+    }
+}
+
+pub(crate) fn frappe_document_indicator(meta: &serde_json::Value, document: &serde_json::Value) -> String {
+    let docstatus = document
+        .get("docstatus")
+        .and_then(|value| value.as_i64().or_else(|| value.as_f64().map(|number| number as i64)))
+        .unwrap_or(0);
+    let submittable = frappe_boolish(meta.get("is_submittable"));
+    if submittable && docstatus == 0 {
+        return "Draft".to_owned();
+    }
+    if submittable && docstatus == 2 {
+        return "Cancelled".to_owned();
+    }
+    let status = frappe_scalar_text(document.get("status"), false);
+    if !status.is_empty() {
+        return status;
+    }
+    if submittable && docstatus == 1 {
+        return "Submitted".to_owned();
+    }
+    let has_field = |fieldname: &str| {
+        frappe_fields(meta)
+            .iter()
+            .any(|field| field.get("fieldname").and_then(|value| value.as_str()) == Some(fieldname))
+    };
+    if has_field("enabled") {
+        return if frappe_truthy(document.get("enabled")) { "Enabled" } else { "Disabled" }.to_owned();
+    }
+    if has_field("disabled") {
+        return if frappe_truthy(document.get("disabled")) { "Disabled" } else { "Enabled" }.to_owned();
+    }
+    String::new()
+}
+
+pub(crate) fn frappe_indicator_theme(text: &str) -> &'static str {
+    if matches!(text, "Draft" | "Cancelled") {
+        return "red";
+    }
+    if matches!(text, "Submitted" | "Enabled") {
+        return "blue";
+    }
+    if text == "Disabled" {
+        return "gray";
+    }
+    if ["Pending", "Review", "Medium", "Not Approved"].iter().any(|word| text.contains(word)) {
+        "amber"
+    } else if ["Open", "Urgent", "High", "Failed", "Rejected", "Error"].iter().any(|word| text.contains(word)) {
+        "red"
+    } else if ["Closed", "Finished", "Converted", "Completed", "Complete", "Confirmed", "Approved", "Yes", "Active", "Available", "Paid", "Success"].iter().any(|word| text.contains(word)) {
+        "green"
+    } else if text.contains("Submitted") {
+        "blue"
+    } else {
+        "gray"
+    }
+}
+
+
+pub(crate) fn frappe_field_js_hidden(field: &serde_json::Value, hidden_fields: Option<&std::collections::HashSet<String>>) -> bool {
+    hidden_fields.is_some_and(|hidden| {
+        field
+            .get("fieldname")
+            .and_then(|value| value.as_str())
+            .is_some_and(|fieldname| hidden.contains(fieldname))
+    })
+}
+
+pub(crate) fn frappe_tab_has_visible_content(fields: &[serde_json::Value], tab_index: usize, document: &serde_json::Value, hidden_fields: Option<&std::collections::HashSet<String>>) -> bool {
+    let mut section_hidden = false;
+    for field in fields.iter().skip(tab_index + 1) {
+        let fieldtype = field.get("fieldtype").and_then(|value| value.as_str()).unwrap_or_default();
+        if fieldtype == "Tab Break" {
+            return false;
+        }
+        if fieldtype == "Section Break" {
+            section_hidden = frappe_boolish(field.get("hidden")) || !frappe_depends_visible(field, document);
+            continue;
+        }
+        if matches!(fieldtype, "Column Break" | "Fold" | "Page Break") {
+            continue;
+        }
+        if section_hidden || frappe_boolish(field.get("hidden")) || frappe_field_js_hidden(field, hidden_fields) || !frappe_depends_visible(field, document) {
+            continue;
+        }
+        if matches!(fieldtype, "Table" | "Table MultiSelect") || frappe_field_supported(fieldtype) {
+            return true;
+        }
+    }
+    false
+}
+
+
+pub(crate) fn frappe_field_is_read_only(
+    field: &serde_json::Value,
+    fieldtype: &str,
+    document: &serde_json::Value,
+    form_read_only: bool,
+    js_read_only_fields: &std::collections::HashSet<String>,
+) -> bool {
+    let fieldname = field.get("fieldname").and_then(|value| value.as_str()).unwrap_or_default();
+    form_read_only
+        || frappe_boolish(field.get("read_only"))
+        || field
+            .get("read_only_depends_on")
+            .and_then(|dependency| dependency.as_str())
+            .map(|expression| expression.trim().trim_start_matches("eval:").trim())
+            .is_some_and(|expression| !expression.is_empty() && frappe_eval_condition_expression(expression, document))
+        || js_read_only_fields.contains(fieldname)
+        || fieldtype == "Read Only"
+}
+
+pub(crate) fn frappe_form_js_expression(expression: &str, boot: Option<&serde_json::Value>) -> String {
+    let developer_mode = boot
+        .and_then(|boot| boot.get("developer_mode"))
+        .is_some_and(|value| frappe_truthy(Some(value)));
+    expression
+        .replace("frappe.boot.developer_mode", if developer_mode { "true" } else { "false" })
+        .replace("frm.doc.", "doc.")
+}
+
+pub(crate) fn frappe_js_call_arguments(text: &str, call: &str) -> Vec<(String, String)> {
+    let mut calls = Vec::new();
+    let mut search_from = 0;
+    while let Some(relative) = text[search_from..].find(call) {
+        let call_start = search_from + relative;
+        let open = call_start + call.len();
+        if text.as_bytes().get(open).copied() != Some(b'(') {
+            search_from = call_start + call.len();
+            continue;
+        }
+        if let Some((args, end)) = frappe_js_balanced_block(text, open, '(', ')') {
+            calls.push((args, text[end..].to_owned()));
+            search_from = end;
+        } else {
+            break;
+        }
+    }
+    calls
+}
+
+pub(crate) fn frappe_js_split_top_level_commas(text: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut depth = 0i32;
+    let mut quote = '\0';
+    let mut escaped = false;
+    for (index, ch) in text.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' && quote != '\0' {
+            escaped = true;
+            continue;
+        }
+        if quote != '\0' {
+            if ch == quote { quote = '\0'; }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = ch,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(text[start..index].trim().to_owned());
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(text[start..].trim().to_owned());
+    parts
+}
+
+pub(crate) fn frappe_form_js_hidden_fields(meta: &serde_json::Value, boot: Option<&serde_json::Value>, document: &serde_json::Value) -> std::collections::HashSet<String> {
+    let mut hidden = std::collections::HashSet::new();
+    let locals = std::collections::HashMap::new();
+    for key in ["__js", "__custom_js"] {
+        let Some(js) = meta.get(key).and_then(|value| value.as_str()) else { continue };
+        for (args, _) in frappe_js_call_arguments(js, "frm.toggle_display") {
+            let parts = frappe_js_split_top_level_commas(&args);
+            if parts.len() < 2 { continue }
+            let fieldname = parts[0].trim().trim_matches('"').trim_matches('\'');
+            if fieldname.is_empty() { continue }
+            let expression = frappe_form_js_expression(&parts[1], boot);
+            if frappe_eval_js_subset(&expression, document, &locals).is_some_and(|value| !frappe_js_truthy(&value)) {
+                hidden.insert(fieldname.to_owned());
+            }
+        }
+    }
+    hidden
+}
+
+pub(crate) fn frappe_form_js_read_only_fields(meta: &serde_json::Value, boot: Option<&serde_json::Value>, document: &serde_json::Value) -> std::collections::HashSet<String> {
+    let mut read_only = std::collections::HashSet::new();
+    let locals = std::collections::HashMap::new();
+    for key in ["__js", "__custom_js"] {
+        let Some(js) = meta.get(key).and_then(|value| value.as_str()) else { continue };
+        for (args, _) in frappe_js_call_arguments(js, "frm.toggle_enable") {
+            let parts = frappe_js_split_top_level_commas(&args);
+            if parts.len() < 2 { continue }
+            let expression = frappe_form_js_expression(&parts[1], boot);
+            let enabled = frappe_eval_js_subset(&expression, document, &locals).is_some_and(|value| frappe_js_truthy(&value));
+            if enabled { continue }
+            let target = parts[0].trim();
+            if target.starts_with('[') {
+                if let Ok(field_re) = regex::Regex::new(r#"["']([^"']+)["']"#) {
+                    for capture in field_re.captures_iter(target) {
+                        read_only.insert(capture[1].to_owned());
+                    }
+                }
+            } else {
+                let fieldname = target.trim_matches('"').trim_matches('\'');
+                if !fieldname.is_empty() {
+                    read_only.insert(fieldname.to_owned());
+                }
+            }
+        }
+    }
+    read_only
+}
+
+pub(crate) fn frappe_form_js_disables_form(meta: &serde_json::Value, boot: Option<&serde_json::Value>, document: &serde_json::Value) -> bool {
+    let locals = std::collections::HashMap::new();
+    for key in ["__js", "__custom_js"] {
+        let Some(js) = meta.get(key).and_then(|value| value.as_str()) else { continue };
+        let pattern = regex::Regex::new(r"(?s)if\s*\((.*?)\)\s*\{\s*frm\.disable_form\(\)").expect("valid regex");
+        for capture in pattern.captures_iter(js) {
+            let Some(expression) = capture.get(1).map(|value| value.as_str()) else { continue };
+            let expression = frappe_form_js_expression(expression, boot);
+            if frappe_eval_js_subset(&expression, document, &locals).is_some_and(|value| frappe_js_truthy(&value)) {
+                return true;
+            }
+        }
+        if js.contains("frm.disable_form()") && !pattern.is_match(js) {
+            // Unguarded disable_form calls are rare but declaratively meaningful in the bounded subset.
+            return js.lines().any(|line| line.trim() == "frm.disable_form();" || line.trim() == "frm.disable_form()");
+        }
+    }
+    false
+}
+
+
+pub(crate) fn frappe_html_description_height(raw: &str, width: f32) -> f32 {
+    let mut height = 0.0f32;
+    let mut previous_margin = 0.0f32;
+    for (index, part) in frappe_html_description_parts(raw).iter().enumerate() {
+        let (line_height, margin_after, average_char_width) = frappe_html_part_metrics(&part.kind);
+        if index > 0 {
+            height += previous_margin;
+        }
+        let chars_per_line = (width / average_char_width).max(12.0) as usize;
+        height += frappe_text_line_count(&part.text, chars_per_line) * line_height;
+        previous_margin = margin_after;
+    }
+    height
+}
+
+pub(crate) fn frappe_child_table_multiple_add(metadata_payload: &serde_json::Value, table_fieldname: &str) -> bool {
+    let Some(meta) = frappe_meta_docs(metadata_payload).first() else { return false };
+    let js = meta.get("__js").and_then(|value| value.as_str()).unwrap_or_default();
+    let double_quoted = format!("get_field(\"{}\").grid.set_multiple_add", table_fieldname);
+    let single_quoted = format!("get_field('{}').grid.set_multiple_add", table_fieldname);
+    js.contains(&double_quoted) || js.contains(&single_quoted)
+}
+
+pub(crate) fn append_frappe_child_table(
+    table: &serde_json::Value,
+    table_y: f32,
+    section_label: &str,
+    child_x: f32,
+    child_width: f32,
+    metadata_payload: &serde_json::Value,
+    document: &serde_json::Value,
+    child_tables: &mut Vec<FrappeChildTable>,
+    child_columns: &mut Vec<FrappeChildColumn>,
+    child_cells: &mut Vec<FrappeChildCell>,
+    child_rows: &mut Vec<FrappeChildRow>,
+    default_currency_symbol: &str,
+    form_read_only: bool,
+) -> f32 {
+    let table_fieldname = table
+        .get("fieldname")
+        .and_then(|value| value.as_str())
+        .unwrap_or("items");
+    let options = table
+        .get("options")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default();
+    let mut child_title = table.get("label").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
+    if child_title == section_label {
+        child_title.clear();
+    }
+    let mut row_count = 0usize;
+    if let Some(child_meta) = frappe_meta_docs(metadata_payload)
+        .iter()
+        .find(|doc| doc.get("name").and_then(|value| value.as_str()) == Some(options))
+    {
+        let in_list = frappe_fields(child_meta)
+            .iter()
+            .filter(|field| frappe_boolish(field.get("in_list_view")))
+            .filter_map(|field| {
+                let fieldname = field
+                    .get("fieldname")
+                    .and_then(|value| value.as_str())?
+                    .to_owned();
+                let label = field
+                    .get("label")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or(&fieldname)
+                    .to_owned();
+                let fieldtype = field
+                    .get("fieldtype")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default();
+                let precision = field
+                    .get("precision")
+                    .and_then(|value| value.as_str().and_then(|text| text.parse::<usize>().ok()).or_else(|| value.as_u64().map(|n| n as usize)))
+                    .unwrap_or(2);
+                // oracle grid.js get_column_width precedence: df.width px >
+                // LEGACY_COLSIZE_TO_PX[df.columns] > DEFAULT_COLUMN_WIDTHS[fieldtype] > 140,
+                // clamped 60..600.
+                let legacy_px = |columns: u64| match columns {
+                    1 => 60.0,
+                    2 => 100.0,
+                    3 => 140.0,
+                    4 => 200.0,
+                    5 => 250.0,
+                    6 => 300.0,
+                    7 => 350.0,
+                    8 => 400.0,
+                    9 => 450.0,
+                    10 => 500.0,
+                    11 => 550.0,
+                    12 => 600.0,
+                    _ => 0.0,
+                };
+                let columns_value = field
+                    .get("columns")
+                    .and_then(|value| value.as_str().and_then(|text| text.parse::<u64>().ok()).or_else(|| value.as_u64()))
+                    .unwrap_or(0);
+                let type_default = match fieldtype {
+                    "Text" | "Small Text" | "Long Text" => 200.0,
+                    "Check" => 60.0,
+                    "Int" | "Float" | "Currency" | "Percent" => 100.0,
+                    _ => 0.0,
+                };
+                let width_meta = frappe_metadata_width(field);
+                let column_width = if width_meta > 0.0 {
+                    width_meta
+                } else if columns_value > 0 {
+                    legacy_px(columns_value)
+                } else if type_default > 0.0 {
+                    type_default
+                } else {
+                    140.0
+                }
+                .clamp(60.0, 600.0);
+                Some((
+                    fieldname,
+                    label,
+                    matches!(fieldtype, "Currency" | "Float" | "Int" | "Percent"),
+                    fieldtype.to_owned(),
+                    precision,
+                    column_width,
+                    frappe_boolish(field.get("reqd")),
+                ))
+            })
+            .collect::<Vec<_>>();
+        let selector_width = 32.0;
+        let number_width = 40.0;
+        // oracle grid rows stretch columns proportionally to fill the grid width
+        // when their fixed widths sum to less than the available space (dense
+        // grids instead overflow horizontally). Scale widths up, never down.
+        let width_sum: f32 = in_list.iter().map(|entry| entry.5).sum();
+        let available = (child_width - selector_width - number_width - 30.0).max(60.0);
+        let fill_scale = if width_sum > 0.0 && width_sum < available { available / width_sum } else { 1.0 };
+        let in_list: Vec<_> = in_list
+            .into_iter()
+            .map(|(fieldname, label, numeric, fieldtype, precision, width, reqd)| {
+                (fieldname, label, numeric, fieldtype, precision, width * fill_scale, reqd)
+            })
+            .collect();
+        let grid_x = child_x + selector_width + number_width;
+        child_columns.push(FrappeChildColumn {
+            label: "No.".into(),
+            x: child_x + selector_width,
+            y: table_y,
+            width: number_width,
+            numeric: false,
+            reqd: false,
+        });
+        let mut column_x = grid_x;
+        for (_, label, numeric, _, _, column_width, reqd) in in_list.iter() {
+            child_columns.push(FrappeChildColumn {
+                label: label.clone().into(),
+                x: column_x,
+                y: table_y,
+                width: *column_width,
+                numeric: *numeric,
+                reqd: *reqd,
+            });
+            column_x += *column_width;
+        }
+        if let Some(items) = document
+            .get(table_fieldname)
+            .and_then(|value| value.as_array())
+        {
+            for (row_index, item) in items.iter().enumerate() {
+                row_count += 1;
+                let y = table_y + 33.0 + row_index as f32 * 44.0;
+                child_rows.push(FrappeChildRow {
+                    row_index: row_index as i32,
+                    y,
+                });
+                child_cells.push(FrappeChildCell {
+                    row_index: row_index as i32,
+                    x: child_x + selector_width,
+                    y,
+                    width: number_width,
+                    text: (row_index + 1).to_string().into(),
+                    numeric: false,
+                });
+                let mut cell_x = grid_x;
+                for (fieldname, _, numeric, fieldtype, precision, column_width, _) in in_list.iter() {
+                    // oracle grid rows render Check fields as checkbox glyphs,
+                    // never the raw 0/1 value; unchecked cells are empty.
+                    let cell_text = if fieldtype == "Check" {
+                        let checked = item.get(fieldname).and_then(|value| value.as_i64()).unwrap_or(0) != 0
+                            || item.get(fieldname).and_then(|value| value.as_bool()).unwrap_or(false);
+                        if checked { "\u{2611}" } else { "\u{2610}" }.to_owned()
+                    } else {
+                        frappe_scalar_text_with_type(item.get(fieldname), fieldtype, *precision, default_currency_symbol)
+                    };
+                    child_cells.push(FrappeChildCell {
+                        row_index: row_index as i32,
+                        x: cell_x,
+                        y,
+                        width: *column_width,
+                        text: cell_text.into(),
+                        numeric: *numeric,
+                    });
+                    cell_x += *column_width;
+                }
+            }
+        }
+    }
+    // oracle grid: empty tables still render a one-row-tall "No rows"
+    // placeholder band inside the bordered container.
+    let height = 33.0 + row_count.max(1) as f32 * 44.0;
+    let description = table.get("description").and_then(|value| value.as_str()).unwrap_or_default();
+    let desc_height = frappe_html_description_height(description, child_width);
+    let show_add_multiple = frappe_child_table_multiple_add(metadata_payload, table_fieldname);
+    child_tables.push(FrappeChildTable {
+        title: child_title.into(),
+        description: frappe_html_description_text(description).into(),
+        desc_height,
+        show_add_row: !form_read_only,
+        show_add_multiple: show_add_multiple && !form_read_only,
+        show_upload: show_add_multiple && !form_read_only,
+        x: child_x,
+        y: table_y,
+        width: child_width,
+        height,
+        empty: row_count == 0,
+    });
+    table_y + height + 35.0
+}
+
+pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &str) {
+    let doctype = active_frappe_doctype(state).to_owned();
+    let Some(client) = live_erp_client(state) else {
+        app.set_status_text("ERP login failed while loading original Frappe form".into());
+        return;
+    };
+    let Some(metadata_payload) = frappe_metadata_for(state, &client, &doctype) else {
+        app.set_status_text(format!("Could not load DocType metadata for {doctype}").into());
+        return;
+    };
+    let Some(meta) = frappe_root_meta(&metadata_payload, &doctype) else {
+        return;
+    };
+    let is_unsaved_new = document_name.is_empty() && state.frappe_form_dirty;
+    let fetched_document = if is_unsaved_new {
+        serde_json::json!({})
+    } else {
+        match client.get_document(&doctype, document_name) {
+            Ok(document) => document,
+            Err(error) => {
+                app.set_status_text(format!("Original Frappe document query failed: {error}").into());
+                return;
+            }
+        }
+    };
+    let document = if state.frappe_form_dirty
+        && state.frappe_current_document == document_name
+    {
+        state
+            .frappe_current_document_payload
+            .clone()
+            .unwrap_or(fetched_document)
+    } else {
+        fetched_document
+    };
+    let boot = frappe_boot_for(state, &client);
+    let form_js_hidden_fields = frappe_form_js_hidden_fields(&meta, boot.as_ref(), &document);
+    let form_js_read_only_fields = frappe_form_js_read_only_fields(&meta, boot.as_ref(), &document);
+    let form_js_disabled = frappe_form_js_disables_form(&meta, boot.as_ref(), &document);
+    let form_can_write = frappe_boot_user_can(boot.as_ref(), "can_write", &doctype);
+    let form_read_only = !form_can_write
+        || form_js_disabled
+        || frappe_form_js_global_read_only(&meta, &document)
+        || document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) != 0;
+    let hide_empty_read_only_fields = client
+        .get_document("System Settings", "System Settings")
+        .ok()
+        .and_then(|settings| settings.get("hide_empty_read_only_fields").and_then(|value| value.as_i64()))
+        .unwrap_or(1)
+        != 0;
+    let user_time_zone = boot
+        .as_ref()
+        .and_then(|boot| boot.get("time_zone"))
+        .and_then(|zone| zone.get("user"))
+        .and_then(|zone| zone.as_str())
+        .unwrap_or_default();
+    let single_column_form = frappe_boolish(meta.get("hide_toolbar"));
+    let show_submit_banner = frappe_boolish(meta.get("is_submittable"))
+        && document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) == 0;
+    app.set_frappe_show_submit_banner(show_submit_banner);
+    let intro_text = frappe_form_intro_text(&meta, &document).unwrap_or_default();
+    app.set_frappe_banner_text(intro_text.clone().into());
+    let show_cancel_action = frappe_boolish(meta.get("is_submittable"))
+        && document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) == 1;
+    app.set_frappe_primary_action_text(
+        if show_cancel_action {
+            "Cancel"
+        } else if state.frappe_form_dirty {
+            "Save"
+        } else if show_submit_banner {
+            "Submit"
+        } else {
+            "Save"
+        }
+        .into(),
+    );
+    let form_js_save_disabled = frappe_form_js_save_disabled(&meta, &document);
+    app.set_frappe_show_primary_action(form_can_write && !form_js_disabled && (!form_js_save_disabled || show_cancel_action));
+    app.set_frappe_show_form_sidebar(!single_column_form);
+    let form_banner_offset = if show_submit_banner || !intro_text.is_empty() { 42.0 } else { 0.0 };
+    let mut tabs: Vec<FrappeFormTab> = Vec::new();
+    let has_tabbed_layout = frappe_fields(&meta).iter().any(|field| {
+        field.get("fieldtype").and_then(|value| value.as_str()) == Some("Tab Break")
+            && !frappe_boolish(field.get("hidden"))
+            && frappe_depends_visible(field, &document)
+    });
+    let first_visible_is_tab = frappe_fields(&meta)
+        .iter()
+        .find(|field| !frappe_boolish(field.get("hidden")) && frappe_depends_visible(field, &document))
+        .is_some_and(|field| field.get("fieldtype").and_then(|value| value.as_str()) == Some("Tab Break"));
+    let push_tab = |tabs: &mut Vec<FrappeFormTab>, label: &str| {
+        if !tabs.iter().any(|tab| tab.label.as_str() == label) {
+            let previous = tabs.last().map(|tab| tab.x + tab.width + 28.0).unwrap_or(296.0);
+            tabs.push(FrappeFormTab {
+                width: (label.chars().count() as f32 * 7.0 + 14.0).max(30.0),
+                x: previous,
+                active: tabs.is_empty(),
+                label: label.into(),
+            });
+        }
+    };
+    if has_tabbed_layout && !first_visible_is_tab {
+        push_tab(&mut tabs, "Details");
+    }
+    let all_form_fields = frappe_fields(&meta);
+    for (field_index, field) in all_form_fields.iter().enumerate() {
+        if field.get("fieldtype").and_then(|value| value.as_str()) == Some("Tab Break")
+            && !frappe_boolish(field.get("hidden"))
+            && frappe_depends_visible(field, &document)
+            && (frappe_tab_has_visible_content(all_form_fields, field_index, &document, Some(&form_js_hidden_fields))
+                || frappe_boolish(field.get("show_dashboard")))
+        {
+            let label = field
+                .get("label")
+                .and_then(|value| value.as_str())
+                .unwrap_or("Details");
+            push_tab(&mut tabs, label);
+        }
+    }
+
+    let mut active_tab = if tabs.is_empty() { 0 } else { state.frappe_active_tab.min(tabs.len() - 1) };
+    for (index, tab) in tabs.iter_mut().enumerate() {
+        tab.active = index == active_tab;
+    }
+
+    let base_x = if single_column_form { 311.0 } else { 310.0 };
+    let content_width = if single_column_form { 829.0 } else { 548.0 };
+    let column_gap = if single_column_form { 30.0 } else { 28.0 };
+
+    // Mirror Frappe's Layout pipeline declaratively: fields are first grouped into
+    // Tab -> Section -> Column structures, and only then measured/rendered. The
+    // number of columns is therefore metadata-driven per section rather than a
+    // renderer-wide constant.
+    let mut layout_sections: Vec<(Option<serde_json::Value>, Vec<Vec<serde_json::Value>>, Vec<serde_json::Value>)> = Vec::new();
+    let mut tab_layouts: Vec<Vec<(Option<serde_json::Value>, Vec<Vec<serde_json::Value>>, Vec<serde_json::Value>)>> = vec![Vec::new(); tabs.len().max(1)];
+    let mut current_tab_index = 0usize;
+    let mut current_section: Option<serde_json::Value> = None;
+    let mut current_columns: Vec<Vec<serde_json::Value>> = vec![Vec::new()];
+    let mut current_table: Vec<serde_json::Value> = Vec::new();
+
+    fn finish_frappe_layout_section(
+        layout_sections: &mut Vec<(Option<serde_json::Value>, Vec<Vec<serde_json::Value>>, Vec<serde_json::Value>)>,
+        current_section: &mut Option<serde_json::Value>,
+        current_columns: &mut Vec<Vec<serde_json::Value>>,
+        current_table: &mut Vec<serde_json::Value>,
+    ) {
+        let has_content = current_columns.iter().any(|column| !column.is_empty()) || !current_table.is_empty();
+        if has_content {
+            layout_sections.push((current_section.take(), std::mem::take(current_columns), std::mem::take(current_table)));
+        } else {
+            *current_section = None;
+            *current_columns = vec![Vec::new()];
+            current_table.clear();
+        }
+    }
+
+    for field in frappe_fields(&meta) {
+        let fieldtype = field
+            .get("fieldtype")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default();
+        if fieldtype == "Tab Break" {
+            finish_frappe_layout_section(
+                &mut layout_sections,
+                &mut current_section,
+                &mut current_columns,
+                &mut current_table,
+            );
+            if !layout_sections.is_empty() {
+                tab_layouts[current_tab_index].append(&mut layout_sections);
+            }
+            let label = field.get("label").and_then(|value| value.as_str()).unwrap_or("Details");
+            if let Some(index) = tabs.iter().position(|tab| tab.label.as_str() == label) {
+                current_tab_index = index;
+            }
+            continue;
+        }
+        if fieldtype == "Section Break" {
+            finish_frappe_layout_section(
+                &mut layout_sections,
+                &mut current_section,
+                &mut current_columns,
+                &mut current_table,
+            );
+            current_section = Some(field.clone());
+            current_columns = vec![Vec::new()];
+            continue;
+        }
+        if fieldtype == "Column Break" {
+            current_columns.push(Vec::new());
+            continue;
+        }
+        // oracle architecture: Table renders as a child grid below the column
+        // flow, but Table MultiSelect is a compact in-column token control
+        // (multiselect.js) showing comma-joined link values.
+        if fieldtype == "Table" {
+            let table_section_hidden = current_section
+                .as_ref()
+                .is_some_and(|section| frappe_boolish(section.get("hidden")) || !frappe_depends_visible(section, &document));
+            if !table_section_hidden && !frappe_boolish(field.get("hidden")) && !frappe_field_js_hidden(&field, Some(&form_js_hidden_fields)) && frappe_depends_visible(&field, &document) {
+                current_table.push(field.clone());
+            }
+            continue;
+        }
+        let section_hidden = current_section
+            .as_ref()
+            .is_some_and(|section| frappe_boolish(section.get("hidden")) || !frappe_depends_visible(section, &document));
+        let autoname_target = meta
+            .get("autoname")
+            .and_then(|value| value.as_str())
+            .and_then(|value| value.strip_prefix("field:"))
+            .unwrap_or_default();
+        let is_saved_autoname_target = !autoname_target.is_empty()
+            && field.get("fieldname").and_then(|value| value.as_str()) == Some(autoname_target)
+            && document
+                .get(autoname_target)
+                .is_some_and(|value| !frappe_scalar_text(Some(value), false).is_empty());
+        let fieldname_for_cleanup = field.get("fieldname").and_then(|value| value.as_str()).unwrap_or_default();
+        let hidden_by_frappe_cleanup = (fieldname_for_cleanup == "amended_from"
+            && frappe_scalar_text(document.get("amended_from"), false).is_empty())
+            || (fieldname_for_cleanup == "naming_series"
+                && meta.get("autoname").and_then(|value| value.as_str()) == Some("naming_series:"));
+        let field_read_only = frappe_field_is_read_only(field, fieldtype, &document, form_read_only, &form_js_read_only_fields);
+        let empty_read_only_hidden = hide_empty_read_only_fields
+            && field_read_only
+            && !matches!(fieldtype, "HTML" | "Image" | "Button" | "Geolocation" | "Vue Component" | "Check")
+            && field
+                .get("fieldname")
+                .and_then(|value| value.as_str())
+                .is_some_and(|fieldname| frappe_scalar_text(document.get(fieldname), false).is_empty());
+        if section_hidden
+            || frappe_boolish(field.get("hidden"))
+            || frappe_field_js_hidden(&field, Some(&form_js_hidden_fields))
+            || is_saved_autoname_target
+            || hidden_by_frappe_cleanup
+            || empty_read_only_hidden
+            || !frappe_depends_visible(&field, &document)
+            || !frappe_field_supported(fieldtype)
+            || (fieldtype == "HTML"
+                && frappe_html_description_text(
+                    field.get("options").and_then(|value| value.as_str()).unwrap_or_default(),
+                )
+                .trim()
+                .is_empty())
+            || (fieldtype == "Heading"
+                && field
+                    .get("options")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_else(|| field.get("label").and_then(|value| value.as_str()).unwrap_or_default())
+                    .trim()
+                    .is_empty())
+        {
+            continue;
+        }
+        if field.get("fieldname").and_then(|value| value.as_str()).is_none() {
+            continue;
+        }
+        if current_columns.is_empty() {
+            current_columns.push(Vec::new());
+        }
+        let column_index = current_columns.len() - 1;
+        current_columns[column_index].push(field.clone());
+    }
+    finish_frappe_layout_section(
+        &mut layout_sections,
+        &mut current_section,
+        &mut current_columns,
+        &mut current_table,
+    );
+    if !layout_sections.is_empty() {
+        tab_layouts[current_tab_index].append(&mut layout_sections);
+    }
+    if !tabs.is_empty() {
+        let previous_active_tab = active_tab;
+        let mut visible_tabs = Vec::new();
+        let mut visible_layouts = Vec::new();
+        let mut active_before_filter = None;
+        for (index, (tab, layout)) in tabs.into_iter().zip(tab_layouts.into_iter()).enumerate() {
+            let tab_has_dashboard = all_form_fields.iter().any(|field| {
+                field.get("fieldtype").and_then(|value| value.as_str()) == Some("Tab Break")
+                    && field.get("label").and_then(|value| value.as_str()) == Some(tab.label.as_str())
+                    && frappe_boolish(field.get("show_dashboard"))
+            });
+            if !layout.is_empty() || tab_has_dashboard {
+                if index == previous_active_tab {
+                    active_before_filter = Some(visible_tabs.len());
+                }
+                visible_tabs.push(tab);
+                visible_layouts.push(layout);
+            }
+        }
+        tabs = visible_tabs;
+        tab_layouts = visible_layouts;
+        if tabs.is_empty() {
+            tabs.push(FrappeFormTab { width: 58.0, x: 296.0, active: true, label: "Details".into() });
+            tab_layouts.push(Vec::new());
+            active_tab = 0;
+        } else {
+            active_tab = active_before_filter.unwrap_or(0).min(tabs.len() - 1);
+        }
+        for (index, tab) in tabs.iter_mut().enumerate() {
+            tab.active = index == active_tab;
+        }
+    }
+    let layout_sections = std::mem::take(&mut tab_layouts[active_tab]);
+
+    let mut section_breaks = Vec::new();
+    let mut sections = Vec::new();
+    let mut fields = Vec::new();
+    let mut description_blocks = Vec::new();
+    let mut cursor_y = (if tabs.is_empty() { 61.0 } else { 112.0 }) + form_banner_offset;
+    let mut dashboard_groups: Vec<FrappeDashboardGroup> = Vec::new();
+    let mut dashboard_links: Vec<FrappeDashboardLink> = Vec::new();
+    let mut heatmap_cells: Vec<FrappeHeatmapCell> = Vec::new();
+    let mut heatmap_months: Vec<FrappeHeatmapMonth> = Vec::new();
+    let mut heatmap_message = String::new();
+    let mut heatmap_message_y = 0.0f32;
+    let mut dashboard_border_y = 0.0f32;
+    let active_tab_label = tabs.get(active_tab).map(|tab| tab.label.to_string());
+    let active_tab_has_dashboard = if tabs.is_empty() {
+        true
+    } else {
+        active_tab_label.as_deref().is_some_and(|label| {
+            all_form_fields.iter().any(|field| {
+                field.get("fieldtype").and_then(|value| value.as_str()) == Some("Tab Break")
+                    && field.get("label").and_then(|value| value.as_str()) == Some(label)
+                    && frappe_boolish(field.get("show_dashboard"))
+            })
+        })
+    };
+    let dashboard_enabled = boot
+        .as_ref()
+        .and_then(|boot| boot.get("desk_settings"))
+        .and_then(|settings| settings.get("dashboard"))
+        .map(|value| frappe_truthy(Some(value)))
+        .unwrap_or(true);
+    let document_is_local = frappe_truthy(document.get("__islocal"));
+    if std::env::var("KHITMEE_DEBUG_DASHBOARD").is_ok() {
+        eprintln!("dashboard gate: tab_has={} enabled={} local={} has_meta={}", active_tab_has_dashboard, dashboard_enabled, document_is_local, meta.get("__dashboard").is_some());
+        let cr = boot.as_ref().and_then(|b| b.get("user")).and_then(|u| u.get("can_read")).and_then(|v| v.as_array());
+        eprintln!("boot present={} can_read_len={:?} account={}", boot.is_some(), cr.map(|a| a.len()), cr.map(|a| a.iter().any(|v| v.as_str()==Some("Account"))).unwrap_or(false));
+    }
+    if active_tab_has_dashboard && dashboard_enabled && !document_is_local {
+        if std::env::var("KHITMEE_DEBUG_DASHBOARD").is_ok() {
+            let raw = meta.get("__dashboard");
+            eprintln!("dashboard raw: {}", serde_json::to_string(&raw.cloned().unwrap_or_default()).unwrap_or_default().chars().take(300).collect::<String>());
+        }
+        if let Some(dashboard) = meta.get("__dashboard").and_then(|value| value.as_object()) {
+            let mut groups: Vec<(String, Vec<(String, String)>, bool)> = Vec::new();
+            if frappe_truthy(dashboard.get("heatmap")) {
+                let document_name_value = document.get("name").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
+                let mut hm_items: Vec<String> = Vec::new();
+                if let Some(transactions) = dashboard.get("transactions").and_then(|value| value.as_array()) {
+                    for group in transactions {
+                        for item in group.get("items").and_then(|value| value.as_array()).cloned().unwrap_or_default() {
+                            if let Some(target) = item.as_str() { hm_items.push(target.to_owned()); }
+                        }
+                    }
+                }
+                if !hm_items.is_empty() && !document_name_value.is_empty() {
+                    let args = serde_json::json!({"doctype": doctype, "name": document_name_value, "items": hm_items});
+                    if let Ok(message) = client.post_method("frappe.desk.notifications.get_open_count", &args) {
+                        let timeline = message.get("timeline_data").and_then(|value| value.as_object()).cloned().unwrap_or_default();
+                        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+                        let today = now - now % 86400;
+                        let start = today - (52 * 7 - 1) * 86400;
+                        let mut counts = std::collections::HashMap::<i64, i64>::new();
+                        for (key, value) in &timeline {
+                            if let (Ok(ts), Some(count)) = (key.parse::<i64>(), value.as_i64()) {
+                                let day = ts - ts % 86400;
+                                *counts.entry(day).or_insert(0) += count;
+                            }
+                        }
+                        let max_count = counts.values().copied().max().unwrap_or(0).max(1);
+                        dashboard_groups.push(FrappeDashboardGroup {
+                            label: "Activity".into(),
+                            x: base_x,
+                            y: cursor_y,
+                            width: content_width,
+                        });
+                        let columns = 52i64;
+                        let island_width = content_width - 30.0;
+                        let pitch = (island_width / columns as f32).min(13.0);
+                        let head_height = 51.0f32;
+                        let island_height = 240.0f32;
+                        let grid_x = base_x + 15.0;
+                        let grid_y = cursor_y + head_height + 24.0;
+                        let month_names = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+                        let mut last_month = -1i64;
+                        let mut last_label_x = -1000.0f32;
+                        for col in 0..columns {
+                            let week_start = start + col * 7 * 86400;
+                            let month_index = frappe_month_index(week_start);
+                            let label_x = grid_x + col as f32 * pitch;
+                            if month_index != last_month && label_x - last_label_x >= 28.0 {
+                                heatmap_months.push(FrappeHeatmapMonth {
+                                    label: month_names[month_index as usize % 12].into(),
+                                    x: label_x,
+                                    y: grid_y - 16.0,
+                                });
+                                last_month = month_index;
+                                last_label_x = label_x;
+                            }
+                            for row in 0..7i64 {
+                                let day = week_start + row * 86400;
+                                if day > today { continue; }
+                                let count = counts.get(&day).copied().unwrap_or(0);
+                                let level = if count == 0 { 0 } else {
+                                    let ratio = count as f32 / max_count as f32;
+                                    if ratio <= 0.25 { 1 } else if ratio <= 0.5 { 2 } else if ratio <= 0.75 { 3 } else { 4 }
+                                };
+                                heatmap_cells.push(FrappeHeatmapCell {
+                                    x: grid_x + col as f32 * pitch,
+                                    y: grid_y + row as f32 * pitch,
+                                    level,
+                                });
+                            }
+                        }
+                        heatmap_message = dashboard.get("heatmap_message").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
+                        if !heatmap_message.is_empty() {
+                            heatmap_message_y = cursor_y + head_height + island_height - 24.0;
+                        }
+                        cursor_y += head_height + island_height + 20.0;
+                    }
+                }
+            }
+            if let Some(transactions) = dashboard.get("transactions").and_then(|value| value.as_array()) {
+                for group in transactions {
+                    let label = group.get("label").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
+                    let mut items = Vec::new();
+                    for item in group.get("items").and_then(|value| value.as_array()).cloned().unwrap_or_default() {
+                        let Some(target) = item.as_str() else { continue };
+                        if !frappe_boot_user_can(boot.as_ref(), "can_read", target) {
+                            if std::env::var("KHITMEE_DEBUG_DASHBOARD").is_ok() {
+                                eprintln!("dashboard skip {}: no can_read (boot present: {})", target, boot.is_some());
+                            }
+                            continue;
+                        }
+                        let fieldname = group.get("fieldnames")
+                            .and_then(|value| value.get(target))
+                            .and_then(|value| value.as_str())
+                            .or_else(|| group.get("fieldname").and_then(|value| value.as_str()))
+                            .or_else(|| dashboard.get("fieldname").and_then(|value| value.as_str()))
+                            .unwrap_or_default()
+                            .to_owned();
+                        items.push((target.to_owned(), fieldname));
+                    }
+                    if !items.is_empty() {
+                        groups.push((label, items, true));
+                    }
+                }
+            }
+            if let Some(reports) = dashboard.get("reports").and_then(|value| value.as_array()) {
+                for group in reports {
+                    let label = group.get("label").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
+                    let items = group.get("items").and_then(|value| value.as_array()).cloned().unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|item| item.as_str().map(|report| (report.to_owned(), String::new())))
+                        .collect::<Vec<_>>();
+                    if !items.is_empty() {
+                        groups.push((label, items, false));
+                    }
+                }
+            }
+            let column_count = 3.0;
+            let column_width = (content_width + 30.0) / column_count;
+            let document_name_value = document.get("name").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
+            let mut row_groups: Vec<(String, Vec<(String, String)>, bool)> = Vec::new();
+            if std::env::var("KHITMEE_DEBUG_DASHBOARD").is_ok() {
+                eprintln!("dashboard groups: {:?}", groups.iter().map(|(l,i,_)| (l.clone(), i.len())).collect::<Vec<_>>());
+            }
+            for (label, items, transactional) in groups {
+                row_groups.push((label, items, transactional));
+                if row_groups.len() == 3 {
+                    let row_start_y = cursor_y;
+                    let mut row_height = 0.0f32;
+                    for (column_index, (label, items, transactional)) in row_groups.drain(..).enumerate() {
+                        let label_empty = label.is_empty();
+                        let x = base_x + column_index as f32 * column_width;
+                        dashboard_groups.push(FrappeDashboardGroup {
+                            label: label.into(),
+                            x,
+                            y: row_start_y,
+                            width: column_width - 18.0,
+                        });
+                        let card_width = (column_width - 30.0).min(250.0);
+                        let mut link_y = row_start_y + if label_empty { 8.0 } else { 31.0 };
+                        for (target, fieldname) in items {
+                            let count = if transactional && !fieldname.is_empty() && !document_name_value.is_empty() {
+                                client.document_count_raw(&target, serde_json::json!([[target.clone(), fieldname, "=", document_name_value.clone()]])).unwrap_or(0)
+                            } else { 0 };
+                            let text = if count > 0 { format!("{target} {count}") } else { target.clone() };
+                            let estimated_lines = ((text.chars().count() as f32 * 6.8) / (card_width - if transactional { 54.0 } else { 18.0 })).ceil().max(1.0);
+                            let height = 20.0 + estimated_lines * 19.5;
+                            dashboard_links.push(FrappeDashboardLink {
+                                text: text.into(),
+                                x: x + 1.0,
+                                y: link_y,
+                                width: card_width,
+                                height,
+                                show_add: transactional && frappe_boot_user_can(boot.as_ref(), "can_create", &target),
+                            });
+                            link_y += height + 10.0;
+                        }
+                        row_height = row_height.max(link_y - row_start_y - 10.0);
+                    }
+                    cursor_y += row_height + 22.0;
+                }
+            }
+            if !row_groups.is_empty() {
+                let row_start_y = cursor_y;
+                let mut row_height = 0.0f32;
+                for (column_index, (label, items, transactional)) in row_groups.drain(..).enumerate() {
+                    let label_empty = label.is_empty();
+                    let x = base_x + column_index as f32 * column_width;
+                    dashboard_groups.push(FrappeDashboardGroup {
+                        label: label.into(),
+                        x,
+                        y: row_start_y,
+                        width: column_width - 18.0,
+                    });
+                    let card_width = (column_width - 30.0).min(250.0);
+                    let mut link_y = row_start_y + if label_empty { 8.0 } else { 31.0 };
+                    for (target, fieldname) in items {
+                        let count = if transactional && !fieldname.is_empty() && !document_name_value.is_empty() {
+                            client.document_count_raw(&target, serde_json::json!([[target.clone(), fieldname, "=", document_name_value.clone()]])).unwrap_or(0)
+                        } else { 0 };
+                        let text = if count > 0 { format!("{target} {count}") } else { target.clone() };
+                        let estimated_lines = ((text.chars().count() as f32 * 6.8) / (card_width - if transactional { 54.0 } else { 18.0 })).ceil().max(1.0);
+                        let height = 20.0 + estimated_lines * 19.5;
+                        dashboard_links.push(FrappeDashboardLink {
+                            text: text.into(),
+                            x: x + 1.0,
+                            y: link_y,
+                            width: card_width,
+                            height,
+                            show_add: transactional && frappe_boot_user_can(boot.as_ref(), "can_create", &target),
+                        });
+                        link_y += height + 10.0;
+                    }
+                    row_height = row_height.max(link_y - row_start_y - 10.0);
+                }
+                cursor_y += row_height + 22.0;
+            }
+        }
+    }
+    if !dashboard_links.is_empty() {
+        dashboard_border_y = cursor_y - 12.0;
+    }
+    let child_x = base_x;
+    let child_width = content_width;
+    let mut child_tables = Vec::new();
+    let mut child_columns = Vec::new();
+    let mut child_cells = Vec::new();
+    let mut child_rows = Vec::new();
+    let mut rendered_section_count = 0usize;
+    for (section_meta, columns, tables) in layout_sections {
+        let hidden = section_meta
+            .as_ref()
+            .is_some_and(|section| frappe_boolish(section.get("hidden")) || !frappe_depends_visible(section, &document));
+        if hidden {
+            continue;
+        }
+        let section_label = section_meta
+            .as_ref()
+            .and_then(|section| section.get("label"))
+            .and_then(|value| value.as_str())
+            .filter(|label| !label.trim().is_empty());
+        if rendered_section_count > 0 {
+            section_breaks.push(FrappeSectionBreak {
+                x: base_x - 29.0,
+                y: cursor_y,
+                width: content_width + 60.0,
+            });
+            cursor_y += 12.0;
+        }
+        rendered_section_count += 1;
+        if let Some(label) = section_label {
+            let section_description = section_meta
+                .as_ref()
+                .and_then(|section| section.get("description"))
+                .and_then(|value| value.as_str())
+                .map(|raw| frappe_html_description_text(raw))
+                .unwrap_or_default();
+            cursor_y += 18.0;
+            sections.push(FrappeSection {
+                label: label.into(),
+                description: section_description.clone().into(),
+                x: base_x,
+                y: cursor_y,
+                width: 360.0,
+            });
+            cursor_y += 32.0;
+            if !section_description.is_empty() {
+                cursor_y += 4.0 + frappe_text_line_count(&section_description, 110) * 16.0;
+            }
+        }
+        let column_count = columns.len().max(1);
+        let column_width = (content_width - column_gap * (column_count.saturating_sub(1) as f32)) / column_count as f32;
+        let mut column_y = vec![cursor_y; column_count];
+        let mut column_last_type = vec![String::new(); column_count];
+        for (column_index, column_fields) in columns.iter().enumerate() {
+            let x = base_x + column_index as f32 * (column_width + column_gap);
+            for field in column_fields {
+                let fieldtype = field
+                    .get("fieldtype")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default();
+                let Some(fieldname) = field.get("fieldname").and_then(|value| value.as_str()) else { continue };
+                let y = column_y[column_index];
+                let label = field
+                    .get("label")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or(fieldname);
+                let metadata_description = field
+                    .get("description")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default();
+                let timezone_description = matches!(fieldtype, "Time" | "Datetime") && !user_time_zone.is_empty();
+                let description = if metadata_description.trim().is_empty() && timezone_description {
+                    user_time_zone
+                } else {
+                    metadata_description
+                };
+                let checked = matches!(document.get(fieldname), Some(serde_json::Value::Number(number)) if number.as_i64().unwrap_or(0) != 0)
+                    || document.get(fieldname).and_then(|value| value.as_bool()) == Some(true);
+                let is_multiline_control = matches!(fieldtype, "Small Text" | "Text" | "Long Text" | "Text Editor" | "Markdown Editor" | "HTML Editor" | "Code" | "JSON");
+                let effective_description_width = if column_count == 1 && !is_multiline_control {
+                    column_width / 2.0 - 15.0
+                } else {
+                    column_width
+                };
+                let input_max_width = column_count == 1 && !is_multiline_control;
+                let field_read_only = frappe_field_is_read_only(field, fieldtype, &document, form_read_only, &form_js_read_only_fields)
+                    || fieldtype == "HTML"
+                    || fieldtype == "Heading";
+                let display_value = if fieldtype == "Heading" {
+                    field
+                        .get("options")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_else(|| field.get("label").and_then(|value| value.as_str()).unwrap_or_default())
+                        .to_owned()
+                } else if fieldtype == "HTML" {
+                    frappe_html_description_text(
+                        field.get("options").and_then(|value| value.as_str()).unwrap_or_default(),
+                    )
+                } else if fieldtype == "Datetime" {
+                    if let Some(converted) = frappe_user_datetime_text(document.get(fieldname), user_time_zone) {
+                        converted
+                    } else {
+                        frappe_scalar_text(document.get(fieldname), false)
+                    }
+                } else if fieldtype == "Table MultiSelect" {
+                    // oracle multiselect control: comma-joined link values from the
+                    // child rows; the display value is the row's first business
+                    // string field (the child doctype's link/title field).
+                    const META_KEYS: [&str; 11] = ["name", "owner", "creation", "modified", "modified_by", "parent", "parentfield", "parenttype", "idx", "doctype", "docstatus"];
+                    document
+                        .get(fieldname)
+                        .and_then(|value| value.as_array())
+                        .map(|rows| {
+                            rows.iter()
+                                .filter_map(|row| row.as_object())
+                                .filter_map(|row| {
+                                    row.iter()
+                                        .find(|(key, value)| !META_KEYS.contains(&key.as_str()) && value.as_str().is_some_and(|text| !text.is_empty()))
+                                        .and_then(|(_, value)| value.as_str().map(str::to_owned))
+                                })
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        })
+                        .unwrap_or_default()
+                } else if fieldtype == "Link" {
+                    let raw = document.get(fieldname).and_then(|value| value.as_str()).unwrap_or_default();
+                    match frappe_resolve_link_title(state, &client, &meta, fieldname, raw) {
+                        Some(title) => title,
+                        None => frappe_scalar_text(document.get(fieldname), false),
+                    }
+                } else {
+                    let precision = field
+                        .get("precision")
+                        .and_then(|value| value.as_str().and_then(|text| text.parse::<usize>().ok()).or_else(|| value.as_u64().map(|number| number as usize)))
+                        .unwrap_or(2);
+                    let currency_symbol = if fieldtype == "Currency" {
+                        frappe_currency_symbol_for_field(state, &client, boot.as_ref(), &document, &meta, fieldname)
+                    } else {
+                        String::new()
+                    };
+                    frappe_scalar_text_with_type(document.get(fieldname), fieldtype, precision, &currency_symbol)
+                };
+                let control_height = if crate::frappe_is_multiline_readonly(field_read_only, is_multiline_control) {
+                    let chars_per_line = ((column_width - 18.0) / 6.8).max(12.0) as usize;
+                    (frappe_text_line_count(&display_value, chars_per_line) * 20.0 + 8.0).max(28.0)
+                } else {
+                    // oracle-verified: plain textareas keep fixed heights even when empty
+                    // (Text/Long Text 300px, Small Text 150px — measured in oracle DOM), while
+                    // rich-text quill editors are content-driven and collapse when short.
+                    let value_empty = display_value.trim().is_empty();
+                    let chars_per_line = ((column_width - 18.0) / 6.8).max(12.0) as usize;
+                    let content_lines = frappe_text_line_count(&display_value, chars_per_line);
+                    match fieldtype {
+                        // oracle multiselect.js: the token control grows with content
+                        "Table MultiSelect" => (content_lines * 20.0 + 10.0).clamp(28.0, 200.0),
+                        "Small Text" => 150.0,
+                        "Text" | "Long Text" => 300.0,
+                        "Text Editor" | "Markdown Editor" | "HTML Editor" | "HTML" => {
+                            (content_lines * 20.0 + 16.0).clamp(36.0, 300.0)
+                        }
+                        "Code" | "JSON" => if value_empty { 36.0 } else { 300.0 },
+                        _ => 28.0,
+                    }
+                };
+                let description_parts = frappe_html_description_parts(description);
+                let mut desc_height = 0.0f32;
+                let mut description_y = y + if fieldtype == "Check" { 24.0 } else { control_height + 31.0 };
+                let mut previous_margin = 0.0f32;
+                for (part_index, part) in description_parts.iter().enumerate() {
+                    let (line_height, margin_after, average_char_width) = frappe_html_part_metrics(&part.kind);
+                    if part_index > 0 {
+                        desc_height += previous_margin;
+                        description_y += previous_margin;
+                    }
+                    let chars_per_line = (effective_description_width / average_char_width).max(12.0) as usize;
+                    let part_height = frappe_text_line_count(&part.text, chars_per_line) * line_height;
+                    let description_x = if fieldtype == "Check" { x + 22.0 } else { x };
+                    let description_width = if fieldtype == "Check" { effective_description_width - 22.0 } else { effective_description_width };
+                    description_blocks.push(FrappeDescriptionBlock {
+                        text: part.text.clone().into(),
+                        x: description_x,
+                        y: description_y,
+                        width: description_width,
+                        height: part_height,
+                        kind: part.kind.clone().into(),
+                    });
+                    desc_height += part_height;
+                    description_y += part_height;
+                    previous_margin = margin_after;
+                }
+                fields.push(FrappeField {
+                    key: fieldname.into(),
+                    label: label.into(),
+                    value: display_value.into(),
+                    fieldtype: fieldtype.into(),
+                    x,
+                    y,
+                    width: column_width,
+                    height: control_height,
+                    required: frappe_field_required(field, &document),
+                    checked,
+                    read_only: field_read_only,
+                    input_max_width,
+                    description: "".into(),
+                    desc_height,
+                    code_gutter: if matches!(fieldtype, "Code" | "JSON") {
+                        let value_text = frappe_scalar_text(document.get(fieldname), false);
+                        let lines = crate::frappe_code_line_count(&value_text);
+                        (1..=lines).map(|line| line.to_string()).collect::<Vec<_>>().join("\n").into()
+                    } else {
+                        "".into()
+                    },
+                    description_monospace: metadata_description.contains("<pre") || metadata_description.contains("<code"),
+                });
+                let base_height = if fieldtype == "Check" { 40.5 } else { control_height + 43.0 };
+                column_y[column_index] += base_height + desc_height;
+                column_last_type[column_index] = fieldtype.to_owned();
+            }
+        }
+        cursor_y = column_y
+            .iter()
+            .zip(column_last_type.iter())
+            .map(|(end_y, last_type)| end_y - if last_type == "Check" { 8.0 } else { 0.0 })
+            .fold(cursor_y, f32::max);
+        for table in tables {
+            let table_label = table.get("label").and_then(|value| value.as_str()).unwrap_or_default();
+            let visible_table_label = !table_label.trim().is_empty() && table_label != section_label.unwrap_or_default();
+            let table_description = table.get("description").and_then(|value| value.as_str()).unwrap_or_default();
+            let table_desc_height = frappe_html_description_height(table_description, child_width);
+            let table_y = cursor_y
+                + if visible_table_label { 27.0 } else { 0.0 }
+                + table_desc_height
+                + if table_desc_height > 0.0 { 10.0 } else { 0.0 };
+            let table_end_y = append_frappe_child_table(
+                &table,
+                table_y,
+                section_label.unwrap_or_default(),
+                child_x,
+                child_width,
+                &metadata_payload,
+                &document,
+                &mut child_tables,
+                &mut child_columns,
+                &mut child_cells,
+                &mut child_rows,
+                &frappe_currency_symbol_for_field(state, &client, boot.as_ref(), &document, &meta, "currency"),
+                form_read_only,
+            );
+            cursor_y = table_end_y + 12.0;
+        }
+    }
+    let title_field = meta
+        .get("title_field")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default();
+    let title = if !title_field.is_empty() {
+        frappe_scalar_text(document.get(title_field), false)
+    } else {
+        String::new()
+    };
+    let title = if title.is_empty() {
+        document_name.to_owned()
+    } else {
+        title
+    };
+    let status = frappe_document_indicator(&meta, &document);
+    let metadata_module = meta
+        .get("module")
+        .and_then(|value| value.as_str())
+        .unwrap_or("Desk");
+    let module = frappe_shell_for_doctype(boot.as_ref(), &doctype, metadata_module);
+    app.set_frappe_module_title(frappe_sidebar_title(boot.as_ref(), &module).into());
+    app.set_frappe_doctype_title(doctype.clone().into());
+    app.set_frappe_document_title(title.clone().into());
+    app.set_frappe_document_name(document_name.into());
+    app.set_frappe_status_text(status.into());
+    let child_end_y = child_tables
+        .iter()
+        .map(|table| table.y + table.height)
+        .fold(cursor_y, f32::max);
+    let has_layout_content = !fields.is_empty() || !sections.is_empty() || !child_columns.is_empty() || !dashboard_links.is_empty();
+    let activity_y = if has_layout_content {
+        let content_end_y = if child_columns.is_empty() { cursor_y } else { cursor_y.max(child_end_y) };
+        content_end_y + 24.0
+    } else {
+        if tabs.is_empty() { 72.0 } else { 112.0 }
+    };
+    app.set_frappe_activity_y(activity_y);
+    // generic form-footer activity timeline: version-change entries (newest first),
+    // then last-edited, then created — mirroring frappe's form timeline composition.
+    let timeline_entries = frappe_build_timeline_entries(&client, &doctype, &document, activity_y, frappe_boot_tz_offset(boot.as_ref()));
+    let timeline_height = timeline_entries.last().map(|entry| entry.y + entry.height).unwrap_or(0.0) - activity_y + 8.0;
+    app.set_frappe_timeline_entries(slint_model(timeline_entries));
+    let content_top = (if tabs.is_empty() { 48.0 } else { 90.0 }) + form_banner_offset;
+    app.set_frappe_content_height((activity_y + 160.0 + timeline_height - content_top).max(640.0));
+    app.set_frappe_assign_icon(frappe_icon_image(state, &client, "frappe", Some("user-plus")));
+    app.set_frappe_attachment_icon(frappe_icon_image(state, &client, "frappe", Some("paperclip")));
+    app.set_frappe_tag_icon(frappe_icon_image(state, &client, "frappe", Some("tag")));
+    app.set_frappe_share_icon(frappe_icon_image(state, &client, "frappe", Some("share-2")));
+    app.set_frappe_edit_icon(frappe_icon_image(state, &client, "frappe", Some("pencil")));
+    app.set_frappe_print_icon(frappe_icon_image(state, &client, "frappe", Some("printer")));
+    app.set_frappe_like_icon(frappe_icon_image(state, &client, "frappe", Some("heart")));
+    app.set_frappe_modified_text(frappe_relative_time(document.get("modified"), frappe_boot_tz_offset(boot.as_ref())).into());
+    app.set_frappe_created_text(frappe_relative_time(document.get("creation"), frappe_boot_tz_offset(boot.as_ref())).into());
+    let image_field = meta
+        .get("image_field")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            frappe_fields(&meta)
+                .iter()
+                .find(|field| field.get("fieldtype").and_then(|value| value.as_str()) == Some("Attach Image"))
+                .and_then(|field| field.get("fieldname"))
+                .and_then(|value| value.as_str())
+                .map(str::to_owned)
+        });
+    app.set_frappe_show_avatar(image_field.is_some());
+    let avatar_text = title
+        .split_whitespace()
+        .filter_map(|word| word.chars().next())
+        .take(2)
+        .collect::<String>()
+        .to_uppercase();
+    app.set_frappe_avatar_text(avatar_text.into());
+    let user_initial = std::env::var("KHITMEE_ERP_USERNAME")
+        .ok()
+        .and_then(|name| name.chars().next())
+        .map(|character| character.to_ascii_uppercase().to_string())
+        .unwrap_or_default();
+    app.set_frappe_user_initial(user_initial.into());
+    let sidebar_items = {
+        let app_name = frappe_app_for_shell(boot.as_ref(), &module);
+        frappe_sidebar_nav_items(boot.as_ref(), &module, &doctype, |icon_name| {
+            frappe_icon_image(state, &client, &app_name, icon_name)
+        })
+    };
+    app.set_frappe_dock_items(slint_model(frappe_dock_items(
+        boot.as_ref(),
+        &module,
+        state,
+        &client,
+    )));
+    let nav_rows = if sidebar_items.is_empty() {
+        state
+            .frappe_doctypes
+            .iter()
+            .enumerate()
+            .map(|(index, label)| {
+                (
+                    FrappeNavItem {
+                        label: label.clone().into(),
+                        active: index == state.frappe_active_doctype,
+                        level: 0,
+                        section: false,
+                        icon: slint::Image::default(),
+                    },
+                    Some(label.clone()),
+                )
+            })
+            .collect::<Vec<_>>()
+    } else {
+        sidebar_items
+    };
+    state.frappe_nav_targets = nav_rows.iter().map(|(_, target)| target.clone()).collect();
+    app.set_frappe_nav_items(slint_model(
+        nav_rows.into_iter().map(|(item, _)| item).collect(),
+    ));
+    state.frappe_current_document_payload = Some(document.clone());
+    app.set_frappe_form_tabs(slint_model(tabs));
+    app.set_frappe_dashboard_groups(slint_model(dashboard_groups));
+    app.set_frappe_dashboard_links(slint_model(dashboard_links));
+    app.set_frappe_heatmap_cells(slint_model(heatmap_cells));
+    app.set_frappe_heatmap_months(slint_model(heatmap_months));
+    app.set_frappe_heatmap_message(heatmap_message.into());
+    app.set_frappe_heatmap_message_y(heatmap_message_y);
+    app.set_frappe_dashboard_border_y(dashboard_border_y);
+    let labels = frappe_custom_action_labels(&meta, &document);
+    let widths = labels.iter().map(|label| frappe_custom_action_width(label)).collect::<Vec<_>>();
+    let total_width = widths.iter().sum::<f32>() + widths.len().saturating_sub(1) as f32 * 10.0;
+    let navigation_start = crate::frappe_custom_action_navigation_start(form_can_write && !form_js_disabled && !form_js_save_disabled);
+    let mut custom_action_x = navigation_start - 10.0 - total_width;
+    let custom_actions: Vec<FrappeCustomAction> = labels
+        .into_iter()
+        .zip(widths)
+        .map(|(label, width)| {
+            let action = FrappeCustomAction { label: label.into(), x: custom_action_x, width };
+            custom_action_x += width + 10.0;
+            action
+        })
+        .collect();
+    app.set_frappe_custom_actions(slint_model(custom_actions));
+    app.set_frappe_section_breaks(slint_model(section_breaks));
+    app.set_frappe_form_sections(slint_model(sections));
+    app.set_frappe_form_fields(slint_model(fields));
+    app.set_frappe_description_blocks(slint_model(description_blocks));
+    app.set_frappe_child_tables(slint_model(child_tables));
+    app.set_frappe_child_columns(slint_model(child_columns));
+    app.set_frappe_child_cells(slint_model(child_cells));
+    app.set_frappe_child_rows(slint_model(child_rows));
+}
+

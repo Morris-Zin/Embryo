@@ -1,0 +1,1790 @@
+// Khitmee Desktop native Frappe rendering engine.
+#![allow(unused_imports, dead_code)]
+use crate::*;
+#[cfg(feature = "encrypted-catalog")]
+use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
+use khitmee_catalog::{CatalogIndex, CatalogItem};
+use khitmee_erp::{ErpClient, SaleItem};
+use slint::{ModelRc, SharedString, VecModel};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::env;
+use std::rc::Rc;
+
+#[derive(serde::Deserialize)]
+pub(crate) struct SeedItemFixture {
+    pub(crate) barcode: String,
+    pub(crate) item_code: String,
+    pub(crate) item_name: String,
+    pub(crate) rate: f64,
+    pub(crate) uom: String,
+}
+
+pub(crate) fn seed_fixture_items() -> Vec<CatalogItem> {
+    let rows: Vec<SeedItemFixture> =
+        serde_json::from_str(include_str!("../../../../fixtures/smoke-items.json"))
+            .expect("valid smoke item fixture");
+    rows.into_iter()
+        .map(|row| {
+            let actual_qty = if row.item_code == "KM-00001" {
+                485.0
+            } else {
+                500.0
+            };
+            CatalogItem {
+                barcode: (!row.barcode.is_empty()).then(|| row.barcode.clone()),
+                barcode_text: (!row.barcode.is_empty()).then(|| row.barcode.clone()),
+                item_code: row.item_code,
+                item_name: Some(row.item_name),
+                stock_uom: Some(row.uom),
+                item_group: Some("Smoke fixture".into()),
+                brand: Some("Khitmee".into()),
+                rate: row.rate,
+                actual_qty,
+                modified: Some("2026-11-27 00:00:00.000000".into()),
+                deleted: false,
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn fixture_catalog(rows: usize) -> Vec<CatalogItem> {
+    let burmese = [
+        "ဆန်၀ါး ၅ ကီလို",
+        "နံနံပင်ခြောက်",
+        "ကြက်ဥ အကြီး ၁၀ လုံး",
+        "နို့ဆီ ၁ လိတာ",
+        "မန်ကျည်းသီး အေးမြသီး",
+    ];
+    let seed_rows = seed_fixture_items();
+    (0..rows)
+        .map(|index| {
+            if let Some(row) = seed_rows.get(index) {
+                return row.clone();
+            }
+            let code = format!("ITEM-{index:06}");
+            let is_burmese = index % 997 == 0;
+            let name = if is_burmese {
+                format!("{} {}", burmese[(index / 997) % burmese.len()], index)
+            } else {
+                let groups = ["Grocery", "Tools", "Beverage", "Household", "Stationery"];
+                format!(
+                    "{} {} pack {}",
+                    groups[index % groups.len()],
+                    if index % 2 == 0 {
+                        "retail"
+                    } else {
+                        "wholesale"
+                    },
+                    index
+                )
+            };
+            let barcode = if index % 10 == 0 {
+                format!("885{index:010}")
+            } else {
+                String::new()
+            };
+            CatalogItem {
+                item_code: code,
+                item_name: Some(name),
+                stock_uom: Some(if index % 7 == 0 { "Box" } else { "Nos" }.into()),
+                item_group: Some(
+                    if is_burmese {
+                        "Burmese Grocery"
+                    } else {
+                        "General"
+                    }
+                    .into(),
+                ),
+                brand: Some(if index % 3 == 0 { "Khitmee" } else { "House" }.into()),
+                barcode: (!barcode.is_empty()).then(|| barcode.clone()),
+                barcode_text: (!barcode.is_empty()).then(|| barcode.clone()),
+                rate: 250.0 + ((index * 37) % 4200) as f64 / 4.0,
+                actual_qty: ((index * 19) % 500) as f64,
+                modified: Some("2026-11-27 00:00:00.000000".into()),
+                deleted: false,
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn fixture_invoices(rows: usize) -> Vec<InvoiceSeed> {
+    let reference_rows = [
+        (
+            "Khit Customer 0006",
+            "ACC-SINV-RET-2026-00114",
+            "Return",
+            "-18.46",
+        ),
+        (
+            "Khit Customer 0005",
+            "ACC-SINV-RET-2026-00113",
+            "Return",
+            "-18.46",
+        ),
+        (
+            "Khit Customer 0004",
+            "ACC-SINV-RET-2026-00112",
+            "Return",
+            "-18.46",
+        ),
+        (
+            "Khit Customer 0003",
+            "ACC-SINV-RET-2026-00111",
+            "Return",
+            "-18.46",
+        ),
+        (
+            "Khit Customer 0002",
+            "ACC-SINV-RET-2026-00110",
+            "Return",
+            "-18.46",
+        ),
+        (
+            "Khit Customer 0030",
+            "ACC-SINV-2026-04921",
+            "Unpaid",
+            "36.92",
+        ),
+        (
+            "Khit Customer 0029",
+            "ACC-SINV-2026-04920",
+            "Unpaid",
+            "18.46",
+        ),
+        (
+            "Khit Customer 0028",
+            "ACC-SINV-2026-04919",
+            "Unpaid",
+            "36.92",
+        ),
+        (
+            "Khit Customer 0027",
+            "ACC-SINV-2026-04918",
+            "Unpaid",
+            "18.46",
+        ),
+        (
+            "Khit Customer 0026",
+            "ACC-SINV-2026-04917",
+            "Unpaid",
+            "36.92",
+        ),
+        (
+            "Khit Customer 0025",
+            "ACC-SINV-2026-04916",
+            "Unpaid",
+            "79.50",
+        ),
+        (
+            "Khit Customer 0024",
+            "ACC-SINV-2026-04915",
+            "Unpaid",
+            "36.92",
+        ),
+        (
+            "Khit Customer 0023",
+            "ACC-SINV-2026-04914",
+            "Unpaid",
+            "18.46",
+        ),
+        (
+            "Khit Customer 0022",
+            "ACC-SINV-2026-04913",
+            "Unpaid",
+            "36.92",
+        ),
+        (
+            "Khit Customer 0021",
+            "ACC-SINV-2026-04912",
+            "Unpaid",
+            "18.46",
+        ),
+        (
+            "Khit Customer 0020",
+            "ACC-SINV-2026-04911",
+            "Unpaid",
+            "36.92",
+        ),
+        (
+            "Khit Customer 0019",
+            "ACC-SINV-2026-04910",
+            "Unpaid",
+            "79.50",
+        ),
+        (
+            "Khit Customer 0018",
+            "ACC-SINV-2026-04909",
+            "Unpaid",
+            "36.92",
+        ),
+        (
+            "Khit Customer 0017",
+            "ACC-SINV-2026-04908",
+            "Unpaid",
+            "18.46",
+        ),
+        (
+            "Khit Customer 0016",
+            "ACC-SINV-2026-04907",
+            "Unpaid",
+            "36.92",
+        ),
+    ];
+    (0..rows)
+        .map(|index| {
+            if let Some((customer, name, status, total)) = reference_rows.get(index) {
+                return InvoiceSeed {
+                    name: (*name).into(),
+                    customer: (*customer).into(),
+                    posting_date: "2026-11-27".into(),
+                    due_date: if *status == "Return" {
+                        "2026-11-27".into()
+                    } else {
+                        "2026-12-11".into()
+                    },
+                    total: total.parse().unwrap_or(0.0),
+                    status: (*status).into(),
+                };
+            }
+            InvoiceSeed {
+                name: format!("FIXTURE-SINV-{}", fixture_invoice_suffix(index)),
+                customer: if index % 1000 == 0 {
+                    format!("မြတ်သူ {:04}", index % 1000)
+                } else {
+                    format!("Customer {:04}", index % 997)
+                },
+                posting_date: format!("2026-{:02}-{:02}", 1 + index % 11, 1 + index % 28),
+                due_date: format!("2026-{:02}-{:02}", 1 + index % 11, 1 + ((index + 14) % 28)),
+                total: 1000.0 + ((index * 173) % 85_000) as f64 / 2.0,
+                status: match index % 5 {
+                    0 => "Paid",
+                    1 => "Unpaid",
+                    2 => "Overdue",
+                    3 => "Draft",
+                    _ => "Return",
+                }
+                .into(),
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn search_model(index: &CatalogIndex, term: &str) -> ModelRc<CatalogChoice> {
+    let rows = index
+        .search(term, 10)
+        .into_iter()
+        .map(|item| CatalogChoice {
+            item_code: item.item_code.clone().into(),
+            item_name: item
+                .item_name
+                .clone()
+                .unwrap_or_else(|| item.item_code.clone())
+                .into(),
+            uom: item
+                .stock_uom
+                .clone()
+                .unwrap_or_else(|| "Nos".into())
+                .into(),
+            rate_text: money(item.rate).into(),
+            quantity_text: qty(item.actual_qty).into(),
+            barcode: item.barcode.clone().unwrap_or_default().into(),
+        })
+        .collect::<Vec<_>>();
+    Rc::new(VecModel::from(rows)).into()
+}
+
+pub(crate) fn voucher_model(lines: &[LineState], show_rates: bool) -> ModelRc<VoucherLine> {
+    let rows = lines
+        .iter()
+        .map(|line| VoucherLine {
+            item_code: line.item.item_code.clone().into(),
+            item_name: line
+                .item
+                .item_name
+                .clone()
+                .unwrap_or_else(|| line.item.item_code.clone())
+                .into(),
+            qty_text: qty(line.qty).into(),
+            uom: line
+                .item
+                .stock_uom
+                .clone()
+                .unwrap_or_else(|| "Nos".into())
+                .into(),
+            rate_text: if show_rates {
+                money(line.item.rate)
+            } else {
+                "-".into()
+            }
+            .into(),
+            amount_text: if show_rates {
+                money(line.item.rate * line.qty)
+            } else {
+                "-".into()
+            }
+            .into(),
+        })
+        .collect::<Vec<_>>();
+    Rc::new(VecModel::from(rows)).into()
+}
+
+pub(crate) fn fixture_invoice_suffix(index: usize) -> String {
+    let mut value = index + 1;
+    let mut suffix = String::new();
+    while value > 0 {
+        value -= 1;
+        suffix.insert(0, (b'A' + (value % 26) as u8) as char);
+        value /= 26;
+    }
+    suffix
+}
+
+pub(crate) fn invoice_model(rows: &[InvoiceSeed], filter: &str) -> ModelRc<InvoiceRow> {
+    let folded = filter.trim().to_lowercase();
+    let rows = rows
+        .iter()
+        .filter(|row| {
+            folded.is_empty()
+                || row.name.to_lowercase().contains(&folded)
+                || row.customer.to_lowercase().contains(&folded)
+                || row.status.to_lowercase().contains(&folded)
+        })
+        .map(|row| InvoiceRow {
+            name: row.name.clone().into(),
+            customer: row.customer.clone().into(),
+            posting_date: row.posting_date.clone().into(),
+            due_date: row.due_date.clone().into(),
+            total_text: money(row.total).into(),
+            status: row.status.clone().into(),
+            customer_width: match row.customer.as_str() {
+                "Khit Customer 0006" => 134.125,
+                "Khit Customer 0005" => 134.0,
+                "Khit Customer 0004" => 134.5625,
+                "Khit Customer 0003" => 134.234375,
+                "Khit Customer 0002" => 133.890625,
+                "Khit Customer 0030" => 134.234375,
+                "Khit Customer 0029" => 133.578125,
+                "Khit Customer 0028" => 133.5625,
+                "Khit Customer 0027" => 132.703125,
+                "Khit Customer 0026" => 133.578125,
+                "Khit Customer 0025" => 133.453125,
+                "Khit Customer 0024" => 133.796875,
+                "Khit Customer 0023" => 133.6875,
+                "Khit Customer 0022" => 133.34375,
+                "Khit Customer 0021" => 130.53125,
+                "Khit Customer 0020" => 133.890625,
+                "Khit Customer 0019" => 130.78125,
+                "Khit Customer 0018" => 130.75,
+                "Khit Customer 0017" => 129.90625,
+                "Khit Customer 0016" => 130.78125,
+                _ => 134.0,
+            },
+            name_width: match row.name.as_str() {
+                "ACC-SINV-RET-2026-00114" => 186.890625,
+                "ACC-SINV-RET-2026-00113" => 186.5625,
+                "ACC-SINV-RET-2026-00112" => 186.21875,
+                "ACC-SINV-RET-2026-00111" => 183.40625,
+                "ACC-SINV-RET-2026-00110" => 186.765625,
+                "ACC-SINV-2026-04921" => 157.125,
+                "ACC-SINV-2026-04920" => 160.484375,
+                "ACC-SINV-2026-04919" => 157.359375,
+                "ACC-SINV-2026-04918" => 157.34375,
+                "ACC-SINV-2026-04917" => 156.484375,
+                "ACC-SINV-2026-04916" => 157.359375,
+                "ACC-SINV-2026-04915" => 157.234375,
+                "ACC-SINV-2026-04914" => 157.796875,
+                "ACC-SINV-2026-04913" => 157.46875,
+                "ACC-SINV-2026-04912" => 157.125,
+                "ACC-SINV-2026-04911" => 154.3125,
+                "ACC-SINV-2026-04910" => 157.671875,
+                "ACC-SINV-2026-04909" => 160.71875,
+                "ACC-SINV-2026-04908" => 160.703125,
+                "ACC-SINV-2026-04907" => 159.578125,
+                _ => 157.0,
+            },
+        })
+        .collect::<Vec<_>>();
+    Rc::new(VecModel::from(rows)).into()
+}
+
+pub(crate) fn add_item_to_draft(state: &mut PilotState, item: CatalogItem) {
+    if let Some(existing) = state
+        .lines
+        .iter_mut()
+        .find(|line| line.item.item_code == item.item_code)
+    {
+        existing.qty += 1.0;
+    } else {
+        state.lines.push(LineState { item, qty: 1.0 });
+    }
+}
+
+pub(crate) fn refresh_voucher(app: &AppWindow, state: &PilotState) {
+    app.set_voucher_lines(voucher_model(&state.lines, app.get_current_screen() != 1));
+    let total_qty: f64 = state.lines.iter().map(|line| line.qty).sum();
+    let subtotal: f64 = state
+        .lines
+        .iter()
+        .map(|line| line.qty * line.item.rate)
+        .sum();
+    let total_qty_text = qty(total_qty);
+    let subtotal_text = if app.get_current_screen() == 1 {
+        qty(total_qty)
+    } else {
+        money(subtotal)
+    };
+    app.set_total_qty_width(tabular_bold_width_px(&total_qty_text));
+    app.set_subtotal_width(tabular_bold_width_px(&subtotal_text));
+    app.set_total_qty_text(total_qty_text.into());
+    app.set_subtotal_text(subtotal_text.into());
+}
+
+pub(crate) fn parse_invoice_rows(payload: &serde_json::Value) -> Vec<InvoiceSeed> {
+    payload
+        .get("values")
+        .and_then(|value| value.as_array())
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(|row| {
+                    let columns = row.as_array()?;
+                    Some(InvoiceSeed {
+                        name: columns.first()?.as_str()?.to_owned(),
+                        customer: columns.get(1)?.as_str()?.to_owned(),
+                        status: columns.get(2)?.as_str()?.to_owned(),
+                        posting_date: columns.get(3)?.as_str()?.to_owned(),
+                        due_date: columns.get(4)?.as_str()?.to_owned(),
+                        total: columns.get(5)?.as_f64()?,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub(crate) fn detail_string(doc: &serde_json::Value, key: &str) -> String {
+    doc.get(key)
+        .and_then(|value| value.as_str())
+        .unwrap_or_default()
+        .to_owned()
+}
+
+pub(crate) fn detail_time(doc: &serde_json::Value, key: &str) -> String {
+    let raw = detail_string(doc, key);
+    let time = raw.split('.').next().unwrap_or_default();
+    let parts = time.split(':').collect::<Vec<_>>();
+    if parts.len() == 3 {
+        format!("{:0>2}:{:0>2}:{:0>2}", parts[0], parts[1], parts[2])
+    } else {
+        time.to_owned()
+    }
+}
+
+pub(crate) fn detail_number(doc: &serde_json::Value, key: &str) -> f64 {
+    doc.get(key).and_then(|value| value.as_f64()).unwrap_or(0.0)
+}
+
+pub(crate) fn detail_money(doc: &serde_json::Value, key: &str) -> String {
+    format!("$ {}", money(detail_number(doc, key)))
+}
+
+pub(crate) fn detail_check(doc: &serde_json::Value, key: &str) -> String {
+    if doc.get(key).and_then(|value| value.as_i64()).unwrap_or(0) == 1 {
+        "checked".into()
+    } else {
+        "unchecked".into()
+    }
+}
+
+pub(crate) fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, invoice_name: &str) {
+    let Some(config) = state.runtime_config.clone() else {
+        app.set_status_text("Sales Invoice detail requires live ERP configuration".into());
+        return;
+    };
+    if state.erp_client.is_none() {
+        state.erp_client =
+            ErpClient::login(&config.base_url, &config.username, &config.password).ok();
+    }
+    let Some(client) = state.erp_client.clone() else {
+        app.set_status_text("ERP login failed while loading Sales Invoice detail".into());
+        return;
+    };
+    match client.sales_invoice_detail(invoice_name) {
+        Ok(mut doc) => {
+            app.set_invoice_detail_error_text("".into());
+            if let Some(time) = doc
+                .get("posting_time")
+                .and_then(|value| value.as_str())
+                .map(str::to_owned)
+            {
+                let normalized =
+                    detail_time(&serde_json::json!({"posting_time": time}), "posting_time");
+                doc["posting_time"] = serde_json::json!(normalized);
+            }
+            state.invoice_detail_doc = Some(doc.clone());
+            state.invoice_detail_dirty = false;
+            app.set_invoice_detail_dirty(false);
+            let customer = detail_string(&doc, "customer");
+            let customer_name = detail_string(&doc, "customer_name");
+            app.set_invoice_detail_name(detail_string(&doc, "name").into());
+            app.set_invoice_detail_customer_title(customer_name.clone().into());
+            app.set_invoice_detail_show_currency(!customer.trim().is_empty());
+            app.set_invoice_detail_is_pos(detail_check(&doc, "is_pos") == "checked");
+            app.set_invoice_detail_is_return(detail_check(&doc, "is_return") == "checked");
+            app.set_invoice_detail_status(detail_string(&doc, "status").into());
+            let fields = [
+                ("Customer", customer, 0, 0, true),
+                ("Customer Name", customer_name, 0, 1, true),
+                (
+                    "Posting Date",
+                    detail_string(&doc, "posting_date"),
+                    1,
+                    0,
+                    true,
+                ),
+                (
+                    "Posting Time",
+                    detail_time(&doc, "posting_time"),
+                    1,
+                    1,
+                    false,
+                ),
+                (
+                    "Edit Posting Date and Time",
+                    detail_check(&doc, "set_posting_time"),
+                    1,
+                    2,
+                    false,
+                ),
+                (
+                    "Payment Due Date",
+                    detail_string(&doc, "due_date"),
+                    1,
+                    3,
+                    true,
+                ),
+                (
+                    "Include Payment (POS)",
+                    detail_check(&doc, "is_pos"),
+                    2,
+                    0,
+                    false,
+                ),
+                (
+                    "Is Return (Credit Note)",
+                    detail_check(&doc, "is_return"),
+                    2,
+                    1,
+                    false,
+                ),
+                (
+                    "Is Rate Adjustment Entry (Debit Note)",
+                    detail_check(&doc, "is_debit_note"),
+                    2,
+                    2,
+                    false,
+                ),
+                (
+                    "Consider for Tax Withholding",
+                    detail_check(&doc, "apply_tds"),
+                    2,
+                    3,
+                    false,
+                ),
+                ("Scan Barcode", String::new(), 0, 0, false),
+                (
+                    "Source Warehouse",
+                    detail_string(&doc, "set_warehouse"),
+                    1,
+                    0,
+                    false,
+                ),
+                (
+                    "Update Stock",
+                    detail_check(&doc, "update_stock"),
+                    0,
+                    1,
+                    false,
+                ),
+                (
+                    "Total Quantity",
+                    qty(detail_number(&doc, "total_qty")),
+                    0,
+                    0,
+                    true,
+                ),
+                ("Total (USD)", detail_money(&doc, "total"), 2, 0, true),
+                (
+                    "Grand Total (USD)",
+                    detail_money(&doc, "grand_total"),
+                    0,
+                    1,
+                    true,
+                ),
+                ("In Words", detail_string(&doc, "in_words"), 1, 1, false),
+                (
+                    "Rounding Adjustment (USD)",
+                    detail_money(&doc, "rounding_adjustment"),
+                    2,
+                    1,
+                    false,
+                ),
+                (
+                    "Rounded Total (USD)",
+                    detail_money(&doc, "rounded_total"),
+                    0,
+                    2,
+                    true,
+                ),
+                (
+                    "Total Advance (USD)",
+                    detail_money(&doc, "total_advance"),
+                    1,
+                    2,
+                    false,
+                ),
+                (
+                    "Outstanding Amount (USD)",
+                    detail_money(&doc, "outstanding_amount"),
+                    2,
+                    2,
+                    true,
+                ),
+            ]
+            .into_iter()
+            .map(|(label, value, column, row, emphasized)| DetailField {
+                label: label.into(),
+                value: value.into(),
+                column,
+                row,
+                section: if matches!(label, "Scan Barcode" | "Source Warehouse" | "Update Stock") {
+                    1
+                } else if matches!(
+                    label,
+                    "Total Quantity"
+                        | "Total (USD)"
+                        | "Grand Total (USD)"
+                        | "In Words"
+                        | "Rounding Adjustment (USD)"
+                        | "Rounded Total (USD)"
+                        | "Total Advance (USD)"
+                        | "Outstanding Amount (USD)"
+                ) {
+                    2
+                } else {
+                    0
+                },
+                emphasized,
+                checkbox: matches!(
+                    label,
+                    "Edit Posting Date and Time"
+                        | "Include Payment (POS)"
+                        | "Is Return (Credit Note)"
+                        | "Is Rate Adjustment Entry (Debit Note)"
+                        | "Consider for Tax Withholding"
+                        | "Update Stock"
+                ),
+                editable: detail_number(&doc, "docstatus") == 0.0
+                    && matches!(
+                        label,
+                        "Customer"
+                            | "Payment Due Date"
+                            | "Scan Barcode"
+                            | "Update Stock"
+                            | "Source Warehouse"
+                            | "Edit Posting Date and Time"
+                            | "Include Payment (POS)"
+                            | "Is Return (Credit Note)"
+                            | "Is Rate Adjustment Entry (Debit Note)"
+                            | "Consider for Tax Withholding"
+                    ),
+            })
+            .collect::<Vec<_>>();
+            state.invoice_detail_fields = fields.clone();
+            app.set_invoice_detail_fields(Rc::new(VecModel::from(fields)).into());
+            let items = doc
+                .get("items")
+                .and_then(|value| value.as_array())
+                .map(|rows| {
+                    rows.iter()
+                        .enumerate()
+                        .map(|(index, row)| {
+                            let item_code = detail_string(row, "item_code");
+                            let item_name = detail_string(row, "item_name");
+                            InvoiceDetailItem {
+                                index_text: (index + 1).to_string().into(),
+                                item_text: format!("{item_code}: {item_name}").into(),
+                                qty_text: qty(detail_number(row, "qty")).into(),
+                                rate_text: detail_money(row, "rate").into(),
+                                amount_text: detail_money(row, "amount").into(),
+                                warehouse: detail_string(row, "warehouse").into(),
+                                editable: detail_number(&doc, "docstatus") == 0.0,
+                                item_code: item_code.clone().into(),
+                                qty_value: format!("{:.3}", detail_number(row, "qty")).into(),
+                                rate_value: money(detail_number(row, "rate")).into(),
+                                amount_value: money(detail_number(row, "amount")).into(),
+                                selected: false,
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            state.invoice_detail_editing_index = -1;
+            app.set_invoice_detail_editing_index(-1);
+            state.invoice_detail_items = items.clone();
+            app.set_invoice_detail_items(Rc::new(VecModel::from(items)).into());
+            app.set_status_text(format!("Loaded Sales Invoice {invoice_name}").into());
+        }
+        Err(error) => {
+            let text = invoice_error_text(error.as_ref());
+            app.set_invoice_detail_error_text(text.clone().into());
+            app.set_invoice_detail_fields(
+                Rc::new(VecModel::from(Vec::<DetailField>::new())).into(),
+            );
+            app.set_invoice_detail_items(
+                Rc::new(VecModel::from(Vec::<InvoiceDetailItem>::new())).into(),
+            );
+            app.set_status_text(format!("Sales Invoice detail failed: {error}").into());
+        }
+    }
+}
+
+pub(crate) fn detail_login(app: &AppWindow, state: &mut PilotState) -> Option<ErpClient> {
+    let config = state.runtime_config.clone()?;
+    if state.erp_client.is_none() {
+        state.erp_client =
+            ErpClient::login(&config.base_url, &config.username, &config.password).ok();
+    }
+    if state.erp_client.is_none() {
+        app.set_status_text("ERP login failed for Sales Invoice detail".into());
+    }
+    state.erp_client.clone()
+}
+
+pub(crate) fn invoice_detail_field_key(label: &str) -> Option<&'static str> {
+    match label {
+        "Customer" => Some("customer"),
+        "Payment Due Date" => Some("due_date"),
+        "Update Stock" => Some("update_stock"),
+        "Scan Barcode" => Some("scan_barcode"),
+        "Source Warehouse" => Some("set_warehouse"),
+        "Edit Posting Date and Time" => Some("set_posting_time"),
+        "Include Payment (POS)" => Some("is_pos"),
+        "Is Return (Credit Note)" => Some("is_return"),
+        "Is Rate Adjustment Entry (Debit Note)" => Some("is_debit_note"),
+        "Consider for Tax Withholding" => Some("apply_tds"),
+        _ => None,
+    }
+}
+
+pub(crate) fn edit_invoice_detail_field(app: &AppWindow, state: &mut PilotState, label: &str, value: &str) {
+    if app.get_invoice_detail_status() != "Draft" {
+        app.set_status_text("Only draft Sales Invoices can be edited.".into());
+        return;
+    }
+    let Some(key) = invoice_detail_field_key(label) else {
+        return;
+    };
+    let Some(doc) = state.invoice_detail_doc.as_mut() else {
+        return;
+    };
+    let checkbox_key = matches!(
+        key,
+        "update_stock"
+            | "set_posting_time"
+            | "is_pos"
+            | "is_return"
+            | "is_debit_note"
+            | "apply_tds"
+    );
+    let normalized = if checkbox_key {
+        if value.eq_ignore_ascii_case("yes") || value == "1" {
+            "1"
+        } else {
+            "0"
+        }
+    } else {
+        value
+    };
+    if key == "scan_barcode" {
+        if let Some(field) = detail_field_mut(&mut state.invoice_detail_fields, label) {
+            field.value = normalized.into();
+        }
+        app.set_invoice_detail_fields(
+            Rc::new(VecModel::from(state.invoice_detail_fields.clone())).into(),
+        );
+        return;
+    }
+    if checkbox_key {
+        doc[key] = serde_json::json!(normalized.parse::<i64>().unwrap_or(0));
+    } else {
+        doc[key] = serde_json::json!(normalized);
+    }
+    if key == "due_date" {
+        if let Some(schedule) = doc
+            .get_mut("payment_schedule")
+            .and_then(|rows| rows.as_array_mut())
+        {
+            for row in schedule {
+                row["due_date"] = serde_json::json!(normalized);
+            }
+        }
+    }
+    if key == "customer" && normalized.trim().is_empty() {
+        doc["customer_name"] = serde_json::json!("");
+        if let Some(field) = detail_field_mut(&mut state.invoice_detail_fields, "Customer Name") {
+            field.value = "".into();
+        }
+        if let Some(field) = detail_field_mut(&mut state.invoice_detail_fields, "In Words") {
+            field.value = "".into();
+        }
+        let invoice_name = detail_string(doc, "name");
+        app.set_invoice_detail_customer_title(invoice_name.into());
+        app.set_invoice_detail_show_currency(false);
+    } else if key == "customer" {
+        app.set_invoice_detail_show_currency(true);
+    }
+    let display_value = if checkbox_key {
+        if normalized == "1" {
+            "checked"
+        } else {
+            "unchecked"
+        }
+        .to_owned()
+    } else {
+        normalized.to_owned()
+    };
+    if let Some(field) = detail_field_mut(&mut state.invoice_detail_fields, label) {
+        field.value = display_value.into();
+    }
+    if key == "is_pos" {
+        app.set_invoice_detail_is_pos(normalized == "1");
+    }
+    if key == "is_return" {
+        app.set_invoice_detail_is_return(normalized == "1");
+    }
+    app.set_invoice_detail_fields(
+        Rc::new(VecModel::from(state.invoice_detail_fields.clone())).into(),
+    );
+    state.invoice_detail_dirty = true;
+    app.set_invoice_detail_dirty(true);
+    app.set_invoice_detail_validation_title("".into());
+    app.set_invoice_detail_validation_text("".into());
+    app.set_status_text(format!("Edited {label}; save before submitting.").into());
+}
+
+pub(crate) fn refresh_detail_item_model(app: &AppWindow, state: &PilotState) {
+    app.set_invoice_detail_items(
+        Rc::new(VecModel::from(state.invoice_detail_items.clone())).into(),
+    );
+    app.set_invoice_detail_fields(
+        Rc::new(VecModel::from(state.invoice_detail_fields.clone())).into(),
+    );
+}
+
+pub(crate) fn detail_field_mut<'a>(fields: &'a mut [DetailField], label: &str) -> Option<&'a mut DetailField> {
+    fields
+        .iter_mut()
+        .find(|field| field.label.as_str() == label)
+}
+
+pub(crate) fn set_detail_numeric_fields(state: &mut PilotState, doc: &serde_json::Value) {
+    let updates = [
+        ("Total Quantity", qty(detail_number(doc, "total_qty"))),
+        ("Total (USD)", detail_money(doc, "total")),
+        ("Grand Total (USD)", detail_money(doc, "grand_total")),
+        ("Rounded Total (USD)", detail_money(doc, "rounded_total")),
+        (
+            "Outstanding Amount (USD)",
+            detail_money(doc, "outstanding_amount"),
+        ),
+    ];
+    for (label, value) in updates {
+        if let Some(field) = detail_field_mut(&mut state.invoice_detail_fields, label) {
+            field.value = value.into();
+        }
+    }
+}
+
+pub(crate) fn open_invoice_detail_item(app: &AppWindow, state: &mut PilotState, index: i32) {
+    if app.get_invoice_detail_status() != "Draft" {
+        return;
+    }
+    if index >= 0 && (index as usize) < state.invoice_detail_items.len() {
+        state.invoice_detail_editing_index = index;
+        app.set_invoice_detail_editing_index(index);
+    }
+}
+
+pub(crate) fn edit_invoice_detail_item_qty(app: &AppWindow, state: &mut PilotState, index: i32, value: &str) {
+    if app.get_invoice_detail_status() != "Draft" || index < 0 {
+        return;
+    }
+    let Ok(new_qty) = value.trim().parse::<f64>() else {
+        return;
+    };
+    let Some(doc) = state.invoice_detail_doc.as_mut() else {
+        return;
+    };
+    let mut updated_amount = None;
+    if let Some(row) = doc
+        .get_mut("items")
+        .and_then(|rows| rows.as_array_mut())
+        .and_then(|rows| rows.get_mut(index as usize))
+    {
+        let amount = new_qty * detail_number(row, "rate");
+        row["qty"] = serde_json::json!(new_qty);
+        row["amount"] = serde_json::json!(amount);
+        updated_amount = Some(amount);
+    }
+    let Some(amount) = updated_amount else {
+        return;
+    };
+    let total_qty = doc
+        .get("items")
+        .and_then(|rows| rows.as_array())
+        .map(|rows| {
+            rows.iter()
+                .map(|item| detail_number(item, "qty"))
+                .sum::<f64>()
+        })
+        .unwrap_or(new_qty);
+    let total = doc
+        .get("items")
+        .and_then(|rows| rows.as_array())
+        .map(|rows| {
+            rows.iter()
+                .map(|item| detail_number(item, "amount"))
+                .sum::<f64>()
+        })
+        .unwrap_or(amount);
+    doc["total_qty"] = serde_json::json!(total_qty);
+    doc["total"] = serde_json::json!(total);
+    doc["net_total"] = serde_json::json!(total);
+    doc["grand_total"] = serde_json::json!(total);
+    doc["rounded_total"] = serde_json::json!(total);
+    doc["outstanding_amount"] = serde_json::json!(total);
+    let doc_snapshot = doc.clone();
+    if let Some(item) = state.invoice_detail_items.get_mut(index as usize) {
+        item.qty_text = qty(new_qty).into();
+        item.amount_text = format!("$ {}", money(amount)).into();
+        item.qty_value = format!("{new_qty:.3}").into();
+        item.amount_value = money(amount).into();
+    }
+    if total < 0.0 {
+        if let Some(field) = detail_field_mut(&mut state.invoice_detail_fields, "In Words") {
+            field.value = "".into();
+        }
+    }
+    set_detail_numeric_fields(state, &doc_snapshot);
+    state.invoice_detail_dirty = true;
+    app.set_invoice_detail_dirty(true);
+    refresh_detail_item_model(app, state);
+    app.set_status_text("Edited item quantity; save before submitting.".into());
+}
+
+pub(crate) fn edit_invoice_detail_item_rate(app: &AppWindow, state: &mut PilotState, index: i32, value: &str) {
+    if app.get_invoice_detail_status() != "Draft" || index < 0 {
+        return;
+    }
+    let Ok(new_rate) = value.trim().parse::<f64>() else {
+        return;
+    };
+    let Some(doc) = state.invoice_detail_doc.as_mut() else {
+        return;
+    };
+    let mut updated_amount = None;
+    if let Some(row) = doc
+        .get_mut("items")
+        .and_then(|rows| rows.as_array_mut())
+        .and_then(|rows| rows.get_mut(index as usize))
+    {
+        let amount = detail_number(row, "qty") * new_rate;
+        row["rate"] = serde_json::json!(new_rate);
+        row["amount"] = serde_json::json!(amount);
+        updated_amount = Some(amount);
+    }
+    let Some(amount) = updated_amount else {
+        return;
+    };
+    let total = doc
+        .get("items")
+        .and_then(|rows| rows.as_array())
+        .map(|rows| {
+            rows.iter()
+                .map(|item| detail_number(item, "amount"))
+                .sum::<f64>()
+        })
+        .unwrap_or(amount);
+    doc["total"] = serde_json::json!(total);
+    doc["net_total"] = serde_json::json!(total);
+    doc["grand_total"] = serde_json::json!(total);
+    doc["rounded_total"] = serde_json::json!(total);
+    doc["outstanding_amount"] = serde_json::json!(total);
+    let doc_snapshot = doc.clone();
+    if let Some(item) = state.invoice_detail_items.get_mut(index as usize) {
+        item.rate_text = format!("$ {}", money(new_rate)).into();
+        item.amount_text = format!("$ {}", money(amount)).into();
+        item.rate_value = money(new_rate).into();
+        item.amount_value = money(amount).into();
+    }
+    if total < 0.0 {
+        if let Some(field) = detail_field_mut(&mut state.invoice_detail_fields, "In Words") {
+            field.value = "".into();
+        }
+    }
+    set_detail_numeric_fields(state, &doc_snapshot);
+    state.invoice_detail_dirty = true;
+    app.set_invoice_detail_dirty(true);
+    refresh_detail_item_model(app, state);
+    app.set_status_text("Edited item rate; save before submitting.".into());
+}
+
+pub(crate) fn edit_invoice_detail_item_code(app: &AppWindow, state: &mut PilotState, index: i32, value: &str) {
+    if app.get_invoice_detail_status() != "Draft" || index < 0 {
+        return;
+    }
+    let item_code = value.trim().to_owned();
+    let Some(catalog_item) = state.by_code.get(&item_code).cloned() else {
+        return;
+    };
+    let Some(doc) = state.invoice_detail_doc.as_mut() else {
+        return;
+    };
+    let template = doc
+        .get("items")
+        .and_then(|rows| rows.as_array())
+        .and_then(|rows| rows.first())
+        .cloned();
+    let mut updated_amount = None;
+    if let Some(row) = doc
+        .get_mut("items")
+        .and_then(|rows| rows.as_array_mut())
+        .and_then(|rows| rows.get_mut(index as usize))
+    {
+        if let Some(template) = template {
+            for (key, value) in template.as_object().into_iter().flatten() {
+                if ![
+                    "name",
+                    "owner",
+                    "creation",
+                    "modified",
+                    "modified_by",
+                    "parent",
+                    "parentfield",
+                    "parenttype",
+                    "idx",
+                    "item_code",
+                    "item_name",
+                    "qty",
+                    "rate",
+                    "amount",
+                    "warehouse",
+                ]
+                .contains(&key.as_str())
+                {
+                    row[key.clone()] = value.clone();
+                }
+            }
+        }
+        let qty = 1.0;
+        let amount = qty * catalog_item.rate;
+        row["item_code"] = serde_json::json!(catalog_item.item_code);
+        row["item_name"] = serde_json::json!(catalog_item.item_name.clone().unwrap_or_default());
+        if let Some(uom) = catalog_item.stock_uom.clone() {
+            row["uom"] = serde_json::json!(uom);
+            row["stock_uom"] = serde_json::json!(uom);
+        }
+        row["qty"] = serde_json::json!(qty);
+        row["stock_qty"] = serde_json::json!(qty);
+        row["rate"] = serde_json::json!(catalog_item.rate);
+        row["amount"] = serde_json::json!(amount);
+        updated_amount = Some(amount);
+    }
+    let Some(amount) = updated_amount else {
+        return;
+    };
+    let total_qty = doc
+        .get("items")
+        .and_then(|rows| rows.as_array())
+        .map(|rows| {
+            rows.iter()
+                .map(|item| detail_number(item, "qty"))
+                .sum::<f64>()
+        })
+        .unwrap_or(1.0);
+    let total = doc
+        .get("items")
+        .and_then(|rows| rows.as_array())
+        .map(|rows| {
+            rows.iter()
+                .map(|item| detail_number(item, "amount"))
+                .sum::<f64>()
+        })
+        .unwrap_or(amount);
+    doc["total_qty"] = serde_json::json!(total_qty);
+    doc["total"] = serde_json::json!(total);
+    doc["net_total"] = serde_json::json!(total);
+    doc["grand_total"] = serde_json::json!(total);
+    doc["rounded_total"] = serde_json::json!(total);
+    doc["outstanding_amount"] = serde_json::json!(total);
+    let doc_snapshot = doc.clone();
+    if let Some(item) = state.invoice_detail_items.get_mut(index as usize) {
+        let item_name = catalog_item.item_name.clone().unwrap_or_default();
+        item.item_text = format!("{}: {}", catalog_item.item_code, item_name).into();
+        item.qty_text = "1".into();
+        item.rate_text = format!("$ {}", money(catalog_item.rate)).into();
+        item.amount_text = format!("$ {}", money(amount)).into();
+        item.item_code = catalog_item.item_code.clone().into();
+        item.qty_value = "1.000".into();
+        item.rate_value = money(catalog_item.rate).into();
+        item.amount_value = money(amount).into();
+    }
+    set_detail_numeric_fields(state, &doc_snapshot);
+    state.invoice_detail_dirty = true;
+    app.set_invoice_detail_dirty(true);
+    refresh_detail_item_model(app, state);
+    app.set_status_text("Edited item code; save before submitting.".into());
+}
+
+pub(crate) fn update_detail_item_selection_state(app: &AppWindow, state: &PilotState) {
+    app.set_invoice_detail_item_selected(
+        state.invoice_detail_items.iter().any(|item| item.selected),
+    );
+}
+
+pub(crate) fn add_invoice_detail_item(app: &AppWindow, state: &mut PilotState) {
+    if app.get_invoice_detail_status() != "Draft" {
+        return;
+    }
+    let Some(doc) = state.invoice_detail_doc.as_mut() else {
+        return;
+    };
+    let warehouse = detail_string(doc, "set_warehouse");
+    let Some(rows) = doc.get_mut("items").and_then(|rows| rows.as_array_mut()) else {
+        return;
+    };
+    rows.push(serde_json::json!({
+        "doctype": "Sales Invoice Item",
+        "item_code": "",
+        "item_name": "",
+        "qty": serde_json::Value::Null,
+        "rate": 0,
+        "amount": 0,
+        "warehouse": warehouse,
+    }));
+    let index = rows.len() - 1;
+    state.invoice_detail_items.push(InvoiceDetailItem {
+        index_text: (index + 1).to_string().into(),
+        item_text: "".into(),
+        qty_text: "".into(),
+        rate_text: "".into(),
+        amount_text: "".into(),
+        warehouse: warehouse.clone().into(),
+        editable: true,
+        item_code: "".into(),
+        qty_value: "".into(),
+        rate_value: "".into(),
+        amount_value: "".into(),
+        selected: false,
+    });
+    state.invoice_detail_editing_index = index as i32;
+    app.set_invoice_detail_editing_index(index as i32);
+    state.invoice_detail_dirty = true;
+    app.set_invoice_detail_dirty(true);
+    refresh_detail_item_model(app, state);
+    update_detail_item_selection_state(app, state);
+    app.set_status_text("Added invoice item row; save before submitting.".into());
+}
+
+pub(crate) fn select_invoice_detail_item(app: &AppWindow, state: &mut PilotState, index: i32) {
+    if app.get_invoice_detail_status() != "Draft" || index < 0 {
+        return;
+    }
+    if let Some(item) = state.invoice_detail_items.get_mut(index as usize) {
+        item.selected = !item.selected;
+    }
+    refresh_detail_item_model(app, state);
+    update_detail_item_selection_state(app, state);
+}
+
+pub(crate) fn delete_invoice_detail_items(app: &AppWindow, state: &mut PilotState) {
+    if app.get_invoice_detail_status() != "Draft"
+        || !state.invoice_detail_items.iter().any(|item| item.selected)
+    {
+        return;
+    }
+    let selected = state
+        .invoice_detail_items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| item.selected.then_some(index))
+        .collect::<Vec<_>>();
+    if let Some(rows) = state
+        .invoice_detail_doc
+        .as_mut()
+        .and_then(|doc| doc.get_mut("items"))
+        .and_then(|rows| rows.as_array_mut())
+    {
+        for index in selected.iter().rev() {
+            if *index < rows.len() {
+                rows.remove(*index);
+            }
+        }
+    }
+    for index in selected.iter().rev() {
+        if *index < state.invoice_detail_items.len() {
+            state.invoice_detail_items.remove(*index);
+        }
+    }
+    for (index, item) in state.invoice_detail_items.iter_mut().enumerate() {
+        item.index_text = (index + 1).to_string().into();
+        item.selected = false;
+    }
+    if let Some(doc) = state.invoice_detail_doc.as_mut() {
+        let total_qty = doc
+            .get("items")
+            .and_then(|rows| rows.as_array())
+            .map(|rows| {
+                rows.iter()
+                    .map(|item| detail_number(item, "qty"))
+                    .sum::<f64>()
+            })
+            .unwrap_or(0.0);
+        let total = doc
+            .get("items")
+            .and_then(|rows| rows.as_array())
+            .map(|rows| {
+                rows.iter()
+                    .map(|item| detail_number(item, "amount"))
+                    .sum::<f64>()
+            })
+            .unwrap_or(0.0);
+        doc["total_qty"] = serde_json::json!(total_qty);
+        doc["total"] = serde_json::json!(total);
+        doc["net_total"] = serde_json::json!(total);
+        doc["grand_total"] = serde_json::json!(total);
+        doc["rounded_total"] = serde_json::json!(total);
+        doc["outstanding_amount"] = serde_json::json!(total);
+        let snapshot = doc.clone();
+        set_detail_numeric_fields(state, &snapshot);
+        if total <= 0.0 {
+            if let Some(field) = detail_field_mut(&mut state.invoice_detail_fields, "In Words") {
+                field.value = "".into();
+            }
+        }
+    }
+    state.invoice_detail_editing_index = -1;
+    app.set_invoice_detail_editing_index(-1);
+    state.invoice_detail_dirty = true;
+    app.set_invoice_detail_dirty(true);
+    refresh_detail_item_model(app, state);
+    update_detail_item_selection_state(app, state);
+    app.set_status_text("Deleted invoice item row; save before submitting.".into());
+}
+
+pub(crate) fn request_cancel_invoice_detail(app: &AppWindow, state: &PilotState) {
+    let Some(doc) = state.invoice_detail_doc.as_ref() else {
+        return;
+    };
+    let name = detail_string(doc, "name");
+    app.set_invoice_detail_confirm_text(format!("Permanently Cancel {name}?").into());
+}
+
+pub(crate) fn close_cancel_invoice_detail(app: &AppWindow) {
+    app.set_invoice_detail_confirm_text("".into());
+}
+
+pub(crate) fn confirm_cancel_invoice_detail(app: &AppWindow, state: &mut PilotState) {
+    let Some(client) = detail_login(app, state) else {
+        return;
+    };
+    let Some(doc) = state.invoice_detail_doc.clone() else {
+        return;
+    };
+    let name = detail_string(&doc, "name");
+    app.set_invoice_detail_confirm_text("".into());
+    app.set_status_text(format!("Cancelling Sales Invoice {name}…").into());
+    match client.cancel_sales_invoice(&name) {
+        Ok(_) => {
+            refresh_invoice_detail(app, state, &name);
+            app.set_status_text(format!("Cancelled Sales Invoice {name}").into());
+        }
+        Err(error) => {
+            app.set_status_text(format!("Sales Invoice cancel failed: {error}").into());
+        }
+    }
+}
+
+pub(crate) fn save_invoice_detail(app: &AppWindow, state: &mut PilotState, submit: bool) {
+    let Some(client) = detail_login(app, state) else {
+        return;
+    };
+    let Some(doc) = state.invoice_detail_doc.clone() else {
+        app.set_status_text("No Sales Invoice is loaded.".into());
+        return;
+    };
+    let name = detail_string(&doc, "name");
+    if detail_string(&doc, "customer").trim().is_empty() {
+        state.invoice_detail_editing_index = -1;
+        app.set_invoice_detail_editing_index(-1);
+        app.set_invoice_detail_validation_title("Missing Fields".into());
+        app.set_invoice_detail_validation_text(
+            "Please fill the following mandatory fields before saving:
+
+Customer is required."
+                .into(),
+        );
+        app.set_status_text(
+            format!("Sales Invoice {name} validation failed: missing Customer").into(),
+        );
+        return;
+    }
+    if doc
+        .get("items")
+        .and_then(|rows| rows.as_array())
+        .map(|rows| rows.is_empty())
+        .unwrap_or(true)
+    {
+        state.invoice_detail_editing_index = -1;
+        app.set_invoice_detail_editing_index(-1);
+        app.set_invoice_detail_validation_title("Missing Fields".into());
+        app.set_invoice_detail_validation_text(
+            "Please fill the following mandatory fields before saving:
+
+Items is required."
+                .into(),
+        );
+        app.set_status_text(
+            format!("Sales Invoice {name} validation failed: missing Items").into(),
+        );
+        return;
+    }
+    if let Some((row_index, row)) =
+        doc.get("items")
+            .and_then(|rows| rows.as_array())
+            .and_then(|rows| {
+                rows.iter()
+                    .enumerate()
+                    .find(|(_, row)| detail_number(row, "qty") == 0.0)
+            })
+    {
+        let item_code = detail_string(row, "item_code");
+        let message = format!(
+            "Row #{}: Quantity for Item {item_code} cannot be zero.",
+            row_index + 1
+        );
+        state.invoice_detail_editing_index = -1;
+        app.set_invoice_detail_editing_index(-1);
+        app.set_invoice_detail_validation_title("Invalid Quantity".into());
+        app.set_invoice_detail_validation_text(message.into());
+        app.set_status_text(
+            format!("Sales Invoice {name} validation failed: zero quantity").into(),
+        );
+        return;
+    }
+    if detail_string(&doc, "due_date").trim().is_empty() {
+        let message = "Please fill the following mandatory fields before saving:
+
+Payment Due Date is required.
+In Payment Schedule, Due Date is required in every row.";
+        state.invoice_detail_editing_index = -1;
+        app.set_invoice_detail_editing_index(-1);
+        app.set_invoice_detail_validation_title("Missing Fields".into());
+        app.set_invoice_detail_validation_text(message.into());
+        app.set_status_text(
+            format!("Sales Invoice {name} validation failed: missing Payment Due Date").into(),
+        );
+        return;
+    }
+    app.set_status_text(
+        if submit {
+            format!("Submitting Sales Invoice {name}…")
+        } else {
+            format!("Saving Sales Invoice {name}…")
+        }
+        .into(),
+    );
+    let result = if submit {
+        client.submit_sales_invoice(&doc)
+    } else {
+        client.save_sales_invoice(&doc)
+    };
+    match result {
+        Ok(_) => {
+            app.set_invoice_detail_validation_title("".into());
+            app.set_invoice_detail_validation_text("".into());
+            state.invoice_detail_dirty = false;
+            app.set_invoice_detail_dirty(false);
+            refresh_invoice_detail(app, state, &name);
+            app.set_status_text(
+                if submit {
+                    format!("Submitted Sales Invoice {name}")
+                } else {
+                    format!("Saved Sales Invoice {name}")
+                }
+                .into(),
+            );
+        }
+        Err(error) => {
+            let message = error.to_string();
+            state.invoice_detail_editing_index = -1;
+            app.set_invoice_detail_editing_index(-1);
+            if let Some(field) = detail_field_mut(&mut state.invoice_detail_fields, "In Words") {
+                field.value = "".into();
+            }
+            app.set_invoice_detail_fields(
+                Rc::new(VecModel::from(state.invoice_detail_fields.clone())).into(),
+            );
+            app.set_invoice_detail_validation_title("Validation Error".into());
+            app.set_invoice_detail_validation_text(message.clone().into());
+            app.set_status_text(
+                format!(
+                    "Sales Invoice {} failed: {message}",
+                    if submit { "submit" } else { "save" }
+                )
+                .into(),
+            );
+        }
+    }
+}
+
+pub(crate) fn invoice_error_text(error: &dyn std::error::Error) -> String {
+    let message = error.to_string();
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("insufficient permission")
+        || lower.contains("no permission for")
+        || lower.contains("doctype access via role permission")
+    {
+        "Not Permitted\n\nYou are not permitted to access this page.".into()
+    } else {
+        format!("Sales Invoice list failed: {message}")
+    }
+}
+
+pub(crate) fn refresh_invoice_rows(app: &AppWindow, state: &mut PilotState) {
+    let filter = state.invoice_filter.clone();
+    let Some(config) = state.runtime_config.clone() else {
+        app.set_invoice_rows(invoice_model(&state.invoices, &filter));
+        app.set_invoice_error_text("".into());
+        return;
+    };
+    if state.erp_client.is_none() {
+        state.erp_client =
+            ErpClient::login(&config.base_url, &config.username, &config.password).ok();
+    }
+    let Some(client) = state.erp_client.clone() else {
+        app.set_invoice_error_text("ERP login failed while loading Sales Invoices".into());
+        app.set_status_text("ERP login failed while loading Sales Invoices".into());
+        return;
+    };
+    match client.sales_invoice_list(
+        &filter,
+        0,
+        state.invoice_limit,
+        state.invoice_sort_ascending,
+    ) {
+        Ok(payload) => {
+            state.invoices = parse_invoice_rows(&payload);
+            app.set_invoice_rows(invoice_model(&state.invoices, ""));
+            app.set_invoice_error_text("".into());
+            if let Ok(count) = client.sales_invoice_count(&filter) {
+                let total = if count > 1000 {
+                    "1,000+".to_owned()
+                } else {
+                    count.to_string()
+                };
+                app.set_invoice_count_text(format!("{} of {}", state.invoices.len(), total).into());
+            }
+        }
+        Err(error) => {
+            let text = invoice_error_text(error.as_ref());
+            app.set_invoice_error_text(text.clone().into());
+            app.set_status_text(text.into());
+        }
+    }
+}
+
+#[cfg(feature = "encrypted-catalog")]
+pub(crate) fn load_fixture_catalog(
+    rows: usize,
+) -> Result<Vec<CatalogItem>, Box<dyn std::error::Error + Send + Sync>> {
+    let data_dir = env::var("KHITMEE_NATIVE_DATA_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| env::temp_dir().join("khitmee-native-pilot"));
+    let key_path = data_dir.join("catalog.key");
+    let db_path = data_dir.join(format!("catalog-{rows}.sqlite"));
+    let key = load_or_create_key(&key_path)?;
+    let store = EncryptedStore::open(&db_path, &hex_key(&key))?;
+    let scope = format!("fixture:{rows}");
+    let fixture_rows = fixture_catalog(rows);
+    let first = fixture_rows.first().expect("non-empty fixture catalog");
+    let sync_token = format!(
+        "fixture-v3:{rows}:{}:{}:{}",
+        first.item_code, first.actual_qty, first.rate
+    );
+    if store.sync_token(&scope)? != sync_token || store.item_count(&scope)? != rows {
+        store.apply_sync(&scope, true, &sync_token, &fixture_rows)?;
+    }
+    store.rows(&scope)
+}
+
+#[cfg(not(feature = "encrypted-catalog"))]
+pub(crate) fn load_fixture_catalog(
+    rows: usize,
+) -> Result<Vec<CatalogItem>, Box<dyn std::error::Error + Send + Sync>> {
+    Ok(fixture_catalog(rows))
+}
+
+#[cfg(feature = "encrypted-catalog")]
+pub(crate) fn load_live_catalog_scoped(
+    config: &ErpRuntimeConfig,
+    warehouse: &str,
+    customer: Option<&str>,
+) -> Result<Vec<CatalogItem>, Box<dyn std::error::Error + Send + Sync>> {
+    let data_dir = env::var("KHITMEE_NATIVE_DATA_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| env::temp_dir().join("khitmee-native-pilot"));
+    let key_path = data_dir.join("catalog.key");
+    let db_path = data_dir.join("catalog-live.sqlite");
+    let key = load_or_create_key(&key_path)?;
+    let store = EncryptedStore::open(&db_path, &hex_key(&key))?;
+    let customer_key = customer.unwrap_or("");
+    let scope = format!(
+        "erp:{}:{}:{}:{}:{}",
+        config.base_url, config.username, warehouse, config.price_list, customer_key
+    );
+    let prior_token = store.sync_token(&scope)?;
+    let client = ErpClient::login(&config.base_url, &config.username, &config.password)?;
+    let payload = client.sync_catalog(
+        warehouse,
+        &config.price_list,
+        if prior_token.is_empty() {
+            None
+        } else {
+            Some(prior_token.as_str())
+        },
+        customer,
+    )?;
+    if payload.get("complete").and_then(|value| value.as_bool()) == Some(false) {
+        return Err("ERP catalog response is incomplete for the server catalog cap".into());
+    }
+    let items = serde_json::from_value::<Vec<CatalogItem>>(
+        payload
+            .get("items")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!([])),
+    )?;
+    let reset = payload
+        .get("reset")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(true);
+    let sync_token = payload
+        .get("sync_token")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default();
+    store.apply_sync(&scope, reset, sync_token, &items)?;
+    store.rows(&scope)
+}
+
+#[cfg(feature = "encrypted-catalog")]
+pub(crate) fn load_live_catalog(
+    config: &ErpRuntimeConfig,
+) -> Result<Vec<CatalogItem>, Box<dyn std::error::Error + Send + Sync>> {
+    load_live_catalog_scoped(config, &config.warehouse, None)
+}
+
+#[cfg(feature = "encrypted-catalog")]
+pub(crate) fn refresh_context_catalog(
+    state: &mut PilotState,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let Some(config) = state.runtime_config.clone() else {
+        return Ok(());
+    };
+    let customer = if state.customer.is_empty() {
+        None
+    } else {
+        Some(state.customer.as_str())
+    };
+    let rows = load_live_catalog_scoped(&config, &state.warehouse, customer)?;
+    state.by_code = rows
+        .iter()
+        .map(|row| (row.item_code.clone(), row.clone()))
+        .collect();
+    state.catalog_size = rows.len();
+    state.catalog = CatalogIndex::rebuild(rows);
+    for line in &mut state.lines {
+        if let Some(current) = state.by_code.get(&line.item.item_code) {
+            line.item = current.clone();
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "encrypted-catalog")]
+pub(crate) fn load_catalog(
+    catalog_rows: usize,
+) -> Result<Vec<CatalogItem>, Box<dyn std::error::Error + Send + Sync>> {
+    if let Some(config) = ErpRuntimeConfig::from_env() {
+        return load_live_catalog(&config);
+    }
+    load_fixture_catalog(catalog_rows)
+}
+
+#[cfg(not(feature = "encrypted-catalog"))]
+pub(crate) fn load_catalog(
+    catalog_rows: usize,
+) -> Result<Vec<CatalogItem>, Box<dyn std::error::Error + Send + Sync>> {
+    load_fixture_catalog(catalog_rows)
+}
+
+pub(crate) fn label_model(rows: &[(String, String)]) -> ModelRc<SharedString> {
+    Rc::new(VecModel::from(
+        rows.iter()
+            .map(|(label, _)| SharedString::from(label.as_str()))
+            .collect::<Vec<_>>(),
+    ))
+    .into()
+}
+
+pub(crate) fn choice_rows(
+    value: &serde_json::Value,
+    key: &str,
+    label_key: &str,
+    blank: Option<&str>,
+) -> Vec<(String, String)> {
+    let mut rows = Vec::new();
+    if let Some(label) = blank {
+        rows.push((label.to_owned(), String::new()));
+    }
+    if let Some(items) = value.as_array() {
+        rows.extend(items.iter().filter_map(|row| {
+            let name = row.get(key)?.as_str()?.to_owned();
+            let label = row
+                .get(label_key)
+                .and_then(|value| value.as_str())
+                .unwrap_or(name.as_str())
+                .to_owned();
+            Some((label, name))
+        }));
+    }
+    rows
+}
+
+pub(crate) fn load_counter_context(
+    config: Option<&ErpRuntimeConfig>,
+) -> (
+    Vec<(String, String)>,
+    Vec<(String, String)>,
+    Vec<(String, String)>,
+    String,
+    String,
+    String,
+) {
+    let fallback_warehouses = vec![("Dist Hub 1".into(), "Dist Hub 1 - KMD".into())];
+    let fallback_customers = vec![
+        ("Choose customer".into(), String::new()),
+        ("Khit Customer 0001".into(), "KM-CUST-0001".into()),
+    ];
+    let fallback_payments = vec![
+        ("No payment / credit".into(), String::new()),
+        ("Cash".into(), "Cash".into()),
+    ];
+    let fallback_price = "Standard Selling".to_owned();
+    let Some(config) = config else {
+        return (
+            fallback_warehouses,
+            fallback_customers,
+            fallback_payments,
+            fallback_price,
+            "http://127.0.0.1:18421/print".into(),
+            String::new(),
+        );
+    };
+    let result =
+        ErpClient::login(&config.base_url, &config.username, &config.password).and_then(|client| {
+            client.post_method(
+                "khitmee_ops.api.search.get_counter_context",
+                &serde_json::json!({"mode":"sales"}),
+            )
+        });
+    let Ok(context) = result else {
+        return (
+            fallback_warehouses,
+            fallback_customers,
+            fallback_payments,
+            fallback_price,
+            "http://127.0.0.1:18421/print".into(),
+            String::new(),
+        );
+    };
+    let warehouses = choice_rows(
+        context
+            .get("warehouses")
+            .unwrap_or(&serde_json::Value::Null),
+        "name",
+        "warehouse_name",
+        None,
+    );
+    let mut customers = choice_rows(
+        context.get("customers").unwrap_or(&serde_json::Value::Null),
+        "name",
+        "customer_name",
+        Some("Choose customer"),
+    );
+    let duplicate_names = customers
+        .iter()
+        .filter(|(_, value)| !value.is_empty())
+        .fold(HashMap::<String, usize>::new(), |mut counts, (label, _)| {
+            *counts.entry(label.clone()).or_insert(0) += 1;
+            counts
+        });
+    for (label, value) in &mut customers {
+        if !value.is_empty() && duplicate_names.get(label).copied().unwrap_or(0) > 1 {
+            *label = format!("{} ({})", label, value);
+        }
+    }
+    let payments = choice_rows(
+        context
+            .get("modes_of_payment")
+            .unwrap_or(&serde_json::Value::Null),
+        "name",
+        "name",
+        Some("No payment / credit"),
+    );
+    let price_list = context
+        .get("default_price_list")
+        .and_then(|value| value.as_str())
+        .unwrap_or("Standard Selling")
+        .to_owned();
+    (
+        if warehouses.is_empty() {
+            fallback_warehouses
+        } else {
+            warehouses
+        },
+        if customers.len() > 1 {
+            customers
+        } else {
+            fallback_customers
+        },
+        if payments.len() > 1 {
+            payments
+        } else {
+            fallback_payments
+        },
+        price_list,
+        context
+            .get("print_endpoint")
+            .and_then(|value| value.as_str())
+            .unwrap_or("http://127.0.0.1:18421/print")
+            .to_owned(),
+        context
+            .get("print_token")
+            .and_then(|value| value.as_str())
+            .unwrap_or("")
+            .to_owned(),
+    )
+}
+

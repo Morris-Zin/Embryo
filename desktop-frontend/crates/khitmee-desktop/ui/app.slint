@@ -6,7 +6,11 @@ import "fonts/Inter-600.ttf";
 import "fonts/Inter-700.ttf";
 import { Design } from "theme.slint";
 import { BrowserButton, NavPill, PanelBox, PrintRadio } from "design-system.slint";
-import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeTimelineEntry, FrappeField, FrappeFormTab, FrappeFormView, FrappeSectionBreak, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection } from "frappe.slint";
+import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeTimelineEntry, FrappeField, FrappeFormTab, FrappeFormView, FrappeSectionBreak, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeTokens } from "frappe.slint";
+import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, WorkspaceLinkCardGroup, WorkspaceLinkEntry, WorkspaceChartCard, AwesomebarItem, FrappeLoginView, FrappeWorkspaceView, FrappeAwesomebarOverlay } from "frappe_workspace.slint";
+import { ReportFilterItem, ReportSummaryCard, ReportGridColumn, ReportGridRow, ReportGridCell, ReportTotalCell, FrappeReportView } from "frappe_report.slint";
+import { FrappeLinkOption, FrappeDialogField, FrappeAttachmentItem, FrappeCommentItem, FrappeAssignmentItem, FrappeLinkAutocompletePopup, FrappeQuickEntryDialog, FrappeChildRowModal, FrappeConfirmDialog, FrappeCommentAssignPanel } from "frappe_dialogs.slint";
+import { FrappeNumberCard, FrappeChartPoint, FrappeChartCard, FrappeKanbanCard, FrappeKanbanColumn, FrappeCalendarEventPill, FrappeCalendarCell, FrappePrintBlock, FrappeViewSwitcherBar, FrappeDashboardView, FrappeKanbanView, FrappeCalendarView, FrappePrintPreviewView } from "frappe_views.slint";
 
 export struct CatalogChoice {
     item-code: string,
@@ -1494,6 +1498,114 @@ export component AppWindow inherits Window {
     in property <int> frappe-active-filter-count: 0;
     in property <length> frappe-table-top: 102px;
 
+    // Shard 1: Login, Desk Workspace, Awesomebar
+    in-out property <string> login-server-url: "http://127.0.0.1:18086";
+    in-out property <string> login-username: "";
+    in-out property <string> login-password: "";
+    in-out property <bool> login-remember-server: true;
+    in property <string> login-error-message: "";
+    in property <bool> login-busy: false;
+    in property <string> workspace-title: "Home";
+    in property <string> workspace-user-display: "Administrator";
+    in property <string> workspace-server-display: "";
+    in property <bool> workspace-loading: false;
+    in property <string> workspace-error-message: "";
+    in property <[WorkspaceSidebarEntry]> workspace-sidebar-items: [];
+    in property <[WorkspaceShortcutTile]> workspace-shortcuts: [];
+    in property <[WorkspaceNumberCardItem]> workspace-number-cards: [];
+    in property <[WorkspaceLinkCardGroup]> workspace-link-groups: [];
+    in property <[WorkspaceLinkEntry]> workspace-links: [];
+    in property <[WorkspaceChartCard]> workspace-charts: [];
+    in-out property <bool> awesomebar-open: false;
+    in-out property <string> awesomebar-query: "";
+    in property <bool> awesomebar-searching: false;
+    in-out property <int> awesomebar-selected-index: 0;
+    in property <[AwesomebarItem]> awesomebar-items: [];
+
+    // Shard 2: Query / Script Reports & Report Builder
+    in property <string> report-module-title: "Reports";
+    in property <string> report-name: "Report";
+    in property <string> report-type: "Query Report";
+    in property <string> report-meta-subtitle: "";
+    in property <bool> report-is-loading: false;
+    in property <string> report-error-message: "";
+    in property <string> report-status-message: "";
+    in property <bool> report-skip-total-row: false;
+    in property <int> report-sort-column-index: -1;
+    in property <bool> report-sort-ascending: true;
+    in property <[ReportFilterItem]> report-filters: [];
+    in property <[ReportSummaryCard]> report-summary-cards: [];
+    in property <[ReportGridColumn]> report-columns: [];
+    in property <[ReportGridRow]> report-rows: [];
+    in property <[ReportGridCell]> report-cells: [];
+    in property <[ReportTotalCell]> report-total-cells: [];
+
+    // Shard 3: Write Path Dialogs & Collaboration Overlays
+    in-out property <bool> link-popup-open: false;
+    in property <string> link-popup-doctype: "";
+    in property <string> link-popup-label: "";
+    in-out property <string> link-popup-query: "";
+    in property <[FrappeLinkOption]> link-popup-options: [];
+    in-out property <int> link-popup-selected-index: 0;
+    in property <bool> link-popup-loading: false;
+    in-out property <bool> quick-entry-open: false;
+    in property <string> quick-entry-doctype: "";
+    in property <[FrappeDialogField]> quick-entry-fields: [];
+    in property <string> quick-entry-error: "";
+    in property <bool> quick-entry-busy: false;
+    in-out property <bool> child-modal-open: false;
+    in property <string> child-modal-title: "";
+    in property <int> child-modal-row-index: 0;
+    in property <int> child-modal-total-rows: 0;
+    in property <[FrappeDialogField]> child-modal-fields: [];
+    in property <bool> child-modal-read-only: false;
+    in-out property <bool> confirm-dialog-open: false;
+    in property <string> confirm-dialog-title: "Confirm Action";
+    in property <string> confirm-dialog-message: "";
+    in property <string> confirm-dialog-confirm-label: "Confirm";
+    in property <string> confirm-dialog-cancel-label: "Cancel";
+    in property <string> confirm-dialog-action-kind: "delete";
+    in property <bool> confirm-dialog-destructive: true;
+    in property <bool> confirm-dialog-busy: false;
+    in-out property <bool> comment-panel-open: false;
+    in-out property <int> comment-panel-tab: 0;
+    in property <[FrappeCommentItem]> comment-panel-comments: [];
+    in property <[FrappeAssignmentItem]> comment-panel-assignments: [];
+    in property <[FrappeAttachmentItem]> comment-panel-attachments: [];
+    in-out property <string> comment-panel-comment-draft: "";
+    in-out property <string> comment-panel-assign-user: "";
+    in-out property <string> comment-panel-assign-desc: "";
+    in-out property <string> comment-panel-attach-path: "";
+    in-out property <bool> comment-panel-attach-private: true;
+    in property <string> comment-panel-status: "";
+    in property <bool> comment-panel-busy: false;
+
+    // Shard 4: View Switcher, Dashboard, Kanban, Calendar, Print Preview
+    in property <string> frappe-active-view: "list";
+    in property <[FrappeNumberCard]> dashboard-number-cards: [];
+    in property <[FrappeChartCard]> dashboard-chart-cards: [];
+    in property <string> dashboard-status-message: "";
+    in property <bool> dashboard-loading: false;
+    in property <[string]> kanban-boards: [];
+    in property <string> kanban-active-board: "";
+    in property <[FrappeKanbanColumn]> kanban-columns: [];
+    in property <string> kanban-status-message: "";
+    in property <bool> kanban-loading: false;
+    in property <string> calendar-period-label: "";
+    in property <string> calendar-view-mode: "month";
+    in property <[FrappeCalendarCell]> calendar-cells: [];
+    in property <string> calendar-status-message: "";
+    in property <bool> calendar-loading: false;
+    in property <[string]> print-formats: [];
+    in property <string> print-active-format: "Standard";
+    in-out property <bool> print-include-letterhead: true;
+    in property <[string]> print-letterheads: [];
+    in property <string> print-active-letterhead: "";
+    in property <[FrappePrintBlock]> print-preview-blocks: [];
+    in property <string> print-status-message: "";
+    in property <bool> print-status-is-error: false;
+    in property <bool> print-loading: false;
+
     callback warehouse-selected(string);
     callback customer-selected(string);
     callback payment-selected(string);
@@ -1543,6 +1655,91 @@ export component AppWindow inherits Window {
     callback frappe-primary-action();
     callback frappe-add-clicked();
     callback frappe-refresh-clicked();
+
+    // Shard 1 callbacks
+    callback login-submitted();
+    callback login-server-url-edited(string);
+    callback login-username-edited(string);
+    callback login-password-edited(string);
+    callback login-remember-toggled(bool);
+    callback workspace-selected(string);
+    callback workspace-shortcut-clicked(string, string, string);
+    callback workspace-number-card-clicked(string, string);
+    callback workspace-link-clicked(string, string);
+    callback workspace-chart-clicked(string);
+    callback awesomebar-open-requested();
+    callback workspace-refresh-clicked();
+    callback workspace-logout-clicked();
+    callback awesomebar-query-edited(string);
+    callback awesomebar-move-selection(int);
+    callback awesomebar-activate-selected();
+    callback awesomebar-item-activated(int);
+    callback awesomebar-close-requested();
+
+    // Shard 2 callbacks
+    callback report-refresh-clicked();
+    callback report-run-clicked();
+    callback report-clear-filters-clicked();
+    callback report-export-csv-clicked();
+    callback report-export-xlsx-clicked();
+    callback report-print-clicked();
+    callback report-switch-view-clicked();
+    callback report-filter-edited(string, string);
+    callback report-filter-accepted(string, string);
+    callback report-filter-toggled(string, bool);
+    callback report-filter-select-clicked(string);
+    callback report-sort-column(int);
+    callback report-cell-link-clicked(string, string);
+
+    // Shard 3 callbacks
+    callback link-popup-query-edited(string);
+    callback link-popup-option-selected(string);
+    callback link-popup-dismissed();
+    callback quick-entry-field-edited(string, string);
+    callback quick-entry-link-search-requested(string, string);
+    callback quick-entry-save-clicked();
+    callback quick-entry-edit-full-form-clicked();
+    callback quick-entry-cancelled();
+    callback child-modal-field-edited(string, string);
+    callback child-modal-link-search-requested(string, string);
+    callback child-modal-add-row-clicked();
+    callback child-modal-delete-row-clicked();
+    callback child-modal-duplicate-row-clicked();
+    callback child-modal-move-row-up();
+    callback child-modal-move-row-down();
+    callback child-modal-navigate-row(int);
+    callback child-modal-closed();
+    callback confirm-dialog-confirmed(string);
+    callback confirm-dialog-cancelled();
+    callback comment-panel-add-comment(string);
+    callback comment-panel-add-assignment(string, string);
+    callback comment-panel-remove-assignment(string);
+    callback comment-panel-attach-file(string, bool);
+    callback comment-panel-refresh-attachments();
+
+    // Shard 4 callbacks
+    callback frappe-view-selected(string);
+    callback frappe-open-print-preview();
+    callback dashboard-refresh-clicked();
+    callback dashboard-card-clicked(string);
+    callback kanban-board-selected(string);
+    callback kanban-card-opened(string);
+    callback kanban-card-moved(string, string, string);
+    callback kanban-refresh-clicked();
+    callback calendar-prev-period();
+    callback calendar-next-period();
+    callback calendar-today-clicked();
+    callback calendar-mode-changed(string);
+    callback calendar-event-clicked(string);
+    callback calendar-date-clicked(string);
+    callback calendar-refresh-clicked();
+    callback print-preview-close-clicked();
+    callback print-format-changed(string);
+    callback print-letterhead-toggled(bool);
+    callback print-letterhead-selected(string);
+    callback print-save-pdf-clicked();
+    callback print-to-printer-clicked();
+    callback print-refresh-clicked();
 
     if current-screen == 0 || current-screen == 4: CounterScreen {
         width: parent.width; height: parent.height;
@@ -1760,5 +1957,281 @@ export component AppWindow inherits Window {
         detail-item-add => { root.invoice-detail-item-add(); }
         detail-item-select(index) => { root.invoice-detail-item-select(index); }
         detail-item-delete => { root.invoice-detail-item-delete(); }
+    }
+
+    if current-screen == 8: FrappeLoginView {
+        width: parent.width; height: parent.height;
+        server-url <=> root.login-server-url;
+        username <=> root.login-username;
+        password <=> root.login-password;
+        remember-server <=> root.login-remember-server;
+        error-message: root.login-error-message;
+        busy: root.login-busy;
+        login-submitted => { root.login-submitted(); }
+        server-url-edited(v) => { root.login-server-url-edited(v); }
+        username-edited(v) => { root.login-username-edited(v); }
+        password-edited(v) => { root.login-password-edited(v); }
+        remember-toggled(v) => { root.login-remember-toggled(v); }
+    }
+
+    if current-screen == 9: FrappeWorkspaceView {
+        width: parent.width; height: parent.height;
+        workspace-title: root.workspace-title;
+        user-display: root.workspace-user-display;
+        server-display: root.workspace-server-display;
+        loading: root.workspace-loading;
+        error-message: root.workspace-error-message;
+        sidebar-items: root.workspace-sidebar-items;
+        shortcuts: root.workspace-shortcuts;
+        number-cards: root.workspace-number-cards;
+        link-groups: root.workspace-link-groups;
+        links: root.workspace-links;
+        charts: root.workspace-charts;
+        workspace-selected(name) => { root.workspace-selected(name); }
+        shortcut-clicked(t, to, dv) => { root.workspace-shortcut-clicked(t, to, dv); }
+        number-card-clicked(name, dt) => { root.workspace-number-card-clicked(name, dt); }
+        link-clicked(t, to) => { root.workspace-link-clicked(t, to); }
+        chart-clicked(name) => { root.workspace-chart-clicked(name); }
+        open-awesomebar => { root.awesomebar-open-requested(); }
+        refresh-clicked => { root.workspace-refresh-clicked(); }
+        logout-clicked => { root.workspace-logout-clicked(); }
+    }
+
+    if current-screen == 10: FrappeReportView {
+        width: parent.width; height: parent.height;
+        module-title: root.report-module-title;
+        report-name: root.report-name;
+        report-type: root.report-type;
+        meta-subtitle: root.report-meta-subtitle;
+        is-loading: root.report-is-loading;
+        error-message: root.report-error-message;
+        status-message: root.report-status-message;
+        skip-total-row: root.report-skip-total-row;
+        sort-column-index: root.report-sort-column-index;
+        sort-ascending: root.report-sort-ascending;
+        nav-items: root.frappe-nav-items;
+        dock-items: root.frappe-dock-items;
+        filters: root.report-filters;
+        summary-cards: root.report-summary-cards;
+        columns: root.report-columns;
+        rows: root.report-rows;
+        cells: root.report-cells;
+        total-cells: root.report-total-cells;
+        nav-selected(idx) => { root.frappe-nav-selected(idx); }
+        refresh-clicked => { root.report-refresh-clicked(); }
+        run-report-clicked => { root.report-run-clicked(); }
+        clear-filters-clicked => { root.report-clear-filters-clicked(); }
+        export-csv-clicked => { root.report-export-csv-clicked(); }
+        export-xlsx-clicked => { root.report-export-xlsx-clicked(); }
+        print-clicked => { root.report-print-clicked(); }
+        switch-view-clicked => { root.report-switch-view-clicked(); }
+        filter-edited(k, v) => { root.report-filter-edited(k, v); }
+        filter-accepted(k, v) => { root.report-filter-accepted(k, v); }
+        filter-toggled(k, c) => { root.report-filter-toggled(k, c); }
+        filter-select-clicked(k) => { root.report-filter-select-clicked(k); }
+        sort-column(idx) => { root.report-sort-column(idx); }
+        cell-link-clicked(dt, name) => { root.report-cell-link-clicked(dt, name); }
+    }
+
+    if current-screen == 11: FrappeDashboardView {
+        width: parent.width; height: parent.height;
+        module-title: root.frappe-module-title;
+        doctype-title: root.frappe-doctype-title;
+        nav-items: root.frappe-nav-items;
+        dock-items: root.frappe-dock-items;
+        number-cards: root.dashboard-number-cards;
+        chart-cards: root.dashboard-chart-cards;
+        status-message: root.dashboard-status-message;
+        loading: root.dashboard-loading;
+        nav-selected(idx) => { root.frappe-nav-selected(idx); }
+        view-selected(v) => { root.frappe-view-selected(v); }
+        refresh-clicked => { root.dashboard-refresh-clicked(); }
+        card-clicked(dt) => { root.dashboard-card-clicked(dt); }
+    }
+
+    if current-screen == 12: FrappeKanbanView {
+        width: parent.width; height: parent.height;
+        module-title: root.frappe-module-title;
+        doctype-title: root.frappe-doctype-title;
+        nav-items: root.frappe-nav-items;
+        dock-items: root.frappe-dock-items;
+        boards: root.kanban-boards;
+        active-board: root.kanban-active-board;
+        columns: root.kanban-columns;
+        status-message: root.kanban-status-message;
+        loading: root.kanban-loading;
+        nav-selected(idx) => { root.frappe-nav-selected(idx); }
+        view-selected(v) => { root.frappe-view-selected(v); }
+        board-selected(b) => { root.kanban-board-selected(b); }
+        card-opened(name) => { root.kanban-card-opened(name); }
+        card-moved(name, from-col, to-col) => { root.kanban-card-moved(name, from-col, to-col); }
+        refresh-clicked => { root.kanban-refresh-clicked(); }
+    }
+
+    if current-screen == 13: FrappeCalendarView {
+        width: parent.width; height: parent.height;
+        module-title: root.frappe-module-title;
+        doctype-title: root.frappe-doctype-title;
+        nav-items: root.frappe-nav-items;
+        dock-items: root.frappe-dock-items;
+        period-label: root.calendar-period-label;
+        view-mode: root.calendar-view-mode;
+        cells: root.calendar-cells;
+        status-message: root.calendar-status-message;
+        loading: root.calendar-loading;
+        nav-selected(idx) => { root.frappe-nav-selected(idx); }
+        view-selected(v) => { root.frappe-view-selected(v); }
+        prev-period => { root.calendar-prev-period(); }
+        next-period => { root.calendar-next-period(); }
+        today-clicked => { root.calendar-today-clicked(); }
+        mode-changed(m) => { root.calendar-mode-changed(m); }
+        event-clicked(name) => { root.calendar-event-clicked(name); }
+        date-clicked(d) => { root.calendar-date-clicked(d); }
+        refresh-clicked => { root.calendar-refresh-clicked(); }
+    }
+
+    if current-screen == 14: FrappePrintPreviewView {
+        width: parent.width; height: parent.height;
+        module-title: root.frappe-module-title;
+        doctype-title: root.frappe-doctype-title;
+        document-name: root.frappe-document-name;
+        nav-items: root.frappe-nav-items;
+        dock-items: root.frappe-dock-items;
+        print-formats: root.print-formats;
+        active-print-format: root.print-active-format;
+        include-letterhead <=> root.print-include-letterhead;
+        letterheads: root.print-letterheads;
+        active-letterhead: root.print-active-letterhead;
+        preview-blocks: root.print-preview-blocks;
+        status-message: root.print-status-message;
+        status-is-error: root.print-status-is-error;
+        loading: root.print-loading;
+        nav-selected(idx) => { root.frappe-nav-selected(idx); }
+        close-clicked => { root.print-preview-close-clicked(); }
+        print-format-selected(f) => { root.print-format-changed(f); }
+        letterhead-toggled(v) => { root.print-letterhead-toggled(v); }
+        letterhead-selected(lh) => { root.print-letterhead-selected(lh); }
+        save-pdf-clicked => { root.print-save-pdf-clicked(); }
+        print-clicked => { root.print-to-printer-clicked(); }
+        refresh-clicked => { root.print-refresh-clicked(); }
+    }
+
+    // Floating View Switcher Bar on Frappe List screen
+    if current-screen == 5: FrappeViewSwitcherBar {
+        x: parent.width - self.width - 16px;
+        y: 8px;
+        active-view: root.frappe-active-view;
+        show-print-button: false;
+        view-selected(v) => { root.frappe-view-selected(v); }
+        print-clicked => { root.frappe-open-print-preview(); }
+    }
+
+    // Shard 3 Collaboration Panel Overlay
+    if root.comment-panel-open: Rectangle {
+        x: parent.width - 380px;
+        y: 48px;
+        width: 368px;
+        height: parent.height - 64px;
+        background: FrappeTokens.surface;
+        border-width: 1px;
+        border-color: FrappeTokens.border;
+        border-radius: 8px;
+        FrappeCommentAssignPanel {
+            width: 100%;
+            height: 100%;
+            active-tab <=> root.comment-panel-tab;
+            comments: root.comment-panel-comments;
+            assignments: root.comment-panel-assignments;
+            attachments: root.comment-panel-attachments;
+            comment-draft <=> root.comment-panel-comment-draft;
+            assign-user-draft <=> root.comment-panel-assign-user;
+            assign-desc-draft <=> root.comment-panel-assign-desc;
+            attach-path-draft <=> root.comment-panel-attach-path;
+            attach-is-private <=> root.comment-panel-attach-private;
+            status-message: root.comment-panel-status;
+            busy: root.comment-panel-busy;
+            add-comment(t) => { root.comment-panel-add-comment(t); }
+            add-assignment(u, d) => { root.comment-panel-add-assignment(u, d); }
+            remove-assignment(u) => { root.comment-panel-remove-assignment(u); }
+            attach-file(p, priv) => { root.comment-panel-attach-file(p, priv); }
+            refresh-attachments => { root.comment-panel-refresh-attachments(); }
+        }
+    }
+
+    // Shard 3 Modal Overlays
+    FrappeLinkAutocompletePopup {
+        width: parent.width; height: parent.height;
+        open: root.link-popup-open;
+        target-doctype: root.link-popup-doctype;
+        field-label: root.link-popup-label;
+        query <=> root.link-popup-query;
+        options: root.link-popup-options;
+        selected-index <=> root.link-popup-selected-index;
+        loading: root.link-popup-loading;
+        query-edited(q) => { root.link-popup-query-edited(q); }
+        option-selected(v) => { root.link-popup-option-selected(v); }
+        dismissed => { root.link-popup-dismissed(); }
+    }
+
+    FrappeQuickEntryDialog {
+        width: parent.width; height: parent.height;
+        open: root.quick-entry-open;
+        doctype: root.quick-entry-doctype;
+        fields: root.quick-entry-fields;
+        error-message: root.quick-entry-error;
+        busy: root.quick-entry-busy;
+        field-edited(k, v) => { root.quick-entry-field-edited(k, v); }
+        link-search-requested(k, dt) => { root.quick-entry-link-search-requested(k, dt); }
+        save-clicked => { root.quick-entry-save-clicked(); }
+        edit-full-form-clicked => { root.quick-entry-edit-full-form-clicked(); }
+        cancelled => { root.quick-entry-cancelled(); }
+    }
+
+    FrappeChildRowModal {
+        width: parent.width; height: parent.height;
+        open: root.child-modal-open;
+        table-title: root.child-modal-title;
+        row-index: root.child-modal-row-index;
+        total-rows: root.child-modal-total-rows;
+        fields: root.child-modal-fields;
+        read-only: root.child-modal-read-only;
+        field-edited(k, v) => { root.child-modal-field-edited(k, v); }
+        link-search-requested(k, dt) => { root.child-modal-link-search-requested(k, dt); }
+        add-row-clicked => { root.child-modal-add-row-clicked(); }
+        delete-row-clicked => { root.child-modal-delete-row-clicked(); }
+        duplicate-row-clicked => { root.child-modal-duplicate-row-clicked(); }
+        move-row-up => { root.child-modal-move-row-up(); }
+        move-row-down => { root.child-modal-move-row-down(); }
+        navigate-row(delta) => { root.child-modal-navigate-row(delta); }
+        closed => { root.child-modal-closed(); }
+    }
+
+    FrappeConfirmDialog {
+        width: parent.width; height: parent.height;
+        open: root.confirm-dialog-open;
+        title: root.confirm-dialog-title;
+        message: root.confirm-dialog-message;
+        confirm-label: root.confirm-dialog-confirm-label;
+        cancel-label: root.confirm-dialog-cancel-label;
+        action-kind: root.confirm-dialog-action-kind;
+        destructive: root.confirm-dialog-destructive;
+        busy: root.confirm-dialog-busy;
+        confirmed(kind) => { root.confirm-dialog-confirmed(kind); }
+        cancelled => { root.confirm-dialog-cancelled(); }
+    }
+
+    // Shard 1 Awesomebar Global Overlay (Ctrl+K)
+    FrappeAwesomebarOverlay {
+        width: parent.width; height: parent.height;
+        open: root.awesomebar-open;
+        query <=> root.awesomebar-query;
+        searching: root.awesomebar-searching;
+        selected-index: root.awesomebar-selected-index;
+        items: root.awesomebar-items;
+        query-edited(q) => { root.awesomebar-query-edited(q); }
+        move-selection(d) => { root.awesomebar-move-selection(d); }
+        activate-selected => { root.awesomebar-activate-selected(); }
+        item-activated(idx) => { root.awesomebar-item-activated(idx); }
+        close-requested => { root.awesomebar-close-requested(); }
     }
 }
