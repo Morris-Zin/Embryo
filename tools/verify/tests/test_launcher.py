@@ -371,5 +371,32 @@ class LauncherTests(unittest.TestCase):
 			self.assertIn("judge manifest digest mismatch", result.stdout)
 
 
+
+class WorkerDeathTests(unittest.TestCase):
+	def test_abnormal_worker_cannot_vouch_for_its_passes(self):
+		from verify.kernel.model import LawResult, Tier
+		from verify.kernel.verdict import aggregate
+		from verify.launcher import _fill_worker_death
+
+		written = (
+			LawResult(law_id="law.a", outcome=Outcome.PASS),
+			LawResult(law_id="law.b", outcome=Outcome.FAIL, counterexample="x"),
+		)
+		results = _fill_worker_death(("law.a", "law.b", "law.c"), written, "base judge worker exited -9")
+		by_id = {result.law_id: result.outcome for result in results}
+		self.assertEqual(by_id, {"law.a": Outcome.WORKER_DEATH, "law.b": Outcome.FAIL, "law.c": Outcome.WORKER_DEATH})
+		verdict = aggregate(("law.a", "law.b", "law.c"), results, tier=Tier.EDIT)
+		self.assertNotEqual(verdict.exit, ExitCode.PASS)
+
+	def test_all_pass_rows_from_abnormal_worker_still_fail(self):
+		from verify.kernel.model import LawResult, Tier
+		from verify.kernel.verdict import aggregate
+		from verify.launcher import _fill_worker_death
+
+		written = (LawResult(law_id="law.a", outcome=Outcome.PASS),)
+		results = _fill_worker_death(("law.a",), written, "base judge worker exited 1")
+		self.assertEqual(aggregate(("law.a",), results, tier=Tier.EDIT).exit, ExitCode.FAIL)
+
+
 if __name__ == "__main__":
 	unittest.main()

@@ -102,6 +102,10 @@ def encode(value: Any) -> Any:
 	if isinstance(value, Decimal):
 		return {_TAG: "decimal", "value": str(value)}
 	if isinstance(value, datetime):
+		# isoformat() drops `fold`, so fold=1 (the repeated wall-clock hour) would
+		# alias fold=0. Encode it explicitly; fold=0 keeps the original shape.
+		if value.fold:
+			return {_TAG: "datetime", "value": value.isoformat(), "fold": 1}
 		return {_TAG: "datetime", "value": value.isoformat()}
 	if isinstance(value, date):
 		return {_TAG: "date", "value": value.isoformat()}
@@ -145,12 +149,16 @@ def _decode_decimal(obj: dict[str, Any]) -> Decimal:
 
 
 def _decode_datetime(obj: dict[str, Any]) -> datetime:
-	_require_tag_shape(obj, "datetime", frozenset({"value"}))
+	keys = frozenset({"value", "fold"}) if "fold" in obj else frozenset({"value"})
+	_require_tag_shape(obj, "datetime", keys)
 	text = obj["value"]
 	if not isinstance(text, str):
 		raise KernelError("datetime fixture value must be a string")
+	fold = obj.get("fold", 0)
+	if fold not in (0, 1) or isinstance(fold, bool) or ("fold" in obj and fold != 1):
+		raise KernelError("datetime fixture fold must be 1 when present")
 	try:
-		return datetime.fromisoformat(text)
+		return datetime.fromisoformat(text).replace(fold=fold)
 	except ValueError as exc:
 		raise KernelError(f"invalid datetime fixture value: {text!r}") from exc
 
