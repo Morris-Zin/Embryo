@@ -3,6 +3,7 @@
 #[cfg(feature = "encrypted-catalog")]
 use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
 use khitmee_catalog::{CatalogIndex, CatalogItem};
+use khitmee_erp::sysdefaults::SysDefaults;
 use khitmee_erp::{ErpClient, SaleItem};
 use slint::{ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -13,6 +14,7 @@ use std::rc::Rc;
 slint::include_modules!();
 
 pub mod frappe_core;
+pub mod format;
 pub mod frappe_report;
 pub mod frappe_views;
 pub mod frappe_workspace;
@@ -199,6 +201,7 @@ fn main() -> Result<(), slint::PlatformError> {
         print_token,
         runtime_config: runtime_config.clone(),
         erp_client: None,
+        sysdefaults: SysDefaults::default(),
         invoice_detail_doc: None,
         invoice_detail_fields: Vec::new(),
         invoice_detail_items: Vec::new(),

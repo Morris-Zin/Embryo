@@ -4,6 +4,7 @@ use crate::*;
 #[cfg(feature = "encrypted-catalog")]
 use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
 use khitmee_catalog::{CatalogIndex, CatalogItem};
+use khitmee_erp::sysdefaults::SysDefaults;
 use khitmee_erp::{ErpClient, SaleItem};
 use slint::{ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -42,6 +43,7 @@ pub(crate) struct PilotState {
     pub(crate) print_token: String,
     pub(crate) runtime_config: Option<ErpRuntimeConfig>,
     pub(crate) erp_client: Option<ErpClient>,
+    pub(crate) sysdefaults: SysDefaults,
     pub(crate) invoice_detail_doc: Option<serde_json::Value>,
     pub(crate) invoice_detail_fields: Vec<DetailField>,
     pub(crate) invoice_detail_items: Vec<InvoiceDetailItem>,
