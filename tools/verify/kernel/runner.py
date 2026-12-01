@@ -139,12 +139,12 @@ def _run_fixture(
 	except Rejected:
 		ledger.record_rejected()
 		return None
-	except Exception:  # noqa: BLE001 - law failures may be any exception type
+	except Exception:
 		return _drawn_values(ctx)
 
 	try:
 		committed = ctx.commit()
-	except Exception:  # noqa: BLE001 - context failures fail closed
+	except Exception:
 		return _drawn_values(ctx)
 	ledger.record_example(committed)
 	return None
@@ -222,7 +222,7 @@ def _run_generated(
 		if "filter" in str(exc).lower():
 			return "exhausted", None
 		return "error", str(exc)
-	except Exception:  # noqa: BLE001 - Hypothesis re-raises the law exception
+	except Exception:
 		return "failure", failure_drawn
 	return "completed", None
 
@@ -365,7 +365,7 @@ def run_laws(
 
 		try:
 			spec = registry.get(law_id)
-		except Exception as exc:  # noqa: BLE001 - registry failures fail closed
+		except Exception as exc:
 			results.append(_error_result(law_id, f"missing law {law_id!r}: {exc}"))
 			continue
 
@@ -374,7 +374,7 @@ def run_laws(
 			continue
 		try:
 			world_factory = registry.world(spec.world)
-		except Exception as exc:  # noqa: BLE001 - registry failures fail closed
+		except Exception as exc:
 			results.append(
 				_error_result(law_id, f"missing world {spec.world!r} for law {law_id!r}: {exc}")
 			)
@@ -397,7 +397,7 @@ def run_laws(
 				context_cls=context_cls,
 				ledger_cls=ledger_cls,
 			)
-		except Exception as exc:  # noqa: BLE001 - runner failures fail closed
+		except Exception as exc:
 			result = _error_result(law_id, f"runner error for law {law_id!r}: {exc}")
 		results.append(result)
 
