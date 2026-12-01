@@ -1,4 +1,4 @@
-"""Every Oracle-profit change is invalidated or already reflected in storage."""
+"""Oracle-profit changes reach dirty-day reads, stored Set A, or live Set B."""
 
 from __future__ import annotations
 
@@ -12,8 +12,18 @@ from verify.kernel.context import LawContext
 from verify.kernel.model import LawKind
 from verify.kernel.registry import Registry
 from verify.packs.erpnext import strategies
-from verify.packs.erpnext.protocol import Cancel, ProfitFilters, Receipt, Return, Sale, SaleLine
-from verify.packs.erpnext.world_gap import ValuationMasterDataChange
+from verify.packs.erpnext.protocol import (
+	Cancel,
+	ProfitFilters,
+	Receipt,
+	Return,
+	Sale,
+	SaleLine,
+)
+from verify.packs.erpnext.world_gap import (
+	SaleWithoutStockUpdate,
+	ValuationMasterDataChange,
+)
 
 VALUATION_MASTER_CHANGE = "valuation_master_change"
 _REQUIRED_CLASSES = frozenset(
@@ -38,18 +48,17 @@ def _money():
 def dirty_gap_operations(draw: Any):
 	"""Draw a compact sequence guaranteed to exercise the dirty-range classes.
 
-	The first sale deliberately has no prior receipt, so its valuation uses the
-	item master-data fallback in ``GapModelWorld``.  A second receipt is applied
-	late with a posting time before later sales, making it both backdated and
-	valuation-changing.  The trailing master-data mutation changes the fallback
-	under which the first sale's Oracle profit is recomputed.
+	The first invoice has no stock update, delivery, or prior receipt. Its
+	Oracle cost uses the Item fallback, and Set B replays it. The backdated
+	receipt changes an existing SLE-backed invoice's Set A contribution.
 	"""
 
 	warehouse = draw(st.sampled_from(_WAREHOUSES))
 	start_day = draw(st.dates(min_value=datetime(2024, 1, 1).date(), max_value=datetime(2026, 11, 20).date()))
 	sale_rate = draw(_money())
 	first_rate = draw(_money())
-	rate_delta = draw(st.decimals(min_value=Decimal("0.01"), max_value=Decimal("5.00"), places=2))
+	# A quarter of this rate change reaches the average; keep it above cent rounding.
+	rate_delta = draw(st.decimals(min_value=Decimal("1.00"), max_value=Decimal("5.00"), places=2))
 	master_rate = draw(_money())
 
 	def line(qty: int) -> SaleLine:
@@ -60,11 +69,12 @@ def dirty_gap_operations(draw: Any):
 	day2 = datetime.combine(start_day + timedelta(days=2), time(9))
 	day3 = datetime.combine(start_day + timedelta(days=3), time(9))
 	ops = (
-		Sale("GAP-S-FALLBACK", warehouse, day0, (line(1),)),
+		SaleWithoutStockUpdate("GAP-S-FALLBACK", warehouse, day0, (line(1),)),
 		Receipt("GAP-R-INITIAL", warehouse, day1, _ITEM, Decimal(12), first_rate),
 		Sale("GAP-S-PARTIAL", warehouse, day2, (line(2),)),
 		Sale("GAP-S-FULL", warehouse, day2 + timedelta(hours=1), (line(2),)),
 		Sale("GAP-S-CANCEL", warehouse, day2 + timedelta(hours=2), (line(1),)),
+		Sale("GAP-S-CLEAN", warehouse, day2 + timedelta(hours=3), (line(1),)),
 		Return("GAP-RT-PARTIAL", "GAP-S-PARTIAL", day3, (line(1),)),
 		Return("GAP-RT-FULL", "GAP-S-FULL", day3 + timedelta(hours=1), (line(2),)),
 		Cancel("GAP-S-CANCEL"),
@@ -129,15 +139,23 @@ def dirty_range_completeness(ctx: LawContext) -> None:
 		world.apply(op)
 		after = _oracle_rows_by_day(world, invoice_days)
 		dirty_days = set(dirty_reader())
-		for day in sorted(_changed_days(before, after)):
-			if day in dirty_days:
-				continue
-			stored = _canonical_summary(world.summary_rows(day, day))
-			direct = _canonical_summary(world.clean_set_a_contributions(day, day))
+		changed_days = _changed_days(before, after)
+		if isinstance(op, ValuationMasterDataChange):
+			ctx.check(bool(changed_days), "the Item edit must change the historical fallback invoice's Oracle profit")
+		for day in sorted(changed_days):
+			if day not in dirty_days:
+				stored = _canonical_summary(world.summary_rows(day, day))
+				direct = _canonical_summary(world.clean_set_a_contributions(day, day))
+				ctx.check_equal(
+					stored,
+					direct,
+					f"Oracle profit changed on {day} without dirty coverage or correct stored summary after {op!r}",
+				)
+			filters = ProfitFilters(world.company, day, day, group_by="Warehouse")
 			ctx.check_equal(
-				stored,
-				direct,
-				f"Oracle profit changed on {day} without dirty coverage or correct stored summary after {op!r}",
+				world.profit_query(filters),
+				world.oracle_profit(filters),
+				f"Warehouse profit disagrees with the Oracle on {day} after {op!r}",
 			)
 		before = after
 
@@ -151,5 +169,5 @@ def register(registry: Registry) -> None:
 		LawKind.METAMORPHIC,
 		world="erpnext.model",
 		required_classes=_REQUIRED_CLASSES,
-		description="every day whose Oracle profit changes is dirty-range covered or already correct in stored summaries",
+		description="Oracle changes are covered by dirty days, correct stored Set A, or live Set B replay",
 	)(dirty_range_completeness)

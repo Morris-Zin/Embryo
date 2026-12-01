@@ -13,14 +13,25 @@ if str(TOOLS_DIR) not in sys.path:
 from verify.kernel.model import LawKind, Outcome, Tier
 from verify.kernel.registry import Registry
 from verify.kernel.runner import run_law
-from verify.packs.erpnext.laws import dirty_range_completeness, invoice_pagination_completeness
-from verify.packs.erpnext.protocol import Cancel, Receipt, Return, Sale, SaleLine
+from verify.packs.erpnext.laws import (
+	dirty_range_completeness,
+	invoice_pagination_completeness,
+)
+from verify.packs.erpnext.protocol import (
+	Cancel,
+	ProfitFilters,
+	Receipt,
+	Return,
+	Sale,
+	SaleLine,
+)
 from verify.packs.erpnext.world_gap import (
 	GapModelWorld,
 	IgnoresValuationDirtyWorld,
 	InvoicePaginationWorld,
 	InvoiceSpec,
 	OffsetSkipsTiesPaginationWorld,
+	SaleWithoutStockUpdate,
 	ValuationMasterDataChange,
 )
 
@@ -35,11 +46,12 @@ def fixed_dirty_ops():
 		return SaleLine(ITEM, Decimal(qty), Decimal("10.00"))
 
 	return (
-		Sale("GAP-S-FALLBACK", WAREHOUSE, datetime(2026, 1, 1, 8), (line(1),)),
+		SaleWithoutStockUpdate("GAP-S-FALLBACK", WAREHOUSE, datetime(2026, 1, 1, 8), (line(1),)),
 		Receipt("GAP-R-INITIAL", WAREHOUSE, datetime(2026, 1, 2, 8), ITEM, Decimal(12), Decimal("5.00")),
 		Sale("GAP-S-PARTIAL", WAREHOUSE, datetime(2026, 1, 3, 9), (line(2),)),
 		Sale("GAP-S-FULL", WAREHOUSE, datetime(2026, 1, 3, 10), (line(2),)),
 		Sale("GAP-S-CANCEL", WAREHOUSE, datetime(2026, 1, 3, 11), (line(1),)),
+		Sale("GAP-S-CLEAN", WAREHOUSE, datetime(2026, 1, 3, 12), (line(1),)),
 		Return("GAP-RT-PARTIAL", "GAP-S-PARTIAL", datetime(2026, 1, 4, 9), (line(1),)),
 		Return("GAP-RT-FULL", "GAP-S-FULL", datetime(2026, 1, 4, 10), (line(2),)),
 		Cancel("GAP-S-CANCEL"),
@@ -54,29 +66,41 @@ class DirtyRangeCompletenessTests(unittest.TestCase):
 		dirty_range_completeness.register(registry)
 		return registry.get(DIRTY_LAW)
 
-	def test_correct_world_marks_master_data_edit_dirty_and_keeps_stored_rows_out_of_trust(self):
+	def test_item_edit_changes_live_replay_and_preserves_stored_summary_and_ledgers(self):
 		world = GapModelWorld()
 		for op in fixed_dirty_ops()[:-1]:
 			world.apply(op)
-		self.assertEqual(world.dirty_days(), frozenset())
+		replay_filters = ProfitFilters(world.company, "2026-01-01", "2026-01-01", group_by="Warehouse")
+		clean_filters = ProfitFilters(world.company, "2026-01-03", "2026-01-03", group_by="Warehouse")
+		stored = world.summary_rows("2026-01-01", "2026-01-04")
+		clean_profit = world.oracle_profit(clean_filters)
+		stock_entries = world.stock_entries()
+		gl_entries = world.gl_entries()
+		self.assertEqual(world.summary_rows("2026-01-01", "2026-01-01"), ())
+		self.assertTrue(stored)
+		self.assertEqual(world.profit_query(replay_filters)[0]["buying_amount"], Decimal(0))
 
 		world.apply(fixed_dirty_ops()[-1])
 
-		self.assertIn("2026-01-01", world.dirty_days())
-		self.assertIn(
-			{"company": world.company, "from_date": "2026-01-01", "to_date": "2026-01-01", "source_doctype": "Model Dirty Range", "source_docname": "2026-01-01"},
-			world.dirty_ranges(),
-		)
-		self.assertNotEqual(
-			world.summary_rows("2026-01-01", "2026-01-01"),
-			world.clean_set_a_contributions("2026-01-01", "2026-01-01"),
-		)
-
-	def test_defective_world_ignores_master_data_dirty_marking(self):
-		world = IgnoresValuationDirtyWorld()
-		for op in fixed_dirty_ops():
-			world.apply(op)
 		self.assertEqual(world.dirty_days(), frozenset())
+		self.assertEqual(world.summary_rows("2026-01-01", "2026-01-04"), stored)
+		self.assertEqual(world.stock_entries(), stock_entries)
+		self.assertEqual(world.gl_entries(), gl_entries)
+		self.assertEqual(world.oracle_profit(clean_filters), clean_profit)
+		self.assertEqual(world.oracle_profit(replay_filters)[0]["buying_amount"], Decimal("7.00"))
+		self.assertEqual(world.profit_query(replay_filters), world.oracle_profit(replay_filters))
+
+	def test_defective_world_keeps_stale_set_a_after_backdated_receipt(self):
+		world = IgnoresValuationDirtyWorld()
+		for op in fixed_dirty_ops()[:-2]:
+			world.apply(op)
+		day = "2026-01-03"
+		self.assertEqual(world.summary_rows(day, day), world.clean_set_a_contributions(day, day))
+
+		world.apply(fixed_dirty_ops()[-2])
+
+		self.assertEqual(world.dirty_days(), frozenset())
+		self.assertNotEqual(world.summary_rows(day, day), world.clean_set_a_contributions(day, day))
 
 	def test_dirty_law_passes_correct_model(self):
 		result = run_law(self.law_spec(), GapModelWorld, tier=Tier.EDIT, seed=0, max_examples=2)
@@ -86,6 +110,7 @@ class DirtyRangeCompletenessTests(unittest.TestCase):
 	def test_dirty_law_kills_dirty_marking_canary(self):
 		result = run_law(self.law_spec(), IgnoresValuationDirtyWorld, tier=Tier.EDIT, seed=0, max_examples=1)
 		self.assertIs(result.outcome, Outcome.FAIL)
+		self.assertIn("GAP-R-BACKDATED", result.detail)
 
 	def test_dirty_law_registration(self):
 		spec = self.law_spec()
