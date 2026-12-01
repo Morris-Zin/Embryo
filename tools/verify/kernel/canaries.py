@@ -49,6 +49,16 @@ def _canonical_json(value: Any) -> str:
 	return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
+def reject_duplicate_matrix_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+	"""Decode a kill-matrix JSON object without silently overwriting keys."""
+	result = {}
+	for key, value in pairs:
+		if key in result:
+			raise KernelError(f"duplicate kill matrix JSON key {key!r}")
+		result[key] = value
+	return result
+
+
 def _non_empty_string(value: Any, field: str) -> str:
 	if not isinstance(value, str) or not value:
 		raise KernelError(f"canary {field} must be a non-empty string")
@@ -163,7 +173,7 @@ class KillMatrix(dict):
 	def from_json(cls, text: str) -> KillMatrix:
 		"""Load the representation written by :meth:`to_json`, failing closed."""
 		try:
-			payload = json.loads(text)
+			payload = json.loads(text, object_pairs_hook=reject_duplicate_matrix_keys)
 		except (TypeError, json.JSONDecodeError) as exc:
 			raise KernelError(f"kill-matrix JSON is invalid: {exc}") from exc
 		if not isinstance(payload, dict) or set(payload) != {"cells"}:

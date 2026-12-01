@@ -9,7 +9,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from verify.kernel.model import KernelError, Level, Tier, Verdict
+from verify.kernel.canaries import reject_duplicate_matrix_keys
+from verify.kernel.model import ExitCode, KernelError, Level, Tier, Verdict
 from verify.kernel.verdict import failure_text, one_line
 from verify.kernel.weakening import append_log, compare
 from verify.launcher import (
@@ -97,20 +98,11 @@ def _cmd_manifest(args) -> int:
 	return 0
 
 
-def _matrix_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-	result = {}
-	for key, value in pairs:
-		if key in result:
-			raise KernelError(f"duplicate kill matrix JSON key {key!r}")
-		result[key] = value
-	return result
-
-
 def _read_json(path: str, *, matrix: bool = False) -> Any:
 	try:
 		return json.loads(
 			Path(path).read_text(encoding="utf-8"),
-			object_pairs_hook=_matrix_object if matrix else None,
+			object_pairs_hook=reject_duplicate_matrix_keys if matrix else None,
 		)
 	except OSError as exc:
 		raise KernelError(f"cannot read JSON input {path}: {exc}") from exc
@@ -257,7 +249,9 @@ def _cmd_weakening(args) -> int:
 			raise KernelError("--log requires --reason, --actor and --pr")
 		append_log(args.log, report, reason=args.reason, actor=args.actor, pr=args.pr)
 	print(report.to_markdown(), end="")
-	return 1 if args.strict and not report.is_clean else 0
+	if report.non_terminal_cells:
+		return ExitCode.KERNEL
+	return ExitCode.PASS if report.is_clean else ExitCode.FAIL
 
 
 def _cmd_rule_edit(args) -> int:
@@ -322,7 +316,7 @@ def build_parser() -> argparse.ArgumentParser:
 	weakening.add_argument("--base-levels")
 	weakening.add_argument("--cand-levels", "--candidate-levels", dest="cand_levels")
 	weakening.add_argument("--json")
-	weakening.add_argument("--strict", action="store_true")
+	weakening.add_argument("--strict", action="store_true", help="compatibility flag (always enabled)")
 	weakening.add_argument("--log")
 	weakening.add_argument("--reason")
 	weakening.add_argument("--actor")
