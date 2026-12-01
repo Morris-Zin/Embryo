@@ -16,11 +16,11 @@ The model's dirty-range read is exposed in two forms:
 * ``dirty_ranges()`` returns those expanded days as stable range-like records
   so laws do not depend on private model fields.
 
-``ValuationMasterDataChange`` models the mutable item valuation/standard-rate
-metadata that ERPNext uses when stock-ledger valuation detail is unavailable.
-In this model that fallback is used for an issue whose moving-average rate is
-zero; because the Oracle is recomputed under current master data, mutating the
-rate can change historical profit rows.
+``SaleWithoutStockUpdate`` models an invoice with no linked delivery. When
+there is no prior SLE for the pair, ERPNext's Gross Profit reads the current
+Item rate (v16.60.0 gross_profit.py:917-943 and stock_ledger.py:2644-2661).
+Khitmee replays the whole invoice as Set B, so editing the rate can change
+historical report results while leaving the ledger and stored Set A intact.
 """
 
 from __future__ import annotations
@@ -31,8 +31,20 @@ from decimal import Decimal
 from typing import Any
 
 from verify.kernel.codec import register_dataclass
-from verify.packs.erpnext.protocol import Cancel, Return, Sale, SaleLine
-from verify.packs.erpnext.world_model import ModelWorld, ZERO
+from verify.packs.erpnext.protocol import Cancel, Return, Sale
+from verify.packs.erpnext.world_model import (
+	ZERO,
+	ModelWorld,
+	_coerce_sale,
+	_line_amount,
+	_stock_qty,
+)
+
+
+@register_dataclass
+@dataclass(frozen=True)
+class SaleWithoutStockUpdate(Sale):
+	"""A posted invoice that creates no stock entries or delivery links."""
 
 
 @register_dataclass
@@ -51,9 +63,8 @@ class GapModelWorld(ModelWorld):
 		super().reset()
 		self._stored_summary_rows: tuple[dict[str, Any], ...] = ()
 		self._valuation_dirty_days: set[str] = set()
-		self._master_dirty_days: set[str] = set()
 		self._item_valuation_rates: dict[str, Decimal] = {}
-		self._sync_dirty_days()
+		self._non_stock_updating_sales: set[str] = set()
 
 	def snapshot(self) -> dict[str, Any]:
 		data = super().snapshot()
@@ -85,18 +96,20 @@ class GapModelWorld(ModelWorld):
 		if isinstance(op, ValuationMasterDataChange):
 			return self._apply_valuation_master_data_change(op)
 		invalidated = self._valuation_invalidations_for_op(op)
-		result = super().apply(op)
+		if isinstance(op, SaleWithoutStockUpdate):
+			sale = _coerce_sale(op)
+			self._ensure_new_ref(sale.ref)
+			self._non_stock_updating_sales.add(sale.ref)
+			result = self._apply_sale(sale)
+		else:
+			result = super().apply(op)
 		fresh_rows = self._summary_rows
 		invalidated.update(self._valuation_dirty_days)
 		invalidated.update(self._operation_dirty_days(op))
 		self._republish_days(invalidated, fresh_rows)
 		self._valuation_dirty_days.difference_update(invalidated)
-		self._master_dirty_days.difference_update(invalidated)
-		self._sync_dirty_days()
+		self._dirty_days = set(self._valuation_dirty_days)
 		return result
-
-	def _sync_dirty_days(self) -> None:
-		self._dirty_days = set(self._valuation_dirty_days) | set(self._master_dirty_days)
 
 	def _mark_valuation_dirty(self, posting) -> None:
 		"""Mark known profit days at or after a valuation-changing voucher day."""
@@ -107,17 +120,16 @@ class GapModelWorld(ModelWorld):
 			day = voucher.posting.date().isoformat()
 			if day >= receipt_day:
 				self._valuation_dirty_days.add(day)
-		self._sync_dirty_days()
-
-	def _mark_master_dirty(self, days: set[str]) -> None:
-		"""Invalidate days affected by mutable valuation master data."""
-		self._master_dirty_days.update(days)
-		self._sync_dirty_days()
+		self._dirty_days = set(self._valuation_dirty_days)
 
 	def _valuation_invalidations_for_op(self, op) -> set[str]:
 		"""Conservatively invalidate existing profit days downstream of a stock mutation."""
+		if isinstance(op, SaleWithoutStockUpdate):
+			return set()
 		posting = getattr(op, "posting", None)
 		if isinstance(op, Cancel):
+			if op.ref in self._non_stock_updating_sales:
+				return set()
 			voucher = self._vouchers.get(op.ref)
 			posting = voucher.posting if voucher is not None else None
 		if posting is None:
@@ -170,40 +182,39 @@ class GapModelWorld(ModelWorld):
 		if not isinstance(op.valuation_rate, Decimal) or op.valuation_rate < ZERO:
 			raise ValueError("valuation master-data rate must be a non-negative Decimal")
 		self._item_valuation_rates[op.item_code] = op.valuation_rate
-		self._rebuild()
-		affected = {
-			voucher.posting.date().isoformat()
-			for voucher in self._vouchers.values()
-			if voucher.kind in {"sale", "return"}
-			and voucher.ref not in self._cancelled
-			and any(line.item_code == op.item_code for line in voucher.lines)
-		}
-		self._mark_master_dirty(affected)
-		# Master-data invalidation is asynchronous in the real design.  Until the
-		# dirty range is processed, the stored cache keeps its pre-mutation rows.
-		self._summary_rows = self._stored_summary_rows
 		return f"valuation-master:{op.item_code}"
 
 	def _process_sale(self, voucher, states, gl_entries, stock_entries, line_costs) -> None:
-		"""Process a sale, using current item master data as the zero-rate fallback."""
-		total_amount = ZERO
-		total_stock_cost = ZERO
-		total_gl_cost = ZERO
+		if voucher.ref not in self._non_stock_updating_sales:
+			super()._process_sale(voucher, states, gl_entries, stock_entries, line_costs)
+			return
+		# The modeled ledger uses moving average. A missing cost key means
+		# there was no prior SLE, so the report can fall back to Item.
 		for index, line in enumerate(voucher.lines):
-			state = self._state_for(states, line.item_code, voucher.warehouse)
-			qty = line.qty * line.conversion_factor
-			if state["rate"] == ZERO:
-				cost = self._cost_amount(qty, self._item_valuation_rates.get(line.item_code, ZERO))
-			else:
-				cost = self._issue_cost(state, qty)
-			state["qty"] -= qty
-			state["value"] -= cost
-			line_costs[(voucher.ref, index)] = cost
-			total_amount += line.qty * line.rate - line.discount_amount
-			total_stock_cost += cost
-			total_gl_cost += self._gl_cost_amount(cost)
-			stock_entries.append(self._make_stock_entry(voucher, line.item_code, -qty, -cost))
-		gl_entries.extend(self._sale_gl_entries(voucher, total_amount, total_gl_cost))
+			state = states.get((line.item_code, voucher.warehouse))
+			if state is not None:
+				line_costs[(voucher.ref, index)] = self._cost_amount(_stock_qty(line), state["rate"])
+		amount = sum((_line_amount(line) for line in voucher.lines), ZERO)
+		gl_entries.extend(self._sale_gl_entries(voucher, amount, ZERO)[:2])
+
+	def _classify_invoice(self, rows, linked_originals):
+		is_set_a, reason = super()._classify_invoice(rows, linked_originals)
+		if is_set_a and rows[0]["sales_invoice"] in self._non_stock_updating_sales:
+			return False, "non_update_stock"
+		return is_set_a, reason
+
+	def _contributions_in_scope(self, filters):
+		rows = []
+		for row in super()._contributions_in_scope(filters):
+			invoice = row["sales_invoice"]
+			if invoice in self._non_stock_updating_sales:
+				index = int(row["item_row"].rsplit(":", 1)[1])
+				if (invoice, index) not in self._line_costs:
+					line = self._vouchers[invoice].lines[index]
+					rate = self._item_valuation_rates.get(line.item_code, ZERO)
+					row = {**row, "buying_amount": self._cost_amount(row["qty"], rate)}
+			rows.append(row)
+		return tuple(rows)
 
 
 class IgnoresValuationDirtyWorld(GapModelWorld):
@@ -213,9 +224,6 @@ class IgnoresValuationDirtyWorld(GapModelWorld):
 		return set()
 
 	def _mark_valuation_dirty(self, posting) -> None:
-		return None
-
-	def _mark_master_dirty(self, days: set[str]) -> None:
 		return None
 
 
@@ -379,5 +387,6 @@ __all__ = [
 	"InvoicePaginationWorld",
 	"InvoiceSpec",
 	"OffsetSkipsTiesPaginationWorld",
+	"SaleWithoutStockUpdate",
 	"ValuationMasterDataChange",
 ]
