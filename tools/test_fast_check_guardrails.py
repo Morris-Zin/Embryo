@@ -614,5 +614,15 @@ class TestVerificationEvidenceSafeguards(unittest.TestCase):
 		self.assertIn("no baseline tests removed; 5 regression/guardrail tests added", text)
 
 
+
+class VerifyKernelSelfCheckTests(unittest.TestCase):
+	def test_self_check_runs_kernelself_and_toy_pack_in_edit_tier(self):
+		command = fc.verify_kernel_self_check_command(Path("/repo"))
+		self.assertEqual(command[2:5], ["/repo/tools/verify", "run", "--tier"])
+		self.assertIn("edit", command)
+		self.assertIn("verify.packs.kernelself", command)
+		self.assertIn("verify.packs.toyledger", command)
+
+
 if __name__ == "__main__":
 	unittest.main()

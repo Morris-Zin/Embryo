@@ -1201,6 +1201,16 @@ def unittest_parallel_command(root, suite="tools"):
 	return command
 
 
+VERIFY_SELF_CHECK_PACKS = ("verify.packs.toyledger", "verify.packs.kernelself")
+
+
+def verify_kernel_self_check_command(root):
+	command = [sys.executable, "-B", (Path(root) / "tools" / "verify").as_posix(), "run", "--tier", "edit"]
+	for pack in VERIFY_SELF_CHECK_PACKS:
+		command.extend(("--pack", pack))
+	return command
+
+
 def zizmor_workflows(root):
 	assert_dev_tools_available()
 	cli = installed_script("zizmor")
@@ -1239,6 +1249,9 @@ def check(root):
 					timeout=TOOLS_VERIFY_TEST_TIMEOUT,
 				),
 			)
+			# ADR 0011: the kernel verifies itself (kernelself) and its reference pack on
+			# every run; offline packs only, so this stays in the edit tier.
+			run(verify_kernel_self_check_command(root), root, timeout=TOOLS_VERIFY_TEST_TIMEOUT)
 
 		with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
 			futures = [pool.submit(serial_suites), pool.submit(tools_suite)]
