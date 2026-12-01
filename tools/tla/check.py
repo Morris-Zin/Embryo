@@ -25,8 +25,8 @@ JAVA_MIN_MAJOR = 17
 TLC_TIMEOUT_SECONDS = 120
 
 VIOLATION_RE = re.compile(
-    r"(Invariant\s+\S+\s+is violated|Temporal properties were violated|"
-    r"Property\s+\S+\s+is violated|Deadlock reached)",
+    r"(Invariant\s+\S+\s+(?:is|was)\s+violated|Temporal propert(?:y|ies)\s+.*?(?:was|were)\s+violated|"
+    r"Property\s+\S+\s+(?:is|was)\s+violated|Deadlock reached)",
     re.IGNORECASE,
 )
 JAVA_VERSION_RE = re.compile(r'version "([^"]+)"')
