@@ -11,12 +11,10 @@ if str(TOOLS_DIR) not in sys.path:
 
 from verify.kernel.model import LawKind
 from verify.packs.toyledger.canaries import canaries
-from verify.packs.toyledger.laws import (
-	cancel_inverse,
-	double_entry,
-	no_float_money,
-	register,
-)
+from verify.packs.toyledger import register
+from verify.packs.toyledger.laws.cancel_inverse import cancel_inverse
+from verify.packs.toyledger.laws.double_entry import double_entry
+from verify.packs.toyledger.laws.no_float_money import no_float_money
 from verify.packs.toyledger.world import (
 	CancelLeaksLedger,
 	FloatRoundingLedger,
@@ -152,10 +150,28 @@ class ToyLedgerLawTests(unittest.TestCase):
 			double_entry(ctx)
 
 	def test_cancel_inverse_passes_on_good_world_and_covers_required_classes(self):
-		ctx = self.run_law(cancel_inverse, ToyLedger())
+		two_pairs = fixed_voucher()
+		two_pairs["lines"] = two_pairs["lines"] + [
+			{"account": "inventory", "debit": Decimal("2.50"), "credit": ZERO},
+			{"account": "payable", "debit": ZERO, "credit": Decimal("2.50")},
+		]
+		ctx = FakeCtx(ToyLedger(), [two_pairs])
+		cancel_inverse(ctx)
 		self.assertIn("multi_line", ctx.covered)
 		self.assertIn("cancel", ctx.covered)
 		self.assertGreater(ctx.checks, 0)
+
+	def test_single_pair_voucher_is_not_multi_line(self):
+		ctx = self.run_law(cancel_inverse, ToyLedger())
+		self.assertNotIn("multi_line", ctx.covered)
+		self.assertIn("cancel", ctx.covered)
+
+	def test_laws_are_discovered_one_module_per_law(self):
+		from verify.kernel.registry import Registry
+
+		registry = Registry()
+		register(registry)
+		self.assertEqual(registry.freeze("pr"), ("toy.cancel_inverse", "toy.double_entry", "toy.no_float_money"))
 
 	def test_cancel_inverse_fails_on_cancel_leaks_world(self):
 		ctx = FakeCtx(CancelLeaksLedger(), [fixed_voucher()])

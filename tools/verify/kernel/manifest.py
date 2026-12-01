@@ -18,6 +18,7 @@ from verify.kernel.model import KernelError
 DEFAULT_INVENTORY = ("tools/verify/**",)
 ADDITIVE_GLOBS = (
 	"tools/verify/packs/*/laws/**",
+	"tools/verify/packs/*/canaries/**",
 	"tools/verify/fixtures/**",
 	"tools/verify/canaries/**",
 )
