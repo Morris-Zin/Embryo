@@ -214,10 +214,10 @@ def _verify_model_check(repo: Path, ref: str) -> dict[str, str]:
 def _verify_units(repo: Path, ref: str) -> dict[str, str]:
     lint = repo / "tools" / "units_lint.py"
     snippet = (repo / ref).resolve()
-    if not lint.is_file():
-        return {"status": "active", "detail": "units lint unavailable"}
     if not snippet.is_relative_to(repo.resolve()) or not snippet.is_file():
         raise GuardError("type_or_units ref must be a repo path to the recorded bad snippet")
+    if not lint.is_file():
+        return {"status": "active", "detail": "units lint unavailable"}
     result = _run([sys.executable, "-B", str(lint), str(snippet)], repo)
     if result.returncode == 1:
         return {"status": "proven", "detail": f"units lint flags {ref}"}
