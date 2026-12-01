@@ -14,6 +14,7 @@ from typing import Any
 from verify.kernel.model import KernelError
 
 LAW_IDS = (
+	"kernel.codec_datetime_fold",
 	"kernel.aggregate_fail_closed",
 	"kernel.aggregate_inconclusive_never_pass",
 	"kernel.aggregate_kernel_errors_win",

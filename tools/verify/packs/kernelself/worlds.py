@@ -79,6 +79,11 @@ class KernelWorld:
 			return sha256(f"{digest}:{result.duration_s}".encode()).hexdigest()
 		return digest
 
+	def replay_datetime(self, original):
+		codec = self._module("codec")
+		replayed = codec.decode(codec.encode(original))
+		return replayed.replace(fold=0) if self.variant == "datetime-fold-lost" else replayed
+
 	def fixture_case_id_for(self, law_id: str, drawn) -> str:
 		module = self._module("fixtures")
 		if self.variant == "fixture-case-id-impure":

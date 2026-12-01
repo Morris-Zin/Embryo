@@ -26,8 +26,8 @@ class KernelselfTests(unittest.TestCase):
 		registry = self.registry()
 		law_ids = {spec.id for spec in registry.laws()}
 		world_names = {name for name in tuple(kernelself.DEFECTIVE_WORLDS)}
-		self.assertEqual(len(kernelself.LAW_IDS), 13)
-		self.assertTrue(set(kernelself.LAW_IDS).issubset(law_ids))
+		self.assertEqual(set(kernelself.LAW_IDS), law_ids)
+		self.assertEqual({law for entry in kernelself.canaries() for law in entry["law_ids"]}, law_ids)
 		for entry in kernelself.canaries():
 			self.assertIn(entry["law_ids"][0], law_ids)
 			self.assertIn(entry["world"].removeprefix("kernelself."), world_names | {"honest"})
@@ -45,7 +45,8 @@ class KernelselfTests(unittest.TestCase):
 		corpus = corpus_from_pack("verify.packs.kernelself")
 		matrix = run_canaries(corpus, registry)
 		assert_all_killed(matrix)
-		self.assertEqual(len(matrix), len(kernelself.canaries()))
+		expected = {(entry["case_id"], law) for entry in kernelself.canaries() for law in entry["law_ids"]}
+		self.assertEqual(set(matrix), expected)
 
 	def test_permanent_regression_fixtures_pass(self):
 		registry = self.registry()
@@ -57,6 +58,8 @@ class KernelselfTests(unittest.TestCase):
 		self.assertIn("kernel.verdict_json_round_trip", by_law)
 		self.assertIn("kernel.reuse_fail_closed", by_law)
 		for fixture in fixtures:
+			if fixture.law_id not in kernelself.LAW_IDS:
+				continue
 			with self.subTest(case_id=fixture.case_id):
 				spec = registry.get(fixture.law_id)
 				result = run_law(

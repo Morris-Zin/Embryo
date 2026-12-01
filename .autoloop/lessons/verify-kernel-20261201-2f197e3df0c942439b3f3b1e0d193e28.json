@@ -1,0 +1,11 @@
+{
+  "applies_to": [
+    "tools/verify/**"
+  ],
+  "created_at": "2026-12-01T11:51:22Z",
+  "draft": false,
+  "evidence": "kernel.codec_datetime_fold on dd7f3d0d",
+  "kind": "review_finding",
+  "run_id": "verify-kernel-20261201",
+  "summary": "Datetime fixture identity and replay must preserve fold, which ISO text omits. Compare fold explicitly in round-trip tests."
+}
