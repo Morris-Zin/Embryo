@@ -144,6 +144,38 @@ def _new_context(
 		raise _RunnerError(f"{phase}: {exc}") from exc
 
 
+def _guarded_context(context_cls: type[Any]) -> type[Any]:
+	class GuardedContext(context_cls):
+		_runner_error: _RunnerError | None = None
+
+		def draw(self, strategy: Any) -> Any:
+			try:
+				return super().draw(strategy)
+			except hypothesis_errors.HypothesisException:
+				raise
+			except Exception as exc:
+				self._runner_error = _RunnerError(f"context draw: {exc}")
+				raise self._runner_error from exc
+
+		def cover(self, cls: str) -> None:
+			try:
+				super().cover(cls)
+			except Exception as exc:
+				self._runner_error = _RunnerError(f"context coverage: {exc}")
+				raise self._runner_error from exc
+
+	return GuardedContext
+
+
+def _call_law(spec: LawSpec, ctx: Any) -> None:
+	try:
+		spec.func(ctx)
+	finally:
+		# A law must not turn a failed evidence operation into a checked example.
+		if ctx._runner_error is not None:
+			raise ctx._runner_error
+
+
 def _run_fixture(
 	spec: LawSpec,
 	world_factory: Callable[[], Any],
@@ -174,20 +206,22 @@ def _run_fixture(
 	rejected = False
 	failed = False
 	try:
-		spec.func(ctx)
+		_call_law(spec, ctx)
 	except Rejected:
 		rejected = True
+	except _RunnerError:
+		raise
 	except Exception:
 		failed = True
 
 	if draw_error is not None:
 		raise draw_error
+	if consumed != len(recorded):
+		raise _RunnerError(f"{len(recorded) - consumed} unconsumed draws")
 	unchecked_detail = f"fixture {fixture.case_id} no longer reaches a checked outcome"
 	if rejected:
 		ledger.record_rejected()
 		return list(recorded), unchecked_detail
-	if consumed != len(recorded):
-		raise _RunnerError(f"{len(recorded) - consumed} unconsumed draws")
 	if failed:
 		return _drawn_values(ctx), ""
 
@@ -217,20 +251,27 @@ def _run_generated(
 	"""
 
 	runner_error: str | None = None
+	first_failure: list[Any] | None = None
+	budget_hit = False
+
+	def check_budget() -> None:
+		nonlocal budget_hit
+		if _budget_exceeded(start, budget_s):
+			budget_hit = True
+			raise _BudgetExceeded
 
 	def execute_example(data: Any) -> None:
-		nonlocal runner_error
+		nonlocal runner_error, first_failure
 		if runner_error is not None:
 			raise _RunnerError(runner_error)
 		phase = "example budget check"
 		rejected = False
 		try:
-			if _budget_exceeded(start, budget_s):
-				raise _BudgetExceeded
+			check_budget()
 			ctx = _new_context(world_factory, context_cls, data.draw)
 			phase = "law execution"
 			try:
-				spec.func(ctx)
+				_call_law(spec, ctx)
 			except Rejected:
 				phase = "rejected example accounting"
 				ledger.record_rejected()
@@ -240,12 +281,15 @@ def _run_generated(
 			except (_RunnerError, hypothesis_errors.HypothesisException):
 				raise
 			except Exception as exc:
+				check_budget()
 				phase = "counterexample collection"
-				raise _LawFailure(_drawn_values(ctx)) from exc
+				drawn = _drawn_values(ctx)
+				if first_failure is None:
+					first_failure = drawn
+				raise _LawFailure(drawn) from exc
 
 			phase = "example budget check"
-			if _budget_exceeded(start, budget_s):
-				raise _BudgetExceeded
+			check_budget()
 			if not rejected:
 				phase = "context commit"
 				committed = ctx.commit()
@@ -276,13 +320,16 @@ def _run_generated(
 	except Exception as exc:
 		if runner_error is not None:
 			return "error", runner_error
+		if budget_hit:
+			# Expiry during confirmation or shrinking can mask Hypothesis's failure.
+			if first_failure is not None:
+				return "failure", first_failure
+			return "budget", None
 		return _generated_exception(exc)
 	return "completed", None
 
 
 def _generated_exception(exc: Exception) -> tuple[str, Any]:
-	if isinstance(exc, _BudgetExceeded):
-		return "budget", None
 	if isinstance(exc, hypothesis_errors.Flaky):
 		return "flaky", None
 	if isinstance(exc, hypothesis_errors.Unsatisfiable):
@@ -334,6 +381,7 @@ def run_law(
 	example_count = TIER_SETTINGS[tier] if max_examples is None else max_examples
 	if example_count < 0:
 		raise KernelError("max_examples must be non-negative")
+	context_cls = _guarded_context(context_cls)
 
 	try:
 		ledger = ledger_cls(frozenset(spec.required_classes))
@@ -388,16 +436,12 @@ def run_law(
 
 	if status == "error":
 		return _result(spec, Outcome.ERROR, ledger, start, detail=error_detail)
-	if status == "budget" or _budget_exceeded(start, budget_s):
-		return _result(
-			spec,
-			Outcome.INCONCLUSIVE,
-			ledger,
-			start,
-			detail="budget exceeded",
-		)
 	if failing_drawn is not None:
-		counterexample = _counterexample_text(failing_drawn)
+		try:
+			counterexample = _counterexample_text(failing_drawn)
+			detail = failure_detail or _compact_json({"law_id": spec.id, "drawn": failing_drawn})
+		except Exception as exc:
+			return _result(spec, Outcome.ERROR, ledger, start, detail=f"counterexample encoding: {exc}")
 		return _result(
 			spec,
 			Outcome.FAIL,
@@ -405,7 +449,15 @@ def run_law(
 			start,
 			counterexample=counterexample,
 			replay=f"python tools/verify replay --law {spec.id} --seed {seed}",
-			detail=failure_detail or _compact_json({"law_id": spec.id, "drawn": failing_drawn}),
+			detail=detail,
+		)
+	if status == "budget" or _budget_exceeded(start, budget_s):
+		return _result(
+			spec,
+			Outcome.INCONCLUSIVE,
+			ledger,
+			start,
+			detail="budget exceeded",
 		)
 	if status == "flaky":
 		return _result(spec, Outcome.ERROR, ledger, start, detail="nondeterministic")
@@ -415,6 +467,8 @@ def run_law(
 		return _error_result(spec.id, f"coverage vacuity check: {exc}")
 	if is_vacuous:
 		return _result(spec, Outcome.VACUOUS, ledger, start)
+	if status == "exhausted":
+		return _result(spec, Outcome.INCONCLUSIVE, ledger, start, detail="generation exhausted")
 
 	level = spec.max_level if spec.max_level.rank >= Level.TESTED.rank else Level.TESTED
 	return _result(spec, Outcome.PASS, ledger, start, level=level)

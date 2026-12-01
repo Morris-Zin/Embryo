@@ -107,6 +107,36 @@ class ReuseTests(unittest.TestCase):
 		self.assertEqual(cached.outcome, returned.outcome)
 		self.assertEqual([("get", edit_digest)], store.calls)
 
+	def test_string_nightly_tier_never_reads_or_writes_store(self):
+		key = reuse_key()
+		spec = law_spec()
+		store = RecordingStore({law_key_digest(spec, Tier.NIGHTLY, key): result()})
+		fresh = replace(result(), examples=5)
+
+		self.assertIs(reuse_or_run(spec, "nightly", key, store, lambda: fresh), fresh)
+		self.assertEqual(store.calls, [])
+
+	def test_only_non_vacuous_pass_with_full_required_coverage_is_cacheable(self):
+		key = reuse_key()
+		spec = law_spec(required_classes=frozenset({"required"}))
+		digest = law_key_digest(spec, Tier.EDIT, key)
+		valid = replace(result(), covered_classes=spec.required_classes)
+		invalid_passes = (
+			replace(valid, examples=0),
+			replace(valid, missing_classes=spec.required_classes),
+			replace(valid, covered_classes=frozenset()),
+		)
+		for invalid in invalid_passes:
+			with self.subTest(invalid=invalid):
+				store = RecordingStore({digest: invalid})
+				self.assertIs(reuse_or_run(spec, Tier.EDIT, key, store, lambda: valid), valid)
+				self.assertEqual(store.calls, [("get", digest), ("put", digest, Outcome.PASS)])
+				self.assertIs(store.results[digest], valid)
+
+				empty_store = RecordingStore()
+				self.assertIs(reuse_or_run(spec, Tier.EDIT, key, empty_store, lambda: invalid), invalid)
+				self.assertEqual(empty_store.calls, [("get", digest)])
+
 	def test_non_pass_results_are_never_stored_or_reused(self):
 		for outcome in Outcome:
 			if outcome is Outcome.PASS:
