@@ -63,7 +63,9 @@
 		});
 		table.appendChild(tbody);
 		receipt.appendChild(table);
-		receipt.appendChild(textNode("p", "receipt-total", "Total: " + (payload.total || 0)));
+		if (payload.total != null) {
+			receipt.appendChild(textNode("p", "receipt-total", "Total: " + payload.total));
+		}
 		if (payload.footer) receipt.appendChild(textNode("p", "receipt-footer", payload.footer));
 		return receipt;
 	}
