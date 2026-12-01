@@ -7,9 +7,14 @@ from unittest.mock import Mock
 from hypothesis import given
 from hypothesis import strategies as st
 from probe_combined_cashier import ResolverSnapshot, read_bins
+from probe_sql_read_template import BoundRead, compile_template, lookup_shape
 
 
-@given(st.lists(st.sampled_from(("write", "begin", "commit", "rollback", "savepoint", "read"))))
+@given(
+    st.lists(
+        st.sampled_from(("write", "begin", "commit", "rollback", "savepoint", "read"))
+    )
+)
 def test_snapshot_stays_invalid_after_writes_and_transaction_boundaries(operations):
     db = SimpleNamespace(transaction_writes=2)
     db.begin = Mock()
@@ -34,7 +39,9 @@ def test_snapshot_stays_invalid_after_writes_and_transaction_boundaries(operatio
 
 
 @given(st.decimals(min_value=-1000, max_value=1000, places=9), st.booleans())
-def test_batched_bins_require_exact_keys_and_keep_native_numeric_values(value, include_warehouse):
+def test_batched_bins_require_exact_keys_and_keep_native_numeric_values(
+    value, include_warehouse
+):
     warehouses = ("Shop",) if include_warehouse else ()
     locality = [("ABC", value, value, Decimal(0)), ("Mixed", value, value, Decimal(0))]
     totals = [("ABC", value), ("mixed", value)]
@@ -55,3 +62,92 @@ def test_batched_bins_require_exact_keys_and_keep_native_numeric_values(value, i
         assert all(isinstance(qty, Decimal) for qty in result["ABC"].values())
     else:
         assert result == {}
+
+
+def lookup(filters, **options):
+    return {
+        "table": "Item Default",
+        "fields": ("expense_account", "warehouse"),
+        "filters": filters,
+        "order_by": "creation",
+        "distinct": False,
+        "limit": 1,
+        "for_update": False,
+        "skip_locked": False,
+        "wait": True,
+        **options,
+    }
+
+
+@given(st.tuples(st.text(min_size=1), st.text(min_size=1)))
+def test_templates_rebind_all_values_and_execute_again(values):
+    # The compiler's placeholder order need not be the dict insertion order.
+    def native(**query):
+        filters = query["filters"]
+        return SimpleNamespace(
+            walk=lambda: (
+                "SELECT ...",
+                {"p1": filters["company"], "p2": filters["parent"]},
+            )
+        )
+
+    first = lookup({"parent": "item", "company": "company"})
+    next_read = lookup(dict(zip(first["filters"], values, strict=True)))
+    shape, old = lookup_shape(first)
+    assert lookup_shape(next_read) == (shape, values)
+    template = compile_template(native, shape)
+    db = Mock()
+    db.sql.side_effect = ["value before write", "value after write"]
+
+    assert BoundRead(db, template, old).run(as_dict=True) == "value before write"
+    assert BoundRead(db, template, values).run(as_dict=True) == "value after write"
+    db.sql.assert_called_with(
+        "SELECT ...", {"p1": values[1], "p2": values[0]}, as_dict=True
+    )
+
+
+@given(st.text(min_size=1))
+def test_templates_do_not_share_shapes_with_nontrivial_filters_or_query_options(text):
+    eligible = lookup({"parent": text})
+    shape, _ = lookup_shape(eligible)
+    assert lookup_shape(lookup(text))[0] != shape
+    assert (
+        lookup_shape(lookup({"company": text, "parent": text}))[0]
+        != lookup_shape(lookup({"parent": text, "company": text}))[0]
+    )
+    for filters in (
+        {"parent": None},
+        {"parent": ""},
+        {"parent": ["!=", text]},
+        {"parent": 0},
+        {"_assign": text},
+        {"parent.company": text},
+    ):
+        assert lookup_shape(lookup(filters)) is None
+    for overrides in (
+        {"for_update": True},
+        {"skip_locked": True},
+        {"wait": False},
+        {"distinct": True},
+        {"fields": "*"},
+        {"fields": ("parent.name",)},
+        {"order_by": "modified"},
+        {"limit": 2},
+        {"ignore_permissions": False},
+    ):
+        assert lookup_shape(lookup(eligible["filters"], **overrides)) is None
+
+
+def test_template_compiler_rejects_nontrivial_binding_transforms():
+    shape, _ = lookup_shape(lookup("item"))
+    native = Mock()
+    native.return_value.walk.return_value = (
+        "SELECT ...",
+        {"p1": "'KHM_NATIVE_SQL_VALUE_0'"},
+    )
+    assert compile_template(native, shape) is None
+    native.return_value.walk.return_value = (
+        "SELECT 'KHM_NATIVE_SQL_VALUE_0'",
+        {"p1": "KHM_NATIVE_SQL_VALUE_0"},
+    )
+    assert compile_template(native, shape) is None
