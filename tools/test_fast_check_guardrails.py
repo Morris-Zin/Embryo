@@ -1,3 +1,4 @@
+import fnmatch
 import re
 import sys
 import tempfile
@@ -245,6 +246,50 @@ class TestPackageBoundaryGuardrail(unittest.TestCase):
 			self.assertIn("profit_summary/store.py", violations[0].path)
 
 
+class TestVerifyKernelImportBoundaryGuardrail(unittest.TestCase):
+	def test_kernel_module_importing_forbidden_modules_is_rejected(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			write_source(
+				root,
+				"tools/verify/kernel/bad.py",
+				"import frappe\n"
+				"from erpnext.stock import stock_ledger\n"
+				"import khitmee_ops.api\n"
+				"from autoloop import guard\n"
+				"import tools.autoloop.guard\n"
+				"from tools import autoloop\n"
+				"import importlib\n"
+				"MODULE = 'frappe.utils'\n"
+				"importlib.import_module(MODULE)\n",
+			)
+
+			violations = fc.scan_verify_kernel_import_boundaries(root)
+
+		self.assertEqual(len(violations), 7)
+		self.assertTrue(all(violation.rule == "kernel-import-boundary" for violation in violations))
+		self.assertEqual(violations[0].path, "tools/verify/kernel/bad.py")
+		for module in ("frappe", "erpnext.stock", "khitmee_ops.api", "autoloop", "tools.autoloop", "frappe.utils"):
+			self.assertTrue(any(repr(module) in violation.message for violation in violations), module)
+		self.assertTrue(any("dynamically imports" in violation.message for violation in violations))
+
+	def test_clean_kernel_module_and_pack_imports_are_allowed(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			write_source(
+				root,
+				"tools/verify/kernel/clean.py",
+				"import importlib\n"
+				"import json\n"
+				"from verify.kernel.model import LawSpec\n"
+				"MODULE = 'verify.kernel.model'\n"
+				"importlib.import_module(MODULE)\n",
+			)
+			write_source(root, "tools/verify/packs/erpnext/pack.py", "import frappe\n")
+
+			self.assertEqual(fc.scan_verify_kernel_import_boundaries(root), [])
+
+
 class TestSqlFootgunGuardrail(unittest.TestCase):
 	def scan(self, source, display_path="apps/khitmee_ops/khitmee_ops/api/example.py"):
 		with tempfile.TemporaryDirectory() as directory:
@@ -426,6 +471,25 @@ class TestParallelUnittestSelection(unittest.TestCase):
 		self.assertEqual(command[command.index("--level") + 1], "test")
 		self.assertEqual(command[command.index("-j") + 1], "12")
 		self.assertEqual(command[command.index("-s") + 1], "/repo/tools")
+
+	def test_shared_tools_suite_positive_patterns_include_existing_packages_but_not_verify(self):
+		command = fc.unittest_parallel_command(TOOLS_DIR.parent)
+		patterns = [command[index + 1] for index, arg in enumerate(command[:-1]) if arg == "-k"]
+
+		self.assertIn("test_*", patterns)
+		self.assertIn("autoloop.*", patterns)
+		self.assertNotIn("verify.*", patterns)
+		verify_test = "verify.tests.test_model.ModelTests.test_level_rank_orders_strongest_first"
+		autoloop_test = "autoloop.admission.test_admission.AdmissionTests.test_each_cap_and_bounds_are_independently_required"
+		self.assertFalse(any(fnmatch.fnmatchcase(verify_test, pattern) for pattern in patterns))
+		self.assertTrue(any(fnmatch.fnmatchcase(autoloop_test, pattern) for pattern in patterns))
+
+	def test_verify_suite_has_own_unfiltered_command_and_timeout(self):
+		command = fc.unittest_parallel_command(TOOLS_DIR.parent, "tools/verify")
+
+		self.assertEqual(command[command.index("-s") + 1], (TOOLS_DIR.parent / "tools/verify").as_posix())
+		self.assertNotIn("-k", command)
+		self.assertEqual(fc.TOOLS_VERIFY_TEST_TIMEOUT, 10)
 
 	def test_windows_paths_normalize_to_posix_for_unittest_and_git(self):
 		from pathlib import PureWindowsPath
