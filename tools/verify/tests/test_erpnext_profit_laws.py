@@ -116,8 +116,14 @@ class ProfitLawsTests(unittest.TestCase):
 			sale_return_zero_profit.sale_return_zero_profit(ctx)
 		self.assertEqual(ctx.commit(), set())
 
+	def test_live_law_absent_without_bench_world(self):
+		registry = Registry()
+		complete_query_differential.register(registry)
+		self.assertEqual(registry.freeze(Tier.PR), (DIFF,))
+
 	def test_registration(self):
 		registry = Registry()
+		registry.register_world("erpnext.bench", object)
 		for module in (clean_set_a_additivity, complete_query_differential, sale_return_zero_profit):
 			module.register(registry)
 

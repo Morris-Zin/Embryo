@@ -549,11 +549,13 @@ class ModelWorld:
 		line: SaleLine,
 		line_costs: dict[tuple[str, int], Decimal],
 	) -> Decimal:
-		if state["rate"] or state["qty"] or state["value"]:
-			return state["rate"]
+		# ERPNext values a sales return made against an invoice at the original
+		# sale's outgoing rate (sales_and_purchase_return.get_rate_for_return), not
+		# at the current moving average, so a sale and its full return net to zero
+		# gross profit even if receipts changed the average in between.
 		original = self._vouchers.get(voucher.against_ref or "")
 		if original is None:
-			return ZERO
+			return state["rate"]
 		original_cost = ZERO
 		original_qty = ZERO
 		for index, original_line in enumerate(original.lines):
