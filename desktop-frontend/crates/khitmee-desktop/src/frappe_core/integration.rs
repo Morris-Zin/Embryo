@@ -1663,6 +1663,7 @@ pub fn bind_full_desk_callbacks(
                 .views
                 .open_print_preview("Report", &report_name, client.as_ref());
             sync_views_to_ui(&app, &desk_ref);
+            let print_format = desk_ref.views.print_preview.active_print_format.clone();
             navigate_route(
                 &app,
                 &mut state_ref,
@@ -1670,7 +1671,7 @@ pub fn bind_full_desk_callbacks(
                 Route::Print {
                     doctype: "Report".to_owned(),
                     name: report_name,
-                    format: desk_ref.views.print_preview.active_print_format.clone(),
+                    format: print_format.clone(),
                 },
             );
         }
@@ -2163,6 +2164,7 @@ pub fn bind_full_desk_callbacks(
                         .views
                         .open_print_preview(&doctype, &docname, client.as_ref());
                     sync_views_to_ui(&app, &desk_ref);
+                    let print_format = desk_ref.views.print_preview.active_print_format.clone();
                     navigate_route(
                         &app,
                         &mut state_ref,
@@ -2170,7 +2172,7 @@ pub fn bind_full_desk_callbacks(
                         Route::Print {
                             doctype,
                             name: docname,
-                            format: desk_ref.views.print_preview.active_print_format.clone(),
+                            format: print_format.clone(),
                         },
                     );
                 }
@@ -2192,6 +2194,7 @@ pub fn bind_full_desk_callbacks(
                 .views
                 .open_print_preview(&doctype, &docname, client.as_ref());
             sync_views_to_ui(&app, &desk_ref);
+            let print_format = desk_ref.views.print_preview.active_print_format.clone();
             navigate_route(
                 &app,
                 &mut state_ref,
@@ -2199,7 +2202,7 @@ pub fn bind_full_desk_callbacks(
                 Route::Print {
                     doctype,
                     name: docname,
-                    format: desk_ref.views.print_preview.active_print_format.clone(),
+                    format: print_format.clone(),
                 },
             );
         }
