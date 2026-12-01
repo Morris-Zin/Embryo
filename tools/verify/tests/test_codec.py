@@ -135,7 +135,7 @@ class CodecTests(unittest.TestCase):
 		drawn = json.loads(failing.detail)["drawn"]
 
 		with tempfile.TemporaryDirectory() as tmp:
-			save_fixture(tmp, spec.id, spec.version, drawn, note="codec end-to-end counterexample")
+			save_fixture(tmp, spec.id, spec.version, drawn, note="codec end-to-end counterexample", encoded=True)
 			fixtures = load_fixtures(tmp)
 
 			replayed_failure = run_law(
@@ -171,6 +171,46 @@ class DatetimeFoldTests(unittest.TestCase):
 		self.assertEqual(decode(encode(first)).fold, 0)
 		self.assertNotEqual(encode(first), encode(second))
 		self.assertEqual(encode(first), {"__t": "datetime", "value": "2026-11-01T01:30:00"})
+
+
+
+class NamedZoneTests(unittest.TestCase):
+	def test_named_zone_replays_with_its_dst_rules(self):
+		from datetime import datetime as dt
+		from datetime import timedelta
+		from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+		try:
+			zone = ZoneInfo("America/New_York")
+		except ZoneInfoNotFoundError:
+			self.skipTest("no IANA time zone database on this host")
+		original = dt(2026, 3, 7, 12, 0, tzinfo=zone)
+		replayed = decode(encode(original))
+		self.assertIs(replayed.tzinfo, original.tzinfo)
+		self.assertEqual((replayed + timedelta(days=1)).utcoffset(), (original + timedelta(days=1)).utcoffset())
+		self.assertEqual(encode(original), {"__t": "datetime", "value": "2026-03-07T12:00:00", "tz": "America/New_York"})
+
+	def test_unreplayable_tzinfo_is_rejected(self):
+		from datetime import datetime as dt
+		from datetime import timedelta, tzinfo
+
+		class Custom(tzinfo):
+			def utcoffset(self, value):
+				return timedelta(hours=1)
+
+			def dst(self, value):
+				return timedelta(0)
+
+		with self.assertRaises(KernelError):
+			encode(dt(2026, 1, 1, tzinfo=Custom()))
+
+	def test_fixed_offset_shape_is_unchanged(self):
+		from datetime import datetime as dt
+		from datetime import timezone
+
+		value = dt(2026, 1, 1, 9, 0, tzinfo=timezone.utc)
+		self.assertEqual(encode(value), {"__t": "datetime", "value": "2026-01-01T09:00:00+00:00"})
+		self.assertEqual(decode(encode(value)), value)
 
 
 if __name__ == "__main__":

@@ -48,7 +48,7 @@ class FixtureTests(unittest.TestCase):
 				"pair": {"__t": "tuple", "items": [1, "x"]},
 			},
 		)
-		self.assertEqual(case_id_for("law.a", raw), case_id_for("law.a", encoded))
+		self.assertEqual(case_id_for("law.a", raw), case_id_for("law.a", encoded, encoded=True))
 		with tempfile.TemporaryDirectory() as tmp:
 			saved = save_fixture(tmp, "law.a", 1, raw)
 			self.assertEqual(saved.drawn, encoded)
@@ -176,6 +176,22 @@ class WorkerScopedFixtureTests(unittest.TestCase):
 			stored = json.loads((Path(directory) / f"{fixture.case_id}.json").read_text(encoding="utf-8"))
 			self.assertEqual(stored["drawn"], self.TAGGED)
 			self.assertEqual(save_fixture(directory, "other.law", 1, self.TAGGED, encoded=True), fixture)
+
+
+
+class RawTagShapedDrawTests(unittest.TestCase):
+	def test_raw_dict_shaped_like_a_tag_stays_a_dict(self):
+		import tempfile
+
+		from verify.kernel.codec import decode
+
+		raw = {"__t": "tuple", "items": [1]}
+		self.assertNotEqual(case_id_for("law", [raw]), case_id_for("law", [(1,)]))
+		with tempfile.TemporaryDirectory() as directory:
+			fixture = save_fixture(directory, "law", 1, [raw])
+			(loaded,) = load_fixtures(directory)
+			self.assertEqual(loaded.case_id, fixture.case_id)
+			self.assertEqual(decode(loaded.drawn[0]), raw)
 
 
 if __name__ == "__main__":

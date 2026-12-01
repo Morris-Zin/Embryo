@@ -11,8 +11,9 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Any, TypeVar
 
 from verify.kernel.model import KernelError
@@ -64,6 +65,24 @@ def _encode_dict(value: dict[Any, Any]) -> Any:
 	return {key: encoded for key, encoded in entries}
 
 
+def _encode_datetime(value: datetime) -> dict[str, Any]:
+	# isoformat() drops `fold`, so fold=1 (the repeated wall-clock hour) would
+	# alias fold=0: encode it explicitly; fold=0 keeps the original shape.
+	# isoformat() also reduces a named zone to its current offset, which replays
+	# differently across DST: keep the IANA key for ZoneInfo and reject any other
+	# tzinfo that a fixed offset cannot reproduce.
+	tzinfo = value.tzinfo
+	if isinstance(tzinfo, ZoneInfo):
+		encoded = {_TAG: "datetime", "value": value.replace(tzinfo=None).isoformat(), "tz": tzinfo.key}
+	elif tzinfo is None or isinstance(tzinfo, timezone):
+		encoded = {_TAG: "datetime", "value": value.isoformat()}
+	else:
+		raise KernelError(f"unsupported datetime tzinfo for fixtures: {_qualified_name(type(tzinfo))}")
+	if value.fold:
+		encoded["fold"] = 1
+	return encoded
+
+
 def _encode_dataclass(value: Any) -> dict[str, Any]:
 	cls = type(value)
 	name = _qualified_name(cls)
@@ -102,11 +121,7 @@ def encode(value: Any) -> Any:
 	if isinstance(value, Decimal):
 		return {_TAG: "decimal", "value": str(value)}
 	if isinstance(value, datetime):
-		# isoformat() drops `fold`, so fold=1 (the repeated wall-clock hour) would
-		# alias fold=0. Encode it explicitly; fold=0 keeps the original shape.
-		if value.fold:
-			return {_TAG: "datetime", "value": value.isoformat(), "fold": 1}
-		return {_TAG: "datetime", "value": value.isoformat()}
+		return _encode_datetime(value)
 	if isinstance(value, date):
 		return {_TAG: "date", "value": value.isoformat()}
 	if dataclasses.is_dataclass(value) and not isinstance(value, type):
@@ -149,7 +164,7 @@ def _decode_decimal(obj: dict[str, Any]) -> Decimal:
 
 
 def _decode_datetime(obj: dict[str, Any]) -> datetime:
-	keys = frozenset({"value", "fold"}) if "fold" in obj else frozenset({"value"})
+	keys = frozenset({"value"} | ({"fold"} & set(obj)) | ({"tz"} & set(obj)))
 	_require_tag_shape(obj, "datetime", keys)
 	text = obj["value"]
 	if not isinstance(text, str):
@@ -158,9 +173,19 @@ def _decode_datetime(obj: dict[str, Any]) -> datetime:
 	if fold not in (0, 1) or isinstance(fold, bool) or ("fold" in obj and fold != 1):
 		raise KernelError("datetime fixture fold must be 1 when present")
 	try:
-		return datetime.fromisoformat(text).replace(fold=fold)
+		value = datetime.fromisoformat(text)
 	except ValueError as exc:
 		raise KernelError(f"invalid datetime fixture value: {text!r}") from exc
+	if "tz" in obj:
+		key = obj["tz"]
+		if not isinstance(key, str) or not key or value.tzinfo is not None:
+			raise KernelError("datetime fixture tz must name a zone for a naive local time")
+		try:
+			zone = ZoneInfo(key)
+		except (ZoneInfoNotFoundError, ValueError) as exc:
+			raise KernelError(f"unknown datetime fixture zone: {key!r}") from exc
+		value = value.replace(tzinfo=zone)
+	return value.replace(fold=fold)
 
 
 def _decode_date(obj: dict[str, Any]) -> date:

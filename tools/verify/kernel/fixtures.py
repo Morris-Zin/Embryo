@@ -31,13 +31,19 @@ def _canonical_json(value: Any) -> str:
 		raise KernelError(f"fixture value is not canonical JSON: {exc}") from exc
 
 
-def case_id_for(law_id, drawn) -> str:
-	"""Return the stable case ID for a law ID and its recorded drawn values."""
+def case_id_for(law_id, drawn, *, encoded: bool = False) -> str:
+	"""Return the stable case ID for a law ID and its drawn values.
+
+	*drawn* holds raw values unless ``encoded=True`` says it is already the codec
+	form (as the runner records it). The two are never guessed apart.
+	"""
 	if not isinstance(law_id, str) or not law_id:
 		raise KernelError("fixture law_id must be a non-empty string")
-	drawn_tuple = _normalise_drawn(drawn)
-	digest = hashlib.sha256(_canonical_json({"law_id": law_id, "drawn": drawn_tuple}).encode("utf-8")).hexdigest()
-	return f"fx-{digest[:16]}"
+	if encoded:
+		if not isinstance(drawn, (tuple, list)):
+			raise KernelError("fixture drawn values must be a tuple or list")
+		return _case_id_from_encoded(law_id, tuple(drawn))
+	return _case_id_from_encoded(law_id, _normalise_drawn(drawn))
 
 
 def _case_id_from_encoded(law_id: str, drawn_json: tuple[Any, ...]) -> str:
@@ -46,12 +52,13 @@ def _case_id_from_encoded(law_id: str, drawn_json: tuple[Any, ...]) -> str:
 
 
 def _encoded_form(value: Any) -> Any:
-	"""Return the canonical encoded form of a raw or already encoded draw value."""
-	try:
-		decoded = decode(value)
-	except KernelError:
-		return encode(value)
-	return encode(decoded)
+	"""Return the canonical encoded form of a raw draw value.
+
+	Raw values are always encoded, never guessed: a user dict shaped like a codec
+	tag (``{"__t": "tuple", ...}``) must stay a dict. Callers holding already
+	encoded draws (worker proposals) pass ``encoded=True`` to ``save_fixture``.
+	"""
+	return encode(value)
 
 
 def _normalise_drawn(drawn) -> tuple[Any, ...]:
@@ -184,7 +191,7 @@ def save_fixture(directory, law_id, law_version, drawn, note="", *, encoded: boo
 		case_id = _case_id_from_encoded(law_id, drawn_tuple)
 	else:
 		drawn_tuple = _normalise_drawn(drawn)
-		case_id = case_id_for(law_id, drawn_tuple)
+		case_id = _case_id_from_encoded(law_id, drawn_tuple)
 	fixture = Fixture(case_id=case_id, law_id=law_id, law_version=law_version, drawn=drawn_tuple, note=note)
 	root = Path(directory)
 	path = root / f"{case_id}.json"
