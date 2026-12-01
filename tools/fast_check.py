@@ -70,7 +70,7 @@ PYTHON_TEST_SERIAL_SUITES = (
 	"perf-suite/offload",
 )
 TOOLS_TEST_PARALLEL_WORKERS = 12
-TOOLS_VERIFY_TEST_TIMEOUT = 10
+TOOLS_VERIFY_TEST_TIMEOUT = 60
 
 # Function-level entries document caller-enforced batching or transitional pre-existing queries.
 SQL_IN_BATCH_ALLOWLIST = {

@@ -113,6 +113,26 @@ async function main() {
     await page.screenshot({ path: screenshotPath, fullPage: false, animations: 'disabled' });
 
     const dom = await page.evaluate(() => {
+      const frequency = (values) => {
+        const counts = new Map();
+        for (const value of values.filter(Boolean)) counts.set(value, (counts.get(value) || 0) + 1);
+        return [...counts.entries()]
+          .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+          .map(([value, count]) => ({ value, count }));
+      };
+      const cssVariables = {};
+      for (const sheet of document.styleSheets) {
+        let rules;
+        try { rules = sheet.cssRules; } catch { continue; }
+        for (const rule of rules) {
+          if (!rule.style) continue;
+          for (const property of rule.style) {
+            if (!property.startsWith('--')) continue;
+            cssVariables[property] = rule.style.getPropertyValue(property).trim();
+          }
+        }
+      }
+      const bodyStyle = getComputedStyle(document.body);
       const controls = [...document.querySelectorAll('input,select,button,textarea,a,[role]')].map((element) => {
         const rect = element.getBoundingClientRect();
         const style = getComputedStyle(element);
@@ -154,18 +174,73 @@ async function main() {
           inputType: element.getAttribute('type') || '',
           placeholder: element.getAttribute('placeholder') || '',
           value: element.value || '',
+          selectedText: element.tagName === 'SELECT' ? (element.selectedOptions[0]?.textContent || '').trim() : '',
           geometry: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
           visible: rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none',
           disabled: Boolean(element.disabled),
           focusOutline: style.outlineStyle,
+          computedStyle: {
+            color: style.color,
+            backgroundColor: style.backgroundColor,
+            fontFamily: style.fontFamily,
+            fontSize: style.fontSize,
+            fontWeight: style.fontWeight,
+            lineHeight: style.lineHeight,
+            letterSpacing: style.letterSpacing,
+            borderColor: style.borderColor,
+            borderWidth: style.borderWidth,
+            borderRadius: style.borderRadius,
+            boxShadow: style.boxShadow,
+            padding: style.padding,
+            margin: style.margin,
+            opacity: style.opacity,
+            outlineColor: style.outlineColor,
+            outlineWidth: style.outlineWidth,
+            outlineStyle: style.outlineStyle,
+          },
         };
       });
+      const visible = controls.filter((control) => control.visible);
+      const designTokens = {
+        cssVariables,
+        body: {
+          color: bodyStyle.color,
+          backgroundColor: bodyStyle.backgroundColor,
+          fontFamily: bodyStyle.fontFamily,
+          fontSize: bodyStyle.fontSize,
+          fontWeight: bodyStyle.fontWeight,
+          lineHeight: bodyStyle.lineHeight,
+        },
+        typography: {
+          fontFamilies: frequency(visible.map((control) => control.computedStyle.fontFamily)),
+          fontSizes: frequency(visible.map((control) => control.computedStyle.fontSize)),
+          fontWeights: frequency(visible.map((control) => control.computedStyle.fontWeight)),
+          lineHeights: frequency(visible.map((control) => control.computedStyle.lineHeight)),
+        },
+        colors: {
+          text: frequency(visible.map((control) => control.computedStyle.color)),
+          backgrounds: frequency(visible.map((control) => control.computedStyle.backgroundColor)),
+          borders: frequency(visible.map((control) => control.computedStyle.borderColor)),
+          focus: frequency(visible.map((control) => control.computedStyle.outlineColor)),
+        },
+        spacing: {
+          padding: frequency(visible.map((control) => control.computedStyle.padding)),
+          margins: frequency(visible.map((control) => control.computedStyle.margin)),
+          controlHeights: frequency(visible.map((control) => `${Math.round(control.geometry.height * 100) / 100}px`)),
+        },
+        borders: {
+          widths: frequency(visible.map((control) => control.computedStyle.borderWidth)),
+          radii: frequency(visible.map((control) => control.computedStyle.borderRadius)),
+        },
+        shadows: frequency(visible.map((control) => control.computedStyle.boxShadow).filter((value) => value && value !== 'none')),
+      };
       return {
         title: document.title,
         h1: document.querySelector('h1')?.innerText?.trim() || '',
         bodyText: document.body.innerText,
         controls,
         pageShortcuts: [...document.querySelectorAll('kbd')].map((kbd) => kbd.textContent.trim()).filter(Boolean),
+        designTokens,
       };
     });
 
@@ -177,6 +252,14 @@ async function main() {
     }
 
     await fs.writeFile(path.join(screenDir, 'dom.json'), JSON.stringify(dom, null, 2) + '\n');
+    await fs.writeFile(path.join(screenDir, 'design-tokens.json'), JSON.stringify({
+      schemaVersion: 1,
+      source: 'computed-dom-and-css-variables',
+      route,
+      state: stateName,
+      capturedAt: new Date().toISOString(),
+      tokens: dom.designTokens,
+    }, null, 2) + '\n');
     await fs.writeFile(path.join(screenDir, 'accessibility.txt'), ariaSnapshot + '\n');
     await fs.writeFile(path.join(screenDir, 'trace.json'), JSON.stringify({ events: trace, requests }, null, 2) + '\n');
     manifest.routes.push({

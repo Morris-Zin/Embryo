@@ -1,0 +1,144 @@
+import { Design } from "theme.slint";
+
+// Reusable ERPNext-native primitives. Styling belongs here or in theme.slint,
+// not in individual migration screens.
+export component NavPill inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+
+    @testable in-out property <color> test-background: active ? Design.panel : transparent;
+    @testable in-out property <color> test-foreground: Design.text;
+    @testable in-out property <length> test-font-size: Design.font-size-control-large;
+    @testable in-out property <int> test-font-weight: 700;
+    @testable in-out property <string> test-font-family: Design.font-family;
+    @testable in-out property <length> test-border-radius: 999px;
+    @testable in-out property <color> test-border-color: transparent;
+    @testable in-out property <length> test-border-width: 0px;
+
+    border-radius: test-border-radius;
+    background: test-background;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: true;
+
+    touch := TouchArea { clicked => { root.clicked(); } }
+    Text {
+        text: root.text;
+        color: root.test-foreground;
+        font-size: root.test-font-size;
+        font-weight: root.test-font-weight;
+        font-family: root.test-font-family;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component BrowserButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary: false;
+    in property <bool> compact: false;
+    in property <bool> enabled: true;
+    callback clicked;
+
+    @testable in-out property <color> test-background: primary ? Design.accent : Design.panel;
+    @testable in-out property <color> test-foreground: primary ? Design.panel : Design.text;
+    @testable in-out property <color> test-border-color: primary ? Design.accent : Design.line;
+    @testable in-out property <length> test-font-size: compact ? Design.font-size-body : Design.font-size-control-large;
+    @testable in-out property <int> test-font-weight: primary ? 900 : (compact ? 700 : 400);
+    @testable in-out property <string> test-font-family: Design.font-family;
+    @testable in-out property <length> test-border-radius: Design.radius-button;
+    @testable in-out property <length> test-border-width: 1px;
+
+    opacity: enabled ? 1.0 : 0.55;
+    background: test-background;
+    border-color: test-border-color;
+    border-width: test-border-width;
+    border-radius: test-border-radius;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+
+    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+    Text {
+        text: root.text;
+        color: root.test-foreground;
+        font-size: root.test-font-size;
+        font-weight: root.test-font-weight;
+        font-family: root.test-font-family;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component PrintRadio inherits Rectangle {
+    in property <string> text;
+    in property <string> value: "";
+    in property <bool> checked;
+    callback clicked();
+
+    @testable in-out property <color> test-background: Design.panel;
+    @testable in-out property <color> test-foreground: Design.text;
+    @testable in-out property <color> test-border-color: Design.line;
+    @testable in-out property <color> test-selected-color: Design.focus;
+    @testable in-out property <length> test-font-size: Design.font-size-body;
+    @testable in-out property <int> test-font-weight: 400;
+    @testable in-out property <string> test-font-family: Design.font-family;
+    @testable in-out property <length> test-border-radius: Design.radius-pill;
+
+    background: test-background;
+    border-color: test-border-color;
+    border-width: 1px;
+    border-radius: test-border-radius;
+    Rectangle {
+        x: 12px;
+        y: 13px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        border-width: 1px;
+        border-color: checked ? root.test-selected-color : Design.muted-light;
+        background: root.test-background;
+        Rectangle {
+            x: 1px; y: -13px; width: 13px; height: 40px;
+            accessible-role: radio-button;
+            accessible-label: root.text;
+            accessible-value: root.value;
+            accessible-enabled: true;
+        }
+        Rectangle {
+            x: 3px;
+            y: 3px;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: checked ? root.test-selected-color : transparent;
+        }
+    }
+    Text {
+        x: 32px;
+        width: root.width - 40px;
+        height: root.height;
+        text: root.text;
+        color: root.test-foreground;
+        font-size: root.test-font-size;
+        font-weight: root.test-font-weight;
+        font-family: root.test-font-family;
+        vertical-alignment: center;
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+export component PanelBox inherits Rectangle {
+    @testable in-out property <color> test-background: Design.panel;
+    @testable in-out property <color> test-border-color: Design.line;
+    @testable in-out property <length> test-border-radius: Design.radius-panel;
+    @testable in-out property <length> test-border-width: 1px;
+
+    background: test-background;
+    border-color: test-border-color;
+    border-width: test-border-width;
+    border-radius: test-border-radius;
+    clip: false;
+    @children
+}
