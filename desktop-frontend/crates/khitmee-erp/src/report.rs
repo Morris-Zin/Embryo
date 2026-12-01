@@ -249,9 +249,10 @@ impl ErpClient {
             "filters": request.filters,
             "start": request.start,
             "page_length": request.page_length.max(1),
-            "view": "Report",
-            "add_totals_row": request.add_totals_row
+            "view": "Report"
         });
+        // Frappe v16 `reportview.get` rejects `add_totals_row` (only export honours it), so the
+        // server never appends a totals row; don't treat the last data row as one.
         if let Some(group_by) = request.group_by.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             body["group_by"] = Value::String(group_by.to_owned());
         }
@@ -262,7 +263,7 @@ impl ErpClient {
         Ok(parse_report_builder_response(
             &format!("{} Report", request.doctype),
             &payload,
-            request.add_totals_row,
+            false,
         ))
     }
 }

@@ -643,7 +643,7 @@ pub fn resolve_initial_screen_and_bootstrap(
         .ok()
         .filter(|s| !s.trim().is_empty());
 
-    let screen = match explicit.as_deref() {
+    let mut screen = match explicit.as_deref() {
         Some("sales") | Some("0") => 0,
         Some("stock-transfer") | Some("transfer") | Some("1") => 1,
         Some("invoice-list") | Some("invoices") | Some("2") => 2,
@@ -706,6 +706,15 @@ pub fn resolve_initial_screen_and_bootstrap(
                 if let Some(c) = desk_ref.workspace.client().cloned() {
                     state_ref.erp_client = Some(c);
                 }
+            }
+            // Never render the desk as an anonymous "Guest" with empty data: if auto-login
+            // failed, land on the login screen so the error is visible.
+            if desk_ref.workspace.client().is_none() {
+                if desk_ref.workspace.login.error_message.is_empty() {
+                    desk_ref.workspace.login.error_message =
+                        "Sign in to load ERPNext data".to_owned();
+                }
+                screen = 8;
             }
         }
 

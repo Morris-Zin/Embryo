@@ -261,10 +261,27 @@ impl ErpClient {
     }
 
     pub fn workspace_sidebar_items(&self) -> ErpResult<Vec<WorkspaceSidebarItem>> {
-        let payload = self.post_method(
+        // Frappe <= v15 exposes `get_workspace_sidebar_items`; v16 removed it and builds the
+        // sidebar from boot. Fall back to listing Workspace records directly.
+        let payload = match self.post_method(
             "frappe.desk.desktop.get_workspace_sidebar_items",
             &json!({}),
-        )?;
+        ) {
+            Ok(payload) => payload,
+            Err(_) => self.post_method(
+                "frappe.client.get_list",
+                &json!({
+                    "doctype": "Workspace",
+                    "fields": [
+                        "name", "title", "icon", "module", "parent_page",
+                        "public", "is_hidden", "sequence_id"
+                    ],
+                    "filters": { "public": 1 },
+                    "order_by": "sequence_id asc",
+                    "limit_page_length": 0,
+                }),
+            )?,
+        };
         Ok(parse_workspace_sidebar_items(&payload))
     }
 

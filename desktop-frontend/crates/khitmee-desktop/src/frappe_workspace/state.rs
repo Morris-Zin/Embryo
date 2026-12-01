@@ -144,7 +144,12 @@ impl WorkspaceState {
     pub fn set_sidebar_items(&mut self, items: Vec<WorkspaceSidebarItem>) {
         self.sidebar_items = items;
         if self.active_workspace.is_empty() {
-            if let Some(first) = self.sidebar_items.first() {
+            let preferred = self
+                .sidebar_items
+                .iter()
+                .find(|item| item.name.eq_ignore_ascii_case("Home"))
+                .or_else(|| self.sidebar_items.first());
+            if let Some(first) = preferred {
                 self.active_workspace = first.name.clone();
             }
         }
