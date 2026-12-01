@@ -13,12 +13,60 @@ from probe_combined_cashier import ResolverSnapshot, read_bins
 from probe_compiled_fields import normalization_dispatcher
 from probe_item_document_batch import ItemDocumentReads, group_children
 from probe_ordered_stock_locks import OrderedReads, batch_input
+from probe_packing_bundle_reads import packing_read_scope
 from probe_projected_bin_reads import (
     create_application,
     fetch_reserved_stock,
     reservation_read_scope,
 )
 from probe_sql_read_template import BoundRead, compile_template, lookup_shape
+
+
+@given(
+    st.sets(st.sampled_from(["SKU", "sku", "SKU-2", "SKU-3"])),
+    st.lists(st.sampled_from(["SKU", "sku", "SKU-2", "SKU-3", "other"])),
+)
+def test_packing_reads_match_native_and_stop_after_transaction_writes(active, requested):
+    codes = frozenset(("SKU", "SKU-2", "SKU-3"))
+    calls = []
+
+    def sql(query, values=()):
+        if query.startswith("SELECT @@"):
+            return (("REPEATABLE-READ", 0),)
+        if query.startswith("UPDATE"):
+            db.transaction_writes += 1
+            return ()
+        assert query.count("WHERE new_item_code = %s") == len(codes)
+        calls.append(values)
+        assert values[::2] == values[1::2]
+        return tuple((code,) for code in values[::2] if native_check(code))
+
+    def native_check(code):
+        return any(candidate.casefold() == code.casefold() for candidate in active)
+
+    def native_items(code):
+        return [{"item_code": code + "-component"}] if native_check(code) else []
+
+    db = SimpleNamespace(db_type="mariadb", sql=sql, transaction_writes=0, begin=Mock(), commit=Mock(), rollback=Mock())
+    frappe = SimpleNamespace(local=SimpleNamespace(db=db), session=SimpleNamespace(user="cashier"), flags={})
+    packed = SimpleNamespace(is_product_bundle=native_check, get_product_bundle_items=native_items)
+    counts = {"queries": 0, "checks": 0, "items": 0}
+
+    def pack():
+        for code in requested:
+            assert packed.is_product_bundle(code) is native_check(code)
+            assert packed.get_product_bundle_items(code) == native_items(code)
+        hits = counts.copy()
+        db.sql("UPDATE `tabProduct Bundle` SET disabled = 0")
+        active.add("SKU")
+        assert packed.is_product_bundle("SKU")
+        assert packed.get_product_bundle_items("SKU") == [{"item_code": "SKU-component"}]
+        assert counts == hits
+
+    packing_read_scope(frappe, packed, codes, True, counts, pack)
+    assert len(calls) <= 1
+    assert packed.is_product_bundle is native_check
+    assert db.sql is sql
 
 
 def test_bin_probe_factory_and_transfer_leave_erpnext_imports_to_the_application(monkeypatch):
