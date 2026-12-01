@@ -1,0 +1,671 @@
+"""Trusted launcher and worker orchestration for the verification kernel (ADR 0011 section 13)."""
+
+from __future__ import annotations
+
+import importlib
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+from verify.kernel.fixtures import load_fixtures, save_fixture
+from verify.kernel.manifest import manifest_from_git, manifest_from_worktree, verify_manifest
+from verify.kernel.model import (
+	CANDIDATE_NAMESPACE_PREFIX,
+	Binding,
+	KernelError,
+	LawKind,
+	LawResult,
+	LawSpec,
+	Outcome,
+	RunVerdict,
+	Tier,
+)
+from verify.kernel.registry import Registry, candidate_registry, check_no_collisions
+from verify.kernel.report import build_report
+from verify.kernel.runner import run_law, run_laws
+from verify.kernel.verdict import aggregate, evidence_digest
+from verify.kernel.verdict import from_json as verdict_from_json
+from verify.kernel.verdict import to_json as verdict_to_json
+
+VERIFY_DIR = Path(__file__).resolve().parent
+TOOLS_DIR = VERIFY_DIR.parent
+REPO_ROOT = TOOLS_DIR.parent
+FIXTURES_DIR = VERIFY_DIR / "fixtures"
+DEFAULT_TIMEOUT_S = 120.0
+
+
+@dataclass(frozen=True)
+class _ProcessOutcome:
+	returncode: int | None
+	timed_out: bool
+	stdout: str
+	stderr: str
+
+
+@dataclass(frozen=True)
+class _WorkerInventory:
+	required_ids: tuple[str, ...] = ()
+	law_ids: tuple[str, ...] = ()
+	errors: tuple[str, ...] = ()
+
+
+def _compact_json(value: Any) -> str:
+	return json.dumps(value, sort_keys=True, separators=(",", ":"), default=repr)
+
+
+def _write_text(path: Path, text: str) -> None:
+	try:
+		path.parent.mkdir(parents=True, exist_ok=True)
+		path.write_text(text, encoding="utf-8", newline="\n")
+	except OSError as exc:
+		raise KernelError(f"cannot write {path}: {exc}") from exc
+
+
+def _inventory_path(out_path: Path) -> Path:
+	return Path(str(out_path) + ".inventory")
+
+
+def _write_inventory(out_path: Path, inventory: _WorkerInventory) -> None:
+	payload = {
+		"required_ids": list(inventory.required_ids),
+		"law_ids": list(inventory.law_ids),
+		"errors": list(inventory.errors),
+	}
+	_write_text(_inventory_path(out_path), json.dumps(payload, sort_keys=True, separators=(",", ":")))
+
+
+def _string_tuple(value: Any) -> tuple[str, ...]:
+	if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+		return ()
+	return tuple(value)
+
+
+def _read_inventory(out_path: Path) -> _WorkerInventory:
+	try:
+		payload = json.loads(_inventory_path(out_path).read_text(encoding="utf-8"))
+	except (OSError, json.JSONDecodeError):
+		return _WorkerInventory()
+	if not isinstance(payload, dict):
+		return _WorkerInventory()
+	return _WorkerInventory(
+		required_ids=_string_tuple(payload.get("required_ids")),
+		law_ids=_string_tuple(payload.get("law_ids")),
+		errors=_string_tuple(payload.get("errors")),
+	)
+
+
+def _read_verdict(path: Path) -> RunVerdict | None:
+	try:
+		text = path.read_text(encoding="utf-8")
+	except OSError:
+		return None
+	try:
+		return verdict_from_json(text)
+	except KernelError:
+		return None
+
+
+def _with_evidence(result: LawResult) -> LawResult:
+	if result.evidence_sha256:
+		return result
+	return replace(result, evidence_sha256=evidence_digest(result))
+
+
+def _with_evidence_all(results: tuple[LawResult, ...]) -> tuple[LawResult, ...]:
+	return tuple(_with_evidence(result) for result in results)
+
+
+def _write_result_verdict(out_path: Path, required_ids: tuple[str, ...], results: tuple[LawResult, ...], tier: Tier) -> None:
+	results = _with_evidence_all(results)
+	_write_text(out_path, verdict_to_json(aggregate(required_ids, results, tier=tier)))
+
+
+def _load_registry_catching(registry: Registry, packs: tuple[str, ...]) -> tuple[str, ...]:
+	errors = []
+	for pack in packs:
+		try:
+			registry.load_pack(pack)
+		except BaseException as exc:  # worker boundary: pack SystemExit must become data, not a silent pass
+			errors.append(f"{pack}: {exc.__class__.__name__}: {exc}")
+	return tuple(errors)
+
+
+def _registration_error_ids(packs: tuple[str, ...]) -> tuple[str, ...]:
+	return tuple(f"{pack}.__registration__" for pack in packs) or ("__judge__",)
+
+
+def _with_detail_versions(results: tuple[LawResult, ...], registry: Registry) -> tuple[LawResult, ...]:
+	versions = {spec.id: spec.version for spec in registry.laws()}
+	updated = []
+	for result in results:
+		detail = result.detail
+		if detail:
+			try:
+				payload = json.loads(detail)
+			except json.JSONDecodeError:
+				payload = None
+			if isinstance(payload, dict) and payload.get("law_id") in versions and "law_version" not in payload:
+				payload["law_version"] = versions[payload["law_id"]]
+				detail = _compact_json(payload)
+		updated.append(replace(result, detail=detail))
+	return tuple(updated)
+
+
+def judge_main(args) -> int:
+	"""Run only base packs in this worker and write a verdict JSON document."""
+	tier = Tier(args.tier)
+	packs = tuple(args.pack)
+	registry = Registry()
+	load_errors = _load_registry_catching(registry, packs)
+	required_ids = tuple(sorted(registry.freeze(tier)))
+	law_ids = tuple(spec.id for spec in registry.laws())
+	out_path = Path(args.out)
+	_write_inventory(out_path, _WorkerInventory(required_ids, law_ids, load_errors))
+
+	if load_errors:
+		terminal_ids = required_ids or _registration_error_ids(packs)
+		detail = "; ".join(load_errors)
+		results = tuple(
+			LawResult(law_id=law_id, outcome=Outcome.ERROR, detail=detail)
+			for law_id in terminal_ids
+		)
+		_write_result_verdict(out_path, terminal_ids, results, tier)
+		return 0
+
+	fixtures = load_fixtures(args.fixtures)
+	results = run_laws(
+		registry,
+		tier,
+		seed=args.seed,
+		fixtures=fixtures,
+		budget_s=args.budget_s,
+	)
+	_write_result_verdict(out_path, required_ids, _with_detail_versions(tuple(results), registry), tier)
+	return 0
+
+
+def _dummy_law(ctx) -> None:
+	ctx.check(True)
+
+
+def _rewrite_detail_law_id(detail: str, old_id: str, new_id: str) -> str:
+	if not detail:
+		return detail
+	try:
+		payload = json.loads(detail)
+	except (TypeError, json.JSONDecodeError):
+		return detail
+	if not isinstance(payload, dict) or payload.get("law_id") != old_id:
+		return detail
+	payload["law_id"] = new_id
+	return _compact_json(payload)
+
+
+def _qualified_result(result: LawResult, namespace: str) -> LawResult:
+	qualified_id = result.law_id if result.law_id.startswith(f"{namespace}/") else f"{namespace}/{result.law_id}"
+	return replace(
+		result,
+		law_id=qualified_id,
+		detail=_rewrite_detail_law_id(result.detail, result.law_id, qualified_id),
+	)
+
+
+def candidate_main(args) -> int:
+	"""Run one candidate pack in a namespace-isolated worker."""
+	tier = Tier(args.tier)
+	label = args.label
+	registry = candidate_registry(label)
+	load_errors = _load_registry_catching(registry, (args.pack,))
+	required_ids = tuple(sorted(registry.freeze(tier)))
+	law_ids = tuple(spec.id for spec in registry.laws())
+	out_path = Path(args.out)
+	_write_inventory(out_path, _WorkerInventory(required_ids, law_ids, load_errors))
+
+	collision_error = ""
+	collisions: tuple[str, ...] = ()
+	if not load_errors:
+		base = Registry()
+		for law_id in sorted(set(args.base_id)):
+			base.register(LawSpec(id=law_id, kind=LawKind.INVARIANT, func=_dummy_law))
+		collisions = tuple(sorted(set(args.base_id) & set(law_ids)))
+		try:
+			check_no_collisions(base, registry)
+		except BaseException as exc:
+			collision_error = str(exc)
+
+	if load_errors:
+		terminal_ids = required_ids or (f"{args.pack}.__registration__",)
+		detail = "; ".join(load_errors)
+		results = tuple(
+			LawResult(law_id=law_id, outcome=Outcome.ERROR, detail=detail)
+			for law_id in terminal_ids
+		)
+	elif collision_error:
+		terminal_ids = collisions or ("__collision__",)
+		results = tuple(
+			LawResult(law_id=law_id, outcome=Outcome.ERROR, detail=collision_error)
+			for law_id in terminal_ids
+		)
+	else:
+		fixtures = load_fixtures(args.fixtures)
+		terminal_ids = required_ids
+		results = _with_detail_versions(
+			tuple(
+				run_laws(
+					registry,
+					tier,
+					seed=args.seed,
+					fixtures=fixtures,
+					budget_s=args.budget_s,
+				)
+			),
+			registry,
+		)
+
+	qualified_results = tuple(_qualified_result(result, registry.namespace) for result in results)
+	qualified_required = tuple(
+		law_id if law_id.startswith(f"{registry.namespace}/") else f"{registry.namespace}/{law_id}"
+		for law_id in terminal_ids
+	)
+	_write_result_verdict(out_path, qualified_required, qualified_results, tier)
+	return 0
+
+
+def _timeout_for(budget_s: float | None, timeout_s: float | None) -> float:
+	if timeout_s is not None:
+		return timeout_s
+	if budget_s is not None:
+		return max(10.0, budget_s + 20.0)
+	return DEFAULT_TIMEOUT_S
+
+
+def _subprocess_env() -> dict[str, str]:
+	env = os.environ.copy()
+	tools = str(TOOLS_DIR)
+	existing = env.get("PYTHONPATH")
+	env["PYTHONPATH"] = tools if not existing else tools + os.pathsep + existing
+	return env
+
+
+def _coerce_output(value: Any) -> str:
+	if value is None:
+		return ""
+	if isinstance(value, bytes):
+		return value.decode("utf-8", errors="replace")
+	return str(value)
+
+
+def _run_verify_process(arguments: list[str], timeout_s: float) -> _ProcessOutcome:
+	command = [sys.executable, str(VERIFY_DIR), *arguments]
+	try:
+		completed = subprocess.run(
+			command,
+			cwd=REPO_ROOT,
+			env=_subprocess_env(),
+			stdin=subprocess.DEVNULL,
+			capture_output=True,
+			text=True,
+			encoding="utf-8",
+			errors="replace",
+			timeout=timeout_s,
+			check=False,
+		)
+	except subprocess.TimeoutExpired as exc:
+		return _ProcessOutcome(
+			returncode=None,
+			timed_out=True,
+			stdout=_coerce_output(exc.stdout),
+			stderr=_coerce_output(exc.stderr),
+		)
+	return _ProcessOutcome(completed.returncode, False, completed.stdout, completed.stderr)
+
+
+def _worker_detail(label: str, outcome: _ProcessOutcome) -> str:
+	if outcome.timed_out:
+		return f"{label} worker timed out"
+	if outcome.returncode is None:
+		return f"{label} worker did not complete"
+	detail = f"{label} worker exited {outcome.returncode}"
+	stderr = outcome.stderr.strip()
+	if stderr:
+		detail += f": {stderr.splitlines()[-1][:200]}"
+	return detail
+
+
+def _fill_worker_death(
+	required_ids: tuple[str, ...],
+	results: tuple[LawResult, ...],
+	detail: str,
+) -> tuple[LawResult, ...]:
+	completed = list(results)
+	seen = {result.law_id for result in completed}
+	for law_id in required_ids:
+		if law_id not in seen:
+			completed.append(LawResult(law_id=law_id, outcome=Outcome.WORKER_DEATH, detail=detail))
+	return _with_evidence_all(tuple(completed))
+
+
+def _run_base_judge(
+	packs: tuple[str, ...],
+	tier: Tier,
+	*,
+	seed: int,
+	budget_s: float | None,
+	timeout_s: float | None,
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[LawResult, ...]]:
+	with tempfile.TemporaryDirectory(prefix="verify-judge-") as directory:
+		out_path = Path(directory) / "results.json"
+		arguments = ["_judge", "--tier", tier.value, "--seed", str(seed), "--out", str(out_path)]
+		arguments.extend(["--fixtures", str(FIXTURES_DIR)])
+		if budget_s is not None:
+			arguments.extend(["--budget-s", str(budget_s)])
+		for pack in packs:
+			arguments.extend(["--pack", pack])
+		outcome = _run_verify_process(arguments, _timeout_for(budget_s, timeout_s))
+		inventory = _read_inventory(out_path)
+		verdict = _read_verdict(out_path)
+
+		required_ids = inventory.required_ids or (verdict.required_ids if verdict is not None else ())
+		law_ids = inventory.law_ids or required_ids
+		if not required_ids:
+			required_ids = ("__judge__",)
+		if verdict is None or outcome.timed_out or outcome.returncode != 0:
+			results = () if verdict is None else verdict.results
+			results = _fill_worker_death(required_ids, tuple(results), _worker_detail("base judge", outcome))
+		else:
+			results = _with_evidence_all(tuple(verdict.results))
+		return required_ids, law_ids, tuple(results)
+
+
+def _candidate_worker_id(label: str, law_id: str) -> str:
+	return f"{CANDIDATE_NAMESPACE_PREFIX}{label}/{law_id}"
+
+
+def _run_candidate_pack(
+	pack: str,
+	label: str,
+	base_law_ids: tuple[str, ...],
+	tier: Tier,
+	*,
+	seed: int,
+	budget_s: float | None,
+	timeout_s: float | None,
+) -> tuple[LawResult, ...]:
+	with tempfile.TemporaryDirectory(prefix="verify-candidate-") as directory:
+		out_path = Path(directory) / "results.json"
+		arguments = [
+			"_candidate",
+			"--pack",
+			pack,
+			"--label",
+			label,
+			"--tier",
+			tier.value,
+			"--seed",
+			str(seed),
+			"--out",
+			str(out_path),
+			"--fixtures",
+			str(FIXTURES_DIR),
+		]
+		if budget_s is not None:
+			arguments.extend(["--budget-s", str(budget_s)])
+		for law_id in sorted(set(base_law_ids)):
+			arguments.extend(["--base-id", law_id])
+		outcome = _run_verify_process(arguments, _timeout_for(budget_s, timeout_s))
+		inventory = _read_inventory(out_path)
+		verdict = _read_verdict(out_path)
+
+		if inventory.required_ids:
+			required_ids = tuple(_candidate_worker_id(label, law_id) for law_id in inventory.required_ids)
+		elif verdict is not None:
+			required_ids = verdict.required_ids
+		else:
+			required_ids = (_candidate_worker_id(label, "__worker__"),)
+		if verdict is None or outcome.timed_out or outcome.returncode != 0:
+			results = () if verdict is None else verdict.results
+			return _fill_worker_death(required_ids, tuple(results), _worker_detail("candidate judge", outcome))
+		return _with_evidence_all(tuple(verdict.results))
+
+
+def _canary_module_present(pack: str) -> bool:
+	try:
+		return importlib.util.find_spec(f"{pack}.canaries") is not None
+	except (ImportError, AttributeError, ValueError):
+		return False
+
+
+def _corpus_from_pack(corpus_from_pack, pack: str):
+	try:
+		return corpus_from_pack(pack)
+	except TypeError as first_error:
+		try:
+			return corpus_from_pack(importlib.import_module(pack))
+		except Exception:
+			raise first_error
+
+
+def _canary_errors(packs: tuple[str, ...], tier: Tier, seed: int) -> tuple[str, ...]:
+	packs_with_canaries = tuple(pack for pack in packs if _canary_module_present(pack))
+	if not packs_with_canaries:
+		return ()
+	try:
+		from verify.kernel.canaries import assert_all_killed, corpus_from_pack, run_canaries
+	except ModuleNotFoundError as exc:
+		return (f"verification canary kernel is unavailable: {exc}",)
+
+	registry = Registry()
+	load_errors = []
+	for pack in packs:
+		try:
+			registry.load_pack(pack)
+		except Exception as exc:
+			load_errors.append(f"{pack}: {exc}")
+	if load_errors:
+		return tuple(load_errors)
+
+	errors = []
+	for pack in packs_with_canaries:
+		try:
+			corpus = _corpus_from_pack(corpus_from_pack, pack)
+			matrix = run_canaries(corpus, registry, tier=tier, seed=seed)
+			assert_all_killed(matrix)
+		except KernelError as exc:
+			errors.append(str(exc))
+		except Exception as exc:
+			errors.append(f"canary execution failed for {pack}: {exc}")
+	return tuple(errors)
+
+
+def _manifest_digest_or_error(manifest_digest: str | None) -> tuple[str | None, tuple[str, ...]]:
+	try:
+		manifest = manifest_from_worktree(REPO_ROOT)
+		if manifest_digest is not None:
+			verify_manifest(manifest_digest, manifest)
+		return manifest.digest, ()
+	except KernelError as exc:
+		return None, (str(exc),)
+
+
+def _candidate_label(base_label: str, index: int, count: int) -> str:
+	return base_label if count == 1 else f"{base_label}-{index + 1}"
+
+
+def run_verification(
+	*,
+	packs: tuple[str, ...],
+	tier: Tier,
+	candidate_packs: tuple[str, ...] = (),
+	candidate_label: str | None = None,
+	manifest_digest: str | None = None,
+	seed: int = 0,
+	budget_s: float | None = None,
+	timeout_s: float | None = None,
+	repository: str | None = None,
+	run_id: str | None = None,
+	pr: int | None = None,
+	integration_tree: str | None = None,
+	tooling_digest: str | None = None,
+	contract_revision: int | None = None,
+	contract_digest: str | None = None,
+	obligation: str | None = None,
+	review_identity: str | None = None,
+	parent_pins: tuple[str, ...] = (),
+) -> tuple[RunVerdict, float]:
+	"""Run the trusted launcher's subprocess workflow and return its verdict."""
+	start = time.monotonic()
+	tier = Tier(tier)
+	kernel_errors: list[str] = []
+	required_ids: tuple[str, ...] = ()
+	base_results: tuple[LawResult, ...] = ()
+	candidate_results: list[LawResult] = []
+
+	actual_manifest_digest, manifest_errors = _manifest_digest_or_error(manifest_digest)
+	kernel_errors.extend(manifest_errors)
+	if not kernel_errors:
+		try:
+			load_fixtures(FIXTURES_DIR)
+		except KernelError as exc:
+			kernel_errors.append(str(exc))
+
+	if not kernel_errors:
+		required_ids, base_law_ids, base_results = _run_base_judge(
+			packs,
+			tier,
+			seed=seed,
+			budget_s=budget_s,
+			timeout_s=timeout_s,
+		)
+		label_seed = candidate_label or (f"pr{pr}" if pr is not None else "candidate")
+		for index, pack in enumerate(candidate_packs):
+			label = _candidate_label(label_seed, index, len(candidate_packs))
+			candidate_results.extend(
+				_run_candidate_pack(
+					pack,
+					label,
+					base_law_ids,
+					tier,
+					seed=seed,
+					budget_s=budget_s,
+					timeout_s=timeout_s,
+				)
+			)
+		seen_candidates: set[str] = set()
+		duplicates = sorted(
+			result.law_id
+			for result in candidate_results
+			if result.law_id in seen_candidates or seen_candidates.add(result.law_id)
+		)
+		if duplicates:
+			kernel_errors.append(f"duplicate candidate result ids: {', '.join(duplicates)}")
+		kernel_errors.extend(_canary_errors(packs, tier, seed))
+
+	binding = Binding(
+		repository=repository,
+		run_id=run_id,
+		pr=pr,
+		integration_tree=integration_tree,
+		tooling_digest=tooling_digest,
+		judge_manifest_digest=manifest_digest or actual_manifest_digest,
+		contract_revision=contract_revision,
+		contract_digest=contract_digest,
+		obligation=obligation,
+		review_identity=review_identity,
+		parent_pins=tuple(parent_pins),
+	)
+	verdict = aggregate(
+		required_ids,
+		base_results,
+		tier=tier,
+		binding=binding,
+		candidate_results=tuple(candidate_results),
+		kernel_errors=tuple(kernel_errors),
+	)
+	return verdict, time.monotonic() - start
+
+
+def replay_law(
+	*,
+	pack: str,
+	law_id: str,
+	tier: Tier,
+	seed: int = 0,
+	budget_s: float | None = None,
+) -> tuple[RunVerdict, float]:
+	"""Replay one base law in the current trusted process."""
+	start = time.monotonic()
+	tier = Tier(tier)
+	registry = Registry()
+	registry.load_pack(pack)
+	spec = registry.get(law_id)
+	if spec.world is None:
+		raise KernelError(f"missing world for law {law_id!r}")
+	world_factory = registry.world(spec.world)
+	result = run_law(
+		spec,
+		world_factory,
+		tier=tier,
+		seed=seed,
+		budget_s=budget_s,
+		fixtures=load_fixtures(FIXTURES_DIR),
+	)
+	verdict = aggregate((law_id,), (_with_evidence(result),), tier=tier)
+	return verdict, time.monotonic() - start
+
+
+def load_registry_for_packs(packs: tuple[str, ...]) -> Registry:
+	registry = Registry()
+	for pack in packs:
+		registry.load_pack(pack)
+	return registry
+
+
+def report_markdown(verdict_path: str, packs: tuple[str, ...], assumptions: tuple[str, ...]) -> str:
+	try:
+		text = Path(verdict_path).read_text(encoding="utf-8")
+	except OSError as exc:
+		raise KernelError(f"cannot read verdict {verdict_path}: {exc}") from exc
+	verdict = verdict_from_json(text)
+	report = build_report(verdict, load_registry_for_packs(packs), assumptions=assumptions)
+	return report.to_markdown()
+
+
+def manifest_digest(rev: str | None = None) -> str:
+	if rev is None:
+		return manifest_from_worktree(REPO_ROOT).digest
+	return manifest_from_git(REPO_ROOT, rev).digest
+
+
+def save_proposed_fixtures(directory: str, verdict: RunVerdict) -> tuple:
+	"""Save fixture proposals embedded in failing results' detail JSON."""
+	saved = []
+	for result in (*verdict.results, *verdict.candidate_results):
+		if result.outcome is not Outcome.FAIL or not result.detail:
+			continue
+		try:
+			payload = json.loads(result.detail)
+		except json.JSONDecodeError:
+			continue
+		if not isinstance(payload, dict) or not isinstance(payload.get("law_id"), str) or not isinstance(payload.get("drawn"), list):
+			continue
+		version = payload.get("law_version", 1)
+		if not isinstance(version, int) or isinstance(version, bool):
+			version = 1
+		saved.append(
+			save_fixture(
+				directory,
+				payload["law_id"],
+				version,
+				tuple(payload["drawn"]),
+				note="proposed by verify run",
+			)
+		)
+	return tuple(saved)
