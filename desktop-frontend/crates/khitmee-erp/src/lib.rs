@@ -1,4 +1,5 @@
 pub mod report;
+pub mod sysdefaults;
 pub mod views;
 pub mod workspace;
 pub mod write_path;
@@ -8,6 +9,7 @@ use serde_json::{json, Value};
 use std::error::Error;
 use std::sync::{Arc, RwLock};
 use std::fmt::{Display, Formatter};
+use sysdefaults::SysDefaults;
 
 #[derive(Debug)]
 pub struct ErpError(pub String);
@@ -27,6 +29,7 @@ pub struct ErpClient {
     base_url: String,
     client: Client,
     csrf_token: Arc<RwLock<Option<String>>>,
+    sysdefaults_cache: Arc<RwLock<Option<SysDefaults>>>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -75,6 +78,7 @@ impl ErpClient {
             base_url,
             client,
             csrf_token: Arc::new(RwLock::new(None)),
+            sysdefaults_cache: Arc::new(RwLock::new(None)),
         })
     }
 
@@ -104,7 +108,7 @@ impl ErpClient {
             .json::<Value>()
             .unwrap_or_else(|_| json!({"error": "non-json ERP response"}));
         if !status.is_success() {
-            return Err(Box::new(ErpError(compact_error(&body))));
+            return Err(Box::new(ErpError(format!("HTTP {status}: {}", compact_error(&body)))));
         }
         Ok(body.get("message").cloned().unwrap_or(body))
     }
@@ -123,7 +127,7 @@ impl ErpClient {
             .json::<Value>()
             .unwrap_or_else(|_| json!({"error": "non-json ERP response"}));
         if !status.is_success() {
-            return Err(Box::new(ErpError(compact_error(&body))));
+            return Err(Box::new(ErpError(format!("HTTP {status}: {}", compact_error(&body)))));
         }
         Ok(body.get("message").cloned().unwrap_or(body))
     }
@@ -279,7 +283,7 @@ impl ErpClient {
             .json::<Value>()
             .unwrap_or_else(|_| json!({"error": "non-json ERP response"}));
         if !status.is_success() {
-            return Err(Box::new(ErpError(compact_error(&body))));
+            return Err(Box::new(ErpError(format!("HTTP {status}: {}", compact_error(&body)))));
         }
         Ok(body.get("data").cloned().unwrap_or(body))
     }
@@ -476,6 +480,239 @@ pub fn percent_encode(value: &str) -> String {
         .collect()
 }
 
+
+
+/// Converts an ERP/transport error into a short message suitable for user-facing banners.
+///
+/// Frappe failures often arrive as serialized exception payloads (`exc_type` and
+/// `_server_messages`) and reqwest failures as nested transport errors. This helper keeps
+/// raw JSON, Python exception names, and HTML markup out of the UI.
+pub fn friendly_message(err: &(dyn Error + 'static)) -> String {
+    if let Some(reqwest_err) = find_reqwest_error(err) {
+        let lower = reqwest_err.to_string().to_ascii_lowercase();
+        if reqwest_err.is_connect()
+            || reqwest_err.is_timeout()
+            || lower.contains("connection refused")
+            || lower.contains("timed out")
+            || lower.contains("timeout")
+        {
+            return format!(
+                "Can't reach {}. Is ERPNext running?",
+                reqwest_server_label(reqwest_err)
+            );
+        }
+    }
+    friendly_erp_text(&err.to_string())
+}
+
+/// Returns true when an ERP failure indicates that the authenticated session is no longer valid.
+pub fn is_session_expired_error(err: &(dyn Error + 'static)) -> bool {
+    let text = err.to_string().to_ascii_lowercase();
+    text.contains("http 403") || text.contains("session expired") || text.contains("guest")
+}
+
+fn find_reqwest_error<'a>(
+    mut err: &'a (dyn Error + 'static),
+) -> Option<&'a reqwest::Error> {
+    loop {
+        if let Some(reqwest_err) = err.downcast_ref::<reqwest::Error>() {
+            return Some(reqwest_err);
+        }
+        err = err.source()?;
+    }
+}
+
+fn reqwest_server_label(err: &reqwest::Error) -> String {
+    err.url()
+        .and_then(|url| {
+            url.host_str().map(|host| {
+                if let Some(port) = url.port() {
+                    format!("{host}:{port}")
+                } else {
+                    host.to_owned()
+                }
+            })
+        })
+        .unwrap_or_else(|| "ERPNext".to_owned())
+}
+
+fn friendly_erp_text(text: &str) -> String {
+    let trimmed = text.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if trimmed.is_empty() {
+        return generic_erp_message();
+    }
+
+    let body = parse_embedded_json(trimmed);
+    let exc_type = body
+        .as_ref()
+        .and_then(|value| value.get("exc_type"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if exc_type == "AuthenticationError"
+        || trimmed.contains("AuthenticationError")
+        || lower.contains("invalid login credentials")
+        || lower.contains("erp login failed with http 401")
+    {
+        return "Wrong username or password".to_owned();
+    }
+    if exc_type == "PermissionError"
+        || trimmed.contains("PermissionError")
+        || lower.contains("not permitted")
+        || lower.contains("erp request failed with http 403")
+    {
+        return "You don't have permission to perform this action.".to_owned();
+    }
+
+    if let Some(body) = body.as_ref() {
+        if let Some(message) = first_server_message(body) {
+            return clean_user_message(&message);
+        }
+    }
+
+    if !looks_like_json(trimmed) {
+        return clean_user_message(trimmed);
+    }
+    generic_erp_message()
+}
+
+fn parse_embedded_json(text: &str) -> Option<Value> {
+    if let Ok(value) = serde_json::from_str::<Value>(text) {
+        return Some(value);
+    }
+    for (index, _) in text.char_indices().filter(|(_, ch)| *ch == '{') {
+        if let Ok(value) = serde_json::from_str::<Value>(&text[index..]) {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn first_server_message(body: &Value) -> Option<String> {
+    let messages = body.get("_server_messages")?.as_str()?;
+    let parsed = serde_json::from_str::<Value>(messages).ok()?;
+    let first = parsed.as_array()?.first()?;
+    if let Some(raw) = first.as_str() {
+        if let Ok(inner) = serde_json::from_str::<Value>(raw) {
+            if let Some(message) = inner.get("message").and_then(Value::as_str) {
+                return Some(message.to_owned());
+            }
+        }
+        return Some(raw.to_owned());
+    }
+    first
+        .get("message")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned)
+}
+
+fn clean_user_message(message: &str) -> String {
+    let stripped = strip_html(message);
+    let compact = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
+    if compact.is_empty() || looks_like_json(&compact) {
+        generic_erp_message()
+    } else {
+        compact
+    }
+}
+
+fn strip_html(input: &str) -> String {
+    let input = input
+        .replace("<br>", " ")
+        .replace("<br/>", " ")
+        .replace("<br />", " ")
+        .replace("</p>", " ");
+    let mut output = String::with_capacity(input.len());
+    let mut in_tag = false;
+    for ch in input.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            _ if !in_tag => output.push(ch),
+            _ => {}
+        }
+    }
+    output
+        .replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
+}
+
+fn looks_like_json(text: &str) -> bool {
+    let trimmed = text.trim();
+    (trimmed.starts_with('{') && trimmed.ends_with('}'))
+        || (trimmed.starts_with('[') && trimmed.ends_with(']'))
+}
+
+fn generic_erp_message() -> String {
+    "Something went wrong while talking to ERPNext.".to_owned()
+}
+
+#[cfg(test)]
+mod friendly_message_tests {
+    use super::{friendly_message, ErpError};
+    use serde_json::json;
+
+    fn error_for(body: serde_json::Value) -> ErpError {
+        ErpError(body.to_string())
+    }
+
+    #[test]
+    fn friendly_message_maps_authentication_error() {
+        let err = error_for(json!({
+            "exc_type": "AuthenticationError",
+            "exception": "frappe.exceptions.AuthenticationError: Invalid login credentials"
+        }));
+        assert_eq!(friendly_message(&err), "Wrong username or password");
+    }
+
+    #[test]
+    fn friendly_message_maps_permission_error() {
+        let err = error_for(json!({
+            "exc_type": "PermissionError",
+            "_server_messages": "[\"{\\\"message\\\":\\\"Not permitted\\\"}\"]"
+        }));
+        assert_eq!(
+            friendly_message(&err),
+            "You don't have permission to perform this action."
+        );
+    }
+
+    #[test]
+    fn friendly_message_uses_first_server_message_and_strips_html() {
+        let err = error_for(json!({
+            "_server_messages": "[\"{\\\"message\\\":\\\"<b>Item</b> is out of stock<br>for today\\\"}\"]"
+        }));
+        assert_eq!(friendly_message(&err), "Item is out of stock for today");
+    }
+
+    #[test]
+    fn friendly_message_does_not_return_raw_json() {
+        let err = error_for(json!({ "exc_type": "UnexpectedError", "detail": {"x": 1} }));
+        let message = friendly_message(&err);
+        assert!(!message.trim_start().starts_with('{'));
+        assert_eq!(message, "Something went wrong while talking to ERPNext.");
+    }
+
+    #[test]
+    fn friendly_message_maps_compact_login_failure() {
+        let err = ErpError("ERP login failed with HTTP 401".to_owned());
+        assert_eq!(friendly_message(&err), "Wrong username or password");
+    }
+
+    #[test]
+    fn session_expiry_detects_http_403_and_guest() {
+        assert!(crate::is_session_expired_error(&ErpError(
+            "HTTP 403: forbidden".to_owned()
+        )));
+        assert!(crate::is_session_expired_error(&ErpError(
+            "Session expired (Guest)".to_owned()
+        )));
+    }
+}
 
 pub fn compact_error(body: &Value) -> String {
     for key in ["_error_message", "exception", "message"] {

@@ -2,7 +2,7 @@ use crate::frappe_workspace::state::{
     default_config_path, load_remembered_server, save_remembered_server, AwesomebarState,
     LoginFormState, RememberedServerConfig, WorkspaceNavigationTarget, WorkspaceState,
 };
-use khitmee_erp::workspace::{AwesomebarResult, SessionInfo};
+use khitmee_erp::workspace::{AwesomebarResult, SessionInfo, WorkspacePage, WorkspaceSidebarItem};
 use khitmee_erp::ErpClient;
 use std::path::PathBuf;
 
@@ -123,10 +123,12 @@ impl WorkspaceController {
 
     pub fn attach_authenticated_client(&mut self, client: ErpClient, session: SessionInfo) {
         self.login.mark_authenticated(&session);
+        crate::format::set_site_sysdefaults(client.system_defaults());
         self.client = Some(client);
     }
 
-    pub fn submit_login(&mut self) -> Result<SessionInfo, String> {
+    /// Validates the form and marks it busy, returning the owned values needed by a worker.
+    pub fn begin_login(&mut self) -> Result<(String, String, String), String> {
         let (server_url, username) = match self.login.validate() {
             Ok(valid) => valid,
             Err(err) => {
@@ -134,34 +136,49 @@ impl WorkspaceController {
                 return Err(err);
             }
         };
-
         self.login.busy = true;
         self.login.error_message.clear();
-        let password = self.login.password.clone();
+        Ok((server_url, username, self.login.password.clone()))
+    }
 
-        match ErpClient::login_with_session(&server_url, &username, &password) {
+    /// Applies the outcome of a blocking login attempt on the UI thread.
+    pub fn finish_login(
+        &mut self,
+        result: Result<(ErpClient, SessionInfo), String>,
+        username: &str,
+        remember_server: bool,
+    ) -> Result<SessionInfo, String> {
+        match result {
             Ok((client, session)) => {
                 self.login.mark_authenticated(&session);
+                crate::format::set_site_sysdefaults(client.system_defaults());
                 self.client = Some(client);
-                if self.login.remember_server {
+                if remember_server {
                     let _ = save_remembered_server(
                         &self.config_path,
                         &RememberedServerConfig {
                             server_url: session.base_url.clone(),
-                            last_username: username,
+                            last_username: username.to_owned(),
                             remember_server: true,
                         },
                     );
                 }
                 Ok(session)
             }
-            Err(err) => {
-                let message = err.to_string();
+            Err(message) => {
                 self.login.busy = false;
                 self.login.error_message = message.clone();
                 Err(message)
             }
         }
+    }
+
+    pub fn submit_login(&mut self) -> Result<SessionInfo, String> {
+        let (server_url, username, password) = self.begin_login()?;
+        let remember_server = self.login.remember_server;
+        let result = ErpClient::login_with_session(&server_url, &username, &password)
+            .map_err(|err| err.to_string());
+        self.finish_login(result, &username, remember_server)
     }
 
     pub fn check_session(&mut self) -> Result<String, String> {
@@ -200,13 +217,31 @@ impl WorkspaceController {
         result
     }
 
-    pub fn load_sidebar(&mut self) -> Result<(), String> {
+    pub fn expire_local_session(&mut self, message: &str) {
+        self.client = None;
+        self.login.mark_logged_out();
+        self.login.error_message = message.to_owned();
+        self.workspace = WorkspaceState::default();
+        self.workspace.error_message = message.to_owned();
+        self.awesomebar.close_palette();
+    }
+
+    pub fn begin_load_sidebar(&mut self) -> Result<ErpClient, String> {
         let Some(client) = self.client.as_ref() else {
-            return Err("Cannot load workspaces before login".to_owned());
+            let message = "Cannot load workspaces before login".to_owned();
+            self.workspace.error_message = message.clone();
+            return Err(message);
         };
         self.workspace.loading = true;
         self.workspace.error_message.clear();
-        match client.workspace_sidebar_items() {
+        Ok(client.clone())
+    }
+
+    pub fn finish_load_sidebar(
+        &mut self,
+        result: Result<Vec<WorkspaceSidebarItem>, String>,
+    ) -> Result<(), String> {
+        match result {
             Ok(items) => {
                 self.workspace.set_sidebar_items(items);
                 self.workspace.loading = false;
@@ -216,61 +251,89 @@ impl WorkspaceController {
                 );
                 Ok(())
             }
-            Err(err) => {
-                let msg = err.to_string();
+            Err(message) => {
                 self.workspace.loading = false;
-                self.workspace.error_message = msg.clone();
-                Err(msg)
+                self.workspace.error_message = message.clone();
+                Err(message)
             }
         }
     }
 
-    pub fn select_workspace(&mut self, workspace_name: &str) -> Result<(), String> {
+    pub fn load_sidebar(&mut self) -> Result<(), String> {
+        let client = self.begin_load_sidebar()?;
+        let result = client
+            .workspace_sidebar_items()
+            .map_err(|err| err.to_string());
+        self.finish_load_sidebar(result)
+    }
+
+    pub fn begin_select_workspace(&mut self) -> Result<ErpClient, String> {
         let Some(client) = self.client.as_ref() else {
-            return Err("Cannot load workspace page before login".to_owned());
+            let message = "Cannot load workspace page before login".to_owned();
+            self.workspace.error_message = message.clone();
+            return Err(message);
         };
         self.workspace.loading = true;
         self.workspace.error_message.clear();
-        match client.workspace_desktop_page(workspace_name) {
-            Ok(mut page) => {
-                // Hydrate live number card values and shortcut counts when available.
-                for card in &mut page.number_cards {
-                    if card.value_text == "—" || card.value_text.is_empty() {
-                        if let Ok(live) = client.workspace_number_card_value(
-                            &card.name,
-                            Some(&card.document_type),
-                            Some(&card.filters_json),
-                        ) {
-                            card.value_text = live;
-                        }
-                    }
+        Ok(client.clone())
+    }
+
+    pub fn hydrate_workspace_page(client: &ErpClient, page: &mut WorkspacePage) {
+        // Hydrate live number card values and shortcut counts when available.
+        for card in &mut page.number_cards {
+            if card.value_text == "â€”" || card.value_text.is_empty() {
+                if let Ok(live) = client.workspace_number_card_value(
+                    &card.name,
+                    Some(&card.document_type),
+                    Some(&card.filters_json),
+                ) {
+                    card.value_text = live;
                 }
-                for shortcut in &mut page.shortcuts {
-                    if shortcut.count_text.is_empty()
-                        && shortcut.shortcut_type.eq_ignore_ascii_case("DocType")
-                        && !shortcut.stats_filter.is_empty()
-                    {
-                        if let Ok(count) =
-                            client.workspace_shortcut_count(&shortcut.link_to, &shortcut.stats_filter)
-                        {
-                            shortcut.count_text = count.to_string();
-                        }
-                    }
+            }
+        }
+        for shortcut in &mut page.shortcuts {
+            if shortcut.count_text.is_empty()
+                && shortcut.shortcut_type.eq_ignore_ascii_case("DocType")
+                && !shortcut.stats_filter.is_empty()
+            {
+                if let Ok(count) =
+                    client.workspace_shortcut_count(&shortcut.link_to, &shortcut.stats_filter)
+                {
+                    shortcut.count_text = count.to_string();
                 }
+            }
+        }
+    }
+
+    pub fn finish_select_workspace(&mut self, result: Result<WorkspacePage, String>) -> Result<(), String> {
+        match result {
+            Ok(page) => {
                 self.workspace.set_current_page(page);
+                self.workspace.loading = false;
                 self.awesomebar.rebuild_catalog_from_workspace(
                     &self.workspace.sidebar_items,
                     self.workspace.current_page.as_ref(),
                 );
                 Ok(())
             }
-            Err(err) => {
-                let msg = err.to_string();
+            Err(message) => {
                 self.workspace.loading = false;
-                self.workspace.error_message = msg.clone();
-                Err(msg)
+                self.workspace.error_message = message.clone();
+                Err(message)
             }
         }
+    }
+
+    pub fn select_workspace(&mut self, workspace_name: &str) -> Result<(), String> {
+        let client = self.begin_select_workspace()?;
+        let result = client
+            .workspace_desktop_page(workspace_name)
+            .map(|mut page| {
+                Self::hydrate_workspace_page(&client, &mut page);
+                page
+            })
+            .map_err(|err| err.to_string());
+        self.finish_select_workspace(result)
     }
 
     pub fn refresh_current_workspace(&mut self) -> Result<(), String> {

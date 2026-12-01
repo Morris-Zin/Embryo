@@ -10,8 +10,12 @@ pub mod tree;
 pub use boot::*;
 pub use counter::*;
 pub use form::*;
-pub use integration::{bind_full_desk_callbacks, resolve_initial_screen_and_bootstrap, FullDeskControllers};
+pub(crate) use integration::{
+    apply_router_route, bind_full_desk_callbacks, configured_doctype_override,
+    configured_document_override, dispatch_navigation_target, navigate_frappe_browser, navigate_route,
+    navigate_router_history, resolve_initial_screen_and_bootstrap, FullDeskControllers,
+};
 pub use list::*;
-pub use router::DesktopRoute;
+pub use router::{Route, Router};
 pub use state::*;
 pub use tree::*;

@@ -14,8 +14,11 @@ use std::rc::Rc;
 pub(crate) fn live_erp_client(state: &mut PilotState) -> Option<ErpClient> {
     let config = state.runtime_config.clone()?;
     if state.erp_client.is_none() {
-        state.erp_client =
-            ErpClient::login(&config.base_url, &config.username, &config.password).ok();
+        if let Some(client) = ErpClient::login(&config.base_url, &config.username, &config.password).ok() {
+            state.sysdefaults = client.system_defaults();
+            crate::format::set_site_sysdefaults(state.sysdefaults.clone());
+            state.erp_client = Some(client);
+        }
     }
     state.erp_client.clone()
 }
@@ -726,7 +729,7 @@ pub(crate) fn frappe_scalar_text(value: Option<&serde_json::Value>, currency: bo
     if let Some(number) = value.as_f64() {
         let normalized = if number == 0.0 { 0.0 } else { number };
         return if currency {
-            format!("$ {:.2}", normalized)
+            crate::format::format_currency(normalized, None, &crate::format::site_sysdefaults())
         } else if normalized.fract().abs() < f64::EPSILON {
             format!("{normalized:.0}")
         } else {
