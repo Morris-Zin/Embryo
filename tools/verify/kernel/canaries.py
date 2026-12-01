@@ -184,6 +184,7 @@ class KillMatrix(dict):
 
 
 def _cell_state(outcome: Outcome) -> str:
+	"""A kill requires a law failure against the defective world."""
 	if outcome is Outcome.FAIL:
 		return "killed"
 	if outcome is Outcome.PASS:
@@ -194,9 +195,8 @@ def _cell_state(outcome: Outcome) -> str:
 def run_canaries(corpus: CanaryCorpus, registry: Any, *, tier: Tier = Tier.EDIT, seed: int = 0) -> KillMatrix:
 	"""Run every canary law against its defective world and build the kill matrix.
 
-	A missing law or world is recorded as an ``error`` cell rather than raised:
-	the matrix is evidence about the corpus, and ``assert_all_killed`` turns that
-	absence of a kill into the kernel-level failure required by ADR section 9.
+	Missing laws, missing worlds and runner errors are recorded as ``error``
+	cells. ``assert_all_killed`` enforces the required kill for each canary.
 	"""
 	if not isinstance(corpus, CanaryCorpus):
 		raise KernelError("run_canaries requires a CanaryCorpus")

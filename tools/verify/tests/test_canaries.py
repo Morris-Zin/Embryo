@@ -162,6 +162,31 @@ class RunCanariesTests(unittest.TestCase):
 		with self.assertRaises(KernelError):
 			assert_all_killed(matrix)
 
+	def test_world_setup_errors_cannot_kill_canaries(self):
+		class BrokenConstructor:
+			def __init__(self):
+				raise RuntimeError("constructor error")
+
+		class BrokenReset:
+			def reset(self):
+				raise RuntimeError("reset error")
+
+		corpus = CanaryCorpus(
+			[
+				Canary("broken-constructor", ("toy.double_entry",), "broken.constructor", "constructor error"),
+				Canary("broken-reset", ("toy.double_entry",), "broken.reset", "reset error"),
+			]
+		)
+		self.registry.register_world("broken.constructor", BrokenConstructor)
+		self.registry.register_world("broken.reset", BrokenReset)
+
+		matrix = run_canaries(corpus, self.registry, tier=Tier.EDIT, seed=0)
+
+		self.assertEqual(matrix[("broken-constructor", "toy.double_entry")], "error")
+		self.assertEqual(matrix[("broken-reset", "toy.double_entry")], "error")
+		with self.assertRaisesRegex(KernelError, "broken-constructor, broken-reset"):
+			assert_all_killed(matrix)
+
 
 if __name__ == "__main__":
 	unittest.main()
