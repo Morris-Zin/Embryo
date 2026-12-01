@@ -567,6 +567,8 @@ export component FrappeListView inherits Rectangle {
     callback sort-column(int);
     callback open-row(string);
     callback load-more();
+    callback add-clicked();
+    callback refresh-clicked();
 
     shell := FrappeShell {
         width: root.width;
@@ -577,9 +579,9 @@ export component FrappeListView inherits Rectangle {
         dock-items: root.dock-items;
         nav-selected(index) => { root.nav-selected(index); }
 
-        add-action := FrappeButton { visible: root.show-add; x: parent.width - 25px - root.add-action-width; y: 10px; width: root.add-action-width; text: "+ " + root.add-label; primary: true; accessible-name: root.add-label; }
+        add-action := FrappeButton { visible: root.show-add; x: parent.width - 25px - root.add-action-width; y: 10px; width: root.add-action-width; text: "+ " + root.add-label; primary: true; accessible-name: root.add-label; clicked => { root.add-clicked(); } }
         more-action := FrappeButton { x: root.show-add ? add-action.x - 38px : parent.width - 53px; y: 10px; width: 28px; text: "⋯"; }
-        refresh-action := FrappeButton { x: more-action.x - 38px; y: 10px; width: 28px; text: "↻"; }
+        refresh-action := FrappeButton { x: more-action.x - 38px; y: 10px; width: 28px; text: "↻"; clicked => { root.refresh-clicked(); } }
         list-action := FrappeButton { x: refresh-action.x - 136px; y: 10px; width: 126px; text: "☰  List View  ⌄"; }
 
         Rectangle { x: 296px; y: 62px; width: parent.width - 330px; height: 54px; background: FrappeTokens.surface; }
@@ -711,6 +713,8 @@ export component FrappeTreeView inherits Rectangle {
     callback nav-selected(int);
     callback toggle-node(string);
     callback open-node(string);
+    callback add-clicked();
+    callback refresh-clicked();
 
     shell := FrappeShell {
         width: root.width;
@@ -721,9 +725,9 @@ export component FrappeTreeView inherits Rectangle {
         dock-items: root.dock-items;
         nav-selected(index) => { root.nav-selected(index); }
 
-        add-action := FrappeButton { x: parent.width - 25px - root.add-action-width; y: 10px; width: root.add-action-width; text: "+ " + root.add-label; primary: true; accessible-name: root.add-label; }
+        add-action := FrappeButton { x: parent.width - 25px - root.add-action-width; y: 10px; width: root.add-action-width; text: "+ " + root.add-label; primary: true; accessible-name: root.add-label; clicked => { root.add-clicked(); } }
         more-action := FrappeButton { x: add-action.x - 38px; y: 10px; width: 28px; text: "⋯"; }
-        refresh-action := FrappeButton { x: more-action.x - 38px; y: 10px; width: 28px; text: "↻"; }
+        refresh-action := FrappeButton { x: more-action.x - 38px; y: 10px; width: 28px; text: "↻"; clicked => { root.refresh-clicked(); } }
         view-action := FrappeButton { x: refresh-action.x - 76px; y: 10px; width: 68px; text: "View  ⌄"; }
         tree-action := FrappeButton { x: view-action.x - 142px; y: 10px; width: 134px; text: "☷  Tree View  ⌄"; accessible-name: "Tree View"; }
 

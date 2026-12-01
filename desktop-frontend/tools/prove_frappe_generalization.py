@@ -472,9 +472,11 @@ def tab_expectations(meta: dict, doc: dict) -> list[dict]:
 def capture_reference(base: str, username: str, password: str, routes: list[str], out: Path) -> bool:
     cmd = [
         "node", str(ROOT / "tools/capture_reference.mjs"), "--base-url", base,
-        "--username", username, "--password", password, "--routes", ",".join(routes), "--out", str(out),
+        "--username", username, "--routes", ",".join(routes), "--out", str(out),
     ]
-    result = run(cmd, cwd=REPO, timeout=90)
+    env = os.environ.copy()
+    env["ERPNEXT_PASSWORD"] = password
+    result = run(cmd, cwd=REPO, timeout=90, env=env)
     if result.returncode != 0:
         (out / "reference-capture-error.log").write_text(result.stdout + result.stderr)
         return False
@@ -1279,7 +1281,7 @@ def main() -> int:
     renderer_hash_after = source_fingerprint()
     geometry_guard_self_test = list_geometry_guard_self_test()
     report = {
-        "passed": bool(results) and all(c["passed"] for c in results) and mutation.get("passed") and save_probe.get("passed") and frozen_hash == renderer_hash_after and geometry_guard_self_test["passed"],
+        "passed": bool(results) and len(results) >= size and all(c["passed"] for c in results) and mutation.get("passed") and save_probe.get("passed") and frozen_hash == renderer_hash_after and geometry_guard_self_test["passed"],
         "seed": seed,
         "holdoutSizeRequested": size,
         "rendererFrozenSha256": frozen_hash,

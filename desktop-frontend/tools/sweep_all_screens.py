@@ -149,7 +149,24 @@ def main() -> None:
             done += 1
             if done % 25 == 0:
                 print(f"  {done}/{len(doctypes)} after {time.time() - started:.0f}s")
-    rendered = [r for r in results if r.get("launched") and r.get("elements", 0) >= 10]
+    # Oracle-correctness check: a doctype whose oracle has documents must render
+    # at least one ListItem row; element count alone can mask an empty table.
+    for r in results:
+        if r.get("launched") and not r.get("rows"):
+            try:
+                probe = session.get(
+                    base + "/api/resource/" + urllib.parse.quote(r["doctype"]),
+                    params={"limit_page_length": 1, "fields": json.dumps(["name"])},
+                    timeout=15,
+                )
+                r["oracleHasDocuments"] = bool(probe.json().get("data"))
+            except Exception:
+                r["oracleHasDocuments"] = None
+        else:
+            r["oracleHasDocuments"] = None
+        if r.get("launched") and not r.get("rows") and r.get("oracleHasDocuments"):
+            r["error"] = "oracle has documents but no rows rendered"
+    rendered = [r for r in results if r.get("launched") and r.get("elements", 0) >= 10 and not (not r.get("rows") and r.get("oracleHasDocuments"))]
     failed = [r for r in results if r.get("error")]
     empty = [r for r in results if not r.get("error") and r.get("elements", 0) < 10]
     report = {

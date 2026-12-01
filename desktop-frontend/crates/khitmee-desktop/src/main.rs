@@ -4352,7 +4352,7 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         doctype,
         filter_fields
             .iter()
-            .map(|field| format!("{}:{}:{}", field.key, field.label, field.x))
+            .map(|field| format!("{}:{}:{}:{}:{}", field.key, field.label, field.x, field.value, field.checked))
             .collect::<Vec<_>>()
             .join("|")
     );
@@ -4457,7 +4457,11 @@ fn frappe_build_timeline_entries(client: &ErpClient, doctype: &str, document: &s
                         let old_v = row[1].as_str().unwrap_or_default();
                         let new_v = row[2].as_str().unwrap_or_default();
                         let mut text = format!("You changed the value of {} from {} to {}", label, old_v, new_v);
-                        if text.len() > 110 { text.truncate(107); text.push_str("..."); }
+                        if text.len() > 110 {
+                        let boundary = text.char_indices().map(|(index, _)| index).take(108).last().unwrap_or(0);
+                        text.truncate(boundary);
+                        text.push_str("...");
+                    }
                         text.push_str(&format!(" · {}", reltime));
                         raw.push((text, creation.to_owned(), 0.0));
                     }
@@ -5193,7 +5197,9 @@ fn frappe_field_is_read_only(
         || frappe_boolish(field.get("read_only"))
         || field
             .get("read_only_depends_on")
-            .is_some_and(|dependency| frappe_depends_visible(&serde_json::json!(dependency), document))
+            .and_then(|dependency| dependency.as_str())
+            .map(|expression| expression.trim().trim_start_matches("eval:").trim())
+            .is_some_and(|expression| !expression.is_empty() && frappe_eval_condition_expression(expression, document))
         || js_read_only_fields.contains(fieldname)
         || fieldtype == "Read Only"
 }
@@ -5503,7 +5509,7 @@ fn append_frappe_child_table(
             .get(table_fieldname)
             .and_then(|value| value.as_array())
         {
-            for (row_index, item) in items.iter().take(8).enumerate() {
+            for (row_index, item) in items.iter().enumerate() {
                 row_count += 1;
                 let y = table_y + 33.0 + row_index as f32 * 44.0;
                 child_rows.push(FrappeChildRow {
@@ -5577,11 +5583,16 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
     let Some(meta) = frappe_root_meta(&metadata_payload, &doctype) else {
         return;
     };
-    let fetched_document = match client.get_document(&doctype, document_name) {
-        Ok(document) => document,
-        Err(error) => {
-            app.set_status_text(format!("Original Frappe document query failed: {error}").into());
-            return;
+    let is_unsaved_new = document_name.is_empty() && state.frappe_form_dirty;
+    let fetched_document = if is_unsaved_new {
+        serde_json::json!({})
+    } else {
+        match client.get_document(&doctype, document_name) {
+            Ok(document) => document,
+            Err(error) => {
+                app.set_status_text(format!("Original Frappe document query failed: {error}").into());
+                return;
+            }
         }
     };
     let document = if state.frappe_form_dirty
@@ -5624,10 +5635,12 @@ fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &
     let show_cancel_action = frappe_boolish(meta.get("is_submittable"))
         && document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) == 1;
     app.set_frappe_primary_action_text(
-        if show_submit_banner {
-            "Submit"
-        } else if show_cancel_action {
+        if show_cancel_action {
             "Cancel"
+        } else if state.frappe_form_dirty {
+            "Save"
+        } else if show_submit_banner {
+            "Submit"
         } else {
             "Save"
         }
@@ -7248,6 +7261,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 state.frappe_filter.clear();
                 state.frappe_filters.clear();
+                state.frappe_sort_field.clear();
+                state.frappe_sort_ascending = false;
                 state.frappe_limit = 20;
                 show_frappe_browser(&app, &mut state);
             }
@@ -7321,8 +7336,10 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     app.on_frappe_field_edited({
+        let app = app.as_weak();
         let state = state.clone();
         move |key, value| {
+            let app = app.unwrap();
             let mut state = state.borrow_mut();
             let doctype = active_frappe_doctype(&state).to_owned();
             let fieldtype = state
@@ -7345,6 +7362,46 @@ fn main() -> Result<(), slint::PlatformError> {
                     state.frappe_form_dirty = true;
                 }
             }
+            if fieldtype == "Check" {
+                let document_name = state.frappe_current_document.clone();
+                refresh_frappe_form(&app, &mut state, &document_name);
+            }
+        }
+    });
+
+    app.on_frappe_refresh_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            if app.get_current_screen() == 6 {
+                let document = state.frappe_current_document.clone();
+                if !document.is_empty() {
+                    refresh_frappe_form(&app, &mut state, &document);
+                }
+            } else {
+                refresh_frappe_list(&app, &mut state);
+            }
+        }
+    });
+
+    app.on_frappe_add_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            let doctype = active_frappe_doctype(&state).to_owned();
+            state.frappe_current_document = String::new();
+            state.frappe_current_document_payload = Some(serde_json::json!({
+                "doctype": doctype,
+                "docstatus": 0,
+            }));
+            state.frappe_form_dirty = true;
+            state.frappe_active_tab = 0;
+            app.set_current_screen(6);
+            refresh_frappe_form(&app, &mut state, "");
         }
     });
 
@@ -7368,6 +7425,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 .and_then(|payload| frappe_root_meta(payload, &doctype))
                 .is_some_and(|meta| {
                     frappe_boolish(meta.get("is_submittable"))
+                        && !state.frappe_form_dirty
                         && document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) == 0
                 });
             let is_cancel = state
@@ -7386,10 +7444,25 @@ fn main() -> Result<(), slint::PlatformError> {
             } else {
                 client.save_document(&document)
             };
+            let assigned_name = result
+                .as_ref()
+                .ok()
+                .and_then(|payload| {
+                    payload.get("name").and_then(|value| value.as_str()).map(str::to_owned)
+                        .or_else(|| {
+                            payload.get("docs").and_then(|docs| docs.as_array()).and_then(|docs| docs.first())
+                                .and_then(|doc| doc.get("name")).and_then(|value| value.as_str()).map(str::to_owned)
+                        })
+                });
             match result {
                 Ok(_) => {
                     state.frappe_form_dirty = false;
                     state.frappe_current_document_payload = None;
+                    if let Some(name) = assigned_name {
+                        if state.frappe_current_document.is_empty() {
+                            state.frappe_current_document = name;
+                        }
+                    }
                     let document_name = state.frappe_current_document.clone();
                     app.set_status_text(if is_submit { "Document submitted" } else { "Document saved" }.into());
                     refresh_frappe_form(&app, &mut state, &document_name);

@@ -330,26 +330,26 @@ component CounterScreen inherits FocusScope {
         PrintRadio { visible: root.sales-mode; x: 16px; y: 399.34375px; width: 160px; height: 42px; text: "Voucher 80mm"; checked: root.print-format == "voucher"; value: "voucher"; clicked => { root.print-format-selected("voucher"); } }
         PrintRadio { visible: root.sales-mode; x: 187.53125px; y: 399.34375px; width: 120px; height: 42px; text: "Canon A4"; checked: root.print-format == "a4"; value: "a4"; clicked => { root.print-format-selected("a4"); } }
 
-        Text { visible: !root.sales-mode; x: root.field-right-x; y: 67px; text: "Target warehouse"; color: Design.muted; font-size: 13px; font-weight: 700; }
+        Text { visible: !root.sales-mode; x: root.field-right-x; y: 129px; text: "Target warehouse"; color: Design.muted; font-size: 13px; font-weight: 700; }
         ComboBox {
             visible: !root.sales-mode;
-            x: root.field-right-x; y: 90.59375px; width: root.field-width; height: 40px;
+            x: root.field-right-x; y: 152.59375px; width: root.field-width; height: 40px;
             model: root.target-warehouse-options;
             accessible-label: "Target warehouse";
             selected(value) => { root.target-warehouse-selected(value); }
         }
-        Text { visible: !root.sales-mode; x: 21px; y: 144px; text: "Transfer mode"; color: Design.muted; font-size: 13px; font-weight: 700; }
+        Text { visible: !root.sales-mode; x: 21px; y: 206px; text: "Transfer mode"; color: Design.muted; font-size: 13px; font-weight: 700; }
         transfer-mode-combo := ComboBox {
             visible: !root.sales-mode;
-            x: 21px; y: 167.78125px; width: root.field-width; height: 40px;
+            x: 21px; y: 229.78125px; width: root.field-width; height: 40px;
             model: root.transfer-mode-options;
             accessible-label: "Transfer mode";
             selected(value) => { root.transfer-mode-selected(value); }
         }
-        Text { visible: !root.sales-mode; x: root.field-right-x; y: 144px; text: "Outgoing stock entry"; color: Design.muted; font-size: 13px; font-weight: 700; }
+        Text { visible: !root.sales-mode; x: root.field-right-x; y: 283px; text: "Outgoing stock entry"; color: Design.muted; font-size: 13px; font-weight: 700; }
         LineEdit {
             visible: !root.sales-mode;
-            x: root.field-right-x; y: 167.78125px; width: root.field-width; height: 40px;
+            x: root.field-right-x; y: 306.78125px; width: root.field-width; height: 40px;
             enabled: transfer-mode-combo.current-value == "Receive from transit";
             placeholder-text: "Required in receive mode";
             accessible-enabled: transfer-mode-combo.current-value == "Receive from transit";
@@ -357,9 +357,9 @@ component CounterScreen inherits FocusScope {
             accessible-label: "Outgoing stock entry";
             edited => { root.outgoing-stock-entry-edited(self.text); }
         }
-        Text { visible: !root.sales-mode; x: 21px; y: 221px; text: "Print format"; color: Design.muted; font-size: 13px; font-weight: 700; }
-        PrintRadio { visible: !root.sales-mode; x: 21px; y: 245px; width: 143.0625px; height: 42px; text: "Voucher 80mm"; checked: true; value: "voucher"; }
-        PrintRadio { visible: !root.sales-mode; x: root.field-right-x; y: 245px; width: 107.828125px; height: 42px; text: "Canon A4"; checked: false; value: "a4"; }
+        Text { visible: !root.sales-mode; x: 21px; y: 360px; text: "Print format"; color: Design.muted; font-size: 13px; font-weight: 700; }
+        PrintRadio { visible: !root.sales-mode; x: 21px; y: 384px; width: 143.0625px; height: 42px; text: "Voucher 80mm"; checked: true; value: "voucher"; }
+        PrintRadio { visible: !root.sales-mode; x: root.field-right-x; y: 384px; width: 107.828125px; height: 42px; text: "Canon A4"; checked: false; value: "a4"; }
     }
 
     PanelBox {
@@ -1541,6 +1541,8 @@ export component AppWindow inherits Window {
     callback frappe-tab-selected(int);
     callback frappe-field-edited(string, string);
     callback frappe-primary-action();
+    callback frappe-add-clicked();
+    callback frappe-refresh-clicked();
 
     if current-screen == 0 || current-screen == 4: CounterScreen {
         width: parent.width; height: parent.height;
@@ -1648,6 +1650,8 @@ export component AppWindow inherits Window {
         sort-column(index) => { root.frappe-sort-column(index); }
         open-row(name) => { root.frappe-open-row(name); }
         load-more => { root.frappe-load-more(); }
+        add-clicked => { root.frappe-add-clicked(); }
+        refresh-clicked => { root.frappe-refresh-clicked(); }
     }
 
     if current-screen == 7: FrappeTreeView {
@@ -1662,6 +1666,8 @@ export component AppWindow inherits Window {
         nav-selected(index) => { root.frappe-nav-selected(index); }
         toggle-node(value) => { root.frappe-tree-toggle(value); }
         open-node(value) => { root.frappe-tree-open(value); }
+        add-clicked => { root.frappe-add-clicked(); }
+        refresh-clicked => { root.frappe-refresh-clicked(); }
     }
 
     if current-screen == 6: FrappeFormView {
