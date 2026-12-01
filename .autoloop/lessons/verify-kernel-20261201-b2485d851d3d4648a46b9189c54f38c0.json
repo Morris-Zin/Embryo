@@ -1,0 +1,11 @@
+{
+  "applies_to": [
+    "tools/verify/**"
+  ],
+  "created_at": "2026-12-01T11:51:58Z",
+  "draft": false,
+  "evidence": "kernel.worker_completion on dd7f3d0d",
+  "kind": "review_finding",
+  "run_id": "verify-kernel-20261201",
+  "summary": "Track abnormal worker completion independently of missing results. A full set of law rows does not certify successful process completion."
+}

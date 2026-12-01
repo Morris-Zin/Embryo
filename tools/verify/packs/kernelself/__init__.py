@@ -9,6 +9,7 @@ from verify.packs.kernelself.worlds import HONEST, KernelWorld
 LAW_IDS = _laws.LAW_IDS
 
 DEFECTIVE_WORLDS = (
+	"worker-status-ignored",
 	"datetime-fold-lost",
 	"aggregate-missing-pass",
 	"aggregate-inconclusive-pass",

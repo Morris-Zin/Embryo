@@ -79,6 +79,13 @@ class KernelWorld:
 			return sha256(f"{digest}:{result.duration_s}".encode()).hexdigest()
 		return digest
 
+	def worker_exit(self, candidate, abnormal, timed_out):
+		from verify.packs.kernelself.worker_probe import worker_exit
+
+		if self.variant == "worker-status-ignored":
+			return ExitCode.PASS
+		return worker_exit(candidate, abnormal, timed_out)
+
 	def replay_datetime(self, original):
 		codec = self._module("codec")
 		replayed = codec.decode(codec.encode(original))
