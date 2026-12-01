@@ -716,3 +716,204 @@ export component Badge inherits Rectangle {
         }
     }
 }
+
+export component Card inherits Rectangle {
+    in property <string> title: "";
+    in property <length> content-padding: Theme.spacing-4;
+    in property <bool> muted: false;
+
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: root.muted ? Theme.surface-muted : Theme.surface;
+    accessible-role: root.title == "" ? AccessibleRole.none : AccessibleRole.groupbox;
+    accessible-label: root.title;
+
+    if root.title != "": Text {
+        x: root.content-padding;
+        y: Theme.spacing-3;
+        width: parent.width - root.content-padding * 2;
+        height: Theme.font-size-16 + 6px;
+        text: root.title;
+        color: Theme.text;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-14;
+        font-weight: Theme.font-weight-semibold;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    Rectangle {
+        x: root.content-padding;
+        y: root.content-padding + (root.title == "" ? 0px : Theme.spacing-5);
+        width: parent.width - root.content-padding * 2;
+        height: parent.height - root.content-padding * 2 - (root.title == "" ? 0px : Theme.spacing-5);
+        background: transparent;
+        clip: false;
+        @children
+    }
+}
+
+export component Tabs inherits FocusScope {
+    in property <[string]> model;
+    in property <string> accessible-name: "Tabs";
+    in-out property <int> selected-index: 0;
+    callback selected(int);
+
+    width: tabs-row.preferred-width;
+    height: Theme.control-height-md;
+    accessible-role: tab-list;
+    accessible-label: root.accessible-name;
+    accessible-enabled: root.enabled;
+
+    key-pressed(event) => {
+        if (!root.enabled || root.model.length == 0) {
+            reject
+        } else if (event.text == Key.LeftArrow) {
+            root.selected-index = root.selected-index <= 0 ? root.model.length - 1 : root.selected-index - 1;
+            root.selected(root.selected-index);
+            accept
+        } else if (event.text == Key.RightArrow) {
+            root.selected-index = root.selected-index + 1 >= root.model.length ? 0 : root.selected-index + 1;
+            root.selected(root.selected-index);
+            accept
+        } else if (event.text == Key.Return || event.text == " ") {
+            root.selected(root.selected-index);
+            accept
+        } else {
+            reject
+        }
+    }
+
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: transparent;
+        Rectangle {
+            x: 0px;
+            y: parent.height - 1px;
+            width: parent.width;
+            height: 1px;
+            background: Theme.border;
+        }
+
+        tabs-row := HorizontalLayout {
+            spacing: Theme.spacing-1;
+
+            for item[index] in root.model: Rectangle {
+                width: label.preferred-width + Theme.spacing-5;
+                height: parent.height;
+                border-radius: Theme.radius-sm;
+                border-width: root.has-focus && index == root.selected-index ? 1px : 0px;
+                border-color: Theme.focus-ring;
+                background: index == root.selected-index ? Theme.primary-soft : (tab-touch.has-hover ? Theme.surface-hover : transparent);
+                opacity: root.enabled ? 1.0 : 0.56;
+                accessible-role: tab;
+                accessible-label: item;
+                accessible-enabled: root.enabled;
+                accessible-item-selected: index == root.selected-index;
+
+                tab-touch := TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    enabled: root.enabled;
+                    mouse-cursor: root.enabled ? pointer : not-allowed;
+                    clicked => {
+                        root.selected-index = index;
+                        root.selected(index);
+                    }
+                }
+                label := Text {
+                    x: Theme.spacing-3;
+                    width: parent.width - Theme.spacing-5;
+                    height: parent.height;
+                    text: item;
+                    color: index == root.selected-index ? Theme.primary : Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-13;
+                    font-weight: index == root.selected-index ? Theme.font-weight-semibold : Theme.font-weight-medium;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if index == root.selected-index: Rectangle {
+                    x: Theme.spacing-2;
+                    y: parent.height - 2px;
+                    width: parent.width - Theme.spacing-4;
+                    height: 2px;
+                    border-radius: 1px;
+                    background: Theme.primary;
+                }
+            }
+        }
+    }
+}
+
+export component EmptyState inherits Rectangle {
+    in property <image> icon: @image-url("icons/info.svg");
+    in property <string> title;
+    in property <string> description: "";
+    in property <string> action-label: "";
+    in property <string> action-accessible-name: "";
+    callback action();
+
+    width: 320px;
+    height: 200px;
+    background: transparent;
+
+    Image {
+        x: parent.width / 2 - 16px;
+        y: 0px;
+        width: 32px;
+        height: 32px;
+        source: root.icon;
+        colorize: Theme.text-subtle;
+    }
+    Text {
+        x: 0px;
+        y: 44px;
+        width: parent.width;
+        height: 24px;
+        text: root.title;
+        color: Theme.text;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-16;
+        font-weight: Theme.font-weight-semibold;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.description != "": Text {
+        x: 0px;
+        y: 74px;
+        width: parent.width;
+        height: 42px;
+        text: root.description;
+        color: Theme.text-muted;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-13;
+        horizontal-alignment: center;
+        vertical-alignment: top;
+        wrap: word-wrap;
+    }
+    if root.action-label != "": Button {
+        x: parent.width / 2 - 56px;
+        y: 128px;
+        width: 112px;
+        text: root.action-label;
+        accessible-name: root.action-accessible-name != "" ? root.action-accessible-name : root.action-label;
+        variant: "secondary";
+        clicked => { root.action(); }
+    }
+}
+
+export component Skeleton inherits Rectangle {
+    in property <length> radius: Theme.radius-sm;
+
+    width: 120px;
+    height: 16px;
+    border-radius: root.radius;
+    background: Theme.surface-muted;
+    opacity: 0.48 + 0.28 * abs(sin(360deg * animation-tick() / 1400ms));
+    accessible-role: AccessibleRole.none;
+}
