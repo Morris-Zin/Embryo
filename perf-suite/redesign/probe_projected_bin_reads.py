@@ -98,21 +98,25 @@ def reservation_read_scope(frappe, writer, codes, warehouse, verify, counts, nat
 
 
 def create_application():
+    import probe_projected_http
     import probe_sale_projection
-    from probe_projected_http import request_kind
     from probe_sql_read_template import create_application as template_application
 
     application = template_application()
     verify = os.environ.get("KHM_PROJECTED_BIN_READS_VERIFY") == "1"
     native_post = probe_sale_projection.post_projected_stock
+    native_sale_writer = probe_projected_http.projected_sale_writer
 
     def run(environ, start_response):
-        if request_kind(environ) != "sale":
+        if probe_projected_http.request_kind(environ) != "sale":
             return application(environ, start_response)
         counts = {"queries": 0, "reads": 0}
 
         @wraps(native_post)
         def post(frappe, doc, entries, projected, native, **options):
+            if doc.doctype != "Sales Invoice" or options.get("ledger_batch") is None:
+                return native_post(frappe, doc, entries, projected, native, **options)
+
             # Resolve ERPNext's writer inside the sale so the probe cannot
             # change the shared parent's ERPNext import order.
             from erpnext.stock import stock_ledger
@@ -122,9 +126,7 @@ def create_application():
             warehouse = doc.set_warehouse
             writer = stock_ledger.make_sl_entries
             if (
-                doc.doctype == "Sales Invoice"
-                and options.get("ledger_batch") is not None
-                and 2 <= len(codes) == len(entries) <= 200
+                2 <= len(codes) == len(entries) <= 200
                 and warehouse
                 and all(entry.warehouse == warehouse for entry in entries)
                 and matches_stock_writer(writer)
@@ -139,7 +141,13 @@ def create_application():
 
             return native_post(frappe, doc, entries, projected, native, **options)
 
-        with patch.object(probe_sale_projection, "post_projected_stock", post):
+        def sale_writer(frappe, calculate):
+            # The HTTP runner imports the transfer writer before it builds
+            # this sale writer. Only the sale writer should bind the probe.
+            with patch.object(probe_sale_projection, "post_projected_stock", post):
+                return native_sale_writer(frappe, calculate)
+
+        with patch.object(probe_projected_http, "projected_sale_writer", sale_writer):
             response = application(environ, start_response)
         if counts["queries"]:
             print("APP_PROJECTED_BIN_READS", counts, flush=True)

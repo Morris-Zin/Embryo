@@ -25,11 +25,45 @@ def test_bin_probe_factory_and_transfer_leave_erpnext_imports_to_the_application
     template = Mock(return_value="transfer result")
     monkeypatch.setitem(sys.modules, "erpnext.stock", None)
     monkeypatch.setitem(sys.modules, "probe_sale_projection", SimpleNamespace(post_projected_stock=Mock()))
-    monkeypatch.setitem(sys.modules, "probe_projected_http", SimpleNamespace(request_kind=lambda _: "transfer"))
+    monkeypatch.setitem(
+        sys.modules,
+        "probe_projected_http",
+        SimpleNamespace(request_kind=lambda _: "transfer", projected_sale_writer=Mock()),
+    )
     monkeypatch.setattr("probe_sql_read_template.create_application", lambda: template)
     run = create_application()
     assert run({}, None) == "transfer result"
     template.assert_called_once_with({}, None)
+
+
+def test_bin_probe_only_binds_the_callback_to_the_sale_writer(monkeypatch):
+    original = Mock(return_value="transfer posts")
+    projection = SimpleNamespace(post_projected_stock=original)
+    http = SimpleNamespace(
+        request_kind=lambda env: env["kind"],
+        projected_sale_writer=lambda *_: projection.post_projected_stock,
+    )
+    monkeypatch.setitem(sys.modules, "probe_sale_projection", projection)
+    monkeypatch.setitem(sys.modules, "probe_projected_http", http)
+    transfer_writer = None
+
+    def template(env, _):
+        nonlocal transfer_writer
+        if transfer_writer is None:
+            # A worker may import the transfer module during its first sale.
+            transfer_writer = projection.post_projected_stock
+        if env["kind"] == "sale":
+            sale_writer = http.projected_sale_writer(None, None)
+            assert sale_writer is not original
+            assert projection.post_projected_stock is original
+            return "sale binds probe"
+        return transfer_writer(None, SimpleNamespace(doctype="Stock Entry"), [], {}, None)
+
+    monkeypatch.setattr("probe_sql_read_template.create_application", lambda: template)
+    run = create_application()
+    assert run({"kind": "sale"}, None) == "sale binds probe"
+    assert run({"kind": "transfer"}, None) == "transfer posts"
+    assert transfer_writer is original
 
 
 @given(st.lists(st.one_of(st.none(), st.decimals(allow_nan=False, allow_infinity=False)), min_size=2, max_size=12))
