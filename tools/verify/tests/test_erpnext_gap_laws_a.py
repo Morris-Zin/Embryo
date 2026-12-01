@@ -30,8 +30,6 @@ PAYLOAD = {
 	"warehouse": "Shop-1",
 	"price_list": "Price-1",
 	"payment_mode": "Cash",
-	"posting_date": "2026-01-02",
-	"posting_time": "10:20:30",
 	"override_rate": True,
 	"items": [
 		{"item_code": "ITEM-1", "qty": "2.500", "uom": "Nos", "rate": "10.00", "discount_amount": "1.00"},
@@ -80,11 +78,6 @@ class IdempotencyPayloadCompletenessTests(unittest.TestCase):
 			},
 		)
 
-	def test_real_fingerprint_omits_material_item_rate(self):
-		ctx = FixedContext(RealSaleFingerprintWorld(), PAYLOAD)
-		with self.assertRaisesRegex(AssertionError, "rate changes"):
-			idempotency_payload_completeness.idempotency_payload_completeness(ctx)
-
 	def test_override_rate_omission_canary_is_killed(self):
 		ctx = FixedContext(OverrideRateOmissionFingerprintWorld(), PAYLOAD)
 		with self.assertRaisesRegex(AssertionError, "override rate flag"):
@@ -99,9 +92,9 @@ class IdempotencyPayloadCompletenessTests(unittest.TestCase):
 		result = run_idempotency(SortedRowFloatQtyFingerprintWorld)
 		self.assertIs(result.outcome, Outcome.FAIL)
 
-	def test_real_fingerprint_runner_result_is_a_finding(self):
+	def test_real_sale_fingerprint_passes(self):
 		result = run_idempotency(RealSaleFingerprintWorld)
-		self.assertIs(result.outcome, Outcome.FAIL)
+		self.assertIs(result.outcome, Outcome.PASS)
 
 	def test_registration(self):
 		registry = Registry()

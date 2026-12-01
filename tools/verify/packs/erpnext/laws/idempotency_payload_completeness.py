@@ -1,9 +1,17 @@
-"""Sale idempotency fingerprints must distinguish every economically material payload field."""
+"""Verify the sale identity shared by synchronous and queued posting.
+
+submit_sale accepts ordered items and an explicit rate override. A synchronous
+replay consults the binding alone. ADR 0008 queued requests additionally hash
+the immutable ordered payload and displayed terms on replay, then check native
+terms before commit. Only an override makes an item rate an input to posting.
+_validate_items discards discount_amount and passes flt(qty) to both routes.
+Two decimal strings mapping to the same posting quantity represent one input.
+Posting dates and times are assigned by the server.
+"""
 
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime, timedelta
 from decimal import Decimal
 
 from hypothesis import strategies as st
@@ -47,17 +55,11 @@ def sale_payloads(draw):
 		second["qty"] = str(Decimal(second["qty"]) + Decimal("0.001"))
 	if second["rate"] == first["rate"]:
 		second["rate"] = str(Decimal(second["rate"]) + Decimal("0.01"))
-	day = draw(st.integers(min_value=1, max_value=27))
-	hour = draw(st.integers(min_value=0, max_value=22))
-	minute = draw(st.integers(min_value=0, max_value=59))
-	second_of_minute = draw(st.integers(min_value=0, max_value=58))
 	return {
 		"customer": f"Customer-{draw(st.integers(min_value=0, max_value=3))}",
 		"warehouse": f"Shop-{draw(st.integers(min_value=0, max_value=3))}",
 		"price_list": f"Price-{draw(st.integers(min_value=0, max_value=2))}",
 		"payment_mode": draw(st.sampled_from(("Cash", "Card", None))),
-		"posting_date": f"2026-01-{day:02d}",
-		"posting_time": f"{hour:02d}:{minute:02d}:{second_of_minute:02d}",
 		"override_rate": draw(st.booleans()),
 		"items": [first, second],
 	}
@@ -65,14 +67,6 @@ def sale_payloads(draw):
 
 def _decimal_plus(value, increment) -> str:
 	return str(Decimal(str(value)) + Decimal(increment))
-
-
-def _next_date(value: str) -> str:
-	return (datetime.fromisoformat(value).date() + timedelta(days=1)).isoformat()
-
-
-def _next_second(value: str) -> str:
-	return (datetime.strptime(value, "%H:%M:%S") + timedelta(seconds=1)).strftime("%H:%M:%S")
 
 
 def _mutation(payload, mutate):
@@ -85,8 +79,6 @@ def _semantic_variants(payload):
 	variants = [
 		("customer", _mutation(payload, lambda row: row.update(customer=row["customer"] + "-changed"))),
 		("warehouse", _mutation(payload, lambda row: row.update(warehouse=row["warehouse"] + "-changed"))),
-		("posting date", _mutation(payload, lambda row: row.update(posting_date=_next_date(row["posting_date"])))),
-		("posting time", _mutation(payload, lambda row: row.update(posting_time=_next_second(row["posting_time"])))),
 		("override rate flag", _mutation(payload, lambda row: row.update(override_rate=not row["override_rate"]))),
 		("item code", _mutation(payload, lambda row: row["items"][0].update(item_code=row["items"][0]["item_code"] + "-X"))),
 		("quantity", _mutation(payload, lambda row: row["items"][0].update(qty=_decimal_plus(row["items"][0]["qty"], "0.001")))),
@@ -97,16 +89,8 @@ def _semantic_variants(payload):
 				lambda row: row["items"][0].update(uom="Box" if row["items"][0]["uom"] == "Nos" else "Nos"),
 			),
 		),
-		("rate", _mutation(payload, lambda row: row["items"][0].update(rate=_decimal_plus(row["items"][0]["rate"], "0.01")))),
-		(
-			"discount",
-			_mutation(
-				payload,
-				lambda row: row["items"][0].update(
-					discount_amount=_decimal_plus(row["items"][0]["discount_amount"], "0.01")
-				),
-			),
-		),
+		("price list", _mutation(payload, lambda row: row.update(price_list=row["price_list"] + "-changed"))),
+		("payment mode", _mutation(payload, lambda row: row.update(payment_mode="Other"))),
 	]
 	swapped = deepcopy(payload)
 	swapped["items"] = list(reversed(swapped["items"]))
@@ -122,14 +106,14 @@ def idempotency_payload_completeness(ctx: LawContext) -> None:
 		mutant_fingerprint = ctx.world.fingerprint(**mutant)
 		ctx.check(mutant_fingerprint != fingerprint, f"fingerprint must change when {label} changes")
 
-	low_collision = deepcopy(payload)
-	low_collision["items"][0]["qty"] = "1000000000000000.01"
-	high_collision = deepcopy(payload)
-	high_collision["items"][0]["qty"] = "1000000000000000.02"
-	ctx.check(
-		ctx.world.fingerprint(**high_collision) != ctx.world.fingerprint(**low_collision),
-		"fingerprint must not collapse distinct hundredths through binary float",
-	)
+	changed_rate = _mutation(payload, lambda row: row["items"][0].update(rate=_decimal_plus(row["items"][0]["rate"], "0.01")))
+	for override in (False, True):
+		before = ctx.world.fingerprint(**dict(payload, override_rate=override))
+		after = ctx.world.fingerprint(**dict(changed_rate, override_rate=override))
+		ctx.check((before != after) == override, "rate changes are material exactly when override is active")
+
+	changed_discount = _mutation(payload, lambda row: row["items"][0].update(discount_amount="999.00"))
+	ctx.check_equal(ctx.world.fingerprint(**changed_discount), fingerprint, "unsupported discount is ignored")
 
 	reordered = dict(reversed(list(payload.items())))
 	ctx.check_equal(

@@ -13,15 +13,6 @@ APP_DIR = Path(__file__).resolve().parents[4] / "apps" / "khitmee_ops"
 LEGACY_ROUNDING = "Banker's Rounding (legacy)"
 BANKERS_ROUNDING = "Banker's Rounding"
 COMMERCIAL_ROUNDING = "Commercial Rounding"
-_NUMERIC_ITEM_FIELDS = {
-	"conversion_factor",
-	"discount_amount",
-	"discount_percentage",
-	"margin_rate_or_amount",
-	"price_list_rate",
-	"qty",
-	"rate",
-}
 
 
 def _load_khitmee(module_name):
@@ -46,18 +37,12 @@ def _decimal_text(value) -> str:
 	return format(number.normalize(), "f")
 
 
-def _canonical_item_exact(item) -> dict:
-	canonical = {}
-	for key, value in sorted((item or {}).items()):
-		if value is None:
-			canonical[key] = None
-		elif key in _NUMERIC_ITEM_FIELDS:
-			canonical[key] = _decimal_text(value)
-		elif isinstance(value, str):
-			canonical[key] = value.strip()
-		else:
-			canonical[key] = value
-	return canonical
+def _reference_sale_item(item, override_rate):
+	row = {key: item[key] for key in ("item_code", "uom")}
+	row["qty"] = _decimal_text(item["qty"])
+	if override_rate:
+		row["rate"] = _decimal_text(item["rate"]) if item.get("rate") is not None else None
+	return row
 
 
 def ideal_sale_fingerprint(**parts) -> str:
@@ -65,7 +50,7 @@ def ideal_sale_fingerprint(**parts) -> str:
 	canonical = {}
 	for key, value in sorted(parts.items()):
 		if key == "items":
-			canonical[key] = [_canonical_item_exact(item) for item in (value or [])]
+			canonical[key] = [_reference_sale_item(item, parts["override_rate"]) for item in (value or [])]
 		elif value is None:
 			canonical[key] = None
 		elif isinstance(value, str):
@@ -84,13 +69,13 @@ class IdealSaleFingerprintWorld(_StatelessWorld):
 class RealSaleFingerprintWorld(_StatelessWorld):
 	def fingerprint(self, **parts) -> str:
 		payloads = _load_khitmee("khitmee_ops.api.payloads")
-		return payloads.request_fingerprint(**parts)
+		return payloads.sale_fingerprint(**parts)
 
 
 class OverrideRateOmissionFingerprintWorld(_StatelessWorld):
 	def fingerprint(self, **parts) -> str:
 		parts = dict(parts)
-		parts.pop("override_rate", None)
+		parts["override_rate"] = False
 		return ideal_sale_fingerprint(**parts)
 
 
@@ -99,7 +84,7 @@ class SortedRowFloatQtyFingerprintWorld(_StatelessWorld):
 		parts = dict(parts)
 		rows = []
 		for item in parts.get("items") or []:
-			row = _canonical_item_exact(item)
+			row = _reference_sale_item(item, parts["override_rate"])
 			row["qty"] = float(row["qty"])
 			rows.append(row)
 		rows.sort(key=lambda row: (str(row.get("item_code") or ""), str(row.get("uom") or ""), row["qty"]))
