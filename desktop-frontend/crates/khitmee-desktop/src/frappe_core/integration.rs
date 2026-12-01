@@ -9,6 +9,7 @@ use crate::frappe_report::export::ExportFormat;
 use crate::frappe_report::ReportController;
 use crate::frappe_views::{CalendarMode, FrappeViewMode, FrappeViewsController};
 use crate::frappe_workspace::{WorkspaceController, WorkspaceNavigationTarget};
+use crate::runtime::{spawn_erp, RouteGeneration};
 use crate::frappe_write::{
     CommentAssignState, ConfirmActionKind, ConfirmedActionOutcome, DialogFieldSpec,
     FrappeWriteController,
@@ -16,12 +17,31 @@ use crate::frappe_write::{
 use crate::*;
 use chrono::Local;
 use khitmee_erp::report::ReportBuilderRequest;
-use khitmee_erp::workspace::SessionInfo;
-use khitmee_erp::ErpClient;
-use slint::{ComponentHandle, SharedString};
+use khitmee_erp::workspace::{SessionInfo, WorkspacePage, WorkspaceSidebarItem};
+use khitmee_erp::{friendly_message, ErpClient};
+use slint::{ComponentHandle, SharedString, Timer, TimerMode};
 use std::cell::RefCell;
 use std::env;
 use std::rc::Rc;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::Duration;
+
+enum WorkspaceAsyncMessage {
+    Login {
+        generation: u64,
+        username: String,
+        remember_server: bool,
+        result: Result<(ErpClient, SessionInfo), String>,
+    },
+    Sidebar {
+        generation: u64,
+        result: Result<Vec<WorkspaceSidebarItem>, String>,
+    },
+    WorkspacePage {
+        generation: u64,
+        result: Result<WorkspacePage, String>,
+    },
+}
 
 pub struct FullDeskControllers {
     pub workspace: WorkspaceController,
@@ -30,11 +50,17 @@ pub struct FullDeskControllers {
     pub views: FrappeViewsController,
     pub active_doctype: String,
     pub active_document: String,
+    login_generation: RouteGeneration,
+    workspace_generation: RouteGeneration,
+    workspace_async_tx: Sender<WorkspaceAsyncMessage>,
+    workspace_async_rx: RefCell<Option<Receiver<WorkspaceAsyncMessage>>>,
+    workspace_async_timer: Option<Timer>,
 }
 
 impl FullDeskControllers {
     pub fn new(default_server_url: &str) -> Self {
         let today = Local::now().date_naive();
+        let (workspace_async_tx, workspace_async_rx) = mpsc::channel();
         Self {
             workspace: WorkspaceController::new(default_server_url),
             report: ReportController::new("MMK"),
@@ -42,6 +68,11 @@ impl FullDeskControllers {
             views: FrappeViewsController::new("Sales Invoice", today),
             active_doctype: "Sales Invoice".to_owned(),
             active_document: String::new(),
+            login_generation: RouteGeneration::default(),
+            workspace_generation: RouteGeneration::default(),
+            workspace_async_tx,
+            workspace_async_rx: RefCell::new(Some(workspace_async_rx)),
+            workspace_async_timer: None,
         }
     }
 }
@@ -54,6 +85,194 @@ fn active_client(state: &mut PilotState, desk: &FullDeskControllers) -> Option<E
         return Some(client.clone());
     }
     live_erp_client(state)
+}
+
+
+fn start_login_async(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>) -> Result<(), String> {
+    let (server_url, username, password, remember_server, generation, tx) = {
+        let mut desk_ref = desk.borrow_mut();
+        let (server_url, username, password) = desk_ref.workspace.begin_login()?;
+        let remember_server = desk_ref.workspace.login.remember_server;
+        let generation = desk_ref.login_generation.bump();
+        (
+            server_url,
+            username,
+            password,
+            remember_server,
+            generation,
+            desk_ref.workspace_async_tx.clone(),
+        )
+    };
+    let job_username = username.clone();
+    sync_login_to_ui(app, &desk.borrow());
+    spawn_erp(
+        app.as_weak(),
+        move || {
+            ErpClient::login_with_session(&server_url, &job_username, &password)
+                .map_err(|err| friendly_message(err.as_ref()))
+        },
+        move |_app, result| {
+            let _ = tx.send(WorkspaceAsyncMessage::Login {
+                generation,
+                username,
+                remember_server,
+                result,
+            });
+        },
+    );
+    Ok(())
+}
+
+fn start_sidebar_async(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>) -> Result<(), String> {
+    let (client, generation, tx) = {
+        let mut desk_ref = desk.borrow_mut();
+        let client = desk_ref.workspace.begin_load_sidebar()?;
+        let generation = desk_ref.workspace_generation.bump();
+        (client, generation, desk_ref.workspace_async_tx.clone())
+    };
+    sync_workspace_to_ui(app, &desk.borrow());
+    spawn_erp(
+        app.as_weak(),
+        move || {
+            client
+                .workspace_sidebar_items()
+                .map_err(|err| friendly_message(err.as_ref()))
+        },
+        move |_app, result| {
+            let _ = tx.send(WorkspaceAsyncMessage::Sidebar { generation, result });
+        },
+    );
+    Ok(())
+}
+
+fn start_workspace_page_async(
+    app: &AppWindow,
+    desk: &Rc<RefCell<FullDeskControllers>>,
+    workspace_name: &str,
+) -> Result<(), String> {
+    let (client, generation, tx) = {
+        let mut desk_ref = desk.borrow_mut();
+        let client = desk_ref.workspace.begin_select_workspace()?;
+        let generation = desk_ref.workspace_generation.bump();
+        (client, generation, desk_ref.workspace_async_tx.clone())
+    };
+    let workspace_name = workspace_name.to_owned();
+    sync_workspace_to_ui(app, &desk.borrow());
+    spawn_erp(
+        app.as_weak(),
+        move || {
+            client
+                .workspace_desktop_page(&workspace_name)
+                .map(|mut page| {
+                    WorkspaceController::hydrate_workspace_page(&client, &mut page);
+                    page
+                })
+                .map_err(|err| friendly_message(err.as_ref()))
+        },
+        move |_app, result| {
+            let _ = tx.send(WorkspaceAsyncMessage::WorkspacePage { generation, result });
+        },
+    );
+    Ok(())
+}
+
+fn handle_workspace_async_message(
+    app: &AppWindow,
+    state: &Rc<RefCell<PilotState>>,
+    desk: &Rc<RefCell<FullDeskControllers>>,
+    message: WorkspaceAsyncMessage,
+) {
+    match message {
+        WorkspaceAsyncMessage::Login {
+            generation,
+            username,
+            remember_server,
+            result,
+        } => {
+            let outcome = {
+                let mut desk_ref = desk.borrow_mut();
+                if !desk_ref.login_generation.is_current(generation) {
+                    return;
+                }
+                let outcome = desk_ref
+                    .workspace
+                    .finish_login(result, &username, remember_server);
+                sync_login_to_ui(app, &desk_ref);
+                outcome
+            };
+            if outcome.is_ok() {
+                if let Some(client) = desk.borrow().workspace.client().cloned() {
+                    state.borrow_mut().erp_client = Some(client);
+                }
+                app.set_current_screen(9);
+                let _ = start_sidebar_async(app, desk);
+                sync_workspace_to_ui(app, &desk.borrow());
+            } else {
+                app.set_current_screen(8);
+            }
+        }
+        WorkspaceAsyncMessage::Sidebar { generation, result } => {
+            let outcome = {
+                let mut desk_ref = desk.borrow_mut();
+                if !desk_ref.workspace_generation.is_current(generation) {
+                    return;
+                }
+                let outcome = desk_ref.workspace.finish_load_sidebar(result);
+                sync_workspace_to_ui(app, &desk_ref);
+                outcome
+            };
+            if outcome.is_ok() {
+                let active = desk.borrow().workspace.workspace.active_workspace.clone();
+                if !active.is_empty() {
+                    let _ = start_workspace_page_async(app, desk, &active);
+                    sync_workspace_to_ui(app, &desk.borrow());
+                }
+            }
+        }
+        WorkspaceAsyncMessage::WorkspacePage { generation, result } => {
+            let mut desk_ref = desk.borrow_mut();
+            if !desk_ref.workspace_generation.is_current(generation) {
+                return;
+            }
+            let _ = desk_ref.workspace.finish_select_workspace(result);
+            sync_workspace_to_ui(app, &desk_ref);
+            sync_awesomebar_to_ui(app, &desk_ref);
+        }
+    }
+}
+
+fn install_workspace_async_pump(
+    app: &AppWindow,
+    state: &Rc<RefCell<PilotState>>,
+    desk: &Rc<RefCell<FullDeskControllers>>,
+) {
+    let receiver = desk
+        .borrow_mut()
+        .workspace_async_rx
+        .borrow_mut()
+        .take();
+    let Some(receiver) = receiver else {
+        return;
+    };
+    let timer = Timer::default();
+    timer.start(
+        TimerMode::Repeated,
+        Duration::from_millis(30),
+        {
+            let app = app.as_weak();
+            let state = state.clone();
+            let desk = desk.clone();
+            move || {
+                while let Ok(message) = receiver.try_recv() {
+                    let Some(app) = app.upgrade() else {
+                        return;
+                    };
+                    handle_workspace_async_message(&app, &state, &desk, message);
+                }
+            }
+        },
+    );
+    desk.borrow_mut().workspace_async_timer = Some(timer);
 }
 
 pub fn sync_login_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
@@ -631,6 +850,7 @@ pub fn resolve_initial_screen_and_bootstrap(
     state: &Rc<RefCell<PilotState>>,
     desk: &Rc<RefCell<FullDeskControllers>>,
 ) -> i32 {
+    install_workspace_async_pump(app, state, desk);
     let explicit = env::var("KHITMEE_INITIAL_SCREEN").ok();
     let has_warehouse = env::var("KHITMEE_ERP_WAREHOUSE").is_ok();
     let env_url = env::var("KHITMEE_ERP_URL").ok().filter(|s| !s.trim().is_empty());
@@ -671,6 +891,7 @@ pub fn resolve_initial_screen_and_bootstrap(
         _ => 0,
     };
 
+    let mut auto_login_pending = false;
     {
         let mut desk_ref = desk.borrow_mut();
         if let Some(url) = env_url.clone() {
@@ -702,14 +923,11 @@ pub fn resolve_initial_screen_and_bootstrap(
                     },
                 );
             } else if env_user.is_some() && env_pass.is_some() {
-                let _ = desk_ref.workspace.submit_login();
-                if let Some(c) = desk_ref.workspace.client().cloned() {
-                    state_ref.erp_client = Some(c);
-                }
+                auto_login_pending = true;
             }
             // Never render the desk as an anonymous "Guest" with empty data: if auto-login
-            // failed, land on the login screen so the error is visible.
-            if desk_ref.workspace.client().is_none() {
+            // is not in flight and no client exists, land on the login screen.
+            if desk_ref.workspace.client().is_none() && !auto_login_pending {
                 if desk_ref.workspace.login.error_message.is_empty() {
                     desk_ref.workspace.login.error_message =
                         "Sign in to load ERPNext data".to_owned();
@@ -726,17 +944,17 @@ pub fn resolve_initial_screen_and_bootstrap(
         sync_views_to_ui(app, &desk_ref);
     }
 
+    if auto_login_pending && start_login_async(app, desk).is_err() {
+        screen = 8;
+    }
+    if screen == 9 && desk.borrow().workspace.client().is_some() {
+        let _ = start_sidebar_async(app, desk);
+    }
+
     let mut state_ref = state.borrow_mut();
     let mut desk_ref = desk.borrow_mut();
     match screen {
-        9 => {
-            let _ = desk_ref.workspace.load_sidebar();
-            if !desk_ref.workspace.workspace.active_workspace.is_empty() {
-                let active = desk_ref.workspace.workspace.active_workspace.clone();
-                let _ = desk_ref.workspace.select_workspace(&active);
-            }
-            sync_workspace_to_ui(app, &desk_ref);
-        }
+        9 => {}
         10 => {
             let report_name = env::var("KHITMEE_REPORT_NAME")
                 .ok()
@@ -857,9 +1075,7 @@ pub fn bind_full_desk_callbacks(
         let desk = desk.clone();
         move |name| {
             let app = app.unwrap();
-            let mut desk_ref = desk.borrow_mut();
-            let _ = desk_ref.workspace.select_workspace(name.as_str());
-            sync_workspace_to_ui(&app, &desk_ref);
+            let _ = start_workspace_page_async(&app, &desk, name.as_str());
         }
     });
     app.on_workspace_refresh_clicked({
@@ -867,9 +1083,21 @@ pub fn bind_full_desk_callbacks(
         let desk = desk.clone();
         move || {
             let app = app.unwrap();
-            let mut desk_ref = desk.borrow_mut();
-            let _ = desk_ref.workspace.refresh_current_workspace();
-            sync_workspace_to_ui(&app, &desk_ref);
+            let target = {
+                let desk_ref = desk.borrow();
+                if desk_ref.workspace.workspace.active_workspace.is_empty() {
+                    desk_ref
+                        .workspace
+                        .workspace
+                        .sidebar_items
+                        .first()
+                        .map(|ws| ws.name.clone())
+                        .unwrap_or_else(|| "Home".to_owned())
+                } else {
+                    desk_ref.workspace.workspace.active_workspace.clone()
+                }
+            };
+            let _ = start_workspace_page_async(&app, &desk, &target);
         }
     });
     app.on_workspace_logout_clicked({
