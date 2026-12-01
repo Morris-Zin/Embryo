@@ -4,13 +4,14 @@ import json
 import sys
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from probe_combined_cashier import ResolverSnapshot, read_bins
 from probe_compiled_fields import normalization_dispatcher
+from probe_deferred_series import DeferredSeriesUnsupported, measure_series
 from probe_item_document_batch import ItemDocumentReads, group_children
 from probe_ordered_stock_locks import OrderedReads, batch_input
 from probe_packing_bundle_reads import packing_read_scope
@@ -22,6 +23,87 @@ from probe_projected_bin_reads import (
 )
 from probe_serial_batch_flags import serial_flag_scope
 from probe_sql_read_template import BoundRead, compile_template, lookup_shape
+
+
+@given(
+    counter=st.integers(0, 100_000),
+    concurrent_commits=st.integers(0, 3),
+    dependent=st.sampled_from(("write", "read", "locking-read", "insert", "commit")),
+)
+def test_series_fence_preserves_native_allocation_before_dependent_work(counter, concurrent_commits, dependent):
+    events = []
+
+    def getseries(key, digits):
+        assert key == "SINV-"
+        events.append("allocate")
+        return f"{counter + concurrent_commits + 1:0{digits}d}"
+
+    naming = SimpleNamespace(getseries=getseries)
+
+    class Document:
+        doctype = "Sales Invoice"
+
+        def __init__(self):
+            self.flags = {"khitmee_stock_prelocked": True}
+
+        def set_new_name(self):
+            self.name = "SINV-" + naming.getseries("SINV-", 5)
+
+        def db_insert(self):
+            events.append("insert")
+
+    db = SimpleNamespace(
+        sql=lambda *args: [(counter,)],
+        execute_query=lambda query, values: events.append("execute"),
+        begin=Mock(),
+        commit=lambda: events.append("commit"),
+        rollback=lambda: events.append("rollback"),
+    )
+    frappe = SimpleNamespace(
+        local=SimpleNamespace(db=db, site="bench-loadtest.localhost"),
+        conf=SimpleNamespace(db_host="db"),
+    )
+    modules = {
+        "frappe.model": SimpleNamespace(naming=naming),
+        "frappe.model.document": SimpleNamespace(Document=Document),
+    }
+    observations = {}
+    doc = Document()
+
+    def first_dependent_operation():
+        if dependent == "write":
+            db.execute_query("DELETE FROM `tabSales Invoice Advance` WHERE parent = %s", (doc.name,))
+        elif dependent == "read":
+            db.execute_query("SELECT name FROM `tabSales Invoice` WHERE name = %s", (doc.name,))
+        elif dependent == "locking-read":
+            db.execute_query("SELECT name FROM `tabItem` WHERE name = %s FOR UPDATE", ("item",))
+        elif dependent == "insert":
+            doc.db_insert()
+        else:
+            db.commit()
+
+    with patch.dict(sys.modules, modules), measure_series(
+        frappe, defer=True, observations=observations, fence_on_first_effect=True
+    ):
+        doc.set_new_name()
+        db.execute_query("SELECT name FROM `tabItem` WHERE name = %s", ("item",))
+        assert events == ["execute"]
+        if concurrent_commits or dependent == "commit":
+            with pytest.raises(DeferredSeriesUnsupported):
+                first_dependent_operation()
+        else:
+            first_dependent_operation()
+
+    assert observations["validation_reads"] == 1
+    if dependent == "commit":
+        assert events == ["execute"]
+    elif concurrent_commits:
+        assert events == ["execute", "allocate"]
+    else:
+        effect = "insert" if dependent == "insert" else "execute"
+        assert events == ["execute", "allocate", effect]
+    db.rollback()
+    assert events[-1] == "rollback"
 
 
 @given(
