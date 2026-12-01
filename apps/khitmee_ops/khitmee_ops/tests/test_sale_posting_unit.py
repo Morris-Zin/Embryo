@@ -68,6 +68,73 @@ class TestSalePosting(unittest.TestCase):
 			)
 		prepare.assert_not_called()
 
+	def test_historical_sale_binding_replays_only_matching_invoice_lines(self):
+		first = {"item_code": "A", "qty": 0.005, "uom": "Kg", "rate": 10.1234}
+		second = {"item_code": "B", "qty": 2, "uom": None, "rate": None}
+		for route in ("sync", "sync after contention", "background"):
+			background = route == "background"
+			contended = route == "sync after contention"
+			tail = [second] * 98 if background else []
+			original = [first, second, *tail]
+			invoice = SimpleNamespace(
+				doctype="Sales Invoice", name="SI-ORIGINAL", currency="KWD",
+				items=[SimpleNamespace(**dict(first, rate=10.123))]
+				+ [SimpleNamespace(**dict(row, uom="Nos", rate=5)) for row in [second, *tail]],
+			)
+			parts = dict(customer="C", warehouse="W", price_list="PL", payment_mode=None, items=original)
+			legacy = vouchers.request_fingerprint(**parts)
+			current = vouchers.sale_fingerprint(**parts, override_rate=True)
+			for digest, rows, matches in (
+				(legacy, original, True),
+				(legacy, [second, first, *tail], False),
+				(legacy, [dict(first, rate=10.124), second, *tail], False),
+				(current, original, True),
+				(current, [second, first, *tail], False),
+				(current, [dict(first, rate=10.123), second, *tail], False),
+			):
+				binding = test_vouchers_unit.AttrDict(
+					request_fingerprint=digest, reference_doctype=invoice.doctype, reference_name=invoice.name,
+				)
+				with (
+					self.subTest(route=route, legacy=digest == legacy, first_row=rows[0]),
+					patch.object(sale_posting, "_verify_actor"),
+					patch.object(sale_posting, "request_for_key", return_value=None),
+					patch.object(sale_posting, "enabled", return_value=background),
+					patch.object(sale_posting, "_response") as response,
+					patch.object(vouchers, "_check_sale_permissions"),
+					patch.object(vouchers, "_check_voucher_read_permission"),
+					patch.object(vouchers, "_prepare_sale_metadata"),
+					patch.object(vouchers, "stock_attempt_pending", return_value=True),
+					patch.object(vouchers, "_acquire_idempotency_lock", return_value=None),
+					patch.object(vouchers, "_lookup_idempotency", return_value=binding,
+						side_effect=[None, binding] if contended else None),
+					patch.object(vouchers, "_load_idempotent_document", return_value=invoice) as load,
+					patch.object(vouchers, "_sales_invoice_rate_precision", return_value=3) as precision,
+					patch.object(vouchers, "_sale_response", return_value={"voucher_no": invoice.name}) as receipt,
+				):
+					def submit():
+						return vouchers.submit_sale("same", "W", "C", "PL", json.dumps(rows), override_rate=True)
+
+					if matches:
+						self.assertEqual(submit(), {"voucher_no": invoice.name})
+						receipt.assert_called_once_with(invoice, "voucher")
+						response.assert_not_called()
+					elif background:
+						self.assertEqual(submit()["error"]["code"], "idempotency_conflict")
+						response.assert_called_once_with(409)
+					else:
+						with self.assertRaisesRegex(vouchers.frappe.ValidationError, "different request payload"):
+							submit()
+					if not matches:
+						receipt.assert_not_called()
+					if digest == legacy or matches:
+						load.assert_called_once()
+						self.assertEqual(load.call_args.kwargs.get("for_update", False), contended)
+					else:
+						load.assert_not_called()
+					if digest == current:
+						precision.assert_not_called()
+
 	def test_conflicting_queue_replay_without_original_terms_is_rejected(self):
 		row = SimpleNamespace(request_fingerprint="same", payload_fingerprint="original")
 		sale = {"items": [{"item_code": "SKU"}], "override_rate": False}
@@ -131,7 +198,7 @@ class TestSalePosting(unittest.TestCase):
 				patch.object(vouchers, "_lookup_idempotency", side_effect=[None, binding]),
 				patch.object(vouchers, "_acquire_idempotency_lock", return_value=acquire),
 				patch.object(vouchers, "_reserve_idempotency_key", return_value=False),
-				patch.object(vouchers, "_verify_replay"),
+				patch.object(vouchers, "_verify_replay", return_value=False),
 				patch.object(vouchers, "_load_idempotent_document", return_value=doc) as load,
 				patch.object(vouchers, "_create_sales_invoice") as create,
 				patch.object(vouchers, "_sale_response", return_value={"voucher_no": doc.name}),
