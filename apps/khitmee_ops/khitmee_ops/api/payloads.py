@@ -51,8 +51,7 @@ def request_fingerprint(**parts):
 	"""SHA-256 fingerprint of the canonical normalized voucher request payload.
 
 	Callers pass the normalized request pieces (customer, warehouses, transfer_mode,
-	outgoing_stock_entry, payment_mode, items) as keyword arguments. Rates, printer
-	settings and other non-material fields are deliberately excluded by the callers.
+	outgoing_stock_entry, payment_mode, items) as keyword arguments. Transfers and historical sales use this unordered format.
 	"""
 	canonical = {}
 	for key, value in sorted(parts.items()):
@@ -69,6 +68,22 @@ def request_fingerprint(**parts):
 			canonical[key] = value
 	serialized = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
 	return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+
+def sale_fingerprint(*, customer, warehouse, price_list, payment_mode, override_rate, items):
+	"""Hash the ordered, validated inputs that can change the posted Sales Invoice."""
+	rows = []
+	for item in items:
+		row = _canonical_item(item)
+		if override_rate:
+			rate = item.get("rate")
+			# + 0.0 folds -0.0 into 0.0: "-0.00" and 0 post the same invoice rate.
+			row["rate"] = float(rate) + 0.0 if rate is not None else None
+		rows.append(row)
+	return request_fingerprint(
+		customer=customer, warehouse=warehouse, price_list=price_list, payment_mode=payment_mode,
+		override_rate=override_rate, ordered_items=rows,
+	)
 
 
 def _qty(value):
