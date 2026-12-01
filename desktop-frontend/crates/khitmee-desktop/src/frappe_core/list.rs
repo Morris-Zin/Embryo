@@ -931,9 +931,9 @@ pub(crate) fn frappe_list_definition(meta: &serde_json::Value) -> Vec<(String, S
 
 
 
-pub(crate) fn show_frappe_browser(app: &AppWindow, state: &mut PilotState) {
+pub(crate) fn prepare_frappe_browser(app: &AppWindow, state: &mut PilotState) -> i32 {
     refresh_frappe_list(app, state);
-    app.set_current_screen(if frappe_state_is_tree(state) { 7 } else { 5 });
+    if frappe_state_is_tree(state) { 7 } else { 5 }
 }
 
 pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {

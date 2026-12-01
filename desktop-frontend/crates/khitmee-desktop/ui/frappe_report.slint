@@ -855,6 +855,7 @@ export component FrappeReportPanel inherits Rectangle {
 }
 
 export component FrappeReportView inherits Rectangle {
+    in property <bool> embedded: false;
     in property <string> module-title: "Reports";
     in property <string> report-name: "Report";
     in property <string> report-type: "Query Report";
@@ -892,6 +893,7 @@ export component FrappeReportView inherits Rectangle {
     callback cell-link-clicked(string, string);
 
     FrappeShell {
+        embedded: root.embedded;
         width: root.width;
         height: root.height;
         module-title: root.module-title;

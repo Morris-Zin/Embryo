@@ -280,7 +280,8 @@ fn main() -> Result<(), slint::PlatformError> {
         .unwrap_or_else(|| "http://127.0.0.1:18086".to_owned());
     let desk = Rc::new(RefCell::new(FullDeskControllers::new(&default_server_url)));
     let initial_screen = resolve_initial_screen_and_bootstrap(&app, &state, &desk);
-    app.set_current_screen(initial_screen);
+    let initial_route = desk.borrow().router.current().clone();
+    apply_router_route(&app, &initial_route, false, false);
     bind_full_desk_callbacks(&app, &state, &desk);
     if initial_screen == 2 {
         let mut state_ref = state.borrow_mut();
@@ -302,16 +303,17 @@ fn main() -> Result<(), slint::PlatformError> {
             refresh_invoice_detail(&app, &mut state_ref, &invoice_name);
         }
     }
-    if initial_screen == 5 {
+    if initial_screen == 5 || initial_screen == 7 {
         let mut state_ref = state.borrow_mut();
-        show_frappe_browser(&app, &mut state_ref);
+        let mut desk_ref = desk.borrow_mut();
+        navigate_frappe_browser(&app, &mut state_ref, &mut desk_ref);
     }
     if initial_screen == 6 {
         let mut state_ref = state.borrow_mut();
-        if let Ok(document_name) = env::var("KHITMEE_FRAPPE_DOC") {
+        if let Some(document_name) = configured_document_override() {
             refresh_frappe_form(&app, &mut state_ref, &document_name);
         } else {
-            app.set_status_text("Original Frappe form requires KHITMEE_FRAPPE_DOC".into());
+            app.set_status_text("Original Frappe form requires KHITMEE_FRAPPE_DOCUMENT".into());
         }
     }
     app.set_search_results(search_model(&state.borrow().catalog, "retail"));
@@ -727,11 +729,13 @@ fn main() -> Result<(), slint::PlatformError> {
     app.on_invoice_open({
         let app = app.as_weak();
         let state = state.clone();
+        let desk = desk.clone();
         move |invoice_name| {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             refresh_invoice_detail(&app, &mut state, invoice_name.as_str());
-            app.set_current_screen(3);
+            let mut desk_ref = desk.borrow_mut();
+            navigate_route(&app, &mut state, &mut desk_ref, Route::Counter(3));
         }
     });
 
@@ -875,6 +879,7 @@ fn main() -> Result<(), slint::PlatformError> {
     app.on_frappe_nav_selected({
         let app = app.as_weak();
         let state = state.clone();
+        let desk = desk.clone();
         move |index| {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
@@ -894,7 +899,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 state.frappe_sort_field.clear();
                 state.frappe_sort_ascending = false;
                 state.frappe_limit = 20;
-                show_frappe_browser(&app, &mut state);
+                let mut desk_ref = desk.borrow_mut();
+                navigate_frappe_browser(&app, &mut state, &mut desk_ref);
             }
         }
     });
@@ -1019,6 +1025,7 @@ fn main() -> Result<(), slint::PlatformError> {
     app.on_frappe_add_clicked({
         let app = app.as_weak();
         let state = state.clone();
+        let desk = desk.clone();
         move || {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
@@ -1030,8 +1037,14 @@ fn main() -> Result<(), slint::PlatformError> {
             }));
             state.frappe_form_dirty = true;
             state.frappe_active_tab = 0;
-            app.set_current_screen(6);
             refresh_frappe_form(&app, &mut state, "");
+            let mut desk_ref = desk.borrow_mut();
+            navigate_route(
+                &app,
+                &mut state,
+                &mut desk_ref,
+                Route::NewForm { doctype },
+            );
         }
     });
 
@@ -1108,6 +1121,7 @@ fn main() -> Result<(), slint::PlatformError> {
     app.on_frappe_open_row({
         let app = app.as_weak();
         let state = state.clone();
+        let desk = desk.clone();
         move |name| {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
@@ -1115,8 +1129,18 @@ fn main() -> Result<(), slint::PlatformError> {
             state.frappe_current_document = name.to_string();
             state.frappe_current_document_payload = None;
             state.frappe_form_dirty = false;
+            let doctype = active_frappe_doctype(&state).to_owned();
             refresh_frappe_form(&app, &mut state, name.as_str());
-            app.set_current_screen(6);
+            let mut desk_ref = desk.borrow_mut();
+            navigate_route(
+                &app,
+                &mut state,
+                &mut desk_ref,
+                Route::Form {
+                    doctype,
+                    name: name.to_string(),
+                },
+            );
         }
     });
 
@@ -1134,10 +1158,12 @@ fn main() -> Result<(), slint::PlatformError> {
     app.on_frappe_back_to_list({
         let app = app.as_weak();
         let state = state.clone();
+        let desk = desk.clone();
         move || {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
-            show_frappe_browser(&app, &mut state);
+            let mut desk_ref = desk.borrow_mut();
+            navigate_frappe_browser(&app, &mut state, &mut desk_ref);
         }
     });
 
@@ -1159,6 +1185,7 @@ fn main() -> Result<(), slint::PlatformError> {
     app.on_frappe_tree_open({
         let app = app.as_weak();
         let state = state.clone();
+        let desk = desk.clone();
         move |name| {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
@@ -1166,8 +1193,18 @@ fn main() -> Result<(), slint::PlatformError> {
             state.frappe_current_document = name.to_string();
             state.frappe_current_document_payload = None;
             state.frappe_form_dirty = false;
+            let doctype = active_frappe_doctype(&state).to_owned();
             refresh_frappe_form(&app, &mut state, name.as_str());
-            app.set_current_screen(6);
+            let mut desk_ref = desk.borrow_mut();
+            navigate_route(
+                &app,
+                &mut state,
+                &mut desk_ref,
+                Route::Form {
+                    doctype,
+                    name: name.to_string(),
+                },
+            );
         }
     });
 
