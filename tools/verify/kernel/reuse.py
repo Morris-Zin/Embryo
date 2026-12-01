@@ -77,6 +77,23 @@ class MemoryStore:
 		self.results[key_digest] = result
 
 
+def law_key_digest(spec: LawSpec, tier: Tier, key: ReuseKey) -> str:
+	"""Bind the closed input key to one law's identity, version, namespace and tier.
+
+	Without this, two laws sharing the same closed inputs would share a store
+	entry, and one law could be handed another law's PASS.
+	"""
+
+	payload = {
+		"input_key": key.digest,
+		"law_id": spec.id,
+		"law_version": spec.version,
+		"namespace": spec.namespace,
+		"tier": Tier(tier).value,
+	}
+	return hashlib.sha256(_canonical_json_bytes(payload)).hexdigest()
+
+
 def reuse_or_run(
 	spec: LawSpec,
 	tier: Tier,
@@ -94,9 +111,13 @@ def reuse_or_run(
 	if not reuse_eligible(spec, tier):
 		return run()
 
-	key_digest = key.digest
+	key_digest = law_key_digest(spec, tier, key)
 	cached = store.get(key_digest)
-	if cached is not None and cached.outcome is Outcome.PASS:
+	if (
+		cached is not None
+		and cached.outcome is Outcome.PASS
+		and cached.law_id in (spec.id, spec.qualified_id)
+	):
 		return replace(cached, fresh=False)
 
 	result = run()

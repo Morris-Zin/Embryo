@@ -16,6 +16,7 @@ from verify.kernel.model import LawKind, LawResult, LawSpec, Outcome, Tier
 from verify.kernel.reuse import (
 	MemoryStore,
 	ReuseKey,
+	law_key_digest,
 	order_by_trace,
 	reuse_eligible,
 	reuse_or_run,
@@ -90,8 +91,9 @@ class ReuseTests(unittest.TestCase):
 
 	def test_reused_pass_is_marked_not_fresh(self):
 		key = reuse_key()
+		edit_digest = law_key_digest(law_spec(), Tier.EDIT, key)
 		cached = result()
-		store = RecordingStore({key.digest: cached})
+		store = RecordingStore({edit_digest: cached})
 		runs = []
 		returned = reuse_or_run(
 			law_spec(),
@@ -103,7 +105,7 @@ class ReuseTests(unittest.TestCase):
 		self.assertEqual([], runs)
 		self.assertFalse(returned.fresh)
 		self.assertEqual(cached.outcome, returned.outcome)
-		self.assertEqual([("get", key.digest)], store.calls)
+		self.assertEqual([("get", edit_digest)], store.calls)
 
 	def test_non_pass_results_are_never_stored_or_reused(self):
 		for outcome in Outcome:
@@ -111,6 +113,7 @@ class ReuseTests(unittest.TestCase):
 				continue
 			with self.subTest(outcome=outcome):
 				key = reuse_key()
+				edit_digest = law_key_digest(law_spec(), Tier.EDIT, key)
 				store = RecordingStore()
 				returned = reuse_or_run(
 					law_spec(),
@@ -120,9 +123,9 @@ class ReuseTests(unittest.TestCase):
 					lambda outcome=outcome: result(outcome),
 				)
 				self.assertIs(outcome, returned.outcome)
-				self.assertNotIn(("put", key.digest, outcome), store.calls)
+				self.assertNotIn(("put", edit_digest, outcome), store.calls)
 
-				seeded = RecordingStore({key.digest: result(outcome)})
+				seeded = RecordingStore({edit_digest: result(outcome)})
 				runs = []
 				returned = reuse_or_run(
 					law_spec(),
@@ -133,7 +136,7 @@ class ReuseTests(unittest.TestCase):
 				)
 				self.assertEqual(1, len(runs))
 				self.assertTrue(returned.fresh)
-				self.assertEqual([("get", key.digest)], seeded.calls)
+				self.assertEqual([("get", edit_digest)], seeded.calls)
 
 	def test_pass_result_is_stored_under_key_digest(self):
 		key = reuse_key()
@@ -141,7 +144,44 @@ class ReuseTests(unittest.TestCase):
 		fresh = result()
 		returned = reuse_or_run(law_spec(), Tier.PR, key, store, lambda: fresh)
 		self.assertIs(fresh, returned)
-		self.assertIs(fresh, store.get(key.digest))
+		self.assertIs(fresh, store.get(law_key_digest(law_spec(), Tier.PR, key)))
+
+	def test_cached_pass_for_another_law_is_never_reused(self):
+		key = reuse_key()
+		other = law_spec(id="test.other")
+		store = MemoryStore()
+		reuse_or_run(other, Tier.EDIT, key, store, lambda: LawResult(law_id="test.other", outcome=Outcome.PASS))
+		runs = []
+		returned = reuse_or_run(
+			law_spec(),
+			Tier.EDIT,
+			key,
+			store,
+			lambda: runs.append(1) or result(Outcome.FAIL),
+		)
+		self.assertEqual([1], runs)
+		self.assertIs(Outcome.FAIL, returned.outcome)
+
+	def test_law_key_digest_binds_id_version_namespace_and_tier(self):
+		key = reuse_key()
+		base = law_key_digest(law_spec(), Tier.EDIT, key)
+		variants = (
+			law_key_digest(law_spec(id="test.other"), Tier.EDIT, key),
+			law_key_digest(law_spec(version=2), Tier.EDIT, key),
+			law_key_digest(law_spec(namespace="candidate:pr1"), Tier.EDIT, key),
+			law_key_digest(law_spec(), Tier.PR, key),
+		)
+		for variant in variants:
+			self.assertNotEqual(base, variant)
+
+	def test_cached_pass_with_mismatched_law_id_is_a_miss(self):
+		key = reuse_key()
+		spec = law_spec()
+		store = MemoryStore()
+		store.put(law_key_digest(spec, Tier.EDIT, key), LawResult(law_id="test.other", outcome=Outcome.PASS))
+		runs = []
+		reuse_or_run(spec, Tier.EDIT, key, store, lambda: runs.append(1) or result())
+		self.assertEqual([1], runs)
 
 	def test_reuse_key_digest_changes_when_any_single_field_changes(self):
 		base = reuse_key()
