@@ -10,7 +10,18 @@ exec 9>"$state/setup.lock"
 flock 9
 
 site=verify-e1.localhost
-app_digest=6d709bab3a2c891dc27f6ee9d2f0d93d814647313e2f37428a8693aa38a44ad2
+tree_digest() {
+    (cd -- "$1" && find . -type f ! -name '*.pyc' -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum)
+}
+if [[ ${VERIFY_APP_FROM_CHECKOUT:-0} == 1 ]]; then
+    # Verify the app code under review (this checkout), not the perf snapshot.
+    # The digest is computed, not pinned: the checkout is the thing being judged.
+    VERIFY_APP_SOURCE=$(cd -- "$bench_dir/../../../apps/khitmee_ops" && pwd)
+    app_digest=$(tree_digest "$VERIFY_APP_SOURCE")
+    app_digest=${app_digest%% *}
+else
+    app_digest=6d709bab3a2c891dc27f6ee9d2f0d93d814647313e2f37428a8693aa38a44ad2
+fi
 app_dir="$state/app-$app_digest/khitmee_ops"
 if [[ ! -d "$app_dir" ]]; then
     source_dir=${VERIFY_APP_SOURCE:-/srv/khitmee-perf/apps/khitmee_ops}
@@ -73,15 +84,21 @@ mv -T "$env_file.new" "$env_file"
 compose=(docker compose --project-name khitmee-verify --env-file "$env_file" -f "$bench_dir/compose.verify.yml")
 "${compose[@]}" up -d --wait db redis-cache redis-queue
 
-"${compose[@]}" run --rm --no-deps -T bench bash -se -- "$site" <<'BENCH'
+"${compose[@]}" run --rm --no-deps -T bench bash -se -- "$site" "$app_digest" <<'BENCH'
 site=$1
+app_digest=$2
 mkdir -p sites/.verify
 # Shared with the live run so that setup and SQL restores cannot overlap.
 exec 9>sites/.verify/lane.lock
 flock 9
 
 if [[ -f sites/.verify/template.sql.gz && -f sites/.verify/template-ready ]]; then
-    exit 0
+    # The template is tied to the app code it was migrated with. Same app: reuse.
+    if [[ $(cat sites/.verify/template-ready) == "$app_digest" ]]; then
+        exit 0
+    fi
+    # Different app code: start from the clean template, then migrate and re-seal.
+    bench --site "$site" restore sites/.verify/template.sql.gz
 fi
 if [[ ! -f sites/.verify/deps-ready ]]; then
     env/bin/python -m pip install --disable-pip-version-check --target sites/.verify/deps \
@@ -136,7 +153,7 @@ bench_root=$PWD
 bench worker --burst --queue default,long
 bench --site "$site" backup --backup-path-db "$PWD/sites/.verify/template.sql.gz"
 (cd sites && "$bench_root/env/bin/python" "$bench_root/tools/verify/bench/seed.py" "$site" fingerprint)
-touch sites/.verify/template-ready
+printf '%s' "$app_digest" > sites/.verify/template-ready
 BENCH
 
 "${compose[@]}" up -d --wait sale-posting
