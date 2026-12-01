@@ -11,6 +11,7 @@ import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, 
 import { ReportFilterItem, ReportSummaryCard, ReportGridColumn, ReportGridRow, ReportGridCell, ReportTotalCell, FrappeReportView } from "frappe_report.slint";
 import { FrappeLinkOption, FrappeDialogField, FrappeAttachmentItem, FrappeCommentItem, FrappeAssignmentItem, FrappeLinkAutocompletePopup, FrappeQuickEntryDialog, FrappeChildRowModal, FrappeConfirmDialog, FrappeCommentAssignPanel } from "frappe_dialogs.slint";
 import { FrappeNumberCard, FrappeChartPoint, FrappeChartCard, FrappeKanbanCard, FrappeKanbanColumn, FrappeCalendarEventPill, FrappeCalendarCell, FrappePrintBlock, FrappeViewSwitcherBar, FrappeDashboardView, FrappeKanbanView, FrappeCalendarView, FrappePrintPreviewView } from "frappe_views.slint";
+import { AppShell } from "shell.slint";
 
 export struct CatalogChoice {
     item-code: string,
@@ -1387,11 +1388,11 @@ component InvoiceDetailScreen inherits Rectangle {
 }
 
 export component AppWindow inherits Window {
-    title: "Khitmee Native Counter";
+    title: root.shell-window-title;
     preferred-width: 1180px;
     preferred-height: 760px;
-    min-width: 1180px;
-    min-height: 760px;
+    min-width: 1024px;
+    min-height: 680px;
     background: Design.bg;
     default-font-family: Design.font-family;
 
@@ -1426,6 +1427,13 @@ export component AppWindow inherits Window {
     in-out property <length> total-qty-width: 13.359375px;
     in-out property <length> subtotal-width: 47.34375px;
     in-out property <int> current-screen: 0;
+    in property <string> shell-page-title: "Home";
+    in property <string> shell-window-title: "Khitmee ERPNext — Home";
+    in property <string> shell-breadcrumb: "Home";
+    in property <bool> shell-can-go-back: false;
+    in property <bool> shell-can-go-forward: false;
+    in-out property <bool> shell-sidebar-collapsed: false;
+    in property <bool> shell-busy: false;
     in-out property <string> fixture-note: "Fixture catalog: deterministic qualification data";
     in-out property <string> invoice-filter-text: "";
     in-out property <string> invoice-count-text: "";
@@ -1741,6 +1749,20 @@ export component AppWindow inherits Window {
     callback print-to-printer-clicked();
     callback print-refresh-clicked();
 
+    // Shell router callbacks
+    callback shell-navigate-back();
+    callback shell-navigate-forward();
+    callback shell-open-desk();
+
+    root-keys := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        KeyBinding { keys: @keys(Alt + LeftArrow); activated => { root.shell-navigate-back(); } }
+        KeyBinding { keys: @keys(Alt + RightArrow); activated => { root.shell-navigate-forward(); } }
+        KeyBinding { keys: @keys(Control + K); activated => { root.awesomebar-open-requested(); } }
+        KeyBinding { keys: @keys(Control + B); activated => { root.shell-sidebar-collapsed = !root.shell-sidebar-collapsed; } }
+        KeyBinding { keys: @keys(Control + Shift + D); activated => { root.shell-open-desk(); } }
+
     if current-screen == 0 || current-screen == 4: CounterScreen {
         width: parent.width; height: parent.height;
         sales-mode: true;
@@ -1825,7 +1847,12 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 5: FrappeListView {
-        width: parent.width; height: parent.height;
+        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 281px;
+        y: 48px;
+        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 281px;
+        height: parent.height - 48px;
+        clip: true;
+        embedded: true;
         module-title: root.frappe-module-title;
         doctype-title: root.frappe-doctype-title;
         add-label: root.frappe-add-label;
@@ -1852,7 +1879,12 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 7: FrappeTreeView {
-        width: parent.width; height: parent.height;
+        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 281px;
+        y: 48px;
+        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 281px;
+        height: parent.height - 48px;
+        clip: true;
+        embedded: true;
         module-title: root.frappe-module-title;
         tree-title: root.frappe-tree-title;
         add-label: root.frappe-add-label;
@@ -1868,7 +1900,12 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 6: FrappeFormView {
-        width: parent.width; height: parent.height;
+        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 281px;
+        y: 48px;
+        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 281px;
+        height: parent.height - 48px;
+        clip: true;
+        embedded: true;
         module-title: root.frappe-module-title;
         doctype-title: root.frappe-doctype-title;
         document-title: root.frappe-document-title;
@@ -1975,7 +2012,11 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 9: FrappeWorkspaceView {
-        width: parent.width; height: parent.height;
+        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 244px;
+        y: -4px;
+        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 244px;
+        height: parent.height + 4px;
+        clip: true;
         workspace-title: root.workspace-title;
         user-display: root.workspace-user-display;
         server-display: root.workspace-server-display;
@@ -1998,7 +2039,12 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 10: FrappeReportView {
-        width: parent.width; height: parent.height;
+        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 281px;
+        y: 48px;
+        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 281px;
+        height: parent.height - 48px;
+        clip: true;
+        embedded: true;
         module-title: root.report-module-title;
         report-name: root.report-name;
         report-type: root.report-type;
@@ -2034,7 +2080,12 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 11: FrappeDashboardView {
-        width: parent.width; height: parent.height;
+        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 281px;
+        y: 48px;
+        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 281px;
+        height: parent.height - 48px;
+        clip: true;
+        embedded: true;
         module-title: root.frappe-module-title;
         doctype-title: root.frappe-doctype-title;
         nav-items: root.frappe-nav-items;
@@ -2050,7 +2101,12 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 12: FrappeKanbanView {
-        width: parent.width; height: parent.height;
+        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 281px;
+        y: 48px;
+        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 281px;
+        height: parent.height - 48px;
+        clip: true;
+        embedded: true;
         module-title: root.frappe-module-title;
         doctype-title: root.frappe-doctype-title;
         nav-items: root.frappe-nav-items;
@@ -2069,7 +2125,12 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 13: FrappeCalendarView {
-        width: parent.width; height: parent.height;
+        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 281px;
+        y: 48px;
+        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 281px;
+        height: parent.height - 48px;
+        clip: true;
+        embedded: true;
         module-title: root.frappe-module-title;
         doctype-title: root.frappe-doctype-title;
         nav-items: root.frappe-nav-items;
@@ -2091,7 +2152,12 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 14: FrappePrintPreviewView {
-        width: parent.width; height: parent.height;
+        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 281px;
+        y: 48px;
+        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 281px;
+        height: parent.height - 48px;
+        clip: true;
+        embedded: true;
         module-title: root.frappe-module-title;
         doctype-title: root.frappe-doctype-title;
         document-name: root.frappe-document-name;
@@ -2114,6 +2180,51 @@ export component AppWindow inherits Window {
         save-pdf-clicked => { root.print-save-pdf-clicked(); }
         print-clicked => { root.print-to-printer-clicked(); }
         refresh-clicked => { root.print-refresh-clicked(); }
+    }
+
+    shell-chrome := AppShell {
+        width: parent.width;
+        height: parent.height;
+        visible: current-screen >= 5 && current-screen != 8;
+        sidebar-items: root.workspace-sidebar-items;
+        user-name: root.workspace-user-display;
+        server-url: root.workspace-server-display;
+        breadcrumb: root.shell-breadcrumb;
+        can-go-back: root.shell-can-go-back;
+        can-go-forward: root.shell-can-go-forward;
+        busy: root.shell-busy;
+        sidebar-collapsed <=> root.shell-sidebar-collapsed;
+        navigate-back => { root.shell-navigate-back(); }
+        navigate-forward => { root.shell-navigate-forward(); }
+        open-awesomebar => { root.awesomebar-open-requested(); }
+        reload => { root.workspace-refresh-clicked(); }
+        logout => { root.workspace-logout-clicked(); }
+        sidebar-selected(index) => { root.workspace-selected(root.workspace-sidebar-items[index].name); }
+    }
+
+    if current-screen <= 4: Rectangle {
+        x: parent.width - 76px;
+        y: 6px;
+        width: 64px;
+        height: 28px;
+        border-radius: 7px;
+        background: Design.surface-muted;
+        border-width: 1px;
+        border-color: Design.line;
+        accessible-role: button;
+        accessible-label: "Desk";
+        desk-touch := TouchArea { clicked => { root.shell-open-desk(); } }
+        Text {
+            width: parent.width;
+            height: parent.height;
+            text: "Desk";
+            color: Design.text-secondary;
+            font-family: Design.font-family;
+            font-size: 12px;
+            font-weight: 560;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
 
     // Floating View Switcher Bar on Frappe List screen
@@ -2233,5 +2344,6 @@ export component AppWindow inherits Window {
         activate-selected => { root.awesomebar-activate-selected(); }
         item-activated(idx) => { root.awesomebar-item-activated(idx); }
         close-requested => { root.awesomebar-close-requested(); }
+    }
     }
 }
