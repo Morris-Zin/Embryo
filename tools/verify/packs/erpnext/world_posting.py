@@ -38,6 +38,8 @@ class PostingWorld:
 
 	def reset(self) -> None:
 		self.now = 0
+		self.scheduler_online = True
+		self.queue_online = True
 		self._requests: dict[str, _Request] = {}
 		self._wakes: deque[str] = deque()
 		self.invoices: list[tuple[str, str]] = []
@@ -62,10 +64,28 @@ class PostingWorld:
 		return self._requests[key].status
 
 	def _wake(self, key: str) -> None:
-		self._wakes.append(key)
+		if self.queue_online:
+			self._wakes.append(key)
+
+	def set_queue_online(self, online: bool) -> None:
+		self.queue_online = online
+		if not online:
+			self._wakes.clear()
+
+	def take_wake(self) -> str | None:
+		return self._wakes.popleft() if self._wakes else None
 
 	def _head(self) -> tuple[str, _Request] | None:
 		return next((pair for pair in self._requests.items() if pair[1].status in {"pending", "posting"}), None)
+
+	def _dispatchable(self, row: _Request) -> bool:
+		return self.now >= row.ready_at
+
+	def scheduler_tick(self) -> None:
+		if self.scheduler_online and (head := self._head()) is not None:
+			key, row = head
+			if self._dispatchable(row):
+				self._wake(key)
 
 	def _token(self, attempt: int) -> int | None:
 		return attempt
@@ -126,3 +146,10 @@ class UnfencedClaimWorld(PostingWorld):
 
 	def _token(self, attempt: int) -> None:
 		return None
+
+
+class SkipsStaleClaimsWorld(PostingWorld):
+	"""Defect: the recovery dispatcher wakes pending requests only."""
+
+	def _dispatchable(self, row: _Request) -> bool:
+		return row.status == "pending" and super()._dispatchable(row)

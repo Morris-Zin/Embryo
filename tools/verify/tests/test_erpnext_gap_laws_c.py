@@ -12,7 +12,7 @@ from verify.kernel.canaries import CanaryCorpus, corpus_from_pack, run_canaries
 from verify.kernel.model import Outcome, Tier
 from verify.kernel.registry import Registry
 from verify.kernel.runner import run_law
-from verify.packs.erpnext.laws import lock_coordinate_completeness, posting_exactly_once
+from verify.packs.erpnext.laws import durable_posting_recovery, lock_coordinate_completeness, posting_exactly_once
 
 PACK = "verify.packs.erpnext"
 
@@ -46,6 +46,12 @@ class GapLawsTests(unittest.TestCase):
 
 	def test_posting_exactly_once_kills_claim_without_fence_token(self):
 		self.assert_canary_killed("cnr-background-claim-expiry-crash-commit", posting_exactly_once.LAW_ID)
+
+	def test_durable_posting_recovers_all_and_only_unposted_acceptances(self):
+		self.assert_law_passes(durable_posting_recovery.LAW_ID)
+
+	def test_durable_posting_recovery_kills_dispatcher_skipping_stale_claims(self):
+		self.assert_canary_killed("cnr-redis-loss-scheduler-restart", durable_posting_recovery.LAW_ID)
 
 
 if __name__ == "__main__":
