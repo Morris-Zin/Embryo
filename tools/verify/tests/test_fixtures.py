@@ -151,5 +151,32 @@ class UnregisteredTypeFixtureTests(unittest.TestCase):
 				load_fixtures(directory)
 
 
+
+class WorkerScopedFixtureTests(unittest.TestCase):
+	TAGGED = [{"__t": "dataclass", "type": "other.pack.Unregistered", "fields": {"qty": {"__t": "decimal", "value": "2"}}}]
+
+	def test_worker_decodes_only_its_own_laws_fixtures(self):
+		import tempfile
+
+		with tempfile.TemporaryDirectory() as directory:
+			other = save_fixture(directory, "other.law", 1, self.TAGGED, encoded=True)
+			mine = save_fixture(directory, "my.law", 1, (1, "x"))
+			loaded = load_fixtures(directory, law_ids={"my.law"})
+			self.assertEqual([fixture.case_id for fixture in loaded], [mine.case_id])
+			with self.assertRaises(KernelError):
+				load_fixtures(directory, law_ids={"other.law"})
+			self.assertIn(other.case_id, {fixture.case_id for fixture in load_fixtures(directory, decode_types=False)})
+
+	def test_encoded_save_keeps_tagged_dataclass_draws(self):
+		import json
+		import tempfile
+
+		with tempfile.TemporaryDirectory() as directory:
+			fixture = save_fixture(directory, "other.law", 1, self.TAGGED, encoded=True)
+			stored = json.loads((Path(directory) / f"{fixture.case_id}.json").read_text(encoding="utf-8"))
+			self.assertEqual(stored["drawn"], self.TAGGED)
+			self.assertEqual(save_fixture(directory, "other.law", 1, self.TAGGED, encoded=True), fixture)
+
+
 if __name__ == "__main__":
 	unittest.main()

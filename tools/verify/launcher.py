@@ -181,7 +181,7 @@ def judge_main(args) -> int:
 		_write_result_verdict(out_path, terminal_ids, results, tier)
 		return 0
 
-	fixtures = load_fixtures(args.fixtures)
+	fixtures = load_fixtures(args.fixtures, law_ids={spec.id for spec in registry.laws()})
 	results = run_laws(
 		registry,
 		tier,
@@ -256,7 +256,7 @@ def candidate_main(args) -> int:
 			for law_id in terminal_ids
 		)
 	else:
-		fixtures = load_fixtures(args.fixtures)
+		fixtures = load_fixtures(args.fixtures, law_ids={spec.id for spec in registry.laws()})
 		terminal_ids = required_ids
 		results = _with_detail_versions(
 			tuple(
@@ -704,7 +704,7 @@ def replay_law(
 			tier=tier,
 			seed=seed,
 			budget_s=budget_s,
-			fixtures=load_fixtures(fixtures_dir),
+			fixtures=load_fixtures(fixtures_dir, law_ids={law_id}),
 		)
 	verdict = aggregate((law_id,), (_with_evidence(result),), tier=tier)
 	return verdict, time.monotonic() - start
@@ -733,6 +733,20 @@ def manifest_digest(rev: str | None = None) -> str:
 	return manifest_from_git(REPO_ROOT, rev).digest
 
 
+def _unqualified_law_id(law_id: str) -> str:
+	"""Strip a candidate worker namespace (``candidate:<label>/``) from a law id.
+
+	Candidate law ids are run unqualified inside their worker and cannot collide
+	with base ids, so the committed fixture must use the unqualified id to be
+	replayed on the next run.
+	"""
+	if law_id.startswith(CANDIDATE_NAMESPACE_PREFIX):
+		_namespace, separator, local_id = law_id.partition("/")
+		if separator and local_id:
+			return local_id
+	return law_id
+
+
 def save_proposed_fixtures(directory: str, verdict: RunVerdict) -> tuple:
 	"""Save fixture proposals embedded in failing results' detail JSON."""
 	saved = []
@@ -751,10 +765,11 @@ def save_proposed_fixtures(directory: str, verdict: RunVerdict) -> tuple:
 		saved.append(
 			save_fixture(
 				directory,
-				payload["law_id"],
+				_unqualified_law_id(payload["law_id"]),
 				version,
 				tuple(payload["drawn"]),
 				note="proposed by verify run",
+				encoded=True,
 			)
 		)
 	return tuple(saved)

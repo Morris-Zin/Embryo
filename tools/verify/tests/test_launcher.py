@@ -431,5 +431,24 @@ class WorkerDeathTests(unittest.TestCase):
 		self.assertEqual(aggregate(("law.a",), results, tier=Tier.EDIT).exit, ExitCode.FAIL)
 
 
+
+class ProposedFixtureTests(unittest.TestCase):
+	def test_candidate_proposal_is_saved_under_the_unqualified_law_id(self):
+		from verify.kernel.fixtures import load_fixtures
+		from verify.kernel.model import LawResult, RunVerdict, Tier, Verdict
+		from verify.launcher import save_proposed_fixtures
+
+		tagged = [{"__t": "dataclass", "type": "cand.pack.Op", "fields": {"n": 1}}]
+		detail = json.dumps({"law_id": "candidate:pr7/cand.law", "drawn": tagged})
+		failing = LawResult(law_id="candidate:pr7/cand.law", outcome=Outcome.FAIL, detail=detail)
+		verdict = RunVerdict(verdict=Verdict.FAIL, tier=Tier.EDIT, exit=ExitCode.FAIL, required_ids=(), results=(), candidate_results=(failing,))
+		with tempfile.TemporaryDirectory() as directory:
+			(saved,) = save_proposed_fixtures(directory, verdict)
+			self.assertEqual(saved.law_id, "cand.law")
+			self.assertEqual(list(saved.drawn), tagged)
+			(loaded,) = load_fixtures(directory, decode_types=False)
+			self.assertEqual(loaded.law_id, "cand.law")
+
+
 if __name__ == "__main__":
 	unittest.main()
