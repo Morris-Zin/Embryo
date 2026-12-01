@@ -160,5 +160,18 @@ class CodecTests(unittest.TestCase):
 			self.assertEqual(replayed_pass.outcome, Outcome.PASS)
 
 
+
+class DatetimeFoldTests(unittest.TestCase):
+	def test_fold_survives_round_trip_and_keeps_fixture_identity_distinct(self):
+		from datetime import datetime as dt
+
+		first = dt(2026, 11, 1, 1, 30, fold=0)
+		second = dt(2026, 11, 1, 1, 30, fold=1)
+		self.assertEqual(decode(encode(second)).fold, 1)
+		self.assertEqual(decode(encode(first)).fold, 0)
+		self.assertNotEqual(encode(first), encode(second))
+		self.assertEqual(encode(first), {"__t": "datetime", "value": "2026-11-01T01:30:00"})
+
+
 if __name__ == "__main__":
 	unittest.main()

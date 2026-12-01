@@ -396,7 +396,15 @@ def _fill_worker_death(
 	results: tuple[LawResult, ...],
 	detail: str,
 ) -> tuple[LawResult, ...]:
-	completed = list(results)
+	# A worker that died, timed out or exited non-zero cannot vouch for anything it
+	# wrote: downgrade its PASS/INCONCLUSIVE rows to WORKER_DEATH, keep its failures
+	# (they are still evidence of a defect), and synthesize WORKER_DEATH for gaps.
+	completed = [
+		result
+		if result.outcome.is_failure
+		else LawResult(law_id=result.law_id, outcome=Outcome.WORKER_DEATH, detail=f"{detail}; untrusted {result.outcome.value}")
+		for result in results
+	]
 	seen = {result.law_id for result in completed}
 	for law_id in required_ids:
 		if law_id not in seen:
