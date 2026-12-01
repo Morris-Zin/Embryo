@@ -99,6 +99,12 @@ class KillMatrixTests(unittest.TestCase):
 		with self.assertRaises(KernelError):
 			assert_all_killed(matrix)
 
+	def test_json_rejects_duplicate_cell_state_key(self):
+		with self.assertRaisesRegex(KernelError, "duplicate kill matrix JSON key 'state'"):
+			KillMatrix.from_json(
+				'{"cells":[{"case_id":"case","law_id":"law","state":"error","state":"killed"}]}'
+			)
+
 	def test_compare_reports_lost_kill_as_not_clean(self):
 		key = ("case", "law")
 		base = KillMatrix({key: "killed"})
@@ -160,6 +166,31 @@ class RunCanariesTests(unittest.TestCase):
 		self.assertIn(("missing-world", "toy.double_entry"), matrix)
 		self.assertNotEqual(matrix[("missing-world", "toy.double_entry")], "killed")
 		with self.assertRaises(KernelError):
+			assert_all_killed(matrix)
+
+	def test_world_setup_errors_cannot_kill_canaries(self):
+		class BrokenConstructor:
+			def __init__(self):
+				raise RuntimeError("constructor error")
+
+		class BrokenReset:
+			def reset(self):
+				raise RuntimeError("reset error")
+
+		corpus = CanaryCorpus(
+			[
+				Canary("broken-constructor", ("toy.double_entry",), "broken.constructor", "constructor error"),
+				Canary("broken-reset", ("toy.double_entry",), "broken.reset", "reset error"),
+			]
+		)
+		self.registry.register_world("broken.constructor", BrokenConstructor)
+		self.registry.register_world("broken.reset", BrokenReset)
+
+		matrix = run_canaries(corpus, self.registry, tier=Tier.EDIT, seed=0)
+
+		self.assertEqual(matrix[("broken-constructor", "toy.double_entry")], "error")
+		self.assertEqual(matrix[("broken-reset", "toy.double_entry")], "error")
+		with self.assertRaisesRegex(KernelError, "broken-constructor, broken-reset"):
 			assert_all_killed(matrix)
 
 

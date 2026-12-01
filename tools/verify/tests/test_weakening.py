@@ -54,6 +54,21 @@ class CompareTests(unittest.TestCase):
 		)
 		self.assertFalse(report.is_clean)
 
+	def test_incomplete_states_make_either_side_fail_comparison(self):
+		key = ("case", "law")
+		completed = {key: "survived"}
+		for state in ("missing", "worker_death", "duplicate", "unknown-state"):
+			incomplete = {key: state}
+			for side, base, candidate in (
+				("base", incomplete, completed),
+				("candidate", completed, incomplete),
+			):
+				with self.subTest(side=side, state=state):
+					report = compare(base, candidate, *empty_inputs()[2:])
+
+					self.assertEqual(report.non_terminal_cells, (("case", "law", state),))
+					self.assertFalse(report.is_clean)
+
 	def test_narrowed_obligations_include_removed_laws(self):
 		report = compare(
 			{},
@@ -100,7 +115,7 @@ class CompareTests(unittest.TestCase):
 		)
 
 	def test_identical_inputs_are_clean(self):
-		matrix = {("case", "law"): "killed"}
+		matrix = {("case", "law"): "killed", ("case", "other-law"): "survived"}
 		obligations = {"law": frozenset({"class"})}
 		levels = {"law": Level.TESTED}
 		report = compare(matrix, dict(matrix), obligations, dict(obligations), levels, dict(levels))

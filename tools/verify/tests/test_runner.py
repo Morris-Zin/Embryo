@@ -5,6 +5,7 @@ import sys
 import unittest
 from dataclasses import dataclass
 from pathlib import Path
+from unittest import mock
 
 TOOLS_DIR = Path(__file__).resolve().parents[2]
 if str(TOOLS_DIR) not in sys.path:
@@ -12,6 +13,7 @@ if str(TOOLS_DIR) not in sys.path:
 
 from hypothesis import strategies as st
 
+from verify.kernel.canaries import Canary, CanaryCorpus, run_canaries
 from verify.kernel.codec import encode
 from verify.kernel.model import (
 	KernelError,
@@ -181,6 +183,81 @@ class RunnerTests(unittest.TestCase):
 		self.assertEqual(result.outcome, Outcome.FAIL)
 		self.assertEqual(json.loads(result.counterexample), [1])
 
+	def test_kernel_error_raised_by_law_body_is_a_failure(self):
+		def law(ctx):
+			raise KernelError("operation under test rejected its inputs")
+
+		spec = spec_for("law.operation", law)
+		fixture = FakeFixture("fx-operation", spec.id, 1, ())
+		for fixtures in ((), (fixture,)):
+			with self.subTest(fixtures=fixtures):
+				result = run_law(spec, FakeWorld, tier=Tier.EDIT, max_examples=1, fixtures=fixtures)
+				self.assertEqual(result.outcome, Outcome.FAIL)
+
+	def test_draw_encoding_error_cannot_kill_a_canary(self):
+		def law(ctx):
+			ctx.draw(st.just(object()))
+			ctx.check(True)
+
+		spec = spec_for("law.unsupported-draw", law)
+		result = run_law(spec, FakeWorld, tier=Tier.EDIT, max_examples=1)
+
+		self.assertEqual(result.outcome, Outcome.ERROR)
+		self.assertIn("unsupported fixture value type", result.detail)
+		self.assertIsNone(result.counterexample)
+
+		canary = Canary("unsupported-draw", (spec.id,), "defective", "")
+		registry = FakeRegistry({spec.id: spec}, {canary.world: FakeWorld})
+		matrix = run_canaries(CanaryCorpus((canary,)), registry)
+		self.assertEqual(matrix[(canary.case_id, spec.id)], "error")
+
+	def test_law_cannot_swallow_a_coverage_accounting_error(self):
+		def law(ctx):
+			try:
+				ctx.cover([])
+			except Exception:
+				pass
+			ctx.check(True)
+
+		result = run_law(spec_for("law.bad-class", law), FakeWorld, tier=Tier.EDIT, max_examples=1)
+
+		self.assertEqual(result.outcome, Outcome.ERROR)
+		self.assertIn("context coverage", result.detail)
+
+	def test_world_setup_errors_name_the_phase_for_generation_and_replay(self):
+		class BrokenReset(FakeWorld):
+			def reset(self):
+				raise RuntimeError("cannot reset")
+
+		def broken_factory():
+			raise RuntimeError("cannot construct")
+
+		def law(ctx):
+			self.fail("setup failed before the law could run")
+
+		spec = spec_for("law.setup", law)
+		fixture = FakeFixture("fx-setup", spec.id, 1, ())
+		for factory, phase in ((broken_factory, "world_factory()"), (BrokenReset, "world.reset()")):
+			for fixtures in ((), (fixture,)):
+				with self.subTest(phase=phase, fixtures=fixtures):
+					result = run_law(spec, factory, tier=Tier.EDIT, max_examples=1, fixtures=fixtures)
+
+					self.assertEqual(result.outcome, Outcome.ERROR)
+					self.assertIn(phase, result.detail)
+
+	def test_context_commit_error_is_not_a_law_failure(self):
+		class BrokenCommit(FakeContext):
+			def commit(self):
+				raise RuntimeError("broken commit")
+
+		def law(ctx):
+			ctx.check(True)
+
+		result = run_spec(spec_for("law.commit", law), context_cls=BrokenCommit)
+
+		self.assertEqual(result.outcome, Outcome.ERROR)
+		self.assertIn("context commit", result.detail)
+
 	def test_fixtures_run_first_and_replay_drawn_values(self):
 		seen = []
 
@@ -216,6 +293,91 @@ class RunnerTests(unittest.TestCase):
 		self.assertEqual(json.loads(result.counterexample), [5, 4])
 		self.assertEqual(json.loads(result.detail), {"drawn": [5, 4], "law_id": "law.fixture"})
 
+	def test_rejected_fixture_fails_even_when_generated_examples_pass(self):
+		def law(ctx):
+			value = ctx.draw(st.just(1))
+			if value == 0:
+				ctx.reject("preconditions unmet")
+			ctx.check(value == 1)
+
+		spec = spec_for("law.fixture", law)
+		fixture = FakeFixture("fx-rejected", spec.id, 1, (0,))
+
+		result = run_law(spec, FakeWorld, tier=Tier.EDIT, fixtures=(fixture,))
+
+		self.assertEqual(result.outcome, Outcome.FAIL)
+		self.assertEqual(result.detail, "fixture fx-rejected no longer reaches a checked outcome")
+		self.assertEqual(json.loads(result.counterexample), [0])
+
+	def test_unchecked_fixture_fails_even_when_generated_examples_pass(self):
+		def law(ctx):
+			value = ctx.draw(st.just(1))
+			ctx.cover("positive")
+			if value > 0:
+				ctx.check(value == 1)
+
+		spec = spec_for("law.fixture", law, required_classes=frozenset({"positive"}))
+		fixture = FakeFixture("fx-unchecked", spec.id, 1, (0,))
+
+		result = run_law(spec, FakeWorld, tier=Tier.EDIT, fixtures=(fixture,))
+
+		self.assertEqual(result.outcome, Outcome.FAIL)
+		self.assertEqual(result.detail, "fixture fx-unchecked no longer reaches a checked outcome")
+		self.assertEqual(result.examples, 0)
+
+	def test_fixture_with_unconsumed_draws_is_an_error(self):
+		def law(ctx):
+			ctx.check(ctx.draw(st.just(1)) == 1)
+
+		spec = spec_for("law.fixture", law)
+		fixture = FakeFixture("fx-leftover", spec.id, 1, (1, 2))
+
+		result = run_law(spec, FakeWorld, tier=Tier.EDIT, fixtures=(fixture,))
+
+		self.assertEqual(result.outcome, Outcome.ERROR)
+		self.assertIn(fixture.case_id, result.detail)
+		self.assertIn("unconsumed draws", result.detail)
+
+	def test_rejected_fixture_with_unconsumed_draws_is_an_error(self):
+		def law(ctx):
+			ctx.draw(st.just(1))
+			ctx.reject("preconditions unmet")
+
+		spec = spec_for("law.fixture", law)
+		fixture = FakeFixture("fx-rejected-leftover", spec.id, 1, (1, 2))
+
+		result = run_law(spec, FakeWorld, tier=Tier.EDIT, fixtures=(fixture,))
+
+		self.assertEqual(result.outcome, Outcome.ERROR)
+		self.assertIn(fixture.case_id, result.detail)
+		self.assertIn("1 unconsumed draws", result.detail)
+		self.assertIsNone(result.counterexample)
+
+	def test_fixture_with_too_few_draws_is_an_error(self):
+		def law(ctx):
+			ctx.check(ctx.draw(st.just(1)) == 1)
+
+		spec = spec_for("law.fixture", law)
+		fixture = FakeFixture("fx-exhausted", spec.id, 1, ())
+
+		result = run_law(spec, FakeWorld, tier=Tier.EDIT, fixtures=(fixture,))
+
+		self.assertEqual(result.outcome, Outcome.ERROR)
+		self.assertIn(fixture.case_id, result.detail)
+		self.assertIn("draw sequence exhausted", result.detail)
+
+	def test_checked_fixture_without_coverage_passes_on_its_own(self):
+		def law(ctx):
+			ctx.check(ctx.draw(st.just(1)) == 1)
+
+		spec = spec_for("law.fixture", law)
+		fixture = FakeFixture("fx-checked", spec.id, 1, (1,))
+
+		result = run_law(spec, FakeWorld, tier=Tier.EDIT, fixtures=(fixture,), max_examples=0)
+
+		self.assertEqual(result.outcome, Outcome.PASS)
+		self.assertEqual(result.examples, 1)
+
 	def test_rejection_of_every_generated_example_is_vacuous(self):
 		def law(ctx):
 			ctx.reject("preconditions unmet")
@@ -235,6 +397,30 @@ class RunnerTests(unittest.TestCase):
 
 		self.assertEqual(result.outcome, Outcome.VACUOUS)
 		self.assertEqual(result.missing_classes, frozenset({"required"}))
+
+	def test_generation_exhaustion_after_one_checked_example_is_not_a_pass(self):
+		for required, outcome in (
+			(frozenset({"first"}), Outcome.INCONCLUSIVE),
+			(frozenset({"first", "second"}), Outcome.VACUOUS),
+		):
+			with self.subTest(required=required):
+				checked = False
+
+				def law(ctx):
+					nonlocal checked
+					ctx.draw(st.integers())
+					if checked:
+						ctx.reject("no more checked examples")
+					ctx.cover("first")
+					ctx.check(True)
+					checked = True
+
+				spec = spec_for("law.exhausted", law, required_classes=required)
+				result = run_law(spec, FakeWorld, tier=Tier.EDIT, max_examples=8)
+
+				self.assertEqual(result.outcome, outcome)
+				self.assertEqual(result.examples, 1)
+				self.assertEqual(result.missing_classes, required - {"first"})
 
 	def test_hypothesis_flaky_is_nondeterministic_error(self):
 		calls = {"count": 0}
@@ -271,6 +457,29 @@ class RunnerTests(unittest.TestCase):
 		self.assertEqual(result.outcome, Outcome.INCONCLUSIVE)
 		self.assertEqual(result.detail, "budget exceeded")
 		self.assertEqual(created["count"], 0)
+
+	def test_budget_during_failure_confirmation_preserves_first_counterexample(self):
+		now = 0.0
+
+		def law(ctx):
+			ctx.draw(st.just(17))
+			ctx.check(False)
+
+		def collect_drawn(ctx):
+			nonlocal now
+			now = 2.0
+			return list(ctx.drawn)
+
+		with (
+			mock.patch("verify.kernel.runner.time.monotonic", side_effect=lambda: now),
+			mock.patch("verify.kernel.runner._drawn_values", side_effect=collect_drawn) as collect,
+		):
+			result = run_spec(spec_for("law.failure-budget", law), max_examples=1, budget_s=1.0)
+
+		collect.assert_called_once()
+		self.assertEqual(result.outcome, Outcome.FAIL)
+		self.assertEqual(json.loads(result.counterexample), [17])
+		self.assertEqual(json.loads(result.detail), {"law_id": "law.failure-budget", "drawn": [17]})
 
 	def test_run_laws_returns_sorted_results_and_contains_failures(self):
 		def passing(ctx):

@@ -19,6 +19,7 @@ from verify.kernel.model import LawResult, LawSpec, Outcome, Tier
 def reuse_eligible(spec: LawSpec, tier: Tier) -> bool:
 	"""Return whether this law and tier may use a stored result."""
 
+	tier = Tier(tier)
 	return not spec.live and not spec.needs_bench and tier is not Tier.NIGHTLY
 
 
@@ -104,8 +105,8 @@ def reuse_or_run(
 	"""Return a reusable PASS when available, otherwise execute fresh.
 
 	The store is not consulted at all for live checks, bench-dependent checks or
-	the nightly tier. Cached non-PASS entries are treated as misses. Freshly
-	computed non-PASS results are never written back.
+	the nightly tier. Only non-vacuous passes for this law with full required
+	coverage may be stored or reused.
 	"""
 
 	if not reuse_eligible(spec, tier):
@@ -113,17 +114,25 @@ def reuse_or_run(
 
 	key_digest = law_key_digest(spec, tier, key)
 	cached = store.get(key_digest)
-	if (
-		cached is not None
-		and cached.outcome is Outcome.PASS
-		and cached.law_id in (spec.id, spec.qualified_id)
-	):
+	# The law-id match is also inside _reusable_pass; it is spelled out here so
+	# the reuse guard stays visible (and checked by the verify-reuse-cached-law-matches rule).
+	if cached is not None and cached.law_id in (spec.id, spec.qualified_id) and _reusable_pass(spec, cached):
 		return replace(cached, fresh=False)
 
 	result = run()
-	if result.outcome is Outcome.PASS:
+	if _reusable_pass(spec, result):
 		store.put(key_digest, result)
 	return result
+
+
+def _reusable_pass(spec: LawSpec, result: LawResult) -> bool:
+	return (
+		result.outcome is Outcome.PASS
+		and result.law_id in (spec.id, spec.qualified_id)
+		and result.examples > 0
+		and not result.missing_classes
+		and spec.required_classes <= result.covered_classes
+	)
 
 
 def order_by_trace(

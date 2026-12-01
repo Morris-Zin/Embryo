@@ -1201,6 +1201,10 @@ def unittest_parallel_command(root, suite="tools"):
 	return command
 
 
+# fast-check runs the kernel's unit tests only. The subprocess-heavy integration
+# tests (tools/verify/integration: launcher end to end, temp git repos) take ~100 s
+# of CPU and run in the dedicated `verify-kernel` CI job with the full suite.
+VERIFY_FAST_SUITE = "tools/verify/tests"
 VERIFY_SELF_CHECK_PACKS = ("verify.packs.toyledger", "verify.packs.kernelself")
 
 
@@ -1241,10 +1245,13 @@ def check(root):
 
 		def tools_suite():
 			assert_tests_ran("tools", run(unittest_parallel_command(root), root))
+			# Separate invocation (own -t tools import root, own timeout). It runs after
+			# the shared tools suite rather than alongside it: a third concurrent
+			# suite starved the tools run past its timeout on 4-vCPU CI runners.
 			assert_tests_ran(
-				"tools/verify",
+				VERIFY_FAST_SUITE,
 				run(
-					unittest_parallel_command(root, "tools/verify"),
+					unittest_parallel_command(root, VERIFY_FAST_SUITE),
 					root,
 					timeout=TOOLS_VERIFY_TEST_TIMEOUT,
 				),

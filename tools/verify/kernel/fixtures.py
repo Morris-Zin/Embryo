@@ -31,22 +31,34 @@ def _canonical_json(value: Any) -> str:
 		raise KernelError(f"fixture value is not canonical JSON: {exc}") from exc
 
 
-def case_id_for(law_id, drawn) -> str:
-	"""Return the stable case ID for a law ID and its recorded drawn values."""
+def case_id_for(law_id, drawn, *, encoded: bool = False) -> str:
+	"""Return the stable case ID for a law ID and its drawn values.
+
+	*drawn* holds raw values unless ``encoded=True`` says it is already the codec
+	form (as the runner records it). The two are never guessed apart.
+	"""
 	if not isinstance(law_id, str) or not law_id:
 		raise KernelError("fixture law_id must be a non-empty string")
-	drawn_tuple = _normalise_drawn(drawn)
-	digest = hashlib.sha256(_canonical_json({"law_id": law_id, "drawn": drawn_tuple}).encode("utf-8")).hexdigest()
+	if encoded:
+		if not isinstance(drawn, (tuple, list)):
+			raise KernelError("fixture drawn values must be a tuple or list")
+		return _case_id_from_encoded(law_id, tuple(drawn))
+	return _case_id_from_encoded(law_id, _normalise_drawn(drawn))
+
+
+def _case_id_from_encoded(law_id: str, drawn_json: tuple[Any, ...]) -> str:
+	digest = hashlib.sha256(_canonical_json({"law_id": law_id, "drawn": tuple(drawn_json)}).encode("utf-8")).hexdigest()
 	return f"fx-{digest[:16]}"
 
 
 def _encoded_form(value: Any) -> Any:
-	"""Return the canonical encoded form of a raw or already encoded draw value."""
-	try:
-		decoded = decode(value)
-	except KernelError:
-		return encode(value)
-	return encode(decoded)
+	"""Return the canonical encoded form of a raw draw value.
+
+	Raw values are always encoded, never guessed: a user dict shaped like a codec
+	tag (``{"__t": "tuple", ...}``) must stay a dict. Callers holding already
+	encoded draws (worker proposals) pass ``encoded=True`` to ``save_fixture``.
+	"""
+	return encode(value)
 
 
 def _normalise_drawn(drawn) -> tuple[Any, ...]:
@@ -90,7 +102,7 @@ def _reject_json_constant(value: str) -> None:
 	raise ValueError(f"invalid JSON constant {value}")
 
 
-def _load_fixture_file(path: Path) -> Fixture:
+def _load_fixture_file(path: Path, *, decode_types: bool = True) -> Fixture:
 	try:
 		text = path.read_text(encoding="utf-8")
 	except OSError as exc:
@@ -109,7 +121,8 @@ def _load_fixture_file(path: Path) -> Fixture:
 	_validate_fields(case_id, law_id, law_version, note)
 	if not isinstance(drawn_json, list):
 		raise KernelError(f"fixture drawn values in {path} must be a list")
-	_validate_encoded_drawn(drawn_json, path)
+	if decode_types:
+		_validate_encoded_drawn(drawn_json, path)
 	fixture = Fixture(
 		case_id=case_id,
 		law_id=law_id,
@@ -117,40 +130,73 @@ def _load_fixture_file(path: Path) -> Fixture:
 		drawn=tuple(drawn_json),
 		note=note,
 	)
-	expected = case_id_for(fixture.law_id, fixture.drawn)
+	# With decode_types, the drawn values were just proven canonical, so hashing the
+	# stored form equals case_id_for(). Without it, they cannot be re-encoded (pack
+	# dataclasses may be unregistered here), so hash the stored form directly.
+	expected = _case_id_from_encoded(fixture.law_id, fixture.drawn)
 	if fixture.case_id != expected:
 		raise KernelError(f"fixture case_id mismatch in {path}: {fixture.case_id} != {expected}")
 	return fixture
 
 
-def load_fixtures(directory) -> tuple[Fixture, ...]:
-	"""Load every fixture in *directory*, sorted by case ID."""
+def load_fixtures(directory, *, decode_types: bool = True, law_ids=None) -> tuple[Fixture, ...]:
+	"""Load fixtures in *directory*, sorted by case ID.
+
+	Every fixture's schema, case ID and uniqueness are always checked over its
+	stored encoded form. Typed values are decoded (and must be canonical) only when
+	``decode_types`` is true, and then only for fixtures whose law ID is in
+	``law_ids`` (all fixtures when ``law_ids`` is None). Pack dataclasses register
+	only in the process that loads the pack, so a worker must not decode fixtures
+	that belong to another pack's laws. With ``law_ids``, only matching fixtures
+	are returned.
+	"""
 	root = Path(directory)
 	if not root.is_dir():
 		raise KernelError(f"fixture directory does not exist: {root}")
-	fixtures = [_load_fixture_file(path) for path in root.glob("*.json") if path.is_file()]
+	fixtures = [_load_fixture_file(path, decode_types=False) for path in root.glob("*.json") if path.is_file()]
 	fixtures.sort(key=lambda fixture: fixture.case_id)
 	seen: set[str] = set()
 	for fixture in fixtures:
 		if fixture.case_id in seen:
 			raise KernelError(f"duplicate fixture case_id: {fixture.case_id}")
 		seen.add(fixture.case_id)
+	if law_ids is not None:
+		wanted = frozenset(law_ids)
+		fixtures = [fixture for fixture in fixtures if fixture.law_id in wanted]
+	if decode_types:
+		for fixture in fixtures:
+			_validate_encoded_drawn(list(fixture.drawn), root / f"{fixture.case_id}.json")
 	return tuple(fixtures)
 
 
-def save_fixture(directory, law_id, law_version, drawn, note="") -> Fixture:
-	"""Append a fixture, refusing to replace any existing fixture with the same case ID."""
+def save_fixture(directory, law_id, law_version, drawn, note="", *, encoded: bool = False) -> Fixture:
+	"""Append a fixture, refusing to replace any existing fixture with the same case ID.
+
+	``encoded=True`` means *drawn* is already the codec-encoded form (as a worker
+	records it). It is stored as-is: a process that has not loaded the owning pack
+	cannot decode pack dataclasses, and re-encoding a tagged value would turn it
+	into a plain dict.
+	"""
 	if not isinstance(note, str):
 		raise KernelError("fixture note must be a string")
 	if not isinstance(law_version, int) or isinstance(law_version, bool):
 		raise KernelError("fixture law_version must be an integer")
-	drawn_tuple = _normalise_drawn(drawn)
-	case_id = case_id_for(law_id, drawn_tuple)
+	if not isinstance(law_id, str) or not law_id:
+		raise KernelError("fixture law_id must be a non-empty string")
+	if encoded:
+		if not isinstance(drawn, (tuple, list)):
+			raise KernelError("fixture drawn values must be a tuple or list")
+		drawn_tuple = tuple(drawn)
+		_canonical_json(list(drawn_tuple))
+		case_id = _case_id_from_encoded(law_id, drawn_tuple)
+	else:
+		drawn_tuple = _normalise_drawn(drawn)
+		case_id = _case_id_from_encoded(law_id, drawn_tuple)
 	fixture = Fixture(case_id=case_id, law_id=law_id, law_version=law_version, drawn=drawn_tuple, note=note)
 	root = Path(directory)
 	path = root / f"{case_id}.json"
 	if path.exists():
-		existing = _load_fixture_file(path)
+		existing = _load_fixture_file(path, decode_types=not encoded)
 		if _canonical_json(_payload(existing)) != _canonical_json(_payload(fixture)):
 			raise KernelError(f"append-only fixture already exists with different content: {case_id}")
 		return fixture

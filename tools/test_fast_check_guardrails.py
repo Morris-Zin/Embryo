@@ -485,9 +485,11 @@ class TestParallelUnittestSelection(unittest.TestCase):
 		self.assertTrue(any(fnmatch.fnmatchcase(autoloop_test, pattern) for pattern in patterns))
 
 	def test_verify_suite_has_own_unfiltered_command_and_timeout(self):
-		command = fc.unittest_parallel_command(TOOLS_DIR.parent, "tools/verify")
+		self.assertEqual(fc.VERIFY_FAST_SUITE, "tools/verify/tests")
+		command = fc.unittest_parallel_command(TOOLS_DIR.parent, fc.VERIFY_FAST_SUITE)
 
-		self.assertEqual(command[command.index("-s") + 1], (TOOLS_DIR.parent / "tools/verify").as_posix())
+		self.assertEqual(command[command.index("-s") + 1], (TOOLS_DIR.parent / "tools/verify/tests").as_posix())
+		self.assertEqual(command[command.index("-t") + 1], (TOOLS_DIR.parent / "tools").as_posix())
 		self.assertNotIn("-k", command)
 		self.assertEqual(fc.TOOLS_VERIFY_TEST_TIMEOUT, 60)
 

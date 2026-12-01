@@ -16,7 +16,7 @@ not wait for or change their file.
 - **Run tests the way CI does:** `python -m unittest_parallel -s tools/verify -t tools -p "test_*.py" --level test -j 4 -q`. It runs each test method alone and never calls `setUpClass`/`setUpModule`, so use `setUp` or a module-level cache.
 - **Fast tests.** CI runs all `tools/**/test_*.py` under a single 45 s timeout that is already close to its limit. Each shard's test module must finish in **under 2 s** on a laptop. Use small `max_examples`.
 - **Tabs for indentation**, matching `tools/fast_check.py` and `model.py`. Run `python -m ruff check --config apps/khitmee_ops/pyproject.toml tools/verify` before committing (the repo config; bare `ruff check` uses different rules).
-- Tests live in `tools/verify/tests/test_<module>.py` (one file per shard, owned by that shard).
+- Tests live in `tools/verify/tests/test_<module>.py` (one file per shard, owned by that shard). Tests that start subprocesses or build git repositories go in `tools/verify/integration/`: fast-check runs only `tools/verify/tests` (60 s budget); the `verify-kernel` CI job runs both.
 
 ## Shared types
 

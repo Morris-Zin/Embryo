@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping
+from dataclasses import replace
 from enum import Enum
 from typing import Any
 
@@ -41,7 +42,10 @@ def aggregate(
 
 	required = _required_tuple(required_ids)
 	base_results = _result_tuple(results, "results")
-	candidates = tuple(sorted(_result_tuple(candidate_results, "candidate_results"), key=_result_sort_key))
+	candidates = tuple(sorted(
+		(_check_pass_coverage(result) for result in _result_tuple(candidate_results, "candidate_results")),
+		key=_result_sort_key,
+	))
 	errors = tuple(str(error) for error in kernel_errors)
 	weakened_entries = tuple(weakened)
 
@@ -62,7 +66,7 @@ def aggregate(
 		elif len(matches) > 1:
 			terminal_results.append(LawResult(law_id=law_id, outcome=Outcome.DUPLICATE))
 		else:
-			terminal_results.append(matches[0])
+			terminal_results.append(_check_pass_coverage(matches[0]))
 
 	counted = tuple(terminal_results) + candidates
 	if errors:
@@ -89,6 +93,29 @@ def aggregate(
 		weakened=weakened_entries,
 		kernel_errors=errors,
 	)
+
+
+def _check_pass_coverage(result: LawResult) -> LawResult:
+	if result.outcome is not Outcome.PASS:
+		return result
+	if result.examples <= 0:
+		return replace(
+			result,
+			outcome=Outcome.VACUOUS,
+			examples=0,
+			level=Level.UNVERIFIED,
+			evidence_sha256=None,
+			detail="pass reported with no completed examples",
+		)
+	if result.missing_classes:
+		return replace(
+			result,
+			outcome=Outcome.ERROR,
+			level=Level.UNVERIFIED,
+			evidence_sha256=None,
+			detail="pass reported with missing required coverage",
+		)
+	return result
 
 
 def to_json(verdict: RunVerdict) -> str:

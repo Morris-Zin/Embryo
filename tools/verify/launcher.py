@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import importlib
+import argparse
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from verify.kernel.canaries import KillMatrix, assert_all_killed, corpus_from_pack, run_canaries
 from verify.kernel.fixtures import load_fixtures, save_fixture
 from verify.kernel.manifest import manifest_from_git, manifest_from_worktree, verify_manifest
 from verify.kernel.model import (
@@ -180,7 +182,7 @@ def judge_main(args) -> int:
 		_write_result_verdict(out_path, terminal_ids, results, tier)
 		return 0
 
-	fixtures = load_fixtures(args.fixtures)
+	fixtures = load_fixtures(args.fixtures, law_ids={spec.id for spec in registry.laws()})
 	results = run_laws(
 		registry,
 		tier,
@@ -218,10 +220,16 @@ def _qualified_result(result: LawResult, namespace: str) -> LawResult:
 	)
 
 
+def _validate_candidate_label(label: str) -> None:
+	if re.fullmatch(r"[A-Za-z0-9._-]+", label) is None:
+		raise KernelError("candidate label must match [A-Za-z0-9._-]+")
+
+
 def candidate_main(args) -> int:
 	"""Run one candidate pack in a namespace-isolated worker."""
 	tier = Tier(args.tier)
 	label = args.label
+	_validate_candidate_label(label)
 	registry = candidate_registry(label)
 	load_errors = _load_registry_catching(registry, (args.pack,))
 	required_ids = tuple(sorted(registry.freeze(tier)))
@@ -255,7 +263,7 @@ def candidate_main(args) -> int:
 			for law_id in terminal_ids
 		)
 	else:
-		fixtures = load_fixtures(args.fixtures)
+		fixtures = load_fixtures(args.fixtures, law_ids={spec.id for spec in registry.laws()})
 		terminal_ids = required_ids
 		results = _with_detail_versions(
 			tuple(
@@ -354,8 +362,8 @@ def _coerce_output(value: Any) -> str:
 	return str(value)
 
 
-def _run_verify_process(arguments: list[str], timeout_s: float) -> _ProcessOutcome:
-	command = [sys.executable, str(VERIFY_DIR), *arguments]
+def _run_worker_process(entrypoint: Path, arguments: list[str], timeout_s: float) -> _ProcessOutcome:
+	command = [sys.executable, str(entrypoint), *arguments]
 	try:
 		completed = subprocess.run(
 			command,
@@ -377,6 +385,11 @@ def _run_verify_process(arguments: list[str], timeout_s: float) -> _ProcessOutco
 			stderr=_coerce_output(exc.stderr),
 		)
 	return _ProcessOutcome(completed.returncode, False, completed.stdout, completed.stderr)
+
+
+def _run_verify_process(arguments: list[str], timeout_s: float) -> _ProcessOutcome:
+	"""Run a base or candidate judge through the verification CLI."""
+	return _run_worker_process(VERIFY_DIR, arguments, timeout_s)
 
 
 def _worker_detail(label: str, outcome: _ProcessOutcome) -> str:
@@ -445,6 +458,27 @@ def _run_base_judge(
 		return required_ids, law_ids, tuple(results)
 
 
+def _require_all_ids(
+	inventory_ids: tuple[str, ...],
+	verdict_ids: tuple[str, ...],
+	results: tuple[LawResult, ...],
+) -> tuple[LawResult, ...]:
+	"""Synthesize MISSING rows for every required id a successful worker omitted.
+
+	A worker that exits 0 can still drop rows (for example from an exit hook), and
+	candidate results are not aggregated against a required-id list, so absence
+	must become an explicit failing row here.
+	"""
+	present = {result.law_id for result in results}
+	completed = list(results)
+	for law_id in sorted(set(inventory_ids) | set(verdict_ids)):
+		if law_id not in present:
+			completed.append(
+				LawResult(law_id=law_id, outcome=Outcome.MISSING, detail="worker exited 0 without a result for this law")
+			)
+	return tuple(completed)
+
+
 def _candidate_worker_id(label: str, law_id: str) -> str:
 	return f"{CANDIDATE_NAMESPACE_PREFIX}{label}/{law_id}"
 
@@ -466,8 +500,7 @@ def _run_candidate_pack(
 			"_candidate",
 			"--pack",
 			pack,
-			"--label",
-			label,
+			f"--label={label}",
 			"--tier",
 			tier.value,
 			"--seed",
@@ -494,55 +527,128 @@ def _run_candidate_pack(
 		if verdict is None or outcome.timed_out or outcome.returncode != 0:
 			results = () if verdict is None else verdict.results
 			return _fill_worker_death(required_ids, tuple(results), _worker_detail("candidate judge", outcome))
-		return _with_evidence_all(tuple(verdict.results))
+		return _with_evidence_all(_require_all_ids(required_ids, verdict.required_ids, tuple(verdict.results)))
 
 
-def _canary_module_present(pack: str) -> bool:
-	try:
-		return importlib.util.find_spec(f"{pack}.canaries") is not None
-	except (Exception, SystemExit):
-		return False
+def _discover_canary_cells(pack: str) -> list[tuple[str, str]] | None:
+	"""Run in the discovery worker, where find_spec can import pack code."""
+	spec = importlib.util.find_spec(pack)
+	if spec is None or spec.submodule_search_locations is None:
+		return None
+	if importlib.util.find_spec(f"{pack}.canaries") is None:
+		return None
+	corpus = corpus_from_pack(pack)
+	return sorted((case.case_id, law_id) for case in corpus.canaries() for law_id in case.law_ids)
 
 
-def _corpus_from_pack(corpus_from_pack, pack: str):
-	try:
-		return corpus_from_pack(pack)
-	except TypeError as first_error:
-		try:
-			return corpus_from_pack(importlib.import_module(pack))
-		except Exception:
-			raise first_error
+def _canaries_main() -> int:
+	parser = argparse.ArgumentParser()
+	subparsers = parser.add_subparsers(dest="command", required=True)
+	discover = subparsers.add_parser("_discover_canaries")
+	run = subparsers.add_parser("_canaries")
+	for worker in (discover, run):
+		worker.add_argument("--canary-pack", required=True)
+		worker.add_argument("--out", type=Path, required=True)
+	run.add_argument("--pack", action="append", required=True)
+	run.add_argument("--tier", required=True, choices=[tier.value for tier in Tier])
+	run.add_argument("--seed", type=int, required=True)
+	args = parser.parse_args()
 
-
-def _canary_errors(packs: tuple[str, ...], tier: Tier, seed: int) -> tuple[str, ...]:
-	packs_with_canaries = tuple(pack for pack in packs if _canary_module_present(pack))
-	if not packs_with_canaries:
-		return ()
-	try:
-		from verify.kernel.canaries import assert_all_killed, corpus_from_pack, run_canaries
-	except ModuleNotFoundError as exc:
-		return (f"verification canary kernel is unavailable: {exc}",)
+	if args.command == "_discover_canaries":
+		_write_text(args.out, _compact_json(_discover_canary_cells(args.canary_pack)))
+		return 0
 
 	registry = Registry()
-	load_errors = []
+	if load_errors := _load_registry_catching(registry, tuple(args.pack)):
+		raise KernelError("; ".join(load_errors))
+	corpus = corpus_from_pack(args.canary_pack)
+	matrix = run_canaries(corpus, registry, tier=Tier(args.tier), seed=args.seed)
+	_write_text(args.out, matrix.to_json())
+	return 0
+
+
+def _canary_worker_output(
+	arguments: list[str],
+	timeout_s: float,
+	*,
+	worker: str,
+	artifact: str,
+) -> str:
+	with tempfile.TemporaryDirectory(prefix="verify-canaries-") as directory:
+		out_path = Path(directory) / "out.json"
+		outcome = _run_worker_process(
+			VERIFY_DIR / "launcher.py", [*arguments, "--out", str(out_path)], timeout_s
+		)
+		if outcome.timed_out or outcome.returncode != 0:
+			raise KernelError(_worker_detail(worker, outcome))
+		try:
+			return out_path.read_text(encoding="utf-8")
+		except FileNotFoundError as exc:
+			raise KernelError(f"{worker} worker exited 0 without a {artifact}") from exc
+		except (OSError, UnicodeError) as exc:
+			raise KernelError(f"cannot read {worker} worker {artifact}: {exc}") from exc
+
+
+def _canary_inventory(pack: str, timeout_s: float) -> set[tuple[str, str]]:
+	inventory_json = _canary_worker_output(
+		["_discover_canaries", "--canary-pack", pack], timeout_s, worker="canary discovery", artifact="corpus inventory"
+	)
+	try:
+		cells = json.loads(inventory_json)
+	except json.JSONDecodeError as exc:
+		raise KernelError(f"invalid canary corpus inventory JSON: {exc}") from exc
+	if cells is None:
+		return set()  # No canary module.
+	if not isinstance(cells, list) or not cells:
+		raise KernelError("canary corpus inventory must contain at least one cell")
+	expected = set()
+	for cell in cells:
+		if (
+			not isinstance(cell, list)
+			or len(cell) != 2
+			or not all(isinstance(part, str) and part for part in cell)
+		):
+			raise KernelError("canary corpus inventory cells must contain a case_id and law_id")
+		key = (cell[0], cell[1])
+		if key in expected:
+			raise KernelError(f"duplicate canary corpus inventory cell: {key!r}")
+		expected.add(key)
+	return expected
+
+
+def _run_canary_worker(
+	pack: str,
+	packs: tuple[str, ...],
+	tier: Tier,
+	seed: int,
+	timeout_s: float,
+) -> KillMatrix:
+	arguments = ["_canaries", "--canary-pack", pack, "--tier", tier.value, "--seed", str(seed)]
+	for base_pack in packs:
+		arguments.extend(["--pack", base_pack])
+	matrix_json = _canary_worker_output(arguments, timeout_s, worker="canary", artifact="kill matrix")
+	return KillMatrix.from_json(matrix_json)
+
+
+def _canary_errors(
+	packs: tuple[str, ...], tier: Tier, seed: int, *, budget_s: float | None, timeout_s: float | None
+) -> tuple[str, ...]:
+	errors = []
+	timeout = _timeout_for(budget_s, timeout_s)
 	for pack in packs:
 		try:
-			registry.load_pack(pack)
-		except (Exception, SystemExit) as exc:
-			load_errors.append(f"{pack}: {exc}")
-	if load_errors:
-		return tuple(load_errors)
-
-	errors = []
-	for pack in packs_with_canaries:
-		try:
-			corpus = _corpus_from_pack(corpus_from_pack, pack)
-			matrix = run_canaries(corpus, registry, tier=tier, seed=seed)
+			# Freeze the expected cells independently of the worker's output.
+			expected = _canary_inventory(pack, timeout)
+			if not expected:
+				continue
+			matrix = _run_canary_worker(pack, packs, tier, seed, timeout)
+			missing = sorted(expected - matrix.keys())
+			extra = sorted(matrix.keys() - expected)
+			if missing or extra:
+				raise KernelError(f"canary worker returned an incomplete kill matrix: missing cells {missing}, extra cells {extra}")
 			assert_all_killed(matrix)
-		except KernelError as exc:
-			errors.append(str(exc))
-		except (Exception, SystemExit) as exc:
-			errors.append(f"canary execution failed for {pack}: {exc}")
+		except Exception as exc:
+			errors.append(f"canary verification failed for {pack}: {exc}")
 	return tuple(errors)
 
 
@@ -581,6 +687,8 @@ def run_verification(
 	"""Run the trusted launcher's subprocess workflow and return its verdict."""
 	start = time.monotonic()
 	tier = Tier(tier)
+	label = candidate_label if candidate_label is not None else (f"pr{pr}" if pr is not None else "candidate")
+	_validate_candidate_label(label)
 	kernel_errors: list[str] = []
 	required_ids: tuple[str, ...] = ()
 	base_results: tuple[LawResult, ...] = ()
@@ -593,7 +701,7 @@ def run_verification(
 			fixtures_dir = Path(fixture_directory)
 			try:
 				_materialize_committed_fixtures(fixtures_dir)
-				load_fixtures(fixtures_dir)
+				load_fixtures(fixtures_dir, decode_types=False)
 			except KernelError as exc:
 				kernel_errors.append(str(exc))
 
@@ -606,7 +714,6 @@ def run_verification(
 					timeout_s=timeout_s,
 					fixtures_dir=fixtures_dir,
 				)
-				label = candidate_label or (f"pr{pr}" if pr is not None else "candidate")
 				for pack in candidate_packs:
 					candidate_results.extend(
 						_run_candidate_pack(
@@ -628,7 +735,7 @@ def run_verification(
 				)
 				if duplicates:
 					kernel_errors.append(f"duplicate candidate result ids: {', '.join(duplicates)}")
-				kernel_errors.extend(_canary_errors(packs, tier, seed))
+				kernel_errors.extend(_canary_errors(packs, tier, seed, budget_s=budget_s, timeout_s=timeout_s))
 
 	binding = Binding(
 		repository=repository,
@@ -680,7 +787,7 @@ def replay_law(
 			tier=tier,
 			seed=seed,
 			budget_s=budget_s,
-			fixtures=load_fixtures(fixtures_dir),
+			fixtures=load_fixtures(fixtures_dir, law_ids={law_id}),
 		)
 	verdict = aggregate((law_id,), (_with_evidence(result),), tier=tier)
 	return verdict, time.monotonic() - start
@@ -709,6 +816,20 @@ def manifest_digest(rev: str | None = None) -> str:
 	return manifest_from_git(REPO_ROOT, rev).digest
 
 
+def _unqualified_law_id(law_id: str) -> str:
+	"""Strip a candidate worker namespace (``candidate:<label>/``) from a law id.
+
+	Candidate law ids are run unqualified inside their worker and cannot collide
+	with base ids, so the committed fixture must use the unqualified id to be
+	replayed on the next run.
+	"""
+	if law_id.startswith(CANDIDATE_NAMESPACE_PREFIX):
+		_namespace, separator, local_id = law_id.partition("/")
+		if separator and local_id:
+			return local_id
+	return law_id
+
+
 def save_proposed_fixtures(directory: str, verdict: RunVerdict) -> tuple:
 	"""Save fixture proposals embedded in failing results' detail JSON."""
 	saved = []
@@ -727,10 +848,15 @@ def save_proposed_fixtures(directory: str, verdict: RunVerdict) -> tuple:
 		saved.append(
 			save_fixture(
 				directory,
-				payload["law_id"],
+				_unqualified_law_id(payload["law_id"]),
 				version,
 				tuple(payload["drawn"]),
 				note="proposed by verify run",
+				encoded=True,
 			)
 		)
 	return tuple(saved)
+
+
+if __name__ == "__main__":
+	raise SystemExit(_canaries_main())

@@ -131,7 +131,7 @@ def register(registry):
 		ctx.check(True)
 """
 
-SURVIVING_CANARY_PACK = """
+CANARY_PACK = """
 from verify.kernel.model import LawKind
 
 
@@ -140,12 +140,17 @@ class World:
 		pass
 
 	def snapshot(self):
-		return {}
+		return {{}}
+
+
+class CanaryWorld(World):
+	def reset(self):
+{reset_body}
 
 
 def register(registry):
 	registry.register_world("world", World)
-	registry.register_world("defective-but-passing", World)
+	registry.register_world("defective-but-passing", CanaryWorld)
 
 	@registry.law("survive.law", LawKind.INVARIANT, world="world")
 	def law(ctx):
@@ -200,6 +205,16 @@ class LauncherTests(unittest.TestCase):
 
 	def output(self, result) -> str:
 		return result.stdout + result.stderr
+
+	def run_canary_pack(self, *, reset_body="pass", canaries=SURVIVING_CANARIES, timeout_s=20):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			write_pack(root, "canarypack", CANARY_PACK.format(reset_body=textwrap.indent(reset_body, "\t\t")))
+			write_canaries(root, "canarypack", canaries)
+			return self.run_cli(
+				["run", "--pack", "canarypack", "--tier", "edit", "--timeout-s", str(timeout_s)],
+				env=self.env_with_pack(root),
+			)
 
 	def test_passing_temp_pack_exits_zero_and_json_round_trips(self):
 		with tempfile.TemporaryDirectory() as directory:
@@ -327,17 +342,89 @@ class LauncherTests(unittest.TestCase):
 			self.assertIn("collide with base", verdict.candidate_results[0].detail)
 
 	def test_surviving_canary_exits_three(self):
+		result = self.run_canary_pack()
+
+		self.assertEqual(result.returncode, 3, self.output(result))
+		self.assertIn("pinned canaries survived: surviving-canary", result.stdout)
+
+	def test_zero_exit_during_canary_discovery_is_kernel_error(self):
+		for source in (
+			"import os\nos._exit(0)",
+			"import os\ndef canaries():\n\tos._exit(0)",
+		):
+			with self.subTest(source=source):
+				result = self.run_canary_pack(canaries=source)
+
+				self.assertEqual(result.returncode, 3, self.output(result))
+				self.assertIn("canary discovery worker exited 0 without a corpus inventory", result.stdout)
+
+	def test_empty_canary_corpus_is_kernel_error(self):
+		result = self.run_canary_pack(canaries="def canaries():\n\treturn []")
+
+		self.assertEqual(result.returncode, 3, self.output(result))
+		self.assertIn("canary corpus inventory must contain at least one cell", result.stdout)
+
+	def test_invalid_candidate_label_is_kernel_error(self):
+		for label in ("pr/1", "pr 1", ""):
+			with self.subTest(label=label):
+				result = self.run_cli([
+					"run", "--pack", "verify.packs.toyledger", "--candidate-pack", "verify.packs.kernelself",
+					"--tier", "edit", "--candidate-label", label,
+				])
+
+				self.assertEqual(result.returncode, 3, self.output(result))
+				self.assertIn("candidate label must match [A-Za-z0-9._-]+", result.stderr)
+
+	def test_candidate_label_with_leading_dash_reaches_worker(self):
 		with tempfile.TemporaryDirectory() as directory:
 			root = Path(directory)
-			write_pack(root, "survivepack", SURVIVING_CANARY_PACK)
-			write_canaries(root, "survivepack", SURVIVING_CANARIES)
+			write_pack(root, "passpack", PASS_PACK)
+			write_pack(root, "candidatepack", PASS_PACK.replace("pass.law", "candidate.law"))
+			json_path = root / "verdict.json"
 			result = self.run_cli(
-				["run", "--pack", "survivepack", "--tier", "edit", "--timeout-s", "20"],
+				[
+					"run", "--pack", "passpack", "--candidate-pack", "candidatepack",
+					"--tier", "edit", "--candidate-label=-pr_1.2", "--json", str(json_path),
+				],
 				env=self.env_with_pack(root),
 			)
 
-			self.assertEqual(result.returncode, 3, self.output(result))
-			self.assertIn("pinned canaries survived: surviving-canary", result.stdout)
+			self.assertEqual(result.returncode, 0, self.output(result))
+			verdict = verdict_from_json(json_path.read_text(encoding="utf-8"))
+			self.assertEqual([row.law_id for row in verdict.candidate_results], ["candidate:-pr_1.2/candidate.law"])
+
+	def test_zero_exit_in_canary_reset_is_kernel_error(self):
+		result = self.run_canary_pack(reset_body="import os\nos._exit(0)")
+
+		self.assertEqual(result.returncode, 3, self.output(result))
+		self.assertIn("canary worker exited 0 without a kill matrix", result.stdout)
+
+	def test_canary_timeout_is_kernel_error(self):
+		# --timeout-s bounds both workers; 8 s lets the base judge finish on slow CI
+		# runners while the canary world still sleeps far past it.
+		result = self.run_canary_pack(reset_body="import time\ntime.sleep(60)", timeout_s=8)
+
+		self.assertEqual(result.returncode, 3, self.output(result))
+		self.assertIn("canary worker timed out", result.stdout)
+
+	def test_canary_worker_matrix_must_match_frozen_corpus(self):
+		killed = {"case_id": "surviving-canary", "law_id": "survive.law", "state": "killed"}
+		extra = {**killed, "law_id": "extra.law"}
+		for cells, diagnostic in (
+			([], "missing cells [('surviving-canary', 'survive.law')]"),
+			([killed, extra], "extra cells [('surviving-canary', 'extra.law')]"),
+			([killed, killed], "duplicate kill-matrix cell: ('surviving-canary', 'survive.law')"),
+		):
+			with self.subTest(diagnostic=diagnostic):
+				matrix_json = json.dumps({"cells": cells})
+				canaries = SURVIVING_CANARIES + (
+					"\nfrom verify.kernel.canaries import KillMatrix\n"
+					f"KillMatrix.to_json = lambda self: {matrix_json!r}\n"
+				)
+				result = self.run_canary_pack(canaries=canaries)
+
+				self.assertEqual(result.returncode, 3, self.output(result))
+				self.assertIn(diagnostic, result.stdout)
 
 	def test_rule_edit_check_delegates_to_s8(self):
 		result = self.run_cli(["rule-edit-check", "--help"])
@@ -390,6 +477,41 @@ class WorkerDeathTests(unittest.TestCase):
 		written = (LawResult(law_id="law.a", outcome=Outcome.PASS),)
 		results = _fill_worker_death(("law.a",), written, "base judge worker exited 1")
 		self.assertEqual(aggregate(("law.a",), results, tier=Tier.EDIT).exit, ExitCode.FAIL)
+
+
+
+class ProposedFixtureTests(unittest.TestCase):
+	def test_candidate_proposal_is_saved_under_the_unqualified_law_id(self):
+		from verify.kernel.fixtures import load_fixtures
+		from verify.kernel.model import LawResult, RunVerdict, Tier, Verdict
+		from verify.launcher import save_proposed_fixtures
+
+		tagged = [{"__t": "dataclass", "type": "cand.pack.Op", "fields": {"n": 1}}]
+		detail = json.dumps({"law_id": "candidate:pr7/cand.law", "drawn": tagged})
+		failing = LawResult(law_id="candidate:pr7/cand.law", outcome=Outcome.FAIL, detail=detail)
+		verdict = RunVerdict(verdict=Verdict.FAIL, tier=Tier.EDIT, exit=ExitCode.FAIL, required_ids=(), results=(), candidate_results=(failing,))
+		with tempfile.TemporaryDirectory() as directory:
+			(saved,) = save_proposed_fixtures(directory, verdict)
+			self.assertEqual(saved.law_id, "cand.law")
+			self.assertEqual(list(saved.drawn), tagged)
+			(loaded,) = load_fixtures(directory, decode_types=False)
+			self.assertEqual(loaded.law_id, "cand.law")
+
+
+
+class CandidateCompletenessTests(unittest.TestCase):
+	def test_successful_candidate_worker_cannot_omit_a_required_law(self):
+		from verify.kernel.model import LawResult, Tier
+		from verify.kernel.verdict import aggregate
+		from verify.launcher import _require_all_ids
+
+		rows = (LawResult(law_id="candidate:pr7/kept", outcome=Outcome.PASS, examples=1),)
+		completed = _require_all_ids(("candidate:pr7/kept", "candidate:pr7/dropped"), ("candidate:pr7/kept",), rows)
+		by_id = {row.law_id: row.outcome for row in completed}
+		self.assertEqual(by_id["candidate:pr7/dropped"], Outcome.MISSING)
+		self.assertTrue(Outcome.MISSING.is_failure)
+		verdict = aggregate((), (), tier=Tier.EDIT, candidate_results=completed)
+		self.assertNotEqual(verdict.exit, ExitCode.PASS)
 
 
 if __name__ == "__main__":

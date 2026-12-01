@@ -49,6 +49,16 @@ def _canonical_json(value: Any) -> str:
 	return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
+def reject_duplicate_matrix_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+	"""Decode a kill-matrix JSON object without silently overwriting keys."""
+	result = {}
+	for key, value in pairs:
+		if key in result:
+			raise KernelError(f"duplicate kill matrix JSON key {key!r}")
+		result[key] = value
+	return result
+
+
 def _non_empty_string(value: Any, field: str) -> str:
 	if not isinstance(value, str) or not value:
 		raise KernelError(f"canary {field} must be a non-empty string")
@@ -163,7 +173,7 @@ class KillMatrix(dict):
 	def from_json(cls, text: str) -> KillMatrix:
 		"""Load the representation written by :meth:`to_json`, failing closed."""
 		try:
-			payload = json.loads(text)
+			payload = json.loads(text, object_pairs_hook=reject_duplicate_matrix_keys)
 		except (TypeError, json.JSONDecodeError) as exc:
 			raise KernelError(f"kill-matrix JSON is invalid: {exc}") from exc
 		if not isinstance(payload, dict) or set(payload) != {"cells"}:
@@ -184,6 +194,7 @@ class KillMatrix(dict):
 
 
 def _cell_state(outcome: Outcome) -> str:
+	"""A kill requires a law failure against the defective world."""
 	if outcome is Outcome.FAIL:
 		return "killed"
 	if outcome is Outcome.PASS:
@@ -194,9 +205,8 @@ def _cell_state(outcome: Outcome) -> str:
 def run_canaries(corpus: CanaryCorpus, registry: Any, *, tier: Tier = Tier.EDIT, seed: int = 0) -> KillMatrix:
 	"""Run every canary law against its defective world and build the kill matrix.
 
-	A missing law or world is recorded as an ``error`` cell rather than raised:
-	the matrix is evidence about the corpus, and ``assert_all_killed`` turns that
-	absence of a kill into the kernel-level failure required by ADR section 9.
+	Missing laws, missing worlds and runner errors are recorded as ``error``
+	cells. ``assert_all_killed`` enforces the required kill for each canary.
 	"""
 	if not isinstance(corpus, CanaryCorpus):
 		raise KernelError("run_canaries requires a CanaryCorpus")
