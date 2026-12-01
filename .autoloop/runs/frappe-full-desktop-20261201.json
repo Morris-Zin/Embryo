@@ -1,0 +1,180 @@
+{
+  "allow_policy_paths": [],
+  "allowed_paths": [],
+  "base_branch": "main",
+  "base_sha": "6f72557264493d86cec6e5678171f252016a0ec8",
+  "contract_revision": 1,
+  "contract_sha256": "ef0483c8da313335349853f88fb25c78918a5968fd5b6ad4c33fe11e58280e16",
+  "created_at": "2026-12-01T12:20:51Z",
+  "dead_ends": [],
+  "findings": {},
+  "goal": "Build all Frappe Desk screens in the native Rust/Slint rendering engine and package the Windows portable desktop bundle",
+  "grill_summary": "Owner confirmed: (1) Native Windows portable .zip (.exe + runtime DLLs) built with Windows MSVC Rust, OpenSSL-Win64 (encrypted-catalog/SQLCipher), and Pillow; (2) Full generic metadata-driven Frappe Desk screen coverage (Login, Desk Workspace Home, Awesomebar, List/Tree/Report/Dashboard/Kanban/Calendar, Standard and Single DocType Forms with full write-path/dialogs/child-tables/timeline, Print Preview) with stock ERPNext/Frappe Desk as oracle and zero Tauri/Electron/WebView; (3) Bound to GitHub Issue #54 and Draft PR, human merge, cloud/deep reviewers disabled. Six strictly disjoint shards; shard_0_scaffold splits main.rs and fixes cargo-msvc.cmd first, then shards 1-5 execute in parallel.",
+  "history": [
+    {
+      "at": "2026-12-01T12:20:51Z",
+      "event": "init",
+      "status": "draft"
+    },
+    {
+      "at": "2026-12-01T12:21:19Z",
+      "event": "complete-grill",
+      "status": "grilled"
+    },
+    {
+      "at": "2026-12-01T12:21:28Z",
+      "contract_revision": 1,
+      "contract_sha256": "ef0483c8da313335349853f88fb25c78918a5968fd5b6ad4c33fe11e58280e16",
+      "event": "lock",
+      "status": "locked"
+    }
+  ],
+  "issue_number": 54,
+  "last_integrated_branch": null,
+  "last_integrated_detached": null,
+  "last_integrated_sha": null,
+  "last_integrated_worktree": null,
+  "limits": {
+    "max_replan_count": 1,
+    "max_safeguard_prose_lines": 15,
+    "max_total_attempts": 8,
+    "max_worker_strikes": 3
+  },
+  "merge_mode": "human",
+  "models": {},
+  "pending_contract_amendments": [],
+  "pr_number": null,
+  "replan_count": 0,
+  "reviewers": {
+    "cloud": false,
+    "deep": false
+  },
+  "reviews": [],
+  "run_id": "frappe-full-desktop-20261201",
+  "safeguards": [],
+  "schema_version": 1,
+  "shards": {
+    "shard_0_scaffold": {
+      "allowed_paths": [
+        "desktop-frontend/cargo-msvc.cmd",
+        "desktop-frontend/crates/khitmee-desktop/src/main.rs",
+        "desktop-frontend/crates/khitmee-desktop/src/frappe_core/**",
+        "desktop-frontend/crates/khitmee-desktop/ui/app.slint",
+        "desktop-frontend/crates/khitmee-desktop/ui/frappe.slint",
+        "desktop-frontend/crates/khitmee-desktop/Cargo.toml",
+        "desktop-frontend/crates/khitmee-erp/src/lib.rs",
+        "desktop-frontend/crates/khitmee-erp/Cargo.toml"
+      ],
+      "attempts": 0,
+      "checks": [
+        "python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && cargo test --locked"
+      ],
+      "goal": "",
+      "has_passed_individually": false,
+      "last_green_sha": "6f72557264493d86cec6e5678171f252016a0ec8",
+      "passed_code_tree_sha256": null,
+      "pending_dead_end_sig": null,
+      "status": "locked",
+      "worker_strikes": 0,
+      "worktree_path": null
+    },
+    "shard_1_workspace": {
+      "allowed_paths": [
+        "desktop-frontend/crates/khitmee-desktop/src/frappe_workspace/**",
+        "desktop-frontend/crates/khitmee-desktop/ui/frappe_workspace.slint",
+        "desktop-frontend/crates/khitmee-erp/src/workspace.rs"
+      ],
+      "attempts": 0,
+      "checks": [
+        "python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && cargo test --locked"
+      ],
+      "goal": "",
+      "has_passed_individually": false,
+      "last_green_sha": "6f72557264493d86cec6e5678171f252016a0ec8",
+      "passed_code_tree_sha256": null,
+      "pending_dead_end_sig": null,
+      "status": "locked",
+      "worker_strikes": 0,
+      "worktree_path": null
+    },
+    "shard_2_reports": {
+      "allowed_paths": [
+        "desktop-frontend/crates/khitmee-desktop/src/frappe_report/**",
+        "desktop-frontend/crates/khitmee-desktop/ui/frappe_report.slint",
+        "desktop-frontend/crates/khitmee-erp/src/report.rs"
+      ],
+      "attempts": 0,
+      "checks": [
+        "python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && cargo test --locked"
+      ],
+      "goal": "",
+      "has_passed_individually": false,
+      "last_green_sha": "6f72557264493d86cec6e5678171f252016a0ec8",
+      "passed_code_tree_sha256": null,
+      "pending_dead_end_sig": null,
+      "status": "locked",
+      "worker_strikes": 0,
+      "worktree_path": null
+    },
+    "shard_3_write_path": {
+      "allowed_paths": [
+        "desktop-frontend/crates/khitmee-desktop/src/frappe_write/**",
+        "desktop-frontend/crates/khitmee-desktop/ui/frappe_dialogs.slint",
+        "desktop-frontend/crates/khitmee-erp/src/write_path.rs"
+      ],
+      "attempts": 0,
+      "checks": [
+        "python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && cargo test --locked"
+      ],
+      "goal": "",
+      "has_passed_individually": false,
+      "last_green_sha": "6f72557264493d86cec6e5678171f252016a0ec8",
+      "passed_code_tree_sha256": null,
+      "pending_dead_end_sig": null,
+      "status": "locked",
+      "worker_strikes": 0,
+      "worktree_path": null
+    },
+    "shard_4_views_print": {
+      "allowed_paths": [
+        "desktop-frontend/crates/khitmee-desktop/src/frappe_views/**",
+        "desktop-frontend/crates/khitmee-desktop/ui/frappe_views.slint",
+        "desktop-frontend/crates/khitmee-erp/src/views.rs"
+      ],
+      "attempts": 0,
+      "checks": [
+        "python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && cargo test --locked"
+      ],
+      "goal": "",
+      "has_passed_individually": false,
+      "last_green_sha": "6f72557264493d86cec6e5678171f252016a0ec8",
+      "passed_code_tree_sha256": null,
+      "pending_dead_end_sig": null,
+      "status": "locked",
+      "worker_strikes": 0,
+      "worktree_path": null
+    },
+    "shard_5_packaging": {
+      "allowed_paths": [
+        "desktop-frontend/packaging/**",
+        "desktop-frontend/crates/khitmee-desktop/build.rs",
+        "desktop-frontend/crates/khitmee-desktop/assets/**"
+      ],
+      "attempts": 0,
+      "checks": [
+        "python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && cargo test --locked"
+      ],
+      "goal": "",
+      "has_passed_individually": false,
+      "last_green_sha": "6f72557264493d86cec6e5678171f252016a0ec8",
+      "passed_code_tree_sha256": null,
+      "pending_dead_end_sig": null,
+      "status": "locked",
+      "worker_strikes": 0,
+      "worktree_path": null
+    }
+  },
+  "status": "locked",
+  "total_attempts": 0,
+  "updated_at": "2026-12-01T12:21:28Z"
+}
