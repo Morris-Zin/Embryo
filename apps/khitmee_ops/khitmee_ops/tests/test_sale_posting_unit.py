@@ -28,6 +28,15 @@ class TestSalePosting(unittest.TestCase):
 		self.assertNotEqual(digest([first, second]), digest([first, second], False))
 		self.assertEqual(digest([first, second], False), digest(changed, False))
 
+	def test_sale_fingerprint_treats_equivalent_zero_rates_as_equal(self):
+		def digest(rate):
+			return vouchers.sale_fingerprint(customer="C", warehouse="W", price_list="PL",
+				payment_mode="Cash", items=[{"item_code": "SKU", "qty": 1, "rate": rate}], override_rate=True)
+
+		self.assertEqual(digest("-0.00"), digest(0))
+		self.assertEqual(digest(-0.0), digest("0"))
+		self.assertNotEqual(digest(0), digest(None))
+
 	def test_legacy_pending_retry_still_requires_original_payload(self):
 		sale = {"items": [{"item_code": "SKU", "qty": 1, "rate": 10}], "override_rate": True}
 		terms = {"rates": [10], "amounts": [10], "total": 10}
