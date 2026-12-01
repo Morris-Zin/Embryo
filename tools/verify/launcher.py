@@ -458,6 +458,27 @@ def _run_base_judge(
 		return required_ids, law_ids, tuple(results)
 
 
+def _require_all_ids(
+	inventory_ids: tuple[str, ...],
+	verdict_ids: tuple[str, ...],
+	results: tuple[LawResult, ...],
+) -> tuple[LawResult, ...]:
+	"""Synthesize MISSING rows for every required id a successful worker omitted.
+
+	A worker that exits 0 can still drop rows (for example from an exit hook), and
+	candidate results are not aggregated against a required-id list, so absence
+	must become an explicit failing row here.
+	"""
+	present = {result.law_id for result in results}
+	completed = list(results)
+	for law_id in sorted(set(inventory_ids) | set(verdict_ids)):
+		if law_id not in present:
+			completed.append(
+				LawResult(law_id=law_id, outcome=Outcome.MISSING, detail="worker exited 0 without a result for this law")
+			)
+	return tuple(completed)
+
+
 def _candidate_worker_id(label: str, law_id: str) -> str:
 	return f"{CANDIDATE_NAMESPACE_PREFIX}{label}/{law_id}"
 
@@ -506,7 +527,7 @@ def _run_candidate_pack(
 		if verdict is None or outcome.timed_out or outcome.returncode != 0:
 			results = () if verdict is None else verdict.results
 			return _fill_worker_death(required_ids, tuple(results), _worker_detail("candidate judge", outcome))
-		return _with_evidence_all(tuple(verdict.results))
+		return _with_evidence_all(_require_all_ids(required_ids, verdict.required_ids, tuple(verdict.results)))
 
 
 def _discover_canary_cells(pack: str) -> list[tuple[str, str]] | None:

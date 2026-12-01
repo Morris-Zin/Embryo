@@ -498,5 +498,21 @@ class ProposedFixtureTests(unittest.TestCase):
 			self.assertEqual(loaded.law_id, "cand.law")
 
 
+
+class CandidateCompletenessTests(unittest.TestCase):
+	def test_successful_candidate_worker_cannot_omit_a_required_law(self):
+		from verify.kernel.model import LawResult, Tier
+		from verify.kernel.verdict import aggregate
+		from verify.launcher import _require_all_ids
+
+		rows = (LawResult(law_id="candidate:pr7/kept", outcome=Outcome.PASS, examples=1),)
+		completed = _require_all_ids(("candidate:pr7/kept", "candidate:pr7/dropped"), ("candidate:pr7/kept",), rows)
+		by_id = {row.law_id: row.outcome for row in completed}
+		self.assertEqual(by_id["candidate:pr7/dropped"], Outcome.MISSING)
+		self.assertTrue(Outcome.MISSING.is_failure)
+		verdict = aggregate((), (), tier=Tier.EDIT, candidate_results=completed)
+		self.assertNotEqual(verdict.exit, ExitCode.PASS)
+
+
 if __name__ == "__main__":
 	unittest.main()
