@@ -18,17 +18,20 @@ if (Test-Path $EnvFile) { Get-Content $EnvFile | ForEach-Object { if ($_ -match 
 $exeDir = Split-Path -Parent (Resolve-Path $Exe)
 $env:PATH = "$exeDir;$env:PATH"
 foreach ($s in $Screens) {
-  Get-Process khitmee-desktop -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
   $env:KHITMEE_INITIAL_SCREEN = $s
   $start = Get-Date
   $p = Start-Process (Resolve-Path $Exe) -WorkingDirectory $exeDir -PassThru
   Start-Sleep $WaitSeconds
   $p.Refresh()
   if ($p.HasExited) { "$s CRASHED exit=$($p.ExitCode)"; continue }
+  try {
   [KhitmeeCapWin]::ShowWindow($p.MainWindowHandle,3) | Out-Null; [KhitmeeCapWin]::SetForegroundWindow($p.MainWindowHandle) | Out-Null; Start-Sleep 2
   $b = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
   $bmp = New-Object System.Drawing.Bitmap $b.Width,$b.Height
   [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$bmp.Size)
   $bmp.Save((Join-Path $OutDir "$s.png")); "$s ok"
+  } finally {
+    # Only stop the instance this script started; never the user's own window.
+    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; Start-Sleep 1
+  }
 }
-Get-Process khitmee-desktop -ErrorAction SilentlyContinue | Stop-Process -Force
