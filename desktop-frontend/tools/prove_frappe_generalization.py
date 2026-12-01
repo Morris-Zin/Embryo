@@ -353,14 +353,38 @@ def compare(reference: Path, native: Path, report: Path) -> dict:
     return data
 
 
+def listview_renames(meta: dict) -> dict:
+    """Oracle-consistent listview column renames: frappe listview_settings JS may
+    rename column labels (erpnext item_list.js renames stock_uom -> UOM etc.), so
+    the oracle-consistent expectation is the renamed label, not the metadata label."""
+    import re as regex
+    js = meta.get("__list_js") or ""
+    renames = {}
+    start = regex.search(r"(?:const|let|var)\s+renames\s*=\s*\{", js)
+    if start:
+        depth, pos = 0, start.end() - 1
+        for index in range(pos, len(js)):
+            if js[index] == "{":
+                depth += 1
+            elif js[index] == "}":
+                depth -= 1
+                if depth == 0:
+                    block = js[pos:index + 1]
+                    for entry in regex.finditer(r"([A-Za-z_$][A-Za-z0-9_$]*)\s*:\s*__\([\"']([^\"']+)[\"']\)", block):
+                        renames[entry.group(1)] = entry.group(2)
+                    break
+    return renames
+
+
 def declarative_list_definition(meta: dict) -> list[tuple[str, str]]:
     fields = meta.get("fields", [])
+    renames = listview_renames(meta)
     title_field = (meta.get("title_field") or "").strip()
     selected: list[tuple[str, str]] = []
     if title_field:
         field = next((f for f in fields if f.get("fieldname") == title_field), None)
         if field:
-            selected.append((title_field, field.get("label") or title_field))
+            selected.append((title_field, renames.get(title_field) or field.get("label") or title_field))
     if not selected:
         selected.append(("name", "ID"))
     has_indicator = bool(meta.get("is_submittable")) or any(
@@ -374,7 +398,7 @@ def declarative_list_definition(meta: dict) -> list[tuple[str, str]]:
             continue
         if any(existing == fieldname for existing, _ in selected):
             continue
-        selected.append((fieldname, field.get("label") or fieldname))
+        selected.append((fieldname, renames.get(fieldname) or field.get("label") or fieldname))
     if title_field and not any(existing == "name" for existing, _ in selected):
         selected.append(("name", "ID"))
     return selected

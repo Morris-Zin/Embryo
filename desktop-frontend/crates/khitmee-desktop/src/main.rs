@@ -2734,7 +2734,11 @@ fn frappe_filter_definition(meta: &serde_json::Value) -> Vec<(String, String, St
                 .to_owned(),
         ));
     }
-    filters
+    // Frappe sorts standard filters to move checkboxes at the end
+    // (base_list.js make_standard_filters), preserving relative order.
+    let mut non_check: Vec<_> = filters.iter().filter(|(_, _, fieldtype)| fieldtype != "Check").cloned().collect();
+    non_check.extend(filters.iter().filter(|(_, _, fieldtype)| fieldtype == "Check").cloned());
+    non_check
 }
 
 
@@ -4230,7 +4234,7 @@ fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                 strong: column_index == 0,
                 pill: fieldname == "_status",
                 pill_theme: "".into(),
-                check: cell_fieldtype == "Check",
+                check: cell_fieldtype == "Check" && !list_js.formatters.contains_key(fieldname),
                 checked: cell_fieldtype == "Check" && frappe_boolish(value),
             };
             if cell_fieldtype == "Select" && !cell.text.trim().is_empty() {
