@@ -1,0 +1,9 @@
+# Judge-side rule-edit gate
+
+`verify-rule-edit` enforces the `allow-rule-edit` policy in [ADR 0011](../adr/0011-verification-kernel.md#10-judge-side-changes-and-the-allow-rule-edit-label). The `pull_request` event loads workflow definitions from the PR's test merge commit, where the PR can change how a job runs. `pull_request_target` loads the workflow from the trusted base repository, keeping the gate outside the candidate's control. See [GitHub's security guidance](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target).
+
+The job checks out only the exact base SHA from the event with credential persistence disabled. It installs the base workflow's pinned CLI dependency, fetches the candidate head as Git objects, and fails if the fetched commit differs from the event's head SHA. The base verifier reads the Git objects to compare the candidate against its merge base. When approval is required, it reads the live PR label, label history, and push time to confirm that a trusted owner applied `allow-rule-edit` after the latest push.
+
+Keep the token limited to read access for contents, pull requests, and issues. The job must never check out the candidate, execute its code, or install its dependencies. If the checked-out base lacks `tools/verify/rule_edit.py`, the job reports bootstrap and succeeds. The initial rollout is covered by the existing gates under [ADR 0011 §13](../adr/0011-verification-kernel.md#13-autoloop-integration-and-the-trusted-launcher).
+
+**Owner action.** After the workflow lands and reports its first check on a PR targeting `main`, add `verify-rule-edit` as a required status check in the `main` branch ruleset. [GitHub's ruleset instructions](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-status-checks-to-pass)
