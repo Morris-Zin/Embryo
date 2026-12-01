@@ -14,7 +14,7 @@ TOOLS_DIR = Path(__file__).resolve().parents[2]
 if str(TOOLS_DIR) not in sys.path:
 	sys.path.insert(0, str(TOOLS_DIR))
 
-from verify.rule_edit import RuleEditResult, authenticate_label, check, main
+from verify.rule_edit import WEAKENING_LOG, RuleEditResult, authenticate_label, check, main
 
 REPO_SLUG = "Morris-Zin/Embryo"
 PR = 42
@@ -23,6 +23,10 @@ OWNER = "Morris-Zin"
 PUSHED_AT = "2026-01-01T10:00:00Z"
 APPROVED_AT = "2026-01-01T10:01:00Z"
 JUDGE_PATH = "tools/verify/kernel/example.py"
+
+
+def log_entry(**overrides):
+	return json.dumps({"pr": PR, "reason": "Update the judge", "paths": [JUDGE_PATH], **overrides}) + "\n"
 
 
 def label_event(*, actor=OWNER, applied_at=APPROVED_AT, event="labeled"):
@@ -95,12 +99,56 @@ class RuleEditTests(unittest.TestCase):
 		self.assertEqual(check(self.repo, self.base, head, label_ok=False), RuleEditResult((), False, True))
 
 	def test_owner_commit_is_blocked_until_label_is_authenticated(self):
-		head = self.commit(JUDGE_PATH, "value = 2\n")
+		self.commit(JUDGE_PATH, "value = 2\n")
+		head = self.commit(WEAKENING_LOG, log_entry())
 		blocked = (1, f"rule-edit: BLOCKED — 1 judge-side paths changed without {LABEL}: {JUDGE_PATH}\n")
 		self.assertEqual(self.check_cli(head, fake_gh(head, [], labels=())), blocked)
 		self.assertEqual(
 			self.check_cli("HEAD", fake_gh(head, [label_event()])),
 			(0, f"rule-edit: ok ({LABEL} authenticated)\n"),
+		)
+
+	def test_label_requires_log_entry(self):
+		head = self.commit(JUDGE_PATH, "value = 2\n")
+		self.assertEqual(
+			self.check_cli(head, fake_gh(head, [label_event()])),
+			(1, f"rule-edit: BLOCKED — {LABEL} requires a weakening-log entry: append one JSON line\n"),
+		)
+		self.assertFalse(check(self.repo, self.base, head, label_ok=True, pr_number=PR).passed)
+
+	def test_log_entry_matches_pr_and_all_sorted_judge_paths(self):
+		second_path = "tools/verify/kernel/other.py"
+		self.commit(JUDGE_PATH, "value = 2\n")
+		self.commit(second_path, "value = 3\n")
+		paths = [JUDGE_PATH, second_path]
+		for overrides in ({"pr": PR + 1, "paths": paths}, {"paths": paths[::-1]}, {"reason": " ", "paths": paths}):
+			with self.subTest(overrides=overrides):
+				head = self.commit(WEAKENING_LOG, log_entry(**overrides))
+				status, output = self.check_cli(head, fake_gh(head, [label_event()]))
+				self.assertEqual(status, 1)
+				self.assertIn("requires a weakening-log entry", output)
+		head = self.commit(WEAKENING_LOG, log_entry(paths=paths, report_digest="a" * 64))
+		self.assertTrue(check(self.repo, self.base, head, label_ok=True, pr_number=PR).passed)
+
+	def test_log_entry_must_preserve_existing_entries(self):
+		previous = log_entry(pr=PR - 1)
+		self.base = self.commit(WEAKENING_LOG, previous)
+		self.commit(JUDGE_PATH, "value = 2\n")
+		for invalid in (log_entry(), log_entry(pr=PR - 1, reason="Rewrite") + log_entry(), previous + log_entry() * 2):
+			with self.subTest(invalid=invalid):
+				head = self.commit(WEAKENING_LOG, invalid)
+				status, output = self.check_cli(head, fake_gh(head, [label_event()]))
+				self.assertEqual(status, 1)
+				self.assertIn("requires a weakening-log entry", output)
+		head = self.commit(WEAKENING_LOG, previous + log_entry())
+		self.assertTrue(check(self.repo, self.base, head, label_ok=True, pr_number=PR).passed)
+
+	def test_existing_log_cannot_change_in_docs_only_pr(self):
+		self.base = self.commit(WEAKENING_LOG, log_entry(pr=PR - 1))
+		head = self.commit(WEAKENING_LOG, "")
+		self.assertEqual(
+			self.check_cli(head, fake_gh(head, [], labels=())),
+			(1, "rule-edit: BLOCKED — weakening log can only change with a judge-side edit\n"),
 		)
 
 	def test_gh_failure_blocks_judge_changes(self):

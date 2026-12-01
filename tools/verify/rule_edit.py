@@ -16,6 +16,7 @@ from verify.kernel.manifest import classify_changes, manifest_from_git, requires
 from verify.kernel.model import KernelError
 
 LABEL = "allow-rule-edit"
+WEAKENING_LOG = "docs/verification/weakening-log.jsonl"
 TOOLING_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -24,14 +25,92 @@ class RuleEditResult:
 	required_paths: tuple[str, ...]
 	label_ok: bool
 	passed: bool
+	log_error: str | None = None
 
 
-def check(repo: str | Path, base_rev: str, head_rev: str, *, label_ok: bool) -> RuleEditResult:
-	"""Compare committed judge inventories using the base gate's rules."""
-	base = manifest_from_git(repo, base_rev)
-	head = manifest_from_git(repo, head_rev)
+def _log_blob(repo: Path, rev: str) -> bytes | None:
+	def git(*args: str) -> bytes:
+		return subprocess.run(
+			["git", *args], cwd=repo, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=20,
+		).stdout
+
+	entry = git("ls-tree", "-z", rev, "--", WEAKENING_LOG)
+	if not entry:
+		return None
+	mode, object_type, oid = entry.split(b"\t", 1)[0].split()
+	if (mode, object_type) != (b"100644", b"blob"):
+		raise ValueError("weakening log must be a regular non-executable file")
+	return git("cat-file", "blob", oid.decode("ascii"))
+
+
+def _unique_fields(fields: list[tuple[str, Any]]) -> dict[str, Any]:
+	entry = dict(fields)
+	if len(entry) != len(fields):
+		raise ValueError("weakening log entry contains duplicate JSON keys")
+	return entry
+
+
+def _check_log(
+	repo: Path, base_rev: str, head_rev: str, required: tuple[str, ...], pr_number: int | None,
+) -> None:
+	base = _log_blob(repo, base_rev)
+	head = _log_blob(repo, head_rev)
+	if not required:
+		if base != head:
+			raise ValueError("weakening log can only change with a judge-side edit")
+		return
+	if head is None or head == base:
+		raise ValueError("append one JSON line")
+	base = base or b""
+	if not head.startswith(base) or (base and not base.endswith(b"\n")):
+		raise ValueError("existing log entries must be preserved byte for byte")
+	added = head[len(base):]
+	if not added.endswith(b"\n") or added.count(b"\n") != 1 or b"\r" in added:
+		raise ValueError("append exactly one newline-terminated JSON line")
+	entry = json.loads(added.decode("utf-8"), object_pairs_hook=_unique_fields)
+	if not isinstance(entry, dict):
+		raise ValueError("weakening log entry must be a JSON object")
+	if entry.keys() - {"pr", "reason", "paths", "report_digest"}:
+		raise ValueError("weakening log entry contains unknown fields")
+	if type(entry.get("pr")) is not int or entry["pr"] != pr_number:
+		raise ValueError("pr must be the current PR number")
+	if not isinstance(entry.get("reason"), str) or not entry["reason"].strip():
+		raise ValueError("reason must be a non-empty string")
+	if entry.get("paths") != list(required):
+		raise ValueError("paths must match the sorted judge-side paths requiring approval")
+	if "report_digest" in entry and (
+		not isinstance(entry["report_digest"], str) or not re.fullmatch(r"[0-9a-f]{64}", entry["report_digest"])
+	):
+		raise ValueError("report_digest must be a lowercase SHA-256 digest")
+
+
+def check(
+	repo: str | Path, base_rev: str, head_rev: str, *, label_ok: bool, pr_number: int | None = None,
+) -> RuleEditResult:
+	"""Compare committed judge inventories and validate the log from Git objects."""
+	root = Path(repo)
+	return _check_revisions(root, git_rev_parse(root, base_rev), git_rev_parse(root, head_rev), label_ok, pr_number)
+
+
+def _check_revisions(
+	repo: Path, base_sha: str, head_sha: str, label_ok: bool, pr_number: int | None,
+) -> RuleEditResult:
+	base = manifest_from_git(repo, base_sha)
+	head = manifest_from_git(repo, head_sha)
 	required = requires_rule_edit(classify_changes(base, head))
-	return RuleEditResult(required, label_ok, not required or label_ok)
+	return _check_approval(repo, base_sha, head_sha, RuleEditResult(required, label_ok, False), pr_number)
+
+
+def _check_approval(
+	repo: Path, base_sha: str, head_sha: str, result: RuleEditResult, pr_number: int | None,
+) -> RuleEditResult:
+	if result.required_paths and not result.label_ok:
+		return result
+	try:
+		_check_log(repo, base_sha, head_sha, result.required_paths, pr_number)
+	except (ValueError, RecursionError, OSError, subprocess.SubprocessError) as exc:
+		return replace(result, passed=False, log_error=" ".join(str(exc).splitlines()))
+	return replace(result, passed=True)
 
 
 class _GhClient(GitHubAPIClient):
@@ -90,7 +169,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 	try:
 		head_sha = git_rev_parse(args.repo, args.head)
-		result = check(args.repo, args.base, head_sha, label_ok=False)
+		base_sha = git_rev_parse(args.repo, args.base)
+		result = _check_revisions(args.repo, base_sha, head_sha, False, args.pr)
 	except (GuardError, KernelError, OSError) as exc:
 		detail = " ".join(str(exc).splitlines())
 		print(f"rule-edit: BLOCKED — {detail}")
@@ -98,8 +178,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 	if result.required_paths and args.pr is not None:
 		label_ok = authenticate_label(args.repo_slug, args.pr, head_sha)
-		result = replace(result, label_ok=label_ok, passed=label_ok)
-	if not result.required_paths:
+		result = _check_approval(args.repo, base_sha, head_sha, replace(result, label_ok=label_ok), args.pr)
+	if result.log_error is not None:
+		if result.required_paths:
+			print(f"rule-edit: BLOCKED — {LABEL} requires a weakening-log entry: {result.log_error}")
+		else:
+			print(f"rule-edit: BLOCKED — {result.log_error}")
+	elif not result.required_paths:
 		print("rule-edit: ok (no judge-side changes)")
 	elif result.passed:
 		print("rule-edit: ok (allow-rule-edit authenticated)")
