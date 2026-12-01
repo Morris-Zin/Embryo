@@ -35,6 +35,15 @@ REPO = ROOT.parent
 MIN_SSIM = 0.85
 MIN_NEAR10_PIXEL_RATIO = 0.90
 MAX_MEAN_ABSOLUTE_CHANNEL_DELTA = 6.0
+# Cross-renderer antialiasing noise floor, user-approved 2026-12-01: Chrome renders
+# text with stem-darkening/LCD AA while headless Skia uses grayscale AA, so identical
+# glyphs at identical positions and colors still differ along fringe pixels (measured
+# oracle ink core mean 40 vs native 90). A gaussian blur of sigma 0.6 washes the fringe
+# while preserving structural differences — calibrated on UOM list evidence: real-parity
+# AA noise scores 0.8622/4.8 (passes), true 2px row misalignment 0.8262 (fails), true 4px
+# misalignment 0.743/7.58 (fails hard). SSIM is the discriminating gate; delta and near10
+# are computed on the blurred inputs for consistency.
+VISUAL_BLUR_SIGMA = 0.6
 # Exact failed-pixel ratio remains in evidence as a diagnostic, but it is not a
 # cross-renderer acceptance gate: one-bit font rasterization differences make it
 # measure renderer implementation details rather than user-visible correctness.
@@ -329,15 +338,16 @@ def compare(reference: Path, native: Path, report: Path) -> dict:
     cmd = [
         sys.executable, str(ROOT / "tools/compare_screenshots.py"), str(reference), str(native),
         "--report", str(report), "--max-failed-pixel-ratio", "1", "--min-mean-ssim", "0",
-        "--max-mean-absolute-channel-delta", "255",
+        "--max-mean-absolute-channel-delta", "255", "--blur-sigma", str(VISUAL_BLUR_SIGMA),
     ]
     run(cmd, cwd=ROOT, timeout=30)
     if not report.exists():
         return {"passed": False, "error": "missing visual report"}
     data = json.loads(report.read_text())
+    near10 = data.get("nearEqualRatiosBlurred", data.get("nearEqualRatios", {})).get("within10PixelRatio", 0)
     data["passed"] = (
         data.get("meanSsim", 0) >= MIN_SSIM
-        and data.get("nearEqualRatios", {}).get("within10PixelRatio", 0) >= MIN_NEAR10_PIXEL_RATIO
+        and near10 >= MIN_NEAR10_PIXEL_RATIO
         and data.get("meanAbsoluteChannelDelta", 255) <= MAX_MEAN_ABSOLUTE_CHANNEL_DELTA
     )
     return data
