@@ -138,8 +138,10 @@ def verdict_json_round_trip(ctx) -> None:
 		examples=examples,
 		covered_classes=frozenset({"roundtrip"}),
 		level=Level.TESTED,
+		duration_s=0.25,
 		counterexample=None,
 		replay=None,
+		detail='{"law_id":"kernelself.roundtrip","drawn":[false,1]}',
 	)
 	candidate_results = ()
 	if include_candidate:

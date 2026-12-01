@@ -1,0 +1,10 @@
+{
+  "case_id": "fx-30c27dec1ebcbd11",
+  "drawn": [
+    false,
+    1
+  ],
+  "law_id": "kernel.verdict_json_round_trip",
+  "law_version": 1,
+  "note": "S4 at e2d4b38e drops LawResult duration_s and detail in verdict JSON round-trip"
+}
