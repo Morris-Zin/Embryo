@@ -1,0 +1,8 @@
+{
+  "case_id": "ks-weakening-lost-kill-clean",
+  "law_ids": [
+    "kernel.weakening_lost_kill_detected"
+  ],
+  "world": "kernelself.weakening-lost-kill-clean",
+  "description": "weakening comparison hides lost kills"
+}

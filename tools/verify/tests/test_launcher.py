@@ -231,8 +231,6 @@ class LauncherTests(unittest.TestCase):
 			self.assertEqual(verdict_to_json(verdict), text)
 
 	def test_toyledger_edit_tier_passes(self):
-		if importlib.util.find_spec("verify.kernel.canaries") is None:
-			self.skipTest("awaiting-shard: S6")
 		result = self.run_cli(["run", "--pack", "verify.packs.toyledger", "--tier", "edit", "--timeout-s", "20"])
 
 		self.assertEqual(result.returncode, 0, self.output(result))
@@ -329,8 +327,6 @@ class LauncherTests(unittest.TestCase):
 			self.assertIn("collide with base", verdict.candidate_results[0].detail)
 
 	def test_surviving_canary_exits_three(self):
-		if importlib.util.find_spec("verify.kernel.canaries") is None:
-			self.skipTest("awaiting-shard: S6")
 		with tempfile.TemporaryDirectory() as directory:
 			root = Path(directory)
 			write_pack(root, "survivepack", SURVIVING_CANARY_PACK)
@@ -344,8 +340,6 @@ class LauncherTests(unittest.TestCase):
 			self.assertIn("pinned canaries survived: surviving-canary", result.stdout)
 
 	def test_rule_edit_check_delegates_to_s8(self):
-		if importlib.util.find_spec("verify.rule_edit") is None:
-			self.skipTest("awaiting-shard: S8")
 		result = self.run_cli(["rule-edit-check", "--help"])
 
 		self.assertIn(result.returncode, {0, 2}, self.output(result))

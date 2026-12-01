@@ -1,0 +1,8 @@
+{
+  "case_id": "ks-worker-status-ignored",
+  "law_ids": [
+    "kernel.worker_completion"
+  ],
+  "world": "kernelself.worker-status-ignored",
+  "description": "The parent ignores abnormal worker completion after receiving complete result rows."
+}

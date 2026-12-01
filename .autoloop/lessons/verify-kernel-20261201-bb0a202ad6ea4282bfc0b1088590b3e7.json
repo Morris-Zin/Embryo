@@ -1,0 +1,11 @@
+{
+  "applies_to": [
+    "tools/verify/**"
+  ],
+  "created_at": "2026-12-01T09:22:09Z",
+  "draft": false,
+  "evidence": "kernel.reuse_fail_closed; S10 80065fed",
+  "kind": "review_finding",
+  "run_id": "verify-kernel-20261201",
+  "summary": "Cached PASS evidence must be matched to the exact law id before reuse; a pass for another law is never evidence for this law, even when the caller-supplied key collides."
+}

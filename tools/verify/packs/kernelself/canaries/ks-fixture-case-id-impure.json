@@ -1,0 +1,8 @@
+{
+  "case_id": "ks-fixture-case-id-impure",
+  "law_ids": [
+    "kernel.fixture_case_id_pure"
+  ],
+  "world": "kernelself.fixture-case-id-impure",
+  "description": "fixture case IDs depend on call count rather than only law id and drawn values"
+}
