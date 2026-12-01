@@ -10,39 +10,40 @@
 use crate::AppWindow;
 use slint::Weak;
 use std::any::Any;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, OnceLock};
 use std::thread;
 
 type ErasedJob = Box<dyn FnOnce() -> Box<dyn Any + Send> + Send>;
 type ErasedTask = Box<dyn FnOnce() + Send>;
 
 struct WorkerPool {
-    sender: mpsc::Sender<ErasedTask>,
+    senders: Vec<mpsc::Sender<ErasedTask>>,
+    next: AtomicUsize,
 }
 
 impl WorkerPool {
     fn new() -> Self {
-        let (sender, receiver) = mpsc::channel::<ErasedTask>();
-        let receiver = Arc::new(Mutex::new(receiver));
+        let mut senders = Vec::new();
         for _ in 0..2 {
-            let worker_receiver = Arc::clone(&receiver);
-            thread::spawn(move || loop {
-                let job = match worker_receiver.lock() {
-                    Ok(guard) => guard.recv(),
-                    Err(_) => return,
-                };
-                match job {
-                    Ok(job) => job(),
-                    Err(_) => return,
+            let (sender, receiver) = mpsc::channel::<ErasedTask>();
+            senders.push(sender);
+            thread::spawn(move || {
+                while let Ok(job) = receiver.recv() {
+                    job();
                 }
             });
         }
-        Self { sender }
+        Self {
+            senders,
+            next: AtomicUsize::new(0),
+        }
     }
 
     fn spawn(job: ErasedTask) {
-        if Self::global().sender.send(job).is_err() {
+        let pool = Self::global();
+        let index = pool.next.fetch_add(1, Ordering::Relaxed) % pool.senders.len();
+        if pool.senders[index].send(job).is_err() {
             // The pool is static and lives for the process lifetime; a send
             // failure can only occur during thread teardown and means the
             // result is no longer useful.
