@@ -167,3 +167,25 @@ class FixtureStatusTests(unittest.TestCase):
 		for base, head in (("pass", "pass"), ("fail", "pass"), ("fail", "fail")):
 			with self.subTest(base=base, head=head):
 				self.assertIn("Status: clean", _render(judge(base), judge(head)))
+
+
+class TierObligationTests(unittest.TestCase):
+	def judge(self, tiers):
+		return {
+			"canaries": KillMatrix().to_json(),
+			"canary_worlds": {},
+			"fixtures": KillMatrix().to_json(),
+			"obligations": {"toy.law": []},
+			"levels": {"toy.law": "model_conformance"},
+			"tiers": tiers,
+		}
+
+	def test_dropping_a_tier_is_reported_as_weakening(self):
+		report = _render(self.judge({"toy.law": ["edit", "nightly", "pr"]}), self.judge({"toy.law": ["edit"]}))
+		self.assertIn("Status: weakened", report)
+		self.assertIn("Removed tier obligations", report)
+		self.assertIn("nightly, pr", report)
+
+	def test_unchanged_or_added_tiers_stay_clean(self):
+		self.assertIn("Status: clean", _render(self.judge({"toy.law": ["edit"]}), self.judge({"toy.law": ["edit", "pr"]})))
+

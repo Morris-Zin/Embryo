@@ -110,6 +110,7 @@ def _judge(packs: Sequence[str], corpus: CanaryCorpus, fixtures: Path) -> dict:
 		"fixtures": _fixture_outcomes(registry, fixtures).to_json(),
 		"obligations": {spec.id: sorted(spec.required_classes) for spec in laws},
 		"levels": {spec.id: spec.max_level.value for spec in laws},
+		"tiers": {spec.id: sorted(tier.value for tier in spec.tiers) for spec in laws},
 	}
 
 
@@ -167,6 +168,28 @@ def _matrix_table(
 	return "\n".join(lines) + "\n"
 
 
+def _removed_tier_memberships(base_tiers: dict, head_tiers: dict) -> dict[str, list[str]]:
+	"""Tiers in which a base law is no longer required by the candidate.
+
+	Narrowing a law's tiers (for example dropping PR) removes it from those tiers'
+	required inventories even when its canaries, coverage and level are unchanged,
+	so it is a weakening the owner must see.
+	"""
+	removed = {}
+	for law_id, tiers in base_tiers.items():
+		lost = sorted(set(tiers) - set(head_tiers.get(law_id, ())))
+		if lost:
+			removed[law_id] = lost
+	return removed
+
+
+def _removed_tiers_table(removed: dict[str, list[str]]) -> str:
+	if not removed:
+		return ""
+	rows = "".join(f"| {_code(law_id)} | {', '.join(tiers)} |\n" for law_id, tiers in sorted(removed.items()))
+	return "\n### Removed tier obligations\n\n| Law | No longer required in |\n|---|---|\n" + rows
+
+
 def _render(base: dict, head: dict) -> str:
 	base_canaries = KillMatrix.from_json(base["canaries"])
 	head_canaries = KillMatrix.from_json(head["canaries"])
@@ -199,11 +222,13 @@ def _render(base: dict, head: dict) -> str:
 		or (base_fixtures[key] == Outcome.PASS.value and head_fixtures[key] != Outcome.PASS.value)
 		for key in base_fixtures.keys() | head_fixtures.keys()
 	)
+	removed_tiers = _removed_tier_memberships(base.get("tiers", {}), head.get("tiers", {}))
 	markdown = report.to_markdown()
-	if report.is_clean and (incomparable or fixture_issues):
+	if report.is_clean and (incomparable or fixture_issues or removed_tiers):
 		markdown = markdown.replace("Status: clean\n", "Status: weakened\n", 1)
 	return (
 		markdown
+		+ _removed_tiers_table(removed_tiers)
 		+ _matrix_table("Canary kill matrix", base_canaries, head_canaries, world_evidence=world_evidence)
 		+ _matrix_table("Regression fixture outcomes", base_fixtures, head_fixtures)
 	)
