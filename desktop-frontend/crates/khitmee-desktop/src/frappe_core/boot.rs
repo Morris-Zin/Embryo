@@ -12,6 +12,9 @@ use std::env;
 use std::rc::Rc;
 
 pub(crate) fn live_erp_client(state: &mut PilotState) -> Option<ErpClient> {
+    if let Some(client) = state.erp_client.as_ref() {
+        return Some(client.clone());
+    }
     let config = state.runtime_config.clone()?;
     if state.erp_client.is_none() {
         if let Some(client) = ErpClient::login(&config.base_url, &config.username, &config.password).ok() {

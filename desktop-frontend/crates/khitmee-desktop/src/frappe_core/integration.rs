@@ -475,6 +475,9 @@ pub struct FullDeskControllers {
     workspace_async_rx: RefCell<Option<Receiver<WorkspaceAsyncMessage>>>,
     workspace_async_timer: Option<Timer>,
     pub router: Router,
+    /// Route requested at startup (KHITMEE_INITIAL_SCREEN) while auto-login is in flight;
+    /// restored (with its data load) once the async login succeeds.
+    pending_initial_route: Option<Route>,
 }
 
 impl FullDeskControllers {
@@ -494,6 +497,7 @@ impl FullDeskControllers {
             workspace_async_rx: RefCell::new(Some(workspace_async_rx)),
             workspace_async_timer: None,
             router: Router::default(),
+            pending_initial_route: None,
         }
     }
 }
@@ -649,14 +653,22 @@ fn handle_workspace_async_message(
                 {
                     let mut state_ref = state.borrow_mut();
                     let mut desk_ref = desk.borrow_mut();
-                    navigate_route(
-                        app,
-                        &mut state_ref,
-                        &mut desk_ref,
-                        Route::Home {
-                            workspace: String::new(),
-                        },
-                    );
+                    match desk_ref.pending_initial_route.take() {
+                        Some(route) => {
+                            restore_route_context(app, &mut state_ref, &mut desk_ref, &route);
+                            let (back, fwd) =
+                                (desk_ref.router.can_go_back(), desk_ref.router.can_go_forward());
+                            apply_router_route(app, &route, back, fwd);
+                        }
+                        None => navigate_route(
+                            app,
+                            &mut state_ref,
+                            &mut desk_ref,
+                            Route::Home {
+                                workspace: String::new(),
+                            },
+                        ),
+                    }
                 }
                 let _ = start_sidebar_async(app, desk);
                 sync_workspace_to_ui(app, &desk.borrow());
@@ -1419,7 +1431,9 @@ pub fn resolve_initial_screen_and_bootstrap(
             desk_ref.workspace.login.password = pass;
         }
 
-        if screen >= 9 {
+        // Every Frappe Desk screen (5..=14 except the login screen) needs an authenticated
+        // desk session, not only Home: otherwise direct launches render "Guest" with no data.
+        if Route::is_frappe_screen(screen) && screen != 8 {
             let mut state_ref = state.borrow_mut();
             if let Some(client) = live_erp_client(&mut state_ref) {
                 let server = desk_ref.workspace.login.server_url.clone();
@@ -1536,6 +1550,18 @@ pub fn resolve_initial_screen_and_bootstrap(
     }
 
     let initial_route = route_for_screen(screen, &state_ref, &desk_ref);
+    let initial_route = match initial_route {
+        Route::Report { name } if name.trim().is_empty() => Route::Report {
+            name: env::var("KHITMEE_REPORT_NAME")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "General Ledger".to_owned()),
+        },
+        other => other,
+    };
+    if auto_login_pending && screen != 9 && desk_ref.workspace.client().is_none() {
+        desk_ref.pending_initial_route = Some(initial_route.clone());
+    }
     desk_ref.router = Router::new(initial_route);
 
     screen
