@@ -1,0 +1,8 @@
+{
+  "case_id": "ks-datetime-fold-lost",
+  "law_ids": [
+    "kernel.codec_datetime_fold"
+  ],
+  "world": "kernelself.datetime-fold-lost",
+  "description": "The fixture codec loses the second occurrence of a repeated wall-clock time."
+}

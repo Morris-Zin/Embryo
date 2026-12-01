@@ -1,0 +1,8 @@
+{
+  "case_id": "ks-evidence-digest-duration",
+  "law_ids": [
+    "kernel.evidence_digest_scope"
+  ],
+  "world": "kernelself.evidence-digest-duration",
+  "description": "evidence digest includes measured duration"
+}

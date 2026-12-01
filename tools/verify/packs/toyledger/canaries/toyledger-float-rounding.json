@@ -1,0 +1,8 @@
+{
+  "case_id": "toyledger-float-rounding",
+  "description": "money is stored as binary floating point rather than exact Decimal",
+  "law_ids": [
+    "toy.no_float_money"
+  ],
+  "world": "toyledger.float_rounding"
+}

@@ -1,0 +1,9 @@
+{
+  "case_id": "fx-cbb049aa8ef85e8a",
+  "drawn": [
+    30
+  ],
+  "law_id": "kernel.codec_datetime_fold",
+  "law_version": 1,
+  "note": "Typed datetime replay must preserve fold=1."
+}

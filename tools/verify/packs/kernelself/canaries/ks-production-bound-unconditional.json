@@ -1,0 +1,8 @@
+{
+  "case_id": "ks-production-bound-unconditional",
+  "law_ids": [
+    "kernel.production_bound_requires_conditions"
+  ],
+  "world": "kernelself.production-bound-unconditional",
+  "description": "production bound omits the zero-discrepancy and sampling-condition requirements"
+}

@@ -1,0 +1,8 @@
+{
+  "case_id": "ks-fixture-save-overwrites",
+  "law_ids": [
+    "kernel.fixture_save_append_only"
+  ],
+  "world": "kernelself.fixture-save-overwrites",
+  "description": "fixture saving overwrites an existing fixture with different content"
+}

@@ -1,0 +1,8 @@
+{
+  "case_id": "ks-aggregate-candidate-failure-ignored",
+  "law_ids": [
+    "kernel.aggregate_candidate_fail_closed"
+  ],
+  "world": "kernelself.aggregate-candidate-failure-ignored",
+  "description": "aggregate ignores failing candidate results"
+}

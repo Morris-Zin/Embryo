@@ -15,6 +15,7 @@ from pathlib import Path
 
 DEV_BOOTSTRAP_COMMAND = "python -m pip install --group apps/khitmee_ops/pyproject.toml:dev"
 CORE_ROOTS = frozenset(("erpnext", "frappe"))
+VERIFY_KERNEL_FORBIDDEN_ROOTS = frozenset(("autoloop", "erpnext", "frappe", "khitmee_ops"))
 ALLOWED_DOC_OVERRIDES = frozenset()
 ALLOWED_WHITELISTED_METHOD_OVERRIDES = frozenset()
 
@@ -69,6 +70,7 @@ PYTHON_TEST_SERIAL_SUITES = (
 	"perf-suite/offload",
 )
 TOOLS_TEST_PARALLEL_WORKERS = 12
+TOOLS_VERIFY_TEST_TIMEOUT = 60
 
 # Function-level entries document caller-enforced batching or transitional pre-existing queries.
 SQL_IN_BATCH_ALLOWLIST = {
@@ -158,9 +160,9 @@ class GuardrailViolation:
 		return f"{location}: {self.rule}: {self.message}"
 
 
-def run(argv, cwd, **env):
+def run(argv, cwd, timeout=45, **env):
 	result = subprocess.run(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-							stderr=subprocess.STDOUT, text=True, errors="replace", timeout=45,
+							stderr=subprocess.STDOUT, text=True, errors="replace", timeout=timeout,
 							env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", **env})
 	if result.returncode:
 		raise RuntimeError(result.stdout.strip()[-800:] or f"exit {result.returncode}")
@@ -664,6 +666,62 @@ def scan_monkey_patches(root):
 	return violations
 
 
+def _is_verify_kernel_forbidden_module(name):
+	parts = str(name).split(".")
+	if not parts or not parts[0]:
+		return False
+	return parts[0] in VERIFY_KERNEL_FORBIDDEN_ROOTS or parts[:2] == ["tools", "autoloop"]
+
+
+def scan_verify_kernel_import_boundary_file(path, display_path=None):
+	display_path = display_path or _posix(path)
+	tree = parse_python(path)
+	values = _collect_module_constants(tree)
+	violations = []
+
+	def add(node, module_name, import_kind):
+		violations.append(GuardrailViolation(
+			display_path,
+			getattr(node, "lineno", 0),
+			"kernel-import-boundary",
+			f"verification kernel {import_kind} forbidden module {module_name!r}; keep tools/verify/kernel domain-free",
+		))
+
+	for node in ast.walk(tree):
+		if isinstance(node, ast.Import):
+			for alias in node.names:
+				if _is_verify_kernel_forbidden_module(alias.name):
+					add(node, alias.name, "imports")
+		elif isinstance(node, ast.ImportFrom):
+			module = node.module or ""
+			if node.level == 0 and _is_verify_kernel_forbidden_module(module):
+				add(node, module, "imports")
+			elif node.level == 0 and module == "tools":
+				for alias in node.names:
+					if alias.name == "autoloop":
+						add(node, "tools.autoloop", "imports")
+		elif isinstance(node, ast.Call) and node.args:
+			chain = _call_chain(node.func)
+			if not _is_dynamic_import_call(chain):
+				continue
+			for module_name in sorted(_flatten_static_strings(_static_eval(node.args[0], values))):
+				if _is_verify_kernel_forbidden_module(module_name):
+					add(node, module_name, "dynamically imports")
+	return violations
+
+
+def scan_verify_kernel_import_boundaries(root):
+	base = root / "tools/verify/kernel"
+	if not base.exists():
+		return []
+	violations = []
+	for path in sorted(base.rglob("*.py")):
+		if "__pycache__" in path.parts:
+			continue
+		violations.extend(scan_verify_kernel_import_boundary_file(path, _rel_to_root(path, root)))
+	return violations
+
+
 def is_core_path(name):
 	normalized = str(name).replace("\\", "/").lstrip("./")
 	first = normalized.split("/", 1)[0]
@@ -1009,6 +1067,7 @@ def run_guardrails(root):
 	violations.extend(scan_package_boundaries(root))
 	violations.extend(scan_sql_footguns(root))
 	violations.extend(scan_oracle_registry(root))
+	violations.extend(scan_verify_kernel_import_boundaries(root))
 	if violations:
 		formatted = [violation.format() for violation in violations]
 		bounded = formatted[:30]
@@ -1104,8 +1163,21 @@ def unittest_discovery_invocation(root, suite, os_name=os.name, which=shutil.whi
 	], root
 
 
+def unittest_parallel_include_patterns(root, suite="tools"):
+	if suite != "tools":
+		return []
+	suite_path = Path(root) / suite
+	patterns = ["test_*"]
+	if not suite_path.is_dir():
+		return patterns
+	for child in sorted(suite_path.iterdir()):
+		if child.name != "verify" and child.is_dir() and (child / "__init__.py").is_file():
+			patterns.append(child.name + ".*")
+	return patterns
+
+
 def unittest_parallel_command(root, suite="tools"):
-	return [
+	command = [
 		sys.executable,
 		"-B",
 		"-m",
@@ -1120,6 +1192,27 @@ def unittest_parallel_command(root, suite="tools"):
 		str(TOOLS_TEST_PARALLEL_WORKERS),
 		"-q",
 	]
+	if suite != "tools":
+		# Nested suites (tools/verify) import their packages as `verify.*`; without the
+		# tools top level, discovery imports `packs.*` before `tools` is on sys.path.
+		command.extend(("-t", (Path(root) / "tools").as_posix()))
+	for pattern in unittest_parallel_include_patterns(root, suite):
+		command.extend(("-k", pattern))
+	return command
+
+
+# fast-check runs the kernel's unit tests only. The subprocess-heavy integration
+# tests (tools/verify/integration: launcher end to end, temp git repos) take ~100 s
+# of CPU and run in the dedicated `verify-kernel` CI job with the full suite.
+VERIFY_FAST_SUITE = "tools/verify/tests"
+VERIFY_SELF_CHECK_PACKS = ("verify.packs.toyledger", "verify.packs.kernelself")
+
+
+def verify_kernel_self_check_command(root):
+	command = [sys.executable, "-B", (Path(root) / "tools" / "verify").as_posix(), "run", "--tier", "edit"]
+	for pack in VERIFY_SELF_CHECK_PACKS:
+		command.extend(("--pack", pack))
+	return command
 
 
 def zizmor_workflows(root):
@@ -1152,6 +1245,20 @@ def check(root):
 
 		def tools_suite():
 			assert_tests_ran("tools", run(unittest_parallel_command(root), root))
+			# Separate invocation (own -t tools import root, own timeout). It runs after
+			# the shared tools suite rather than alongside it: a third concurrent
+			# suite starved the tools run past its timeout on 4-vCPU CI runners.
+			assert_tests_ran(
+				VERIFY_FAST_SUITE,
+				run(
+					unittest_parallel_command(root, VERIFY_FAST_SUITE),
+					root,
+					timeout=TOOLS_VERIFY_TEST_TIMEOUT,
+				),
+			)
+			# ADR 0011: the kernel verifies itself (kernelself) and its reference pack on
+			# every run; offline packs only, so this stays in the edit tier.
+			run(verify_kernel_self_check_command(root), root, timeout=TOOLS_VERIFY_TEST_TIMEOUT)
 
 		with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
 			futures = [pool.submit(serial_suites), pool.submit(tools_suite)]

@@ -1,0 +1,8 @@
+{
+  "case_id": "toyledger-cancel-leaks",
+  "description": "cancellation under-reverses one line and leaks a residual balance",
+  "law_ids": [
+    "toy.cancel_inverse"
+  ],
+  "world": "toyledger.cancel_leaks"
+}
