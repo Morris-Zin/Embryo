@@ -1,0 +1,9 @@
+{
+  "case_id": "erpnext-stock-leak-on-return",
+  "description": "The stock ledger records less returned stock than the sales return restores.",
+  "law_ids": [
+    "erpnext.stock_conservation",
+    "erpnext.stock_gl_match"
+  ],
+  "world": "erpnext.model.stock_leak_on_return"
+}

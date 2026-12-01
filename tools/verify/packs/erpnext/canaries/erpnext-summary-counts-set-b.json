@@ -1,0 +1,9 @@
+{
+  "case_id": "erpnext-summary-counts-set-b",
+  "description": "A Replay Candidate (Set B) contributes to the stored Daily Profit Summary.",
+  "law_ids": [
+    "erpnext.clean_set_a_additivity",
+    "erpnext.complete_query_differential"
+  ],
+  "world": "erpnext.model.summary_counts_set_b"
+}

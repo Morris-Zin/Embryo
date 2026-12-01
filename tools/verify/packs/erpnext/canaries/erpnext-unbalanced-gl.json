@@ -1,0 +1,8 @@
+{
+  "case_id": "erpnext-unbalanced-gl",
+  "description": "A sale debits an extra cent without a balancing credit.",
+  "law_ids": [
+    "erpnext.double_entry"
+  ],
+  "world": "erpnext.model.unbalanced_gl"
+}
