@@ -23,6 +23,83 @@ use std::cell::RefCell;
 use std::env;
 use std::rc::Rc;
 
+pub(crate) const DEFAULT_FRAPPE_DOCTYPE: &str = "Sales Invoice";
+pub(crate) const DEFAULT_TREE_DOCTYPE: &str = "Account";
+pub(crate) const DEFAULT_KANBAN_DOCTYPE: &str = "Task";
+
+pub(crate) fn configured_doctype_override() -> Option<String> {
+    env::var("KHITMEE_FRAPPE_DOCTYPE")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+pub(crate) fn configured_document_override() -> Option<String> {
+    env::var("KHITMEE_FRAPPE_DOCUMENT")
+        .ok()
+        .or_else(|| env::var("KHITMEE_FRAPPE_DOC").ok())
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+pub(crate) fn default_doctype_for_screen(screen: i32) -> &'static str {
+    match screen {
+        7 => DEFAULT_TREE_DOCTYPE,
+        12 => DEFAULT_KANBAN_DOCTYPE,
+        _ => DEFAULT_FRAPPE_DOCTYPE,
+    }
+}
+
+pub(crate) fn choose_context_doctype(
+    screen: i32,
+    current: &str,
+    configured_override: Option<&str>,
+) -> String {
+    if let Some(value) = configured_override
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        return value.to_owned();
+    }
+    if !current.trim().is_empty() {
+        return current.trim().to_owned();
+    }
+    default_doctype_for_screen(screen).to_owned()
+}
+
+fn normalized_report_key(key: &str) -> String {
+    key.trim_matches('`')
+        .rsplit('.')
+        .next()
+        .unwrap_or(key)
+        .trim_matches('`')
+        .to_owned()
+}
+
+pub(crate) fn latest_submitted_document(client: &ErpClient, doctype: &str) -> Option<String> {
+    let filters = serde_json::json!([[doctype, "docstatus", "=", 1]]);
+    let fieldnames = vec!["modified".to_owned()];
+    let payload = client
+        .document_list_raw(doctype, &fieldnames, filters, 0, 1, "modified desc")
+        .ok()?;
+    let keys = payload.get("keys")?.as_array()?;
+    let name_pos = keys.iter().position(|key| {
+        key.as_str()
+            .map(|key| normalized_report_key(key) == "name")
+            .unwrap_or(false)
+    })?;
+    payload
+        .get("values")?
+        .as_array()?
+        .first()?
+        .as_array()?
+        .get(name_pos)?
+        .as_str()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
 pub struct FullDeskControllers {
     pub workspace: WorkspaceController,
     pub report: ReportController,
@@ -522,10 +599,15 @@ pub fn sync_views_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
 }
 
 fn select_or_push_doctype(state: &mut PilotState, doctype: &str) {
-    if let Some(idx) = state.frappe_doctypes.iter().position(|d| d == doctype) {
+    let normalized = if doctype.trim().is_empty() {
+        configured_doctype_override().unwrap_or_else(|| DEFAULT_FRAPPE_DOCTYPE.to_owned())
+    } else {
+        doctype.trim().to_owned()
+    };
+    if let Some(idx) = state.frappe_doctypes.iter().position(|d| d == &normalized) {
         state.frappe_active_doctype = idx;
     } else {
-        state.frappe_doctypes.push(doctype.to_owned());
+        state.frappe_doctypes.push(normalized);
         state.frappe_active_doctype = state.frappe_doctypes.len() - 1;
     }
     state.frappe_filter.clear();
@@ -728,6 +810,14 @@ pub fn resolve_initial_screen_and_bootstrap(
 
     let mut state_ref = state.borrow_mut();
     let mut desk_ref = desk.borrow_mut();
+    if Route::is_frappe_screen(screen) {
+        let current = active_frappe_doctype(&state_ref).to_owned();
+        let configured = configured_doctype_override();
+        let chosen = choose_context_doctype(screen, &current, configured.as_deref());
+        select_or_push_doctype(&mut state_ref, &chosen);
+        desk_ref.active_doctype = chosen.clone();
+        desk_ref.views.active_doctype = chosen;
+    }
     match screen {
         9 => {
             let _ = desk_ref.workspace.load_sidebar();
@@ -773,11 +863,19 @@ pub fn resolve_initial_screen_and_bootstrap(
         }
         14 => {
             let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let docname = env::var("KHITMEE_FRAPPE_DOCUMENT")
-                .ok()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_default();
             let client = active_client(&mut state_ref, &desk_ref);
+            let docname = configured_document_override()
+                .or_else(|| {
+                    let current = state_ref.frappe_current_document.trim().to_owned();
+                    (!current.is_empty()).then_some(current)
+                })
+                .or_else(|| {
+                    client
+                        .as_ref()
+                        .and_then(|client| latest_submitted_document(client, &doctype))
+                })
+                .unwrap_or_default();
+            desk_ref.active_document = docname.clone();
             let _ = desk_ref
                 .views
                 .open_print_preview(&doctype, &docname, client.as_ref());
@@ -1948,4 +2046,35 @@ pub fn bind_full_desk_callbacks(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn context_doctype_defaults_are_screen_specific() {
+        assert_eq!(choose_context_doctype(5, "", None), "Sales Invoice");
+        assert_eq!(choose_context_doctype(6, "", None), "Sales Invoice");
+        assert_eq!(choose_context_doctype(7, "", None), "Account");
+        assert_eq!(choose_context_doctype(11, "", None), "Sales Invoice");
+        assert_eq!(choose_context_doctype(12, "", None), "Task");
+        assert_eq!(choose_context_doctype(13, "", None), "Sales Invoice");
+        assert_eq!(choose_context_doctype(14, "", None), "Sales Invoice");
+    }
+
+    #[test]
+    fn context_doctype_preserves_existing_context_and_prefers_override() {
+        assert_eq!(choose_context_doctype(7, "Item", None), "Item");
+        assert_eq!(
+            choose_context_doctype(7, "Item", Some("Sales Invoice")),
+            "Sales Invoice"
+        );
+    }
+
+    #[test]
+    fn report_key_normalization_accepts_tab_prefixed_keys() {
+        assert_eq!(normalized_report_key("`tabSales Invoice`.`name`"), "name");
+        assert_eq!(normalized_report_key("name"), "name");
+    }
 }

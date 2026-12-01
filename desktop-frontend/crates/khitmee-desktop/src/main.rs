@@ -304,10 +304,10 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     if initial_screen == 6 {
         let mut state_ref = state.borrow_mut();
-        if let Ok(document_name) = env::var("KHITMEE_FRAPPE_DOC") {
+        if let Some(document_name) = configured_document_override() {
             refresh_frappe_form(&app, &mut state_ref, &document_name);
         } else {
-            app.set_status_text("Original Frappe form requires KHITMEE_FRAPPE_DOC".into());
+            app.set_status_text("Original Frappe form requires KHITMEE_FRAPPE_DOCUMENT".into());
         }
     }
     app.set_search_results(search_model(&state.borrow().catalog, "retail"));
