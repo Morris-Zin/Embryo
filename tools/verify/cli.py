@@ -97,9 +97,21 @@ def _cmd_manifest(args) -> int:
 	return 0
 
 
-def _read_json(path: str) -> Any:
+def _matrix_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+	result = {}
+	for key, value in pairs:
+		if key in result:
+			raise KernelError(f"duplicate kill matrix JSON key {key!r}")
+		result[key] = value
+	return result
+
+
+def _read_json(path: str, *, matrix: bool = False) -> Any:
 	try:
-		return json.loads(Path(path).read_text(encoding="utf-8"))
+		return json.loads(
+			Path(path).read_text(encoding="utf-8"),
+			object_pairs_hook=_matrix_object if matrix else None,
+		)
 	except OSError as exc:
 		raise KernelError(f"cannot read JSON input {path}: {exc}") from exc
 	except json.JSONDecodeError as exc:
@@ -136,6 +148,8 @@ def _matrix_state(value: Any) -> str | None:
 def _merge_matrix(target: dict[tuple[str, str], str], key: tuple[str, str] | None, state: str | None) -> bool:
 	if key is None or state is None:
 		return False
+	if key in target:
+		raise KernelError(f"duplicate kill matrix cell {key!r}")
 	target[key] = state
 	return True
 
@@ -180,7 +194,7 @@ def _parse_matrix_data(data: Any) -> dict[tuple[str, str], str]:
 
 
 def _load_matrix(path: str) -> dict[tuple[str, str], str]:
-	return _parse_matrix_data(_read_json(path))
+	return _parse_matrix_data(_read_json(path, matrix=True))
 
 
 def _load_obligations(path: str | None) -> dict[str, frozenset[str]]:

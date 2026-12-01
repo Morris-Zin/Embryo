@@ -16,7 +16,7 @@ from typing import Any
 
 from verify.kernel.model import KernelError, Level
 
-NON_TERMINAL_CELL_STATES = frozenset({"error", "skipped", "inconclusive", "timeout", "vacuous"})
+COMPLETED_CELL_STATES = frozenset({"killed", "survived"})
 
 CellKey = tuple[str, str]
 CellEntry = tuple[str, str, str]
@@ -179,11 +179,12 @@ def compare(
 		for key in base_keys
 		if base_matrix[key] == "killed" and cand_matrix.get(key) != "killed"
 	)
-	non_terminal_cells = tuple(
-		(key[0], key[1], cand_matrix[key])
-		for key in sorted(cand_matrix)
-		if cand_matrix[key] in NON_TERMINAL_CELL_STATES
-	)
+	non_terminal_cells = {
+		(case_id, law_id, state)
+		for matrix in (base_matrix, cand_matrix)
+		for (case_id, law_id), state in matrix.items()
+		if state not in COMPLETED_CELL_STATES
+	}
 
 	narrowed = []
 	for law_id in sorted(base_obligations):
@@ -205,7 +206,7 @@ def compare(
 	return WeakeningReport(
 		lost_kills=lost_kills,
 		missing_cells=missing_cells,
-		non_terminal_cells=non_terminal_cells,
+		non_terminal_cells=tuple(sorted(non_terminal_cells)),
 		narrowed_obligations=tuple(narrowed),
 		level_drops=tuple(level_drops),
 	)
