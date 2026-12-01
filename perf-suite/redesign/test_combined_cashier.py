@@ -14,12 +14,116 @@ from probe_compiled_fields import normalization_dispatcher
 from probe_item_document_batch import ItemDocumentReads, group_children
 from probe_ordered_stock_locks import OrderedReads, batch_input
 from probe_packing_bundle_reads import packing_read_scope
+from probe_permission_item_reads import permission_read_scope
 from probe_projected_bin_reads import (
     create_application,
     fetch_reserved_stock,
     reservation_read_scope,
 )
+from probe_serial_batch_flags import serial_flag_scope
 from probe_sql_read_template import BoundRead, compile_template, lookup_shape
+
+
+@given(
+    st.dictionaries(
+        st.sampled_from(["SKU", "SKU-2"]),
+        st.tuples(st.integers(0, 1), st.integers(0, 1)),
+    ),
+    st.lists(st.sampled_from(["SKU", "sku", "SKU-2", "unlisted"])),
+)
+def test_serial_flags_match_native_including_aliases_and_missing_rows(flags, requested):
+    class DB:
+        db_type = "mariadb"
+        transaction_writes = 0
+        begin = Mock()
+        commit = Mock()
+        rollback = Mock()
+
+        def sql(self, query, bound=()):
+            if query.startswith("SELECT @@"):
+                return (("REPEATABLE-READ", 0),)
+            if query == "UPDATE tabItem":
+                flags["SKU"] = (1, 0)
+                return ()
+            assert query.startswith("SELECT name, has_serial_no, has_batch_no")
+            return [(code, *values) for code, values in flags.items() if code in bound[0]]
+
+        def exists(self, doctype, name):
+            return self.get_value(doctype, name, ignore=True, cache=False, order_by=None, debug=False)
+
+        def get_value(self, doctype, name, fields=None, **options):
+            assert doctype == "Item"
+            key = next((code for code in flags if code.casefold() == name.casefold()), None)
+            if key is None:
+                return None
+            if fields is None:
+                return key
+            return dict(zip(fields, flags[key], strict=True))
+
+    db = DB()
+    frappe = SimpleNamespace(local=SimpleNamespace(db=db), session=SimpleNamespace(user="cashier"), _dict=dict)
+    counts = {"queries": 0, "existence": 0, "flags": 0}
+
+    def check(code):
+        if not db.exists("Item", code):
+            return "missing"
+        values = db.get_value("Item", code, ["has_serial_no", "has_batch_no"], as_dict=1)
+        return any(values.values())
+
+    expected = [check(code) for code in requested]
+    exact = sum(code in flags for code in requested)
+
+    def native():
+        answers = [check(code) for code in requested]
+        db.sql("UPDATE tabItem")
+        return answers, check("SKU")
+
+    actual, after_write = serial_flag_scope(frappe, check.__code__, ("SKU", "SKU-2"), True, counts, native)
+    assert actual == expected
+    assert after_write is True
+    assert counts["existence"] == counts["flags"] == exact
+    assert counts["queries"] <= 1
+
+
+@given(
+    st.dictionaries(st.sampled_from(["SKU", "SKU-2", "SKU-3"]), st.sampled_from(["cashier", "manager"])),
+    st.lists(st.sampled_from(["SKU", "sku", "SKU-2", "SKU-3", "other"])),
+)
+def test_permission_batch_keeps_each_native_permission_decision(owners, requested):
+    codes = ("SKU", "SKU-2", "SKU-3")
+    comparisons = []
+
+    def sql(query, args=(), **options):
+        if query.startswith("SELECT @@"):
+            return (("REPEATABLE-READ", 0),)
+        assert options == {"as_dict": True}
+        if query.endswith("IN %s"):
+            return [{"name": code, "owner": owners[code]} for code in args[0] if code in owners]
+        key = next((code for code in owners if code.casefold() == args.casefold()), None)
+        return [{"name": key, "owner": owners[key]}] if key else []
+
+    db = SimpleNamespace(db_type="mariadb", sql=sql, transaction_writes=0, begin=Mock(), commit=Mock(), rollback=Mock())
+    frappe = SimpleNamespace(local=SimpleNamespace(db=db), session=SimpleNamespace(user="cashier"), flags={})
+    counts = {"parents": 0}
+
+    def native_permission(item_code):
+        rows = db.sql("SELECT * FROM `tabItem` WHERE `name` = %s", item_code, as_dict=True)
+        comparisons.append((item_code, bool(rows and rows[0]["owner"] == frappe.session.user)))
+
+    def validate():
+        for code in requested:
+            native_permission(code)
+        frappe.session.user = "manager"
+        native_permission("SKU")
+        return comparisons.copy()
+
+    expected = validate()
+    comparisons.clear()
+    frappe.session.user = "cashier"
+    result = permission_read_scope(frappe, native_permission.__code__, codes, True, counts, validate)
+    assert result == expected
+    assert counts["parents"] == sum(code in owners and code in codes for code in requested)
+    assert db.sql is sql
 
 
 @given(
