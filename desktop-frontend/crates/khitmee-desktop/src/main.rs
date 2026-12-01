@@ -101,9 +101,11 @@ struct ErpRuntimeConfig {
 
 impl ErpRuntimeConfig {
     fn from_env() -> Option<Self> {
+        let username = env::var("KHITMEE_ERP_USERNAME").unwrap_or_else(|_| "Administrator".into());
+        let _ = FRAPPE_SESSION_USER.set(username.clone());
         Some(Self {
             base_url: env::var("KHITMEE_ERP_URL").ok()?,
-            username: env::var("KHITMEE_ERP_USERNAME").unwrap_or_else(|_| "Administrator".into()),
+            username,
             password: env::var("KHITMEE_ERP_PASSWORD").unwrap_or_default(),
             warehouse: env::var("KHITMEE_ERP_WAREHOUSE").ok()?,
             price_list: env::var("KHITMEE_ERP_PRICE_LIST")
@@ -2914,7 +2916,10 @@ impl<'a> FrappeJsEvaluator<'a> {
         let mut left = self.parse_and()?;
         while self.accept_operator("||") {
             let right = self.parse_and()?;
-            left = serde_json::Value::Bool(frappe_js_truthy(&left) || frappe_js_truthy(&right));
+            // JavaScript `||` yields the first truthy operand's value, not a boolean —
+            // pervasive in depends_on fallbacks like `doc.a || doc.__onload.a` whose
+            // result feeds membership tests such as `['x'].includes(...)`.
+            left = if frappe_js_truthy(&left) { left } else { right };
         }
         Some(left)
     }
@@ -2923,7 +2928,7 @@ impl<'a> FrappeJsEvaluator<'a> {
         let mut left = self.parse_equality()?;
         while self.accept_operator("&&") {
             let right = self.parse_equality()?;
-            left = serde_json::Value::Bool(frappe_js_truthy(&left) && frappe_js_truthy(&right));
+            left = if frappe_js_truthy(&left) { right } else { left };
         }
         Some(left)
     }
@@ -3065,9 +3070,52 @@ impl<'a> FrappeJsEvaluator<'a> {
     }
 }
 
+static FRAPPE_SESSION_USER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+fn frappe_normalize_js_idioms(expression: &str, doc: &serde_json::Value, locals: &std::collections::HashMap<String, serde_json::Value>) -> String {
+    // Pervasive Frappe depends_on idioms normalized before parsing:
+    // - optional chaining `?.` degrades to plain member access (resolution is already null-safe)
+    // - `frappe.session.user` binds the runtime session user
+    // - `['a', 'b'].includes(expr)` evaluates recursively to a boolean literal
+    let mut normalized = expression.replace("?.", ".");
+    let session_user = FRAPPE_SESSION_USER.get().cloned().unwrap_or_else(|| "Administrator".to_owned());
+    if normalized.contains("frappe.session.user") {
+        normalized = normalized.replace("frappe.session.user", &format!("\"{session_user}\""));
+    }
+    if let Ok(includes_re) = regex::Regex::new(r#"\[([^\]]*)\]\s*\.\s*includes\(([^()]+)\)"#) {
+        loop {
+            let Some(found) = includes_re.find(&normalized) else { break };
+            let range = found.range();
+            let (array_src, inner_src) = (found.as_str().to_owned(), normalized[range.clone()].to_owned());
+            let captures = includes_re.captures(&array_src).unwrap();
+            let inner = captures.get(2).map(|value| value.as_str()).unwrap_or_default();
+            let inner_value = frappe_eval_js_subset(inner, doc, locals);
+            let matched = if let Some(value) = inner_value {
+                let needle = frappe_compare_text(Some(&value));
+                let array_body = captures.get(1).map(|v| v.as_str()).unwrap_or_default().to_owned();
+                let quoted_re = regex::Regex::new(r#"["']([^"']*)["']"#).unwrap();
+                let mut found_match = false;
+                for capture in quoted_re.captures_iter(&array_body) {
+                    if capture.get(1).map(|v| v.as_str()).unwrap_or_default() == needle {
+                        found_match = true;
+                        break;
+                    }
+                }
+                found_match
+            } else {
+                false
+            };
+            let _ = inner_src;
+            normalized = format!("{}{}{}", &normalized[..range.start], if matched { "true" } else { "false" }, &normalized[range.end..]);
+        }
+    }
+    normalized
+}
+
 fn frappe_eval_js_subset(expression: &str, doc: &serde_json::Value, locals: &std::collections::HashMap<String, serde_json::Value>) -> Option<serde_json::Value> {
+    let normalized = frappe_normalize_js_idioms(expression, doc, locals);
     let mut evaluator = FrappeJsEvaluator {
-        tokens: frappe_js_lex(expression),
+        tokens: frappe_js_lex(&normalized),
         position: 0,
         doc,
         locals,
@@ -4701,7 +4749,8 @@ fn frappe_eval_in_list(expression: &str, doc: &serde_json::Value) -> Option<bool
 }
 
 fn frappe_eval_condition_expression(expression: &str, doc: &serde_json::Value) -> bool {
-    let expression = frappe_strip_outer_parens(expression).trim().trim_end_matches(';').trim();
+    let normalized_source = frappe_normalize_js_idioms(expression, doc, &std::collections::HashMap::new());
+    let expression = frappe_strip_outer_parens(&normalized_source).trim().trim_end_matches(';').trim();
     if expression.is_empty() {
         return false;
     }
@@ -4779,7 +4828,16 @@ fn frappe_depends_visible(field: &serde_json::Value, doc: &serde_json::Value) ->
         return true;
     };
     let expression = expression.trim().trim_start_matches("eval:").trim();
-    frappe_eval_condition_expression(expression, doc)
+    let visible = frappe_eval_condition_expression(expression, doc);
+    if std::env::var("KHITMEE_DEBUG_DEPENDS").is_ok() {
+        eprintln!(
+            "depends {} | {} -> {}",
+            field.get("fieldname").and_then(|value| value.as_str()).unwrap_or_default(),
+            expression,
+            visible
+        );
+    }
+    visible
 }
 
 fn frappe_field_supported(fieldtype: &str) -> bool {
