@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from verify.kernel.codec import decode, encode
 from verify.kernel.model import KernelError
 
 _FIXTURE_KEYS = frozenset({"case_id", "law_id", "law_version", "drawn", "note"})
@@ -34,16 +35,34 @@ def case_id_for(law_id, drawn) -> str:
 	"""Return the stable case ID for a law ID and its recorded drawn values."""
 	if not isinstance(law_id, str) or not law_id:
 		raise KernelError("fixture law_id must be a non-empty string")
-	digest = hashlib.sha256(_canonical_json({"law_id": law_id, "drawn": drawn}).encode("utf-8")).hexdigest()
+	drawn_tuple = _normalise_drawn(drawn)
+	digest = hashlib.sha256(_canonical_json({"law_id": law_id, "drawn": drawn_tuple}).encode("utf-8")).hexdigest()
 	return f"fx-{digest[:16]}"
 
 
+def _encoded_form(value: Any) -> Any:
+	"""Return the canonical encoded form of a raw or already encoded draw value."""
+	try:
+		decoded = decode(value)
+	except KernelError:
+		return encode(value)
+	return encode(decoded)
+
+
 def _normalise_drawn(drawn) -> tuple[Any, ...]:
-	if isinstance(drawn, tuple):
-		return drawn
-	if isinstance(drawn, list):
-		return tuple(drawn)
+	if isinstance(drawn, (tuple, list)):
+		return tuple(_encoded_form(value) for value in drawn)
 	raise KernelError("fixture drawn values must be a tuple or list")
+
+
+def _validate_encoded_drawn(drawn_json: list[Any], path: Path) -> None:
+	for value in drawn_json:
+		try:
+			decoded = decode(value)
+		except KernelError as exc:
+			raise KernelError(f"invalid encoded fixture value in {path}: {exc}") from exc
+		if encode(decoded) != value:
+			raise KernelError(f"non-canonical encoded fixture value in {path}")
 
 
 def _validate_fields(case_id, law_id, law_version, note) -> None:
@@ -90,6 +109,7 @@ def _load_fixture_file(path: Path) -> Fixture:
 	_validate_fields(case_id, law_id, law_version, note)
 	if not isinstance(drawn_json, list):
 		raise KernelError(f"fixture drawn values in {path} must be a list")
+	_validate_encoded_drawn(drawn_json, path)
 	fixture = Fixture(
 		case_id=case_id,
 		law_id=law_id,
