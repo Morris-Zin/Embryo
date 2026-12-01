@@ -1,0 +1,199 @@
+pub mod controller;
+pub mod state;
+
+pub use controller::{
+    AwesomebarItemViewModel, WorkspaceChartCardViewModel, WorkspaceController,
+    WorkspaceLinkCardGroupViewModel, WorkspaceLinkEntryViewModel, WorkspaceNumberCardViewModel,
+    WorkspaceShortcutViewModel, WorkspaceSidebarViewModel, WorkspaceViewSnapshot,
+};
+pub use state::{
+    awesomebar_result_to_target, default_config_path, load_remembered_server,
+    save_remembered_server, AwesomebarState, LoginFormState, RememberedServerConfig,
+    WorkspaceNavigationTarget, WorkspaceState, AWESOMEBAR_MAX_RESULTS, DEFAULT_SERVER_URL,
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use khitmee_erp::workspace::{
+        parse_workspace_page, parse_workspace_sidebar_items, AwesomebarResult,
+        AwesomebarResultKind, SessionInfo,
+    };
+    use serde_json::json;
+
+    #[test]
+    fn login_form_validation_and_session_lifecycle() {
+        let mut form = LoginFormState::new("http://127.0.0.1:18086/");
+        assert!(form.validate().is_err());
+
+        form.username = "Administrator".to_owned();
+        form.password = "admin".to_owned();
+        let (url, user) = form.validate().expect("valid credentials");
+        assert_eq!(url, "http://127.0.0.1:18086");
+        assert_eq!(user, "Administrator");
+
+        form.mark_authenticated(&SessionInfo {
+            user: "Administrator".to_owned(),
+            full_name: Some("System Admin".to_owned()),
+            base_url: "http://127.0.0.1:18086".to_owned(),
+            authenticated: true,
+        });
+        assert!(form.authenticated);
+        assert!(form.password.is_empty());
+        assert_eq!(form.user_display_name(), "System Admin");
+
+        form.mark_logged_out();
+        assert!(!form.authenticated);
+        assert_eq!(form.user_display_name(), "Guest");
+    }
+
+    #[test]
+    fn remembered_server_roundtrips_through_disk() {
+        let dir = std::env::temp_dir().join("khitmee_workspace_test_cfg");
+        let path = dir.join("server_config.json");
+        let cfg = RememberedServerConfig {
+            server_url: "http://127.0.0.1:18086".to_owned(),
+            last_username: "Administrator".to_owned(),
+            remember_server: true,
+        };
+        save_remembered_server(&path, &cfg).expect("save config");
+        let loaded = load_remembered_server(&path).expect("load config");
+        assert_eq!(loaded, cfg);
+
+        let controller = WorkspaceController::with_config_path("http://localhost:8000", path.clone());
+        assert_eq!(controller.login.server_url, "http://127.0.0.1:18086");
+        assert_eq!(controller.login.username, "Administrator");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn workspace_snapshot_and_navigation_targets_project_cleanly() {
+        let mut controller = WorkspaceController::with_config_path(
+            "http://127.0.0.1:18086",
+            std::env::temp_dir().join("khitmee_nonexistent_cfg.json"),
+        );
+        let sidebar = parse_workspace_sidebar_items(&json!({
+            "pages": [
+                { "name": "Accounting", "label": "Accounting", "module": "Accounts", "sequence_id": 1.0 },
+                { "name": "Stock", "label": "Stock", "module": "Stock", "parent_page": "Accounting", "sequence_id": 2.0 }
+            ]
+        }));
+        let page = parse_workspace_page(
+            "Accounting",
+            &json!({
+                "title": "Accounting",
+                "shortcuts": {
+                    "items": [
+                        { "label": "Chart of Accounts", "link_to": "Account", "type": "DocType", "doc_view": "Tree", "count": 18, "color": "Green" },
+                        { "label": "General Ledger", "link_to": "General Ledger", "type": "Report" }
+                    ]
+                },
+                "number_cards": {
+                    "items": [
+                        { "number_card_name": "Outgoing Bills", "label": "Outgoing Bills", "document_type": "Sales Invoice", "value": 9876, "color": "Blue" }
+                    ]
+                },
+                "cards": {
+                    "items": [
+                        {
+                            "label": "Masters",
+                            "links": [
+                                { "label": "Customer", "link_to": "Customer", "link_type": "DocType" }
+                            ]
+                        }
+                    ]
+                },
+                "charts": {
+                    "items": [
+                        { "chart_name": "Revenue", "label": "Revenue", "type": "Bar", "values": [20.0, 50.0, 100.0] }
+                    ]
+                }
+            }),
+        );
+
+        controller.workspace.set_sidebar_items(sidebar);
+        controller.workspace.set_current_page(page);
+
+        let snap = controller.snapshot();
+        assert_eq!(snap.workspace_title, "Accounting");
+        assert_eq!(snap.sidebar_items.len(), 2);
+        assert!(snap.sidebar_items[0].active);
+        assert_eq!(snap.sidebar_items[1].indent, 1);
+        assert_eq!(snap.shortcuts.len(), 2);
+        assert_eq!(snap.shortcuts[0].badge_theme, "green");
+        assert_eq!(snap.number_cards[0].value_text, "9,876");
+        assert_eq!(snap.link_groups.len(), 1);
+        assert_eq!(snap.links.len(), 1);
+        assert_eq!(snap.charts.len(), 1);
+        assert!((snap.charts[0].bars[2] - 1.0).abs() < 0.001);
+
+        assert_eq!(
+            controller.handle_shortcut_click("DocType", "Account", "Tree"),
+            WorkspaceNavigationTarget::DocTypeTree {
+                doctype: "Account".to_owned()
+            }
+        );
+        assert_eq!(
+            controller.handle_shortcut_click("Report", "General Ledger", ""),
+            WorkspaceNavigationTarget::Report {
+                report_name: "General Ledger".to_owned()
+            }
+        );
+        assert_eq!(
+            controller.handle_link_click("DocType", "Customer"),
+            WorkspaceNavigationTarget::DocTypeList {
+                doctype: "Customer".to_owned(),
+                view: None
+            }
+        );
+    }
+
+    #[test]
+    fn awesomebar_keyboard_navigation_wraps_and_activates_target() {
+        let mut controller = WorkspaceController::with_config_path(
+            "http://127.0.0.1:18086",
+            std::env::temp_dir().join("khitmee_nonexistent_cfg2.json"),
+        );
+        controller.workspace.set_sidebar_items(parse_workspace_sidebar_items(&json!({
+            "pages": [
+                { "name": "Accounting", "label": "Accounting", "module": "Accounts", "sequence_id": 1.0 },
+                { "name": "Stock", "label": "Stock", "module": "Stock", "sequence_id": 2.0 }
+            ]
+        })));
+        controller.open_awesomebar();
+        assert!(controller.awesomebar.open);
+        assert_eq!(controller.awesomebar.visible_results.len(), 2);
+
+        controller.awesomebar.set_remote_results(vec![AwesomebarResult {
+            title: "ACC-SINV-2026-0001".to_owned(),
+            subtitle: "Sales Invoice".to_owned(),
+            kind: AwesomebarResultKind::Document,
+            route_type: "Form".to_owned(),
+            doctype: "Sales Invoice".to_owned(),
+            target: "ACC-SINV-2026-0001".to_owned(),
+            score: 120,
+        }]);
+        assert_eq!(controller.awesomebar.selected_index, 0);
+
+        // Wrap upward from 0 to last item
+        controller.move_awesomebar_selection(-1);
+        assert_eq!(
+            controller.awesomebar.selected_index,
+            controller.awesomebar.visible_results.len() - 1
+        );
+
+        // Move down wraps back to 0 (the highest-scored document)
+        controller.move_awesomebar_selection(1);
+        assert_eq!(controller.awesomebar.selected_index, 0);
+
+        let target = controller.activate_awesomebar(None).expect("activated target");
+        assert!(!controller.awesomebar.open);
+        assert_eq!(
+            target,
+            WorkspaceNavigationTarget::DocumentForm {
+                doctype: "Sales Invoice".to_owned(),
+                name: "ACC-SINV-2026-0001".to_owned()
+            }
+        );
+    }
+}

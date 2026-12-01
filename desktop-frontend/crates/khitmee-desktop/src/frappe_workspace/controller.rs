@@ -1,0 +1,524 @@
+use crate::frappe_workspace::state::{
+    default_config_path, load_remembered_server, save_remembered_server, AwesomebarState,
+    LoginFormState, RememberedServerConfig, WorkspaceNavigationTarget, WorkspaceState,
+};
+use khitmee_erp::workspace::{AwesomebarResult, SessionInfo};
+use khitmee_erp::ErpClient;
+use std::path::PathBuf;
+
+/// View-model structs aligned 1-to-1 with `ui/frappe_workspace.slint` structs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceSidebarViewModel {
+    pub name: String,
+    pub label: String,
+    pub module: String,
+    pub active: bool,
+    pub indent: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceShortcutViewModel {
+    pub label: String,
+    pub link_to: String,
+    pub shortcut_type: String,
+    pub count_text: String,
+    pub badge_theme: String,
+    pub doc_view: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceNumberCardViewModel {
+    pub name: String,
+    pub label: String,
+    pub value_text: String,
+    pub subtitle: String,
+    pub accent_theme: String,
+    pub document_type: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceLinkCardGroupViewModel {
+    pub title: String,
+    pub item_count: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceLinkEntryViewModel {
+    pub group_index: i32,
+    pub label: String,
+    pub link_to: String,
+    pub link_type: String,
+    pub description: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorkspaceChartCardViewModel {
+    pub chart_name: String,
+    pub label: String,
+    pub chart_type: String,
+    pub summary_text: String,
+    pub bars: [f32; 6],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AwesomebarItemViewModel {
+    pub title: String,
+    pub subtitle: String,
+    pub kind_label: String,
+    pub route_type: String,
+    pub doctype: String,
+    pub target: String,
+    pub selected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorkspaceViewSnapshot {
+    pub workspace_title: String,
+    pub user_display: String,
+    pub server_display: String,
+    pub loading: bool,
+    pub error_message: String,
+    pub sidebar_items: Vec<WorkspaceSidebarViewModel>,
+    pub shortcuts: Vec<WorkspaceShortcutViewModel>,
+    pub number_cards: Vec<WorkspaceNumberCardViewModel>,
+    pub link_groups: Vec<WorkspaceLinkCardGroupViewModel>,
+    pub links: Vec<WorkspaceLinkEntryViewModel>,
+    pub charts: Vec<WorkspaceChartCardViewModel>,
+}
+
+pub struct WorkspaceController {
+    pub login: LoginFormState,
+    pub workspace: WorkspaceState,
+    pub awesomebar: AwesomebarState,
+    client: Option<ErpClient>,
+    config_path: PathBuf,
+}
+
+impl WorkspaceController {
+    pub fn new(default_server_url: impl Into<String>) -> Self {
+        Self::with_config_path(default_server_url, default_config_path())
+    }
+
+    pub fn with_config_path(default_server_url: impl Into<String>, config_path: PathBuf) -> Self {
+        let mut login = LoginFormState::new(default_server_url);
+        if let Some(saved) = load_remembered_server(&config_path) {
+            if saved.remember_server && !saved.server_url.trim().is_empty() {
+                login.server_url = saved.server_url;
+                login.username = saved.last_username;
+                login.remember_server = true;
+            }
+        }
+        Self {
+            login,
+            workspace: WorkspaceState::default(),
+            awesomebar: AwesomebarState::default(),
+            client: None,
+            config_path,
+        }
+    }
+
+    pub fn client(&self) -> Option<&ErpClient> {
+        self.client.as_ref()
+    }
+
+    pub fn attach_authenticated_client(&mut self, client: ErpClient, session: SessionInfo) {
+        self.login.mark_authenticated(&session);
+        self.client = Some(client);
+    }
+
+    pub fn submit_login(&mut self) -> Result<SessionInfo, String> {
+        let (server_url, username) = match self.login.validate() {
+            Ok(valid) => valid,
+            Err(err) => {
+                self.login.error_message = err.clone();
+                return Err(err);
+            }
+        };
+
+        self.login.busy = true;
+        self.login.error_message.clear();
+        let password = self.login.password.clone();
+
+        match ErpClient::login_with_session(&server_url, &username, &password) {
+            Ok((client, session)) => {
+                self.login.mark_authenticated(&session);
+                self.client = Some(client);
+                if self.login.remember_server {
+                    let _ = save_remembered_server(
+                        &self.config_path,
+                        &RememberedServerConfig {
+                            server_url: session.base_url.clone(),
+                            last_username: username,
+                            remember_server: true,
+                        },
+                    );
+                }
+                Ok(session)
+            }
+            Err(err) => {
+                let message = err.to_string();
+                self.login.busy = false;
+                self.login.error_message = message.clone();
+                Err(message)
+            }
+        }
+    }
+
+    pub fn check_session(&mut self) -> Result<String, String> {
+        let Some(client) = self.client.as_ref() else {
+            self.login.authenticated = false;
+            return Err("Not signed in".to_owned());
+        };
+        match client.get_logged_user() {
+            Ok(user) if !user.eq_ignore_ascii_case("Guest") => {
+                self.login.logged_user = Some(user.clone());
+                self.login.authenticated = true;
+                Ok(user)
+            }
+            Ok(_) => {
+                self.login.mark_logged_out();
+                self.client = None;
+                Err("Session expired (Guest)".to_owned())
+            }
+            Err(err) => {
+                let msg = err.to_string();
+                self.login.error_message = msg.clone();
+                Err(msg)
+            }
+        }
+    }
+
+    pub fn logout(&mut self) -> Result<(), String> {
+        let result = if let Some(client) = self.client.take() {
+            client.logout().map_err(|err| err.to_string())
+        } else {
+            Ok(())
+        };
+        self.login.mark_logged_out();
+        self.workspace = WorkspaceState::default();
+        self.awesomebar.close_palette();
+        result
+    }
+
+    pub fn load_sidebar(&mut self) -> Result<(), String> {
+        let Some(client) = self.client.as_ref() else {
+            return Err("Cannot load workspaces before login".to_owned());
+        };
+        self.workspace.loading = true;
+        self.workspace.error_message.clear();
+        match client.workspace_sidebar_items() {
+            Ok(items) => {
+                self.workspace.set_sidebar_items(items);
+                self.workspace.loading = false;
+                self.awesomebar.rebuild_catalog_from_workspace(
+                    &self.workspace.sidebar_items,
+                    self.workspace.current_page.as_ref(),
+                );
+                Ok(())
+            }
+            Err(err) => {
+                let msg = err.to_string();
+                self.workspace.loading = false;
+                self.workspace.error_message = msg.clone();
+                Err(msg)
+            }
+        }
+    }
+
+    pub fn select_workspace(&mut self, workspace_name: &str) -> Result<(), String> {
+        let Some(client) = self.client.as_ref() else {
+            return Err("Cannot load workspace page before login".to_owned());
+        };
+        self.workspace.loading = true;
+        self.workspace.error_message.clear();
+        match client.workspace_desktop_page(workspace_name) {
+            Ok(mut page) => {
+                // Hydrate live number card values and shortcut counts when available.
+                for card in &mut page.number_cards {
+                    if card.value_text == "—" || card.value_text.is_empty() {
+                        if let Ok(live) = client.workspace_number_card_value(
+                            &card.name,
+                            Some(&card.document_type),
+                            Some(&card.filters_json),
+                        ) {
+                            card.value_text = live;
+                        }
+                    }
+                }
+                for shortcut in &mut page.shortcuts {
+                    if shortcut.count_text.is_empty()
+                        && shortcut.shortcut_type.eq_ignore_ascii_case("DocType")
+                        && !shortcut.stats_filter.is_empty()
+                    {
+                        if let Ok(count) =
+                            client.workspace_shortcut_count(&shortcut.link_to, &shortcut.stats_filter)
+                        {
+                            shortcut.count_text = count.to_string();
+                        }
+                    }
+                }
+                self.workspace.set_current_page(page);
+                self.awesomebar.rebuild_catalog_from_workspace(
+                    &self.workspace.sidebar_items,
+                    self.workspace.current_page.as_ref(),
+                );
+                Ok(())
+            }
+            Err(err) => {
+                let msg = err.to_string();
+                self.workspace.loading = false;
+                self.workspace.error_message = msg.clone();
+                Err(msg)
+            }
+        }
+    }
+
+    pub fn refresh_current_workspace(&mut self) -> Result<(), String> {
+        let target = if self.workspace.active_workspace.is_empty() {
+            self.workspace
+                .sidebar_items
+                .first()
+                .map(|ws| ws.name.clone())
+                .unwrap_or_else(|| "Home".to_owned())
+        } else {
+            self.workspace.active_workspace.clone()
+        };
+        self.select_workspace(&target)
+    }
+
+    pub fn open_awesomebar(&mut self) {
+        self.awesomebar.rebuild_catalog_from_workspace(
+            &self.workspace.sidebar_items,
+            self.workspace.current_page.as_ref(),
+        );
+        self.awesomebar.open_palette();
+    }
+
+    pub fn close_awesomebar(&mut self) {
+        self.awesomebar.close_palette();
+    }
+
+    pub fn query_awesomebar(&mut self, query: &str) -> Vec<AwesomebarResult> {
+        self.awesomebar.set_query(query);
+        let trimmed = query.trim();
+        if trimmed.len() >= 2 {
+            if let Some(client) = self.client.as_ref() {
+                self.awesomebar.searching = true;
+                let mut remote = Vec::new();
+                if let Ok(doctypes) = client.awesomebar_search_link("DocType", trimmed, 8) {
+                    remote.extend(doctypes);
+                }
+                if let Ok(reports) = client.awesomebar_search_link("Report", trimmed, 6) {
+                    remote.extend(reports);
+                }
+                if let Ok(global) = client.global_search(trimmed, 0, 8) {
+                    remote.extend(global);
+                }
+                self.awesomebar.set_remote_results(remote);
+            }
+        }
+        self.awesomebar.visible_results.clone()
+    }
+
+    pub fn move_awesomebar_selection(&mut self, delta: i32) {
+        self.awesomebar.move_selection(delta);
+    }
+
+    pub fn activate_awesomebar(&mut self, index: Option<usize>) -> Option<WorkspaceNavigationTarget> {
+        match index {
+            Some(idx) => self.awesomebar.activate_index(idx),
+            None => self.awesomebar.activate_selected(),
+        }
+    }
+
+    pub fn handle_shortcut_click(
+        &self,
+        shortcut_type: &str,
+        link_to: &str,
+        doc_view: &str,
+    ) -> WorkspaceNavigationTarget {
+        WorkspaceState::resolve_shortcut_target(shortcut_type, link_to, doc_view)
+    }
+
+    pub fn handle_link_click(&self, link_type: &str, link_to: &str) -> WorkspaceNavigationTarget {
+        WorkspaceState::resolve_link_target(link_type, link_to)
+    }
+
+    pub fn handle_number_card_click(
+        &self,
+        card_name: &str,
+        document_type: &str,
+    ) -> WorkspaceNavigationTarget {
+        if !document_type.trim().is_empty() {
+            WorkspaceNavigationTarget::DocTypeList {
+                doctype: document_type.trim().to_owned(),
+                view: None,
+            }
+        } else {
+            WorkspaceNavigationTarget::Dashboard {
+                dashboard_name: card_name.trim().to_owned(),
+            }
+        }
+    }
+
+    pub fn handle_chart_click(&self, chart_name: &str) -> WorkspaceNavigationTarget {
+        WorkspaceNavigationTarget::Dashboard {
+            dashboard_name: chart_name.trim().to_owned(),
+        }
+    }
+
+    pub fn awesomebar_view_models(&self) -> Vec<AwesomebarItemViewModel> {
+        self.awesomebar
+            .visible_results
+            .iter()
+            .enumerate()
+            .map(|(idx, item)| AwesomebarItemViewModel {
+                title: item.title.clone(),
+                subtitle: item.subtitle.clone(),
+                kind_label: item.kind.as_label().to_owned(),
+                route_type: item.route_type.clone(),
+                doctype: item.doctype.clone(),
+                target: item.target.clone(),
+                selected: idx == self.awesomebar.selected_index,
+            })
+            .collect()
+    }
+
+    pub fn snapshot(&self) -> WorkspaceViewSnapshot {
+        let workspace_title = self
+            .workspace
+            .current_page
+            .as_ref()
+            .map(|p| p.title.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                if self.workspace.active_workspace.is_empty() {
+                    "Home".to_owned()
+                } else {
+                    self.workspace.active_workspace.clone()
+                }
+            });
+
+        let sidebar_items = self
+            .workspace
+            .sidebar_items
+            .iter()
+            .map(|item| WorkspaceSidebarViewModel {
+                name: item.name.clone(),
+                label: item.label.clone(),
+                module: item.module.clone(),
+                active: item.name == self.workspace.active_workspace,
+                indent: if item.parent_page.is_empty() { 0 } else { 1 },
+            })
+            .collect();
+
+        let (shortcuts, number_cards, link_groups, links, charts) =
+            if let Some(page) = self.workspace.current_page.as_ref() {
+                let shortcuts = page
+                    .shortcuts
+                    .iter()
+                    .map(|s| WorkspaceShortcutViewModel {
+                        label: s.label.clone(),
+                        link_to: s.link_to.clone(),
+                        shortcut_type: s.shortcut_type.clone(),
+                        count_text: s.count_text.clone(),
+                        badge_theme: normalize_theme_color(&s.color),
+                        doc_view: s.doc_view.clone(),
+                    })
+                    .collect();
+
+                let number_cards = page
+                    .number_cards
+                    .iter()
+                    .map(|c| WorkspaceNumberCardViewModel {
+                        name: c.name.clone(),
+                        label: c.label.clone(),
+                        value_text: c.value_text.clone(),
+                        subtitle: if c.document_type.is_empty() {
+                            c.function.clone()
+                        } else {
+                            c.document_type.clone()
+                        },
+                        accent_theme: normalize_theme_color(&c.color),
+                        document_type: c.document_type.clone(),
+                    })
+                    .collect();
+
+                let mut link_groups = Vec::with_capacity(page.link_cards.len());
+                let mut links = Vec::new();
+                for (group_idx, card) in page.link_cards.iter().enumerate() {
+                    link_groups.push(WorkspaceLinkCardGroupViewModel {
+                        title: card.label.clone(),
+                        item_count: card.links.len() as i32,
+                    });
+                    for link in &card.links {
+                        links.push(WorkspaceLinkEntryViewModel {
+                            group_index: group_idx as i32,
+                            label: link.label.clone(),
+                            link_to: link.link_to.clone(),
+                            link_type: link.link_type.clone(),
+                            description: link.description.clone(),
+                        });
+                    }
+                }
+
+                let charts = page
+                    .charts
+                    .iter()
+                    .map(|c| WorkspaceChartCardViewModel {
+                        chart_name: c.chart_name.clone(),
+                        label: c.label.clone(),
+                        chart_type: c.chart_type.clone(),
+                        summary_text: c.summary_text.clone(),
+                        bars: normalize_six_bars(&c.series_values),
+                    })
+                    .collect();
+
+                (shortcuts, number_cards, link_groups, links, charts)
+            } else {
+                (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
+            };
+
+        WorkspaceViewSnapshot {
+            workspace_title,
+            user_display: self.login.user_display_name(),
+            server_display: self.login.server_url.clone(),
+            loading: self.workspace.loading,
+            error_message: self.workspace.error_message.clone(),
+            sidebar_items,
+            shortcuts,
+            number_cards,
+            link_groups,
+            links,
+            charts,
+        }
+    }
+}
+
+fn normalize_theme_color(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "green" | "emerald" | "teal" => "green".to_owned(),
+        "red" | "rose" | "pink" => "red".to_owned(),
+        "orange" | "yellow" | "amber" => "amber".to_owned(),
+        "blue" | "cyan" | "indigo" => "blue".to_owned(),
+        _ => "blue".to_owned(),
+    }
+}
+
+fn normalize_six_bars(values: &[f64]) -> [f32; 6] {
+    if values.is_empty() {
+        return [0.35, 0.55, 0.45, 0.72, 0.62, 0.85];
+    }
+    let max_val = values
+        .iter()
+        .copied()
+        .map(f64::abs)
+        .fold(0.0_f64, f64::max)
+        .max(1.0);
+    let mut bars = [0.12_f32; 6];
+    let take_start = values.len().saturating_sub(6);
+    for (slot, val) in values[take_start..].iter().enumerate() {
+        bars[slot] = ((val.abs() / max_val) as f32).clamp(0.08, 1.0);
+    }
+    bars
+}
