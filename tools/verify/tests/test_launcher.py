@@ -131,9 +131,48 @@ def register(registry):
 		ctx.check(True)
 """
 
+SURVIVING_CANARY_PACK = """
+from verify.kernel.model import LawKind
+
+
+class World:
+	def reset(self):
+		pass
+
+	def snapshot(self):
+		return {}
+
+
+def register(registry):
+	registry.register_world("world", World)
+	registry.register_world("defective-but-passing", World)
+
+	@registry.law("survive.law", LawKind.INVARIANT, world="world")
+	def law(ctx):
+		ctx.check(True)
+"""
+
+SURVIVING_CANARIES = """
+def canaries():
+	return [
+		{
+			"case_id": "surviving-canary",
+			"law_ids": ["survive.law"],
+			"world": "defective-but-passing",
+			"description": "a defective world that the law wrongly accepts",
+		}
+	]
+"""
+
 
 def write_pack(root: Path, name: str, source: str) -> None:
 	path = root / name
+	path.mkdir(parents=True)
+	(path / "__init__.py").write_text(textwrap.dedent(source).lstrip(), encoding="utf-8", newline="\n")
+
+
+def write_canaries(root: Path, pack_name: str, source: str) -> None:
+	path = root / pack_name / "canaries"
 	path.mkdir(parents=True)
 	(path / "__init__.py").write_text(textwrap.dedent(source).lstrip(), encoding="utf-8", newline="\n")
 
@@ -288,6 +327,28 @@ class LauncherTests(unittest.TestCase):
 			self.assertEqual(len(verdict.candidate_results), 1)
 			self.assertEqual(verdict.candidate_results[0].outcome, Outcome.ERROR)
 			self.assertIn("collide with base", verdict.candidate_results[0].detail)
+
+	def test_surviving_canary_exits_three(self):
+		if importlib.util.find_spec("verify.kernel.canaries") is None:
+			self.skipTest("awaiting-shard: S6")
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			write_pack(root, "survivepack", SURVIVING_CANARY_PACK)
+			write_canaries(root, "survivepack", SURVIVING_CANARIES)
+			result = self.run_cli(
+				["run", "--pack", "survivepack", "--tier", "edit", "--timeout-s", "20"],
+				env=self.env_with_pack(root),
+			)
+
+			self.assertEqual(result.returncode, 3, self.output(result))
+			self.assertIn("pinned canaries survived: surviving-canary", result.stdout)
+
+	def test_rule_edit_check_delegates_to_s8(self):
+		if importlib.util.find_spec("verify.rule_edit") is None:
+			self.skipTest("awaiting-shard: S8")
+		result = self.run_cli(["rule-edit-check", "--help"])
+
+		self.assertIn(result.returncode, {0, 2}, self.output(result))
 
 	def test_manifest_digest_mismatch_exits_three(self):
 		with tempfile.TemporaryDirectory() as directory:
