@@ -295,6 +295,57 @@ def _subprocess_env() -> dict[str, str]:
 	return env
 
 
+def _git_bytes(arguments: list[str]) -> bytes:
+	try:
+		completed = subprocess.run(
+			["git", *arguments],
+			cwd=REPO_ROOT,
+			stdin=subprocess.DEVNULL,
+			capture_output=True,
+			timeout=10,
+			check=False,
+		)
+	except (OSError, subprocess.TimeoutExpired) as exc:
+		raise KernelError(f"cannot inspect committed fixtures: {exc}") from exc
+	if completed.returncode != 0:
+		detail = completed.stderr.decode("utf-8", errors="replace").strip()
+		raise KernelError(f"cannot inspect committed fixtures: git exited {completed.returncode}: {detail}")
+	return completed.stdout
+
+
+def _committed_fixture_files() -> tuple[tuple[str, str], ...]:
+	output = _git_bytes(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", "tools/verify/fixtures"])
+	prefix = "tools/verify/fixtures/"
+	files = []
+	for raw_path in output.split(b"\0"):
+		if not raw_path:
+			continue
+		try:
+			git_path = raw_path.decode("utf-8")
+		except UnicodeDecodeError as exc:
+			raise KernelError("committed fixture path is not valid UTF-8") from exc
+		if not git_path.startswith(prefix):
+			continue
+		name = git_path[len(prefix) :]
+		if not name or "/" in name or not name.endswith(".json"):
+			continue
+		files.append((git_path, name))
+	return tuple(sorted(files))
+
+
+def _materialize_committed_fixtures(directory: Path) -> None:
+	try:
+		directory.mkdir(parents=True, exist_ok=True)
+	except OSError as exc:
+		raise KernelError(f"cannot create committed fixture directory {directory}: {exc}") from exc
+	for git_path, name in _committed_fixture_files():
+		blob = _git_bytes(["show", f"HEAD:{git_path}"])
+		try:
+			(directory / name).write_bytes(blob)
+		except OSError as exc:
+			raise KernelError(f"cannot materialize committed fixture {git_path}: {exc}") from exc
+
+
 def _coerce_output(value: Any) -> str:
 	if value is None:
 		return ""
@@ -360,11 +411,12 @@ def _run_base_judge(
 	seed: int,
 	budget_s: float | None,
 	timeout_s: float | None,
+	fixtures_dir: Path,
 ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[LawResult, ...]]:
 	with tempfile.TemporaryDirectory(prefix="verify-judge-") as directory:
 		out_path = Path(directory) / "results.json"
 		arguments = ["_judge", "--tier", tier.value, "--seed", str(seed), "--out", str(out_path)]
-		arguments.extend(["--fixtures", str(FIXTURES_DIR)])
+		arguments.extend(["--fixtures", str(fixtures_dir)])
 		if budget_s is not None:
 			arguments.extend(["--budget-s", str(budget_s)])
 		for pack in packs:
@@ -398,6 +450,7 @@ def _run_candidate_pack(
 	seed: int,
 	budget_s: float | None,
 	timeout_s: float | None,
+	fixtures_dir: Path,
 ) -> tuple[LawResult, ...]:
 	with tempfile.TemporaryDirectory(prefix="verify-candidate-") as directory:
 		out_path = Path(directory) / "results.json"
@@ -414,7 +467,7 @@ def _run_candidate_pack(
 			"--out",
 			str(out_path),
 			"--fixtures",
-			str(FIXTURES_DIR),
+			str(fixtures_dir),
 		]
 		if budget_s is not None:
 			arguments.extend(["--budget-s", str(budget_s)])
@@ -531,42 +584,47 @@ def run_verification(
 	actual_manifest_digest, manifest_errors = _manifest_digest_or_error(manifest_digest)
 	kernel_errors.extend(manifest_errors)
 	if not kernel_errors:
-		try:
-			load_fixtures(FIXTURES_DIR)
-		except KernelError as exc:
-			kernel_errors.append(str(exc))
+		with tempfile.TemporaryDirectory(prefix="verify-committed-fixtures-") as fixture_directory:
+			fixtures_dir = Path(fixture_directory)
+			try:
+				_materialize_committed_fixtures(fixtures_dir)
+				load_fixtures(fixtures_dir)
+			except KernelError as exc:
+				kernel_errors.append(str(exc))
 
-	if not kernel_errors:
-		required_ids, base_law_ids, base_results = _run_base_judge(
-			packs,
-			tier,
-			seed=seed,
-			budget_s=budget_s,
-			timeout_s=timeout_s,
-		)
-		label_seed = candidate_label or (f"pr{pr}" if pr is not None else "candidate")
-		for index, pack in enumerate(candidate_packs):
-			label = _candidate_label(label_seed, index, len(candidate_packs))
-			candidate_results.extend(
-				_run_candidate_pack(
-					pack,
-					label,
-					base_law_ids,
+			if not kernel_errors:
+				required_ids, base_law_ids, base_results = _run_base_judge(
+					packs,
 					tier,
 					seed=seed,
 					budget_s=budget_s,
 					timeout_s=timeout_s,
+					fixtures_dir=fixtures_dir,
 				)
-			)
-		seen_candidates: set[str] = set()
-		duplicates = sorted(
-			result.law_id
-			for result in candidate_results
-			if result.law_id in seen_candidates or seen_candidates.add(result.law_id)
-		)
-		if duplicates:
-			kernel_errors.append(f"duplicate candidate result ids: {', '.join(duplicates)}")
-		kernel_errors.extend(_canary_errors(packs, tier, seed))
+				label_seed = candidate_label or (f"pr{pr}" if pr is not None else "candidate")
+				for index, pack in enumerate(candidate_packs):
+					label = _candidate_label(label_seed, index, len(candidate_packs))
+					candidate_results.extend(
+						_run_candidate_pack(
+							pack,
+							label,
+							base_law_ids,
+							tier,
+							seed=seed,
+							budget_s=budget_s,
+							timeout_s=timeout_s,
+							fixtures_dir=fixtures_dir,
+						)
+					)
+				seen_candidates: set[str] = set()
+				duplicates = sorted(
+					result.law_id
+					for result in candidate_results
+					if result.law_id in seen_candidates or seen_candidates.add(result.law_id)
+				)
+				if duplicates:
+					kernel_errors.append(f"duplicate candidate result ids: {', '.join(duplicates)}")
+				kernel_errors.extend(_canary_errors(packs, tier, seed))
 
 	binding = Binding(
 		repository=repository,
@@ -609,14 +667,17 @@ def replay_law(
 	if spec.world is None:
 		raise KernelError(f"missing world for law {law_id!r}")
 	world_factory = registry.world(spec.world)
-	result = run_law(
-		spec,
-		world_factory,
-		tier=tier,
-		seed=seed,
-		budget_s=budget_s,
-		fixtures=load_fixtures(FIXTURES_DIR),
-	)
+	with tempfile.TemporaryDirectory(prefix="verify-committed-fixtures-") as fixture_directory:
+		fixtures_dir = Path(fixture_directory)
+		_materialize_committed_fixtures(fixtures_dir)
+		result = run_law(
+			spec,
+			world_factory,
+			tier=tier,
+			seed=seed,
+			budget_s=budget_s,
+			fixtures=load_fixtures(fixtures_dir),
+		)
 	verdict = aggregate((law_id,), (_with_evidence(result),), tier=tier)
 	return verdict, time.monotonic() - start
 
