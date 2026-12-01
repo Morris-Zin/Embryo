@@ -5,7 +5,22 @@
   "created_at": "2026-11-28T12:56:10Z",
   "draft": false,
   "evidence": "all-shards refused: last_green_sha not ancestor; native_accel locked",
+  "guards": [],
+  "id": "L-f7a5e13f75e2",
+  "invariant": "",
   "kind": "process",
+  "occurrences": [
+    {
+      "created_at": "2026-11-28T12:56:10Z",
+      "evidence": "all-shards refused: last_green_sha not ancestor; native_accel locked",
+      "run_id": "backend-2gb-proof-20261128"
+    }
+  ],
   "run_id": "backend-2gb-proof-20261128",
-  "summary": "Correction: integration = coordinator merges exactly each shard's recorded last_green_sha into the integration branch, then check --all-shards verifies ancestry and gates the integrated tree. What must never happen is merging un-gated shard heads or merging the integration branch back into shard branches. Also: do not contract speculative shards (e.g. native_accel); they block --all-shards."
+  "schema": 2,
+  "status": "superseded",
+  "summary": "Correction: integration = coordinator merges exactly each shard's recorded last_green_sha into the integration branch, then check --all-shards verifies ancestry and gates the integrated tree. What must never happen is merging un-gated shard heads or merging the integration branch back into shard branches. Also: do not contract speculative shards (e.g. native_accel); they block --all-shards.",
+  "superseded_by": "L-bf781e1fef11",
+  "theme": "process-autoloop",
+  "theme_derived": true
 }

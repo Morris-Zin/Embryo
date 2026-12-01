@@ -1,0 +1,36 @@
+{
+  "applies_to": [
+    "tools/tla/**",
+    ".github/workflows/**"
+  ],
+  "created_at": "2026-12-01T17:47:23Z",
+  "draft": false,
+  "evidence": "PR #65 tla-models: downloaded tla2tools.jar hash mismatch (df7cef5d -> 607ef32c) after the v1.8.0 prerelease was republished 2026-12-01T16:53Z",
+  "guards": [
+    {
+      "proof": {
+        "detail": "not mechanized: The SHA-256 pin already fails closed (it caught this); whether a tag is a republished pre-release needs the network, so it is checked when choosing a pin, not offline.",
+        "tree": "34a54ea7cc945f39e87d9f2f6554270d4ccb00de"
+      },
+      "ref": "",
+      "status": "active",
+      "type": "none",
+      "why_not": "The SHA-256 pin already fails closed (it caught this); whether a tag is a republished pre-release needs the network, so it is checked when choosing a pin, not offline."
+    }
+  ],
+  "id": "L-3e9f16d0b855",
+  "invariant": "Every pinned third-party artifact resolves to immutable bytes.",
+  "kind": "dead_end",
+  "occurrences": [
+    {
+      "created_at": "2026-12-01T17:47:23Z",
+      "evidence": "PR #65 tla-models: downloaded tla2tools.jar hash mismatch (df7cef5d -> 607ef32c) after the v1.8.0 prerelease was republished 2026-12-01T16:53Z",
+      "run_id": "autoloop-learning-20261201"
+    }
+  ],
+  "run_id": "autoloop-learning-20261201",
+  "schema": 2,
+  "status": "active",
+  "summary": "Pin only immutable releases of third-party artifacts. tla2tools v1.8.0 is a pre-release that TLA+ republishes under the same tag, so its SHA-256 pin broke CI hours after it passed; v1.7.4 is a stable release.",
+  "theme": "pinned-artifacts"
+}

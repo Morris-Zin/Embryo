@@ -6,7 +6,32 @@
   "created_at": "2026-11-28T11:59:12Z",
   "draft": false,
   "evidence": "record-lesson/contract-change calls silently mis-parsed on 2026-11-28",
+  "guards": [
+    {
+      "proof": {
+        "detail": "not mechanized: Host tooling quirk of wsl.exe argument re-parsing outside the repo; nothing in the repo invokes wsl.exe to check.",
+        "tree": "10bacab60a69affa54d7c43bbfe36d575d4ecd07"
+      },
+      "ref": "",
+      "status": "active",
+      "type": "none",
+      "why_not": "Host tooling quirk of wsl.exe argument re-parsing outside the repo; nothing in the repo invokes wsl.exe to check."
+    }
+  ],
+  "id": "L-b7db13044eb4",
+  "invariant": "",
   "kind": "process",
+  "occurrences": [
+    {
+      "created_at": "2026-11-28T11:59:12Z",
+      "evidence": "record-lesson/contract-change calls silently mis-parsed on 2026-11-28",
+      "run_id": "backend-2gb-proof-20261128"
+    }
+  ],
   "run_id": "backend-2gb-proof-20261128",
-  "summary": "wsl.exe re-parses its arguments through a shell: pass multi-word arguments and $VARS via a script file, never inline."
+  "schema": 2,
+  "status": "active",
+  "summary": "wsl.exe re-parses its arguments through a shell: pass multi-word arguments and $VARS via a script file, never inline.",
+  "theme": "process-tools",
+  "theme_derived": true
 }
