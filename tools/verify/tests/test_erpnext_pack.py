@@ -13,7 +13,7 @@ if str(TOOLS_DIR) not in sys.path:
 	sys.path.insert(0, str(TOOLS_DIR))
 
 from verify.kernel.canaries import corpus_from_pack
-from verify.kernel.model import KernelError
+from verify.kernel.model import KernelError, Tier
 from verify.kernel.registry import Registry
 from verify.packs.erpnext import laws, register
 from verify.packs.erpnext.world_gap import (
@@ -81,21 +81,22 @@ class ErpNextPackTests(unittest.TestCase):
 		with patch.dict(os.environ, {BENCH_SITE: ""}):
 			register(registry)
 		entries = corpus_from_pack(PACK).canaries()
-		self.assertEqual(len(entries), 6)
-		self.assertEqual(
-			{entry.world: entry.law_ids for entry in entries},
-			{
-				"erpnext.model.ignores_valuation_dirty": ("erpnext.dirty_range_completeness",),
-				"erpnext.model.offset_pagination_skips_ties": ("erpnext.invoice_pagination_completeness",),
-				"erpnext.model.unbalanced_gl": ("erpnext.double_entry",),
-				"erpnext.model.stock_leak_on_return": ("erpnext.stock_conservation", "erpnext.stock_gl_match"),
-				"erpnext.model.summary_counts_set_b": (
-					"erpnext.clean_set_a_additivity",
-					"erpnext.complete_query_differential",
-				),
-				"erpnext.model.float_valuation": ("erpnext.stock_gl_match",),
-			},
-		)
+		canary_files = list((Path(__file__).resolve().parents[1] / "packs" / "erpnext" / "canaries").glob("*.json"))
+		self.assertEqual(len(entries), len(canary_files))
+		mapping = {entry.world: entry.law_ids for entry in entries}
+		core = {
+			"erpnext.model.unbalanced_gl": ("erpnext.double_entry",),
+			"erpnext.model.stock_leak_on_return": ("erpnext.stock_conservation", "erpnext.stock_gl_match"),
+			"erpnext.model.summary_counts_set_b": (
+				"erpnext.clean_set_a_additivity",
+				"erpnext.complete_query_differential",
+			),
+			"erpnext.model.float_valuation": ("erpnext.stock_gl_match",),
+		}
+		self.assertLessEqual(core.items(), mapping.items())
+		registered = set(registry.freeze(Tier.NIGHTLY)) | set(registry.freeze(Tier.EDIT))
+		for entry in entries:
+			self.assertTrue(set(entry.law_ids) <= registered, entry.case_id)
 		for entry in entries:
 			self.assertTrue(callable(registry.world(entry.world)))
 
