@@ -70,7 +70,7 @@ def _check_log(
 	entry = json.loads(added.decode("utf-8"), object_pairs_hook=_unique_fields)
 	if not isinstance(entry, dict):
 		raise ValueError("weakening log entry must be a JSON object")
-	if entry.keys() - {"pr", "reason", "paths", "report_digest"}:
+	if entry.keys() - {"pr", "reason", "paths", "report_sha256"}:
 		raise ValueError("weakening log entry contains unknown fields")
 	if type(entry.get("pr")) is not int or entry["pr"] != pr_number:
 		raise ValueError("pr must be the current PR number")
@@ -78,10 +78,9 @@ def _check_log(
 		raise ValueError("reason must be a non-empty string")
 	if entry.get("paths") != list(required):
 		raise ValueError("paths must match the sorted judge-side paths requiring approval")
-	if "report_digest" in entry and (
-		not isinstance(entry["report_digest"], str) or not re.fullmatch(r"[0-9a-f]{64}", entry["report_digest"])
-	):
-		raise ValueError("report_digest must be a lowercase SHA-256 digest")
+	digest = entry.get("report_sha256")
+	if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+		raise ValueError("report_sha256 must be a lowercase SHA-256 digest")
 
 
 def check(

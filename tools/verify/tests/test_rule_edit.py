@@ -26,7 +26,9 @@ JUDGE_PATH = "tools/verify/kernel/example.py"
 
 
 def log_entry(**overrides):
-	return json.dumps({"pr": PR, "reason": "Update the judge", "paths": [JUDGE_PATH], **overrides}) + "\n"
+	return json.dumps({
+		"pr": PR, "reason": "Update the judge", "paths": [JUDGE_PATH], "report_sha256": "a" * 64, **overrides,
+	}) + "\n"
 
 
 def label_event(*, actor=OWNER, applied_at=APPROVED_AT, event="labeled"):
@@ -127,8 +129,19 @@ class RuleEditTests(unittest.TestCase):
 				status, output = self.check_cli(head, fake_gh(head, [label_event()]))
 				self.assertEqual(status, 1)
 				self.assertIn("requires a weakening-log entry", output)
-		head = self.commit(WEAKENING_LOG, log_entry(paths=paths, report_digest="a" * 64))
+		head = self.commit(WEAKENING_LOG, log_entry(paths=paths))
 		self.assertTrue(check(self.repo, self.base, head, label_ok=True, pr_number=PR).passed)
+
+	def test_log_entry_requires_report_sha256_in_lowercase_hex(self):
+		self.commit(JUDGE_PATH, "value = 2\n")
+		missing = json.loads(log_entry())
+		del missing["report_sha256"]
+		for invalid in (json.dumps(missing) + "\n", log_entry(report_sha256="A" * 64), log_entry(report_sha256="a" * 63)):
+			with self.subTest(entry=invalid):
+				head = self.commit(WEAKENING_LOG, invalid)
+				result = check(self.repo, self.base, head, label_ok=True, pr_number=PR)
+				self.assertFalse(result.passed)
+				self.assertIn("report_sha256 must be a lowercase SHA-256 digest", result.log_error)
 
 	def test_log_entry_must_preserve_existing_entries(self):
 		previous = log_entry(pr=PR - 1)

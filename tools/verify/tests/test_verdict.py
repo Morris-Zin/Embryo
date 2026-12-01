@@ -82,6 +82,29 @@ class VerdictAggregationTests(unittest.TestCase):
 				self.assertEqual(rows[0].missing_classes, row.missing_classes)
 				self.assertIn(row.law_id, failure_text(verdict))
 
+	def test_pass_without_examples_is_vacuous_for_required_and_candidate_laws(self):
+		for examples in (0, -1):
+			for candidate in (False, True):
+				with self.subTest(examples=examples, candidate=candidate):
+					row = result(
+						"candidate:pr1/extra" if candidate else "base",
+						examples=examples,
+						evidence_sha256="a" * 64,
+					)
+					verdict = aggregate(
+						("base",),
+						(result("base") if candidate else row,),
+						tier=Tier.PR,
+						candidate_results=(row,) if candidate else (),
+					)
+					(evidence,) = verdict.candidate_results if candidate else verdict.results
+					self.assertEqual(verdict.exit, ExitCode.FAIL)
+					self.assertEqual(evidence.outcome, Outcome.VACUOUS)
+					self.assertEqual(evidence.examples, 0)
+					self.assertEqual(evidence.level, Level.UNVERIFIED)
+					self.assertIsNone(evidence.evidence_sha256)
+					self.assertIn("no completed examples", evidence.detail)
+
 	def test_missing_required_id_is_synthesized_as_failure(self):
 		verdict = aggregate(("missing_law",), (), tier=Tier.PR)
 		self.assertEqual(verdict.exit, ExitCode.FAIL)

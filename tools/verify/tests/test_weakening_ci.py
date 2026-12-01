@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -8,18 +9,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from verify.kernel.canaries import KillMatrix
 from verify.kernel.fixtures import save_fixture
+from verify.kernel.registry import Registry
+from verify.weakening_ci import _canary_world_digest, _render
 
 VERIFY_DIR = Path(__file__).resolve().parents[1]
 PACK = """\
 from verify.kernel.model import LawKind, LawSpec
-
-class ToyWorld:
-    def reset(self):
-        pass
-
-    def snapshot(self):
-        return False
+from .worlds import ToyWorld
 
 def law(ctx):
     ctx.check(ctx.world.snapshot())
@@ -27,6 +25,14 @@ def law(ctx):
 def register(registry):
     registry.register_world("toy.false", ToyWorld)
     registry.register(LawSpec(id="toy.check", kind=LawKind.INVARIANT, func=law, world="toy.false"))
+"""
+WORLDS = """\
+class ToyWorld:
+    def reset(self):
+        pass
+
+    def snapshot(self):
+        return False
 """
 CANARIES = """\
 def canaries():
@@ -49,6 +55,8 @@ class WeakeningCITests(unittest.TestCase):
 			(package / "__init__.py").touch()
 		shutil.copytree(VERIFY_DIR / "kernel", verify / "kernel", ignore=shutil.ignore_patterns("__pycache__"))
 		self.pack.write_text(PACK, encoding="utf-8")
+		self.worlds = self.pack.with_name("worlds.py")
+		self.worlds.write_text(WORLDS, encoding="utf-8")
 		self.canaries = self.pack.with_name("canaries.py")
 		self.canaries.write_text(CANARIES, encoding="utf-8")
 		self.base = self.commit()
@@ -90,7 +98,28 @@ class WeakeningCITests(unittest.TestCase):
 		self.assertIn(f"<code>{fixture.case_id}</code> | <code>toy.check</code> | <code>fail</code> | <code>pass</code>", report)
 		self.assertIn(head, report)
 		self.assertEqual(self.summary.read_text(encoding="utf-8"), report)
+		body = report.split("\n## Revisions and log entry\n", 1)[0]
+		digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+		self.assertIn(f"- `report_sha256` `{digest}`", report)
 		self.assertEqual(self.git("worktree", "list", "--porcelain").count("worktree "), 1)
+
+	def test_changed_defective_world_makes_two_kills_incomparable(self):
+		self.pack.write_text(
+			PACK.replace("ctx.check(ctx.world.snapshot())", "ctx.world.snapshot()\n    ctx.check(True)"), encoding="utf-8",
+		)
+		self.worlds.write_text(WORLDS.replace("return False", 'raise AssertionError("cannot snapshot")'), encoding="utf-8")
+		result = self.run_report(self.commit())
+		self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+		report = self.report.read_text(encoding="utf-8")
+		self.assertIn("Status: weakened", report)
+		self.assertNotIn("## Lost kills", report)
+		row = next(line for line in report.splitlines() if line.startswith("| <code>toy.false</code>"))
+		self.assertRegex(row, r"<code>toy\.check</code> \| <code>killed</code> \| <code>killed</code>")
+		self.assertIn("<code>incomparable</code>", row)
+		base_digest, head_digest = row.split(" | ")[4:6]
+		self.assertRegex(base_digest, r"<code>[0-9a-f]{64}</code>")
+		self.assertRegex(head_digest, r"<code>[0-9a-f]{64}</code>")
+		self.assertNotEqual(base_digest, head_digest)
 
 	def test_fails_if_candidate_cannot_produce_matrix(self):
 		self.pack.write_text('raise RuntimeError("broken toy pack")\n', encoding="utf-8")
@@ -105,3 +134,36 @@ class WeakeningCITests(unittest.TestCase):
 		self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 		self.assertEqual(result.stdout.strip(), "weakening: n/a")
 		self.assertFalse(self.report.exists())
+
+
+class WorldDigestTests(unittest.TestCase):
+	def test_factories_in_the_same_module_have_distinct_digests(self):
+		def first_world():
+			return object()
+
+		def second_world():
+			return object()
+
+		registry = Registry()
+		registry.register_world("first", first_world)
+		registry.register_world("second", second_world)
+		self.assertNotEqual(_canary_world_digest(registry, "first"), _canary_world_digest(registry, "second"))
+
+
+class FixtureStatusTests(unittest.TestCase):
+	def test_fixture_failures_make_otherwise_clean_report_weakened(self):
+		def judge(outcome):
+			return {
+				"canaries": KillMatrix().to_json(),
+				"canary_worlds": {},
+				"fixtures": KillMatrix({("fx-toy", "toy.check"): outcome} if outcome else {}).to_json(),
+				"obligations": {},
+				"levels": {},
+			}
+
+		for base, head in (("pass", None), ("pass", "missing"), ("pass", "fail"), ("fail", "skipped"), ("fail", "error")):
+			with self.subTest(base=base, head=head):
+				self.assertIn("Status: weakened", _render(judge(base), judge(head)))
+		for base, head in (("pass", "pass"), ("fail", "pass"), ("fail", "fail")):
+			with self.subTest(base=base, head=head):
+				self.assertIn("Status: clean", _render(judge(base), judge(head)))

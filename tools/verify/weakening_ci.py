@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib.util
+import inspect
 import json
 import os
 import subprocess
@@ -68,6 +69,7 @@ def _fixture_outcomes(registry: Registry, directory: Path) -> KillMatrix:
 	for fixture in load_fixtures(directory, decode_types=False):
 		spec = laws.get(fixture.law_id)
 		if spec is None:
+			outcomes[fixture.case_id, fixture.law_id] = Outcome.MISSING.value
 			continue
 		state = Outcome.SKIPPED
 		if TIER in spec.tiers and not (spec.needs_bench or spec.live):
@@ -83,6 +85,19 @@ def _fixture_outcomes(registry: Registry, directory: Path) -> KillMatrix:
 	return outcomes
 
 
+def _canary_world_digest(registry: Registry, world_name: str) -> str | None:
+	try:
+		factory = registry.world(world_name)
+		source_file = inspect.getsourcefile(factory)
+		if source_file is None:
+			return None
+		name = factory.__qualname__.encode("utf-8")
+		source = Path(source_file).read_bytes()
+	except (KernelError, AttributeError, OSError, TypeError):
+		return None
+	return hashlib.sha256(name + b"\0" + source).hexdigest()
+
+
 def _judge(packs: Sequence[str], corpus: CanaryCorpus, fixtures: Path) -> dict:
 	registry = Registry()
 	for pack in packs:
@@ -90,6 +105,7 @@ def _judge(packs: Sequence[str], corpus: CanaryCorpus, fixtures: Path) -> dict:
 			registry.load_pack(pack)
 	laws = registry.laws()
 	return {
+		"canary_worlds": {case.case_id: _canary_world_digest(registry, case.world) for case in corpus.canaries()},
 		"canaries": run_canaries(corpus, registry, tier=TIER, seed=SEED).to_json(),
 		"fixtures": _fixture_outcomes(registry, fixtures).to_json(),
 		"obligations": {spec.id: sorted(spec.required_classes) for spec in laws},
@@ -129,13 +145,24 @@ def _code(value: str) -> str:
 	return f"<code>{escaped}</code>"
 
 
-def _matrix_table(title: str, base: Mapping[tuple[str, str], str], head: Mapping[tuple[str, str], str]) -> str:
+def _matrix_table(
+	title: str,
+	base: Mapping[tuple[str, str], str],
+	head: Mapping[tuple[str, str], str],
+	*,
+	world_evidence: Mapping[tuple[str, str], tuple[str, str, str]] | None = None,
+) -> str:
 	if not base and not head:
 		return f"\n## {title}\n\nNo cases.\n"
-	lines = [f"\n## {title}\n", "| Case | Law | Base | Candidate |", "| --- | --- | --- | --- |"]
+	columns = ("Case", "Law", "Base", "Candidate")
+	if world_evidence is not None:
+		columns += ("Base world SHA-256", "Candidate world SHA-256", "Comparison")
+	lines = [f"\n## {title}\n", "| " + " | ".join(columns) + " |", "|" + " --- |" * len(columns)]
 	for key in sorted(base.keys() | head.keys()):
 		case_id, law_id = key
 		values = (case_id, law_id, base.get(key, "missing"), head.get(key, "missing"))
+		if world_evidence is not None:
+			values += world_evidence[key]
 		lines.append("| " + " | ".join(map(_code, values)) + " |")
 	return "\n".join(lines) + "\n"
 
@@ -143,19 +170,42 @@ def _matrix_table(title: str, base: Mapping[tuple[str, str], str], head: Mapping
 def _render(base: dict, head: dict) -> str:
 	base_canaries = KillMatrix.from_json(base["canaries"])
 	head_canaries = KillMatrix.from_json(head["canaries"])
+	base_worlds = base["canary_worlds"]
+	head_worlds = head["canary_worlds"]
+	world_evidence = {}
+	incomparable = set()
+	for key in base_canaries.keys() | head_canaries.keys():
+		base_digest = base_worlds.get(key[0])
+		head_digest = head_worlds.get(key[0])
+		comparison = "comparable"
+		if not base_digest or base_digest != head_digest:
+			comparison = "incomparable"
+			incomparable.add(key)
+		world_evidence[key] = (base_digest or "unavailable", head_digest or "unavailable", comparison)
 	report = compare(
-		base_canaries, head_canaries,
+		{key: state for key, state in base_canaries.items() if key not in incomparable},
+		{key: state for key, state in head_canaries.items() if key not in incomparable},
 		{key: frozenset(value) for key, value in base["obligations"].items()},
 		{key: frozenset(value) for key, value in head["obligations"].items()},
 		{key: Level(value) for key, value in base["levels"].items()},
 		{key: Level(value) for key, value in head["levels"].items()},
 	)
+	base_fixtures = KillMatrix.from_json(base["fixtures"])
+	head_fixtures = KillMatrix.from_json(head["fixtures"])
+	completed = {Outcome.PASS.value, Outcome.FAIL.value}
+	fixture_issues = any(
+		base_fixtures.get(key) not in completed
+		or head_fixtures.get(key) not in completed
+		or (base_fixtures[key] == Outcome.PASS.value and head_fixtures[key] != Outcome.PASS.value)
+		for key in base_fixtures.keys() | head_fixtures.keys()
+	)
+	markdown = report.to_markdown()
+	if report.is_clean and (incomparable or fixture_issues):
+		markdown = markdown.replace("Status: clean\n", "Status: weakened\n", 1)
 	return (
-		report.to_markdown()
-		+ _matrix_table("Canary kill matrix", base_canaries, head_canaries)
-		+ _matrix_table(
-			"Regression fixture outcomes", KillMatrix.from_json(base["fixtures"]), KillMatrix.from_json(head["fixtures"]),
-		)
+		markdown
+		+ _matrix_table("Canary kill matrix", base_canaries, head_canaries, world_evidence=world_evidence)
+		+ _matrix_table("Regression fixture outcomes", base_fixtures, head_fixtures)
 	)
 
 
@@ -190,7 +240,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 		digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
 		report = body + (
 			f"\n## Revisions and log entry\n\n- Base `{base}`\n- Candidate `{head}`\n"
-			f"- Report digest `{digest}`\n- Judge-side paths {_code(json.dumps(paths))}\n"
+			f"- `report_sha256` `{digest}`\n- Judge-side paths {_code(json.dumps(paths))}\n"
 			"\nThis PR job executes candidate code. Treat the matrix as a disclosure for owner review.\n"
 		)
 		args.out.write_text(report, encoding="utf-8", newline="\n")
