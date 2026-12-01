@@ -1,6 +1,6 @@
 {
   "case_id": "cnr-profit-half-cent-float-drift",
-  "description": "Profit rounding uses binary floating point instead of Decimal-exact rounding at currency precision.",
+  "description": "Profit formatting uses Python round without Frappe's tie correction, giving 6.87% for a 6.875% margin.",
   "law_ids": [
     "erpnext.rounding_exactness"
   ],
