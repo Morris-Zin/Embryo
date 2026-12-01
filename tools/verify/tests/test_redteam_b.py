@@ -185,15 +185,18 @@ class RedTeamBDefectTests(unittest.TestCase):
 	@unittest.expectedFailure  # B-3: defect, remove decorator when fixed
 	def test_budget_expiry_must_not_rewrite_an_already_terminal_failure(self):
 		clock = {"now": 0.0}
+		calls = {"count": 0}
 
 		def law(ctx):
-			clock["now"] = 10.0
-			ctx.check(False, "terminal failure before the post-run budget check")
+			calls["count"] += 1
+			clock["now"] = 0.5 if calls["count"] == 1 else 10.0
+			ctx.check(False, "terminal failure first observed inside the budget")
 
 		spec = law_spec("redteam.budget-masks-failure", law)
 		with mock.patch("verify.kernel.runner.time.monotonic", side_effect=lambda: clock["now"]):
 			result = run_law(spec, RedTeamWorld, tier=Tier.EDIT, max_examples=1, budget_s=1.0)
 
+		self.assertGreaterEqual(calls["count"], 1)
 		self.assertEqual(result.outcome, Outcome.FAIL)
 
 	@unittest.expectedFailure  # B-4: defect, remove decorator when fixed
