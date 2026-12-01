@@ -1387,7 +1387,7 @@ component InvoiceDetailScreen inherits Rectangle {
 }
 
 export component AppWindow inherits Window {
-    title: "Khitmee Native Counter";
+    title: root.shell-window-title;
     preferred-width: 1180px;
     preferred-height: 760px;
     min-width: 1180px;
@@ -1426,6 +1426,11 @@ export component AppWindow inherits Window {
     in-out property <length> total-qty-width: 13.359375px;
     in-out property <length> subtotal-width: 47.34375px;
     in-out property <int> current-screen: 0;
+    in property <string> shell-page-title: "Home";
+    in property <string> shell-window-title: "Khitmee ERPNext — Home";
+    in property <string> shell-breadcrumb: "Home";
+    in property <bool> shell-can-go-back: false;
+    in property <bool> shell-can-go-forward: false;
     in-out property <string> fixture-note: "Fixture catalog: deterministic qualification data";
     in-out property <string> invoice-filter-text: "";
     in-out property <string> invoice-count-text: "";
@@ -1740,6 +1745,17 @@ export component AppWindow inherits Window {
     callback print-save-pdf-clicked();
     callback print-to-printer-clicked();
     callback print-refresh-clicked();
+
+    // Shell router callbacks
+    callback shell-navigate-back();
+    callback shell-navigate-forward();
+
+    root-keys := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        KeyBinding { keys: @keys(Alt + LeftArrow); activated => { root.shell-navigate-back(); } }
+        KeyBinding { keys: @keys(Alt + RightArrow); activated => { root.shell-navigate-forward(); } }
+        KeyBinding { keys: @keys(Control + K); activated => { root.awesomebar-open-requested(); } }
 
     if current-screen == 0 || current-screen == 4: CounterScreen {
         width: parent.width; height: parent.height;
@@ -2233,5 +2249,6 @@ export component AppWindow inherits Window {
         activate-selected => { root.awesomebar-activate-selected(); }
         item-activated(idx) => { root.awesomebar-item-activated(idx); }
         close-requested => { root.awesomebar-close-requested(); }
+    }
     }
 }
