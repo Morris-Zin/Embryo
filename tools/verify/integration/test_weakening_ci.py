@@ -189,3 +189,48 @@ class TierObligationTests(unittest.TestCase):
 	def test_unchanged_or_added_tiers_stay_clean(self):
 		self.assertIn("Status: clean", _render(self.judge({"toy.law": ["edit"]}), self.judge({"toy.law": ["edit", "pr"]})))
 
+
+
+class WrappedFactoryDigestTests(unittest.TestCase):
+	def test_editing_the_world_behind_a_lambda_factory_changes_the_digest(self):
+		import importlib
+		import sys
+		import tempfile
+
+		from verify.kernel.registry import Registry
+
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			package = root / "wrappedpack"
+			package.mkdir()
+			(package / "__init__.py").write_text(
+				"from wrappedpack.worlds import World\nFACTORY = lambda: World()\n", encoding="utf-8"
+			)
+			worlds = package / "worlds.py"
+			worlds.write_text("class World:\n\tleak = 1\n", encoding="utf-8")
+			sys.path.insert(0, directory)
+			try:
+				module = importlib.import_module("wrappedpack")
+				registry = Registry()
+				registry.register_world("wrapped", module.FACTORY)
+				before = _canary_world_digest(registry, "wrapped")
+				# Different length, so linecache sees the edit even within one mtime tick.
+				worlds.write_text("class World:\n\tleak = 22\n", encoding="utf-8")
+				after = _canary_world_digest(registry, "wrapped")
+			finally:
+				sys.path.remove(directory)
+				for name in [name for name in sys.modules if name.startswith("wrappedpack")]:
+					del sys.modules[name]
+			self.assertIsNotNone(before)
+			self.assertNotEqual(before, after)
+
+	def test_factory_that_cannot_be_built_is_incomparable(self):
+		from verify.kernel.registry import Registry
+
+		def broken():
+			raise RuntimeError("no world")
+
+		registry = Registry()
+		registry.register_world("broken", broken)
+		self.assertIsNone(_canary_world_digest(registry, "broken"))
+
