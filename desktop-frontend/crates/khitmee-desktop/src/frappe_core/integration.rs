@@ -3,7 +3,7 @@
 
 use crate::frappe_core::{
     active_frappe_doctype, live_erp_client, refresh_frappe_form, refresh_frappe_tree,
-    prepare_frappe_browser, slint_model, PilotState,
+    prepare_frappe_browser, show_form_pick_document_empty_state, slint_model, PilotState,
 };
 use crate::frappe_report::export::ExportFormat;
 use crate::frappe_report::ReportController;
@@ -87,6 +87,7 @@ pub(crate) fn configured_document_override() -> Option<String> {
     env::var("KHITMEE_FRAPPE_DOCUMENT")
         .ok()
         .or_else(|| env::var("KHITMEE_FRAPPE_DOC").ok())
+        .or_else(|| env::var("KHITMEE_DOCUMENT_NAME").ok())
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
 }
@@ -125,8 +126,11 @@ fn normalized_report_key(key: &str) -> String {
         .to_owned()
 }
 
-pub(crate) fn latest_submitted_document(client: &ErpClient, doctype: &str) -> Option<String> {
-    let filters = serde_json::json!([[doctype, "docstatus", "=", 1]]);
+fn latest_document_matching(
+    client: &ErpClient,
+    doctype: &str,
+    filters: serde_json::Value,
+) -> Option<String> {
     let fieldnames = vec!["modified".to_owned()];
     let payload = client
         .document_list_raw(doctype, &fieldnames, filters, 0, 1, "modified desc")
@@ -147,6 +151,23 @@ pub(crate) fn latest_submitted_document(client: &ErpClient, doctype: &str) -> Op
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_owned)
+}
+
+pub(crate) fn latest_submitted_document(client: &ErpClient, doctype: &str) -> Option<String> {
+    latest_document_matching(
+        client,
+        doctype,
+        serde_json::json!([[doctype, "docstatus", "=", 1]]),
+    )
+}
+
+pub(crate) fn latest_document(client: &ErpClient, doctype: &str) -> Option<String> {
+    latest_submitted_document(client, doctype)
+        .or_else(|| latest_document_matching(client, doctype, serde_json::json!([])))
+}
+
+pub(crate) fn form_document_fallback(client: &ErpClient, doctype: &str) -> Option<String> {
+    configured_document_override().or_else(|| latest_document(client, doctype))
 }
 
 pub(crate) fn route_doctype(route: &Route) -> Option<&str> {
@@ -404,9 +425,20 @@ fn restore_route_context(
         Route::List { .. } | Route::Tree { .. } => {
             refresh_frappe_list(app, state);
         }
-        Route::Form { name, .. } => {
-            if !name.is_empty() {
-                refresh_frappe_form(app, state, name);
+        Route::Form { doctype, name } => {
+            let resolved_name = if !name.trim().is_empty() {
+                Some(name.clone())
+            } else {
+                active_client(state, desk)
+                    .and_then(|client| form_document_fallback(&client, doctype))
+            };
+            if let Some(document_name) = resolved_name {
+                state.frappe_current_document = document_name.clone();
+                desk.active_document = document_name.clone();
+                refresh_frappe_form(app, state, &document_name);
+            } else {
+                desk.active_document.clear();
+                show_form_pick_document_empty_state(app, state, doctype);
             }
         }
         Route::NewForm { doctype } => {
@@ -1541,6 +1573,23 @@ pub fn resolve_initial_screen_and_bootstrap(
         desk_ref.views.active_doctype = chosen;
     }
     match screen {
+        6 => {
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let client = active_client(&mut state_ref, &desk_ref);
+            let docname = configured_document_override()
+                .or_else(|| {
+                    let current = state_ref.frappe_current_document.trim().to_owned();
+                    (!current.is_empty()).then_some(current)
+                })
+                .or_else(|| {
+                    client
+                        .as_ref()
+                        .and_then(|client| latest_document(client, &doctype))
+                })
+                .unwrap_or_default();
+            state_ref.frappe_current_document = docname.clone();
+            desk_ref.active_document = docname;
+        }
         9 => {}
         10 => {
             let report_name = configured_report_name();
@@ -1614,6 +1663,48 @@ pub fn resolve_initial_screen_and_bootstrap(
     screen
 }
 
+fn adjacent_document_name(
+    client: &ErpClient,
+    state: &PilotState,
+    doctype: &str,
+    current: &str,
+    delta: isize,
+) -> Option<String> {
+    let order_by = if state.frappe_sort_field.is_empty() {
+        "modified desc".to_owned()
+    } else {
+        format!(
+            "{} {}",
+            state.frappe_sort_field,
+            if state.frappe_sort_ascending { "asc" } else { "desc" }
+        )
+    };
+    let payload = client
+        .document_list(doctype, &[], &[], 0, 100, &order_by)
+        .ok()?;
+    let keys = payload.get("keys")?.as_array()?;
+    let name_pos = keys.iter().position(|key| key.as_str() == Some("name"))?;
+    let names = payload
+        .get("values")?
+        .as_array()?
+        .iter()
+        .filter_map(|row| row.as_array()?.get(name_pos)?.as_str().map(str::to_owned))
+        .collect::<Vec<_>>();
+    if names.is_empty() {
+        return None;
+    }
+    if current.trim().is_empty() {
+        return names.first().cloned();
+    }
+    let index = names.iter().position(|name| name == current)?;
+    let target = index as isize + delta;
+    if target < 0 || target >= names.len() as isize {
+        None
+    } else {
+        names.get(target as usize).cloned()
+    }
+}
+
 pub fn bind_full_desk_callbacks(
     app: &AppWindow,
     state: &Rc<RefCell<PilotState>>,
@@ -1657,6 +1748,140 @@ pub fn bind_full_desk_callbacks(
                     workspace: String::new(),
                 },
             );
+        }
+    });
+
+    app.on_frappe_section_toggled({
+        let app = app.as_weak();
+        let state = state.clone();
+        move |key| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let key = key.to_string();
+            if let Some(index) = state_ref.frappe_collapsed_sections.iter().position(|item| item == &key) {
+                state_ref.frappe_collapsed_sections.remove(index);
+            } else {
+                state_ref.frappe_collapsed_sections.push(key);
+            }
+            let document_name = state_ref.frappe_current_document.clone();
+            refresh_frappe_form(&app, &mut state_ref, &document_name);
+        }
+    });
+    app.on_frappe_comment_submitted({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |text| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let docname = state_ref.frappe_current_document.clone();
+            if docname.is_empty() {
+                return;
+            }
+            let user_name = desk_ref.workspace.login.user_display_name();
+            let user_email = desk_ref.workspace.login.username.clone();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                match desk_ref.write.submit_comment(&client, &doctype, &docname, text.as_str(), &user_email, &user_name) {
+                    Ok(_) => {
+                        app.set_status_text("Comment posted".into());
+                        refresh_frappe_form(&app, &mut state_ref, &docname);
+                    }
+                    Err(error) => app.set_status_text(format!("Comment failed: {error}").into()),
+                }
+                sync_write_dialogs_to_ui(&app, &desk_ref);
+            }
+        }
+    });
+    app.on_frappe_previous_document({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let current = state_ref.frappe_current_document.clone();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                if let Some(target) = adjacent_document_name(&client, &state_ref, &doctype, &current, -1) {
+                    state_ref.frappe_current_document = target.clone();
+                    state_ref.frappe_form_dirty = false;
+                    desk_ref.active_document = target.clone();
+                    refresh_frappe_form(&app, &mut state_ref, &target);
+                    navigate_route(&app, &mut state_ref, &mut desk_ref, Route::Form { doctype, name: target });
+                } else {
+                    app.set_status_text("No previous document".into());
+                }
+            }
+        }
+    });
+    app.on_frappe_next_document({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let current = state_ref.frappe_current_document.clone();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                if let Some(target) = adjacent_document_name(&client, &state_ref, &doctype, &current, 1) {
+                    state_ref.frappe_current_document = target.clone();
+                    state_ref.frappe_form_dirty = false;
+                    desk_ref.active_document = target.clone();
+                    refresh_frappe_form(&app, &mut state_ref, &target);
+                    navigate_route(&app, &mut state_ref, &mut desk_ref, Route::Form { doctype, name: target });
+                } else {
+                    app.set_status_text("No next document".into());
+                }
+            }
+        }
+    });
+    app.on_frappe_action_selected({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |action| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let docname = state_ref.frappe_current_document.clone();
+            match action.as_str() {
+                "Delete" => desk_ref.write.request_confirm(ConfirmActionKind::Delete, &doctype, &docname),
+                "Cancel" => desk_ref.write.request_confirm(ConfirmActionKind::Cancel, &doctype, &docname),
+                "Amend" => desk_ref.write.request_confirm(ConfirmActionKind::Amend, &doctype, &docname),
+                "Duplicate" => {
+                    if let Some(document) = state_ref.frappe_current_document_payload.clone() {
+                        let meta = state_ref.frappe_metadata.get(&doctype).cloned();
+                        let duplicate = desk_ref.write.prepare_duplicate_doc(&document, meta.as_ref());
+                        state_ref.frappe_current_document_payload = Some(duplicate);
+                        state_ref.frappe_current_document.clear();
+                        state_ref.frappe_form_dirty = true;
+                        refresh_frappe_form(&app, &mut state_ref, "");
+                        navigate_route(&app, &mut state_ref, &mut desk_ref, Route::NewForm { doctype });
+                    }
+                }
+                "Print" => {
+                    if !docname.is_empty() {
+                        let client = active_client(&mut state_ref, &desk_ref);
+                        let _ = desk_ref.views.open_print_preview(&doctype, &docname, client.as_ref());
+                        sync_views_to_ui(&app, &desk_ref);
+                        let print_format = desk_ref.views.print_preview.active_print_format.clone();
+                        navigate_route(
+                            &app,
+                            &mut state_ref,
+                            &mut desk_ref,
+                            Route::Print { doctype, name: docname, format: print_format },
+                        );
+                    }
+                }
+                _ => {}
+            }
+            sync_write_dialogs_to_ui(&app, &desk_ref);
         }
     });
 
@@ -2076,6 +2301,7 @@ pub fn bind_full_desk_callbacks(
     });
     app.on_link_popup_option_selected({
         let app = app.as_weak();
+        let state = state.clone();
         let desk = desk.clone();
         move |value| {
             let app = app.unwrap();
@@ -2083,6 +2309,16 @@ pub fn bind_full_desk_callbacks(
             if let Some((key, chosen)) = desk_ref.write.select_link_option(value.as_str()) {
                 if desk_ref.write.state.quick_entry.open {
                     desk_ref.write.edit_quick_entry_field(&key, &chosen);
+                } else {
+                    let mut state_ref = state.borrow_mut();
+                    if let Some(document) = state_ref.frappe_current_document_payload.as_mut() {
+                        if let Some(object) = document.as_object_mut() {
+                            object.insert(key, serde_json::Value::String(chosen));
+                            state_ref.frappe_form_dirty = true;
+                            let document_name = state_ref.frappe_current_document.clone();
+                            refresh_frappe_form(&app, &mut state_ref, &document_name);
+                        }
+                    }
                 }
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);

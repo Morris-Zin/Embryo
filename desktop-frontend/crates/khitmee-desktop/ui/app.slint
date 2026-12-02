@@ -6,7 +6,8 @@ import "fonts/Inter-600.ttf";
 import "fonts/Inter-700.ttf";
 import { Design, Theme } from "theme.slint";
 import { BrowserButton, NavPill, PanelBox, PrintRadio } from "design-system.slint";
-import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeTimelineEntry, FrappeField, FrappeFormTab, FrappeFormView, FrappeSectionBreak, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeTokens } from "frappe.slint";
+import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeTimelineEntry, FrappeField, FrappeFormTab, FrappeSectionBreak, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeTokens } from "frappe.slint";
+import { FrappeFormView } from "frappe_form.slint";
 import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, WorkspaceLinkCardGroup, WorkspaceLinkEntry, WorkspaceChartCard, AwesomebarItem, FrappeLoginView, FrappeWorkspaceView, FrappeAwesomebarOverlay } from "frappe_workspace.slint";
 import { ReportFilterItem, ReportSummaryCard, ReportGridColumn, ReportGridRow, ReportGridCell, ReportTotalCell, FrappeReportView } from "frappe_report.slint";
 import { FrappeLinkOption, FrappeDialogField, FrappeAttachmentItem, FrappeCommentItem, FrappeAssignmentItem, FrappeLinkAutocompletePopup, FrappeQuickEntryDialog, FrappeChildRowModal, FrappeConfirmDialog, FrappeCommentAssignPanel } from "frappe_dialogs.slint";
@@ -1453,6 +1454,7 @@ export component AppWindow inherits Window {
     in property <string> frappe-document-title: "";
     in property <string> frappe-document-name: "";
     in property <string> frappe-status-text: "";
+    in property <bool> frappe-form-dirty: false;
     in property <image> frappe-assign-icon;
     in property <image> frappe-attachment-icon;
     in property <image> frappe-tag-icon;
@@ -1673,8 +1675,13 @@ export component AppWindow inherits Window {
     callback frappe-page-size-selected(int);
     callback frappe-back-to-list();
     callback frappe-tab-selected(int);
+    callback frappe-section-toggled(string);
     callback frappe-field-edited(string, string);
     callback frappe-primary-action();
+    callback frappe-previous-document();
+    callback frappe-next-document();
+    callback frappe-action-selected(string);
+    callback frappe-comment-submitted(string);
     callback frappe-add-clicked();
     callback frappe-refresh-clicked();
 
@@ -1777,6 +1784,7 @@ export component AppWindow inherits Window {
         KeyBinding { keys: @keys(Control + K); activated => { root.awesomebar-open-requested(); } }
         KeyBinding { keys: @keys(Control + B); activated => { root.shell-sidebar-collapsed = !root.shell-sidebar-collapsed; } }
         KeyBinding { keys: @keys(Control + Shift + D); activated => { root.shell-open-desk(); } }
+        KeyBinding { keys: @keys(Control + S); activated => { if root.current-screen == 6 { root.frappe-primary-action(); } } }
 
     if current-screen == 0 || current-screen == 4: CounterScreen {
         width: parent.width; height: parent.height;
@@ -1928,9 +1936,9 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 6: FrappeFormView {
-        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 281px;
+        x: root.shell-sidebar-collapsed ? 0px : 260px;
         y: 48px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 281px;
+        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px);
         height: parent.height - 48px;
         clip: true;
         embedded: true;
@@ -1939,6 +1947,7 @@ export component AppWindow inherits Window {
         document-title: root.frappe-document-title;
         document-name: root.frappe-document-name;
         status-text: root.frappe-status-text;
+        dirty: root.frappe-form-dirty;
         assign-icon: root.frappe-assign-icon;
         attachment-icon: root.frappe-attachment-icon;
         tag-icon: root.frappe-tag-icon;
@@ -1982,11 +1991,17 @@ export component AppWindow inherits Window {
         primary-action-text: root.frappe-primary-action-text;
         show-primary-action: root.frappe-show-primary-action;
         show-sidebar: root.frappe-show-form-sidebar;
+        shell-sidebar-collapsed: root.shell-sidebar-collapsed;
         nav-selected(index) => { root.frappe-nav-selected(index); }
         tab-selected(index) => { root.frappe-tab-selected(index); }
+        section-toggled(key) => { root.frappe-section-toggled(key); }
         back-to-list => { root.frappe-back-to-list(); }
         field-edited(key, value) => { root.frappe-field-edited(key, value); }
         primary-action => { root.frappe-primary-action(); }
+        previous-document => { root.frappe-previous-document(); }
+        next-document => { root.frappe-next-document(); }
+        action-selected(action) => { root.frappe-action-selected(action); }
+        comment-submitted(text) => { root.frappe-comment-submitted(text); }
     }
 
     if current-screen == 3: InvoiceDetailScreen {

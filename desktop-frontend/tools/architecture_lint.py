@@ -122,6 +122,11 @@ def lint_frappe_generic_architecture() -> list[str]:
     if not frappe_ui.exists():
         return ["missing generic original-Frappe primitive file frappe.slint"]
     text = frappe_ui.read_text(encoding="utf-8")
+    form_ui = frappe_ui.with_name("frappe_form.slint")
+    if form_ui.exists():
+        # The form renderer is allowed to live in frappe_form.slint; keep these
+        # generic-architecture checks independent of which file owns a primitive.
+        text += "\n" + form_ui.read_text(encoding="utf-8")
     for forbidden in ("Sales Invoice", "Stock Entry", "Khit Customer", "ACC-SINV", "MAT-STE"):
         if forbidden in text:
             errors.append(f"frappe.slint contains doctype/data-specific literal {forbidden!r}")
