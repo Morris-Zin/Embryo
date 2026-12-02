@@ -42,6 +42,7 @@ export component AppShell inherits FocusScope {
     in property <string> server-url: "";
     in property <string> breadcrumb: "";
     in property <string> doctype-crumb;
+    in property <bool> show-workspace-crumb: false;
     callback doctype-clicked();
     in property <bool> can-go-back: false;
     in property <bool> can-go-forward: false;
@@ -194,6 +195,8 @@ export component AppShell inherits FocusScope {
             Text {
                 x: 50px; y: 12px; width: 148px; height: 18px;
                 text: root.user-name;
+                accessible-role: text;
+                accessible-label: root.user-name;
                 color: Theme.text;
                 font-family: Theme.font-family;
                 font-size: Theme.font-size-12;
@@ -321,9 +324,15 @@ export component AppShell inherits FocusScope {
         HorizontalLayout {
             x: 80px;
             y: 0px;
-            width: max(120px, parent.width - 80px - 260px);
+            width: max(120px, parent.width - 80px - 302px);
             height: 48px;
             spacing: 8px;
+            for item[index] in root.sidebar-items: WorkspaceBreadcrumb {
+                visible: root.show-workspace-crumb && item.active && item.label != root.breadcrumb;
+                text: item.label + (root.breadcrumb != "" ? " /" : "");
+                navigable: root.breadcrumb != "";
+                activated => { root.sidebar-selected(index); }
+            }
             if root.doctype-crumb != "": WorkspaceBreadcrumb {
                 text: root.doctype-crumb;
                 navigable: true;
@@ -346,9 +355,9 @@ export component AppShell inherits FocusScope {
             }
         }
         Rectangle {
-            x: parent.width - 244px;
+            x: parent.width - 286px;
             y: 9px;
-            width: 150px;
+            width: 192px;
             height: 30px;
             border-radius: 8px;
             border-width: 1px;

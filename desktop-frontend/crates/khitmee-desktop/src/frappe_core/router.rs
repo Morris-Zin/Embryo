@@ -69,6 +69,25 @@ pub enum Route {
     Login,
 }
 
+const COUNTER_PAGE_PATHS: [&str; 5] = [
+    "khitmee-sales",
+    "khitmee-stock-transfer",
+    "khitmee-sales/invoices",
+    "khitmee-sales/invoice-detail",
+    "khitmee-sales/item-search",
+];
+
+fn counter_page_screen(path: &str) -> Option<i32> {
+    match path {
+        "khitmee_sales" => Some(0),
+        "khitmee_transfer" => Some(1),
+        _ => COUNTER_PAGE_PATHS
+            .iter()
+            .position(|page| page.eq_ignore_ascii_case(path))
+            .map(|screen| screen as i32),
+    }
+}
+
 /// Exact inverse tables for Desk slugs. `frappe.router.slug` is deliberately
 /// lossy (`Sales Invoice` and `sales invoice` have the same slug), so the web
 /// router also resolves segments through boot registries rather than by trying
@@ -299,9 +318,17 @@ fn query_value<'a>(query: &'a [(String, String)], keys: &[&str]) -> Option<&'a s
 }
 
 impl Route {
+    pub(crate) fn canonicalize(self) -> Self {
+        match self {
+            Self::Page { ref page } => counter_page_screen(page).map(Self::Counter).unwrap_or(self),
+            _ => self,
+        }
+    }
+
     pub fn screen_id(&self) -> i32 {
         match self {
-            Self::Home { .. } | Self::Page { .. } => 9,
+            Self::Home { .. } => 9,
+            Self::Page { page } => counter_page_screen(page).unwrap_or(9),
             Self::List { .. } => 5,
             Self::Form { .. } | Self::NewForm { .. } => 6,
             Self::Tree { .. } => 7,
@@ -320,7 +347,7 @@ impl Route {
     }
 
     pub fn uses_shell(&self) -> bool {
-        Self::is_frappe_screen(self.screen_id())
+        matches!(self.screen_id(), 0..=7 | 9..=14)
     }
 
     pub fn from_screen_id(screen_id: i32) -> Option<Self> {
@@ -362,8 +389,7 @@ impl Route {
         }
     }
 
-    /// The canonical `/app` spelling for routes that exist in Desk. Counter and
-    /// login are application-local shell states rather than Desk URLs.
+    /// The canonical `/app` spelling for Desk routes, including native pages.
     pub fn desk_path(&self) -> Option<String> {
         match self {
             Self::Home { workspace } if workspace.trim().is_empty() => Some("/app".to_owned()),
@@ -433,11 +459,17 @@ impl Route {
                 }
                 Some(path)
             }
-            Self::Page { page } => Some(format!(
-                "/app/{}",
-                encode_path_segment(&frappe_router_slug(page))
-            )),
-            Self::Counter(_) | Self::Login => None,
+            Self::Page { page } => match counter_page_screen(page) {
+                Some(screen) => Self::Counter(screen).desk_path(),
+                None => Some(format!(
+                    "/app/{}",
+                    encode_path_segment(&frappe_router_slug(page))
+                )),
+            },
+            Self::Counter(screen) => COUNTER_PAGE_PATHS
+                .get(*screen as usize)
+                .map(|page| format!("/app/{page}")),
+            Self::Login => None,
         }
     }
 
@@ -448,11 +480,21 @@ impl Route {
     /// Parse a Desk path using the same registry disambiguation as the web
     /// router: workspace first, then doctype, then page for a lone segment.
     pub fn parse_with_tables(path: &str, tables: &RouteTables) -> Result<Self, RouteParseError> {
+        let path_only = path.trim().split(['?', '#']).next().unwrap_or_default();
+        match path_only.trim_matches('/') {
+            "khitmee_sales" => return Ok(Self::Counter(0)),
+            "khitmee_transfer" => return Ok(Self::Counter(1)),
+            _ => {}
+        }
         let (segments, query) = split_desk_path(path)?;
         if segments.is_empty() {
             return Ok(Self::Home {
                 workspace: String::new(),
             });
+        }
+
+        if let Some(screen) = counter_page_screen(&segments.join("/")) {
+            return Ok(Self::Counter(screen));
         }
 
         if segments[0] == "query-report" && segments.len() >= 2 {
@@ -552,8 +594,9 @@ impl Route {
             Self::Print { doctype, name, .. } => format!("Print {doctype} / {name}"),
             Self::Page { page } => page.clone(),
             Self::Counter(1) => "Stock Transfer".to_string(),
-            Self::Counter(2) => "Invoices".to_string(),
+            Self::Counter(2) => "Sales Invoices".to_string(),
             Self::Counter(3) => "Invoice Detail".to_string(),
+            Self::Counter(4) => "Item Search".to_string(),
             Self::Counter(_) => "Sales Counter".to_string(),
             Self::Login => "Login".to_string(),
         }
@@ -595,6 +638,12 @@ pub(crate) enum RouteViewState {
     None,
     List(ListViewState),
     Form { tab: usize },
+    InvoiceList {
+        filter: String,
+        limit: usize,
+        ascending: bool,
+    },
+    InvoiceDetail { name: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -669,6 +718,10 @@ impl Router {
 
     pub fn can_go_back(&self) -> bool {
         self.cursor > 0
+    }
+
+    pub(crate) fn previous(&self) -> Option<&Route> {
+        self.cursor.checked_sub(1).map(|index| &self.history[index].route)
     }
 
     pub fn can_go_forward(&self) -> bool {
@@ -927,7 +980,7 @@ mod tests {
             let formatted = route.format();
             let parsed = Route::parse_with_tables(&formatted, &tables)
                 .unwrap_or_else(|error| panic!("failed to parse {formatted}: {error}"));
-            assert_eq!(parsed, route, "roundtrip failed for {formatted}");
+            assert_eq!(parsed, route.canonicalize(), "roundtrip failed for {formatted}");
         }
     }
 
@@ -1078,6 +1131,20 @@ mod tests {
         }
         assert!(Route::from_screen_id(5).unwrap().uses_shell());
         assert!(Route::from_screen_id(14).unwrap().uses_shell());
-        assert!(!Route::Counter(0).uses_shell());
+        assert!(Route::Counter(0).uses_shell());
+        assert!(!Route::Login.uses_shell());
+    }
+
+    #[test]
+    fn counter_paths_roundtrip_and_accept_website_aliases() {
+        for (screen, page) in super::COUNTER_PAGE_PATHS.iter().enumerate() {
+            let canonical = Route::Counter(screen as i32);
+            let path = canonical.desk_path().unwrap();
+            assert_eq!(Route::parse(&path), Ok(canonical.clone()));
+            assert_eq!(Route::Page { page: (*page).to_owned() }.canonicalize(), canonical);
+            assert!(canonical.uses_shell());
+        }
+        assert_eq!(Route::parse("/khitmee_sales"), Ok(Route::Counter(0)));
+        assert_eq!(Route::parse("/khitmee_transfer"), Ok(Route::Counter(1)));
     }
 }
