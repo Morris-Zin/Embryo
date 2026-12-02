@@ -93,6 +93,27 @@ class LessonSchemaTests(unittest.TestCase):
         self.assertEqual(len(matching_lessons(self.repo.root, [], include_all=True)), 3)
         self.assertEqual([l["summary"] for l in matching_lessons(self.repo.root, [], unguarded_only=True)], ["unguarded one"])
 
+    def test_recurrence_counts_runs_instead_of_repeated_notes(self):
+        def occurrence(run_id, evidence):
+            return {"run_id": run_id, "evidence": evidence, "created_at": V1["created_at"]}
+
+        repeated = {**V1, "summary": "Capture the worker stderr", "evidence": "truncated error output"}
+        distinct = {**V1, "summary": "Preserve integer interval bounds", "evidence": "endpoint overlap"}
+        self.repo.lesson_file("repeated.json", {
+            **repeated, "occurrences": [occurrence("run-a", str(index)) for index in range(3)],
+        })
+        self.repo.lesson_file("distinct.json", {
+            **distinct, "occurrences": [occurrence("run-a", "zero"), occurrence("run-b", "one")],
+        })
+
+        brief = matching_lessons(self.repo.root, ["apps/app.py"])
+        self.assertEqual([entry["summary"] for entry in brief], [distinct["summary"], repeated["summary"]])
+        self.assertEqual([len(entry["occurrences"]) for entry in brief], [2, 3])
+        self.assertEqual(
+            [(item["id"], item["occurrences"], item["runs"]) for item in plan(self.repo.root)["escalate"]],
+            [(brief[0]["id"], 2, 2)],
+        )
+
 
 class ConsolidationTests(unittest.TestCase):
     def setUp(self):

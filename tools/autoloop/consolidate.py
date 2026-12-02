@@ -21,6 +21,7 @@ from .guard import GuardError, assert_safe_local_path
 from .leases import acquire_mutex, atomic_write_json, default_lock_dir, resource_key_hash
 from .lessons import (
     LESSONS_DIR,
+    distinct_run_count,
     globs_overlap,
     iter_lessons,
     lesson_id,
@@ -183,14 +184,16 @@ def plan(repo: Path) -> dict[str, Any]:
             retire.append({"id": lesson["id"], "file": lesson["file"], "reason": "applies_to globs match no tracked file at HEAD"})
     escalate = []
     for lesson in active:
-        if len(lesson["occurrences"]) >= 2 and lesson["status"] != "guarded":
-            escalate.append({"id": lesson["id"], "file": lesson["file"], "occurrences": len(lesson["occurrences"])})
+        runs = distinct_run_count(lesson)
+        if runs >= 2 and lesson["status"] != "guarded":
+            escalate.append({"id": lesson["id"], "file": lesson["file"], "occurrences": len(lesson["occurrences"]), "runs": runs})
     from .guards import lesson_status
 
     for cluster in clusters:
         canonical = cluster["canonical"]
-        if len(canonical["occurrences"]) >= 2 and lesson_status(canonical) != "guarded":
-            escalate.append({"cluster": cluster["sources"], "occurrences": len(canonical["occurrences"])})
+        runs = distinct_run_count(canonical)
+        if runs >= 2 and lesson_status(canonical) != "guarded":
+            escalate.append({"cluster": cluster["sources"], "occurrences": len(canonical["occurrences"]), "runs": runs})
     # Word overlap misses rewordings ("Correction: ..."). Pairs above a lower bar on
     # overlapping paths are listed for the coordinator to judge; to merge one, add a
     # cluster with its own canonical wording to the plan before --apply.

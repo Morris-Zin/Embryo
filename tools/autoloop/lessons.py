@@ -165,9 +165,15 @@ def record_lesson(
     return {**lesson, "file": path.relative_to(repo).as_posix(), "consolidation_due": consolidation_due(repo)["due"]}
 
 
+def distinct_run_count(lesson: dict[str, Any]) -> int:
+    """Count the recorded runs that reported this lesson."""
+    run_ids = (occurrence.get("run_id") for occurrence in lesson["occurrences"])
+    return len({run_id.strip() for run_id in run_ids if isinstance(run_id, str) and run_id.strip()})
+
+
 def _brief_rank(lesson: dict[str, Any]) -> tuple:
     # Unguarded before guarded; within each, most recurrent and newest first.
-    return (lesson["status"] == "guarded", -len(lesson["occurrences"]), _desc(lesson["created_at"]), lesson["file"])
+    return (lesson["status"] == "guarded", -distinct_run_count(lesson), _desc(lesson["created_at"]), lesson["file"])
 
 
 def _desc(text: str) -> tuple[int, ...]:
