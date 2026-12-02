@@ -1193,7 +1193,8 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         app.set_frappe_list_error_message(format!("DocType metadata for {doctype} is incomplete.").into());
         return;
     };
-    if state.frappe_list_route_filters.is_none() && frappe_meta_is_tree_view(&metadata_payload, &meta) {
+    if app.get_current_screen() == 7 {
+        app.set_frappe_list_loading(false);
         let metadata_module = meta
             .get("module")
             .and_then(|value| value.as_str())

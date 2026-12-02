@@ -378,6 +378,7 @@ pub(crate) fn apply_router_route(
         app.set_print_page_image(slint::Image::default());
     }
     app.set_current_screen(route.screen_id());
+    app.set_shell_desk_path(route.desk_path().unwrap_or_default().into());
     app.set_shell_page_title(route.page_title().into());
     app.set_shell_window_title(route.window_title().into());
     app.set_shell_breadcrumb(match route {
@@ -2174,9 +2175,7 @@ pub fn dispatch_navigation_target(
             desk.active_doctype = doctype.clone();
             select_or_push_doctype(state, &doctype);
             match view.as_deref().map(|s| s.to_ascii_lowercase()).as_deref() {
-                Some("tree") => {
-                    navigate_frappe_browser(app, state, desk);
-                }
+                Some("tree") => load_desk_route(app, state, desk, Route::Tree { doctype }, true),
                 Some("report") => {
                     let route = Route::ListReport { doctype };
                     navigate_route(app, state, desk, route.clone());
@@ -2197,10 +2196,7 @@ pub fn dispatch_navigation_target(
             }
         }
         WorkspaceNavigationTarget::DocTypeTree { doctype } => {
-            desk.active_doctype = doctype.clone();
-            select_or_push_doctype(state, &doctype);
-            refresh_frappe_list(app, state);
-            navigate_route(app, state, desk, Route::Tree { doctype });
+            load_desk_route(app, state, desk, Route::Tree { doctype }, true);
         }
         WorkspaceNavigationTarget::DocumentForm { doctype, name } => {
             let route = Route::Form { doctype, name };
