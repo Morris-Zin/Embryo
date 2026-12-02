@@ -387,15 +387,20 @@ class NativeDriver:
         result = self.mcp.data("get_element_tree", elementHandle=root, maxElements=1000)
         elements = result["elements"]
         if result.get("truncated"):
-            # Embedded list rows can consume MCP's traversal budget before it
-            # visits the shell. Read the same rendered controls at their root.
-            shells = self.mcp.data(
+            # List rows can exhaust the traversal budget before the shell and
+            # its sibling Quick Entry overlay. Read those subtrees directly.
+            subtrees = self.mcp.data(
                 "find_elements_by_id", windowHandle=self.window, elementsId="AppWindow::shell-chrome",
             )["elementHandles"]
+            subtrees += self.mcp.data(
+                "query_element_descendants", elementHandle=root, findAll=True, queryStack=[
+                    {"matchDescendants": True}, {"matchElementTypeName": "FrappeQuickEntryDialog"},
+                ],
+            ).get("elementHandles", [])
             seen = {json.dumps(element["handle"], sort_keys=True) for element in elements}
-            for shell in shells:
-                shell_tree = self.mcp.data("get_element_tree", elementHandle=shell, maxElements=1000)
-                elements.extend(element for element in shell_tree["elements"]
+            for subtree in subtrees:
+                branch = self.mcp.data("get_element_tree", elementHandle=subtree, maxElements=1000)
+                elements.extend(element for element in branch["elements"]
                                 if json.dumps(element["handle"], sort_keys=True) not in seen)
         return elements
 
