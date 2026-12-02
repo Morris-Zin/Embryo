@@ -91,6 +91,12 @@ export async function setDeskTheme(page, theme) {
   await page.locator(`html[data-theme-mode="${theme}"][data-theme="${theme}"]`).waitFor();
 }
 
+export async function assertDeskRendered(page) {
+  if (await page.locator('.modal.show:visible, .msgprint:visible').count()) {
+    throw new Error('Edge displayed a Desk dialog over the reference surface');
+  }
+}
+
 export async function openCaptureRoute(page, baseUrl, route) {
   const report = route.startsWith('/app/query-report/');
   const reportRun = report ? page.waitForResponse((response) =>
@@ -99,7 +105,10 @@ export async function openCaptureRoute(page, baseUrl, route) {
   if (report) {
     if (!run.ok()) throw new Error(`calibration report returned HTTP ${run.status()}`);
     const body = await run.json();
-    if (body.exc || !body.message) throw new Error('Edge did not render a successful query report response');
+    if (body.exc || !Array.isArray(body.message?.result) || !body.message.result.length || body.message.prepared_report) {
+      throw new Error('Edge General Ledger did not return populated synchronous report rows');
+    }
+    await page.locator('.dt-row:visible').first().waitFor({ timeout: 15000 });
     const query = new URL(route, baseUrl).searchParams;
     const fields = ['company', 'from_date', 'to_date'];
     const filters = Object.fromEntries(fields.map((field) => [field, query.get(field)]));
@@ -108,12 +117,20 @@ export async function openCaptureRoute(page, baseUrl, route) {
       return actual && Object.entries(expected).every(([key, value]) => actual[key] === value);
     }, filters, { timeout: 5000 });
   } else if (route === '/app/sales-invoice') {
-    await page.locator('.list-row:visible').first().waitFor({ timeout: 10000 });
+    await page.locator('.list-row a[data-doctype="Sales Invoice"]:visible').first().waitFor({ timeout: 15000 });
   } else if (route.startsWith('/app/sales-invoice/')) {
     await page.locator('.form-layout:visible').first().waitFor({ timeout: 20000 });
   } else if (route === '/app/account/view/tree') {
     await page.locator('.tree-node:visible').first().waitFor({ timeout: 10000 });
   } else {
     await page.locator('.standard-sidebar-item:visible').first().waitFor({ timeout: 10000 });
+    if (route === '/app/home') {
+      await page.getByText('Sales Invoiced', { exact: true }).first().waitFor({ timeout: 15000 });
+      await Promise.race([
+        page.getByText('Loading...', { exact: true }).first().waitFor({ state: 'hidden', timeout: 15000 }),
+        page.locator('.modal.show:visible, .msgprint:visible').first().waitFor({ timeout: 15000 }),
+      ]);
+    }
   }
+  await assertDeskRendered(page);
 }

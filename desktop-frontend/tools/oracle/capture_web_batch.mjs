@@ -3,7 +3,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { authenticate, chromium, openCaptureRoute, serializeDeskReads, setDeskTheme } from './desk_session.mjs';
+import { assertDeskRendered, authenticate, chromium, openCaptureRoute, serializeDeskReads, setDeskTheme } from './desk_session.mjs';
 
 function arg(name, fallback = '') {
   const index = process.argv.indexOf(`--${name}`);
@@ -29,7 +29,9 @@ async function captureRoute(context, baseUrl, items) {
         const captures = {};
         for (const label of ['a', 'b']) {
           const screenshotPath = path.join(directory, `${label}.png`);
+          await assertDeskRendered(page);
           await page.screenshot({ path: screenshotPath, fullPage: false, animations: 'disabled' });
+          await assertDeskRendered(page);
           captures[label] = { screenshotPath };
           if (label === 'a') await delay(500);
         }
@@ -55,6 +57,7 @@ async function main() {
   const baseUrl = String(config.baseUrl || 'http://127.0.0.1:18086').replace(/\/$/, '');
   const browserChannel = config.browser || process.env.KHITMEE_VERIFY_WEB_BROWSER || 'msedge';
   const results = [];
+  const unavailable = {};
   const groups = new Map();
   for (const item of config.cases) {
     const key = item.captureUrl;
@@ -74,13 +77,17 @@ async function main() {
     await authenticate(context, baseUrl);
     await serializeDeskReads(context, baseUrl);
     for (const items of groups.values()) {
-      results.push(...await captureRoute(context, baseUrl, items));
+      try {
+        results.push(...await captureRoute(context, baseUrl, items));
+      } catch (error) {
+        unavailable[items[0].key] = error.message;
+      }
     }
   } finally {
     await browser.close();
   }
   const out = path.resolve(config.out);
   await fs.mkdir(path.dirname(out), { recursive: true });
-  await fs.writeFile(out, JSON.stringify({ schemaVersion: 1, browser: browserChannel, results }, null, 2) + '\n');
+  await fs.writeFile(out, JSON.stringify({ schemaVersion: 1, browser: browserChannel, results, unavailable }, null, 2) + '\n');
 }
 main().catch((error) => { console.error(error.message.split('\n')[0]); process.exitCode = 1; });

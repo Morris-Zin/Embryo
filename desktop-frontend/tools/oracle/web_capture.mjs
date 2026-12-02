@@ -2,7 +2,7 @@
 /* Web Desk oracle capture for the verification kernel. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { authenticate, chromium, deskRoute, openCaptureRoute, serializeDeskReads, setDeskTheme } from './desk_session.mjs';
+import { assertDeskRendered, authenticate, chromium, deskRoute, openCaptureRoute, serializeDeskReads, setDeskTheme } from './desk_session.mjs';
 
 function arg(name, fallback = '') {
   const index = process.argv.indexOf(`--${name}`);
@@ -34,7 +34,9 @@ async function main() {
     await serializeDeskReads(context, baseUrl);
     await openCaptureRoute(page, baseUrl, route);
     await setDeskTheme(page, theme);
+    await assertDeskRendered(page);
     await page.screenshot({ path: screenshotPath, fullPage: false, animations: 'disabled' });
+    await assertDeskRendered(page);
     const dom = await page.evaluate(() => {
       const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
       const breadcrumb = [...document.querySelectorAll('.breadcrumb a, .breadcrumb li, .breadcrumb-item')]

@@ -122,7 +122,8 @@ def run_capture_native_mcp(port: int, screen: str, out_dir: Path) -> None:
 
 
 def capture_native(route: str, width: int, height: int, theme: str, work: Path, base_url: str) -> dict:
-	filters = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(route).query))
+	query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(route).query))
+	filters = {key: query[key] for key in ("company", "from_date", "to_date")} if query else {}
 	gateway = observe_erp_requests(base_url, report_filters=filters) if filters else nullcontext((base_url, None))
 	with gateway as (native_url, wait_for_report):
 		return _capture_native(route, width, height, theme, work, native_url, wait_for_report)

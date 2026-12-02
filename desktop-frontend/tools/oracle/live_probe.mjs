@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { authenticate, chromium, openCaptureRoute } from './desk_session.mjs';
+import { authenticate, chromium, openCaptureRoute, serializeDeskReads } from './desk_session.mjs';
 import { invoiceListLink, invoiceRowLink, matchingInvoice, nativeAction, nativeObservation, waitForRoute, webAction, webObservation } from './navigation.mjs';
 import { connectSlint, eventually, requireElement } from './slint_session.mjs';
 
@@ -154,7 +154,7 @@ async function nativeInput(slint) {
 }
 
 async function webInput(page) {
-  await page.locator('.navbar-search-bar:visible').first().click({ timeout: 8000 });
+  await page.keyboard.press('Control+k');
   const field = page.locator('#navbar-search:visible').first();
   await field.click({ timeout: 8000 });
   const values = [];
@@ -191,7 +191,8 @@ async function perf(slint, page, nativeSample, edgeSample) {
     observe: () => webObservation(page), paint: () => page.screenshot({ timeout: 8000 }),
     click: (element) => element.click({ timeout: 8000 }), input: () => webInput(page),
     async target(opening) {
-      const target = opening ? invoiceRowLink(page, document) : invoiceListLink(page);
+      const target = opening ? invoiceRowLink(page, document) : invoiceListLink(page)
+        .or(page.getByRole('link', { name: 'Sales Invoice', exact: true })).first();
       await target.waitFor({ timeout: 8000 });
       return target;
     },
@@ -203,13 +204,26 @@ async function main() {
   const config = JSON.parse(await fs.readFile(process.argv[2], 'utf8'));
   const slint = await connectSlint(config.port);
   await exec(config.python, [counterScript, '--resize', String(config.pid), '1366', '768'], { timeout: 8000 });
+  if (config.mode !== 'idle') {
+    // Start the Edge reference once the owned native window has booted so the
+    // native login and Edge's first request do not compete for the Desk pool.
+    await eventually(async () => (await slint.elements()).some((element) =>
+      element.accessibleRole === 'Button' && element.accessibleLabel === 'Search or jump to'),
+    'native Desk shell', 12000);
+  }
   const edge = await chromium.launch({ channel: 'msedge', headless: true });
   try {
     const context = await edge.newContext({ viewport: { width: 1366, height: 768 } });
     await authenticate(context, config.baseUrl);
+    await serializeDeskReads(context, config.baseUrl);
     const page = await context.newPage();
     const route = config.mode === 'idle' ? home : list;
     await openCaptureRoute(page, config.baseUrl, route);
+    if (config.mode === 'perf' || config.mode === 'idle') {
+      // The untimed setup respects the bench's Desk pool admission limit.
+      // Observe and time the application with its own request behavior.
+      await context.unrouteAll({ behavior: 'wait' });
+    }
     const cdp = await edge.newBrowserCDPSession();
     const nativeSample = () => counters(config.python, ['--tree', config.pid]);
     const edgeSample = async () => {

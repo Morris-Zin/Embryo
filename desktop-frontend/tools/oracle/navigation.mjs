@@ -44,7 +44,8 @@ export async function webObservation(page) {
     const visible = (element) => element.getClientRects().length > 0;
     const breadcrumb = [...document.querySelectorAll('.page-head .navbar-breadcrumbs li')].filter(visible)
       .map((element) => element.textContent.trim()).filter(Boolean);
-    const title = breadcrumb.at(-1);
+    const heading = [...document.querySelectorAll('.page-head .title-text, .page-head .page-title')].find(visible);
+    const title = heading?.textContent.trim();
     if (!title) throw new Error('web route has no visible title');
     const parts = route.split('/');
     return { route, title, breadcrumb, selected: parts[2] === 'sales-invoice' && parts[3] ? decodeURIComponent(parts[3]) : '' };

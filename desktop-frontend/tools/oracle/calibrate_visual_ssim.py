@@ -60,7 +60,9 @@ def calibration_routes(base_url: str, sid: str) -> tuple[tuple[str, str], ...]:
 	)
 	report_path = "/app/query-report/" + urllib.parse.quote("General Ledger")
 	filter_date = date.fromisoformat(entry["posting_date"]).isoformat()
-	filters = urllib.parse.urlencode({"company": entry["company"], "from_date": filter_date, "to_date": filter_date})
+	filters = urllib.parse.urlencode({
+		"company": entry["company"], "from_date": filter_date, "to_date": filter_date, "ignore_prepared_report": 1,
+	})
 	return (
 		("/app/home", "/app/home"),
 		("/app/sales-invoice", "/app/sales-invoice"),
@@ -164,8 +166,6 @@ def main() -> int:
 			for theme in themes
 			if theme not in route_entries.get(route, {}).get(f"{width}x{height}", {})
 		]
-		if missing:
-			raise RuntimeError(f"capture batch omitted calibration cases: {missing[:3]}")
 		output = {
 			"schemaVersion": 1,
 			"blurSigma": BLUR_SIGMA,
@@ -180,10 +180,15 @@ def main() -> int:
 			},
 			"routes": {key: route_entries[key] for key in sorted(route_entries)},
 		}
+		if missing:
+			unavailable = payload.get("unavailable", {})
+			output["unavailableRoutes"] = unavailable
+			for route in unavailable:
+				print(f"uncalibrated {route}: {unavailable[route]}", file=sys.stderr)
 		args.out.parent.mkdir(parents=True, exist_ok=True)
 		args.out.write_text(json.dumps(output, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
 		print(f"wrote {args.out} with {len(route_entries)} routes")
-		return 0
+		return 1 if missing else 0
 	finally:
 		if cleanup is not None:
 			cleanup.cleanup()
