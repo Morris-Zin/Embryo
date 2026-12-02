@@ -182,15 +182,25 @@ component FormFieldControl inherits Rectangle {
 component SidePanelRow inherits Rectangle {
     in property <image> icon;
     in property <string> label;
+    in property <string> action-label: "";
+    callback activated();
     height: 36px;
     Image { x: 0px; y: 10px; width: 16px; height: 16px; source: root.icon; colorize: Theme.text-subtle; }
     Text {
         x: 26px; width: parent.width - 58px; height: parent.height; text: root.label; color: Theme.text;
         font-family: Theme.font-family; font-size: Theme.font-size-13; vertical-alignment: center; overflow: elide;
     }
-    Text {
+    if root.action-label == "": Text {
         x: parent.width - 24px; width: 20px; height: parent.height; text: "+"; color: Theme.text-muted;
         font-family: Theme.font-family; font-size: Theme.font-size-16; horizontal-alignment: center; vertical-alignment: center;
+    }
+    if root.action-label != "": IconButton {
+        x: parent.width - self.width;
+        y: (parent.height - self.height) / 2;
+        size: "sm";
+        icon: @image-url("icons/plus.svg");
+        accessible-name: root.action-label;
+        clicked => { root.activated(); }
     }
 }
 
@@ -253,6 +263,9 @@ export component FrappeFormView inherits Rectangle {
     in property <string> modified-text;
     in property <string> created-text;
     in property <[FrappeTimelineEntry]> timeline-entries: [];
+    in property <[string]> tags: [];
+    in property <bool> collaboration-actions-enabled: false;
+    in-out property <string> comment-draft: "";
     in property <string> avatar-text;
     in property <string> user-initial;
     in property <bool> show-avatar;
@@ -263,6 +276,7 @@ export component FrappeFormView inherits Rectangle {
     in property <bool> show-sidebar: true;
     in property <bool> shell-sidebar-collapsed: false;
     property <bool> actions-open: false;
+    property <bool> tag-editor-open: false;
     property <length> effective-window-width: root.width + (root.shell-sidebar-collapsed ? 0px : 260px);
     property <bool> panel-visible: root.show-sidebar && root.effective-window-width >= 1280px;
     property <length> panel-width: root.panel-visible ? 280px : 0px;
@@ -283,33 +297,95 @@ export component FrappeFormView inherits Rectangle {
     callback next-document();
     callback action-selected(string);
     callback comment-submitted(string);
+    callback assignment-requested();
+    callback tag-added(string) -> bool;
+    callback tag-removed(string);
+
+    changed document-name => {
+        root.actions-open = false;
+        root.tag-editor-open = false;
+        root.comment-draft = "";
+    }
 
     background: Theme.bg;
     clip: true;
 
     Rectangle {
-        x: 0px; y: 0px; width: root.main-width; height: root.header-height; background: Theme.surface;
+        x: 0px; y: 0px; width: root.width; height: root.header-height; background: Theme.surface;
         Rectangle { x: 0px; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
-        IconButton { x: Theme.spacing-3; y: 12px; icon: @image-url("icons/chevron-left.svg"); accessible-name: "Back to list"; clicked => { root.back-to-list(); } }
-        Text {
-            x: 52px; y: 8px; width: max(160px, parent.width - 460px); height: 24px;
-            text: root.document-title; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-16; font-weight: Theme.font-weight-semibold;
-            vertical-alignment: center; overflow: elide;
+        header-row := HorizontalLayout {
+            y: (parent.height - Theme.control-height-sm) / 2;
+            height: Theme.control-height-sm;
+            padding-left: Theme.spacing-3;
+            padding-right: Theme.spacing-4;
+            spacing: Theme.spacing-2;
+
+            Button {
+                text: root.doctype-title;
+                size: "sm";
+                width: clamp((root.doctype-title.character-count * 7px) + Theme.spacing-4, 42px, 140px);
+                variant: "ghost";
+                accessible-name: "Back to list";
+                clicked => { root.back-to-list(); }
+            }
+            Text {
+                text: "/";
+                color: Theme.text-subtle;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+            }
+            Text {
+                min-width: 0px;
+                horizontal-stretch: 0;
+                text: root.document-title;
+                color: Theme.text;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-16;
+                font-weight: Theme.font-weight-semibold;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.dirty || root.status-text != "": Badge {
+                text: root.dirty ? "Not Saved" : root.status-text;
+                show-dot: false;
+                indicator: root.dirty || root.status-text == "Draft" || root.status-text == "Unpaid" ? "orange"
+                    : root.status-text == "Cancelled" || root.status-text == "Overdue" || root.status-text == "Return" ? "red"
+                    : root.status-text == "Paid" || root.status-text == "Completed" || root.status-text == "Active" ? "green"
+                    : "blue";
+            }
+            Rectangle { min-width: 0px; horizontal-stretch: 1; }
+            if root.document-name != "": Button {
+                text: "Duplicate";
+                size: "sm";
+                width: 80px;
+                variant: "secondary";
+                clicked => { root.action-selected("Duplicate"); }
+            }
+            IconButton {
+                size: "sm"; variant: "secondary";
+                icon: @image-url("icons/chevron-left.svg");
+                accessible-name: "Previous document";
+                clicked => { root.previous-document(); }
+            }
+            IconButton {
+                size: "sm"; variant: "secondary";
+                icon: @image-url("icons/chevron-right.svg");
+                accessible-name: "Next document";
+                clicked => { root.next-document(); }
+            }
+            menu-button := IconButton {
+                size: "sm"; variant: "secondary";
+                icon: @image-url("icons/more-horizontal.svg");
+                accessible-name: "Document actions";
+                clicked => { root.actions-open = !root.actions-open; }
+            }
+            if root.show-primary-action: Button {
+                size: "sm";
+                text: root.primary-action-text;
+                accessible-name: root.primary-action-text + " document";
+                clicked => { root.primary-action(); }
+            }
         }
-        Text {
-            x: 52px; y: 32px; width: max(160px, parent.width - 460px); height: 16px;
-            text: root.doctype-title + (root.document-name != "" && root.document-name != root.document-title ? " / " + root.document-name : "");
-            color: Theme.text-subtle; font-family: Theme.font-family; font-size: Theme.font-size-11; vertical-alignment: center; overflow: elide;
-        }
-        if root.status-text != "": Badge {
-            x: max(320px, parent.width - 350px); y: 18px; text: root.status-text;
-            indicator: root.status-text == "Paid" || root.status-text == "Completed" || root.status-text == "Active" || root.status-text == "Enabled" ? "green" : root.status-text == "Cancelled" || root.status-text == "Overdue" || root.status-text == "Return" ? "red" : root.status-text == "Draft" || root.status-text == "Unpaid" ? "orange" : "blue";
-        }
-        if root.dirty: Badge { x: max(404px, parent.width - 266px); y: 18px; text: "Not Saved"; indicator: "orange"; show-dot: false; }
-        IconButton { x: parent.width - (root.show-primary-action ? 220px : 156px); y: 12px; icon: @image-url("icons/chevrons-left.svg"); accessible-name: "Previous document"; clicked => { root.previous-document(); } }
-        IconButton { x: parent.width - (root.show-primary-action ? 184px : 120px); y: 12px; icon: @image-url("icons/chevrons-right.svg"); accessible-name: "Next document"; clicked => { root.next-document(); } }
-        IconButton { x: parent.width - (root.show-primary-action ? 148px : 84px); y: 12px; icon: @image-url("icons/more-horizontal.svg"); accessible-name: "Document actions"; clicked => { root.actions-open = !root.actions-open; } }
-        if root.show-primary-action: Button { x: parent.width - 104px; y: 12px; width: 88px; text: root.primary-action-text; accessible-name: root.primary-action-text + " document"; clicked => { root.primary-action(); } }
     }
 
     if root.banner-height > 0px: Rectangle {
@@ -461,15 +537,27 @@ export component FrappeFormView inherits Rectangle {
                 }
             }
             comment-input := FormLineInput {
-                x: 42px; y: root.activity-y + 30px - root.content-top; width: parent.width - 42px; height: 36px;
+                x: 42px; y: root.activity-y + 30px - root.content-top;
+                width: parent.width - 42px - comment-button.width - Theme.spacing-2; height: 36px;
                 placeholder-text: "Type a reply / comment";
                 accessible-name: "Add comment";
+                text <=> root.comment-draft;
                 edited(_) => { }
                 accepted(value) => {
-                    if value != "" {
+                    if value != "" && root.document-name != "" {
                         root.comment-submitted(value);
-                        comment-input.text = "";
+                        if !root.collaboration-actions-enabled { root.comment-draft = ""; }
                     }
+                }
+            }
+            comment-button := Button {
+                x: parent.width - self.width; y: comment-input.y;
+                height: comment-input.height;
+                text: "Comment";
+                enabled: root.document-name != "" && comment-input.text != "";
+                clicked => {
+                    root.comment-submitted(comment-input.text);
+                    if !root.collaboration-actions-enabled { root.comment-draft = ""; }
                 }
             }
             Text {
@@ -488,50 +576,99 @@ export component FrappeFormView inherits Rectangle {
         }
     }
 
-    if root.panel-visible: Rectangle {
-        x: root.main-width; y: 0px; width: root.panel-width; height: root.height; background: Theme.surface;
-        Rectangle { x: 0px; y: 0px; width: 1px; height: parent.height; background: Theme.border; }
+    if root.panel-visible: Flickable {
+        x: root.main-width; y: root.header-height; width: root.panel-width;
+        height: root.height - root.header-height;
+        content-width: self.width;
+        content-height: max(self.height, sidebar-rows.y + sidebar-rows.height + Theme.spacing-4);
         Rectangle {
-            x: Theme.spacing-4; y: Theme.spacing-4; width: parent.width - Theme.spacing-6; height: 72px; border-radius: Theme.radius-lg; background: Theme.surface-muted;
-            if root.show-avatar: Rectangle {
-                x: Theme.spacing-3; y: Theme.spacing-3; width: 40px; height: 40px; border-radius: 20px; background: Theme.primary-soft;
+            width: root.panel-width; height: parent.height; background: Theme.surface;
+            Rectangle { x: 0px; y: 0px; width: 1px; height: parent.height; background: Theme.border; }
+            Rectangle {
+                x: Theme.spacing-4; y: Theme.spacing-4; width: parent.width - Theme.spacing-6; height: 72px; border-radius: Theme.radius-lg; background: Theme.surface-muted;
+                if root.show-avatar: Rectangle {
+                    x: Theme.spacing-3; y: Theme.spacing-3; width: 40px; height: 40px; border-radius: 20px; background: Theme.primary-soft;
+                    Text {
+                        width: parent.width; height: parent.height; text: root.avatar-text; color: Theme.primary; font-family: Theme.font-family;
+                        font-size: Theme.font-size-13; font-weight: Theme.font-weight-semibold; horizontal-alignment: center; vertical-alignment: center;
+                    }
+                }
                 Text {
-                    width: parent.width; height: parent.height; text: root.avatar-text; color: Theme.primary; font-family: Theme.font-family;
-                    font-size: Theme.font-size-13; font-weight: Theme.font-weight-semibold; horizontal-alignment: center; vertical-alignment: center;
+                    x: root.show-avatar ? 64px : Theme.spacing-3; y: 12px; width: parent.width - (root.show-avatar ? 78px : Theme.spacing-6); height: 22px;
+                    text: root.document-title; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-14; font-weight: Theme.font-weight-semibold; vertical-alignment: center; overflow: elide;
+                }
+                Text {
+                    x: root.show-avatar ? 64px : Theme.spacing-3; y: 36px; width: parent.width - (root.show-avatar ? 78px : Theme.spacing-6); height: 18px;
+                    text: root.document-name; color: Theme.text-subtle; font-family: Theme.font-family; font-size: Theme.font-size-12; vertical-alignment: center; overflow: elide;
                 }
             }
-            Text {
-                x: root.show-avatar ? 64px : Theme.spacing-3; y: 12px; width: parent.width - (root.show-avatar ? 78px : Theme.spacing-6); height: 22px;
-                text: root.document-title; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-14; font-weight: Theme.font-weight-semibold; vertical-alignment: center; overflow: elide;
-            }
-            Text {
-                x: root.show-avatar ? 64px : Theme.spacing-3; y: 36px; width: parent.width - (root.show-avatar ? 78px : Theme.spacing-6); height: 18px;
-                text: root.document-name; color: Theme.text-subtle; font-family: Theme.font-family; font-size: Theme.font-size-12; vertical-alignment: center; overflow: elide;
+            IconButton { x: Theme.spacing-4; y: 96px; icon: root.edit-icon; accessible-name: "Edit document"; enabled: false; }
+            IconButton { x: 52px; y: 96px; icon: root.print-icon; accessible-name: "Print document"; clicked => { root.action-selected("Print"); } }
+            IconButton { x: 88px; y: 96px; icon: root.like-icon; accessible-name: "Like document"; enabled: false; }
+            Rectangle { x: Theme.spacing-4; y: 140px; width: parent.width - Theme.spacing-6; height: 1px; background: Theme.border; }
+            sidebar-rows := VerticalLayout {
+                x: Theme.spacing-4; y: 154px; width: parent.width - Theme.spacing-6;
+                height: self.preferred-height;
+                SidePanelRow {
+                    icon: root.assign-icon; label: "Assign";
+                    action-label: root.collaboration-actions-enabled && root.document-name != "" ? "Assign" : "";
+                    activated => { root.assignment-requested(); }
+                }
+                SidePanelRow { icon: root.attachment-icon; label: "Attachments"; }
+                SidePanelRow {
+                    icon: root.tag-icon; label: "Tags";
+                    action-label: !root.tag-editor-open && root.collaboration-actions-enabled && root.document-name != "" ? "Add Tags" : "";
+                    activated => { root.tag-editor-open = true; }
+                }
+                if root.tag-editor-open: FormLineInput {
+                    accessible-name: "Tag";
+                    accepted(tag) => {
+                        if tag != "" && root.tag-added(tag) {
+                            root.tag-editor-open = false;
+                        }
+                    }
+                }
+                for tag in root.tags: HorizontalLayout {
+                    spacing: Theme.spacing-1;
+                    Rectangle {
+                        height: Theme.control-height-sm;
+                        border-radius: Theme.radius-md;
+                        background: Theme.info-soft;
+                        Text {
+                            x: Theme.spacing-2; width: parent.width - Theme.spacing-4;
+                            height: parent.height; overflow: elide; vertical-alignment: center;
+                            text: tag; color: Theme.info; font-size: Theme.font-size-12;
+                        }
+                    }
+                    if root.collaboration-actions-enabled: IconButton {
+                        size: "sm";
+                        icon: @image-url("icons/x.svg");
+                        accessible-name: "Remove tag " + tag;
+                        clicked => { root.tag-removed(tag); }
+                    }
+                }
+                SidePanelRow { icon: root.share-icon; label: "Share"; }
+                VerticalLayout {
+                    padding-top: Theme.spacing-3;
+                    spacing: Theme.spacing-2;
+                    Rectangle { height: 1px; background: Theme.border; }
+                    Text { text: "Last edited by you"; color: Theme.text-muted; font-size: Theme.font-size-12; }
+                    Text { text: root.modified-text; color: Theme.text-subtle; font-size: Theme.font-size-12; }
+                    Text { text: "Created by you"; color: Theme.text-muted; font-size: Theme.font-size-12; }
+                    Text { text: root.created-text; color: Theme.text-subtle; font-size: Theme.font-size-12; }
+                }
             }
         }
-        IconButton { x: Theme.spacing-4; y: 96px; icon: root.edit-icon; accessible-name: "Edit document"; enabled: false; }
-        IconButton { x: 52px; y: 96px; icon: root.print-icon; accessible-name: "Print document"; clicked => { root.action-selected("Print"); } }
-        IconButton { x: 88px; y: 96px; icon: root.like-icon; accessible-name: "Like document"; enabled: false; }
-        Rectangle { x: Theme.spacing-4; y: 140px; width: parent.width - Theme.spacing-6; height: 1px; background: Theme.border; }
-        SidePanelRow { x: Theme.spacing-4; y: 154px; width: parent.width - Theme.spacing-6; icon: root.assign-icon; label: "Assign"; }
-        SidePanelRow { x: Theme.spacing-4; y: 190px; width: parent.width - Theme.spacing-6; icon: root.attachment-icon; label: "Attachments"; }
-        SidePanelRow { x: Theme.spacing-4; y: 226px; width: parent.width - Theme.spacing-6; icon: root.tag-icon; label: "Tags"; }
-        SidePanelRow { x: Theme.spacing-4; y: 262px; width: parent.width - Theme.spacing-6; icon: root.share-icon; label: "Share"; }
-        Rectangle { x: Theme.spacing-4; y: 308px; width: parent.width - Theme.spacing-6; height: 1px; background: Theme.border; }
-        Text { x: Theme.spacing-4; y: 326px; width: parent.width - Theme.spacing-6; height: 18px; text: "Last edited by you"; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-12; }
-        Text { x: Theme.spacing-4; y: 346px; width: parent.width - Theme.spacing-6; height: 18px; text: root.modified-text; color: Theme.text-subtle; font-family: Theme.font-family; font-size: Theme.font-size-12; }
-        Text { x: Theme.spacing-4; y: 382px; width: parent.width - Theme.spacing-6; height: 18px; text: "Created by you"; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-12; }
-        Text { x: Theme.spacing-4; y: 402px; width: parent.width - Theme.spacing-6; height: 18px; text: root.created-text; color: Theme.text-subtle; font-family: Theme.font-family; font-size: Theme.font-size-12; }
     }
 
     if root.actions-open: Rectangle {
-        x: root.main-width - 188px; y: 48px; width: 176px; height: 160px;
+        x: header-row.x + menu-button.x + menu-button.width - self.width;
+        y: root.header-height; width: 176px; height: 130px;
         border-radius: Theme.radius-lg; border-width: 1px; border-color: Theme.border; background: Theme.surface;
         accessible-role: list; accessible-label: "Document actions";
-        ActionRow { x: 4px; y: 4px; width: parent.width - 8px; label: "Duplicate"; activated(action) => { root.actions-open = false; root.action-selected(action); } }
-        ActionRow { x: 4px; y: 34px; width: parent.width - 8px; label: "Print"; activated(action) => { root.actions-open = false; root.action-selected(action); } }
-        ActionRow { x: 4px; y: 64px; width: parent.width - 8px; label: "Delete"; activated(action) => { root.actions-open = false; root.action-selected(action); } }
-        ActionRow { x: 4px; y: 94px; width: parent.width - 8px; label: "Cancel"; activated(action) => { root.actions-open = false; root.action-selected(action); } }
-        ActionRow { x: 4px; y: 124px; width: parent.width - 8px; label: "Amend"; activated(action) => { root.actions-open = false; root.action-selected(action); } }
+        ActionRow { x: 4px; y: 4px; width: parent.width - 8px; label: "Print"; activated(action) => { root.actions-open = false; root.action-selected(action); } }
+        ActionRow { x: 4px; y: 34px; width: parent.width - 8px; label: "Delete"; activated(action) => { root.actions-open = false; root.action-selected(action); } }
+        ActionRow { x: 4px; y: 64px; width: parent.width - 8px; label: "Cancel"; activated(action) => { root.actions-open = false; root.action-selected(action); } }
+        ActionRow { x: 4px; y: 94px; width: parent.width - 8px; label: "Amend"; activated(action) => { root.actions-open = false; root.action-selected(action); } }
     }
 }
