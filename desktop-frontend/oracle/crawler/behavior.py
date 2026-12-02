@@ -58,8 +58,6 @@ def dialog_title(text):
     normalized = FIXTURE_NAME.sub("{disposable}", normalized)
     if normalized.casefold() in FEEDBACK_LABELS | {"confirm", "configure columns", "move to"}:
         return normalized
-    if re.fullmatch(r"(?:New|Edit) [A-Z][A-Za-z0-9 ]{1,50}", normalized):
-        return normalized
     return "{dialog}"
 
 

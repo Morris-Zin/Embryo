@@ -217,6 +217,9 @@ class PageTests(unittest.TestCase):
                                     "buttons": ["Cancel", "Yes"], "fields": []}]}
         result = delta(before, after)
         self.assertEqual(result["alerts"], ["Saved"])
+        after["dialogFields"][0]["title"] = "Edit private-document-001"
+        self.assertEqual(delta(before, after)["dialogs_opened"][0]["title"], "{dialog}")
+        after["dialogFields"][0]["title"] = "Confirm"
         self.assertEqual(result["dialogs_opened"], [{
             "title": "Confirm", "fields": [], "body": "Are you sure you want to delete all 1 rows?",
             "buttons": ["Cancel", "Yes"],
