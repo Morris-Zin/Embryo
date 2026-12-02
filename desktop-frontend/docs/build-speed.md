@@ -5,15 +5,17 @@ The starting point is `7d4bfd365c8d40ad1e8de72d0ab74329a76e7e4b` on `feat/deskto
 | Configuration | Command | Wall time | Initial host commit | Peak host commit | Target files |
 | --- | --- | ---: | ---: | ---: | ---: |
 | Baseline, MSVC linker | `cargo test --locked` | 13m 33s | 26.03 GiB | 38.91 GiB | 5.05 GiB |
-| Baseline, MSVC linker | `cargo build --locked --release -p khitmee-desktop` | 15m 56s | 33.59 GiB | 35.82 GiB | 2.07 GiB |
+| sccache only, first worktree | `cargo test --locked` | 6m 24s | 26.46 GiB | 36.94 GiB | 5.06 GiB |
+| sccache only, second worktree | `cargo test --locked` | 4m 16s | 26.44 GiB | 32.84 GiB | 5.06 GiB |
 | Lightweight debug info and `rust-lld`, cold sccache | `cargo test --locked` | 6m 40s | 26.69 GiB | 35.26 GiB | 3.04 GiB |
 | Lightweight debug info and `rust-lld`, second worktree | `cargo test --locked` | 3m 48s | 26.65 GiB | 32.04 GiB | 3.04 GiB |
+| Baseline, MSVC linker | `cargo build --locked --release -p khitmee-desktop` | 15m 56s | 33.59 GiB | 35.82 GiB | 2.07 GiB |
 
 Wall time covers the MSVC wrapper, compilation, linking and test execution when applicable. Peak commit is the highest system-wide committed-memory sample at 250 ms intervals. Other worktrees were active during the benchmarks, so peak host commit includes those processes. Target sizes are the summed logical file sizes after Cargo exits. The shared cache is measured separately from each checkout’s target. Warm-cache runs start in a second checkout with an empty target, reusing the shared sccache populated by the preceding run.
 
 The baseline ran 217 tests. Cargo reported under one second of test execution across the suites, so this change keeps the existing test runner.
 
-The second worktree reused 417 compiler results with 38 misses (91.65% of cache lookups). Those warmed test runs occupied 0.48 GiB in the shared cache after both completed.
+Each second worktree reused 417 compiler results with 38 misses (91.65% of cache lookups). The optimized test pair occupied 0.48 GiB in the shared cache. The cache occupied 1.15 GiB after the cache-only pair also completed.
 
 ## Build paths
 
