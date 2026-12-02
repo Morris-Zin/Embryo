@@ -79,6 +79,11 @@ export component AppShell inherits FocusScope {
     property <bool> user-menu-open: false;
     property <int> sidebar-key-index: 0;
 
+    function activate-workspace(index: int) {
+        root.sidebar-key-index = index;
+        root.sidebar-selected(index);
+    }
+
     out property <length> sidebar-width: root.sidebar-collapsed ? 0px : 260px;
     out property <length> content-x: root.sidebar-width;
     out property <length> content-y: 48px;
@@ -136,7 +141,7 @@ export component AppShell inherits FocusScope {
                     root.sidebar-key-index = min(root.sidebar-items.length - 1, root.sidebar-key-index + 1);
                     accept
                 } else if ((event.text == Key.Return || event.text == " ") && root.sidebar-items.length > 0) {
-                    root.sidebar-selected(root.sidebar-key-index);
+                    root.activate-workspace(min(root.sidebar-key-index, root.sidebar-items.length - 1));
                     accept
                 } else {
                     reject
@@ -162,12 +167,12 @@ export component AppShell inherits FocusScope {
                     accessible-role: button;
                     accessible-label: item.label;
                     accessible-item-selected: item.active;
+                    accessible-action-default => { root.activate-workspace(index); }
                     row-touch := TouchArea {
                         mouse-cursor: pointer;
                         clicked => {
-                            root.sidebar-key-index = index;
                             sidebar-key-scope.focus();
-                            root.sidebar-selected(index);
+                            root.activate-workspace(index);
                         }
                     }
                     WorkspaceIcon {

@@ -90,6 +90,9 @@ export component AppWindow inherits Window {
     in property <string> frappe-count-text: "";
     in property <string> frappe-document-title: "";
     in property <string> frappe-document-name: "";
+    property <string> current-form-title:
+        root.shell-form-crumb && (root.frappe-document-name != root.shell-breadcrumb || root.frappe-document-title == "")
+        ? root.shell-breadcrumb : root.frappe-document-title;
     in property <string> frappe-status-text: "";
     in property <bool> frappe-form-dirty: false;
     in property <image> frappe-assign-icon;
@@ -704,7 +707,7 @@ export component AppWindow inherits Window {
         embedded: true;
         module-title: root.frappe-module-title;
         doctype-title: root.frappe-doctype-title;
-        document-title: root.frappe-document-title;
+        document-title: root.current-form-title;
         document-name: root.frappe-document-name;
         status-text: root.frappe-status-text;
         dirty: root.frappe-form-dirty;
@@ -1009,7 +1012,7 @@ export component AppWindow inherits Window {
         user-name: root.workspace-user-display;
         server-url: root.workspace-server-display;
         breadcrumb: root.counter-screen ? root.counter-breadcrumb :
-            (root.shell-form-crumb && root.frappe-document-title != "" ? root.frappe-document-title :
+            (root.shell-form-crumb ? root.current-form-title :
             (root.current-screen == 9 && root.shell-breadcrumb == "" ? root.workspace-title :
             (root.current-screen == 12 && root.kanban-active-board != "" ? root.kanban-active-board : root.shell-breadcrumb)));
         doctype-crumb: root.counter-screen ? "" : root.shell-doctype-crumb;
