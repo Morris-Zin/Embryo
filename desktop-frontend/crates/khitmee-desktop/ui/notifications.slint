@@ -1,5 +1,6 @@
 import { ListView } from "std-widgets.slint";
 import { DeskNotificationRow, Theme } from "theme.slint";
+import { DeskDropdownMenu } from "generated/desk_chrome.slint";
 
 export component DeskNotificationBell inherits FocusScope {
     width: 32px;
@@ -181,17 +182,14 @@ component NotificationLogLink inherits FocusScope {
     TouchArea { mouse-cursor: pointer; clicked => { root.open-log(); } }
 }
 
-export component DeskNotificationsDropdown inherits Rectangle {
+export component DeskNotificationsDropdown inherits DeskDropdownMenu {
     width: 360px;
     height: 400px;
     visible: Theme.desk-notifications-open;
-    background: Theme.surface;
-    border-width: 1px;
-    border-color: Theme.border;
-    border-radius: Theme.radius-xl;
-    drop-shadow-color: Theme.shadow;
-    drop-shadow-offset-y: 6px;
-    drop-shadow-blur: 18px;
+    dark: Theme.dark;
+    shadow-color: Theme.shadow;
+    shadow-y: 6px;
+    shadow-blur: 18px;
     accessible-role: groupbox;
     accessible-label: "Notifications";
 

@@ -755,7 +755,12 @@ class NativeDriver:
         return [crumb for _, text in sorted(parts) for crumb in text.split(" / ")]
 
     def breadcrumb(self):
-        return self.shell_breadcrumb(self.tree())
+        tree = self.tree()
+        if "FrappeListView" in type_names(tree) or any(label(element) == "Refresh list" for element in tree):
+            # The list label in the shell is the page title. Desk has no
+            # breadcrumb link on the list itself.
+            return []
+        return self.shell_breadcrumb(tree)
 
     def rpc_calls(self):
         return []

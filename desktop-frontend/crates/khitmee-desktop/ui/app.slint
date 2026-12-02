@@ -503,7 +503,7 @@ export component AppWindow inherits Window {
     property <int> counter-submit-request: 0;
     property <bool> counter-screen: root.current-screen <= 4;
     out property <bool> shell-visible: root.current-screen != 8 && !(root.counter-screen && root.counter-focus-mode);
-    out property <length> content-left: !root.shell-visible || root.shell-sidebar-collapsed ? 0px : 260px;
+    out property <length> content-left: root.shell-visible ? shell-chrome.content-x : 0px;
     out property <length> content-top: root.shell-visible ? 48px : 0px;
     // Shell router callbacks
     public function focus-desk-shortcuts() { root-keys.focus(); }
@@ -670,9 +670,9 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 5: FrappeListView {
-        x: root.shell-sidebar-collapsed ? 0px : 260px;
+        x: root.content-left;
         y: 48px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px);
+        width: parent.width - root.content-left;
         height: parent.height - 48px;
         clip: true;
         embedded: true;
@@ -715,9 +715,9 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 7: FrappeTreeView {
-        x: root.shell-sidebar-collapsed ? 0px : 260px;
+        x: root.content-left;
         y: 48px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px);
+        width: parent.width - root.content-left;
         height: parent.height - 48px;
         clip: true;
         embedded: true;
@@ -742,9 +742,9 @@ export component AppWindow inherits Window {
     if current-screen == 6: FrappeFormView {
         actions: root.frappe-form-actions;
         can-duplicate: root.frappe-can-duplicate;
-        x: root.shell-sidebar-collapsed ? 0px : 260px;
+        x: root.content-left;
         y: 48px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px);
+        width: parent.width - root.content-left;
         height: parent.height - 48px;
         clip: true;
         embedded: true;
@@ -802,7 +802,7 @@ export component AppWindow inherits Window {
         primary-action-text: root.frappe-primary-action-text;
         show-primary-action: root.frappe-show-primary-action;
         show-sidebar: root.frappe-show-form-sidebar;
-        shell-sidebar-collapsed: root.shell-sidebar-collapsed;
+        shell-sidebar-width: root.content-left;
         nav-selected(index) => { root.frappe-nav-selected(index); }
         tab-selected(index) => { root.frappe-tab-selected(index); }
         section-toggled(key) => { root.frappe-section-toggled(key); }
@@ -887,9 +887,9 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 9: FrappeWorkspaceView {
-        x: root.shell-sidebar-collapsed ? 0px : 260px;
+        x: root.content-left;
         y: 48px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px);
+        width: parent.width - root.content-left;
         height: parent.height - 48px;
         clip: true;
         workspace-title: root.workspace-title;
@@ -914,9 +914,9 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 10: FrappeReportView {
-        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 281px;
+        x: root.content-left - 281px;
         y: 48px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 281px;
+        width: parent.width - root.content-left + 281px;
         height: parent.height - 48px;
         clip: true;
         embedded: true;
@@ -958,9 +958,9 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 11: FrappeDashboardView {
-        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 281px;
+        x: root.content-left - 281px;
         y: 48px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 281px;
+        width: parent.width - root.content-left + 281px;
         height: parent.height - 48px;
         clip: true;
         embedded: true;
@@ -981,9 +981,9 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 12: FrappeKanbanView {
-        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 281px;
+        x: root.content-left - 281px;
         y: 48px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 281px;
+        width: parent.width - root.content-left + 281px;
         height: parent.height - 48px;
         clip: true;
         embedded: true;
@@ -1008,9 +1008,9 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 13: FrappeCalendarView {
-        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 281px;
+        x: root.content-left - 281px;
         y: 48px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 281px;
+        width: parent.width - root.content-left + 281px;
         height: parent.height - 48px;
         clip: true;
         embedded: true;
@@ -1036,9 +1036,9 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 14: FrappePrintPreviewView {
-        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 281px;
+        x: root.content-left - 281px;
         y: 48px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 281px;
+        width: parent.width - root.content-left + 281px;
         height: parent.height - 48px;
         clip: true;
         embedded: true;
