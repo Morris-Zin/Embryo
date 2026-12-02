@@ -1058,8 +1058,12 @@ fn submit_frappe_form_comment(
     let Some((client, doctype, name)) = saved_form_session(app, state, "Comment") else {
         return;
     };
-    let user = desk.workspace.login.username.clone();
-    let display_name = desk.workspace.login.user_display_name();
+    let login = &desk.workspace.login;
+    let Some(user) = login.logged_user.clone() else {
+        show_frappe_form_error(app, "Comment", "ERP login failed.");
+        return;
+    };
+    let display_name = login.user_display_name();
     let text = text.to_string();
     spawn_form_operation(
         app,
@@ -1125,7 +1129,7 @@ fn change_frappe_assignment(
         return;
     };
     let user = user.trim().to_owned();
-    let assign_to_me = user == desk.workspace.login.username;
+    let assign_to_me = desk.workspace.login.logged_user.as_deref() == Some(user.as_str());
     let adding = description.is_some();
     let description = description.map(|value| value.to_string());
     let mut write = FrappeWriteController::new();
