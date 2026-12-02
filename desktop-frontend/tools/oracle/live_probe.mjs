@@ -55,14 +55,17 @@ async function navigation(config, slint, page) {
 
 async function idle(config, slint, page, nativeSample, edgeSample) {
   await waitForRoute(() => nativeObservation(slint), home, 'native idle');
+  await exec(config.python, [counterScript, '--resize', String(config.pid), '1366', '768'], { timeout: 8000 });
   const requests = [];
   const onRequest = (request) => requests.push(new URL(request.url()).pathname);
   const beforeImage = await slint.screenshot();
+  await delay(1600);
   page.on('request', onRequest);
   const before = await Promise.all([nativeSample(), edgeSample()]);
   await delay(config.seconds * 1000);
   const after = await Promise.all([nativeSample(), edgeSample()]);
   page.off('request', onRequest);
+  await delay(1200); // Let Slint publish its final one-second render sample.
   const afterImage = await slint.screenshot();
   return {
     seconds: Math.min(after[0].time - before[0].time, after[1].time - before[1].time) >= config.seconds ? config.seconds : null,

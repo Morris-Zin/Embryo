@@ -30,7 +30,7 @@ def idle_quiet(ctx: LawContext) -> None:
 	ctx.cover("idle:memory")
 	ctx.check(native.get("endpoint_frames_differ") is not True, "native idle endpoint frames differ")
 	repaints = required_metric(ctx, native, "repaints")
-	ctx.check(repaints == 0, f"native idle probe observed {repaints} repaints")
+	ctx.check(repaints == 0, f"native idle renderer reported up to {repaints} frames per second")
 	ctx.cover("idle:repaint")
 	requests = native.get("network_requests")
 	ctx.check(isinstance(requests, (tuple, list)) and all(isinstance(item, str) for item in requests),

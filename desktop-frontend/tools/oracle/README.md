@@ -15,9 +15,9 @@ replays each ordered sequence in one native session and one Edge context.
 Performance samples two 20-transition list/form journeys in each process and
 types into each application's search box. Paint measurements include automation
 and screenshot overhead. Idle samples private bytes and process CPU over 60
-seconds and observes native ERP traffic through a local forwarder. Comparing
-the two endpoint screenshots can detect visible changes. A passing repaint
-check requires a native repaint counter.
+seconds, reads Slint's lazy-rendering frame reports and observes native ERP
+traffic through a local forwarder. Missing render samples fail the repaint
+check. The idle CPU sample includes the overhead of reporting render metrics.
 
 The pack reads `KHITMEE_VERIFY_ENV_FILE` or the usual packaged `khitmee.env`
 path. Credential values stay in the probe's process environment and HTTP
