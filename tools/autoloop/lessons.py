@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -78,9 +80,66 @@ def globs_overlap(left: str, right: str) -> bool:
     return visit(0, 0)
 
 
+LESSON_STATUSES = ("active", "guarded", "superseded", "retired")
+_THEME_RE = re.compile(r"[^a-z0-9]+")
+
+
+def lesson_id(run_id: str, summary: str, created_at: str) -> str:
+    """Stable lesson id (ADR 0012 §1): sha256 of run_id, summary and created_at."""
+    digest = hashlib.sha256("\0".join((run_id, summary, created_at)).encode("utf-8")).hexdigest()
+    return f"L-{digest[:12]}"
+
+
+def slug(text: str) -> str:
+    return _THEME_RE.sub("-", text.lower()).strip("-")
+
+
+def derived_theme(lesson: dict[str, Any]) -> str:
+    """Theme for lessons recorded without one: kind plus the top path of the first glob."""
+    first = (lesson.get("applies_to") or [""])[0]
+    top = "/".join(part for part in first.split("/")[:2] if part and "*" not in part)
+    return slug(f"{lesson.get('kind', 'lesson')} {top}") or "lesson"
+
+
+def normalize_lesson(data: dict[str, Any]) -> dict[str, Any]:
+    """Return a v1 or v2 lesson as v2 (in memory only; files are rewritten only on change)."""
+    lesson = dict(data)
+    lesson.setdefault("id", lesson_id(lesson.get("run_id", ""), lesson.get("summary", ""), lesson.get("created_at", "")))
+    if not lesson.get("theme"):
+        lesson["theme"] = derived_theme(lesson)
+        lesson["theme_derived"] = True
+    lesson.setdefault("invariant", "")
+    lesson.setdefault("status", "active")
+    lesson.setdefault("guards", [])
+    lesson.setdefault(
+        "occurrences",
+        [{"run_id": lesson.get("run_id", ""), "evidence": lesson.get("evidence", ""), "created_at": lesson.get("created_at", "")}],
+    )
+    return lesson
+
+
+def iter_lessons(repo: Path, *, drafts: bool = True) -> list[tuple[Path, dict[str, Any]]]:
+    """Every lesson file (published, then drafts) normalized to v2."""
+    found = []
+    for relative_dir in (LESSONS_DIR, DRAFTS_DIR) if drafts else (LESSONS_DIR,):
+        directory = assert_safe_local_path(repo, repo / relative_dir)
+        for path in sorted(directory.glob("*.json")):
+            if path.name.startswith("."):
+                continue
+            assert_safe_local_path(repo, path, allow_missing_leaf=False)
+            found.append((path, normalize_lesson(json.loads(path.read_text(encoding="utf-8")))))
+    return found
+
+
+def guard_summary(lesson: dict[str, Any]) -> str:
+    proven = [g for g in lesson.get("guards") or [] if g.get("status") == "proven" and g.get("type") != "none"]
+    return ", ".join(f"{g['type']} {g.get('ref', '')}".strip() for g in proven)
+
+
 def record_lesson(
     repo: Path, run_id: str, *, kind: str, summary: str, evidence: str,
     applies_to: list[str], created_at: str, draft: bool = False,
+    theme: str = "", invariant: str = "",
 ) -> dict[str, Any]:
     if not RUN_ID_RE.fullmatch(run_id) or ".." in run_id or kind not in LESSON_KINDS:
         raise GuardError("invalid lesson run_id or kind")
@@ -90,20 +149,49 @@ def record_lesson(
     path = assert_safe_local_path(repo, repo / directory / f"{run_id}-{uuid4().hex}.json")
     path.parent.mkdir(parents=True, exist_ok=True)
     lesson = {
+        "schema": 2,
+        "id": lesson_id(run_id, summary.strip(), created_at),
         "run_id": run_id, "kind": kind, "summary": summary.strip(), "evidence": evidence.strip(),
         "applies_to": applies_to, "created_at": created_at, "draft": draft,
+        "theme": slug(theme) if theme.strip() else "",
+        "invariant": invariant.strip(),
+        "status": "active",
+        "occurrences": [{"run_id": run_id, "evidence": evidence.strip(), "created_at": created_at}],
+        "guards": [],
     }
     atomic_write_json(path, lesson)
-    return {**lesson, "file": path.relative_to(repo).as_posix()}
+    from .consolidate import consolidation_due
+
+    return {**lesson, "file": path.relative_to(repo).as_posix(), "consolidation_due": consolidation_due(repo)["due"]}
 
 
-def matching_lessons(repo: Path, paths: list[str]) -> list[dict[str, Any]]:
+def _brief_rank(lesson: dict[str, Any]) -> tuple:
+    # Unguarded before guarded; within each, most recurrent and newest first.
+    return (lesson["status"] == "guarded", -len(lesson["occurrences"]), _desc(lesson["created_at"]), lesson["file"])
+
+
+def _desc(text: str) -> tuple[int, ...]:
+    return tuple(-ord(ch) for ch in text)
+
+
+def matching_lessons(
+    repo: Path, paths: list[str], *, include_all: bool = False, unguarded_only: bool = False,
+) -> list[dict[str, Any]]:
+    """Lessons whose globs overlap *paths* (ADR 0012 §5).
+
+    Active lessons come first (most recurrent, newest), guarded lessons after them
+    with ``guarded_by`` naming their proven guards. Superseded and retired lessons
+    are omitted unless *include_all*.
+    """
     lessons = []
-    for relative_dir in (LESSONS_DIR, DRAFTS_DIR):
-        directory = assert_safe_local_path(repo, repo / relative_dir)
-        for path in directory.glob("*.json"):
-            assert_safe_local_path(repo, path, allow_missing_leaf=False)
-            lesson = json.loads(path.read_text(encoding="utf-8"))
-            if not paths or any(globs_overlap(a, b) for a in lesson["applies_to"] for b in paths):
-                lessons.append({**lesson, "file": path.relative_to(repo).as_posix()})
-    return sorted(lessons, key=lambda item: (item["created_at"], item["file"]), reverse=True)
+    for path, lesson in iter_lessons(repo):
+        if not include_all and lesson["status"] in ("superseded", "retired"):
+            continue
+        if unguarded_only and lesson["status"] != "active":
+            continue
+        if not paths or any(globs_overlap(a, b) for a in lesson["applies_to"] for b in paths):
+            entry = {**lesson, "file": path.relative_to(repo).as_posix()}
+            if lesson["status"] == "guarded":
+                entry["guarded_by"] = guard_summary(lesson)
+            lessons.append(entry)
+    return sorted(lessons, key=_brief_rank)

@@ -1,0 +1,8 @@
+{
+  "case_id": "ks-aggregate-missing-pass",
+  "law_ids": [
+    "kernel.aggregate_fail_closed"
+  ],
+  "world": "kernelself.aggregate-missing-pass",
+  "description": "aggregate treats a missing required result as a pass"
+}

@@ -1,0 +1,10 @@
+{
+  "case_id": "fx-fbeb5ce6148aaff5",
+  "drawn": [
+    false,
+    false
+  ],
+  "law_id": "kernel.worker_completion",
+  "law_version": 1,
+  "note": "Complete PASS rows followed by nonzero base worker exit must fail."
+}

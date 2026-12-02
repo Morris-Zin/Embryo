@@ -321,7 +321,13 @@
         "require_business_outcome_parity": true,
         "max_startup_regression_ratio": 1.0,
         "max_idle_memory_bytes": 268435456,
-        "max_p95_input_latency_ms": 50.0
+        "max_p95_input_latency_ms": 50.0,
+        "visual_comparison_mode": "cross-renderer-perceptual",
+        "visual_min_mean_ssim": 0.8,
+        "visual_max_mean_absolute_channel_delta": 10.0,
+        "geometry_tolerance_px": 0.02,
+        "font_size_tolerance_px": 0.0,
+        "max_cold_startup_ms": 1500.0
       }
     },
     {

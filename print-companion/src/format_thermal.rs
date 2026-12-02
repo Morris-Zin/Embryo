@@ -152,12 +152,14 @@ fn build_lines(payload: &ReceiptPayload, width: usize) -> Vec<StyledLine> {
     }
 
     lines.push(StyledLine::left(separator(width)));
-    lines.push(StyledLine::bold_left(two_columns(
-        "TOTAL",
-        &format_money(payload.total),
-        width,
-    )));
-    lines.push(StyledLine::left(separator(width)));
+    if let Some(total) = payload.total {
+        lines.push(StyledLine::bold_left(two_columns(
+            "TOTAL",
+            &format_money(total),
+            width,
+        )));
+        lines.push(StyledLine::left(separator(width)));
+    }
 
     for footer_line in wrap_text(payload.footer.trim(), width) {
         lines.push(StyledLine::center(footer_line, false));
@@ -374,7 +376,7 @@ mod tests {
                 rate: 11760.0,
                 amount: 58800.0,
             }],
-            total: 58800.0,
+            total: Some(58800.0),
             footer: "Thank you!".to_string(),
         }
     }

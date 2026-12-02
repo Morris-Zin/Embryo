@@ -1,0 +1,8 @@
+{
+  "case_id": "ks-manifest-mode-insensitive",
+  "law_ids": [
+    "kernel.manifest_digest_sensitive"
+  ],
+  "world": "kernelself.manifest-mode-insensitive",
+  "description": "manifest digest ignores file mode"
+}

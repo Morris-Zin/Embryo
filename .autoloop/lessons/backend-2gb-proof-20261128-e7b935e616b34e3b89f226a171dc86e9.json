@@ -6,7 +6,32 @@
   "created_at": "2026-11-28T12:47:46Z",
   "draft": false,
   "evidence": "qualify-gunicorn-2x1-smoke-20261128T122152Z container-stats.csv",
+  "guards": [
+    {
+      "proof": {
+        "detail": "not mechanized: Capacity-model measurement about container CPU quotas; guarded by the qualification harness configuration, not by a code check.",
+        "tree": "10bacab60a69affa54d7c43bbfe36d575d4ecd07"
+      },
+      "ref": "",
+      "status": "active",
+      "type": "none",
+      "why_not": "Capacity-model measurement about container CPU quotas; guarded by the qualification harness configuration, not by a code check."
+    }
+  ],
+  "id": "L-77d26778c36a",
+  "invariant": "",
   "kind": "perf_insight",
+  "occurrences": [
+    {
+      "created_at": "2026-11-28T12:47:46Z",
+      "evidence": "qualify-gunicorn-2x1-smoke-20261128T122152Z container-stats.csv",
+      "run_id": "backend-2gb-proof-20261128"
+    }
+  ],
   "run_id": "backend-2gb-proof-20261128",
-  "summary": "Per-container hard CPU quotas do not model a 2 vCPU VPS: tiny quotas on shared services (redis-cache 0.02 CPU, throttled 202 s in a 6-min smoke) starve every request. Emulate with one parent cgroup capping the whole stack at 2 cores / 2 GiB. Also, a smoke must deploy the candidate tree, not the harness worktree's base code."
+  "schema": 2,
+  "status": "active",
+  "summary": "Per-container hard CPU quotas do not model a 2 vCPU VPS: tiny quotas on shared services (redis-cache 0.02 CPU, throttled 202 s in a 6-min smoke) starve every request. Emulate with one parent cgroup capping the whole stack at 2 cores / 2 GiB. Also, a smoke must deploy the candidate tree, not the harness worktree's base code.",
+  "theme": "perf-insight-perf-suite-docker",
+  "theme_derived": true
 }

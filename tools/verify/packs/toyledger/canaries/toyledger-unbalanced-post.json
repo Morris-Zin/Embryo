@@ -1,0 +1,8 @@
+{
+  "case_id": "toyledger-unbalanced-post",
+  "description": "posting drops one voucher line, leaving debits unequal to credits",
+  "law_ids": [
+    "toy.double_entry"
+  ],
+  "world": "toyledger.unbalanced_post"
+}

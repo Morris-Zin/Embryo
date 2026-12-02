@@ -1,0 +1,8 @@
+{
+  "case_id": "cnr-item-valuation-master-edit-after-clean-day",
+  "description": "A receipt posted earlier than an already-summarized stock sale changes its ledger-backed cost. Ignoring the voucher's dirty range leaves stale Set A totals. The Item rate edit changes only live Set B profit.",
+  "law_ids": [
+    "erpnext.dirty_range_completeness"
+  ],
+  "world": "erpnext.model.ignores_valuation_dirty"
+}

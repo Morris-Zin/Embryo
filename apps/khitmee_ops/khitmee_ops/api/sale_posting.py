@@ -172,9 +172,9 @@ def _conflict():
 	}
 
 
-def replay(row, fingerprint, sale, terms, corrects):
+def replay(row, fingerprint, sale, terms, corrects, legacy_fingerprint=None):
 	_verify_actor(frappe.session.user)
-	if row.request_fingerprint != fingerprint:
+	if not row.request_fingerprint or row.request_fingerprint not in (fingerprint, legacy_fingerprint):
 		return _conflict()
 	try:
 		matches = row.payload_fingerprint == _payload_fingerprint(_request_payload(sale, terms, corrects))
@@ -271,13 +271,13 @@ def _update(row, status_value, **fields):
 	)
 
 
-def accept(key, fingerprint, sale, displayed_terms, corrects):
+def accept(key, fingerprint, sale, displayed_terms, corrects, legacy_fingerprint=None):
 	from khitmee_ops.api import vouchers
 
 	actor = frappe.session.user
 	_verify_actor(actor)
 	if (existing := vouchers._lookup_idempotency(key)) and existing.reference_name:
-		return _historical_receipt(existing, fingerprint, sale["printer_type"])
+		return _historical_receipt(existing, fingerprint, sale, legacy_fingerprint)
 	meta = vouchers._prepare_sale_metadata(
 		sale["warehouse"], sale["customer"], sale["price_list"], sale["payment_mode"], sale["items"]
 	)
@@ -299,8 +299,8 @@ def accept(key, fingerprint, sale, displayed_terms, corrects):
 	if not vouchers._reserve_idempotency_key(key, fingerprint):
 		frappe.db.rollback()
 		if row := request_for_key(key):
-			return replay(row, fingerprint, sale, displayed_terms, corrects)
-		return _historical_receipt(vouchers._lookup_idempotency(key), fingerprint, sale["printer_type"])
+			return replay(row, fingerprint, sale, displayed_terms, corrects, legacy_fingerprint)
+		return _historical_receipt(vouchers._lookup_idempotency(key), fingerprint, sale, legacy_fingerprint)
 	# The independent admission series serializes this check without locking pending request rows.
 	from frappe.model.naming import getseries
 
@@ -356,14 +356,16 @@ def accept(key, fingerprint, sale, displayed_terms, corrects):
 	return _status(row, replay=True)
 
 
-def _historical_receipt(existing, fingerprint, printer_type):
+def _historical_receipt(existing, fingerprint, sale, legacy_fingerprint=None):
 	from khitmee_ops.api import vouchers
 
-	if existing and existing.request_fingerprint != fingerprint:
+	if existing and (not existing.request_fingerprint or existing.request_fingerprint not in (fingerprint, legacy_fingerprint)):
 		return _conflict()
 	if existing and existing.reference_doctype == "Sales Invoice" and existing.reference_name:
 		if doc := vouchers._load_idempotent_document(existing):
-			return vouchers._sale_response(doc, printer_type)
+			if existing.request_fingerprint != fingerprint and not vouchers._legacy_sale_matches(doc, sale):
+				return _conflict()
+			return vouchers._sale_response(doc, sale["printer_type"])
 	_response(409)
 	return {"error": {"code": "needs_review", "message": _(FAILURES["needs_review"])}}
 

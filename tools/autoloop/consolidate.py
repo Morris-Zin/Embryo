@@ -1,0 +1,378 @@
+"""Periodic lesson consolidation (ADR 0012 §2).
+
+``plan`` is deterministic and offline: it clusters active lessons that describe
+the same mistake, finds lessons whose paths no longer exist, and flags mistakes
+that recurred without a proven guard. The coordinator reviews (and may reword)
+the plan, then ``apply`` writes one canonical lesson per cluster and marks the
+sources ``superseded``. Nothing is deleted, so provenance survives.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from .guard import GuardError, assert_safe_local_path
+from .leases import acquire_mutex, atomic_write_json, default_lock_dir, resource_key_hash
+from .lessons import (
+    LESSONS_DIR,
+    globs_overlap,
+    iter_lessons,
+    lesson_id,
+    normalize_lesson,
+)
+
+PLAN_VERSION = 1
+SIMILARITY_THRESHOLD = 0.34
+CANDIDATE_THRESHOLD = 0.12
+MIN_TOKEN_LENGTH = 3
+CONFIG_FILE = ".autoloop/learning.json"
+MARKER_FILE = f"{LESSONS_DIR}/.consolidated.json"
+RUNS_DIR = ".autoloop/runs"
+CLOSED_RUN_STATUSES = frozenset({"ready_to_merge", "terminated"})
+DEFAULT_CONFIG = {"consolidate_every_lessons": 8, "consolidate_every_closeouts": 3}
+STOPWORDS = frozenset(
+    """
+    the and for are but not you all any can had her was one our out has have from this that with
+    they them then than into when where which while what will would should could must never always
+    use uses used using via each per its it's only also more most less same other such been being
+    does did done just over under about after before again there their these those your some
+    """.split()
+)
+_WORD_RE = re.compile(r"[a-z0-9]+")
+
+
+def _stem(word: str) -> str:
+    # Plural folding only, so "merges"/"merge" and "shards"/"shard" match without
+    # over-stemming ("process", "class" keep their double s).
+    if len(word) > 4 and word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
+
+
+def tokens(text: str) -> frozenset[str]:
+    return frozenset(
+        _stem(word) for word in _WORD_RE.findall(text.lower()) if len(word) >= MIN_TOKEN_LENGTH and word not in STOPWORDS
+    )
+
+
+def jaccard(left: frozenset[str], right: frozenset[str]) -> float:
+    if not left or not right:
+        return 0.0
+    return len(left & right) / len(left | right)
+
+
+def _lesson_text(lesson: dict[str, Any]) -> str:
+    return " ".join((lesson.get("summary", ""), lesson.get("invariant", ""), lesson.get("evidence", "")))
+
+
+def _explicit_theme(lesson: dict[str, Any]) -> str:
+    # Derived themes ("process-autoloop") are too coarse to merge on by themselves.
+    return "" if lesson.get("theme_derived") else lesson.get("theme", "")
+
+
+def _same_mistake(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    theme = _explicit_theme(left)
+    if theme and theme == _explicit_theme(right):
+        return True
+    overlap = any(globs_overlap(a, b) for a in left["applies_to"] for b in right["applies_to"])
+    return overlap and jaccard(tokens(_lesson_text(left)), tokens(_lesson_text(right))) >= SIMILARITY_THRESHOLD
+
+
+def lesson_set_digest(repo: Path) -> str:
+    """Digest of every published lesson file, so a stale plan is refused."""
+    directory = assert_safe_local_path(repo, repo / LESSONS_DIR)
+    digest = hashlib.sha256()
+    for path in sorted(directory.glob("*.json")):
+        if path.name.startswith("."):
+            continue
+        digest.update(path.name.encode("utf-8") + b"\n" + hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def _tracked_files(repo: Path) -> list[str]:
+    output = subprocess.check_output(["git", "-c", f"safe.directory={repo}", "ls-files", "-z"], cwd=repo)
+    return [path for path in output.decode("utf-8", errors="surrogateescape").split("\0") if path]
+
+
+def _clusters(lessons: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    parent = list(range(len(lessons)))
+
+    def root(index: int) -> int:
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    for i in range(len(lessons)):
+        for j in range(i + 1, len(lessons)):
+            if _same_mistake(lessons[i], lessons[j]):
+                parent[root(j)] = root(i)
+    groups: dict[int, list[dict[str, Any]]] = {}
+    for index, lesson in enumerate(lessons):
+        groups.setdefault(root(index), []).append(lesson)
+    return [sorted(group, key=lambda item: (item["created_at"], item["id"])) for group in groups.values() if len(group) > 1]
+
+
+def _canonical(group: list[dict[str, Any]]) -> dict[str, Any]:
+    # Strongest summary = the one sharing most vocabulary with the rest of the cluster.
+    token_sets = [tokens(_lesson_text(lesson)) for lesson in group]
+    scores = [sum(jaccard(token_sets[i], other) for other in token_sets) for i in range(len(group))]
+    best = group[max(range(len(group)), key=lambda i: (scores[i], len(group[i]["summary"])))]
+    applies_to = sorted({glob for lesson in group for glob in lesson["applies_to"]})
+    occurrences = sorted(
+        (occ for lesson in group for occ in lesson["occurrences"]),
+        key=lambda occ: (occ.get("created_at", ""), occ.get("run_id", "")),
+    )
+    guards: list[dict[str, Any]] = []
+    for lesson in group:
+        for guard in lesson.get("guards") or []:
+            if (guard.get("type"), guard.get("ref")) not in {(g.get("type"), g.get("ref")) for g in guards}:
+                guards.append(guard)
+    kinds = sorted({lesson["kind"] for lesson in group})
+    return {
+        "kind": best["kind"] if len(kinds) > 1 else kinds[0],
+        "summary": best["summary"],
+        "invariant": next((lesson["invariant"] for lesson in group if lesson.get("invariant")), ""),
+        "theme": best["theme"],
+        "applies_to": applies_to,
+        "occurrences": occurrences,
+        "guards": guards,
+        "evidence": "; ".join(dict.fromkeys(lesson["evidence"] for lesson in group)),
+    }
+
+
+def plan(repo: Path) -> dict[str, Any]:
+    published = [{**lesson, "file": path.relative_to(repo).as_posix()} for path, lesson in iter_lessons(repo, drafts=False)]
+    active = [lesson for lesson in published if lesson["status"] in ("active", "guarded")]
+    tracked = _tracked_files(repo)
+    clusters = []
+    for group in _clusters(active):
+        clusters.append({"sources": [lesson["id"] for lesson in group], "files": [lesson["file"] for lesson in group], "canonical": _canonical(group)})
+    clustered = {source for cluster in clusters for source in cluster["sources"]}
+    retire = []
+    for lesson in active:
+        if lesson["id"] in clustered:
+            continue
+        if not any(globs_overlap(glob, path) for glob in lesson["applies_to"] for path in tracked):
+            retire.append({"id": lesson["id"], "file": lesson["file"], "reason": "applies_to globs match no tracked file at HEAD"})
+    escalate = []
+    for lesson in active:
+        if len(lesson["occurrences"]) >= 2 and lesson["status"] != "guarded":
+            escalate.append({"id": lesson["id"], "file": lesson["file"], "occurrences": len(lesson["occurrences"])})
+    for cluster in clusters:
+        canonical = cluster["canonical"]
+        proven = [g for g in canonical["guards"] if g.get("status") == "proven" and g.get("type") != "none"]
+        if len(canonical["occurrences"]) >= 2 and not proven:
+            escalate.append({"cluster": cluster["sources"], "occurrences": len(canonical["occurrences"])})
+    # Word overlap misses rewordings ("Correction: ..."). Pairs above a lower bar on
+    # overlapping paths are listed for the coordinator to judge; to merge one, add a
+    # cluster with its own canonical wording to the plan before --apply.
+    candidates = []
+    for i, left in enumerate(active):
+        for right in active[i + 1:]:
+            if left["id"] in clustered and right["id"] in clustered:
+                continue
+            if not any(globs_overlap(a, b) for a in left["applies_to"] for b in right["applies_to"]):
+                continue
+            score = jaccard(tokens(_lesson_text(left)), tokens(_lesson_text(right)))
+            if CANDIDATE_THRESHOLD <= score < SIMILARITY_THRESHOLD:
+                candidates.append({
+                    "sources": [left["id"], right["id"]],
+                    "similarity": round(score, 3),
+                    "summaries": [left["summary"], right["summary"]],
+                })
+    candidates.sort(key=lambda item: -item["similarity"])
+    return {
+        "version": PLAN_VERSION,
+        "lesson_set_digest": lesson_set_digest(repo),
+        "lesson_count": len(published),
+        "active_count": len(active),
+        "clusters": clusters,
+        "candidates": candidates,
+        "retire": retire,
+        "escalate": escalate,
+    }
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _lesson_index(repo: Path) -> dict[str, tuple[Path, dict[str, Any]]]:
+    return {lesson["id"]: (path, lesson) for path, lesson in iter_lessons(repo, drafts=False)}
+
+
+def _already_applied(index: dict[str, tuple[Path, dict[str, Any]]], plan_data: dict[str, Any]) -> bool:
+    if not plan_data.get("clusters") and not plan_data.get("retire"):
+        return False
+    for cluster in plan_data.get("clusters", []):
+        targets = {index[source][1].get("superseded_by") for source in cluster["sources"] if source in index}
+        if len(targets) != 1 or None in targets:
+            return False
+        target = next(iter(targets))
+        if target not in index or sorted(index[target][1].get("consolidates", [])) != sorted(cluster["sources"]):
+            return False
+    for entry in plan_data.get("retire", []):
+        if entry["id"] not in index or index[entry["id"]][1]["status"] != "retired":
+            return False
+    return True
+
+
+def consolidation_mutex_path(repo: Path, lock_dir: Path | None = None) -> Path:
+    return (lock_dir or default_lock_dir(repo)) / f"{resource_key_hash('lessons:consolidate')}.state.lock"
+
+
+def apply(
+    repo: Path, plan_data: dict[str, Any], *, now: str | None = None, lock_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Apply a reviewed plan under the host-wide consolidation mutex.
+
+    Two coordinators applying plans at once could both pass the stale-plan check
+    and race on ``superseded_by``; the mutex makes digest check and writes atomic
+    with respect to each other.
+    """
+    with acquire_mutex(consolidation_mutex_path(repo, lock_dir)):
+        return _apply_unlocked(repo, plan_data, now=now)
+
+
+def _apply_unlocked(repo: Path, plan_data: dict[str, Any], *, now: str | None = None) -> dict[str, Any]:
+    if plan_data.get("version") != PLAN_VERSION:
+        raise GuardError("unsupported consolidation plan version")
+    index = _lesson_index(repo)
+    if _already_applied(index, plan_data):
+        return {"applied": False, "already_applied": True, "written": [], "superseded": [], "retired": []}
+    if plan_data.get("lesson_set_digest") != lesson_set_digest(repo):
+        raise GuardError("stale consolidation plan: lessons changed since it was computed; re-run --plan")
+    stamp = now or _now()
+    # Validate the whole plan before writing anything, so a bad later cluster
+    # cannot leave a half-applied consolidation behind.
+    claimed: set[str] = set()
+    new_ids: list[str] = []
+    for cluster in plan_data.get("clusters", []):
+        missing = [source for source in cluster["sources"] if source not in index]
+        if missing:
+            raise GuardError(f"plan names unknown lessons: {', '.join(missing)}")
+        if len(cluster["sources"]) < 2 or claimed & set(cluster["sources"]):
+            raise GuardError("each cluster needs at least two sources, and no lesson may be in two clusters")
+        claimed |= set(cluster["sources"])
+        canonical = cluster["canonical"]
+        if not str(canonical.get("summary", "")).strip() or not canonical.get("applies_to"):
+            raise GuardError("a consolidated lesson needs a summary and applies_to")
+        # Source ids are part of the identity: two clusters with the same wording
+        # must never write (and overwrite) the same canonical file.
+        identity = canonical["summary"].strip() + "\0" + ",".join(sorted(cluster["sources"]))
+        new_ids.append(lesson_id("consolidated", identity, stamp))
+    if len(set(new_ids)) != len(new_ids) or any(new_id in index for new_id in new_ids):
+        raise GuardError("plan would write duplicate consolidated lessons")
+    for entry in plan_data.get("retire", []):
+        if entry["id"] not in index or entry["id"] in claimed:
+            raise GuardError(f"cannot retire {entry['id']}: unknown or also being consolidated")
+    written, superseded, retired = [], [], []
+    for cluster, new_id in zip(plan_data.get("clusters", []), new_ids, strict=True):
+        canonical = cluster["canonical"]
+        lesson = normalize_lesson(
+            {
+                "schema": 2,
+                "id": new_id,
+                "run_id": "consolidated",
+                "kind": canonical["kind"],
+                "summary": canonical["summary"].strip(),
+                "evidence": canonical.get("evidence", ""),
+                "applies_to": list(canonical["applies_to"]),
+                "created_at": stamp,
+                "draft": False,
+                "theme": canonical.get("theme", ""),
+                "invariant": canonical.get("invariant", ""),
+                "occurrences": list(canonical.get("occurrences", [])),
+                "guards": list(canonical.get("guards", [])),
+                "consolidates": list(cluster["sources"]),
+            }
+        )
+        from .guards import lesson_status
+
+        lesson["status"] = lesson_status(lesson)
+        path = assert_safe_local_path(repo, repo / LESSONS_DIR / f"consolidated-{new_id}.json")
+        atomic_write_json(path, lesson)
+        written.append(path.relative_to(repo).as_posix())
+        for source in cluster["sources"]:
+            source_path, source_lesson = index[source]
+            source_lesson.update({"schema": 2, "status": "superseded", "superseded_by": new_id})
+            atomic_write_json(source_path, source_lesson)
+            superseded.append(source)
+    for entry in plan_data.get("retire", []):
+        if entry["id"] not in index:
+            raise GuardError(f"plan names unknown lesson {entry['id']}")
+        source_path, source_lesson = index[entry["id"]]
+        source_lesson.update({"schema": 2, "status": "retired", "retired_reason": entry.get("reason", "")})
+        atomic_write_json(source_path, source_lesson)
+        retired.append(entry["id"])
+    _write_marker(repo, stamp)
+    return {"applied": True, "written": written, "superseded": superseded, "retired": retired}
+
+
+# --- cadence ------------------------------------------------------------------------------
+
+
+def _config(repo: Path) -> dict[str, int]:
+    path = repo / CONFIG_FILE
+    config = dict(DEFAULT_CONFIG)
+    if path.is_file():
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for key in DEFAULT_CONFIG:
+            if isinstance(data.get(key), int) and data[key] > 0:
+                config[key] = data[key]
+    return config
+
+
+def _published_count(repo: Path) -> int:
+    directory = repo / LESSONS_DIR
+    return sum(1 for path in directory.glob("*.json") if not path.name.startswith(".")) if directory.is_dir() else 0
+
+
+def _closeout_count(repo: Path) -> int:
+    directory = repo / RUNS_DIR
+    count = 0
+    for path in directory.glob("*.json") if directory.is_dir() else ():
+        try:
+            status = json.loads(path.read_text(encoding="utf-8")).get("status")
+        except (OSError, ValueError, AttributeError):
+            continue
+        count += status in CLOSED_RUN_STATUSES
+    return count
+
+
+def _marker(repo: Path) -> dict[str, Any]:
+    path = repo / MARKER_FILE
+    if not path.is_file():
+        return {"lesson_files": 0, "closeouts": 0, "applied_at": None}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _write_marker(repo: Path, stamp: str) -> None:
+    path = assert_safe_local_path(repo, repo / MARKER_FILE)
+    atomic_write_json(path, {"applied_at": stamp, "lesson_files": _published_count(repo), "closeouts": _closeout_count(repo)})
+
+
+def consolidation_due(repo: Path) -> dict[str, Any]:
+    config = _config(repo)
+    marker = _marker(repo)
+    new_lessons = max(0, _published_count(repo) - int(marker.get("lesson_files", 0)))
+    new_closeouts = max(0, _closeout_count(repo) - int(marker.get("closeouts", 0)))
+    reasons = []
+    if new_lessons >= config["consolidate_every_lessons"]:
+        reasons.append(f"{new_lessons} lessons since last consolidation (every {config['consolidate_every_lessons']})")
+    if new_closeouts >= config["consolidate_every_closeouts"]:
+        reasons.append(f"{new_closeouts} run closeouts since last consolidation (every {config['consolidate_every_closeouts']})")
+    return {
+        "due": bool(reasons),
+        "reasons": reasons,
+        "lessons_since": new_lessons,
+        "closeouts_since": new_closeouts,
+        "last_applied_at": marker.get("applied_at"),
+    }

@@ -1,0 +1,36 @@
+{
+  "applies_to": [
+    "tools/verify/**"
+  ],
+  "created_at": "2026-12-01T09:22:08Z",
+  "draft": false,
+  "evidence": "kernel.verdict_json_round_trip; S4 e2d4b38e",
+  "guards": [
+    {
+      "proof": {
+        "detail": "verify-verdict-json-preserves-result-fields passes HEAD and flags its bad-example fixture",
+        "tree": "10bacab60a69affa54d7c43bbfe36d575d4ecd07"
+      },
+      "ref": ".autoloop/rules/verify_kernel.py::verify-verdict-json-preserves-result-fields",
+      "status": "proven",
+      "type": "static_rule",
+      "why_not": ""
+    }
+  ],
+  "id": "L-dbda465f6878",
+  "invariant": "",
+  "kind": "review_finding",
+  "occurrences": [
+    {
+      "created_at": "2026-12-01T09:22:08Z",
+      "evidence": "kernel.verdict_json_round_trip; S4 e2d4b38e",
+      "run_id": "verify-kernel-20261201"
+    }
+  ],
+  "run_id": "verify-kernel-20261201",
+  "schema": 2,
+  "status": "guarded",
+  "summary": "Verdict JSON must preserve every semantic LawResult field needed for replay; dropping detail loses the proposed regression fixture when the judge crosses a process boundary.",
+  "theme": "review-finding-tools-verify",
+  "theme_derived": true
+}

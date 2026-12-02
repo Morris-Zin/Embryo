@@ -1,0 +1,9 @@
+{
+  "case_id": "fx-5eb520ea1ed081e4",
+  "drawn": [
+    false
+  ],
+  "law_id": "kernel.reuse_fail_closed",
+  "law_version": 1,
+  "note": "S10 at 80065fed reuses a cached PASS whose law_id does not match the requested law"
+}
