@@ -351,6 +351,38 @@ export component FrappeFormView inherits Rectangle {
                 description: root.banner-text != "" ? root.banner-text : "Open a document from the list, or create a new one.";
                 icon: @image-url("icons/file-text.svg");
             }
+            if root.dashboard-links.length > 0: Rectangle {
+                x: 0px; y: root.dashboard-border-y - root.content-top; width: root.layout-width; height: 1px; background: Theme.border;
+            }
+            for group in root.dashboard-groups: Text {
+                x: group.x; y: group.y - root.content-top; width: group.width; height: 24px; text: group.label;
+                color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-12; font-weight: Theme.font-weight-semibold;
+                vertical-alignment: center; overflow: elide;
+            }
+            for link in root.dashboard-links: Rectangle {
+                x: link.x; y: link.y - root.content-top; width: link.width; height: link.height;
+                border-radius: Theme.radius-md; background: Theme.surface-muted; border-width: 1px; border-color: Theme.border;
+                Text {
+                    x: Theme.spacing-2; y: 5px; width: parent.width - Theme.spacing-4 - (link.show-add ? 24px : 0px); height: parent.height - 10px;
+                    text: link.text; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-12; wrap: word-wrap; overflow: elide;
+                }
+                if link.show-add: Text {
+                    x: parent.width - 24px; width: 20px; height: parent.height; text: "+"; color: Theme.text-muted;
+                    font-family: Theme.font-family; font-size: Theme.font-size-14; horizontal-alignment: center; vertical-alignment: center;
+                }
+            }
+            for month in root.heatmap-months: Text {
+                x: month.x; y: month.y - root.content-top; width: 42px; height: 14px; text: month.label;
+                color: Theme.text-subtle; font-family: Theme.font-family; font-size: Theme.font-size-11; overflow: elide;
+            }
+            for cell in root.heatmap-cells: Rectangle {
+                x: cell.x; y: cell.y - root.content-top; width: 9px; height: 9px; border-radius: 2px;
+                background: cell.level == 0 ? Theme.heatmap-level-0 : cell.level == 1 ? Theme.heatmap-level-1 : cell.level == 2 ? Theme.heatmap-level-2 : cell.level == 3 ? Theme.heatmap-level-3 : Theme.heatmap-level-4;
+            }
+            if root.heatmap-message != "": Text {
+                x: 0px; y: root.heatmap-message-y - root.content-top; width: root.layout-width; height: 18px; text: root.heatmap-message;
+                color: Theme.text-subtle; font-family: Theme.font-family; font-size: Theme.font-size-11; overflow: elide;
+            }
             for section-break in root.section-breaks: Rectangle {
                 x: max(0px, section-break.x); y: section-break.y - root.content-top; width: min(root.layout-width, section-break.width); height: 1px; background: Theme.border;
             }
