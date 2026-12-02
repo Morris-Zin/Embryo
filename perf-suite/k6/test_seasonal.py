@@ -212,7 +212,10 @@ def scheduled_test_starts(segment, regular_count, contention_count):
 
 def completions_for(starts):
     return [
-        complete_event(event["client_voucher_id"], "V-" + str(index), event["type"], event["line_count"], event["phase"])
+        dict(
+            complete_event(event["client_voucher_id"], "V-" + str(index), event["type"], event["line_count"], event["phase"]),
+            segment=event["segment"],
+        )
         for index, event in enumerate(starts)
     ]
 
@@ -504,6 +507,42 @@ class SeasonalEvaluatorTests(unittest.TestCase):
         self.assertEqual(gate.status, "FAIL")
         self.assertIn("unaccounted", gate.detail + gate.observed)
 
+    def test_offered_accounting_binds_each_terminal_to_its_scheduled_start(self):
+        segments = [schedule_test_segment(), schedule_test_segment("overload_1", scale_num=2)]
+        starts = scheduled_test_starts(segments[0], 88, 1) + scheduled_test_starts(segments[1], 176, 2)
+        outcomes = completions_for(starts)
+        config = {"run_prefix": "K6S-test-", "phases": segments}
+        core, second = outcomes[:2]
+        overload = next(event for event in outcomes if event["phase"] == "overload")
+        overload_rejection = dict(overload, event="voucher_reject", status=429)
+        outcomes[outcomes.index(overload)] = overload_rejection
+
+        def accounting(raw_events):
+            decision = evaluate_seasonal.evaluate_events(
+                [{"event": "config", "config": config}, *raw_events], {"metrics": {}},
+            )
+            return next(gate for gate in decision["gates"] if gate["name"].startswith("Offered/started"))
+
+        self.assertEqual(accounting(starts + outcomes)["status"], "PASS")
+        for changed_starts, changed_outcomes, expected_detail in (
+            (starts, outcomes + [core], "2 terminal outcomes"),
+            (starts, [dict(core, client_voucher_id="orphan"), *outcomes[1:]], "has no voucher_start"),
+            (starts, [dict(second, event="voucher_reject"), *outcomes[1:]], "2 terminal outcomes"),
+            (starts, [dict(core, event="voucher_unknown", phase="overload"), *outcomes[1:]], "disagrees"),
+            (
+                [dict(starts[0], phase="overload"), *starts[1:]],
+                [dict(core, event="voucher_unknown", phase="overload"), *outcomes[1:]],
+                "invalid phase",
+            ),
+            (starts, [dict(core, segment="overload_1"), *outcomes[1:]], "segment"),
+            (starts, [dict(core, type="transfer"), *outcomes[1:]], "type"),
+            (starts, [dict(core, line_count=50), *outcomes[1:]], "line_count"),
+        ):
+            with self.subTest(expected_detail=expected_detail):
+                gate = accounting(changed_starts + changed_outcomes)
+                self.assertEqual(gate["status"], "FAIL", gate)
+                self.assertIn(expected_detail, gate["detail"])
+
     def test_endpoint_boundary_iteration_counts_match_integer_schedule_candidates(self):
         segment = schedule_test_segment()
         config = {"run_prefix": "K6S-test-", "phases": [segment]}
@@ -532,6 +571,7 @@ class SeasonalEvaluatorTests(unittest.TestCase):
         outcomes[0] = unknown_event(
             first["client_voucher_id"], first["type"], first["line_count"], first["phase"], "permission-aware lookup missing"
         )
+        outcomes[0]["segment"] = first["segment"]
         events = events_bundle(starts + outcomes, {"run_prefix": "K6S-test-", "phases": [segment]})
         gate, _rows = evaluate_seasonal.offered_counts_gate(events, {"metrics": {}})
         self.assertEqual(gate.status, "PASS", gate)

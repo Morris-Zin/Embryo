@@ -603,6 +603,50 @@ def arrival_schedule_matches(events):
     return [match_integer_arrival_schedule(events, segment) for segment in segments]
 
 
+def voucher_outcome_problems(raw_events, phases):
+    phase_by_segment = {
+        segment["name"]: segment["name"] if segment["name"] in CORE_PHASES else segment.get("phase")
+        for segment in phases
+    }
+    starts = {}
+    terminals = defaultdict(list)
+    problems = []
+    for event in raw_events:
+        kind = event.get("event")
+        if kind not in {"voucher_start", "voucher_complete", "voucher_reject", "voucher_unknown"}:
+            continue
+        client_id = event.get("client_voucher_id")
+        if not isinstance(client_id, str) or not client_id.strip():
+            problems.append(f"{kind} has no client voucher identity")
+            continue
+        if kind == "voucher_start":
+            if client_id in starts:
+                problems.append(f"duplicate voucher_start for {client_id}")
+            starts[client_id] = event
+            segment = event.get("segment")
+            expected_phase = phase_by_segment.get(segment)
+            if not expected_phase or event.get("phase") != expected_phase:
+                problems.append(f"voucher_start {client_id} has invalid phase for segment {segment!r}")
+        else:
+            terminals[client_id].append(event)
+
+    for client_id, start in starts.items():
+        outcomes = terminals.get(client_id, [])
+        if len(outcomes) != 1:
+            problems.append(f"{client_id} has {len(outcomes)} terminal outcomes; expected exactly one")
+            continue
+        mismatched_fields = [
+            field for field in ("phase", "segment", "type", "line_count")
+            if outcomes[0].get(field) != start.get(field)
+        ]
+        if mismatched_fields:
+            problems.append(f"terminal outcome for {client_id} disagrees with its voucher_start on {', '.join(mismatched_fields)}")
+    for client_id in terminals:
+        if client_id not in starts:
+            problems.append(f"terminal outcome for {client_id} has no voucher_start")
+    return problems
+
+
 def offered_counts_gate(events, summary):
     config = events["config"]
     phases = config.get("phases") or []
@@ -639,6 +683,7 @@ def offered_counts_gate(events, summary):
     dropped = metric_count(summary, "dropped_iterations")
     if dropped:
         mismatches.append(f"k6 reported {int(dropped)} dropped iterations; the generator must not drop offered load")
+    mismatches.extend(voucher_outcome_problems(events["events"], phases))
     unknown = events.get("unknown", {})
     unaccounted = len(events["started"]) - len(events["completed"]) - len(events["rejected"]) - len(unknown)
     if unaccounted:
@@ -652,7 +697,7 @@ def offered_counts_gate(events, summary):
         "Offered/started/completed/rejected/dropped accounting",
         "PASS" if not mismatches else "FAIL",
         observed,
-        "started events exactly match one endpoint-bounded integer schedule; started = completed + rejected + unknown; dropped = 0",
+        "started events exactly match one endpoint-bounded integer schedule; one matching terminal outcome per start; dropped = 0",
         "; ".join(mismatches[:12]),
     ), rows
 
