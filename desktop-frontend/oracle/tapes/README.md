@@ -39,18 +39,32 @@ python desktop-frontend/oracle/tapes/replay.py --corpus C:/scratch/oracle-corpus
 ```
 
 Use `--renderer software` for a build that ships only Slint's software renderer.
-Skia is the default. The native executable must expose Slint MCP and accept Desk
-route launch arguments. The runner starts and stops only its own processes.
+Skia is the default. The executable must expose Slint MCP. Each launch seeds the recorded
+viewport in an isolated state directory. The runner starts and stops its own processes.
 Each worker has a separate localhost replay endpoint and native MCP session.
 No browser, live server, credentials file, or stack lease is used in replay.
 
-`report.json` includes ordered per-step Frappe API request differences,
-route/breadcrumb/title/feedback differences, SSIM where called for by a scenario,
-and the full native HTTP log. The local login and session bootstrap use actual
-recorded responses in a separately marked lane. Unmatched calls return HTTP 404
-and appear in the report. The HTTP matcher never forwards writes. The existing
-live differential still provides actual persistence readback. Replay checks the
-write request and the UI response to the captured result.
+`report.json` includes ordered per-step application writes, read counts, the
+shared E2E assertions, SSIM for visual scenarios, and the native HTTP log.
+Route, breadcrumb, title and feedback snapshots provide diagnostics alongside
+the explicit scenario assertions. Independent reads can occur in any order.
+Web Desk's user-settings and route-history housekeeping are excluded from the
+application write comparison.
+
+Use a disposable copy of the corpus to record native-only reads from a live
+oracle. Supply an absolute credentials file path.
+
+```powershell
+python desktop-frontend/oracle/tapes/replay.py --corpus C:/scratch/oracle-corpus --out C:/scratch/oracle-fill --native-exe $env:TAPE_NATIVE_EXE --renderer software --record-on-miss $env:TAPE_CREDENTIALS --oracle-url http://127.0.0.1:18087
+```
+
+The recorder forwards allowlisted reads using its own oracle session and
+persists their redacted responses in each tape's `native_extra` section. Each
+missing key is recorded once. Web responses and matched web writes remain the
+parity reference. Replay projects saved Item documents and added or deleted
+comments into the native read shapes after the corresponding web write matches.
+Live differential E2E still checks database persistence. Offline misses return
+HTTP 404. Native-only read counts and misses are diagnostic metrics.
 
 For a single-step HTTP probe, use `replay_server.py --corpus DIR --scenario NAME
 --step N`. It prints the local URL and logs requests on shutdown.
@@ -58,7 +72,11 @@ For a single-step HTTP probe, use `replay_server.py --corpus DIR --scenario NAME
 ## CI and freshness
 
 PRs run the impact-selected replay. Pushes to the desktop integration branch and
-main select the whole matrix. The offline gate first uses the committed corpus in
+main select the whole matrix and publish a revision-keyed baseline artifact.
+The PR gate fails when a base PASS becomes FAIL or BLOCKED, or when a scenario
+adds an unmatched write occurrence. It prints improvements. If the exact base
+artifact is unavailable, the job replays the base executable with the current
+harness and corpus. The offline gate first uses the committed corpus in
 `desktop-frontend/oracle/tapes/corpus/`; the scheduled freshness artifact is only a
 fallback. Before replay, CI compares the corpus oracle tuple with repository variables
 `KHITMEE_ORACLE_ERPNEXT_VERSION`, `KHITMEE_ORACLE_FRAPPE_VERSION`, and
@@ -77,7 +95,9 @@ snapshot digest when the site is refreshed. Set `KHITMEE_ORACLE_URL`,
 environment. Reserve that oracle for the freshness job.
 
 The job records when versions, the seeded snapshot, or scenario definitions
-change. It reports changed tape sections, republishes the complete synthetic
+change or a tape lacks the native read section. Account Tree recording waits for
+a visible tree node and tracks unfinished account balances and session wizard
+requests as background traffic. The job reports changed tape sections, republishes the complete synthetic
 baseline for offline CI, and runs the existing live web/native differential
 nightly. A missing baseline fails the offline job with a setup error.
 

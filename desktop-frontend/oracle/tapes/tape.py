@@ -1,6 +1,8 @@
 """Shared Oracle Tape request keys, redaction, and content-addressed storage."""
 
 import hashlib
+from decimal import Decimal
+from html import unescape
 import json
 from pathlib import Path
 import re
@@ -22,6 +24,52 @@ SECRET_FIELD = re.compile(
 )
 SESSION_ARGUMENTS = {"csrftoken", "xfrappecsrftoken", "xcsrftoken", "sid", "sessionid", "sessiontoken"}
 TIMESTAMP_ARGUMENTS = {"creation", "modified", "modifiedon", "timestamp", "ts"}
+READ_RPC = frozenset("""
+frappe.auth.get_logged_user
+frappe.client.get
+frappe.client.get_list
+frappe.client.get_value
+frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values
+frappe.defaults.get_user_default
+frappe.desk.desktop.get_desktop_page
+frappe.desk.desktop.get_workspace_sidebar_items
+frappe.desk.calendar.get_events
+frappe.desk.doctype.dashboard_chart.dashboard_chart.get
+frappe.desk.doctype.kanban_board.kanban_board.get_kanban_board_data
+frappe.desk.doctype.kanban_board.kanban_board.get_kanban_boards
+frappe.desk.doctype.kanban_board.kanban_board.get_kanban_column_page
+frappe.desk.doctype.notification_log.notification_log.get_notification_logs
+frappe.desk.doctype.number_card.number_card.get_percentage_difference
+frappe.desk.doctype.number_card.number_card.get_result
+frappe.desk.doctype.tag.tag.get_tags
+frappe.desk.form.assign_to.get
+frappe.desk.form.load.getdoc
+frappe.desk.form.load.getdoctype
+frappe.desk.form.load.get_docinfo
+frappe.desk.form.linked_with.get_linked_docs
+frappe.desk.form.linked_with.get_linked_doctypes
+frappe.desk.listview.get_list_settings
+frappe.desk.notifications.get_open_count
+frappe.desk.query_report.get_script
+frappe.desk.reportview.get
+frappe.desk.reportview.get_count
+frappe.desk.reportview.get_list
+frappe.desk.search.search_link
+frappe.desk.treeview.get_children
+frappe.model.utils.user_settings.get
+frappe.www.printview.get_html_and_style
+erpnext.accounts.utils.get_account_balances_coa
+erpnext.accounts.utils.get_fiscal_year
+erpnext.accounts.doctype.account.account.get_children
+erpnext.stock.doctype.warehouse.warehouse.get_children
+""".split())
+CLIENT_BOOKKEEPING = {
+    "/api/method/frappe.model.utils.user_settings.save",
+    "/api/method/frappe.desk.doctype.route_history.route_history.deferred_insert",
+}
+FIXTURE_SUFFIX = re.compile(r"(?i)\be2e-(?:tape-)?[0-9a-f]{12}\b")
+QUILL_PLAIN = re.compile(r'<div class="ql-editor read-mode"><p>([^<>]*)</p></div>')
+SAVEDOCS = "/api/method/frappe.desk.form.save.savedocs"
 RANDOM_ARGUMENTS = {
     "clientid", "clientvoucherid", "idempotencykey", "idempotentkey", "nonce", "requestid",
     "transactionid", "uuid",
@@ -119,6 +167,82 @@ def read_method(method, path):
         return method
     leaf = path.rsplit(".", 1)[-1]
     return "READ" if leaf.startswith(("get", "list", "search")) else method
+
+
+def read_request(key):
+    path = key["path"]
+    if path.startswith("/api/method/"):
+        rpc = path.removeprefix("/api/method/")
+        return (key["method"] in {"GET", "POST", "READ"}
+                and rpc in READ_RPC | {
+                    "frappe.desk.query_report.run",
+                    "frappe.desk.doctype.tag.tag.get_tags_list_for_awesomebar",
+                    "frappe.desk.desk_page.getpage",
+                    "frappe.desk.link_preview.get_preview_data",
+                    "erpnext.stock.doctype.item.item.get_item_prices",
+                    "erpnext.stock.doctype.inventory_dimension.inventory_dimension.get_inventory_dimensions",
+                    "erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions",
+                })
+    return key["method"] in {"GET", "HEAD"}
+
+
+def live_read(method, key):
+    """Only explicitly reviewed RPC reads may be sent to the live oracle."""
+    path = key["path"]
+    if path.startswith("/api/method/"):
+        return method in {"GET", "POST"} and path.removeprefix("/api/method/") in READ_RPC
+    return method == "GET" and (path in {"/app", "/desk", "/desktop"}
+                                or path.startswith("/api/resource/")
+                                or path.startswith(("/assets/frappe/icons/", "/assets/erpnext/icons/")))
+
+
+def match_key(key, fixture_id=None):
+    """Apply matching rules to both legacy tape keys and incoming requests."""
+    path = key["path"]
+    args = dict(key["args"])
+    if path == "/api/method/frappe.desk.form.load.getdoctype":
+        # Omitting with_parent and passing an explicit false value are equivalent.
+        if args.get("with_parent") in ("0", "false", ""):
+            del args["with_parent"]
+    if path == "/api/method/frappe.desk.query_report.run":
+        key = {**key, "method": "READ"}
+    if path == SAVEDOCS and isinstance(args.get("doc"), dict):
+        args["doc"] = normalize_saved_doc(args["doc"])
+    return {**key, "path": normalize_fixture_suffix(path, fixture_id),
+            "args": normalize_fixture_suffix(args, fixture_id)}
+
+
+def normalize_saved_doc(doc):
+    fields = {key: value for key, value in doc.items()
+              if value is not None and key not in {"__onload", "__last_sync_on"}}
+    if FIXTURE_SUFFIX.fullmatch(str(fields.get("parent", ""))) and fields.get("parentfield"):
+        if re.fullmatch(r"[a-z0-9]{10}", str(fields.get("name", ""))):
+            fields["name"] = "[child-row]"
+    description = fields.get("description")
+    if isinstance(description, str) and (match := QUILL_PLAIN.fullmatch(description)):
+        fields["description"] = unescape(match[1]).rstrip()
+    for key, value in fields.items():
+        if isinstance(value, list) and all(isinstance(item, dict) for item in value):
+            fields[key] = [normalize_saved_doc(item) for item in value]
+        elif type(value) in {int, float}:
+            # Frappe's web form serializes document numbers as strings.
+            fields[key] = format(Decimal(str(value)).normalize(), "f")
+    return fields
+
+
+def normalize_fixture_suffix(value, fixture_id=None):
+    if isinstance(value, dict):
+        return {key: normalize_fixture_suffix(item, fixture_id) for key, item in value.items()}
+    if isinstance(value, list):
+        return [normalize_fixture_suffix(item, fixture_id) for item in value]
+    if isinstance(value, str):
+        def replace(match):
+            prefix, suffix = match[0][:-12], match[0][-12:]
+            if fixture_id is None or fixture_id.casefold() == suffix.casefold():
+                return prefix.lower() + "[fixture]"
+            return match[0]
+        return FIXTURE_SUFFIX.sub(replace, value)
+    return value
 
 
 def request_key(method, url, body=b"", content_type="", secrets=()):

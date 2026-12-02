@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 import time
 from urllib.parse import urlsplit
 
-from tape import SCHEMA, Store, canonical_json, digest, redact, request_key, response_body
+from tape import SCHEMA, Store, canonical_json, digest, read_request, redact, request_key, response_body
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "e2e"))
@@ -29,6 +29,11 @@ SESSION_USER = "/api/method/frappe.auth.get_logged_user"
 FEEDBACK = {"Not Saved", "Saved", "Assigned", "Comment added", "Tag added"}
 SAFE_HEADERS = {"content-type", "location", "content-language"}
 DESK_PAGES = {"/app/desktop", "/app/modules", "/app/user-profile"}
+ACCOUNT_BALANCES = "/api/method/erpnext.accounts.utils.get_account_balances_coa"
+SESSION_WIZARD_READS = {
+    "/api/method/frappe.desk.page.setup_wizard.setup_wizard.load_user_details",
+    "/api/method/frappe.desk.page.setup_wizard.setup_wizard.load_languages",
+}
 LONG_ORACLE_REQUEST_MS = 295000
 NETWORK_SETTLE_TIMEOUT = 300
 
@@ -94,7 +99,7 @@ class RecordingBench(Bench):
 
 
 class Traffic:
-    def __init__(self, page, url, store, secrets):
+    def __init__(self, page, url, store, secrets, *, account_tree=False):
         self.page = page
         parsed = urlsplit(url)
         self.origin = (parsed.scheme, parsed.hostname, parsed.port)
@@ -102,9 +107,12 @@ class Traffic:
         self.secrets = secrets
         self.rows = []
         self.pending = {}
+        self.responses = {}
         self.errors = []
+        self.account_tree = account_tree
         self.last_change = time.monotonic()
         page.on("request", self.start)
+        page.on("response", self.response)
         page.on("requestfinished", self.finish)
         page.on("requestfailed", self.fail)
 
@@ -121,59 +129,89 @@ class Traffic:
         self.rows.append(row)
         self.pending[request] = row
 
+    def response(self, response):
+        request = response.request
+        if request in self.pending:
+            self.responses[request] = response
+
     def finish(self, request):
-        row = self.pending.get(request)
+        row = self.pending.pop(request, None)
         if row is None:
             return
-        # Playwright event handlers run inside the browser event loop. Waiting
-        # for a response body there can deadlock recording, especially for
-        # streamed or large responses, so retain the response object and read it
-        # after network settlement instead.
-        try:
-            response = request.response()
-            if response.status == 429:
-                self.errors.append("Desk recording exhausted HTTP 429 retries")
-                return
-            headers = {key: value for key, value in response.headers.items() if key in SAFE_HEADERS}
-            row["response_capture"] = (response, redact(headers, self.secrets))
-        except Exception as error:
-            self.errors.append(f"Could not capture HTTP response at {row['request']['path']} "
-                               f"({type(error).__name__})")
-        finally:
-            self.pending.pop(request, None)
-            self.last_change = time.monotonic()
+        row["response_capture"] = self.responses.pop(request, None)
+        self.last_change = time.monotonic()
 
     def fail(self, request):
         row = self.pending.pop(request, None)
+        self.responses.pop(request, None)
         if row is not None:
             row["failure"] = "browser request failed"
             self.last_change = time.monotonic()
 
     def settle(self, timeout=25):
         deadline = time.monotonic() + timeout
-        while any(not urlsplit(request.url).path.startswith("/socket.io/") for request in self.pending) or (
+        while any(not self.background(request) for request in self.pending) or (
             time.monotonic() - self.last_change < 0.18
         ):
             if time.monotonic() >= deadline:
+                if self.account_tree and all(self.background(request, allow_tree_reads=True)
+                                             for request in self.pending):
+                    return
                 paths = ", ".join(row["request"]["path"] for row in self.pending.values())
                 raise RuntimeError(f"Desk network did not settle: {paths}")
             self.page.wait_for_timeout(50)
 
+    def background(self, request, allow_tree_reads=False):
+        path = urlsplit(request.url).path
+        return (path.startswith("/socket.io/") or path == ACCOUNT_BALANCES or path in SESSION_WIZARD_READS
+                or allow_tree_reads and read_request(self.pending[request]["request"]))
+
     def drain(self):
         rows, self.rows = self.rows, []
+        for request, row in list(self.pending.items()):
+            if self.background(request, allow_tree_reads=self.account_tree):
+                row["pending"] = True
+                del self.pending[request]
+                self.responses.pop(request, None)
         for row in rows:
             capture = row.pop("response_capture", None)
             if capture is None:
                 continue
-            response, headers = capture
+            if row["request"]["path"].startswith("/socket.io/"):
+                row["background"] = True
+                continue
+            media = ""
+            tree_read = self.account_tree and (read_request(row["request"])
+                                               or row["request"]["path"] in SESSION_WIZARD_READS)
+            if capture.status == 429:
+                if tree_read:
+                    row["failure"] = "tree read was rate limited"
+                else:
+                    self.errors.append("Desk recording exhausted HTTP 429 retries")
+                continue
             try:
+                response = capture
+                headers = redact(
+                    {key: value for key, value in response.headers.items() if key in SAFE_HEADERS}, self.secrets,
+                )
                 media = headers.get("content-type", "")
+                if self.account_tree and media.startswith("text/html"):
+                    row["navigation"] = "HTML captured in bootstrap"
+                    continue
                 body = b"" if 300 <= response.status < 400 or response.status == 204 else response.body()
                 row["response"] = {
                     "status": response.status, "headers": headers,
                     "body": self.store.put("http", response_body(body, media, self.secrets)),
                 }
             except Exception as error:
+                if tree_read:
+                    row["failure"] = "browser response body unavailable"
+                    continue
+                if row["request"]["method"] == "GET" and media.startswith("text/html"):
+                    # Chromium can evict an earlier navigation body after a
+                    # redirect. Boot HTML is captured separately by Bench.
+                    row["failure"] = "browser navigation body unavailable"
+                    continue
                 self.errors.append(f"Could not capture HTTP response at {row['request']['path']} "
                                    f"({type(error).__name__})")
         if self.errors:
@@ -259,13 +297,19 @@ def record_scenario(web, bench, credentials, scenario, oracle, store, bootstrap,
         driver = web.driver(credentials, context, VIEWPORT)
         cleanup.callback(driver.close)
         driver.page.add_init_script(path=INSPECT)
-        traffic = Traffic(driver.page, credentials.url, store, secrets)
+        account_tree = scenario["name"] == "oracle_app_account_view_tree"
+        traffic = Traffic(driver.page, credentials.url, store, secrets, account_tree=account_tree)
+        settle_timeout = 30 if account_tree else NETWORK_SETTLE_TIMEOUT
 
-        # The shared driver retries method calls. Extend the same admission
-        # handling to document navigations and REST requests.
-        long_account_tree = r"api/method/erpnext\.accounts\.utils\.get_account_balances_coa"
-        oracle_routes = re.escape(credentials.url) + rf"/(?:app|desk|api/resource|{long_account_tree})(?:/|\?|$)"
-        driver.page.route(re.compile(oracle_routes), lambda route: retry_busy_request(driver, route))
+        # Account Tree loads many documents concurrently. Let Chromium own that
+        # fan-out instead of nesting synchronous fetches inside route handlers.
+        if account_tree:
+            driver.page.unroute(credentials.url + "/api/method/**")
+        else:
+            # The shared driver retries RPCs. Extend the same admission
+            # handling to document navigations and REST requests.
+            oracle_routes = re.escape(credentials.url) + r"/(?:app|desk|api/resource)(?:/|\?|$)"
+            driver.page.route(re.compile(oracle_routes), lambda route: retry_busy_request(driver, route))
         rows = []
         state = {}
         for index, raw in enumerate(scenario["steps"], 1):
@@ -273,7 +317,9 @@ def record_scenario(web, bench, credentials, scenario, oracle, store, bootstrap,
             if "action" in step:
                 before = driver.dom_snapshot()
                 perform_action(driver, step)
-                traffic.settle(timeout=NETWORK_SETTLE_TIMEOUT)
+                if account_tree and step["action"] == "open_route":
+                    driver.page.locator(".tree-node:visible").first.wait_for(timeout=20000)
+                traffic.settle(timeout=settle_timeout)
                 state["dom_delta"] = dom_delta(before, driver.dom_snapshot())
             elif step["assert"] != "ssim_vs_web":
                 passed, _, _ = check_step(driver, bench, context, step, 7, state)
@@ -281,7 +327,7 @@ def record_scenario(web, bench, credentials, scenario, oracle, store, bootstrap,
                     raise RuntimeError(f"Web assertion failed at step {index} ({step['assert']})")
             outcome = snapshot(driver, feedback)
             image = capture(driver, step, store, Path(scratch), str(index))
-            traffic.settle(timeout=NETWORK_SETTLE_TIMEOUT)
+            traffic.settle(timeout=settle_timeout)
             rows.append({"step": step, "outcome": redact(outcome, secrets), "image": image,
                          "traffic": traffic.drain()})
         return store.put("tape", canonical_json({

@@ -8,9 +8,13 @@ import json
 from pathlib import Path
 from threading import Lock, Thread
 import time
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
-from tape import Store, canonical_json, request_key
+from tape import SAVEDOCS, Store, canonical_json, match_key, normalize_fixture_suffix, read_request, request_key
+
+
+ADD_COMMENT = "/api/method/frappe.desk.form.utils.add_comment"
+DELETE_DOC = "/api/method/frappe.client.delete"
 
 LOGIN = "/api/method/login"
 REPLAY_PASSWORD = "oracle-tape-replay"
@@ -26,9 +30,10 @@ def business_request(key):
 
 
 class Replay:
-    def __init__(self, store, tape):
+    def __init__(self, store, tape, record_miss=None):
         self.store = store
         self.tape = tape
+        self.fixture_id = tape.get("context", {}).get("document", "").rsplit("-", 1)[-1]
         self.lock = Lock()
         self.log = []
         self.last_request = 0.0
@@ -36,18 +41,31 @@ class Replay:
         self.bootstrap_enabled = False
         self.active = {}
         self.reads = {}
-        self.bootstrap = {canonical_json(row["request"]): row["response"]
+        self.saved_docs = {}
+        self.comments = {}
+        self.record_miss = record_miss
+        self.extra = {
+            canonical_json(match_key(row["request"], self.fixture_id)): row
+            for row in tape.get("native_extra", [])
+            if read_request(row["request"])
+        }
+        self.bootstrap = {canonical_json(match_key(row["request"], self.fixture_id)): row["response"]
                           for row in tape["bootstrap"]}
 
     def begin(self, index, bootstrap=False):
         with self.lock:
+            for prior in range(self.step if self.step is not None else 0, index):
+                for row in self.tape["steps"][prior]["traffic"]:
+                    request = row["request"]
+                    if "response" in row and not row.get("external") and read_request(request):
+                        self.reads[canonical_json(match_key(request, self.fixture_id))] = row["response"]
             self.step = index
             self.bootstrap_enabled = bootstrap
             self.last_request = time.monotonic()
             self.active = defaultdict(deque)
             for row in self.tape["steps"][index]["traffic"]:
                 if "response" in row and not row.get("external"):
-                    key = canonical_json(row["request"])
+                    key = canonical_json(match_key(row["request"], self.fixture_id))
                     self.active[key].append(row["response"])
 
     def idle(self, seconds=0.18, timeout=2):
@@ -63,22 +81,42 @@ class Replay:
         with self.lock:
             return [dict(row) for row in self.log if index is None or row["step"] == index]
 
-    def dispatch(self, key):
+    def dispatch(self, key, wire=None):
+        key = match_key(key, self.fixture_id)
         identity = canonical_json(key)
         with self.lock:
             self.last_request = time.monotonic()
             response = None
-            if self.bootstrap_enabled and identity in self.bootstrap:
+            is_read = read_request(key)
+            if (self.bootstrap_enabled or is_read) and identity in self.bootstrap:
                 response, match = self.bootstrap[identity], "bootstrap"
             elif self.active.get(identity):
                 response, match = self.active[identity].popleft(), "step"
-                if key["method"] in {"GET", "HEAD", "READ"}:
+                if is_read:
                     self.reads[identity] = response
-            elif key["method"] in {"GET", "HEAD", "READ"} and identity in self.reads:
+            elif is_read and identity in self.reads:
                 response, match = self.reads[identity], "repeated_read"
+            elif is_read and identity in self.extra:
+                response, match = self.extra[identity]["response"], "native_extra"
+            elif is_read and (document := self.saved_resource(key)) is not None:
+                result = 200, {"content-type": "application/json"}, canonical_json({"data": document})
+                self.log.append({"step": self.step, "request": key, "match": "write_readback"})
+                return result
             else:
                 match = "unmatched"
+                if is_read and self.record_miss is not None and wire is not None:
+                    response = self.record_miss(key, *wire)
+                    if response is not None:
+                        self.extra[identity] = {"request": key, "response": response}
+                        match = "native_extra"
             self.log.append({"step": self.step, "request": key, "match": match})
+            self.last_request = time.monotonic()
+            if response is not None:
+                body = self.store.read("http", response["body"])
+                if match == "step" and not is_read and 200 <= response["status"] < 300:
+                    self.apply_write(key, body)
+                if match == "native_extra":
+                    body = self.project_read(key, body)
         if response is None:
             return 404, {"Content-Type": "application/json"}, canonical_json({
                 "exc_type": "OracleTapeMiss", "message": "No recorded response for this request",
@@ -91,7 +129,48 @@ class Replay:
             # Recorded redirects must never send the native app to a live server.
             headers["location"] = "/" + parsed.path.lstrip("/") + (
                 "?" + parsed.query if parsed.query else "")
-        return response["status"], headers, self.store.read("http", response["body"])
+        return response["status"], headers, body
+
+    def apply_write(self, key, body):
+        path, args = key["path"], key["args"]
+        if path == SAVEDOCS:
+            for doc in json.loads(body).get("docs", []):
+                self.saved_docs[doc["doctype"], normalize_fixture_suffix(doc["name"], self.fixture_id)] = doc
+        elif path == ADD_COMMENT:
+            comment = json.loads(body).get("message")
+            if isinstance(comment, dict):
+                self.comments[comment["name"]] = comment
+        elif path == DELETE_DOC and args.get("doctype") == "Comment":
+            self.comments[args["name"]] = None
+
+    def project_read(self, key, body):
+        path, args = key["path"], key["args"]
+        if (document := self.saved_resource(key)) is not None:
+            return canonical_json({"data": document})
+        if path == "/api/method/frappe.client.get_list" and args.get("doctype") == "Comment" and self.comments:
+            filters = args.get("filters", {})
+            if isinstance(filters, dict):
+                items = json.loads(body)
+                if not isinstance(items.get("message"), list):
+                    return body
+                added = [comment for comment in reversed(self.comments.values()) if comment
+                         and all(normalize_fixture_suffix(comment.get(field), self.fixture_id) == value
+                                 for field, value in filters.items())]
+                existing = [comment for comment in items["message"] if comment["name"] not in self.comments]
+                limit = int(args.get("limit_page_length", len(added) + len(existing)))
+                items["message"] = (added + existing)[:limit or None]
+                return canonical_json(items)
+        return body
+
+    def saved_resource(self, key):
+        path = key["path"]
+        if path.startswith("/api/resource/Comment/"):
+            return self.comments.get(path.removeprefix("/api/resource/Comment/"))
+        if path.startswith("/api/resource/"):
+            for (doctype, name), doc in self.saved_docs.items():
+                if path == "/api/resource/" + quote(doctype, safe="") + "/" + name:
+                    return doc
+        return None
 
 
 class ReplayHandler(BaseHTTPRequestHandler):
@@ -115,9 +194,12 @@ class ReplayHandler(BaseHTTPRequestHandler):
         if not 0 <= length <= 32 * 1024 * 1024 or self.headers.get("Transfer-Encoding"):
             self.send_error(413)
             return
-        key = request_key(self.command, self.path, self.rfile.read(length),
-                          self.headers.get("Content-Type", ""), (REPLAY_PASSWORD, SID))
-        status, headers, body = self.server.replay.dispatch(key)
+        body = self.rfile.read(length)
+        content_type = self.headers.get("Content-Type", "")
+        key = request_key(self.command, self.path, body, content_type, (REPLAY_PASSWORD, SID))
+        status, headers, body = self.server.replay.dispatch(
+            key, (self.command, self.path, body, content_type),
+        )
         self.send_response(status)
         for name, value in headers.items():
             if name.lower() in {"location", "content-type", "content-language", "set-cookie"}:

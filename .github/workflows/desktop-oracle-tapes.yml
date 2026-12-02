@@ -31,9 +31,13 @@ jobs:
       CARGO_BUILD_JOBS: '2'
       PYTHONUTF8: '1'
       PR_BASE: ${{ github.event.pull_request.base.sha }}
+      PR_BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
       PR_HEAD: ${{ github.event.pull_request.head.sha }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      KHITMEE_ORACLE_ERPNEXT_VERSION: ${{ vars.KHITMEE_ORACLE_ERPNEXT_VERSION }}
+      KHITMEE_ORACLE_FRAPPE_VERSION: ${{ vars.KHITMEE_ORACLE_FRAPPE_VERSION }}
+      KHITMEE_ORACLE_SITE_SHA256: ${{ vars.KHITMEE_ORACLE_SITE_SHA256 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -52,9 +56,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python desktop-frontend/oracle/tapes/ci_artifact.py corpus --default-branch $env:DEFAULT_BRANCH --out corpus
+          if ($LASTEXITCODE -eq 4) { exit 4 }
           if ($LASTEXITCODE -ne 0) {
             throw 'No trusted synthetic tape corpus could be downloaded. Publish a complete baseline from the default branch freshness job.'
           }
+
+      - name: Restore the exact integration baseline
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python desktop-frontend/oracle/tapes/ci_artifact.py baseline --default-branch $env:PR_BASE_BRANCH --head $env:PR_BASE --out tape-baseline
+          if ($LASTEXITCODE -eq 0) {
+            "TAPE_BASELINE=tape-baseline/baseline.json" >> $env:GITHUB_ENV
+          } elseif ($LASTEXITCODE -ne 3) {
+            exit $LASTEXITCODE
+          }
+          exit 0
 
       - name: Reuse the Windows desktop artifact when available
         env:
@@ -76,20 +94,33 @@ jobs:
         if: env.TAPE_EXE == ''
         working-directory: desktop-frontend
         run: |
-          rustup default 1.100.1-x86_64-pc-windows-msvc
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $openssl = Join-Path $env:ProgramFiles OpenSSL
-          if (Test-Path -LiteralPath "$openssl/include/openssl/ssl.h") {
-            $env:OPENSSL_DIR = $openssl
-            $env:OPENSSL_INCLUDE_DIR = "$openssl/include"
-            $env:OPENSSL_LIB_DIR = if (Test-Path -LiteralPath "$openssl/lib/VC/x64/MD/libcrypto.lib") {
-              "$openssl/lib/VC/x64/MD"
-            } else { "$openssl/lib" }
-            "$openssl/bin" >> $env:GITHUB_PATH
-          }
-          ./cargo-msvc.cmd cargo build --locked --profile dev -p khitmee-desktop
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./oracle/tapes/build_ci.ps1
           "TAPE_EXE=$((Resolve-Path 'target/debug/khitmee-desktop.exe').Path)" >> $env:GITHUB_ENV
+
+      - name: Reuse the integration desktop artifact
+        if: github.event_name == 'pull_request' && env.TAPE_BASELINE == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python desktop-frontend/oracle/tapes/ci_artifact.py desktop --head $env:PR_BASE --out tape-base-build
+          if ($LASTEXITCODE -eq 0) {
+            "TAPE_BASE_EXE=$((Resolve-Path 'tape-base-build/khitmee-desktop.exe').Path)" >> $env:GITHUB_ENV
+          }
+          exit 0
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: github.event_name == 'pull_request' && env.TAPE_BASELINE == '' && env.TAPE_BASE_EXE == ''
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: tape-base-source
+          persist-credentials: false
+
+      - name: Build the integration dev fallback
+        if: github.event_name == 'pull_request' && env.TAPE_BASELINE == '' && env.TAPE_BASE_EXE == ''
+        working-directory: tape-base-source/desktop-frontend
+        run: |
+          ../../desktop-frontend/oracle/tapes/build_ci.ps1
+          "TAPE_BASE_EXE=$((Resolve-Path 'target/debug/khitmee-desktop.exe').Path)" >> $env:GITHUB_ENV
 
       - name: Replay selected Desk scenarios
         run: |
@@ -97,8 +128,31 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $selection = @()
           if ($env:PR_BASE) { $selection = @('--base', $env:PR_BASE) }
+          if ($env:PR_BASE -and !$env:TAPE_BASELINE) {
+            Write-Host 'Replaying the exact base revision with the current harness because its baseline artifact is unavailable.'
+            python desktop-frontend/oracle/tapes/replay.py --corpus corpus --out tape-base-results --native-exe $env:TAPE_BASE_EXE --renderer software @selection
+            if ($LASTEXITCODE -notin @(0, 1, 2) -or !(Test-Path 'tape-base-results/report.json')) { exit 2 }
+            $env:TAPE_BASELINE = 'tape-baseline/baseline.json'
+            python desktop-frontend/oracle/tapes/ratchet.py --report tape-base-results/report.json --revision $env:PR_BASE --publish $env:TAPE_BASELINE
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           python desktop-frontend/oracle/tapes/replay.py --corpus corpus --out tape-results --native-exe $env:TAPE_EXE --renderer software @selection
+          if ($LASTEXITCODE -notin @(0, 1, 2) -or !(Test-Path 'tape-results/report.json')) { exit 2 }
+          if ($env:PR_BASE) {
+            python desktop-frontend/oracle/tapes/ratchet.py --report tape-results/report.json --revision $env:PR_HEAD --baseline $env:TAPE_BASELINE --base-revision $env:PR_BASE
+          } else {
+            python desktop-frontend/oracle/tapes/ratchet.py --report tape-results/report.json --revision $env:GITHUB_SHA --publish tape-baseline/baseline.json
+          }
           exit $LASTEXITCODE
+
+      - name: Publish the integration replay baseline
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: oracle-tape-baseline
+          path: tape-baseline/baseline.json
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Upload replay evidence
         if: always()
@@ -158,6 +212,8 @@ jobs:
             1 {
               python desktop-frontend/oracle/tapes/record.py --out $env:TAPE_FRESH --url $env:KHITMEE_ORACLE_URL --credentials $env:KHITMEE_ORACLE_CREDENTIALS @version
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              python desktop-frontend/oracle/tapes/replay.py --corpus $env:TAPE_FRESH --out "$env:TAPE_FRESH-replay" --native-exe $env:KHITMEE_ORACLE_EXE --renderer software --record-on-miss $env:KHITMEE_ORACLE_CREDENTIALS --oracle-url $env:KHITMEE_ORACLE_URL
+              if ($LASTEXITCODE -notin @(0, 1) -or !(Test-Path "$env:TAPE_FRESH-replay/report.json")) { exit 2 }
               python desktop-frontend/oracle/tapes/freshness.py diff $env:TAPE_PREVIOUS $env:TAPE_FRESH
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }

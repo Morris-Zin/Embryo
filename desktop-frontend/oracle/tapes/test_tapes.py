@@ -14,9 +14,10 @@ from urllib.request import Request, urlopen
 
 from impact import APP, select_scenarios
 from record import LONG_ORACLE_REQUEST_MS, Traffic, optimized_png, retry_busy_request
+from ratchet import compare
 from replay import SCENARIO_DIRS, load_scenarios, request_diff, scenario_archetype
 from replay_server import Replay, serve
-from tape import Store, canonical_json, request_key, response_body
+from tape import Store, canonical_json, live_read, match_key, request_key, response_body
 
 
 JSON = "application/json"
@@ -89,8 +90,50 @@ class NormalizationTests(unittest.TestCase):
         self.assertEqual(response_body(b'frappe.csrf_token = "private";', "text/html"),
                          b'frappe.csrf_token = "[redacted]";')
 
+    def test_metadata_defaults_preserve_explicit_parent_lookup(self):
+        path = "/api/method/frappe.desk.form.load.getdoctype?doctype=Item"
+        self.assertEqual(match_key(request_key("GET", path)), match_key(request_key("GET", path + "&with_parent=0")))
+        self.assertNotEqual(match_key(request_key("GET", path)), match_key(request_key("GET", path + "&with_parent=1")))
+
+    def test_fixture_normalization_preserves_business_values(self):
+        first = match_key(request_key("GET", "/api/resource/Item/E2E-123456abcdef"))
+        second = match_key(request_key("GET", "/api/resource/Item/E2E-123456fedcba"))
+        self.assertEqual(first, second)
+        self.assertNotEqual(first, match_key(request_key("GET", "/api/resource/Item/E2E-fixed")))
+        self.assertNotEqual(first, match_key(request_key("GET", "/api/resource/Item/E2E-123456fedcba"),
+                                             "123456abcdef"))
+
+    def test_live_fill_requires_an_explicit_read_even_for_get(self):
+        for path in ("/api/method/frappe.client.delete", "/api/method/custom.get_and_delete"):
+            for method in ("GET", "POST"):
+                self.assertFalse(live_read(method, request_key(method, path)))
+        path = "/api/method/frappe.desk.form.load.getdoctype"
+        self.assertTrue(live_read("POST", request_key("POST", path)))
+
 
 class RecordingSupportTests(unittest.TestCase):
+    def test_account_tree_can_leave_a_read_pending_but_waits_for_a_write(self):
+        with TemporaryDirectory() as scratch:
+            page = SimpleNamespace(on=lambda *_: None)
+            traffic = Traffic(page, "http://desk.example", Store(scratch), (), account_tree=True)
+
+            class RequestEvent:
+                method = "POST"
+                post_data_buffer = None
+                headers = {}
+
+                def __init__(self, rpc):
+                    self.url = "http://desk.example/api/method/" + rpc
+
+            read = RequestEvent("frappe.desk.form.load.getdoc")
+            write = RequestEvent("frappe.client.delete")
+            traffic.start(read)
+            traffic.start(write)
+            self.assertTrue(traffic.background(read, allow_tree_reads=True))
+            self.assertFalse(traffic.background(write, allow_tree_reads=True))
+            self.assertTrue(traffic.drain()[0]["pending"])
+            self.assertIn(write, traffic.pending)
+
     def test_oracle_method_fetch_allows_long_tree_aggregation(self):
         class Response:
             status = 200
@@ -199,12 +242,67 @@ class ReplayTests(unittest.TestCase):
         self.assertFalse(request_diff([write_key, read_key], replay.requests(1))["passed"])
         self.assertEqual(replay.requests(1)[-1]["match"], "unmatched")
 
-    def test_order_is_reported_even_if_every_request_matched(self):
+    def test_independent_reads_can_be_reordered(self):
         first, second = request_key("GET", "/api/a"), request_key("GET", "/api/b")
         actual = [{"request": key, "match": "step"} for key in (second, first)]
         diff = request_diff([first, second], actual)
-        self.assertFalse(diff["passed"])
+        self.assertTrue(diff["passed"])
         self.assertEqual((diff["missing"], diff["extra"], diff["unmatched"]), ([], [], []))
+
+    def test_hybrid_read_is_cached_and_cannot_satisfy_a_write(self):
+        read = request_key("POST", "/api/method/frappe.client.get_list")
+        write = request_key("POST", "/api/method/frappe.client.delete")
+        recorder = unittest.mock.Mock(return_value=self.response("extra"))
+        tape = {"bootstrap": [], "steps": [{"traffic": [{"request": write, "response": self.response("saved")}]}]}
+        replay = Replay(self.store, tape, recorder)
+        replay.begin(0)
+        wire = ("POST", read["path"], b"", JSON)
+        self.assertEqual(replay.dispatch(read, wire)[0], 200)
+        self.assertEqual(replay.dispatch(read, wire)[0], 200)
+        recorder.assert_called_once_with(read, *wire)
+        diff = request_diff([write], replay.requests())
+        self.assertFalse(diff["passed"])
+        self.assertEqual(diff["missing"], [write])
+        self.assertEqual(diff["native_extra_reads"], 2)
+        self.assertEqual(replay.dispatch(write)[0], 200)
+        self.assertEqual(replay.dispatch(write, ("POST", write["path"], b"", JSON))[0], 404)
+        recorder.assert_called_once()
+
+    def test_a_web_read_can_arrive_later_on_native_without_looking_ahead(self):
+        read = request_key("POST", "/api/method/frappe.desk.form.load.getdoc")
+        replay = Replay(self.store, {"bootstrap": [], "steps": [
+            {"traffic": []},
+            {"traffic": [{"request": read, "response": self.response("doc")}]},
+            {"traffic": []},
+        ]})
+        replay.begin(0)
+        self.assertEqual(replay.dispatch(read)[0], 404)
+        replay.begin(1)
+        replay.begin(2)
+        self.assertEqual(replay.dispatch(read)[0], 200)
+
+    def test_comment_readback_comes_from_a_matched_web_write(self):
+        add = request_key("POST", "/api/method/frappe.desk.form.utils.add_comment")
+        read = request_key("GET", "/api/resource/Comment/generated")
+        comment = {"name": "generated", "content": "Replay evidence"}
+        replay = Replay(self.store, {"bootstrap": [], "steps": [
+            {"traffic": [{"request": add, "response": self.response(comment)}]},
+        ]})
+        replay.begin(0)
+        self.assertEqual(replay.dispatch(read)[0], 404)
+        self.assertEqual(replay.dispatch(add)[0], 200)
+        self.assertEqual(json.loads(replay.dispatch(read)[2]), {"data": comment})
+        self.assertEqual(replay.requests()[-1]["match"], "write_readback")
+
+    def test_savedocs_normalizes_the_wire_formats_without_masking_an_edit(self):
+        path = "/api/method/frappe.desk.form.save.savedocs"
+        web = {"description": '<div class="ql-editor read-mode"><p>Expected\t</p></div>',
+               "weight_per_unit": "0", "__onload": {"from_web": True}}
+        native = {"description": "Expected", "weight_per_unit": 0.0, "image": None}
+        def key(doc):
+            return match_key(request_key("POST", path, canonical_json({"doc": doc}), JSON))
+        self.assertEqual(key(web), key(native))
+        self.assertNotEqual(key(web), key({**native, "description": "Changed"}))
 
     def test_content_addressed_objects_reject_corruption(self):
         identifier = self.store.put("png", b"test fixture")
@@ -232,6 +330,8 @@ class ReplayTests(unittest.TestCase):
 
         event = RequestEvent()
         traffic.start(event)
+        response.request = event
+        traffic.response(response)
         traffic.finish(event)
         row, = traffic.drain()
         self.assertTrue(row["external"])
@@ -275,6 +375,23 @@ class CorpusArtifactTests(unittest.TestCase):
             with patch.dict("os.environ", env), redirect_stderr(errors):
                 self.assertFalse(ci_artifact.corpus_digest_current("example/repo", out))
             self.assertIn("re-record tapes", errors.getvalue())
+
+
+class RatchetTests(unittest.TestCase):
+    def test_only_regressions_and_new_write_occurrences_fail(self):
+        request = {"method": "POST", "path": "/api/method/save", "args": {"value": "x"}}
+        def result(status, *writes):
+            return {"status": status, "unmatched_writes": writes}
+
+        base = {"scenarios": {"fixed": result("FAIL"), "broken": result("PASS"),
+                              "known": result("FAIL", request), "old": result("FAIL", request)}}
+        head = {"scenarios": {"fixed": result("PASS"), "broken": result("BLOCKED"),
+                              "known": result("FAIL", request, request), "old": result("FAIL", request),
+                              "new": result("FAIL")}}
+        regressions, improvements = compare(base, head)
+        self.assertEqual(regressions, ["broken: PASS → BLOCKED",
+                                       "known: 1 new unmatched POST /api/method/save"])
+        self.assertEqual(improvements, ["fixed: FAIL → PASS"])
 
 
 class ImpactTests(unittest.TestCase):
