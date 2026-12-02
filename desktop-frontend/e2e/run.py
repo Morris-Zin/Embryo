@@ -208,6 +208,7 @@ def scenario_needs_fixture(scenario):
 def run_target(factory, bench, scenario, context, target, directory, reference):
     report = {"status": "BLOCKED", "steps": []}
     started_fixture = False
+    close_error = None
     needs_fixture = scenario_needs_fixture(scenario)
     try:
         with ExitStack() as cleanup:
@@ -220,10 +221,15 @@ def run_target(factory, bench, scenario, context, target, directory, reference):
             try:
                 report = execute(driver, bench, scenario, context, target, directory, reference)
             finally:
-                driver.close()
+                try:
+                    driver.close()
+                except Exception as error:
+                    close_error = str(error)
     except Exception as error:
         key = "cleanup_error" if started_fixture and report["steps"] else "setup_error"
         report.update(status="BLOCKED", **{key: str(error)})
+    if close_error:
+        report["driver_close_error"] = close_error
     if needs_fixture:
         report["fixture"] = context["document"]
     return report

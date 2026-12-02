@@ -170,7 +170,14 @@ class WebDriver:
                     route.abort()
                 return
             if response.status != 429 or attempt == 5:
-                route.fulfill(response=response)
+                try:
+                    route.fulfill(response=response)
+                except self.playwright_error as error:
+                    if "already handled" not in str(error) and not self.page.is_closed():
+                        try:
+                            route.abort()
+                        except self.playwright_error:
+                            pass
                 return
             response.dispose()
             time.sleep(0.16 * (attempt + 1))
