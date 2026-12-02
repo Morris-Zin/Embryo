@@ -1714,13 +1714,6 @@ fn sync_live_catalog_with_client(
 }
 
 #[cfg(feature = "encrypted-catalog")]
-pub(crate) fn load_live_catalog(
-    config: &ErpRuntimeConfig,
-) -> Result<Vec<CatalogItem>, Box<dyn std::error::Error + Send + Sync>> {
-    load_live_catalog_scoped(config, &config.warehouse, None)
-}
-
-#[cfg(feature = "encrypted-catalog")]
 pub(crate) fn refresh_context_catalog(
     state: &mut PilotState,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -1747,23 +1740,11 @@ pub(crate) fn refresh_context_catalog(
     Ok(())
 }
 
-#[cfg(feature = "encrypted-catalog")]
-pub(crate) fn load_catalog(
-    catalog_rows: usize,
-) -> Result<Vec<CatalogItem>, Box<dyn std::error::Error + Send + Sync>> {
-    match ErpRuntimeConfig::from_env() {
-        Some(config) if !config.warehouse.trim().is_empty() => load_live_catalog(&config),
-        // A live session waits for the counter boot data; it never shows fixtures.
-        Some(_) => Ok(Vec::new()),
-        None => load_fixture_catalog(catalog_rows),
-    }
-}
-
-#[cfg(not(feature = "encrypted-catalog"))]
 pub(crate) fn load_catalog(
     catalog_rows: usize,
 ) -> Result<Vec<CatalogItem>, Box<dyn std::error::Error + Send + Sync>> {
     if ErpRuntimeConfig::from_env().is_some() {
+        // Counter boot syncs the configured or default warehouse in the background.
         return Ok(Vec::new());
     }
     load_fixture_catalog(catalog_rows)
