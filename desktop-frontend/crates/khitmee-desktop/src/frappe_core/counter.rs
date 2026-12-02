@@ -849,14 +849,6 @@ pub(crate) fn apply_invoice_detail(
     }
 }
 
-pub(crate) fn detail_login(app: &AppWindow, state: &mut PilotState) -> Option<ErpClient> {
-    let client = live_erp_client(state);
-    if client.is_none() {
-        app.set_status_text("ERP login failed for Sales Invoice detail".into());
-    }
-    client
-}
-
 pub(crate) fn invoice_detail_field_key(label: &str) -> Option<&'static str> {
     match label {
         "Customer" => Some("customer"),
@@ -1477,30 +1469,15 @@ pub(crate) fn close_cancel_invoice_detail(app: &AppWindow) {
 }
 
 pub(crate) fn confirm_cancel_invoice_detail(app: &AppWindow, state: &mut PilotState) {
-    let Some(client) = detail_login(app, state) else {
+    if app.get_invoice_detail_confirm_text().is_empty() {
         return;
-    };
-    let Some(doc) = state.invoice_detail_doc.clone() else {
-        return;
-    };
-    let name = detail_string(&doc, "name");
-    app.set_invoice_detail_confirm_text("".into());
-    app.set_status_text(format!("Cancelling Sales Invoice {name}…").into());
-    match client.cancel_sales_invoice(&name) {
-        Ok(_) => {
-            refresh_invoice_detail(app, state, &name);
-            app.set_status_text(format!("Cancelled Sales Invoice {name}").into());
-        }
-        Err(error) => {
-            app.set_status_text(format!("Sales Invoice cancel failed: {error}").into());
-        }
     }
+    let Some(doc) = state.invoice_detail_doc.clone() else { return };
+    close_cancel_invoice_detail(app);
+    dispatch_invoice_write(app, state, doc, InvoiceWrite::Cancel);
 }
 
 pub(crate) fn save_invoice_detail(app: &AppWindow, state: &mut PilotState, submit: bool) {
-    let Some(client) = detail_login(app, state) else {
-        return;
-    };
     let Some(doc) = state.invoice_detail_doc.clone() else {
         app.set_status_text("No Sales Invoice is loaded.".into());
         return;
@@ -1578,56 +1555,98 @@ In Payment Schedule, Due Date is required in every row.";
         );
         return;
     }
-    app.set_status_text(
-        if submit {
-            format!("Submitting Sales Invoice {name}…")
-        } else {
-            format!("Saving Sales Invoice {name}…")
-        }
-        .into(),
-    );
-    let result = if submit {
-        client.submit_sales_invoice(&doc)
-    } else {
-        client.save_sales_invoice(&doc)
-    };
-    match result {
-        Ok(_) => {
-            app.set_invoice_detail_validation_title("".into());
-            app.set_invoice_detail_validation_text("".into());
-            state.invoice_detail_dirty = false;
-            app.set_invoice_detail_dirty(false);
-            refresh_invoice_detail(app, state, &name);
-            app.set_status_text(
-                if submit {
-                    format!("Submitted Sales Invoice {name}")
-                } else {
-                    format!("Saved Sales Invoice {name}")
-                }
-                .into(),
-            );
-        }
-        Err(error) => {
-            let message = error.to_string();
-            state.invoice_detail_editing_index = -1;
-            app.set_invoice_detail_editing_index(-1);
-            if let Some(field) = detail_field_mut(&mut state.invoice_detail_fields, "In Words") {
-                field.value = "".into();
-            }
-            app.set_invoice_detail_fields(
-                Rc::new(VecModel::from(state.invoice_detail_fields.clone())).into(),
-            );
-            app.set_invoice_detail_validation_title("Validation Error".into());
-            app.set_invoice_detail_validation_text(message.clone().into());
-            app.set_status_text(
-                format!(
-                    "Sales Invoice {} failed: {message}",
-                    if submit { "submit" } else { "save" }
-                )
-                .into(),
-            );
+    let action = if submit { InvoiceWrite::Submit } else { InvoiceWrite::Save };
+    dispatch_invoice_write(app, state, doc, action);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InvoiceWrite {
+    Save,
+    Submit,
+    Cancel,
+}
+
+impl InvoiceWrite {
+    fn labels(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Save => ("save", "Saving", "Saved"),
+            Self::Submit => ("submit", "Submitting", "Submitted"),
+            Self::Cancel => ("cancel", "Cancelling", "Cancelled"),
         }
     }
+}
+
+fn dispatch_invoice_write(
+    app: &AppWindow,
+    state: &mut PilotState,
+    doc: serde_json::Value,
+    action: InvoiceWrite,
+) {
+    let Some(client) = state.erp_client.clone() else {
+        app.set_status_text("Sign in to update the Sales Invoice.".into());
+        return;
+    };
+    let name = detail_string(&doc, "name");
+    if !state.pending_invoice_writes.insert(name.clone()) {
+        return;
+    }
+    let session = state.invoice_write_session.current();
+    let generation = state.invoice_generation.current();
+    let (verb, in_progress, completed) = action.labels();
+    app.set_invoice_detail_write_busy(true);
+    app.set_status_text(format!("{in_progress} Sales Invoice {name}…").into());
+    let worker_name = name.clone();
+    crate::runtime::spawn_erp(
+        app.as_weak(),
+        move || match action {
+            InvoiceWrite::Save => client.save_sales_invoice(&doc),
+            InvoiceWrite::Submit => client.submit_sales_invoice(&doc),
+            InvoiceWrite::Cancel => client.cancel_sales_invoice(&worker_name),
+        },
+        move |app, result| PILOT_STATE.with(|slot| {
+            let slot = slot.borrow();
+            let Some(state) = slot.as_ref() else { return };
+            let mut state = state.borrow_mut();
+            if !state.invoice_write_session.is_current(session) {
+                return;
+            }
+            state.pending_invoice_writes.remove(&name);
+            if result.is_ok() {
+                super::route_cache::invalidate_after_write(&app, &mut state, "Sales Invoice", &name);
+            }
+            if app.get_current_screen() != 3 || state.invoice_detail_name != name {
+                return;
+            }
+            app.set_invoice_detail_write_busy(false);
+            if !state.is_current_invoice_load(app.get_current_screen(), generation) {
+                // Reopening this invoice during the write may have loaded the old revision.
+                if result.is_ok() {
+                    refresh_invoice_detail(&app, &mut state, &name);
+                }
+                return;
+            }
+            match result {
+                Ok(_) => {
+                    refresh_invoice_detail(&app, &mut state, &name);
+                    app.set_status_text(format!("{completed} Sales Invoice {name}").into());
+                }
+                Err(error) => {
+                    let message = error.to_string();
+                    if action != InvoiceWrite::Cancel {
+                        state.invoice_detail_editing_index = -1;
+                        app.set_invoice_detail_editing_index(-1);
+                        if let Some(field) = detail_field_mut(&mut state.invoice_detail_fields, "In Words") {
+                            field.value = "".into();
+                        }
+                        refresh_detail_item_model(&app, &state);
+                        app.set_invoice_detail_validation_title("Validation Error".into());
+                        app.set_invoice_detail_validation_text(message.clone().into());
+                    }
+                    app.set_status_text(format!("Sales Invoice {verb} failed: {message}").into());
+                }
+            }
+        }),
+    );
 }
 
 pub(crate) fn invoice_error_text(error: &dyn std::error::Error) -> String {

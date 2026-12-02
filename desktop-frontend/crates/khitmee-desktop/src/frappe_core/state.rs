@@ -65,6 +65,8 @@ pub(crate) struct PilotState {
     pub(crate) invoice_detail_dirty: bool,
     pub(crate) invoice_detail_editing_index: i32,
     pub(crate) invoice_item_lookup_pending: bool,
+    pub(crate) invoice_write_session: crate::runtime::RouteGeneration,
+    pub(crate) pending_invoice_writes: std::collections::HashSet<String>,
     pub(crate) frappe_doctypes: Vec<String>,
     pub(crate) frappe_active_doctype: usize,
     pub(crate) desk_loads: super::integration::DeskLoads,
@@ -181,12 +183,18 @@ impl PilotState {
     pub(crate) fn invoice_detail_can_edit(&self, screen: i32) -> bool {
         self.invoice_detail_is_current(screen)
             && !self.invoice_item_lookup_pending
+            && !self.invoice_detail_write_pending()
             && self.invoice_detail_doc.as_ref().is_some_and(|doc| doc["docstatus"].as_i64() == Some(0))
     }
 
     pub(crate) fn invoice_detail_can_cancel(&self, screen: i32) -> bool {
         self.invoice_detail_is_current(screen)
+            && !self.invoice_detail_write_pending()
             && self.invoice_detail_doc.as_ref().is_some_and(|doc| doc["docstatus"].as_i64() == Some(1))
+    }
+
+    pub(crate) fn invoice_detail_write_pending(&self) -> bool {
+        self.pending_invoice_writes.contains(&self.invoice_detail_name)
     }
 
     pub(crate) fn invalidate_invoice_detail(&mut self) -> u64 {

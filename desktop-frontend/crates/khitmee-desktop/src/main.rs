@@ -284,6 +284,8 @@ fn clear_counter_session(app: &AppWindow, state: &mut PilotState) {
     state.customers.clear();
     state.payment_modes.clear();
     state.invoices.clear();
+    state.invoice_write_session.bump();
+    state.pending_invoice_writes.clear();
     clear_invoice_detail(app, state);
     state.invoice_detail_name.clear();
     state.sysdefaults = Default::default();
@@ -554,6 +556,7 @@ fn clear_invoice_detail(app: &AppWindow, state: &mut PilotState) -> u64 {
     app.set_invoice_detail_status("".into());
     app.set_invoice_detail_dirty(false);
     app.set_invoice_item_lookup_busy(false);
+    app.set_invoice_detail_write_busy(state.invoice_detail_write_pending());
     app.set_invoice_detail_items(slint_model(Vec::new()));
     app.set_invoice_detail_fields(slint_model(Vec::new()));
     app.set_invoice_detail_editing_index(-1);
@@ -605,6 +608,7 @@ fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, invoice_name:
                 match result {
                     Ok((name, doc)) => {
                         state.invoice_detail_name = name.clone();
+                        app.set_invoice_detail_write_busy(state.invoice_detail_write_pending());
                         app.set_shell_breadcrumb(format!("Sales Invoice / {name}").into());
                         apply_invoice_detail(&app, &mut state, &name, Ok(doc));
                     }
@@ -839,6 +843,8 @@ fn main() -> Result<(), slint::PlatformError> {
         invoice_detail_fields: Vec::new(),
         invoice_detail_items: Vec::new(),
         invoice_detail_dirty: false,
+        invoice_write_session: Default::default(),
+        pending_invoice_writes: Default::default(),
         invoice_detail_editing_index: -1,
         invoice_item_lookup_pending: false,
         frappe_doctypes: env::var("KHITMEE_FRAPPE_DOCTYPES")

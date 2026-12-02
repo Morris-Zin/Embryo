@@ -380,6 +380,7 @@ export component InvoiceDetailScreen inherits Rectangle {
     in property <string> detail-name: "";
     in property <bool> detail-ready: false;
     in property <bool> item-lookup-busy: false;
+    in property <bool> write-busy: false;
     in property <string> detail-customer-title: "";
     in property <string> detail-status: "";
     in property <[DetailField]> detail-fields: [];
@@ -465,6 +466,7 @@ export component InvoiceDetailScreen inherits Rectangle {
             text: "Cancel";
             variant: "secondary";
             visible: root.detail-ready && root.detail-status != "Draft" && root.detail-status != "Cancelled";
+            enabled: !root.write-busy;
             clicked => { root.detail-cancel(); }
         }
         Button {
@@ -474,7 +476,7 @@ export component InvoiceDetailScreen inherits Rectangle {
             text: "Save";
             variant: "primary";
             visible: root.detail-ready && root.detail-status == "Draft" && root.detail-dirty;
-            enabled: !root.item-lookup-busy;
+            enabled: !root.item-lookup-busy && !root.write-busy;
             clicked => { root.detail-save(); }
         }
         Button {
@@ -484,7 +486,7 @@ export component InvoiceDetailScreen inherits Rectangle {
             text: "Submit";
             variant: "primary";
             visible: root.detail-ready && root.detail-status == "Draft" && !root.detail-dirty;
-            enabled: !root.item-lookup-busy;
+            enabled: !root.item-lookup-busy && !root.write-busy;
             clicked => { root.detail-submit(); }
         }
     }
@@ -527,7 +529,7 @@ export component InvoiceDetailScreen inherits Rectangle {
                 y: 50px + field.row * 62px;
                 width: parent.width * 0.31;
                 field: field;
-                busy: root.item-lookup-busy;
+                busy: root.item-lookup-busy || root.write-busy;
                 edited(label, value) => { root.detail-field-edited(label, value); }
             }
         }
@@ -545,7 +547,7 @@ export component InvoiceDetailScreen inherits Rectangle {
                 y: field.row * 62px;
                 width: parent.width * 0.31;
                 field: field;
-                busy: root.item-lookup-busy;
+                busy: root.item-lookup-busy || root.write-busy;
                 edited(label, value) => { root.detail-field-edited(label, value); }
             }
         }
@@ -584,7 +586,7 @@ export component InvoiceDetailScreen inherits Rectangle {
                 y: 34px + index * root.item-row-height + (root.detail-editing-index >= 0 && index > root.detail-editing-index ? 40px : 0px);
                 width: parent.width;
                 item: item;
-                busy: root.item-lookup-busy;
+                busy: root.item-lookup-busy || root.write-busy;
                 row-index: index;
                 editing: index == root.detail-editing-index;
                 open(row) => { root.detail-item-open(row); }
@@ -601,7 +603,7 @@ export component InvoiceDetailScreen inherits Rectangle {
                 variant: "secondary";
                 size: "sm";
                 visible: root.detail-status == "Draft";
-                enabled: !root.item-lookup-busy;
+                enabled: !root.item-lookup-busy && !root.write-busy;
                 clicked => { root.detail-item-add(); }
             }
             Button {
@@ -612,7 +614,7 @@ export component InvoiceDetailScreen inherits Rectangle {
                 variant: "danger";
                 size: "sm";
                 visible: root.detail-status == "Draft" && root.detail-item-selected;
-                enabled: !root.item-lookup-busy;
+                enabled: !root.item-lookup-busy && !root.write-busy;
                 clicked => { root.detail-item-delete(); }
             }
         }
