@@ -1,13 +1,4 @@
-"""Hypothesis runner for verification laws (ADR 0011, contract shard S3).
-
-The real S2 implementation lives in ``verify.kernel.context``. That module is
-imported lazily inside ``run_law`` so this runner can be imported and tested
-while S2 is being built in parallel. Tests and adapters may inject lightweight
-implementations with the ``context_cls`` and ``ledger_cls`` keyword arguments;
-when either is ``None`` the real ``LawContext`` or ``CoverageLedger`` is
-imported and used. Injected contexts must implement the S2 ``LawContext`` API
-and injected ledgers must implement the S2 ``CoverageLedger`` API.
-"""
+"""Hypothesis runner for verification laws (ADR 0011, contract shard S3)."""
 
 from __future__ import annotations
 
@@ -24,6 +15,7 @@ from hypothesis import errors as hypothesis_errors
 from hypothesis import strategies as st
 
 from verify.kernel.codec import decode
+from verify.kernel.context import CoverageLedger, LawContext, LawViolation
 from verify.kernel.model import (
 	KernelError,
 	LawResult,
@@ -152,6 +144,7 @@ def _new_context(
 def _guarded_context(context_cls: type[Any]) -> type[Any]:
 	class GuardedContext(context_cls):
 		_runner_error: _RunnerError | None = None
+		_violation: LawViolation | None = None
 
 		def draw(self, strategy: Any) -> Any:
 			try:
@@ -169,16 +162,42 @@ def _guarded_context(context_cls: type[Any]) -> type[Any]:
 				self._runner_error = _RunnerError(f"context coverage: {exc}")
 				raise self._runner_error from exc
 
+		def check(self, condition: bool, message: str = "") -> None:
+			try:
+				super().check(condition, message)
+			except LawViolation as exc:
+				if self._violation is None:
+					self._violation = exc
+				raise
+			except Exception as exc:
+				self._runner_error = _RunnerError(f"context check: {exc}")
+				raise self._runner_error from exc
+
+		def check_equal(self, actual: Any, expected: Any, message: str = "") -> None:
+			try:
+				super().check_equal(actual, expected, message)
+			except (LawViolation, _RunnerError):
+				raise
+			except Exception as exc:
+				self._runner_error = _RunnerError(f"context equality check: {exc}")
+				raise self._runner_error from exc
+
 	return GuardedContext
 
 
 def _call_law(spec: LawSpec, ctx: Any) -> None:
 	try:
 		spec.func(ctx)
+	except (Rejected, _RunnerError, hypothesis_errors.HypothesisException):
+		raise
+	except Exception as exc:
+		raise _RunnerError(f"law execution: {type(exc).__name__}: {exc}") from exc
 	finally:
-		# A law must not turn a failed evidence operation into a checked example.
+		# Caught evidence errors and violations still determine the example outcome.
 		if ctx._runner_error is not None:
 			raise ctx._runner_error
+		if ctx._violation is not None:
+			raise ctx._violation
 
 
 def _run_fixture(
@@ -214,9 +233,7 @@ def _run_fixture(
 		_call_law(spec, ctx)
 	except Rejected:
 		rejected = True
-	except _RunnerError:
-		raise
-	except Exception:
+	except LawViolation:
 		failed = True
 
 	if draw_error is not None:
@@ -284,9 +301,7 @@ def _run_generated(
 				rejected = True
 			except hypothesis_errors.UnsatisfiedAssumption:
 				rejected = True
-			except (_RunnerError, hypothesis_errors.HypothesisException):
-				raise
-			except Exception as exc:
+			except LawViolation as exc:
 				check_budget()
 				phase = "counterexample collection"
 				drawn = _drawn_values(ctx)
@@ -373,17 +388,14 @@ def run_law(
 	Pass the registered ``pack`` to include a CLI replay command on failure.
 	``phases`` overrides Hypothesis phases for this law only.
 	``context_cls`` and ``ledger_cls`` are dependency-injection hooks for tests.
-	They default to the real S2 classes, imported lazily only when needed.
+	They default to ``LawContext`` and ``CoverageLedger``.
 	"""
 
 	start = time.monotonic()
-	if context_cls is None or ledger_cls is None:
-		from verify.kernel.context import CoverageLedger, LawContext
-
-		if context_cls is None:
-			context_cls = LawContext
-		if ledger_cls is None:
-			ledger_cls = CoverageLedger
+	if context_cls is None:
+		context_cls = LawContext
+	if ledger_cls is None:
+		ledger_cls = CoverageLedger
 
 	try:
 		tier = Tier(tier)
