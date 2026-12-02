@@ -1108,6 +1108,7 @@ export component FrappeTreeView inherits Rectangle {
     callback open-node(string);
     callback add-clicked();
     callback refresh-clicked();
+    callback expand-collapse-clicked();
 
     background: FrappeTokens.surface;
     clip: true;
@@ -1199,6 +1200,7 @@ export component FrappeTreeView inherits Rectangle {
             height: 28px;
             text: "Expand/Collapse";
             accessible-name: "Expand or collapse tree";
+            clicked => { root.expand-collapse-clicked(); }
         }
     }
 

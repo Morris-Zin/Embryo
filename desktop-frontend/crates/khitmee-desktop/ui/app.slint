@@ -1665,6 +1665,7 @@ export component AppWindow inherits Window {
     callback frappe-open-row(string);
     callback frappe-tree-toggle(string);
     callback frappe-tree-open(string);
+    callback frappe-tree-expand-collapse();
     callback frappe-load-more();
     callback frappe-page-size-selected(int);
     callback frappe-back-to-list();
@@ -1917,6 +1918,7 @@ export component AppWindow inherits Window {
         nav-selected(index) => { root.frappe-nav-selected(index); }
         toggle-node(value) => { root.frappe-tree-toggle(value); }
         open-node(value) => { root.frappe-tree-open(value); }
+        expand-collapse-clicked => { root.frappe-tree-expand-collapse(); }
         add-clicked => { root.frappe-add-clicked(); }
         refresh-clicked => { root.frappe-refresh-clicked(); }
     }
