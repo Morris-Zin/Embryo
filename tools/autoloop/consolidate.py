@@ -13,11 +13,13 @@ import hashlib
 import json
 import re
 import subprocess
+from collections.abc import Iterable
 from datetime import datetime, timezone
+from itertools import combinations
 from pathlib import Path
 from typing import Any
 
-from .guard import GuardError, assert_safe_local_path
+from .guard import GuardError, assert_safe_local_path, matches_any_glob
 from .leases import acquire_mutex, atomic_write_json, default_lock_dir, resource_key_hash
 from .lessons import (
     LESSONS_DIR,
@@ -77,12 +79,38 @@ def _explicit_theme(lesson: dict[str, Any]) -> str:
     return "" if lesson.get("theme_derived") else lesson.get("theme", "")
 
 
+def _invariant(lesson: dict[str, Any]) -> str:
+    return (lesson.get("invariant") or "").strip()
+
+
+def _pair_scope_blocker(left: dict[str, Any], right: dict[str, Any]) -> str | None:
+    if not any(globs_overlap(a, b) for a in left["applies_to"] for b in right["applies_to"]):
+        return "lessons have disjoint scopes"
+    left_invariant, right_invariant = _invariant(left), _invariant(right)
+    if left_invariant and right_invariant and left_invariant != right_invariant:
+        return "lessons state different invariants"
+    return None
+
+
+def _group_scope_blocker(group: list[dict[str, Any]]) -> str | None:
+    """Share the scope and explicit invariant checks with reviewed plan application."""
+    for left, right in combinations(group, 2):
+        if reason := _pair_scope_blocker(left, right):
+            return reason
+    return None
+
+
+def _claim_similarity(left: dict[str, Any], right: dict[str, Any]) -> float:
+    left_claim = tokens(f"{left['summary']} {_invariant(left)}")
+    right_claim = tokens(f"{right['summary']} {_invariant(right)}")
+    return jaccard(left_claim, right_claim)
+
+
 def _same_mistake(left: dict[str, Any], right: dict[str, Any]) -> bool:
-    theme = _explicit_theme(left)
-    if theme and theme == _explicit_theme(right):
-        return True
-    overlap = any(globs_overlap(a, b) for a in left["applies_to"] for b in right["applies_to"])
-    return overlap and jaccard(tokens(_lesson_text(left)), tokens(_lesson_text(right))) >= SIMILARITY_THRESHOLD
+    if _pair_scope_blocker(left, right):
+        return False
+    invariant = _invariant(left)
+    return bool(invariant and invariant == _invariant(right)) or _claim_similarity(left, right) >= SIMILARITY_THRESHOLD
 
 
 def lesson_set_digest(repo: Path) -> str:
@@ -97,27 +125,34 @@ def lesson_set_digest(repo: Path) -> str:
 
 
 def _tracked_files(repo: Path) -> list[str]:
-    output = subprocess.check_output(["git", "-c", f"safe.directory={repo}", "ls-files", "-z"], cwd=repo)
-    return [path for path in output.decode("utf-8", errors="surrogateescape").split("\0") if path]
+    git = ["git", "-c", f"safe.directory={repo}"]
+    output = subprocess.check_output([*git, "ls-files", "-z"], cwd=repo)
+    head = subprocess.run(
+        [*git, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], cwd=repo, capture_output=True, check=False,
+    )
+    if head.returncode == 0:
+        commit = head.stdout.decode("ascii").strip()
+        output += subprocess.check_output([*git, "ls-tree", "-rz", "--name-only", commit], cwd=repo)
+    elif head.returncode != 1:
+        head.check_returncode()
+    return sorted(set(output.decode("utf-8", errors="surrogateescape").split("\0")) - {""})
+
+
+def _matches_tracked_path(lesson: dict[str, Any], tracked: Iterable[str]) -> bool:
+    return any(matches_any_glob(path, lesson["applies_to"]) for path in tracked)
 
 
 def _clusters(lessons: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
-    parent = list(range(len(lessons)))
-
-    def root(index: int) -> int:
-        while parent[index] != index:
-            parent[index] = parent[parent[index]]
-            index = parent[index]
-        return index
-
-    for i in range(len(lessons)):
-        for j in range(i + 1, len(lessons)):
-            if _same_mistake(lessons[i], lessons[j]):
-                parent[root(j)] = root(i)
-    groups: dict[int, list[dict[str, Any]]] = {}
-    for index, lesson in enumerate(lessons):
-        groups.setdefault(root(index), []).append(lesson)
-    return [sorted(group, key=lambda item: (item["created_at"], item["id"])) for group in groups.values() if len(group) > 1]
+    # Stable order resolves ties when a lesson could fit more than one group.
+    groups: list[list[dict[str, Any]]] = []
+    for lesson in sorted(lessons, key=lambda item: (item["created_at"], item["id"])):
+        for group in groups:
+            if all(_same_mistake(lesson, member) for member in group):
+                group.append(lesson)
+                break
+        else:
+            groups.append([lesson])
+    return [group for group in groups if len(group) > 1]
 
 
 def _merge_blocker(group: list[dict[str, Any]]) -> str | None:
@@ -175,13 +210,13 @@ def plan(repo: Path) -> dict[str, Any]:
             blocked.append({"sources": sources, "reason": reason})
         else:
             clusters.append({"sources": sources, "files": [lesson["file"] for lesson in group], "canonical": _canonical(group)})
-    clustered = {source for cluster in clusters for source in cluster["sources"]}
+    clustered = {source: index for index, cluster in enumerate(clusters) for source in cluster["sources"]}
     retire = []
     for lesson in active:
         if lesson["id"] in clustered:
             continue
-        if not any(globs_overlap(glob, path) for glob in lesson["applies_to"] for path in tracked):
-            retire.append({"id": lesson["id"], "file": lesson["file"], "reason": "applies_to globs match no tracked file at HEAD"})
+        if not _matches_tracked_path(lesson, tracked):
+            retire.append({"id": lesson["id"], "file": lesson["file"], "reason": "applies_to globs match no file in HEAD or the index"})
     escalate = []
     for lesson in active:
         runs = distinct_run_count(lesson)
@@ -194,24 +229,34 @@ def plan(repo: Path) -> dict[str, Any]:
         runs = distinct_run_count(canonical)
         if runs >= 2 and lesson_status(canonical) != "guarded":
             escalate.append({"cluster": cluster["sources"], "occurrences": len(canonical["occurrences"]), "runs": runs})
-    # Word overlap misses rewordings ("Correction: ..."). Pairs above a lower bar on
-    # overlapping paths are listed for the coordinator to judge; to merge one, add a
-    # cluster with its own canonical wording to the plan before --apply.
+    # Keep related pairs visible when their wording, scope or grouping needs review.
     candidates = []
-    for i, left in enumerate(active):
-        for right in active[i + 1:]:
-            if left["id"] in clustered and right["id"] in clustered:
-                continue
-            if not any(globs_overlap(a, b) for a in left["applies_to"] for b in right["applies_to"]):
-                continue
-            score = jaccard(tokens(_lesson_text(left)), tokens(_lesson_text(right)))
-            if CANDIDATE_THRESHOLD <= score < SIMILARITY_THRESHOLD:
-                candidates.append({
-                    "sources": [left["id"], right["id"]],
-                    "similarity": round(score, 3),
-                    "summaries": [left["summary"], right["summary"]],
-                })
-    candidates.sort(key=lambda item: -item["similarity"])
+    for left, right in combinations(active, 2):
+        group = clustered.get(left["id"])
+        if group is not None and group == clustered.get(right["id"]):
+            continue
+        theme = _explicit_theme(left)
+        same_theme = bool(theme and theme == _explicit_theme(right))
+        score = _claim_similarity(left, right)
+        reason = _pair_scope_blocker(left, right)
+        same_mistake = reason is None and _same_mistake(left, right)
+        threshold = SIMILARITY_THRESHOLD if reason else CANDIDATE_THRESHOLD
+        if not same_theme and not same_mistake and score < threshold:
+            continue
+        if reason is None:
+            if same_mistake:
+                reason = _merge_blocker([left, right]) or "pair spans separate planned groups"
+            elif same_theme:
+                reason = "shared theme needs matching claims"
+            else:
+                reason = "similar wording needs review"
+        candidates.append({
+            "sources": [left["id"], right["id"]],
+            "similarity": round(score, 3),
+            "summaries": [left["summary"], right["summary"]],
+            "reason": reason,
+        })
+    candidates.sort(key=lambda item: (-item["similarity"], item["sources"]))
     return {
         "version": PLAN_VERSION,
         "lesson_set_digest": lesson_set_digest(repo),
