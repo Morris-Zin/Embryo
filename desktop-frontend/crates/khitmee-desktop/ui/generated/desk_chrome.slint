@@ -19,7 +19,7 @@ export component DeskSurface inherits Rectangle {
     in property <length> shadow-y: appearance.shadow-y;
     in property <length> shadow-blur: appearance.shadow-blur;
     preferred-width: fit-content ?
-        (visible ? caption.preferred-width + appearance.left + appearance.right : 0px) : appearance.outer-width;
+        (root.visible ? caption.preferred-width + appearance.left + appearance.right : 0px) : appearance.outer-width;
     preferred-height: appearance.outer-height;
     DeskPaint {
         width: parent.width;
