@@ -38,6 +38,7 @@ import {
   takeHeapSnapshot,
   measureRenderedAction,
 } from "./lib/counter_bench.mjs";
+import { createBrowserProcessProbe } from "./lib/process_resources.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../..");
@@ -57,6 +58,7 @@ Options:
   --repeat <n>            Fresh browser contexts per profile (default: 1)
   --trace <mode>         standard or off (default: standard)
   --sustained-cycles <n> Invoice build/edit/clear cycles in sustained (default: 12)
+  --process-resources    Sample Chromium process CPU and proportional memory in sustained (Linux)
   --fixture              Serve repository assets with deterministic local API fixtures
   --fixture-app-root <path>  App package directory to serve in fixture mode
   --fixture-items <n>    Catalogue size in fixture mode (default: 512)
@@ -312,9 +314,11 @@ async function customerScenario(page) {
   return { latencyMs: Number(elapsedMs.toFixed(2)), optionCount };
 }
 
-async function sustainedScenario(page, cdp, cycles, lineCount, catalogItems) {
+async function sustainedScenario(page, cdp, cycles, lineCount, catalogItems, processProbe) {
   const heapAtStart = (await performanceMetrics(cdp)).JSHeapUsedSize;
   const series = [];
+  const processStart = processProbe?.capture();
+  const processCycles = [];
   for (let cycle = 0; cycle < cycles; cycle += 1) {
     const latencies = [];
     for (let line = 0; line < lineCount; line += 1) {
@@ -323,13 +327,19 @@ async function sustainedScenario(page, cdp, cycles, lineCount, catalogItems) {
     }
     const quantityIncrementMs = await measureQuantityIncrement(page);
     const fullHeapBytes = (await performanceMetrics(cdp)).JSHeapUsedSize;
+    const full = processProbe?.capture();
     await clearLines(page);
     const clearedHeapBytes = (await performanceMetrics(cdp)).JSHeapUsedSize;
+    if (processProbe) {
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      processCycles.push({ cycle: cycle + 1, full, afterClear: processProbe.capture() });
+    }
     series.push({ cycle: cycle + 1, scanLatenciesMs: latencies, quantityIncrementMs, fullHeapBytes, clearedHeapBytes });
   }
   const maxSampledHeapBytes = Math.max(heapAtStart, ...series.flatMap((row) => [row.fullHeapBytes, row.clearedHeapBytes]));
   await collectGarbage(page, cdp);
   const postGcHeapBytes = (await performanceMetrics(cdp)).JSHeapUsedSize;
+  const browserProcess = processProbe?.summarize(processStart, processCycles, processProbe.capture());
   const scans = series.flatMap((row) => row.scanLatenciesMs);
   return {
     lineCount,
@@ -340,6 +350,7 @@ async function sustainedScenario(page, cdp, cycles, lineCount, catalogItems) {
     lastCycleP95Ms: Number(percentile(series.at(-1).scanLatenciesMs, 95).toFixed(2)),
     maxSampledHeapBytes,
     postGcGrowthBytes: postGcHeapBytes - heapAtStart,
+    ...(browserProcess && { browserProcess }),
     series,
   };
 }
@@ -410,6 +421,7 @@ async function main() {
       repeat: { type: "string", default: "1" },
       trace: { type: "string", default: "standard" },
       "sustained-cycles": { type: "string", default: "12" },
+      "process-resources": { type: "boolean", default: false },
       fixture: { type: "boolean", default: false },
       "fixture-app-root": { type: "string" },
       "fixture-items": { type: "string", default: "512" },
@@ -434,6 +446,9 @@ async function main() {
   if (!profiles.length || new Set(profiles).size !== profiles.length) throw new Error("Expected distinct benchmark profiles");
   if (!scenarios.length || new Set(scenarios).size !== scenarios.length || scenarios.some((name) => !validScenarios.has(name))) {
     throw new Error("Expected distinct known benchmark scenarios");
+  }
+  if (values["process-resources"] && !scenarios.includes("sustained")) {
+    throw new Error("--process-resources requires the sustained scenario");
   }
   if (!["standard", "off"].includes(values.trace)) throw new Error("Expected --trace standard or off");
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(values.label)) throw new Error("Expected a filesystem-safe --label");
@@ -484,6 +499,7 @@ async function main() {
     }
     if (scenarios.includes("sustained") && lineCounts[0] > catalogItems) throw new Error("Sustained invoice exceeds the item count");
     browser = await launchBrowser({ headless: !values.headed });
+    const processProbe = values["process-resources"] ? await createBrowserProcessProbe(browser) : null;
     const output = {
       meta: {
         schemaVersion: 2,
@@ -504,6 +520,7 @@ async function main() {
         lineCounts,
         searchTerms,
         sustainedCycles,
+        ...(processProbe && { processResources: { accountingSha256: processProbe.accountingSha256 } }),
         gitCommit: process.env.GIT_COMMIT || gitCommit(fixture ? appRoot : repoRoot),
       },
       complete: false,
@@ -569,7 +586,9 @@ async function main() {
           if (scenarios.includes("sustained")) {
             // Clear the previous basket before the scenario collects its baseline heap.
             await clearLines(harness.page);
-            await measure("sustained", true, () => sustainedScenario(harness.page, harness.cdp, sustainedCycles, lineCounts[0], catalogItems));
+            await measure("sustained", true, () => sustainedScenario(
+              harness.page, harness.cdp, sustainedCycles, lineCounts[0], catalogItems, processProbe,
+            ));
           }
         } finally {
           await clearThrottling(harness.cdp);
