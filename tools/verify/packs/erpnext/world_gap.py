@@ -217,6 +217,14 @@ class GapModelWorld(ModelWorld):
 		return tuple(rows)
 
 
+class DoubledSellingWorld(GapModelWorld):
+	"""Shared report formatting doubles selling amounts in query and model oracle."""
+
+	def _format_groups(self, groups, filters):
+		doubled = {key: {**group, "base_amount": 2 * group["base_amount"]} for key, group in groups.items()}
+		return super()._format_groups(doubled, filters)
+
+
 class IgnoresValuationDirtyWorld(GapModelWorld):
 	"""Defective world: valuation-affecting mutations record no dirty range."""
 
