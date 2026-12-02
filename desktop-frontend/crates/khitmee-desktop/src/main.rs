@@ -191,11 +191,16 @@ struct PendingCounterPrint {
     endpoint: String,
     token: String,
     payload: serde_json::Value,
+    attempted: bool,
 }
 
-fn start_counter_print(app: &AppWindow, state: &PilotState, receipt: PendingCounterPrint) {
+fn start_counter_print(app: &AppWindow, state: &mut PilotState, receipt: &str) {
+    let Some(receipt) = state.pending_counter_prints.iter_mut().find(|pending| pending.voucher_no == receipt) else {
+        return;
+    };
+    receipt.attempted = true;
     app.set_counter_print_busy(true);
-    print_counter_receipt(app, receipt, state.counter_print_generation.bump());
+    print_counter_receipt(app, receipt.clone(), state.counter_print_generation.bump());
 }
 
 fn print_counter_receipt(app: &AppWindow, receipt: PendingCounterPrint, generation: u64) {
@@ -233,6 +238,10 @@ fn print_counter_receipt(app: &AppWindow, receipt: PendingCounterPrint, generati
                     ),
                 };
                 app.set_status_text(message.into());
+                if let Some(next) = state.pending_counter_prints.iter().find(|receipt| !receipt.attempted) {
+                    let voucher_no = next.voucher_no.clone();
+                    start_counter_print(&app, &mut state, &voucher_no);
+                }
             });
         },
     );
@@ -268,6 +277,7 @@ fn clear_counter_session(app: &AppWindow, state: &mut PilotState) {
     state.clear_counter_submission();
     state.pending_counter_prints.clear();
     app.set_counter_submit_busy(false);
+    app.set_counter_sale_review(false);
     app.set_counter_print_busy(false);
     app.set_counter_pricing_ready(false);
     app.set_counter_print_retry(false);
@@ -284,6 +294,8 @@ fn clear_counter_session(app: &AppWindow, state: &mut PilotState) {
     state.customers.clear();
     state.payment_modes.clear();
     state.invoices.clear();
+    state.invoice_write_session.bump();
+    state.pending_invoice_writes.clear();
     clear_invoice_detail(app, state);
     state.invoice_detail_name.clear();
     state.sysdefaults = Default::default();
@@ -471,6 +483,50 @@ fn resume_counter_after_submit(app: &AppWindow, state: &mut PilotState) {
     });
 }
 
+fn finish_counter_post(
+    app: &AppWindow,
+    state: &mut PilotState,
+    id: &str,
+    result: khitmee_erp::ErpResult<serde_json::Value>,
+    endpoint: String,
+    token: String,
+) {
+    let voucher = |response: &serde_json::Value| {
+        response["voucher_no"].as_str().filter(|name| !name.is_empty()).map(str::to_owned)
+    };
+    if !state.finish_counter_submission(id, result.as_ref().is_ok_and(|response| voucher(response).is_some())) {
+        return;
+    }
+    app.set_counter_submit_busy(false);
+    app.set_counter_sale_review(false);
+    refresh_voucher(app, state);
+    resume_counter_after_submit(app, state);
+    let response = match result {
+        Ok(response) => response,
+        Err(error) => {
+            app.set_status_text(khitmee_erp::friendly_message(error.as_ref()).into());
+            return;
+        }
+    };
+    let Some(voucher_no) = voucher(&response) else {
+        app.set_status_text("ERPNext did not confirm a posted voucher.".into());
+        return;
+    };
+    if let Some(payload) = response.get("receipt_payload") {
+        state.pending_counter_prints.push_back(PendingCounterPrint {
+            voucher_no: voucher_no.clone(), endpoint, token, payload: payload.clone(), attempted: false,
+        });
+        app.set_counter_print_retry(true);
+        if app.get_counter_print_busy() {
+            app.set_status_text(format!("Submitted {voucher_no} — receipt queued.").into());
+        } else {
+            start_counter_print(app, state, &voucher_no);
+        }
+    } else {
+        app.set_status_text(format!("Submitted {voucher_no} — receipt payload missing.").into());
+    }
+}
+
 fn refresh_invoice_rows(app: &AppWindow, state: &mut PilotState) {
     let Some(client) = state.erp_client.clone() else { return };
     let filter = state.invoice_filter.clone();
@@ -512,6 +568,7 @@ fn clear_invoice_detail(app: &AppWindow, state: &mut PilotState) -> u64 {
     app.set_invoice_detail_status("".into());
     app.set_invoice_detail_dirty(false);
     app.set_invoice_item_lookup_busy(false);
+    app.set_invoice_detail_write_busy(state.invoice_detail_write_pending());
     app.set_invoice_detail_items(slint_model(Vec::new()));
     app.set_invoice_detail_fields(slint_model(Vec::new()));
     app.set_invoice_detail_editing_index(-1);
@@ -563,6 +620,7 @@ fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, invoice_name:
                 match result {
                     Ok((name, doc)) => {
                         state.invoice_detail_name = name.clone();
+                        app.set_invoice_detail_write_busy(state.invoice_detail_write_pending());
                         app.set_shell_breadcrumb(format!("Sales Invoice / {name}").into());
                         apply_invoice_detail(&app, &mut state, &name, Ok(doc));
                     }
@@ -768,6 +826,8 @@ fn main() -> Result<(), slint::PlatformError> {
         counter_submit_generation: Default::default(),
         counter_print_generation: Default::default(),
         counter_submission: None,
+        pending_sale: None,
+        corrects_sale: None,
         pending_counter_prints: Default::default(),
         invoice_filter: String::new(),
         invoice_limit: 20,
@@ -796,6 +856,8 @@ fn main() -> Result<(), slint::PlatformError> {
         invoice_detail_fields: Vec::new(),
         invoice_detail_items: Vec::new(),
         invoice_detail_dirty: false,
+        invoice_write_session: Default::default(),
+        pending_invoice_writes: Default::default(),
         invoice_detail_editing_index: -1,
         invoice_item_lookup_pending: false,
         frappe_doctypes: env::var("KHITMEE_FRAPPE_DOCTYPES")
@@ -1367,9 +1429,10 @@ fn main() -> Result<(), slint::PlatformError> {
             if counter_draft_locked(&app) || app.get_counter_print_busy() {
                 return;
             }
-            let state = state.borrow();
-            if let Some(receipt) = state.pending_counter_prints.front().cloned() {
-                start_counter_print(&app, &state, receipt);
+            let mut state = state.borrow_mut();
+            if let Some(receipt) = state.pending_counter_prints.front() {
+                let voucher_no = receipt.voucher_no.clone();
+                start_counter_print(&app, &mut state, &voucher_no);
             }
         }
     });
@@ -1379,6 +1442,10 @@ fn main() -> Result<(), slint::PlatformError> {
         let state = state.clone();
         move || {
             let app = app.unwrap();
+            if app.get_counter_sale_review() && counter_mode(app.get_current_screen()) == Some("sales") {
+                frappe_core::sale_posting::check_sale_now(&app, &state.borrow());
+                return;
+            }
             if counter_draft_locked(&app) {
                 return;
             }
@@ -1450,21 +1517,24 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             app.set_counter_submit_busy(true);
             app.set_status_text("Submitting voucher…".into());
+            if sales_mode {
+                let mut state = state.borrow_mut();
+                let submission = khitmee_erp::counter_sale::SaleSubmission::new(
+                    &client_voucher_id, &warehouse, &customer, &price_list, &items,
+                    (!payment_mode.is_empty()).then_some(payment_mode.as_str()), &print_format,
+                    state.corrects_sale.as_deref(),
+                );
+                frappe_core::sale_posting::start_sale(&app, &mut state, client, submission, (endpoint, token), generation);
+                return;
+            }
             crate::runtime::spawn_erp(
                 app.as_weak(),
                 move || {
-                    let result = if sales_mode {
-                        client.submit_sale(
-                            &client_voucher_id, &warehouse, &customer, &price_list, &items,
-                            (!payment_mode.is_empty()).then_some(payment_mode.as_str()), &print_format,
-                        )
-                    } else {
-                        client.submit_transfer(
-                            &client_voucher_id, &warehouse, &target_warehouse, &transfer_mode,
-                            (!outgoing_stock_entry.trim().is_empty()).then_some(outgoing_stock_entry.trim()),
-                            &items, &print_format,
-                        )
-                    };
+                    let result = client.submit_transfer(
+                        &client_voucher_id, &warehouse, &target_warehouse, &transfer_mode,
+                        (!outgoing_stock_entry.trim().is_empty()).then_some(outgoing_stock_entry.trim()),
+                        &items, &print_format,
+                    );
                     if let (Ok(response), Ok(path)) = (&result, env::var("KHITMEE_NATIVE_OUTCOME")) {
                         write_native_outcome(&path, &client_voucher_id, response);
                     }
@@ -1475,39 +1545,8 @@ fn main() -> Result<(), slint::PlatformError> {
                         let slot = slot.borrow();
                         let Some(state) = slot.as_ref() else { return };
                         let mut state = state.borrow_mut();
-                        if !state.counter_submit_generation.is_current(generation)
-                            || !state.finish_counter_submission(&client_voucher_id, result.as_ref().is_ok_and(|response| {
-                                response["voucher_no"].as_str().is_some_and(|name| !name.is_empty())
-                            }))
-                        {
-                            return;
-                        }
-                        app.set_counter_submit_busy(false);
-                        refresh_voucher(&app, &state);
-                        let response = match result {
-                            Ok(response) => response,
-                            Err(error) => {
-                                resume_counter_after_submit(&app, &mut state);
-                                app.set_status_text(khitmee_erp::friendly_message(error.as_ref()).into());
-                                return;
-                            }
-                        };
-                        resume_counter_after_submit(&app, &mut state);
-                        let Some(voucher_no) = response["voucher_no"].as_str().filter(|name| !name.is_empty()) else {
-                            app.set_status_text("ERPNext did not confirm a posted voucher.".into());
-                            return;
-                        };
-                        if let Some(payload) = response.get("receipt_payload") {
-                            let receipt = PendingCounterPrint { voucher_no: voucher_no.to_owned(), endpoint, token, payload: payload.clone() };
-                            state.pending_counter_prints.push_back(receipt.clone());
-                            app.set_counter_print_retry(true);
-                            if app.get_counter_print_busy() {
-                                app.set_status_text(format!("Submitted {} — receipt queued for Retry Print.", receipt.voucher_no).into());
-                            } else {
-                                start_counter_print(&app, &state, receipt);
-                            }
-                        } else {
-                            app.set_status_text(format!("Submitted {voucher_no} — receipt payload missing.").into());
+                        if state.counter_submit_generation.is_current(generation) {
+                            finish_counter_post(&app, &mut state, &client_voucher_id, result, endpoint, token);
                         }
                     });
                 },
@@ -1618,7 +1657,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if !state.invoice_detail_can_edit(app.get_current_screen()) {
                 return;
             }
-            edit_invoice_detail_item_qty(&app, &mut state, index, value.as_str());
+            edit_invoice_detail_item(&app, &mut state, index, "qty", value.as_str());
         }
     });
 
@@ -1631,7 +1670,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if !state.invoice_detail_can_edit(app.get_current_screen()) {
                 return;
             }
-            edit_invoice_detail_item_rate(&app, &mut state, index, value.as_str());
+            edit_invoice_detail_item(&app, &mut state, index, "rate", value.as_str());
         }
     });
 

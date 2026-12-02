@@ -228,6 +228,7 @@ export component InvoiceScreen inherits Rectangle {
 
 component DetailFieldView inherits Rectangle {
     in property <DetailField> field;
+    in property <bool> busy;
     callback edited(string, string);
     height: 58px;
     Text {
@@ -254,7 +255,7 @@ component DetailFieldView inherits Rectangle {
         TouchArea {
             width: parent.width;
             height: parent.height;
-            enabled: root.field.editable;
+            enabled: root.field.editable && !root.busy;
             mouse-cursor: root.field.editable ? pointer : default;
             clicked => { root.edited(root.field.label, root.field.value == "checked" ? "unchecked" : "checked"); }
         }
@@ -273,6 +274,7 @@ component DetailFieldView inherits Rectangle {
         width: parent.width;
         height: Theme.control-height-sm;
         text: root.field.value;
+        read-only: root.busy;
         accessible-name: root.field.label;
         edited(text) => { root.edited(root.field.label, text); }
         accepted(text) => { root.edited(root.field.label, text); }
@@ -296,6 +298,7 @@ component DetailItemRow inherits Rectangle {
     in property <InvoiceDetailItem> item;
     in property <int> row-index;
     in property <bool> editing;
+    in property <bool> busy;
     callback open(int);
     callback select(int);
     callback qty-edited(int, string);
@@ -306,6 +309,7 @@ component DetailItemRow inherits Rectangle {
     touch := TouchArea {
         width: parent.width;
         height: 42px;
+        enabled: !root.busy;
         mouse-cursor: pointer;
         clicked => { root.select(root.row-index); }
         double-clicked => { root.open(root.row-index); }
@@ -329,6 +333,7 @@ component DetailItemRow inherits Rectangle {
             width: parent.width - 220px;
             height: parent.height;
             text: root.item.item-code;
+            read-only: root.busy;
             accessible-name: "Item code";
             accepted(text) => { root.code-edited(root.row-index, text); }
             changed has-focus => {
@@ -343,8 +348,14 @@ component DetailItemRow inherits Rectangle {
             width: 82px;
             height: parent.height;
             text: root.item.qty-value;
+            read-only: root.busy;
             accessible-name: "Quantity";
-            edited(text) => { root.qty-edited(root.row-index, text); }
+            accepted(text) => { root.qty-edited(root.row-index, text); }
+            changed has-focus => {
+                if !self.has-focus && !root.busy && self.text != root.item.qty-value {
+                    root.qty-edited(root.row-index, self.text);
+                }
+            }
         }
         TextInput {
             x: parent.width - 116px;
@@ -352,8 +363,14 @@ component DetailItemRow inherits Rectangle {
             width: 108px;
             height: parent.height;
             text: root.item.rate-value;
+            read-only: root.busy;
             accessible-name: "Rate";
-            edited(text) => { root.rate-edited(root.row-index, text); }
+            accepted(text) => { root.rate-edited(root.row-index, text); }
+            changed has-focus => {
+                if !self.has-focus && !root.busy && self.text != root.item.rate-value {
+                    root.rate-edited(root.row-index, self.text);
+                }
+            }
         }
     }
 }
@@ -363,6 +380,7 @@ export component InvoiceDetailScreen inherits Rectangle {
     in property <string> detail-name: "";
     in property <bool> detail-ready: false;
     in property <bool> item-lookup-busy: false;
+    in property <bool> write-busy: false;
     in property <string> detail-customer-title: "";
     in property <string> detail-status: "";
     in property <[DetailField]> detail-fields: [];
@@ -448,6 +466,7 @@ export component InvoiceDetailScreen inherits Rectangle {
             text: "Cancel";
             variant: "secondary";
             visible: root.detail-ready && root.detail-status != "Draft" && root.detail-status != "Cancelled";
+            enabled: !root.write-busy;
             clicked => { root.detail-cancel(); }
         }
         Button {
@@ -457,7 +476,7 @@ export component InvoiceDetailScreen inherits Rectangle {
             text: "Save";
             variant: "primary";
             visible: root.detail-ready && root.detail-status == "Draft" && root.detail-dirty;
-            enabled: !root.item-lookup-busy;
+            enabled: !root.item-lookup-busy && !root.write-busy;
             clicked => { root.detail-save(); }
         }
         Button {
@@ -467,7 +486,7 @@ export component InvoiceDetailScreen inherits Rectangle {
             text: "Submit";
             variant: "primary";
             visible: root.detail-ready && root.detail-status == "Draft" && !root.detail-dirty;
-            enabled: !root.item-lookup-busy;
+            enabled: !root.item-lookup-busy && !root.write-busy;
             clicked => { root.detail-submit(); }
         }
     }
@@ -510,6 +529,7 @@ export component InvoiceDetailScreen inherits Rectangle {
                 y: 50px + field.row * 62px;
                 width: parent.width * 0.31;
                 field: field;
+                busy: root.item-lookup-busy || root.write-busy;
                 edited(label, value) => { root.detail-field-edited(label, value); }
             }
         }
@@ -527,6 +547,7 @@ export component InvoiceDetailScreen inherits Rectangle {
                 y: field.row * 62px;
                 width: parent.width * 0.31;
                 field: field;
+                busy: root.item-lookup-busy || root.write-busy;
                 edited(label, value) => { root.detail-field-edited(label, value); }
             }
         }
@@ -565,6 +586,7 @@ export component InvoiceDetailScreen inherits Rectangle {
                 y: 34px + index * root.item-row-height + (root.detail-editing-index >= 0 && index > root.detail-editing-index ? 40px : 0px);
                 width: parent.width;
                 item: item;
+                busy: root.item-lookup-busy || root.write-busy;
                 row-index: index;
                 editing: index == root.detail-editing-index;
                 open(row) => { root.detail-item-open(row); }
@@ -581,6 +603,7 @@ export component InvoiceDetailScreen inherits Rectangle {
                 variant: "secondary";
                 size: "sm";
                 visible: root.detail-status == "Draft";
+                enabled: !root.item-lookup-busy && !root.write-busy;
                 clicked => { root.detail-item-add(); }
             }
             Button {
@@ -591,6 +614,7 @@ export component InvoiceDetailScreen inherits Rectangle {
                 variant: "danger";
                 size: "sm";
                 visible: root.detail-status == "Draft" && root.detail-item-selected;
+                enabled: !root.item-lookup-busy && !root.write-busy;
                 clicked => { root.detail-item-delete(); }
             }
         }

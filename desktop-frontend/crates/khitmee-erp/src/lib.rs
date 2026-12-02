@@ -1,4 +1,5 @@
 pub mod report;
+pub mod counter_sale;
 pub mod sysdefaults;
 mod user_settings;
 pub mod views;
@@ -454,18 +455,11 @@ impl ErpClient {
         payment_mode: Option<&str>,
         printer_type: &str,
     ) -> ErpResult<Value> {
-        self.post_method(
-            "khitmee_ops.api.vouchers.submit_sale",
-            &json!({
-                "client_voucher_id": client_voucher_id,
-                "warehouse": warehouse,
-                "customer": customer,
-                "price_list": price_list,
-                "items": items,
-                "payment_mode": payment_mode,
-                "printer_type": printer_type,
-            }),
-        )
+        let sale = counter_sale::SaleSubmission::new(
+            client_voucher_id, warehouse, customer, price_list, items, payment_mode,
+            printer_type, None,
+        );
+        Ok(self.send_counter_sale(&sale)?)
     }
 
     pub fn submit_transfer(

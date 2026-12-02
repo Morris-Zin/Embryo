@@ -33,6 +33,8 @@ pub(crate) struct PilotState {
     pub(crate) counter_submit_generation: crate::runtime::RouteGeneration,
     pub(crate) counter_print_generation: crate::runtime::RouteGeneration,
     pub(crate) counter_submission: Option<String>,
+    pub(crate) pending_sale: Option<super::sale_posting::PendingSale>,
+    pub(crate) corrects_sale: Option<String>,
     pub(crate) pending_counter_prints: std::collections::VecDeque<crate::PendingCounterPrint>,
     pub(crate) invoice_filter: String,
     pub(crate) invoice_limit: usize,
@@ -63,6 +65,8 @@ pub(crate) struct PilotState {
     pub(crate) invoice_detail_dirty: bool,
     pub(crate) invoice_detail_editing_index: i32,
     pub(crate) invoice_item_lookup_pending: bool,
+    pub(crate) invoice_write_session: crate::runtime::RouteGeneration,
+    pub(crate) pending_invoice_writes: std::collections::HashSet<String>,
     pub(crate) frappe_doctypes: Vec<String>,
     pub(crate) frappe_active_doctype: usize,
     pub(crate) desk_loads: super::integration::DeskLoads,
@@ -153,6 +157,7 @@ impl PilotState {
 
     pub(crate) fn clear_counter_lines(&mut self) {
         self.lines.clear();
+        self.corrects_sale = None;
         self.client_voucher_id = new_client_voucher_id();
     }
 
@@ -165,6 +170,8 @@ impl PilotState {
 
     pub(crate) fn clear_counter_submission(&mut self) {
         self.counter_submission = None;
+        self.pending_sale = None;
+        self.corrects_sale = None;
     }
 
     pub(crate) fn invoice_detail_is_current(&self, screen: i32) -> bool {
@@ -177,12 +184,18 @@ impl PilotState {
     pub(crate) fn invoice_detail_can_edit(&self, screen: i32) -> bool {
         self.invoice_detail_is_current(screen)
             && !self.invoice_item_lookup_pending
+            && !self.invoice_detail_write_pending()
             && self.invoice_detail_doc.as_ref().is_some_and(|doc| doc["docstatus"].as_i64() == Some(0))
     }
 
     pub(crate) fn invoice_detail_can_cancel(&self, screen: i32) -> bool {
         self.invoice_detail_is_current(screen)
+            && !self.invoice_detail_write_pending()
             && self.invoice_detail_doc.as_ref().is_some_and(|doc| doc["docstatus"].as_i64() == Some(1))
+    }
+
+    pub(crate) fn invoice_detail_write_pending(&self) -> bool {
+        self.pending_invoice_writes.contains(&self.invoice_detail_name)
     }
 
     pub(crate) fn invalidate_invoice_detail(&mut self) -> u64 {
