@@ -10,10 +10,9 @@ import socket
 import subprocess
 import time
 from urllib.error import URLError
-from urllib.parse import unquote, urlsplit
 from urllib.request import Request, urlopen
 
-from drivers import ActionError, SetupError, until
+from drivers import ActionError, SetupError, canonical_route, desk_slug, route_parts, until
 
 
 class Mcp:
@@ -84,6 +83,69 @@ def element_types(element):
     }
 
 
+ACRONYMS = {
+    "api": "API", "bom": "BOM", "crm": "CRM", "gl": "GL", "gst": "GST",
+    "hr": "HR", "irs": "IRS", "otp": "OTP", "pos": "POS", "uom": "UOM",
+    "vat": "VAT",
+}
+
+WORKSPACE_SLUGS = {
+    "accounting", "accounts", "buying", "crm", "home", "hr", "manufacturing",
+    "payroll", "projects", "quality-management", "selling", "setup", "stock", "support",
+}
+
+VIEW_SCREENS = {
+    "calendar": "calendar",
+    "dashboard": "dashboard",
+    "kanban": "kanban",
+    "report": "frappe-report",
+    "tree": "frappe-tree",
+}
+
+
+def humanize_slug(value):
+    words = value.replace("-", " ").split()
+    return " ".join(ACRONYMS.get(word.casefold(), word.capitalize()) for word in words)
+
+
+def field_label(field):
+    return humanize_slug(field.replace("_", "-"))
+
+
+def launch_environment(route):
+    """Map a shared Desk route onto the native app's startup environment."""
+    parts = route_parts(canonical_route(route))
+    env = {"screen": "workspace", "doctype": "", "document": "", "report": ""}
+    if not parts:
+        return env
+    if parts[0] == "query-report" and len(parts) >= 2:
+        env.update(screen="report", report="/".join(parts[1:]))
+        return env
+    if parts[0] == "print" and len(parts) >= 3:
+        env.update(screen="print", doctype=humanize_slug(parts[1]), document="/".join(parts[2:]))
+        return env
+
+    slug = parts[0]
+    if len(parts) == 1 and slug in WORKSPACE_SLUGS:
+        return env
+    doctype = humanize_slug(slug)
+    env["doctype"] = doctype
+    if len(parts) >= 3 and parts[1] == "view":
+        view = parts[2]
+        env["screen"] = VIEW_SCREENS.get(view, "frappe-list")
+    elif len(parts) >= 2:
+        env["screen"] = "frappe-form"
+        if parts[1] != "new":
+            env["document"] = "/".join(parts[1:])
+    elif len(parts) == 1 and slug not in WORKSPACE_SLUGS:
+        env["screen"] = "frappe-list"
+    return env
+
+
+def type_names(tree):
+    return {name for element in tree for name in element_types(element)}
+
+
 class NativeDriver:
     def __init__(self, credentials, executable, context, viewport=(1366, 768)):
         self.credentials = credentials
@@ -99,32 +161,28 @@ class NativeDriver:
         self.process = None
 
     def open_route(self, route):
-        path = unquote(urlsplit(route).path)
-        if path == "/app/item":
-            screen, document = "5", ""
-        elif path.startswith("/app/item/"):
-            screen, document = "6", path.rsplit("/", 1)[1]
-            if document != self.context["document"]:
-                raise ActionError("Native form launch requires the disposable Item")
-        elif path == "/app":
-            screen, document = "9", ""
-        else:
-            raise ActionError(f"No startup screen mapped to {path}")
-        for attempt in range(3):
+        launch = launch_environment(route)
+        fixtures = set(self.context.get("fixtures", {}).values())
+        fixtures.add(self.context.get("document"))
+        if launch["document"] and launch["document"] not in fixtures:
+            raise ActionError("Native form launch requires a disposable fixture document")
+        for attempt in range(5):
             try:
-                self.launch(screen, document)
+                self.launch(launch)
                 if not until(self.desk_ready, timeout=15):
                     raise SetupError("Native Desk did not become visible after sign-in")
                 return
             except SetupError as error:
-                if str(error) != "Native Desk sign-in returned HTTP 429" or attempt == 2:
+                message = str(error)
+                retryable = "sign-in returned HTTP 429" in message or "Slint MCP did not initialize" in message
+                if not retryable or attempt == 4:
                     raise
                 self.close()
-                time.sleep(2 * (attempt + 1))
+                time.sleep(min(2.0 ** attempt, 10.0))
             except Exception as error:
                 raise SetupError(f"Native launch failed: {error}") from error
 
-    def launch(self, screen, document):
+    def launch(self, launch):
         self.close()
         if not self.executable.is_file():
             raise SetupError(f"Native executable not found: {self.executable}")
@@ -134,10 +192,15 @@ class NativeDriver:
         env = {
             **os.environ, "KHITMEE_ERP_URL": self.credentials.url,
             "KHITMEE_ERP_USER": self.credentials.user, "KHITMEE_ERP_PASS": self.credentials.password,
-            "KHITMEE_INITIAL_SCREEN": screen, "KHITMEE_FRAPPE_DOCTYPE": "Item",
-            "KHITMEE_FRAPPE_DOCUMENT": document, "SLINT_MCP_PORT": str(port),
+            "KHITMEE_INITIAL_SCREEN": launch["screen"], "SLINT_MCP_PORT": str(port),
             "SLINT_EMIT_DEBUG_INFO": "1", "SLINT_SCALE_FACTOR": "1",
         }
+        if launch["doctype"]:
+            env["KHITMEE_FRAPPE_DOCTYPE"] = launch["doctype"]
+        if launch["document"]:
+            env["KHITMEE_FRAPPE_DOCUMENT"] = launch["document"]
+        if launch["report"]:
+            env["KHITMEE_REPORT_NAME"] = launch["report"]
         self.process = subprocess.Popen(
             [str(self.executable)], env=env, cwd=self.executable.parent,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -243,15 +306,16 @@ class NativeDriver:
                         if "WorkspaceBreadcrumb" in element_types(element)
                         and label(element) == breadcrumb[index]))
 
-    def open_list_row(self, index, name=None):
+    def open_list_row(self, index=0, name=None):
         if name is None:
             rows = until(lambda: [element for element in self.tree()
                                   if element.get("accessibleRole") == "ListItem"])
             if index >= len(rows):
-                raise ActionError(f"Item list has {len(rows)} accessible rows")
+                raise ActionError(f"List has {len(rows)} accessible rows")
             name = label(rows[index])
-        if name != self.context["document"]:
-            raise ActionError("List interaction requires the disposable Item")
+        fixtures = {self.context.get("document"), *self.context.get("fixtures", {}).values()}
+        if name not in fixtures:
+            raise ActionError("List interaction requires a disposable fixture document")
         self.click(self.find(re.escape(name), "ListItem"))
 
     def key(self, text, event_type="PressAndRelease"):
@@ -301,6 +365,39 @@ class NativeDriver:
     def set_field(self, field, value):
         self.input(re.escape({"description": "Description"}[field]), value, body=True)
 
+    def focus_field(self, field):
+        names = [re.escape(field), re.escape(field_label(field))]
+        self.click(self.find("|".join(names), "TextInput"))
+
+    def set_filter(self, field, value):
+        self.input("|".join((re.escape(field), re.escape(field_label(field)))), str(value))
+
+    def add_filter(self, field, value):
+        try:
+            self.click(self.find("Add Filter", "Button", timeout=0.5))
+        except ActionError:
+            pass
+        self.set_filter(field, value)
+
+    def toggle_sort(self, field):
+        self.click(self.find("|".join((re.escape(field), re.escape(field_label(field)))), timeout=2))
+
+    def load_more(self):
+        self.click(self.find("Load More|Load more", "Button"))
+
+    def set_page_size(self, size):
+        self.input("Page Size|Page size", str(size))
+        self.press("Enter")
+
+    def expand_grid_row(self, field, index):
+        raise ActionError(f"Native grid expansion is not exposed for {field} row {index}")
+
+    def toggle_tree_node(self, index):
+        rows = [element for element in self.tree() if element.get("accessibleRole") == "ListItem"]
+        if index >= len(rows):
+            raise ActionError(f"Native tree has {len(rows)} accessible rows")
+        self.click(rows[index])
+
     def click_action(self, action_name):
         if action_name == "Delete comment":
             self.click(self.form_control("Comment actions", "Button"))
@@ -336,19 +433,51 @@ class NativeDriver:
     def route(self):
         tree = self.tree()
         labels = {label(element) for element in tree}
+        types = type_names(tree)
+        crumbs = self.shell_breadcrumb(tree)
         if "Back to list" in labels:
             codes = [element.get("accessibleValue") for element in tree if label(element) == "Item Code"]
             code = next((code for code in codes if code), None)
-            if not code:
-                crumbs = self.shell_breadcrumb(tree)
-                code = crumbs[-1] if len(crumbs) >= 2 and crumbs[-2] == "Item" else self.form_title(tree)
-            return f"/app/item/{code}" if code else "Item form (title not visible)"
-        if "Refresh list" in labels and ("Add Item" in labels or "+ Add Item" in labels):
-            return "/app/item"
-        if any("FrappeWorkspaceView" in element_types(element) for element in tree):
-            crumbs = self.shell_breadcrumb(tree)
+            if len(crumbs) >= 3:
+                doctype, document = crumbs[-2], crumbs[-1]
+            elif crumbs:
+                doctype = crumbs[-1]
+                document = code or self.form_title(tree)
+            else:
+                doctype, document = "Item", code or self.form_title(tree)
+            document = document or code
+            if document:
+                return f"/app/{desk_slug(doctype)}/{document}"
+            return f"{doctype} form (title not visible)"
+
+        if "FrappeReportView" in types:
+            reports_index = next((index for index, crumb in enumerate(crumbs) if crumb == "Reports"), None)
+            if reports_index is not None and len(crumbs) > reports_index + 1:
+                return "/app/query-report/" + "/".join(crumbs[reports_index + 1:])
+            if crumbs:
+                return f"/app/{desk_slug(crumbs[-1])}/view/report"
+
+        for type_name, view in (
+            ("FrappeTreeView", "tree"), ("FrappeDashboardView", "dashboard"),
+            ("FrappeKanbanView", "kanban"), ("FrappeCalendarView", "calendar"),
+        ):
+            if type_name in types and crumbs:
+                subject = crumbs[-2] if len(crumbs) >= 2 and crumbs[-1].casefold() == view else crumbs[-1]
+                return f"/app/{desk_slug(subject)}/view/{view}"
+
+        if "FrappePrintPreviewView" in types and len(crumbs) >= 3:
+            return f"/app/print/{desk_slug(crumbs[-3])}/{crumbs[-2]}"
+
+        if "FrappeListView" in types or "Refresh list" in labels:
+            if crumbs:
+                subject = crumbs[-1]
+                return f"/app/{desk_slug(subject)}"
+            if "Add Item" in labels or "+ Add Item" in labels:
+                return "/app/item"
+
+        if "FrappeWorkspaceView" in types:
             workspace = crumbs[-1] if crumbs else "Home"
-            return "/app" if workspace == "Home" else "/app/" + workspace.lower().replace(" ", "-")
+            return "/app" if workspace == "Home" else "/app/" + desk_slug(workspace)
         return "unidentified native view"
 
     def title(self):
@@ -383,6 +512,25 @@ class NativeDriver:
 
     def breadcrumb(self):
         return self.shell_breadcrumb(self.tree())
+
+    def rpc_calls(self):
+        return []
+
+    def dom_snapshot(self):
+        tree = self.tree()
+        roles = [element.get("accessibleRole") for element in tree]
+        types = type_names(tree)
+        return {
+            "buttons": roles.count("Button"),
+            "dialogs": sum("Dialog" in name for name in types),
+            "menu_items": roles.count("MenuItem"),
+            "tree_nodes": sum("FrappeTreeNode" in name for name in types),
+            "rows": roles.count("ListItem"),
+            "grid_rows": sum("GridRow" in name for name in types),
+        }
+
+    def dialog_fields(self):
+        return []
 
     def feedback(self, value):
         labels = {label(element).strip() for element in self.tree()}
