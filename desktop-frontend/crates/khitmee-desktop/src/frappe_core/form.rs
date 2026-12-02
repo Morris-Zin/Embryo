@@ -443,7 +443,7 @@ fn load_link_title(
         .filter(|value| !value.trim().is_empty() && *value != "name")?;
     let filters = serde_json::json!([[target, "name", "=", raw]]);
     let payload = client
-        .document_list_raw(target.as_str(), &vec!["name".to_owned(), title_field.to_owned()], filters, 0, 1, "name asc")
+        .document_list_raw(target.as_str(), &[title_field.to_owned()], filters, 0, 1, "name asc")
         .ok()?;
     let keys = payload.get("keys").and_then(|value| value.as_array()).cloned().unwrap_or_default();
     let title_pos = keys.iter().position(|key| key.as_str() == Some(title_field))?;
@@ -1516,6 +1516,7 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
         return;
     };
     let pending = state.frappe_current_document_payload.clone().filter(|_| matching);
+    let hide_empty = state.desk_loads.hide_empty_read_only_fields;
     let dirty = state.frappe_form_dirty;
     let metadata = state.frappe_metadata.get(&doctype).cloned();
     let boot = state.frappe_boot.clone();
@@ -1557,9 +1558,7 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
             };
             let boot = super::boot::route_boot(&client, boot);
             let extras = FormExtras {
-                hide_empty_read_only_fields: boot.as_ref().and_then(|boot| boot.get("sysdefaults"))
-                    .and_then(|defaults| defaults.get("hide_empty_read_only_fields"))
-                    .map_or(true, |setting| frappe_boolish(Some(setting))),
+                hide_empty_read_only_fields: hide_empty.unwrap_or(true),
                 timeline: project_timeline(bundle.as_ref(), &document, frappe_boot_tz_offset(boot.as_ref()), boot.as_ref()),
                 ..FormExtras::default()
             };
@@ -1592,6 +1591,7 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
                 state.frappe_current_document = name;
                 state.frappe_current_document_payload = Some(document.clone());
                 state.desk_loads.form_extras = Some(extras.clone());
+                state.desk_loads.form_enriched = false;
                 repaint_frappe_form(app, state);
                 load_deferred_form_data(app, state, doctype, document, extras, known_sprites, known_currencies);
             }
@@ -1599,6 +1599,21 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
             Err(message) => show_frappe_form_error(app, "Open document", &message),
         },
     );
+}
+
+pub(super) fn complete_cached_form(app: &AppWindow, state: &mut PilotState, doctype: &str, name: &str) {
+    // A route change can drop a previous enrichment completion. Keep the
+    // document on screen and resume just the ancillary reads in that case.
+    if state.desk_loads.form_enriched && app.get_frappe_document_name() == name {
+        return;
+    }
+    if let (Some(document), Some(extras)) = (state.frappe_current_document_payload.clone(), state.desk_loads.form_extras.clone()) {
+        load_deferred_form_data(
+            app, state, doctype.to_owned(), document, extras,
+            state.frappe_icon_sprites.keys().cloned().collect(),
+            state.frappe_currency_symbols.keys().cloned().collect(),
+        );
+    }
 }
 
 fn load_deferred_form_data(
@@ -1613,11 +1628,20 @@ fn load_deferred_form_data(
     let Some(client) = state.erp_client.clone() else { return };
     let Some(meta) = state.frappe_metadata.get(&doctype).and_then(|metadata| frappe_root_meta(metadata, &doctype)) else { return };
     let boot = state.frappe_boot.clone();
+    let hide_empty = state.desk_loads.hide_empty_read_only_fields;
     super::integration::spawn_desk_background(app, &state.desk_loads.form, move || {
+        let mut extras = extras;
+        let hide_empty = hide_empty.or_else(|| {
+            let settings = client.get_document("System Settings", "System Settings").ok()?;
+            settings.get("hide_empty_read_only_fields").map(|value| frappe_boolish(Some(value)))
+        }).unwrap_or(true);
+        extras.hide_empty_read_only_fields = hide_empty;
         let sprites = super::boot::load_route_sprites(&client, boot.as_ref(), &meta, &doctype, &known_sprites);
         let (extras, currencies) = load_form_extras(&client, &doctype, &meta, &document, boot.as_ref(), &known_currencies, extras);
         (extras, sprites, currencies)
     }, |app, state, _, (extras, sprites, currencies)| {
+        state.desk_loads.form_enriched = true;
+        state.desk_loads.hide_empty_read_only_fields = Some(extras.hide_empty_read_only_fields);
         if state.desk_loads.form_extras.as_ref() != Some(&extras) || !sprites.is_empty() || !currencies.is_empty() {
             state.frappe_icon_cache.clear();
             state.frappe_icon_sprites.extend(sprites);

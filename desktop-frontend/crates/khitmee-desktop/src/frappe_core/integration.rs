@@ -45,6 +45,8 @@ pub(crate) struct DeskLoads {
     pub(super) report_columns: std::collections::VecDeque<(Route, Vec<crate::frappe_report::GridColumnDto>)>,
     pub(super) list_route_filters: Option<Vec<serde_json::Value>>,
     pub(super) form: RouteGeneration,
+    pub(super) form_enriched: bool,
+    pub(super) hide_empty_read_only_fields: Option<bool>,
     pub(super) form_extras: Option<super::form::FormExtras>,
     report: RouteGeneration,
     view: RouteGeneration,
@@ -546,7 +548,9 @@ fn restore_route_context(
             open_report_async(app, state, desk, doctype, true);
         }
         Route::Form { doctype, name } => {
-            if !super::form::form_is_fresh(state, doctype, name) {
+            if super::form::form_is_fresh(state, doctype, name) {
+                super::form::complete_cached_form(app, state, doctype, name);
+            } else {
                 refresh_frappe_form(app, state, name);
             }
         }

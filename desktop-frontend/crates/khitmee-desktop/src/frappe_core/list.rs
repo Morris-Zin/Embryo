@@ -1212,7 +1212,10 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                 if state.frappe_boot.is_none() {
                     state.frappe_boot = boot;
                 }
-                state.frappe_icon_sprites.extend(sprites);
+                if !sprites.is_empty() {
+                    state.frappe_icon_cache.clear();
+                    state.frappe_icon_sprites.extend(sprites);
+                }
                 let boot = state.frappe_boot.clone();
                 match data {
                     BrowserData::Tree(tree) => {
@@ -1476,7 +1479,7 @@ fn load_frappe_list(
         let title_filters = serde_json::json!([[target, "name", "in", unique_values]]);
         if let Ok(title_payload) = client.document_list_raw(
             target,
-            &vec!["name".to_owned(), title_field.to_owned()],
+            &[title_field.to_owned()],
             title_filters,
             0,
             value_count,
@@ -1499,7 +1502,7 @@ fn load_frappe_list(
     }
     // Desk requests a count separately. A short first page already establishes
     // the count without another request.
-    let total_count = if values.len() < request.limit {
+    let total_count = if request.limit <= 1000 && values.len() < request.limit {
         Some(values.len() as i64)
     } else {
         client.document_count_raw(doctype, query_filters).ok()
