@@ -15,10 +15,12 @@ TOOLS_DIR = Path(__file__).resolve().parents[2]
 if str(TOOLS_DIR) not in sys.path:
 	sys.path.insert(0, str(TOOLS_DIR))
 
+from verify.kernel.canaries import Canary, CanaryCorpus, assert_all_killed, run_canaries
 from verify.kernel.model import Outcome, Tier
 from verify.kernel.registry import Registry
 from verify.kernel.runner import run_law
 from verify.packs.desktop import register
+from verify.packs.desktop.canaries import canaries as desktop_canaries
 from verify.packs.desktop.parity_matrix import (
 	CRAWLER_COVERAGE_CLASSES,
 	E2E_COVERAGE_CLASSES,
@@ -136,6 +138,22 @@ class DesktopCrawlerCoverageLawTests(unittest.TestCase):
 		entries = crawler_entries(payload)
 		self.assertTrue(entries)
 		self.assertTrue(all(len(entry) == 3 and all(entry) for entry in entries))
+
+
+class DesktopMatrixCanaryTests(unittest.TestCase):
+	def test_pinned_fake_matrix_canaries_are_killed(self):
+		pinned = {entry["case_id"]: entry for entry in desktop_canaries()}
+		selected = (
+			pinned["desktop-e2e-matrix-red-cell"],
+			pinned["desktop-crawler-coverage-gap"],
+		)
+		corpus = CanaryCorpus(Canary(**entry) for entry in selected)
+		registry = Registry()
+		register(registry)
+		matrix = run_canaries(corpus, registry, tier=Tier.PR, seed=0)
+		assert_all_killed(matrix)
+		self.assertEqual(matrix["desktop-e2e-matrix-red-cell", "desktop.e2e_matrix"], "killed")
+		self.assertEqual(matrix["desktop-crawler-coverage-gap", "desktop.crawler_coverage"], "killed")
 
 
 class DesktopLiveMatrixWiringTests(unittest.TestCase):
