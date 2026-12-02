@@ -44,14 +44,20 @@ async function main() {
       });
       try {
         await authenticate(context, baseUrl);
-        const page = context.pages[0] || await context.newPage();
         for (const item of items) {
           const captures = {};
           for (const label of ['a', 'b']) {
             const directory = path.resolve(item.outDir);
             await fs.mkdir(directory, { recursive: true });
             const screenshotPath = path.join(directory, `${label}.png`);
-            captures[label] = await capturePage(page, baseUrl, item, screenshotPath);
+            const page = await context.newPage();
+            try {
+              captures[label] = await capturePage(page, baseUrl, item, screenshotPath);
+            } catch (error) {
+              throw new Error(`${item.key} ${item.width}x${item.height} ${item.theme} (${label}): ${error.message.split('\n')[0]}`);
+            } finally {
+              await page.close();
+            }
           }
           results.push({
             key: item.key,
@@ -74,4 +80,4 @@ async function main() {
   await fs.mkdir(path.dirname(out), { recursive: true });
   await fs.writeFile(out, JSON.stringify({ schemaVersion: 1, browser: browserChannel, results }, null, 2) + '\n');
 }
-main().catch((error) => { console.error(error); process.exit(1); });
+main().catch((error) => { console.error(error.message.split('\n')[0]); process.exitCode = 1; });
