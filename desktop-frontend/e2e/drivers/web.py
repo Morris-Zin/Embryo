@@ -74,6 +74,8 @@ class WebDriver:
             time.sleep(0.16 * (attempt + 1))
 
     def open_route(self, route):
+        if route == "/app/item" or route.startswith("/app/item/"):
+            route = "/desk/stock" + route.removeprefix("/app")
         for attempt in range(3):
             try:
                 response = self.page.goto(route, wait_until="commit", timeout=20000)

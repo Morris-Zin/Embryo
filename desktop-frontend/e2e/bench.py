@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 import re
 import time
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
@@ -56,6 +56,7 @@ class Bench:
         self.url = credentials.url
         self.session = build_opener(HTTPCookieProcessor(CookieJar()))
         self.csrf = None
+        self.item_defaults = None
         self.request(
             "POST", "/api/method/login",
             form={"usr": credentials.user, "pwd": credentials.password},
@@ -97,6 +98,11 @@ class Bench:
                 except (ValueError, AttributeError):
                     reason = None
                 raise BenchError(method, path, error.code, reason) from None
+            except (TimeoutError, URLError) as error:
+                if method != "GET" or attempt >= 2:
+                    raise
+                if isinstance(error, URLError) and not isinstance(error.reason, TimeoutError):
+                    raise
 
     @staticmethod
     def resource(doctype, name=None):
@@ -114,7 +120,16 @@ class Bench:
         })["data"]
 
     def delete(self, doctype, name):
-        self.request("DELETE", self.resource(doctype, name))
+        try:
+            self.request("DELETE", self.resource(doctype, name))
+        except (TimeoutError, URLError) as error:
+            if not isinstance(error, HTTPError):
+                try:
+                    self.get(doctype, name)
+                except BenchError as readback:
+                    if readback.status == 404:
+                        return
+            raise
 
     def check(self, name, check):
         kind = check["kind"]
@@ -185,14 +200,16 @@ class Bench:
         existing = self.rows("Item", [["name", "=", name]], limit=1)
         if existing:
             raise RuntimeError(f"Disposable Item {name} already exists")
-        groups = self.rows("Item Group", [["is_group", "=", 0]], limit=1)
-        uoms = self.rows("UOM", [], limit=1)
-        if not groups or not uoms:
-            raise RuntimeError("Bench needs a leaf Item Group and a UOM")
+        if self.item_defaults is None:
+            groups = self.rows("Item Group", [["is_group", "=", 0]], limit=1)
+            uoms = self.rows("UOM", [], limit=1)
+            if not groups or not uoms:
+                raise RuntimeError("Bench needs a leaf Item Group and a UOM")
+            self.item_defaults = {"item_group": groups[0]["name"], "stock_uom": uoms[0]["name"]}
         try:
             item = self.request("POST", self.resource("Item"), data={
                 "item_code": name, "item_name": name, "description": description,
-                "item_group": groups[0]["name"], "stock_uom": uoms[0]["name"],
+                **self.item_defaults,
                 "is_stock_item": 0,
             })["data"]
             if item["name"] != name:
