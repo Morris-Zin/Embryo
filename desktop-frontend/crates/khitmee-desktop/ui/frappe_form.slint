@@ -168,7 +168,7 @@ component FormFieldControl inherits Rectangle {
         x: root.control-width - 28px; y: 24px; width: 28px; height: Theme.control-height-sm;
         background: open-link-touch.has-hover ? Theme.surface-hover : transparent;
         border-radius: Theme.radius-md;
-        accessible-role: link;
+        accessible-role: button;
         accessible-label: "Open " + field.value;
         accessible-action-default => { root.link-opened(field.link-doctype, field.value); }
         Text {

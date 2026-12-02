@@ -44,7 +44,7 @@ component WorkspaceBreadcrumb inherits Text {
     vertical-alignment: center;
     overflow: elide;
     horizontal-stretch: 0;
-    accessible-role: link;
+    accessible-role: button;
     accessible-enabled: root.navigable;
     accessible-action-default => { if root.navigable { root.activated(); } }
     accessible-label: root.text;
@@ -354,7 +354,7 @@ export component AppShell inherits FocusScope {
             }
             if root.doctype-crumb != "": Text {
                 text: "/";
-                color: Theme.text-secondary;
+                color: Theme.text-muted;
                 vertical-alignment: center;
                 horizontal-stretch: 0;
             }

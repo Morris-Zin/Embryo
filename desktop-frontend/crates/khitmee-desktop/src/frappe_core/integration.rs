@@ -191,12 +191,10 @@ pub(crate) fn route_doctype(route: &Route) -> Option<&str> {
 }
 
 fn contextual_route_doctype(screen: i32, doctype: &str, state: &PilotState) -> String {
-    let current = if doctype.trim().is_empty() {
-        active_frappe_doctype(state)
-    } else {
-        doctype.trim()
-    };
-    choose_context_doctype(screen, current, configured_doctype_override().as_deref())
+    if !doctype.trim().is_empty() {
+        return doctype.trim().to_owned();
+    }
+    choose_context_doctype(screen, active_frappe_doctype(state), configured_doctype_override().as_deref())
 }
 
 fn configured_report_name() -> String {
@@ -408,6 +406,9 @@ pub(crate) fn navigate_route(
         snapshot_active_view(app, state, desk);
         clear_list_route_filters(state, desk);
         app.set_frappe_list_scroll_y(0.0);
+        if matches!(route, Route::List { .. }) {
+            state.frappe_list_preferences_doctype.clear();
+        }
     }
     apply_route_context(state, desk, &route);
     let (current, can_go_back, can_go_forward) = {
@@ -629,14 +630,13 @@ fn open_new_view_form(
 
 fn snapshot_active_view(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers) {
     let snapshot = match desk.router.current() {
-        Route::List { doctype } => RouteViewState::List(ListViewState {
+        Route::List { .. } => RouteViewState::List(ListViewState {
             search: state.frappe_filter.clone(),
             filters: state.frappe_filters.clone(),
             route_filters: desk
                 .list_route_filters
-                .as_ref()
-                .filter(|filters| &filters.doctype == doctype)
-                .map(|filters| filters.filters.clone()),
+                .clone(),
+            saved_filters: state.frappe_list_saved_filters.clone(),
             sort_field: state.frappe_sort_field.clone(),
             sort_ascending: state.frappe_sort_ascending,
             page_size: state.frappe_page_size,
@@ -674,13 +674,14 @@ pub(crate) fn navigate_router_history(
             state.frappe_filter = view.search;
             state.frappe_filters = view.filters;
             state.frappe_list_preferences_doctype = doctype.clone();
+            state.frappe_list_saved_filters = view.saved_filters;
             state.frappe_sort_field = view.sort_field;
             state.frappe_sort_ascending = view.sort_ascending;
             state.frappe_page_size = view.page_size;
             state.frappe_limit = view.limit;
             scroll_y = view.scroll_y;
             if let Some(filters) = view.route_filters {
-                apply_list_route_filters(state, desk, doctype, filters);
+                apply_list_route_filters(state, desk, filters);
             }
         }
         (Route::Form { .. } | Route::NewForm { .. }, snapshot) => {
@@ -717,7 +718,7 @@ pub struct FullDeskControllers {
     workspace_generation: RouteGeneration,
     view_generation: RouteGeneration,
     pub router: Router,
-    list_route_filters: Option<ListRouteFilters>,
+    list_route_filters: Option<Vec<serde_json::Value>>,
     /// Route requested at startup (KHITMEE_INITIAL_SCREEN) while auto-login is in flight;
     /// restored (with its data load) once the async login succeeds.
     pending_initial_route: Option<Route>,
@@ -1584,12 +1585,6 @@ fn select_or_push_doctype(state: &mut PilotState, doctype: &str) {
     state.frappe_filter_signature.clear();
 }
 
-struct ListRouteFilters {
-    doctype: String,
-    filters: Vec<serde_json::Value>,
-    original_settings: Option<serde_json::Value>,
-}
-
 fn parse_route_filters(doctype: &str, raw: &str) -> Option<Vec<serde_json::Value>> {
     let rows = serde_json::from_str::<Vec<Vec<serde_json::Value>>>(raw).ok()?;
     rows.into_iter()
@@ -1607,49 +1602,17 @@ fn parse_route_filters(doctype: &str, raw: &str) -> Option<Vec<serde_json::Value
 }
 
 fn clear_list_route_filters(state: &mut PilotState, desk: &mut FullDeskControllers) {
-    if let Some(route_filters) = desk.list_route_filters.take() {
-        if let Some(metadata) = state
-            .frappe_metadata
-            .get_mut(&route_filters.doctype)
-            .and_then(serde_json::Value::as_object_mut)
-        {
-            match route_filters.original_settings {
-                Some(settings) => { metadata.insert("user_settings".into(), settings); }
-                None => { metadata.remove("user_settings"); }
-            }
-        }
-    }
+    state.frappe_list_route_filters = None;
+    desk.list_route_filters = None;
 }
 
 fn apply_list_route_filters(
     state: &mut PilotState,
     desk: &mut FullDeskControllers,
-    doctype: &str,
     filters: Vec<serde_json::Value>,
 ) {
-    let Some(client) = active_client(state, desk) else { return };
-    if crate::frappe_core::boot::frappe_metadata_for(state, &client, doctype).is_none() {
-        return;
-    }
-    clear_list_route_filters(state, desk);
-    let Some(metadata) = state.frappe_metadata.get_mut(doctype) else { return };
-    let mut settings = crate::frappe_core::tree::frappe_user_settings(metadata)
-        .filter(serde_json::Value::is_object)
-        .unwrap_or_else(|| serde_json::json!({}));
-    if !settings["List"].is_object() {
-        settings["List"] = serde_json::json!({});
-    }
-    settings["List"]["filters"] = serde_json::Value::Array(filters.clone());
-    settings["last_view"] = "List".into();
-    let Some(metadata) = metadata.as_object_mut() else { return };
-    // List rendering reads the settings embedded in DocType metadata. Keep the
-    // route filters scoped to this visit and restore the server settings on exit.
-    let original_settings = metadata.insert("user_settings".into(), settings);
-    desk.list_route_filters = Some(ListRouteFilters {
-        doctype: doctype.to_owned(),
-        filters,
-        original_settings,
-    });
+    state.frappe_list_route_filters = Some(filters.clone());
+    desk.list_route_filters = Some(filters);
 }
 
 fn open_filtered_list(
@@ -1663,7 +1626,7 @@ fn open_filtered_list(
     state.frappe_filter.clear();
     state.frappe_filters.clear();
     state.frappe_limit = state.frappe_page_size;
-    apply_list_route_filters(state, desk, doctype, filters);
+    apply_list_route_filters(state, desk, filters);
     refresh_frappe_list(app, state);
     sync_route_sidebar(app, desk);
 }
@@ -2276,7 +2239,11 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
             let _ = desk_ref.workspace.logout();
-            state.borrow_mut().erp_client = None;
+            {
+                let mut state = state.borrow_mut();
+                state.erp_client = None;
+                state.frappe_list_preferences_doctype.clear();
+            }
             sync_login_to_ui(&app, &desk_ref);
             let mut state_ref = state.borrow_mut();
             navigate_route(&app, &mut state_ref, &mut desk_ref, Route::Login);

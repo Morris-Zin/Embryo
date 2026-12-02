@@ -66,6 +66,7 @@ class Mcp:
 KEYS = {
     "Control": "\x11", "Alt": "\x12", "Shift": "\x10", "Enter": "\n",
     "Escape": "\x1b", "Tab": "\t", "Backspace": "\x08",
+    "ArrowUp": "\uf700", "ArrowDown": "\uf701",
     "ArrowLeft": "\uf702", "ArrowRight": "\uf703",
 }
 
@@ -232,7 +233,9 @@ class NativeDriver:
 
     def click_breadcrumb(self, index):
         breadcrumb = self.breadcrumb()
-        self.click(self.find(re.escape(breadcrumb[index]), "Link"))
+        self.click(next(element for element in self.tree()
+                        if "WorkspaceBreadcrumb" in element_types(element)
+                        and label(element) == breadcrumb[index]))
 
     def open_list_row(self, index, name=None):
         if name is None:
@@ -345,15 +348,8 @@ class NativeDriver:
 
     @staticmethod
     def form_title(tree):
-        back = next((element for element in tree if label(element) == "Back to list"), None)
-        if back is None:
-            return ""
-        origin = back["absolutePosition"]
-        header = next((element for element in tree
-                       if element.get("accessibleRole") == "Text"
-                       and element["absolutePosition"]["x"] == origin["x"] + 40
-                       and element["absolutePosition"]["y"] == origin["y"] - 4), None)
-        return label(header) if header else ""
+        return next((label(element) for element in tree
+                     if "document-title" in element_types(element)), "")
 
     @staticmethod
     def shell_breadcrumb(tree):
