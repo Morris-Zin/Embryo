@@ -114,8 +114,13 @@ export async function webAction(page, action) {
   if (action.op === 'forward') return page.goForward({ waitUntil: 'commit', timeout: 8000 });
   if (action.op === 'key') return page.keyboard.press(action.key === 'ctrl+b' ? 'Control+b' : 'Escape');
   if (action.op === 'sidebar') {
-    return page.locator('.workspace-sidebar-item:visible, .standard-sidebar-item:visible')
-      .filter({ has: page.getByText(action.title, { exact: true }) }).first().click({ timeout: 8000 });
+    const label = { name: action.title, exact: true };
+    const sidebar = page.locator('.workspace-sidebar-item:visible, .standard-sidebar-item:visible')
+      .filter({ has: page.getByText(action.title, { exact: true }) }).first();
+    if (await sidebar.isVisible()) return sidebar.click({ timeout: 8000 });
+    // The current Desk puts other workspace shells in an edge-reveal dock.
+    await page.mouse.move(0, Math.floor(page.viewportSize().height / 2));
+    return page.locator('#desk-dock').getByRole('button', label).click({ timeout: 8000 });
   }
   if (action.op === 'breadcrumb') {
     return invoiceListLink(page).click({ timeout: 8000 });

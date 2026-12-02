@@ -202,7 +202,7 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 		)
 		ready = subprocess.run(
 			["node", str(Path(__file__).with_name("wait_native_capture.mjs")), str(port), route, str(width), str(height)],
-			capture_output=True, timeout=85 if wait_for_data else 22, check=False,
+			capture_output=True, timeout=85 if wait_for_data else 37, check=False,
 		)
 		if ready.returncode:
 			(native_dir / "readiness-stderr.txt").write_bytes(ready.stderr)
