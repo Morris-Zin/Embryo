@@ -32,6 +32,8 @@ pub struct DesktopState {
     pub window: WindowState,
     pub sidebar_collapsed: bool,
     pub theme: String,
+    #[serde(default)]
+    pub workspace_slugs: Vec<String>,
 }
 
 impl Default for DesktopState {
@@ -42,6 +44,7 @@ impl Default for DesktopState {
             window: WindowState::default(),
             sidebar_collapsed: false,
             theme: "system".to_owned(),
+            workspace_slugs: Vec::new(),
         }
     }
 }

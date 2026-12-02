@@ -5,7 +5,7 @@ use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
 use khitmee_catalog::{CatalogIndex, CatalogItem};
 use khitmee_erp::sysdefaults::SysDefaults;
 use khitmee_erp::{ErpClient, SaleItem};
-use slint::{Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use slint::{CloseRequestResponse, ComponentHandle, LogicalPosition, LogicalSize, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::env;
@@ -273,6 +273,48 @@ fn main() -> Result<(), slint::PlatformError> {
     if env::var_os("SLINT_BACKEND").is_none() {
         env::set_var("SLINT_BACKEND", "software");
     }
+    let desktop_state_path = crate::app_state::default_state_path();
+    let desktop_state = crate::app_state::load_state_or_default(&desktop_state_path);
+    if env::var("KHITMEE_INITIAL_SCREEN").is_err() {
+        if let Some(restored_route) = crate::app_state::route_from_frappe_path(
+            &desktop_state.last_route,
+            &desktop_state.workspace_slugs,
+        ) {
+            let launch = crate::app_state::legacy_launch_for_route(&restored_route);
+            env::set_var("KHITMEE_INITIAL_SCREEN", launch.initial_screen.to_string());
+            if let Some(doctype) = launch.doctype {
+                env::set_var("KHITMEE_FRAPPE_DOCTYPE", doctype);
+            }
+            if let Some(document) = launch.document {
+                env::set_var("KHITMEE_FRAPPE_DOCUMENT", document);
+            }
+            if let Some(report) = launch.report {
+                env::set_var("KHITMEE_REPORT_NAME", report);
+            }
+        }
+    }
+    let session_store = crate::app_state::KeyringSessionStore::new();
+    let stored_session = crate::app_state::load_stored_session(&session_store)
+        .ok()
+        .flatten();
+    let env_auth = crate::app_state::EnvAuthConfig {
+        server_url: env::var("KHITMEE_ERP_URL")
+            .ok()
+            .filter(|value| !value.trim().is_empty()),
+        username: env::var("KHITMEE_ERP_USER")
+            .or_else(|_| env::var("KHITMEE_ERP_USERNAME"))
+            .ok()
+            .filter(|value| !value.trim().is_empty()),
+        has_password: env::var("KHITMEE_ERP_PASS")
+            .or_else(|_| env::var("KHITMEE_ERP_PASSWORD"))
+            .ok()
+            .is_some_and(|value| !value.trim().is_empty()),
+    };
+    let startup_auth_decision = crate::app_state::decide_startup_auth(
+        &env_auth,
+        stored_session,
+        &desktop_state.last_route,
+    );
     let catalog_rows = env::var("KHITMEE_CATALOG_ROWS")
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
@@ -399,6 +441,23 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     let app = AppWindow::new()?;
+    app.set_shell_sidebar_collapsed(desktop_state.sidebar_collapsed);
+    if desktop_state.theme == "dark" {
+        app.global::<Theme>().set_dark(true);
+    } else if desktop_state.theme == "light" {
+        app.global::<Theme>().set_dark(false);
+    }
+    app.window().set_size(LogicalSize::new(
+        desktop_state.window.width as f32,
+        desktop_state.window.height as f32,
+    ));
+    if let (Some(x), Some(y)) = (desktop_state.window.x, desktop_state.window.y) {
+        app.window()
+            .set_position(LogicalPosition::new(x as f32, y as f32));
+    }
+    if desktop_state.window.maximized {
+        app.window().set_maximized(true);
+    }
     app.set_fixture_note(
         SharedString::from(format!(
             "Fixture-only qualification data: {catalog_rows} catalog rows and {invoice_rows} invoice rows. ERPNext parity is pending live reference capture."
@@ -413,11 +472,44 @@ fn main() -> Result<(), slint::PlatformError> {
             ("Receive from transit".to_owned(), "receive".to_owned()),
         ]));
     }
+    let stored_server_url = match &startup_auth_decision {
+        crate::app_state::StartupAuthDecision::ValidateStoredSession { session } => {
+            Some(session.server_url.clone())
+        }
+        crate::app_state::StartupAuthDecision::ShowLogin { server_url, .. }
+            if !server_url.trim().is_empty() =>
+        {
+            Some(server_url.clone())
+        }
+        _ => None,
+    };
     let default_server_url = env::var("KHITMEE_ERP_URL")
         .ok()
         .filter(|s| !s.trim().is_empty())
+        .or(stored_server_url)
         .unwrap_or_else(|| "http://127.0.0.1:18086".to_owned());
     let desk = Rc::new(RefCell::new(FullDeskControllers::new(&default_server_url)));
+    match &startup_auth_decision {
+        crate::app_state::StartupAuthDecision::ValidateStoredSession { session } => {
+            let mut desk_ref = desk.borrow_mut();
+            desk_ref.workspace.login.server_url = session.server_url.clone();
+            desk_ref.workspace.login.username = session.username.clone();
+        }
+        crate::app_state::StartupAuthDecision::ShowLogin {
+            server_url,
+            username,
+            ..
+        } => {
+            let mut desk_ref = desk.borrow_mut();
+            if !server_url.trim().is_empty() {
+                desk_ref.workspace.login.server_url = server_url.clone();
+            }
+            if !username.trim().is_empty() {
+                desk_ref.workspace.login.username = username.clone();
+            }
+        }
+        crate::app_state::StartupAuthDecision::AutomationLogin => {}
+    }
     app.global::<Theme>()
         .set_dark(desk.borrow().workspace.dark_mode());
     let initial_screen = resolve_initial_screen_and_bootstrap(&app, &state, &desk);
@@ -1505,6 +1597,47 @@ fn main() -> Result<(), slint::PlatformError> {
                     name: name.to_string(),
                 },
             );
+        }
+    });
+
+    app.window().on_close_requested({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        let desktop_state_path = desktop_state_path.clone();
+        move || {
+            if let Some(app) = app.upgrade() {
+                let size = app.window().size();
+                let position = app.window().position();
+                let route = desk.borrow().router.current().clone();
+                let workspace_slugs = desk
+                    .borrow()
+                    .workspace
+                    .workspace
+                    .sidebar_items
+                    .iter()
+                    .map(|item| crate::app_state::frappe_slug(&item.name))
+                    .collect();
+                let snapshot = crate::app_state::DesktopState {
+                    last_route: crate::app_state::route_to_frappe_path(&route),
+                    window: crate::app_state::WindowState {
+                        width: size.width.max(1024),
+                        height: size.height.max(680),
+                        x: Some(position.x),
+                        y: Some(position.y),
+                        maximized: app.window().is_maximized(),
+                    },
+                    sidebar_collapsed: app.get_shell_sidebar_collapsed(),
+                    theme: if app.global::<Theme>().get_dark() {
+                        "dark".to_owned()
+                    } else {
+                        "light".to_owned()
+                    },
+                    workspace_slugs,
+                    ..crate::app_state::DesktopState::default()
+                };
+                let _ = crate::app_state::save_state_atomic(&desktop_state_path, &snapshot);
+            }
+            CloseRequestResponse::HideWindow
         }
     });
 
