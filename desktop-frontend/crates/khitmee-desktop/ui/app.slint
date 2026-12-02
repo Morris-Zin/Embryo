@@ -106,6 +106,7 @@ export component AppWindow inherits Window {
     in-out property <int> active-search-index: 0;
     in-out property <string> print-format: "voucher";
     in property <bool> counter-submit-busy: false;
+    in property <bool> counter-sale-review: false;
     in property <bool> counter-pricing-ready: false;
     in property <bool> counter-print-retry: false;
     in property <bool> counter-print-busy: false;
@@ -588,6 +589,7 @@ export component AppWindow inherits Window {
         print-format-selected(value) => { root.print-format-selected(value); }
         submit-request: root.counter-submit-request;
         submit-busy: root.counter-submit-busy || root.shell-busy;
+        check-sale: root.counter-sale-review && !root.shell-busy;
         pricing-ready: root.counter-pricing-ready;
         print-retry: root.counter-print-retry;
         print-busy: root.counter-print-busy;

@@ -157,6 +157,7 @@ impl PilotState {
 
     pub(crate) fn clear_counter_lines(&mut self) {
         self.lines.clear();
+        self.corrects_sale = None;
         self.client_voucher_id = new_client_voucher_id();
     }
 

@@ -191,11 +191,16 @@ struct PendingCounterPrint {
     endpoint: String,
     token: String,
     payload: serde_json::Value,
+    attempted: bool,
 }
 
-fn start_counter_print(app: &AppWindow, state: &PilotState, receipt: PendingCounterPrint) {
+fn start_counter_print(app: &AppWindow, state: &mut PilotState, receipt: &str) {
+    let Some(receipt) = state.pending_counter_prints.iter_mut().find(|pending| pending.voucher_no == receipt) else {
+        return;
+    };
+    receipt.attempted = true;
     app.set_counter_print_busy(true);
-    print_counter_receipt(app, receipt, state.counter_print_generation.bump());
+    print_counter_receipt(app, receipt.clone(), state.counter_print_generation.bump());
 }
 
 fn print_counter_receipt(app: &AppWindow, receipt: PendingCounterPrint, generation: u64) {
@@ -233,6 +238,10 @@ fn print_counter_receipt(app: &AppWindow, receipt: PendingCounterPrint, generati
                     ),
                 };
                 app.set_status_text(message.into());
+                if let Some(next) = state.pending_counter_prints.iter().find(|receipt| !receipt.attempted) {
+                    let voucher_no = next.voucher_no.clone();
+                    start_counter_print(&app, &mut state, &voucher_no);
+                }
             });
         },
     );
@@ -268,6 +277,7 @@ fn clear_counter_session(app: &AppWindow, state: &mut PilotState) {
     state.clear_counter_submission();
     state.pending_counter_prints.clear();
     app.set_counter_submit_busy(false);
+    app.set_counter_sale_review(false);
     app.set_counter_print_busy(false);
     app.set_counter_pricing_ready(false);
     app.set_counter_print_retry(false);
@@ -488,6 +498,7 @@ fn finish_counter_post(
         return;
     }
     app.set_counter_submit_busy(false);
+    app.set_counter_sale_review(false);
     refresh_voucher(app, state);
     resume_counter_after_submit(app, state);
     let response = match result {
@@ -502,13 +513,14 @@ fn finish_counter_post(
         return;
     };
     if let Some(payload) = response.get("receipt_payload") {
-        let receipt = PendingCounterPrint { voucher_no, endpoint, token, payload: payload.clone() };
-        state.pending_counter_prints.push_back(receipt.clone());
+        state.pending_counter_prints.push_back(PendingCounterPrint {
+            voucher_no: voucher_no.clone(), endpoint, token, payload: payload.clone(), attempted: false,
+        });
         app.set_counter_print_retry(true);
         if app.get_counter_print_busy() {
-            app.set_status_text(format!("Submitted {} — receipt queued for Retry Print.", receipt.voucher_no).into());
+            app.set_status_text(format!("Submitted {voucher_no} — receipt queued.").into());
         } else {
-            start_counter_print(app, state, receipt);
+            start_counter_print(app, state, &voucher_no);
         }
     } else {
         app.set_status_text(format!("Submitted {voucher_no} — receipt payload missing.").into());
@@ -1415,9 +1427,10 @@ fn main() -> Result<(), slint::PlatformError> {
             if counter_draft_locked(&app) || app.get_counter_print_busy() {
                 return;
             }
-            let state = state.borrow();
-            if let Some(receipt) = state.pending_counter_prints.front().cloned() {
-                start_counter_print(&app, &state, receipt);
+            let mut state = state.borrow_mut();
+            if let Some(receipt) = state.pending_counter_prints.front() {
+                let voucher_no = receipt.voucher_no.clone();
+                start_counter_print(&app, &mut state, &voucher_no);
             }
         }
     });
@@ -1427,6 +1440,10 @@ fn main() -> Result<(), slint::PlatformError> {
         let state = state.clone();
         move || {
             let app = app.unwrap();
+            if app.get_counter_sale_review() && counter_mode(app.get_current_screen()) == Some("sales") {
+                frappe_core::sale_posting::check_sale_now(&app, &state.borrow());
+                return;
+            }
             if counter_draft_locked(&app) {
                 return;
             }

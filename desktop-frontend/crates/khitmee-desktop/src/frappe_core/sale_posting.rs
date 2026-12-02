@@ -5,6 +5,7 @@ use serde_json::Value;
 pub(crate) struct PendingSale {
     submission: SaleSubmission,
     request_id: Option<String>,
+    replay_allowed: bool,
     print: (String, String),
 }
 
@@ -17,7 +18,7 @@ enum Operation {
 
 #[derive(Debug, PartialEq)]
 enum Progress {
-    Wait(String),
+    Wait { message: String, after_secs: u64 },
     Replay,
     Posted(Value),
     Failed(String),
@@ -26,39 +27,76 @@ enum Progress {
 }
 
 impl PendingSale {
-    fn advance(&mut self, operation: Operation, result: Result<Value, SaleRequestError>) -> Progress {
+    fn advance(
+        &mut self,
+        operation: Operation,
+        result: Result<Value, SaleRequestError>,
+    ) -> Progress {
         let response = match result {
             Ok(response) => response,
-            Err(SaleRequestError::NotFound) if operation == Operation::Check && self.request_id.is_none() => {
+            Err(SaleRequestError::NotFound)
+                if operation == Operation::Check
+                    && self.replay_allowed
+                    && self.request_id.is_none() =>
+            {
                 return Progress::Replay;
             }
             Err(SaleRequestError::Rejected(message)) if operation == Operation::Submit => {
                 return Progress::Rejected(message);
             }
-            Err(SaleRequestError::Retry(message)) => return Progress::Wait(format!("Checking sale status. {message}")),
+            Err(SaleRequestError::Retry {
+                message,
+                after_secs,
+            }) => {
+                return Progress::Wait {
+                    message: format!("Checking sale status. {message}"),
+                    after_secs,
+                };
+            }
             Err(error) => return Progress::Review(error.to_string()),
         };
         let Some(status) = response["status"].as_str() else {
-            return if operation != Operation::Check && self.request_id.is_none() && confirmed_receipt(&response) {
+            return if operation != Operation::Check
+                && self.request_id.is_none()
+                && confirmed_receipt(&response)
+            {
                 Progress::Posted(response)
             } else {
-                Progress::Wait("Waiting for a confirmed receipt.".into())
+                Progress::Wait {
+                    message: "Waiting for a confirmed receipt.".into(),
+                    after_secs: 0,
+                }
             };
         };
         let request_id = response["request_id"].as_str().filter(|id| !id.is_empty());
-        if response["client_voucher_id"].as_str() != Some(self.submission.client_voucher_id.as_str())
+        if response["client_voucher_id"].as_str()
+            != Some(self.submission.client_voucher_id.as_str())
             || response["status_url"].as_str().is_none()
-            || self.request_id.as_deref().is_some_and(|id| Some(id) != request_id)
+            || self
+                .request_id
+                .as_deref()
+                .is_some_and(|id| Some(id) != request_id)
             || (status != "posted" && request_id.is_none())
         {
-            return Progress::Review("ERPNext returned a status that could not be matched to this sale.".into());
+            return Progress::Review(
+                "ERPNext returned a status that could not be matched to this sale.".into(),
+            );
         }
         self.request_id = request_id.map(str::to_owned);
-        let error = || response["error"]["message"].as_str().unwrap_or("Check the sale with a supervisor.").to_owned();
+        let error = || {
+            response["error"]["message"]
+                .as_str()
+                .unwrap_or("Check the sale with a supervisor.")
+                .to_owned()
+        };
         match status {
-            "pending" | "posting" => Progress::Wait("Sale accepted. Waiting for the posted receipt.".into()),
-            "posted" if confirmed_receipt(&response["receipt"])
-                && response["receipt"]["voucher_no"] == response["voucher_no"] =>
+            "pending" | "posting" => Progress::Wait {
+                message: "Sale accepted. Waiting for the posted receipt.".into(),
+                after_secs: 0,
+            },
+            "posted"
+                if confirmed_receipt(&response["receipt"])
+                    && response["receipt"]["voucher_no"] == response["voucher_no"] =>
             {
                 Progress::Posted(response["receipt"].clone())
             }
@@ -70,7 +108,9 @@ impl PendingSale {
 }
 
 fn confirmed_receipt(response: &Value) -> bool {
-    response["voucher_no"].as_str().is_some_and(|name| !name.is_empty())
+    response["voucher_no"]
+        .as_str()
+        .is_some_and(|name| !name.is_empty())
         && response["receipt_payload"].is_object()
 }
 
@@ -82,8 +122,30 @@ pub(crate) fn start_sale(
     print: (String, String),
     generation: u64,
 ) {
-    state.pending_sale = Some(PendingSale { submission: submission.clone(), request_id: None, print });
+    state.pending_sale = Some(PendingSale {
+        submission: submission.clone(),
+        request_id: None,
+        replay_allowed: true,
+        print,
+    });
     dispatch_sale(app, client, submission, generation, Operation::Submit, 1);
+}
+
+pub(crate) fn check_sale_now(app: &AppWindow, state: &PilotState) {
+    let (Some(client), Some(pending)) = (state.erp_client.clone(), state.pending_sale.as_ref())
+    else {
+        return;
+    };
+    app.set_counter_sale_review(false);
+    app.set_status_text("Checking sale status…".into());
+    dispatch_sale(
+        app,
+        client,
+        pending.submission.clone(),
+        state.counter_submit_generation.current(),
+        Operation::Check,
+        1,
+    );
 }
 
 fn dispatch_sale(
@@ -102,7 +164,8 @@ fn dispatch_sale(
             Operation::Check => worker_client.counter_sale_status(&submission.client_voucher_id),
             Operation::Submit | Operation::Replay => worker_client.send_counter_sale(&submission),
         },
-        move |app, result| PILOT_STATE.with(|slot| {
+        move |app, result| {
+            PILOT_STATE.with(|slot| {
             let slot = slot.borrow();
             let Some(state) = slot.as_ref() else { return };
             let mut state = state.borrow_mut();
@@ -111,13 +174,16 @@ fn dispatch_sale(
             }
             let Some(pending) = state.pending_sale.as_mut() else { return };
             match pending.advance(operation, result) {
-                Progress::Wait(message) => {
+                Progress::Wait { message, after_secs } => {
                     app.set_status_text(format!("{message} Wait before taking payment or releasing goods.").into());
-                    arm_sale_check(&app, pending, client, generation, delay);
+                    arm_sale_check(&app, pending, client, generation, delay.max(after_secs).min(60));
                 }
                 Progress::Replay => dispatch_sale(&app, client, pending.submission.clone(), generation, Operation::Replay, delay),
                 Progress::Review(message) => {
-                    app.set_status_text(format!("Sale {id} requires review. {message} Wait before taking payment or releasing goods.").into());
+                    pending.replay_allowed = false;
+                    app.set_counter_sale_review(true);
+                    let reference = pending.request_id.as_deref().unwrap_or(&id);
+                    app.set_status_text(format!("Sale {reference} requires review. {message} Wait before taking payment or releasing goods.").into());
                 }
                 Progress::Posted(receipt) => {
                     let (endpoint, token) = pending.print.clone();
@@ -138,21 +204,38 @@ fn dispatch_sale(
                     finish_counter_post(&app, &mut state, &id, Err(khitmee_erp::ErpError(message).into()), String::new(), String::new());
                 }
             }
-        }),
+        })
+        },
     );
 }
 
-fn arm_sale_check(app: &AppWindow, pending: &PendingSale, client: ErpClient, generation: u64, delay: u64) {
+fn arm_sale_check(
+    app: &AppWindow,
+    pending: &PendingSale,
+    client: ErpClient,
+    generation: u64,
+    delay: u64,
+) {
     let weak = app.as_weak();
     let submission = pending.submission.clone();
     Timer::single_shot(std::time::Duration::from_secs(delay), move || {
         let Some(app) = weak.upgrade() else { return };
-        let current = PILOT_STATE.with(|slot| slot.borrow().as_ref().is_some_and(|state| {
-            let state = state.borrow();
-            state.counter_submit_generation.is_current(generation) && state.pending_sale.is_some()
-        }));
+        let current = PILOT_STATE.with(|slot| {
+            slot.borrow().as_ref().is_some_and(|state| {
+                let state = state.borrow();
+                state.counter_submit_generation.is_current(generation)
+                    && state.pending_sale.is_some()
+            })
+        });
         if current {
-            dispatch_sale(&app, client, submission, generation, Operation::Check, (delay * 2).min(8));
+            dispatch_sale(
+                &app,
+                client,
+                submission,
+                generation,
+                Operation::Check,
+                (delay * 2).min(8),
+            );
         }
     });
 }
@@ -164,8 +247,18 @@ mod tests {
 
     fn pending() -> PendingSale {
         PendingSale {
-            submission: SaleSubmission::new("client", "Shop", "Customer", "Selling", &[], None, "voucher", None),
+            submission: SaleSubmission::new(
+                "client",
+                "Shop",
+                "Customer",
+                "Selling",
+                &[],
+                None,
+                "voucher",
+                None,
+            ),
             request_id: None,
+            replay_allowed: true,
             print: Default::default(),
         }
     }
@@ -177,14 +270,30 @@ mod tests {
     #[test]
     fn lost_acceptance_checks_status_without_submitting_again() {
         let mut sale = pending();
-        assert!(matches!(sale.advance(Operation::Submit, Err(SaleRequestError::Retry("lost response".into()))), Progress::Wait(_)));
-        assert!(matches!(sale.advance(Operation::Check, Ok(status("posting"))), Progress::Wait(_)));
-        assert!(matches!(sale.advance(Operation::Check, Err(SaleRequestError::NotFound)), Progress::Review(_)));
+        let lost = SaleRequestError::Retry {
+            message: "lost response".into(),
+            after_secs: 0,
+        };
+        assert!(matches!(
+            sale.advance(Operation::Submit, Err(lost)),
+            Progress::Wait { .. }
+        ));
+        assert!(matches!(
+            sale.advance(Operation::Check, Ok(status("posting"))),
+            Progress::Wait { .. }
+        ));
+        assert!(matches!(
+            sale.advance(Operation::Check, Err(SaleRequestError::NotFound)),
+            Progress::Review(_)
+        ));
         let mut posted = status("posted");
         posted["voucher_no"] = json!("INV-1");
         let receipt = json!({"voucher_no": "INV-1", "receipt_payload": {}});
         posted["receipt"] = receipt.clone();
-        assert_eq!(sale.advance(Operation::Check, Ok(posted)), Progress::Posted(receipt));
+        assert_eq!(
+            sale.advance(Operation::Check, Ok(posted)),
+            Progress::Posted(receipt)
+        );
     }
 
     #[test]
@@ -192,7 +301,10 @@ mod tests {
         let mut sale = pending();
         let mut failed = status("failed");
         failed["error"] = json!({"code": "terms_changed", "message": "Prices changed."});
-        assert_eq!(sale.advance(Operation::Submit, Ok(failed)), Progress::Failed("Prices changed.".into()));
+        assert_eq!(
+            sale.advance(Operation::Submit, Ok(failed)),
+            Progress::Failed("Prices changed.".into())
+        );
         assert_eq!(sale.request_id.as_deref(), Some("REQ-1"));
     }
 }
