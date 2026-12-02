@@ -17,7 +17,7 @@ import time
 from urllib.parse import quote
 from uuid import uuid4
 
-from impact import changed_paths, select_scenarios
+from impact import base_inventory, selection_for
 from replay_server import LOGIN, REPLAY_PASSWORD, Replay, business_request, request_rows, serve
 from tape import CLIENT_BOOKKEEPING, Store, atomic_write, canonical_json, digest, match_key, read_request
 
@@ -29,7 +29,7 @@ from drivers.native import Mcp, NativeDriver, launch_environment, wait_for_tcp_p
 from run import Credentials, PACKAGE, SCENARIO_DIRS, check_step, dom_delta, scenario_archetype, scenario_needs_fixture
 from native_extra import NativeExtraRecorder
 from record import prepare_fixture
-from scenario import interpolate, load_scenarios
+from scenario import interpolate, load_scenarios, validate_scenario
 from visual import capture_header, compare
 
 
@@ -256,6 +256,7 @@ def replay_job(store, tape, scenario, executable, out, renderer, recorder):
 def run_matrix(store, names, scenarios, executable, out, workers, renderer, recorder=None):
     start = time.monotonic()
     manifest = store.manifest()
+    corpus_digest = digest(canonical_json(manifest))
     results = {}
     with ThreadPoolExecutor(max_workers=workers) as pool:
         jobs = {}
@@ -289,7 +290,8 @@ def run_matrix(store, names, scenarios, executable, out, workers, renderer, reco
     totals = dict(Counter(result["status"] for result in results.values()))
     read_metrics = Counter(row["match"] for result in results.values() for row in result.get("traffic", [])
                            if read_request(row["request"]))
-    report = {"oracle": manifest["oracle"], "workers": workers, "renderer": renderer, "seconds": round(time.monotonic() - start, 3),
+    report = {"oracle": manifest["oracle"], "corpus_digest": corpus_digest,
+              "workers": workers, "renderer": renderer, "seconds": round(time.monotonic() - start, 3),
               "counts": totals, "read_metrics": dict(read_metrics), "scenarios": results}
     atomic_write(out / "report.json", canonical_json(report) + b"\n")
     print(f"{len(names)} selected in {report['seconds']:.2f}s, {totals}", flush=True)
@@ -304,26 +306,41 @@ def main():
     parser.add_argument("--native-exe", type=Path, default=PACKAGE / "khitmee-desktop.exe")
     parser.add_argument("--renderer", choices=("skia", "software"), default="skia")
     parser.add_argument("--workers", type=int, choices=range(1, 9), default=4)
-    parser.add_argument("--scenario", action="append", choices=scenarios)
-    parser.add_argument("--base", help="Select the impact of the Git merge-base diff")
+    selection_args = parser.add_mutually_exclusive_group()
+    selection_args.add_argument("--scenario", action="append", choices=scenarios)
+    selection_args.add_argument("--base", help="Select the impact against this exact Git base")
+    selection_args.add_argument("--selection", type=Path, help="Replay a frozen impact plan")
+    parser.add_argument("--baseline-replay", action="store_true", help="Replay the plan against its base definitions")
     parser.add_argument("--record-on-miss", metavar="CREDENTIALS", type=Path,
                         help="Absolute env file for recording read misses into a disposable corpus")
     parser.add_argument("--oracle-url", default="http://127.0.0.1:18087")
     args = parser.parse_args()
-    if args.base and args.scenario:
-        parser.error("--base and --scenario are mutually exclusive")
+    if args.baseline_replay and not args.selection:
+        parser.error("--baseline-replay requires --selection")
     if args.record_on_miss and not args.record_on_miss.is_absolute():
         parser.error("--record-on-miss requires an absolute credentials path")
     if not args.native_exe.is_file():
         parser.error(f"Native executable missing: {args.native_exe}")
     if args.out.exists() and any(args.out.iterdir()):
         parser.error("--out must be a fresh directory")
-    names = (select_scenarios(scenarios, changed_paths(args.base), scenario_archetype)
-             if args.base else args.scenario or list(scenarios))
-    if not names:
-        atomic_write(args.out / "report.json", canonical_json({"counts": {}, "scenarios": {}, "seconds": 0}))
-        print("No impacted Desk scenarios")
-        return 0
+    selection = None
+    if args.base:
+        selection = selection_for(args.base, scenarios, scenario_archetype, validate_scenario)
+    elif args.selection:
+        selection = json.loads(args.selection.read_bytes())
+    if not scenarios:
+        parser.error("No Desk scenarios in the candidate inventory")
+    if args.baseline_replay:
+        scenarios, _ = base_inventory(selection["base_revision"], validate_scenario)
+        names = selection["expected"]
+    elif selection is not None:
+        required = set(selection["expected"] + selection["added"]) - selection["removals"].keys()
+        missing = required - scenarios.keys()
+        if args.base and missing:
+            parser.error("Missing candidate scenarios: " + ", ".join(sorted(missing)))
+        names = sorted(required & scenarios.keys())
+    else:
+        names = args.scenario or list(scenarios)
     store = Store(args.corpus)
     recorder = None
     if args.record_on_miss:

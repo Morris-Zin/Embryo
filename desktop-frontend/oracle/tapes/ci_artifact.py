@@ -14,7 +14,7 @@ import time
 from urllib.parse import urlencode
 
 from ratchet import FORMAT
-from tape import Store
+from tape import Store, canonical_json, digest
 
 COMMITTED_CORPUS = Path("desktop-frontend/oracle/tapes/corpus")
 COMMITTED_CORPUS_PATH = COMMITTED_CORPUS.as_posix()
@@ -159,6 +159,7 @@ def baseline(repo, out, branch, head, corpus=None):
     oracle = variable_oracle(repo) if corpus is None else manifest_oracle(corpus)
     if corpus is not None and oracle is None:
         return False
+    corpus_digest = digest(canonical_json(Store(corpus).manifest())) if corpus is not None else None
     runs = workflow_runs(repo, "desktop-oracle-tapes.yml", branch=branch, head_sha=head,
                          event="push", status="completed", per_page=12)
     for run in runs:
@@ -168,7 +169,8 @@ def baseline(repo, out, branch, head, corpus=None):
         if download(repo, run["id"], "oracle-tape-baseline", out):
             result = json.loads((out / "baseline.json").read_bytes())
             if (result["format"] == FORMAT and result["revision"] == head
-                    and (oracle is None or result["oracle"] == oracle)):
+                    and (oracle is None or result["oracle"] == oracle)
+                    and (corpus_digest is None or result.get("corpus_digest") == corpus_digest)):
                 return True
     return False
 

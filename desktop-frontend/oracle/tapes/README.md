@@ -71,12 +71,21 @@ For a single-step HTTP probe, use `replay_server.py --corpus DIR --scenario NAME
 
 ## CI and freshness
 
-PRs run the impact-selected replay. Pushes to the desktop integration branch and
+PRs freeze the impacted scenario IDs from the exact base inventory and also
+replay new candidate IDs. Every selected ID needs one result. A rename counts
+as a removal and an addition. A no-impact plan still validates the base
+revision, oracle, and corpus digest. To retire a scenario, first land an
+owner-reviewed `desktop-frontend/oracle/tapes/tape-removals.json` entry keyed
+by scenario ID with a `reason` and `scenario_hash` (the canonical scenario
+SHA-256 in its tape). A later PR can remove that definition and the ratchet
+prints the approved reason. The deletion PR cannot approve its own removal.
+
+Pushes to the desktop integration branch and
 main select the whole matrix and publish a revision-keyed baseline artifact.
 The PR gate fails when a base PASS becomes FAIL or BLOCKED, or when a scenario
 adds an unmatched write occurrence. It prints improvements. If the exact base
-artifact is unavailable, the job replays the base executable with the current
-harness and corpus. The offline gate looks for a complete freshness artifact on
+artifact is unavailable, the job replays the base executable using its own
+scenario definitions with the current harness and corpus. The offline gate looks for a complete freshness artifact on
 the pull request's base branch (or the pushed branch). If none exists, it uses
 `desktop-frontend/oracle/tapes/corpus/`; for a pull request that corpus is
 exported from the exact base revision rather than relying on the PR branch to

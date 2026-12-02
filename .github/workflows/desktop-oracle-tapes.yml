@@ -53,6 +53,10 @@ jobs:
       - name: Test the tape tools
         run: python -m unittest discover -s desktop-frontend/oracle/tapes -p "test_*.py"
 
+      - name: Freeze the replay selection from the base revision
+        if: github.event_name == 'pull_request'
+        run: python desktop-frontend/oracle/tapes/impact.py --base $env:PR_BASE --out tape-selection.json
+
       - name: Load the trusted synthetic oracle corpus
         env:
           GH_TOKEN: ${{ github.token }}
@@ -134,19 +138,19 @@ jobs:
           python -m pip install Pillow scikit-image
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $selection = @()
-          if ($env:PR_BASE) { $selection = @('--base', $env:PR_BASE) }
+          if ($env:PR_BASE) { $selection = @('--selection', 'tape-selection.json') }
           if ($env:PR_BASE -and !$env:TAPE_BASELINE) {
             Write-Host 'Replaying the exact base revision with the current harness because its baseline artifact is unavailable.'
-            python desktop-frontend/oracle/tapes/replay.py --corpus corpus --out tape-base-results --native-exe $env:TAPE_BASE_EXE --renderer software @selection
+            python desktop-frontend/oracle/tapes/replay.py --corpus corpus --out tape-base-results --native-exe $env:TAPE_BASE_EXE --renderer software --baseline-replay @selection
             if ($LASTEXITCODE -notin @(0, 1, 2) -or !(Test-Path 'tape-base-results/report.json')) { exit 2 }
             $env:TAPE_BASELINE = 'tape-baseline/baseline.json'
-            python desktop-frontend/oracle/tapes/ratchet.py --report tape-base-results/report.json --revision $env:PR_BASE --publish $env:TAPE_BASELINE
+            python desktop-frontend/oracle/tapes/ratchet.py --report tape-base-results/report.json --revision $env:PR_BASE --publish $env:TAPE_BASELINE @selection
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           python desktop-frontend/oracle/tapes/replay.py --corpus corpus --out tape-results --native-exe $env:TAPE_EXE --renderer software @selection
           if ($LASTEXITCODE -notin @(0, 1, 2) -or !(Test-Path 'tape-results/report.json')) { exit 2 }
           if ($env:PR_BASE) {
-            python desktop-frontend/oracle/tapes/ratchet.py --report tape-results/report.json --revision $env:PR_HEAD --baseline $env:TAPE_BASELINE --base-revision $env:PR_BASE
+            python desktop-frontend/oracle/tapes/ratchet.py --report tape-results/report.json --revision $env:PR_HEAD --baseline $env:TAPE_BASELINE --base-revision $env:PR_BASE @selection
           } else {
             python desktop-frontend/oracle/tapes/ratchet.py --report tape-results/report.json --revision $env:GITHUB_SHA --publish tape-baseline/baseline.json
           }

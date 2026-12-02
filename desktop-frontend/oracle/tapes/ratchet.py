@@ -7,14 +7,28 @@ from pathlib import Path
 
 from tape import atomic_write, canonical_json
 
-FORMAT = 1
+FORMAT = 2
+STATUSES = {"PASS", "FAIL", "BLOCKED"}
+
+
+def read_evidence(path):
+    def unique_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"Duplicate evidence key: {key}")
+            result[key] = value
+        return result
+
+    return json.loads(path.read_bytes(), object_pairs_hook=unique_keys)
 
 
 def summarize(report, revision):
     return {
         "format": FORMAT,
         "revision": revision,
-        "oracle": report.get("oracle"),
+        "oracle": report["oracle"],
+        "corpus_digest": report["corpus_digest"],
         "scenarios": {
             name: {
                 "status": scenario["status"],
@@ -29,11 +43,28 @@ def summarize(report, revision):
     }
 
 
-def compare(base, current):
+def compare(base, current, selection):
     regressions, improvements = [], []
+    expected = set(selection["expected"])
+    added = set(selection["added"])
+    removals = set(selection["removals"])
+    if (len(expected) != len(selection["expected"]) or len(added) != len(selection["added"])
+            or expected & added or removals - expected):
+        raise ValueError("Replay selection has inconsistent scenario IDs")
+    required = (expected | added) - removals
+    regressions.extend(f"{name}: missing base result" for name in sorted(expected - base["scenarios"].keys()))
+    regressions.extend(f"{name}: invalid base replay status" for name in sorted(expected & base["scenarios"].keys())
+                       if base["scenarios"][name]["status"] not in STATUSES)
+    regressions.extend(f"{name}: missing candidate result (deleted or not replayed)"
+                       for name in sorted(required - current["scenarios"].keys()))
+    regressions.extend(f"{name}: unexpected candidate result"
+                       for name in sorted(current["scenarios"].keys() - required))
     for name, result in sorted(current["scenarios"].items()):
         prior = base["scenarios"].get(name, {})
         old, new = prior.get("status"), result["status"]
+        if new not in STATUSES:
+            regressions.append(f"{name}: invalid replay status")
+            continue
         if old == "PASS" and new != "PASS":
             regressions.append(f"{name}: {old} → {new}")
         elif old != "PASS" and new == "PASS":
@@ -54,6 +85,13 @@ def compare(base, current):
     return regressions, improvements
 
 
+def check_identity(base, current, revision):
+    if (base["format"] != FORMAT or base["revision"] != revision
+            or not current["oracle"] or base["oracle"] != current["oracle"]
+            or not current["corpus_digest"] or base["corpus_digest"] != current["corpus_digest"]):
+        raise ValueError("Baseline revision, format, oracle, or corpus differs; regenerate the replay baseline")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path, required=True)
@@ -61,18 +99,34 @@ def main():
     parser.add_argument("--publish", type=Path)
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--base-revision")
+    parser.add_argument("--selection", type=Path)
     args = parser.parse_args()
-    if not (args.publish or args.baseline) or (args.baseline and not args.base_revision):
-        parser.error("Supply --publish or --baseline with --base-revision")
-    current = summarize(json.loads(args.report.read_bytes()), args.revision)
+    if not (args.publish or args.baseline) or (args.baseline and not (args.base_revision and args.selection)):
+        parser.error("Supply --publish or --baseline with --base-revision and --selection")
+    try:
+        current = summarize(read_evidence(args.report), args.revision)
+        if args.baseline:
+            base = read_evidence(args.baseline)
+            check_identity(base, current, args.base_revision)
+            selection = read_evidence(args.selection)
+            if selection["base_revision"] != args.base_revision:
+                raise ValueError("Replay selection is for a different base revision")
+            if selection["no_impact"] is not (not (selection["expected"] or selection["added"])):
+                raise ValueError("Replay selection has inconsistent impact metadata")
+            regressions, improvements = compare(base, current, selection)
+        elif not current["scenarios"]:
+            selection = read_evidence(args.selection) if args.selection else None
+            if selection is None or selection["base_revision"] != args.revision or selection["expected"]:
+                raise ValueError("Cannot publish an empty replay baseline without an empty base selection")
+    except (KeyError, OSError, ValueError) as error:
+        parser.error(str(error))
     if args.publish:
         atomic_write(args.publish, canonical_json(current) + b"\n")
-    if args.baseline and current["scenarios"]:
-        base = json.loads(args.baseline.read_bytes())
-        if (base["format"] != FORMAT or base["revision"] != args.base_revision
-                or base["oracle"] != current["oracle"]):
-            parser.error("Baseline revision, format, or oracle differs; regenerate the replay baseline")
-        regressions, improvements = compare(base, current)
+    if args.baseline:
+        if selection["no_impact"]:
+            print("Verified no impacted Desk scenarios")
+        for name, reason in sorted(selection["removals"].items()):
+            print(f"Approved tape removal: {name}: {reason}")
         for message in improvements:
             print(f"Improvement: {message}")
         for message in regressions:
