@@ -274,6 +274,7 @@ impl Default for ReportViewState {
 #[derive(Clone, Debug)]
 pub struct ReportController {
     state: ReportViewState,
+    builder_metadata: Option<Value>,
 }
 
 impl ReportController {
@@ -295,6 +296,7 @@ impl ReportController {
                 default_currency: default_currency.into(),
                 ..ReportViewState::default()
             },
+            builder_metadata: None,
         }
     }
 
@@ -323,6 +325,7 @@ impl ReportController {
 
     /// Applies `ReportMetadata` (name, type, ref_doctype, and dynamic filter definitions) to state.
     pub fn set_metadata(&mut self, meta: ReportMetadata) {
+        self.builder_metadata = None;
         self.state.report_name = meta.name;
         self.state.report_type = if meta.report_type.is_empty() {
             "Query Report".to_owned()
@@ -436,13 +439,39 @@ impl ReportController {
         client: &ErpClient,
         request: ReportBuilderRequest,
     ) -> Result<(), String> {
-        self.state.report_name = format!("{} Report", request.doctype);
+        self.configure_report_builder(request);
+        self.run_active_report(client, false)
+    }
+
+    pub fn configure_report_builder(&mut self, request: ReportBuilderRequest) {
+        self.state.report_name = request.title();
         self.state.report_type = "Report Builder".to_owned();
         self.state.ref_doctype = request.doctype.clone();
         self.state.mode = ReportMode::ReportBuilder(request);
+        self.state.filters.clear();
+        self.state.result = None;
         self.state.sort_column = None;
         self.state.sort_ascending = true;
-        self.run_active_report(client, false)
+        self.state.error_message = None;
+        self.state.status_message = None;
+        self.builder_metadata = None;
+    }
+
+    pub fn set_builder_columns(&mut self, fields: Vec<String>, metadata: Value) {
+        if let ReportMode::ReportBuilder(request) = &mut self.state.mode {
+            request.fields = fields;
+            let sort_field = metadata["sort_field"].as_str()
+                .filter(|field| !field.is_empty()).unwrap_or("creation");
+            let sort_order = if metadata["sort_order"].as_str()
+                .is_some_and(|order| order.eq_ignore_ascii_case("asc"))
+            {
+                "asc"
+            } else {
+                "desc"
+            };
+            request.order_by = Some(format!("{sort_field} {sort_order}"));
+            self.builder_metadata = Some(metadata);
+        }
     }
 
     /// Updates a text/date/link/select filter value by `fieldname`.
@@ -575,7 +604,10 @@ impl ReportController {
     }
 
     /// Stores a `ReportResult` directly in state (re-applying active sort if any).
-    pub fn apply_report_result(&mut self, result: ReportResult) {
+    pub fn apply_report_result(&mut self, mut result: ReportResult) {
+        if matches!(self.state.mode, ReportMode::ReportBuilder(_)) {
+            apply_builder_metadata(&mut result, self.builder_metadata.as_ref());
+        }
         self.state.report_name = result.report_name.clone();
         self.state.status_message = result.message.clone();
         self.state.error_message = None;
@@ -796,6 +828,41 @@ impl ReportController {
             rows: body_rows,
             cells,
             total_cells,
+        }
+    }
+}
+
+fn builder_fieldname(column: &ReportColumn) -> &str {
+    column.fieldname.rsplit('.').next().unwrap_or_default().trim_matches('`')
+}
+
+fn apply_builder_metadata(result: &mut ReportResult, metadata: Option<&Value>) {
+    // Desk uses docstatus as an input to its indicator, rather than displaying its numeric value.
+    if let Some(index) = result.columns.iter().position(|column| builder_fieldname(column) == "docstatus") {
+        result.columns.remove(index);
+        for row in &mut result.rows {
+            if index < row.values.len() {
+                row.values.remove(index);
+            }
+        }
+    }
+    let fields = metadata.and_then(|meta| meta["fields"].as_array());
+    for column in &mut result.columns {
+        let key = builder_fieldname(column);
+        if key == "name" {
+            column.label = "ID".into();
+        } else if let Some(field) = fields.and_then(|fields| {
+            fields.iter().find(|field| field["fieldname"].as_str() == Some(key))
+        }) {
+            if let Some(label) = field["label"].as_str() {
+                column.label = label.to_owned();
+            }
+            if let Some(fieldtype) = field["fieldtype"].as_str() {
+                column.fieldtype = fieldtype.to_owned();
+            }
+            if let Some(options) = field["options"].as_str() {
+                column.options = options.to_owned();
+            }
         }
     }
 }

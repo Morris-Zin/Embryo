@@ -29,6 +29,14 @@ ACTIONS = {
     "add_tag",
     "add_comment",
     "assign_to",
+    "focus_field",
+    "add_filter",
+    "set_filter",
+    "toggle_sort",
+    "load_more",
+    "set_page_size",
+    "expand_grid_row",
+    "toggle_tree_node",
     "back",
     "forward",
 }
@@ -42,13 +50,16 @@ ASSERTIONS = {
     "control_shown",
     "server_state",
     "ssim_vs_web",
+    "rpc_shape",
+    "dialog_fields",
+    "dom_delta",
 }
 
 ACTION_REQUIRED_ARGS = {
     "open_route": ("route",),
     "click_sidebar": ("label",),
     "click_breadcrumb": ("index",),
-    "open_list_row": ("index",),
+    "open_list_row": (),
     "set_field": ("field", "value"),
     "press": ("keys",),
     "click_action": ("action_name",),
@@ -59,6 +70,14 @@ ACTION_REQUIRED_ARGS = {
     "add_tag": ("tag",),
     "add_comment": ("text",),
     "assign_to": ("user",),
+    "focus_field": ("field",),
+    "add_filter": ("field", "value"),
+    "set_filter": ("field", "value"),
+    "toggle_sort": ("field",),
+    "load_more": (),
+    "set_page_size": ("size",),
+    "expand_grid_row": ("field", "index"),
+    "toggle_tree_node": ("index",),
     "back": (),
     "forward": (),
 }
@@ -74,6 +93,10 @@ SHORTHAND = {
     "add_tag": "tag",
     "add_comment": "text",
     "assign_to": "user",
+    "focus_field": "field",
+    "toggle_sort": "field",
+    "set_page_size": "size",
+    "toggle_tree_node": "index",
 }
 
 
@@ -120,23 +143,29 @@ def parse_step(raw: Any, index: int) -> dict[str, Any]:
             raise ScenarioError(f"{where}: unsupported action/assertion {verb!r}")
         required = ACTION_REQUIRED_ARGS[verb]
         result: dict[str, Any] = {"action": verb}
-        if verb == "set_field":
+        if verb in {"set_field", "add_filter", "set_filter"}:
             if len(parts) < 3:
-                raise ScenarioError(f"{where}: set_field requires <fieldname> <value>")
+                raise ScenarioError(f"{where}: {verb} requires <fieldname> <value>")
             result["field"] = parts[1]
             result["value"] = " ".join(parts[2:])
-        elif required:
-            key = SHORTHAND.get(verb)
-            if key is None:
-                raise ScenarioError(f"{where}: {verb} cannot use string shorthand")
+        elif verb == "expand_grid_row":
+            if len(parts) != 3:
+                raise ScenarioError(f"{where}: expand_grid_row requires <fieldname> <index>")
+            result["field"] = parts[1]
+            try:
+                result["index"] = int(parts[2])
+            except ValueError as error:
+                raise ScenarioError(f"{where}: grid row index must be an integer") from error
+        elif verb in SHORTHAND:
+            key = SHORTHAND[verb]
             if len(parts) < 2:
                 raise ScenarioError(f"{where}: {verb} requires {'/'.join(required)}")
             value_arg: Any = " ".join(parts[1:])
-            if key == "index":
+            if key in {"index", "size"}:
                 try:
                     value_arg = int(value_arg)
                 except ValueError as error:
-                    raise ScenarioError(f"{where}: index must be an integer") from error
+                    raise ScenarioError(f"{where}: {key} must be an integer") from error
             result[key] = value_arg
         return result
 
@@ -151,6 +180,11 @@ def parse_step(raw: Any, index: int) -> dict[str, Any]:
         missing = [key for key in ACTION_REQUIRED_ARGS[action] if key not in raw]
         if missing:
             raise ScenarioError(f"{where}: action {action!r} missing {', '.join(missing)}")
+        if action == "open_list_row" and "index" not in raw and "name" not in raw:
+            raise ScenarioError(f"{where}: open_list_row missing index or name")
+        for key in ("index", "size"):
+            if key in raw and type(raw[key]) is not int:
+                raise ScenarioError(f"{where}: {key} must be an integer")
         return dict(raw)
     if "assert" in raw:
         assertion = raw["assert"]
@@ -160,12 +194,12 @@ def parse_step(raw: Any, index: int) -> dict[str, Any]:
             timeout = raw["timeout"]
             if type(timeout) not in (int, float) or not 0 < timeout <= 60:
                 raise ScenarioError(f"{where}: timeout must be in (0, 60] seconds")
-        if assertion not in {"server_state", "ssim_vs_web", "feedback_shown"} and "value" not in raw and assertion != "route_is":
+        if assertion not in {"server_state", "ssim_vs_web", "feedback_shown", "rpc_shape", "dom_delta"} and "value" not in raw and assertion != "route_is":
             raise ScenarioError(f"{where}: assertion {assertion!r} missing value")
         if assertion == "route_is" and "route" not in raw and "value" not in raw:
             raise ScenarioError(f"{where}: route_is missing route")
-        if assertion == "server_state" and not isinstance(raw.get("check"), dict):
-            raise ScenarioError(f"{where}: server_state missing object-valued check")
+        if assertion in {"server_state", "rpc_shape", "dom_delta"} and not isinstance(raw.get("check"), dict):
+            raise ScenarioError(f"{where}: {assertion} missing object-valued check")
         if assertion in {"server_state", "feedback_shown"} and "value" not in raw:
             raise ScenarioError(f"{where}: {assertion} missing value")
         if assertion == "ssim_vs_web":
@@ -213,10 +247,16 @@ def load_scenario(path: str | Path) -> dict[str, Any]:
     return validate_scenario(data, scenario_path)
 
 
-def load_scenarios(directory: str | Path) -> dict[str, dict[str, Any]]:
-    root = Path(directory)
+def load_scenarios(directories: str | Path | list[str | Path] | tuple[str | Path, ...]) -> dict[str, dict[str, Any]]:
+    if isinstance(directories, (str, Path)):
+        roots = [Path(directories)]
+    else:
+        roots = [Path(directory) for directory in directories]
     scenarios: dict[str, dict[str, Any]] = {}
-    for path in sorted(root.glob("*.json")):
-        scenario = load_scenario(path)
-        scenarios[scenario["name"]] = scenario
+    for root in roots:
+        for path in sorted(root.glob("*.json")):
+            scenario = load_scenario(path)
+            if scenario["name"] in scenarios:
+                raise ScenarioError(f"{path}: duplicate scenario name {scenario['name']!r}")
+            scenarios[scenario["name"]] = scenario
     return scenarios
