@@ -24,7 +24,9 @@ pub fn parse_launch_args(args: impl IntoIterator<Item = String>) -> Result<Launc
 
 pub fn parse_route_argument(raw: &str) -> Result<String, String> {
     let route = raw.trim();
-    if route != "/app" && !route.starts_with("/app/") {
+    let path = route.split('?').next().unwrap_or_default().trim_end_matches('/');
+    let counter_alias = matches!(path, "/khitmee_sales" | "/khitmee_transfer");
+    if route != "/app" && !route.starts_with("/app/") && !counter_alias {
         return Err("route must be a Frappe Desk path beginning with /app".to_owned());
     }
     if route.len() > MAX_MESSAGE

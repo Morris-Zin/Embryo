@@ -149,20 +149,25 @@ fn group_digits(digits: &str, separator: char, indian: bool) -> String {
 
 impl ErpClient {
     pub fn system_defaults(&self) -> SysDefaults {
+        self.try_system_defaults().unwrap_or_default()
+    }
+
+    pub fn try_system_defaults(&self) -> crate::ErpResult<SysDefaults> {
         if let Ok(cached) = self.sysdefaults_cache.read() {
             if let Some(defaults) = cached.as_ref() {
-                return defaults.clone();
+                return Ok(defaults.clone());
             }
         }
-        let fetched = self.fetch_system_defaults();
+        let fetched = self.fetch_system_defaults()?;
         if let Ok(mut cached) = self.sysdefaults_cache.write() {
             *cached = Some(fetched.clone());
         }
-        fetched
+        Ok(fetched)
     }
 
-    fn fetch_system_defaults(&self) -> SysDefaults {
+    fn fetch_system_defaults(&self) -> crate::ErpResult<SysDefaults> {
         let mut defaults = SysDefaults::default();
+        let mut site_currency = None;
         if let Ok(settings) = self.post_method(
             "frappe.client.get_value",
             &json!({
@@ -183,21 +188,15 @@ impl ErpClient {
             if let Some(value) = json_precision(&settings, "float_precision") {
                 defaults.float_precision = value;
             }
-            if let Some(value) = json_string(&settings, "currency") {
-                defaults.default_currency = value;
-            }
+            site_currency = json_string(&settings, "currency");
         }
 
-        let company = self.user_default_company().or_else(|| self.first_company());
-        if let Some((_, currency)) = company {
-            if !currency.trim().is_empty() {
-                defaults.default_currency = currency;
-            }
-        }
-        let currency = defaults.default_currency.clone();
-        if currency.trim().is_empty() {
-            return defaults;
-        }
+        let company_currency = |(_, currency): (String, String)| (!currency.trim().is_empty()).then_some(currency);
+        let currency = self.user_default_company().and_then(company_currency)
+            .or_else(|| self.first_company().and_then(company_currency))
+            .or(site_currency)
+            .ok_or_else(|| crate::ErpError("Unable to determine the ERPNext site currency".into()))?;
+        defaults.default_currency = currency.clone();
         defaults.currency_symbol = currency.clone();
         if let Ok(doc) = self.post_method(
             "frappe.client.get_value",
@@ -227,7 +226,7 @@ impl ErpClient {
                 .and_then(Value::as_f64)
                 .filter(|value| *value > 0.0);
         }
-        defaults
+        Ok(defaults)
     }
 
     fn user_default_company(&self) -> Option<(String, String)> {
