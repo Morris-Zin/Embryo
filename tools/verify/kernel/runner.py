@@ -254,6 +254,24 @@ def _run_fixture(
 	return None, ""
 
 
+def replay_law_case(spec: LawSpec, world_factory: Callable[[], Any], fixture: Any) -> tuple[Outcome, str]:
+	"""Replay one observed case without suite-level coverage requirements.
+
+	Only an executed law assertion can produce FAIL. Rejected or unchecked
+	cases are VACUOUS, so they cannot serve as evidence of a canary kill.
+	"""
+	ledger = CoverageLedger(frozenset())
+	try:
+		if fixture.law_id != spec.id:
+			return Outcome.ERROR, "fixture belongs to a different law"
+		failure, detail = _run_fixture(spec, world_factory, fixture, _guarded_context(LawContext), ledger)
+	except Exception as exc:
+		return Outcome.ERROR, str(exc)
+	if failure is None:
+		return Outcome.PASS, ""
+	return (Outcome.VACUOUS, detail) if detail else (Outcome.FAIL, "")
+
+
 def _run_generated(
 	spec: LawSpec,
 	world_factory: Callable[[], Any],

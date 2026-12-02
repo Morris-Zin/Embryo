@@ -119,6 +119,21 @@ def _clusters(lessons: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     return [sorted(group, key=lambda item: (item["created_at"], item["id"])) for group in groups.values() if len(group) > 1]
 
 
+def _merge_blocker(group: list[dict[str, Any]]) -> str | None:
+    guards_by_source = [[guard for guard in lesson.get("guards") or [] if guard["type"] != "none"] for lesson in group]
+    if len({bool(guards) for guards in guards_by_source}) > 1:
+        return "some sources still lack their own guards"
+    witnesses: dict[tuple[str, str], Any] = {}
+    for guards in guards_by_source:
+        for guard in guards:
+            key = guard["type"], guard["ref"]
+            witness = guard.get("witness")
+            if key in witnesses and witnesses[key] != witness:
+                return "the same guard reference has different original witnesses"
+            witnesses[key] = witness
+    return None
+
+
 def _canonical(group: list[dict[str, Any]]) -> dict[str, Any]:
     # Strongest summary = the one sharing most vocabulary with the rest of the cluster.
     token_sets = [tokens(_lesson_text(lesson)) for lesson in group]
@@ -129,11 +144,12 @@ def _canonical(group: list[dict[str, Any]]) -> dict[str, Any]:
         (occ for lesson in group for occ in lesson["occurrences"]),
         key=lambda occ: (occ.get("created_at", ""), occ.get("run_id", "")),
     )
-    guards: list[dict[str, Any]] = []
+    guards: dict[tuple[str, str], dict[str, Any]] = {}
     for lesson in group:
         for guard in lesson.get("guards") or []:
-            if (guard.get("type"), guard.get("ref")) not in {(g.get("type"), g.get("ref")) for g in guards}:
-                guards.append(guard)
+            key = guard["type"], guard["ref"]
+            if key not in guards or (guards[key].get("status") == "proven" and guard.get("status") != "proven"):
+                guards[key] = guard
     kinds = sorted({lesson["kind"] for lesson in group})
     return {
         "kind": best["kind"] if len(kinds) > 1 else kinds[0],
@@ -142,7 +158,7 @@ def _canonical(group: list[dict[str, Any]]) -> dict[str, Any]:
         "theme": best["theme"],
         "applies_to": applies_to,
         "occurrences": occurrences,
-        "guards": guards,
+        "guards": list(guards.values()),
         "evidence": "; ".join(dict.fromkeys(lesson["evidence"] for lesson in group)),
     }
 
@@ -151,9 +167,13 @@ def plan(repo: Path) -> dict[str, Any]:
     published = [{**lesson, "file": path.relative_to(repo).as_posix()} for path, lesson in iter_lessons(repo, drafts=False)]
     active = [lesson for lesson in published if lesson["status"] in ("active", "guarded")]
     tracked = _tracked_files(repo)
-    clusters = []
+    clusters, blocked = [], []
     for group in _clusters(active):
-        clusters.append({"sources": [lesson["id"] for lesson in group], "files": [lesson["file"] for lesson in group], "canonical": _canonical(group)})
+        sources = [lesson["id"] for lesson in group]
+        if reason := _merge_blocker(group):
+            blocked.append({"sources": sources, "reason": reason})
+        else:
+            clusters.append({"sources": sources, "files": [lesson["file"] for lesson in group], "canonical": _canonical(group)})
     clustered = {source for cluster in clusters for source in cluster["sources"]}
     retire = []
     for lesson in active:
@@ -165,10 +185,11 @@ def plan(repo: Path) -> dict[str, Any]:
     for lesson in active:
         if len(lesson["occurrences"]) >= 2 and lesson["status"] != "guarded":
             escalate.append({"id": lesson["id"], "file": lesson["file"], "occurrences": len(lesson["occurrences"])})
+    from .guards import lesson_status
+
     for cluster in clusters:
         canonical = cluster["canonical"]
-        proven = [g for g in canonical["guards"] if g.get("status") == "proven" and g.get("type") != "none"]
-        if len(canonical["occurrences"]) >= 2 and not proven:
+        if len(canonical["occurrences"]) >= 2 and lesson_status(canonical) != "guarded":
             escalate.append({"cluster": cluster["sources"], "occurrences": len(canonical["occurrences"])})
     # Word overlap misses rewordings ("Correction: ..."). Pairs above a lower bar on
     # overlapping paths are listed for the coordinator to judge; to merge one, add a
@@ -194,6 +215,7 @@ def plan(repo: Path) -> dict[str, Any]:
         "lesson_count": len(published),
         "active_count": len(active),
         "clusters": clusters,
+        "blocked": blocked,
         "candidates": candidates,
         "retire": retire,
         "escalate": escalate,
@@ -254,16 +276,26 @@ def _apply_unlocked(repo: Path, plan_data: dict[str, Any], *, now: str | None = 
     # cannot leave a half-applied consolidation behind.
     claimed: set[str] = set()
     new_ids: list[str] = []
+    canonicals: list[dict[str, Any]] = []
     for cluster in plan_data.get("clusters", []):
         missing = [source for source in cluster["sources"] if source not in index]
         if missing:
             raise GuardError(f"plan names unknown lessons: {', '.join(missing)}")
-        if len(cluster["sources"]) < 2 or claimed & set(cluster["sources"]):
+        sources = set(cluster["sources"])
+        if len(sources) < 2 or len(sources) != len(cluster["sources"]) or claimed & sources:
             raise GuardError("each cluster needs at least two sources, and no lesson may be in two clusters")
-        claimed |= set(cluster["sources"])
-        canonical = cluster["canonical"]
-        if not str(canonical.get("summary", "")).strip() or not canonical.get("applies_to"):
+        claimed |= sources
+        group = sorted((index[source][1] for source in cluster["sources"]), key=lambda item: (item["created_at"], item["id"]))
+        if any(lesson["status"] not in ("active", "guarded") for lesson in group):
+            raise GuardError("consolidation sources must be active or guarded")
+        if reason := _merge_blocker(group):
+            raise GuardError(f"consolidation blocked: {reason}")
+        canonical = _canonical(group)
+        wording = cluster["canonical"]
+        canonical.update({field: wording[field] for field in ("summary", "theme", "invariant") if field in wording})
+        if not isinstance(canonical["summary"], str) or not canonical["summary"].strip() or not canonical["applies_to"]:
             raise GuardError("a consolidated lesson needs a summary and applies_to")
+        canonicals.append(canonical)
         # Source ids are part of the identity: two clusters with the same wording
         # must never write (and overwrite) the same canonical file.
         identity = canonical["summary"].strip() + "\0" + ",".join(sorted(cluster["sources"]))
@@ -274,8 +306,7 @@ def _apply_unlocked(repo: Path, plan_data: dict[str, Any], *, now: str | None = 
         if entry["id"] not in index or entry["id"] in claimed:
             raise GuardError(f"cannot retire {entry['id']}: unknown or also being consolidated")
     written, superseded, retired = [], [], []
-    for cluster, new_id in zip(plan_data.get("clusters", []), new_ids, strict=True):
-        canonical = cluster["canonical"]
+    for cluster, new_id, canonical in zip(plan_data.get("clusters", []), new_ids, canonicals, strict=True):
         lesson = normalize_lesson(
             {
                 "schema": 2,

@@ -18,7 +18,7 @@ import os
 import re
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .lessons import iter_lessons
@@ -120,11 +120,13 @@ def plan_guard(lesson: dict[str, Any]) -> dict[str, str]:
 # --- verification -------------------------------------------------------------------------
 
 
-def _run(argv: list[str], repo: Path, *, cwd: Path | None = None, timeout: int = 300) -> subprocess.CompletedProcess:
+def _run(
+    argv: list[str], repo: Path, *, cwd: Path | None = None, timeout: int = 300, input_text: str | None = None,
+) -> subprocess.CompletedProcess:
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     return subprocess.run(
         argv, cwd=cwd or repo, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
-        timeout=timeout, check=False,
+        timeout=timeout, check=False, input=input_text,
     )
 
 
@@ -174,63 +176,34 @@ def _verify_test(repo: Path, ref: str) -> dict[str, str]:
     return {"status": "active", "detail": f"{ref} did not pass: {tail[0]}"}
 
 
-def _verify_canary(repo: Path, ref: str, *, run: bool) -> dict[str, str]:
-    """ref = repo path of a canary JSON under tools/verify/packs/<pack>/canaries/."""
-    path = (repo / ref).resolve()
-    parts = Path(ref).parts
-    packs_dir = (repo / "tools" / "verify" / "packs").resolve()
-    if (
-        len(parts) != 6
-        or parts[:3] != ("tools", "verify", "packs")
-        or parts[4] != "canaries"
-        or not parts[3].isidentifier()
-        or not path.is_relative_to(packs_dir)
-        or not path.is_file()
-    ):
-        raise GuardError("canary ref must be tools/verify/packs/<pack>/canaries/<case>.json inside the repo")
-    canary = json.loads(path.read_text(encoding="utf-8"))
-    law_ids = canary.get("law_ids") if isinstance(canary, dict) else None
-    if not isinstance(law_ids, list) or not law_ids or any(not isinstance(law, str) or not law for law in law_ids):
-        return {"status": "active", "detail": f"{ref} needs a nonempty list of law IDs"}
+def _verify_canary(repo: Path, guard: dict[str, Any], *, run: bool, probe_seed: int | None) -> dict[str, Any]:
+    ref = PurePosixPath((guard.get("ref") or "").replace("\\", "/"))
+    path = repo / ref
+    if ref.is_absolute() or ".." in ref.parts or path.suffix != ".json" or not path.is_file():
+        raise GuardError("canary ref must name a repository-relative JSON file")
+    if path.is_symlink() or path.resolve() != repo.resolve() / ref:
+        raise GuardError("canary ref must use ordinary paths within the repository")
+    if not (repo / ".embryo" / "verify.toml").is_file():
+        parts = ref.parts
+        if len(parts) != 6 or parts[:3] != ("tools", "verify", "packs") or parts[4] != "canaries" or not parts[3].isidentifier():
+            raise GuardError("canary ref must be tools/verify/packs/<pack>/canaries/<case>.json or configured by .embryo/verify.toml")
     if not run:
-        return {"status": "active", "detail": f"use --run to check {', '.join(law_ids)} on the clean and defective worlds"}
-    pack = f"verify.packs.{parts[3]}"
-    script = """\
-import json
-import sys
-
-from hypothesis import Phase
-from verify.kernel.canaries import Canary, CanaryCorpus, corpus_from_pack, run_canaries
-from verify.kernel.model import KernelError, Tier
-from verify.kernel.registry import Registry
-from verify.kernel.runner import run_law
-
-pack, encoded_canary = sys.argv[1:]
-canary = Canary(**json.loads(encoded_canary))
-registry = Registry()
-registry.load_pack(pack)
-if canary not in corpus_from_pack(pack).canaries():
-    raise KernelError("referenced canary does not match the registered pack corpus")
-
-matrix = run_canaries(CanaryCorpus([canary]), registry, tier=Tier.EDIT, seed=0)
-outcomes = {}
-for law_id in canary.law_ids:
-    spec = registry.get(law_id)
-    if spec.world is None or spec.world == canary.world:
-        raise KernelError(f"law {law_id} needs a clean world distinct from the canary world")
-    control = run_law(spec, registry.world(spec.world), tier=Tier.EDIT, seed=0, phases=(Phase.generate,))
-    outcomes[law_id] = {"defective": matrix[(canary.case_id, law_id)], "control": control.outcome.value}
-print(json.dumps(outcomes, sort_keys=True))
-"""
-    result = _run([sys.executable, "-B", "-c", script, pack, json.dumps(canary)], repo, cwd=repo / "tools")
+        status = "proven" if guard.get("status") == "proven" else "active"
+        return {"status": status, "detail": "use --run to check the law on the clean and defective worlds", "skipped": True}
+    worker = Path(__file__).with_name("law_guard_worker.py").resolve()
+    request = json.dumps({"witness": guard.get("witness"), "probe_seed": probe_seed}, allow_nan=False)
+    result = _run([sys.executable, "-I", "-B", str(worker), str(repo.resolve()), ref.as_posix()], repo, input_text=request)
     if result.returncode != 0:
         return {"status": "active", "detail": f"canary run failed: {(result.stderr.strip().splitlines() or [''])[-1]}"}
-    outcomes = json.loads(result.stdout.strip().splitlines()[-1])
-    expected = {law_id: {"defective": "killed", "control": "pass"} for law_id in law_ids}
-    case_id = canary["case_id"]
-    if outcomes == expected:
-        return {"status": "proven", "detail": f"{', '.join(law_ids)} passed their clean worlds and killed {case_id}"}
-    return {"status": "active", "detail": f"{case_id} needs a kill and a passing control for each law: {outcomes}"}
+    outcome = json.loads(result.stdout.strip().splitlines()[-1])
+    if (
+        not isinstance(outcome, dict)
+        or outcome.get("status") not in ("proven", "active")
+        or not isinstance(outcome.get("detail"), str)
+        or (outcome["status"] == "proven" and not isinstance(outcome.get("witness"), dict))
+    ):
+        raise GuardError("invalid canary witness response")
+    return outcome
 
 
 def _verify_model_check(repo: Path, ref: str) -> dict[str, str]:
@@ -257,7 +230,7 @@ def _verify_units(repo: Path, ref: str) -> dict[str, str]:
     return {"status": "active", "detail": f"units lint does not flag {ref} (exit {result.returncode})"}
 
 
-def verify_guard(repo: Path, guard: dict[str, Any], *, run: bool = False) -> dict[str, str]:
+def verify_guard(repo: Path, guard: dict[str, Any], *, run: bool = False, probe_seed: int | None = None) -> dict[str, Any]:
     guard_type, ref = guard.get("type"), guard.get("ref") or ""
     if guard_type not in GUARD_TYPES:
         raise GuardError(f"unknown guard type {guard_type!r}")
@@ -270,7 +243,7 @@ def verify_guard(repo: Path, guard: dict[str, Any], *, run: bool = False) -> dic
     if guard_type in ("unit_test", "process_guard"):
         return _verify_test(repo, ref)
     if guard_type in ("property_law", "differential"):
-        return _verify_canary(repo, ref, run=run)
+        return _verify_canary(repo, guard, run=run, probe_seed=probe_seed)
     if guard_type == "model_check":
         return _verify_model_check(repo, ref)
     return _verify_units(repo, ref)
@@ -306,11 +279,19 @@ def attach_guard(
         raise GuardError("--ref is required")
     path, lesson = find_lesson(repo, wanted)
     guard: dict[str, Any] = {"type": guard_type, "ref": ref.strip(), "status": "proposed", "why_not": why_not.strip()}
+    identity = (guard_type, guard["ref"])
+    old = next((g for g in lesson["guards"] if (g.get("type"), g.get("ref")) == identity), {})
+    if "witness" in old:
+        guard["witness"] = old["witness"]
     if verify:
         result = verify_guard(repo, guard, run=run)
         guard["status"] = result["status"]
         guard["proof"] = {"detail": result["detail"], "tree": _head(repo)}
-    guards = [g for g in lesson["guards"] if (g.get("type"), g.get("ref")) != (guard_type, guard["ref"])]
+        if "witness" in result:
+            guard["witness"] = result["witness"]
+        if result.get("skipped") and old:
+            guard = old
+    guards = [g for g in lesson["guards"] if (g.get("type"), g.get("ref")) != identity]
     guards.append(guard)
     lesson["guards"] = guards
     lesson["schema"] = 2
@@ -319,19 +300,22 @@ def attach_guard(
     return {"lesson": lesson["id"], "file": path.relative_to(repo).as_posix(), "guard": guard, "status": lesson["status"]}
 
 
-def verify_lessons(repo: Path, *, wanted: str | None = None, run: bool = False) -> dict[str, Any]:
+def verify_lessons(
+    repo: Path, *, wanted: str | None = None, run: bool = False, probe_seed: int | None = None,
+) -> dict[str, Any]:
     """Re-run every recorded guard proof; a proven guard that fails drops back to active."""
-    results, regressions = [], []
-    for path, lesson in _lesson_files(repo):
-        if wanted and wanted not in (lesson["id"], path.name, path.stem):
-            continue
+    if probe_seed is not None and (not run or probe_seed == 0):
+        raise GuardError("--probe-seed requires --run and a seed different from the discovery seed 0")
+    results, regressions, probe_failures = [], [], []
+    selected = [find_lesson(repo, wanted)] if wanted else _lesson_files(repo)
+    for path, lesson in selected:
         if not lesson["guards"]:
             continue
         changed = False
         for guard in lesson["guards"]:
             before = guard.get("status")
             try:
-                outcome = verify_guard(repo, guard, run=run)
+                outcome = verify_guard(repo, guard, run=run, probe_seed=probe_seed)
             except Exception as exc:
                 # A guard that cannot even be checked (deleted snippet, bad ref) is
                 # not proven: demote it and keep verifying the rest of the batch.
@@ -341,14 +325,24 @@ def verify_lessons(repo: Path, *, wanted: str | None = None, run: bool = False) 
             if outcome["status"] != before:
                 guard["status"] = outcome["status"]
                 changed = True
-            guard["proof"] = {"detail": outcome["detail"], "tree": _head(repo)}
+            if "witness" in outcome and "witness" not in guard:
+                guard["witness"] = outcome["witness"]
+                changed = True
+            if not outcome.get("skipped"):
+                guard["proof"] = {"detail": outcome["detail"], "tree": _head(repo)}
+            if (
+                probe_seed is not None
+                and guard["type"] in ("property_law", "differential")
+                and outcome.get("probe", {}).get("passed") is not True
+            ):
+                probe_failures.append({"lesson": lesson["id"], "guard": guard["ref"], "seed": probe_seed})
             results.append({"lesson": lesson["id"], "type": guard.get("type"), "ref": guard.get("ref"), **outcome})
         status = lesson_status(lesson)
         if changed or status != lesson.get("status") or lesson.get("schema") != 2:
             lesson["status"] = status
             lesson["schema"] = 2
             _write_lesson(path, lesson)
-    return {"results": results, "regressions": regressions}
+    return {"results": results, "regressions": regressions, "probe_failures": probe_failures}
 
 
 def _head(repo: Path) -> str:

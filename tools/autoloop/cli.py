@@ -1417,10 +1417,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_gattach.add_argument("--type", required=True, choices=GUARD_TYPES)
     p_gattach.add_argument("--ref", default="", help="static_rule: <module>::<rule id>; tests: <file>::<Case.test>; laws: canary JSON path; model_check: spec name")
     p_gattach.add_argument("--why-not", default="", help="Required for type none")
-    p_gattach.add_argument("--run", action="store_true", help="Run expensive proofs (canary kill matrix)")
+    p_gattach.add_argument("--run", action="store_true", help="Execute and record law canaries")
     p_gverify = sub.add_parser("guard-verify", help="Re-run every recorded guard proof")
     p_gverify.add_argument("--lesson", default=None)
-    p_gverify.add_argument("--run", action="store_true", help="Run expensive proofs (canary kill matrix)")
+    p_gverify.add_argument("--run", action="store_true", help="Replay archived law canaries")
+    p_gverify.add_argument("--probe-seed", type=int, help="Explore the same canaries with an additional seed")
 
     p_attempt = sub.add_parser("record-attempt", help="Append a delegated attempt to the external routing log")
     p_attempt.add_argument("--log", type=Path)
@@ -1935,6 +1936,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.plan.write_text(json.dumps(plan_data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
                 _emit({
                     "plan": str(args.plan), "clusters": len(plan_data["clusters"]),
+                    "blocked": len(plan_data["blocked"]),
                     "candidates": len(plan_data["candidates"]),
                     "retire": len(plan_data["retire"]), "escalate": len(plan_data["escalate"]),
                     "active": plan_data["active_count"],
@@ -1947,9 +1949,9 @@ def main(argv: list[str] | None = None) -> int:
         elif cmd == "guard-attach":
             _emit(attach_guard(repo, args.lesson, guard_type=args.type, ref=args.ref, why_not=args.why_not, run=args.run))
         elif cmd == "guard-verify":
-            result = verify_lessons(repo, wanted=args.lesson, run=args.run)
+            result = verify_lessons(repo, wanted=args.lesson, run=args.run, probe_seed=args.probe_seed)
             _emit(result)
-            if result["regressions"]:
+            if result["regressions"] or result["probe_failures"]:
                 return EXIT_ERROR
         elif cmd == "record-attempt":
             fields = {key: getattr(args, key) for key in (*REQUIRED_FIELDS, *OPTIONAL_FIELDS)}
