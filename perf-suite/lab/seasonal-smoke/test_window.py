@@ -1,4 +1,6 @@
 import copy
+import gzip
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -7,6 +9,7 @@ import unittest
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "telemetry")]
 import window
+from cashier_profile import profile
 
 
 class CgroupFirstIO(unittest.TestCase):
@@ -47,6 +50,23 @@ class CgroupFirstIO(unittest.TestCase):
             (p / "io.stat").write_text("252:0 wbytes=1 rbytes=bad")
             with self.assertRaises(ValueError):
                 window.io_boundary(p)
+
+
+class CashierProfileDigestCoverage(unittest.TestCase):
+    def test_unavailable_digest_is_not_reported_as_zero_or_ranked(self):
+        archived = HERE / "cashier-sales-instrumented-2026-11-27.json.gz"
+        self.assertGreater(profile(archived)["resource_window"]["site_sql_seconds"], 0)
+        receipt = json.loads(gzip.decompress(archived.read_bytes()))
+        receipt["telemetry"]["status"] = "incomplete"
+        receipt["telemetry"]["sql"]["statements"]["supported"] = False
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "incomplete.json.gz"
+            path.write_bytes(gzip.compress(json.dumps(receipt).encode()))
+            result = profile(path)
+        self.assertIsNone(result["resource_window"]["site_sql_seconds"])
+        self.assertEqual(result["resource_window"]["site_digest_top_by_time"], [])
+        self.assertIn("site SQL digest counters", result["coverage"]["missing"])
+        self.assertFalse(any(row["metric"] == "sql_digest_time_delta_ms" for row in result["rankings"]))
 
 
 if __name__ == "__main__":

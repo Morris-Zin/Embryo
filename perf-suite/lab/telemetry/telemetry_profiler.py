@@ -7,9 +7,11 @@ Linux/WSL host that owns the Docker daemon; it never writes to containers or the
 import argparse
 import concurrent.futures
 from datetime import datetime, timezone
+from itertools import pairwise
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -28,17 +30,26 @@ DIGEST_COLUMNS = (
     "SUM_SELECT_FULL_JOIN", "SUM_SORT_ROWS", "SUM_NO_INDEX_USED",
     "SUM_NO_GOOD_INDEX_USED", "FIRST_SEEN", "LAST_SEEN", "QUANTILE_95",
 )
+DIGEST_LOST_STATUS = "PERFORMANCE_SCHEMA_DIGEST_LOST"
+DIGEST_REQUIRED_COLUMNS = {"SCHEMA_NAME", "DIGEST", "COUNT_STAR", "SUM_TIMER_WAIT", "FIRST_SEEN"}
 
-BASE_SQL_PROBE = """SELECT VARIABLE_NAME, VARIABLE_VALUE FROM information_schema.GLOBAL_VARIABLES
+BASE_SQL_PROBE = f"""SELECT VARIABLE_NAME, VARIABLE_VALUE FROM information_schema.GLOBAL_VARIABLES
 WHERE VARIABLE_NAME IN ('VERSION','SERVER_UUID','PERFORMANCE_SCHEMA');
 SELECT VARIABLE_NAME, VARIABLE_VALUE FROM information_schema.GLOBAL_STATUS
 WHERE VARIABLE_NAME IN ('UPTIME','UPTIME_SINCE_FLUSH_STATUS','QUESTIONS','COM_SELECT','COM_INSERT','COM_UPDATE',
 'COM_DELETE','INNODB_ROW_LOCK_WAITS','INNODB_ROW_LOCK_TIME','INNODB_ROW_LOCK_TIME_AVG',
 'INNODB_ROW_LOCK_TIME_MAX','INNODB_DEADLOCKS','INNODB_DATA_READ','INNODB_DATA_WRITTEN',
-'INNODB_OS_LOG_WRITTEN');
+'INNODB_OS_LOG_WRITTEN','{DIGEST_LOST_STATUS}');
 SELECT COLUMN_NAME FROM information_schema.COLUMNS
 WHERE TABLE_SCHEMA='performance_schema'
 AND TABLE_NAME='events_statements_summary_by_digest';
+"""
+DIGEST_LOSS_PROBE = f"""SELECT VARIABLE_NAME, VARIABLE_VALUE FROM information_schema.GLOBAL_STATUS
+WHERE VARIABLE_NAME = '{DIGEST_LOST_STATUS}';
+"""
+DIGEST_OVERFLOW_PROBE = """SELECT `SCHEMA_NAME`, `DIGEST`, `COUNT_STAR`, `FIRST_SEEN`
+FROM performance_schema.events_statements_summary_by_digest
+WHERE `SCHEMA_NAME` IS NULL AND `DIGEST` IS NULL;
 """
 
 
@@ -138,10 +149,93 @@ def numeric_delta(start_row, end_row, field, scope, resets):
     return counter_delta(start_row.get(field), end_row.get(field), scope, "digest." + field, resets)
 
 
+def _digest_counter(value):
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,20}", value):
+        value = int(value)
+    # Saturation would falsely make a changed counter look stable.
+    return value if type(value) is int and 0 <= value < (1 << 64) - 1 else None
+
+
+def _overflow_sample(rows):
+    if rows == []:
+        return 0, None
+    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+        return None
+    row = rows[0]
+    if not all(column in row and row[column] is None for column in ("SCHEMA_NAME", "DIGEST")):
+        return None
+    count = _digest_counter(row.get("COUNT_STAR"))
+    first_seen = row.get("FIRST_SEEN")
+    if count is None or not isinstance(first_seen, str) or not first_seen.strip():
+        return None
+    return count, first_seen
+
+
+def _stable_counter_problem(counts, counter, resets):
+    for before, after in pairwise(counts):
+        if counter_delta(before, after, "sql", "sql." + counter, resets) is None:
+            return f"{counter} decreased or wrapped"
+    change = counts[-1] - counts[0]
+    if change:
+        return f"{counter} increased by {change}; the SQL digest window is incomplete"
+    return None
+
+
+def _digest_rows_problem(rows, label):
+    if not isinstance(rows, list):
+        return f"{label} SQL digest rows missing"
+    identities = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            return f"{label} SQL digest row malformed"
+        identity = (row.get("SCHEMA_NAME"), row.get("DIGEST"))
+        first_seen = row.get("FIRST_SEEN")
+        if not all(isinstance(field, str) and field.strip() for field in (*identity, first_seen)):
+            return f"{label} SQL digest row identity missing or malformed"
+        if identity in identities:
+            return f"{label} SQL digest row identity is duplicated"
+        identities.add(identity)
+        if any(_digest_counter(row.get(field)) is None for field in ("COUNT_STAR", "SUM_TIMER_WAIT")):
+            return f"{label} SQL digest row counters missing, malformed or saturated"
+    return None
+
+
+def digest_integrity_problem(snapshots, resets):
+    """Return why SQL attribution is incomplete across the supplied boundaries."""
+    counter = DIGEST_LOST_STATUS
+    lost_counts = []
+    overflow_counts = []
+    overflow_first_seen = []
+    for label, snapshot in snapshots:
+        status = snapshot.get("status") or {}
+        digest = snapshot.get("digest") or {}
+        for stage, value in (("before", status.get(counter)), ("after", digest.get("digest_lost_after"))):
+            if value is None:
+                return f"{counter} missing {stage} the {label} digest scan"
+            value = _digest_counter(value)
+            if value is None:
+                return f"{counter} invalid or saturated {stage} the {label} digest scan"
+            lost_counts.append(value)
+            overflow = _overflow_sample(digest.get("overflow_" + stage))
+            if overflow is None:
+                return f"digest overflow bucket missing or malformed {stage} the {label} digest scan"
+            count, first_seen = overflow
+            overflow_counts.append(count)
+            overflow_first_seen.append(first_seen)
+        if problem := _digest_rows_problem(digest.get("rows"), label):
+            return problem
+    for counts, label in ((lost_counts, counter), (overflow_counts, "digest overflow COUNT_STAR")):
+        if problem := _stable_counter_problem(counts, label, resets):
+            return problem
+    if len(set(overflow_first_seen)) != 1:
+        return "digest overflow bucket appeared, reset or changed identity"
+    return None
+
+
 def analyze_digest(start, end, missing, resets, assumptions):
     start_digest = start.get("digest") or {}
     end_digest = end.get("digest") or {}
-    if not start_digest.get("supported") or not end_digest.get("supported"):
+    if start_digest.get("supported") is not True or end_digest.get("supported") is not True:
         reason = end_digest.get("reason") or start_digest.get("reason") or "digest support unavailable"
         missing.append({"scope": "sql", "item": "sql_statement_digest", "reason": reason,
                         "impact": "SQL statements cannot be attributed or ranked by digest time."})
@@ -434,7 +528,7 @@ def build_hypotheses(target_metrics, sql_metrics, rankings):
     return hypotheses
 
 
-def build_report(raw, include_samples=False):
+def build_report(raw, include_samples=False, *, require_digest_integrity=False):
     missing = []
     resets = []
     identity_changes = []
@@ -481,7 +575,18 @@ def build_report(raw, include_samples=False):
                 missing.append({"scope": "sql", "item": status_name,
                                 "reason": "global status counter missing at window boundary",
                                 "impact": "InnoDB lock-wait deltas are incomplete."})
-        statements = analyze_digest(start, end, missing, resets, assumptions)
+        analysis_end = end
+        if require_digest_integrity:
+            boundaries = (("start", start), ("end", end))
+            problem = None
+            if all((snapshot.get("digest") or {}).get("supported") is True for _, snapshot in boundaries):
+                problem = digest_integrity_problem(boundaries, resets)
+            sql_metrics["digest_integrity_problem"] = problem
+            if problem is not None:
+                analysis_end = {**end, "digest": {"supported": False, "reason": problem, "rows": []}}
+        statements = analyze_digest(start, analysis_end, missing, resets, assumptions)
+        if require_digest_integrity and (statements["rows_missing_at_end"] or statements["resets"]):
+            statements.update(supported=False, reason="SQL digest rows changed or disappeared", top_by_time=[])
         sql_metrics.update({
             "server": {"version": end_server.get("VERSION") or start_server.get("VERSION"),
                        "performance_schema": end_server.get("PERFORMANCE_SCHEMA") or start_server.get("PERFORMANCE_SCHEMA"),
@@ -731,15 +836,24 @@ class LinuxCollector:
             digest = {"supported": False, "reason": None, "rows": []}
             if performance_schema not in ("ON", "1", "YES", "TRUE"):
                 digest["reason"] = "performance_schema is " + (performance_schema or "unknown")
-            elif "COUNT_STAR" not in available or "SUM_TIMER_WAIT" not in available:
-                digest["reason"] = "digest table or required timing columns are unavailable"
+            elif not DIGEST_REQUIRED_COLUMNS <= available:
+                digest["reason"] = "digest table or required attribution columns are unavailable"
             else:
                 wanted = [name for name in DIGEST_COLUMNS if name in available]
                 digest_sql = ("SELECT " + ",".join("`" + name + "`" for name in wanted) +
                               " FROM performance_schema.events_statements_summary_by_digest;\n")
-                digest_resultsets = self.mariadb_xml_query(db_container, digest_sql)
+                # MariaDB's first full-table event reaches the NULL bucket without incrementing DIGEST_LOST.
+                sql = DIGEST_OVERFLOW_PROBE + digest_sql + DIGEST_OVERFLOW_PROBE + DIGEST_LOSS_PROBE
+                resultsets = self.mariadb_xml_query(db_container, sql)
+                if len(resultsets) != 4:
+                    raise CollectorError(f"expected 4 digest SQL resultsets, received {len(resultsets)}")
+                overflow_before, digest_rows, overflow_after, loss_rows = resultsets
+                loss_after = None
+                if len(loss_rows) == 1 and str(loss_rows[0].get("VARIABLE_NAME") or "").upper() == DIGEST_LOST_STATUS:
+                    loss_after = loss_rows[0].get("VARIABLE_VALUE")
                 digest = {"supported": True, "reason": None,
-                          "rows": digest_resultsets[0] if digest_resultsets else []}
+                          "rows": digest_rows, "digest_lost_after": loss_after,
+                          "overflow_before": overflow_before, "overflow_after": overflow_after}
             snapshot = {"server": server, "status": status, "digest": digest, "errors": []}
         except (CollectorError, ElementTree.ParseError, KeyError, TypeError) as exc:
             snapshot = {"server": {}, "status": {},
