@@ -1,8 +1,8 @@
 """Exact-cent reference for a bounded offline profit scenario.
 
 Each warehouse has one item at a constant purchase cost. The scenario includes
-a discounted Pair sale, its linked partial return across a month boundary, a
-Nos sale at the other warehouse, a cancelled sale and an out-of-range sale.
+a discounted Pair sale, its linked partial return across a month boundary,
+a Nos sale, a break-even sale, a cancelled sale and an out-of-range sale.
 Expected values come from the input terms in integer cents, without using model
 reports, ledgers, grouping or precision helpers. The comparison checks group
 membership, stock quantity, selling amount, buying amount and gross profit.
@@ -25,7 +25,7 @@ from verify.kernel.registry import Registry
 from verify.packs.erpnext.protocol import Cancel, ProfitFilters, Receipt, Return, Sale, SaleLine
 
 LAW_ID = "erpnext.constant_cost_profit_reference"
-_REQUIRED_CLASSES = frozenset({"warehouse_groups", "month_groups", "filtered_return", "empty_report"})
+_REQUIRED_CLASSES = frozenset({"warehouse_groups", "month_groups", "filtered_return", "empty_report", "break_even_group"})
 _RECEIPT_DAY = "2026-01-30"
 _SALE_DAY = "2026-01-31"
 _RETURN_DAY = "2026-02-01"
@@ -82,14 +82,17 @@ def _apply_scenario(ctx: LawContext, terms: dict[str, int]) -> None:
 	)
 	returned = replace(paired, qty=Decimal(terms["returned"]), discount_amount=_money(terms["returned"] * terms["discount"]))
 	single = SaleLine(_ITEM, Decimal(terms["singles"]), _money(terms["price_b"]))
+	break_even = replace(single, rate=_money(terms["cost_b"]))
 	opening = datetime.fromisoformat(_RECEIPT_DAY + "T08:00:00")
 	midday = datetime.fromisoformat(_RETURN_DAY + "T12:00:00")
 	for op in (
 		Receipt("RA", "SHOP-A", opening, _ITEM, Decimal(30), _money(terms["cost_a"])),
 		Receipt("RB", "SHOP-B", opening, _ITEM, Decimal(30), _money(terms["cost_b"])),
+		Receipt("RC", "SHOP-C", opening, _ITEM, Decimal(30), _money(terms["cost_b"])),
 		Sale("SA", "SHOP-A", datetime.fromisoformat(_SALE_DAY + "T23:59:59"), (paired,)),
 		Return("RETURN", "SA", datetime.fromisoformat(_RETURN_DAY + "T00:00:00"), (returned,)),
 		Sale("SB", "SHOP-B", midday, (single,)),
+		Sale("SC", "SHOP-C", midday, (break_even,)),
 		Sale("CANCELLED", "SHOP-B", midday, (single,)),
 		Cancel("CANCELLED"),
 		Sale("OUTSIDE", "SHOP-B", datetime.fromisoformat(_OUTSIDE_DAY + "T00:00:00"), (single,)),
@@ -118,13 +121,17 @@ def constant_cost_profit_reference(ctx: LawContext) -> None:
 	a = _Totals(2 * paired, net_price_a * paired, 2 * terms["cost_a"] * paired)
 	refund = _Totals(2 * returned, net_price_a * returned, 2 * terms["cost_a"] * returned)
 	b = _Totals(singles, terms["price_b"] * singles, terms["cost_b"] * singles)
-	total = a + refund + b
+	c = _Totals(singles, terms["cost_b"] * singles, terms["cost_b"] * singles)
+	total = a + refund + b + c
 	filters = ProfitFilters(ctx.world.company, _SALE_DAY, _RETURN_DAY, group_by="Warehouse")
-	_check_rows(ctx, filters, "warehouse", ((a + refund).row("SHOP-A"), b.row("SHOP-B"), total.row("Total")))
+	_check_rows(
+		ctx, filters, "warehouse", ((a + refund).row("SHOP-A"), b.row("SHOP-B"), c.row("SHOP-C"), total.row("Total")),
+	)
 	ctx.cover("warehouse_groups")
+	ctx.cover("break_even_group")
 	_check_rows(
 		ctx, replace(filters, group_by="Monthly"), "monthly",
-		(a.row("Jan 2026"), (b + refund).row("Feb 2026"), total.row("Total")),
+		(a.row("Jan 2026"), (b + c + refund).row("Feb 2026"), total.row("Total")),
 	)
 	ctx.cover("month_groups")
 	_check_rows(

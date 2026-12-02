@@ -225,6 +225,16 @@ class DoubledSellingWorld(GapModelWorld):
 		return super()._format_groups(doubled, filters)
 
 
+class OmitsBreakEvenWarehouseWorld(GapModelWorld):
+	"""Shared report formatting hides the activity of break-even warehouses."""
+
+	def _format_groups(self, groups, filters):
+		rows = super()._format_groups(groups, filters)
+		if filters.group_by != "Warehouse":
+			return rows
+		return tuple(row for row in rows if row["warehouse"] == "Total" or row["gross_profit"] != 0)
+
+
 class IgnoresValuationDirtyWorld(GapModelWorld):
 	"""Defective world: valuation-affecting mutations record no dirty range."""
 
