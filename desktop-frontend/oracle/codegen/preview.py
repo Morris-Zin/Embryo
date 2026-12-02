@@ -67,7 +67,7 @@ def build(scratch: Path, target: Path | None) -> Path:
         command.insert(0, str(FRONTEND / "cargo-msvc.cmd"))
     target = target or scratch / "target"
     subprocess.run(command, cwd=FRONTEND, check=True, env={
-        **os.environ, "CARGO_BUILD_JOBS": "4", "CARGO_TARGET_DIR": str(target),
+        **os.environ, "CARGO_BUILD_JOBS": os.environ.get("CARGO_BUILD_JOBS", "2"), "CARGO_TARGET_DIR": str(target),
     })
     return target / "debug" / ("khitmee-desk-codegen-preview.exe" if os.name == "nt" else "khitmee-desk-codegen-preview")
 
