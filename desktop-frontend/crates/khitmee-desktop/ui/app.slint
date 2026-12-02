@@ -175,6 +175,11 @@ export component AppWindow inherits Window {
     in property <[WorkspaceLinkEntry]> workspace-links: [];
     in property <[WorkspaceChartCard]> workspace-charts: [];
     in-out property <bool> awesomebar-open: false;
+    in property <bool> awesomebar-global-mode: false;
+    changed awesomebar-open => {
+        if root.awesomebar-open { awesomebar.focus-search(); }
+        else { root-keys.focus(); }
+    }
     in-out property <string> awesomebar-query: "";
     in property <bool> awesomebar-searching: false;
     in-out property <int> awesomebar-selected-index: 0;
@@ -337,6 +342,7 @@ export component AppWindow inherits Window {
     callback workspace-link-clicked(string, string, string);
     callback workspace-chart-clicked(string);
     callback awesomebar-open-requested();
+    callback awesomebar-global-search-requested(string);
     callback workspace-refresh-clicked();
     callback workspace-logout-clicked();
     callback toggle-dark-mode();
@@ -469,7 +475,7 @@ export component AppWindow inherits Window {
         KeyBinding { keys: @keys(Control + K); enabled: root.desk-shortcuts && !root.desk-modal-open; activated => {
             if root.awesomebar-open { root.awesomebar-close-requested(); } else { root.awesomebar-open-requested(); }
         } }
-        KeyBinding { keys: @keys(Control + G); enabled: root.desk-shortcuts && !root.desk-modal-open; activated => { root.awesomebar-open-requested(); } }
+        KeyBinding { keys: @keys(Control + G); enabled: root.desk-shortcuts && !root.desk-modal-open && !root.awesomebar-open; activated => { root.awesomebar-global-search-requested(""); } }
         KeyBinding { keys: @keys(Control + Shift + R); enabled: root.desk-shortcuts && !root.desk-modal-open; activated => { root.workspace-refresh-clicked(); } }
         KeyBinding { keys: @keys(Control + UpArrow); enabled: root.current-screen == 6 && !root.desk-modal-open && !root.awesomebar-open && !root.link-popup-open; activated => { root.frappe-previous-document(); } }
         KeyBinding { keys: @keys(Control + DownArrow); enabled: root.current-screen == 6 && !root.desk-modal-open && !root.awesomebar-open && !root.link-popup-open; activated => { root.frappe-next-document(); } }
@@ -482,7 +488,7 @@ export component AppWindow inherits Window {
         KeyBinding { keys: @keys(F11); activated => { if root.counter-screen { root.counter-focus-mode = !root.counter-focus-mode; } } }
         KeyBinding { keys: @keys(F2); activated => { if root.counter-screen { root.counter-focus-request += 1; } } }
         KeyBinding { keys: @keys(F9); activated => { if root.current-screen == 0 || root.current-screen == 1 || root.current-screen == 4 { root.counter-submit-request += 1; } } }
-        KeyBinding { keys: @keys(Control + S); enabled: root.current-screen == 6 && !root.desk-modal-open && !root.awesomebar-open; activated => { root.frappe-primary-action(); } }
+        KeyBinding { keys: @keys(Control + S); enabled: root.current-screen == 6 && root.frappe-primary-action-text == "Save" && !root.desk-modal-open && !root.awesomebar-open; activated => { root.frappe-primary-action(); } }
 
     if current-screen == 0 || current-screen == 4: CounterScreen {
         x: root.content-left; y: root.content-top;
@@ -1058,9 +1064,11 @@ export component AppWindow inherits Window {
     }
 
     // Shard 1 Awesomebar Global Overlay (Ctrl+K)
-    FrappeAwesomebarOverlay {
+    awesomebar := FrappeAwesomebarOverlay {
         width: parent.width; height: parent.height;
         open: root.awesomebar-open;
+        global-mode: root.awesomebar-global-mode;
+        global-search-requested(query) => { root.awesomebar-global-search-requested(query); }
         query <=> root.awesomebar-query;
         searching: root.awesomebar-searching;
         selected-index: root.awesomebar-selected-index;

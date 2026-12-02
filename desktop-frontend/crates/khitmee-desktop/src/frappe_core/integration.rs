@@ -303,11 +303,7 @@ fn normalize_route(route: Route, state: &PilotState, desk: &FullDeskControllers)
         },
         Route::Kanban { doctype, board } => Route::Kanban {
             doctype: contextual_route_doctype(12, &doctype, state),
-            board: if board.trim().is_empty() {
-                String::new()
-            } else {
-                board
-            },
+            board,
         },
         Route::Calendar { doctype } => Route::Calendar {
             doctype: contextual_route_doctype(13, &doctype, state),
@@ -899,6 +895,7 @@ fn force_session_expired(
     }
     let mut state_ref = state.borrow_mut();
     state_ref.erp_client = None;
+    state_ref.frappe_list_preferences_doctype.clear();
     let mut desk_ref = desk.borrow_mut();
     navigate_route(app, &mut state_ref, &mut desk_ref, Route::Login);
 }
@@ -1192,6 +1189,7 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
 }
 
 pub fn sync_awesomebar_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
+    app.set_awesomebar_global_mode(desk.workspace.awesomebar.global_mode);
     app.set_awesomebar_open(desk.workspace.awesomebar.open);
     app.set_awesomebar_query(desk.workspace.awesomebar.query.clone().into());
     app.set_awesomebar_searching(desk.workspace.awesomebar.searching);
@@ -2361,6 +2359,29 @@ pub fn bind_full_desk_callbacks(
             let mut desk_ref = desk.borrow_mut();
             desk_ref.workspace.close_awesomebar();
             sync_awesomebar_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_awesomebar_global_search_requested({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move |query| {
+            let app = app.unwrap();
+            let job = {
+                let mut desk = desk.borrow_mut();
+                let job = desk.workspace.begin_global_search(query.as_str());
+                sync_awesomebar_to_ui(&app, &desk);
+                job
+            };
+            let Some((client, revision, query)) = job else { return };
+            spawn_erp(app.as_weak(), move || client.global_search(&query, 0, 20).unwrap_or_default(),
+                move |app, results| {
+                    WORKSPACE_ASYNC_CONTEXT.with(|context| {
+                        let Some((_, desk)) = context.borrow().clone() else { return };
+                        let mut desk = desk.borrow_mut();
+                        desk.workspace.finish_awesomebar_results(revision, results);
+                        sync_awesomebar_to_ui(&app, &desk);
+                    });
+                });
         }
     });
     app.on_awesomebar_query_edited({
