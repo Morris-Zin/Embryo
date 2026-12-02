@@ -15,6 +15,7 @@ from verify.kernel.model import Outcome, Tier
 from verify.kernel.registry import Registry
 from verify.kernel.runner import run_law
 from verify.packs.desktop import register
+from verify.packs.desktop.laws.data_parity import data_parity
 from verify.packs.desktop.laws.visual_ssim import visual_ssim
 from verify.packs.desktop.protocol import (
 	CaptureRequest,
@@ -26,6 +27,7 @@ from verify.packs.desktop.protocol import (
 from verify.packs.desktop.visual import VisualCalibration
 from verify.packs.desktop.worlds import (
 	FakeDesktopPairWorld,
+	FakeDataRegressionWorld,
 	FakeVisualRegressionWorld,
 	LiveDesktopPairWorld,
 )
@@ -117,6 +119,36 @@ class DesktopVisualLawTests(unittest.TestCase):
 		calibration = VisualCalibration.load()
 		with self.assertRaisesRegex(RuntimeError, "no measured web-vs-web SSIM calibration"):
 			calibration.threshold("/app", 1366, 768, "light")
+
+
+class DesktopRouteAndDataLawTests(unittest.TestCase):
+	def test_route_roundtrip_law_passes_offline_with_coverage(self):
+		registry = Registry()
+		register(registry)
+		spec = registry.get("desktop.route_roundtrip")
+		result = run_law(spec, FakeDesktopPairWorld, tier=Tier.EDIT, max_examples=25, seed=0)
+		self.assertEqual(result.outcome, Outcome.PASS, result.detail)
+		self.assertFalse(result.missing_classes)
+
+	def test_data_parity_accepts_fake_pair_and_rejects_regression(self):
+		world = FakeDesktopPairWorld()
+		request = CaptureRequest(DeskRoute("list", doctype="Sales Invoice"), 1366, 768, "light")
+		ctx = LawContext(world, lambda strategy: request)
+		data_parity(ctx)
+		self.assertTrue(ctx.commit())
+
+		registry = Registry()
+		register(registry)
+		spec = registry.get("desktop.data_parity")
+		result = run_law(
+			spec,
+			FakeDataRegressionWorld,
+			tier=Tier.PR,
+			max_examples=1,
+			seed=0,
+			phases=(Phase.generate,),
+		)
+		self.assertEqual(result.outcome, Outcome.FAIL)
 
 
 if __name__ == "__main__":

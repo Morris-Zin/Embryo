@@ -85,6 +85,30 @@ def capture_cases(draw: Any) -> CaptureRequest:
 	return CaptureRequest(route=route, width=width, height=height, theme=theme)
 
 
+def route_case_batch(batch_size: int = 8):
+	"""Independent route cases bundled so short tiers exercise the grammar broadly."""
+
+	return st.tuples(*(route_cases() for _ in range(batch_size)))
+
+
+@st.composite
+def data_capture_cases(draw: Any) -> CaptureRequest:
+	"""Draw a data-bearing list/form/report capture case."""
+
+	route = draw(
+		st.sampled_from(
+			(
+				DeskRoute("list", doctype="Sales Invoice"),
+				DeskRoute("form", doctype="Sales Invoice", name="ACC-SINV-2026-0001"),
+				DeskRoute("report", report="General Ledger"),
+			)
+		)
+	)
+	width, height = draw(st.sampled_from(SIZES))
+	theme = draw(st.sampled_from(THEMES))
+	return CaptureRequest(route=route, width=width, height=height, theme=theme)
+
+
 @st.composite
 def nav_sequences(draw: Any) -> tuple[dict[str, str], ...]:
 	"""Draw a short navigation sequence over sidebar, row, breadcrumb and history actions."""

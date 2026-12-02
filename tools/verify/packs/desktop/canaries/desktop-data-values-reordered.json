@@ -1,0 +1,8 @@
+{
+  "case_id": "desktop-data-values-reordered",
+  "description": "The native capture exposes the same labels in the wrong order, so visible data parity must reject it.",
+  "law_ids": [
+    "desktop.data_parity"
+  ],
+  "world": "desktop.fake.data_regression"
+}
