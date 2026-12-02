@@ -2,8 +2,8 @@
 
 The codec keeps ordinary JSON values in their natural representation and uses
 objects tagged with ``__t`` for values JSON cannot represent faithfully. A
-plain dictionary containing a ``__t`` key is itself tagged as a dictionary so
-user data can never be confused with a type tag.
+dictionary with a ``__t`` key or a non-canonical key order uses tagged
+entries to preserve its contents and iteration order through canonical JSON.
 """
 
 from __future__ import annotations
@@ -56,13 +56,13 @@ def _canonical_json(value: Any) -> str:
 
 
 def _encode_dict(value: dict[Any, Any]) -> Any:
-	for key in value:
+	keys = list(value)
+	for key in keys:
 		if not isinstance(key, str):
 			raise KernelError(f"fixture dictionary keys must be strings, got {type(key).__name__}")
-	entries = [(key, encode(value[key])) for key in sorted(value)]
-	if _TAG in value:
-		return {_TAG: "dict", "entries": [[key, encoded] for key, encoded in entries]}
-	return {key: encoded for key, encoded in entries}
+	if _TAG in value or keys != sorted(keys):
+		return {_TAG: "dict", "entries": [[key, encode(value[key])] for key in keys]}
+	return {key: encode(value[key]) for key in keys}
 
 
 def _encode_datetime(value: datetime) -> dict[str, Any]:
@@ -295,10 +295,8 @@ def decode(obj: Any) -> Any:
 	if isinstance(obj, dict):
 		if _TAG in obj:
 			return _decode_tagged(obj)
-		decoded: dict[str, Any] = {}
-		for key, value in obj.items():
-			if not isinstance(key, str):
-				raise KernelError("fixture dictionary keys must be strings")
-			decoded[key] = decode(value)
-		return decoded
+		if not all(isinstance(key, str) for key in obj):
+			raise KernelError("fixture dictionary keys must be strings")
+		# A plain object has no order in the canonical fixture identifier.
+		return {key: decode(obj[key]) for key in sorted(obj)}
 	raise KernelError(f"encoded fixture value has unsupported JSON type: {type(obj).__name__}")

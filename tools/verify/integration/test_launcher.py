@@ -566,8 +566,63 @@ class CandidateCompletenessTests(unittest.TestCase):
 
 
 
+class BaseWorkerEvidenceTests(unittest.TestCase):
+	def run_base(self, *, inventory, reported, worker_tier=None, kernel_errors=()):
+		from unittest.mock import patch
+
+		from verify import launcher
+		from verify.kernel.model import LawResult, Tier
+
+		packs = ("verify.packs.toyledger",)
+
+		def transport(arguments, timeout_s):
+			path = Path(arguments[arguments.index("--out") + 1])
+			if inventory is not None:
+				launcher._write_inventory(path, launcher._WorkerInventory(inventory, inventory))
+			rows = tuple(LawResult(law_id=law_id, outcome=Outcome.PASS, examples=1) for law_id in reported)
+			verdict = launcher.aggregate(reported, rows, tier=worker_tier or Tier.EDIT, kernel_errors=kernel_errors)
+			launcher._write_text(path, launcher.verdict_to_json(verdict))
+			return launcher._ProcessOutcome(0, False, "", "")
+
+		with tempfile.TemporaryDirectory() as directory, patch.object(launcher, "_run_verify_process", transport):
+			ids, _, rows = launcher._run_base_judge(
+				packs, Tier.EDIT, seed=0, budget_s=None, timeout_s=5, fixtures_dir=Path(directory),
+				pinned_ids=launcher._pinned_law_ids(packs, Tier.EDIT),
+			)
+		return launcher.aggregate(ids, rows, tier=Tier.EDIT)
+
+	def test_agreement_between_worker_records_cannot_erase_a_pinned_law(self):
+		kept = ("toy.double_entry", "toy.no_float_money")
+		verdict = self.run_base(inventory=kept, reported=kept)
+		self.assertEqual(verdict.exit, ExitCode.FAIL)
+		omitted = {row.law_id: row for row in verdict.results}["toy.cancel_inverse"]
+		self.assertEqual(omitted.outcome, Outcome.MISSING)
+		self.assertIn("pinned pack inventory", omitted.detail)
+		all_laws = ("toy.cancel_inverse", *kept)
+		self.assertEqual(self.run_base(inventory=all_laws, reported=all_laws).exit, ExitCode.PASS)
+
+	def test_base_worker_needs_a_matching_inventory_for_success(self):
+		all_laws = ("toy.cancel_inverse", "toy.double_entry", "toy.no_float_money")
+		for inventory, reported in ((None, all_laws), (all_laws, (*all_laws, "toy.extra"))):
+			with self.subTest(inventory=inventory, reported=reported):
+				verdict = self.run_base(inventory=inventory, reported=reported)
+				self.assertEqual(verdict.exit, ExitCode.FAIL)
+				judge = {row.law_id: row for row in verdict.results}["__judge__"]
+				self.assertEqual(judge.outcome, Outcome.ERROR)
+
+	def test_base_worker_failure_and_requested_tier_are_preserved(self):
+		from verify.kernel.model import Tier
+
+		all_laws = ("toy.cancel_inverse", "toy.double_entry", "toy.no_float_money")
+		for options in ({"kernel_errors": ("canary did not complete",)}, {"worker_tier": Tier.PR}):
+			with self.subTest(options=options):
+				verdict = self.run_base(inventory=all_laws, reported=all_laws, **options)
+				self.assertEqual(verdict.exit, ExitCode.FAIL)
+				self.assertIn("__judge__", verdict.required_ids)
+
+
 class CandidateWorkerOutputTests(unittest.TestCase):
-	def run_candidate(self, *, returncode, inventory, verdict_ids=(), rows=()):
+	def run_candidate(self, *, returncode, inventory, verdict_ids=(), rows=(), kernel_errors=(), inventory_errors=()):
 		from unittest.mock import patch
 
 		from verify import launcher
@@ -576,8 +631,9 @@ class CandidateWorkerOutputTests(unittest.TestCase):
 		def transport(arguments, timeout_s):
 			path = Path(arguments[arguments.index("--out") + 1])
 			if inventory is not None:
-				launcher._write_inventory(path, launcher._WorkerInventory(tuple(inventory), tuple(inventory)))
-			launcher._write_result_verdict(path, tuple(verdict_ids), tuple(rows), Tier.EDIT)
+				launcher._write_inventory(path, launcher._WorkerInventory(tuple(inventory), tuple(inventory), inventory_errors))
+			verdict = launcher.aggregate(verdict_ids, rows, tier=Tier.EDIT, kernel_errors=kernel_errors)
+			launcher._write_text(path, launcher.verdict_to_json(verdict))
 			return launcher._ProcessOutcome(returncode, False, "", "")
 
 		with tempfile.TemporaryDirectory() as directory, patch.object(launcher, "_run_verify_process", transport):
@@ -605,6 +661,16 @@ class CandidateWorkerOutputTests(unittest.TestCase):
 
 	def test_declared_zero_laws_with_clean_exit_is_accepted(self):
 		self.assertEqual(self.run_candidate(returncode=0, inventory=[]), ())
+
+	def test_kernel_failure_cannot_become_an_empty_success(self):
+		(result,) = self.run_candidate(returncode=0, inventory=[], kernel_errors=("canary did not complete",))
+		self.assertEqual(result.outcome, Outcome.ERROR)
+		self.assertIn("canary did not complete", result.detail)
+
+	def test_registration_error_cannot_become_an_empty_success(self):
+		(result,) = self.run_candidate(returncode=0, inventory=[], inventory_errors=("pack setup failed",))
+		self.assertEqual(result.outcome, Outcome.ERROR)
+		self.assertIn("pack setup failed", result.detail)
 
 
 if __name__ == "__main__":

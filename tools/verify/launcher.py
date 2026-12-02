@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from dataclasses import dataclass
 from dataclasses import replace
 from pathlib import Path
@@ -29,6 +30,7 @@ from verify.kernel.model import (
 	Outcome,
 	RunVerdict,
 	Tier,
+	Verdict,
 )
 from verify.kernel.registry import Registry, candidate_registry, check_no_collisions
 from verify.kernel.report import build_report
@@ -57,8 +59,7 @@ class _WorkerInventory:
 	required_ids: tuple[str, ...] = ()
 	law_ids: tuple[str, ...] = ()
 	errors: tuple[str, ...] = ()
-	# Set only by _read_inventory: the worker wrote a well-formed required_ids list
-	# (possibly empty). Absent or malformed inventories read as invalid.
+	# Set only by _read_inventory after validating the worker's complete record.
 	valid: bool = False
 
 
@@ -87,26 +88,24 @@ def _write_inventory(out_path: Path, inventory: _WorkerInventory) -> None:
 	_write_text(_inventory_path(out_path), json.dumps(payload, sort_keys=True, separators=(",", ":")))
 
 
-def _string_tuple(value: Any) -> tuple[str, ...]:
-	if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-		return ()
-	return tuple(value)
-
-
 def _read_inventory(out_path: Path) -> _WorkerInventory:
 	try:
 		payload = json.loads(_inventory_path(out_path).read_text(encoding="utf-8"))
-	except (OSError, json.JSONDecodeError):
+	except (OSError, UnicodeError, json.JSONDecodeError):
 		return _WorkerInventory()
-	if not isinstance(payload, dict):
+	if not isinstance(payload, dict) or set(payload) != {"required_ids", "law_ids", "errors"}:
 		return _WorkerInventory()
-	declared = payload.get("required_ids")
-	return _WorkerInventory(
-		valid=isinstance(declared, list) and all(isinstance(item, str) and item for item in declared),
-		required_ids=_string_tuple(payload.get("required_ids")),
-		law_ids=_string_tuple(payload.get("law_ids")),
-		errors=_string_tuple(payload.get("errors")),
+	for items in payload.values():
+		if not isinstance(items, list) or any(not isinstance(item, str) or not item for item in items):
+			return _WorkerInventory()
+	required = payload["required_ids"]
+	law_ids = payload["law_ids"]
+	valid = (
+		len(set(required)) == len(required)
+		and len(set(law_ids)) == len(law_ids)
+		and set(required) <= set(law_ids)
 	)
+	return _WorkerInventory(tuple(required), tuple(law_ids), tuple(payload["errors"]), valid)
 
 
 def _read_verdict(path: Path) -> RunVerdict | None:
@@ -415,6 +414,41 @@ def _worker_detail(label: str, outcome: _ProcessOutcome) -> str:
 	return detail
 
 
+def _pinned_law_ids(packs: tuple[str, ...], tier: Tier) -> tuple[str, ...]:
+	"""Read the first-party minimum without importing packs or discovery hooks."""
+	builtins = [pack for pack in packs if pack.startswith("verify.packs.")]
+	if not builtins:
+		return ()
+	path = VERIFY_DIR / "packs" / "required-laws.toml"
+	try:
+		with path.open("rb") as handle:
+			pinned = tomllib.load(handle)
+	except (OSError, UnicodeError, ValueError) as exc:
+		raise KernelError(f"cannot read pinned law inventory {path.name}: {exc}") from exc
+	required = set()
+	valid_groups = {"all_tiers", *(supported.value for supported in Tier)}
+	for pack in builtins:
+		groups = pinned.get(pack)
+		if not isinstance(groups, dict) or not groups or set(groups) - valid_groups:
+			raise KernelError(f"missing or invalid pinned law inventory for {pack}")
+		for group, ids in groups.items():
+			if not isinstance(ids, list) or not ids or not all(isinstance(law_id, str) and law_id for law_id in ids):
+				raise KernelError(f"invalid law ids for {pack} in {group}")
+			if group in ("all_tiers", tier.value):
+				required.update(ids)
+	return tuple(sorted(required))
+
+
+def _worker_completion_error(verdict: RunVerdict, tier: Tier) -> str | None:
+	if verdict.tier is not tier:
+		return f"worker completed tier {verdict.tier.value}, expected {tier.value}"
+	if verdict.kernel_errors:
+		return "worker reported kernel errors: " + ", ".join(verdict.kernel_errors)
+	if verdict.candidate_results:
+		return "worker returned unexpected nested candidate results"
+	return None
+
+
 def _fill_worker_death(
 	required_ids: tuple[str, ...],
 	results: tuple[LawResult, ...],
@@ -444,6 +478,7 @@ def _run_base_judge(
 	budget_s: float | None,
 	timeout_s: float | None,
 	fixtures_dir: Path,
+	pinned_ids: tuple[str, ...],
 ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[LawResult, ...]]:
 	with tempfile.TemporaryDirectory(prefix="verify-judge-") as directory:
 		out_path = Path(directory) / "results.json"
@@ -457,15 +492,29 @@ def _run_base_judge(
 		inventory = _read_inventory(out_path)
 		verdict = _read_verdict(out_path)
 
-		required_ids = inventory.required_ids or (verdict.required_ids if verdict is not None else ())
-		law_ids = inventory.law_ids or required_ids
-		if not required_ids:
-			required_ids = ("__judge__",)
+		declared = set(inventory.required_ids)
+		reported = set(verdict.required_ids) if verdict is not None else set()
+		required_ids = tuple(sorted(declared | reported | set(pinned_ids))) or ("__judge__",)
+		law_ids = tuple(sorted(set(inventory.law_ids) | set(required_ids)))
 		if verdict is None or outcome.timed_out or outcome.returncode != 0:
 			results = () if verdict is None else verdict.results
 			results = _fill_worker_death(required_ids, tuple(results), _worker_detail("base judge", outcome))
 		else:
-			results = _with_evidence_all(tuple(verdict.results))
+			omitted = set(pinned_ids) - declared
+			results = tuple(row for row in verdict.results if row.law_id not in omitted)
+			results += tuple(
+				LawResult(law_id=law_id, outcome=Outcome.MISSING, detail="required by the pinned pack inventory")
+				for law_id in sorted(omitted)
+			)
+			# Registration failures can have synthetic worker error ids. A successful
+			# worker, in contrast, must account for the same ids in both records.
+			error = _worker_completion_error(verdict, tier)
+			if error is None and verdict.verdict is Verdict.PASS and (not inventory.valid or declared != reported or inventory.errors):
+				error = "base worker inventory disagrees with completion evidence"
+			if error is not None:
+				required_ids = tuple(sorted(set(required_ids) | {"__judge__"}))
+				results += (LawResult(law_id="__judge__", outcome=Outcome.ERROR, detail=error),)
+			results = _with_evidence_all(results)
 		return required_ids, law_ids, tuple(results)
 
 
@@ -538,6 +587,12 @@ def _run_candidate_pack(
 			required_ids = inventory_ids or (verdict.required_ids if verdict is not None else ()) or (worker_id,)
 			return _fill_worker_death(required_ids, tuple(results), _worker_detail("candidate judge", outcome))
 		results = tuple(verdict.results)
+		completion_error = _worker_completion_error(verdict, tier)
+		if completion_error is None and verdict.verdict is Verdict.PASS and inventory.errors:
+			completion_error = "candidate worker inventory reports errors: " + ", ".join(inventory.errors)
+		if completion_error is not None:
+			error = LawResult(law_id=worker_id, outcome=Outcome.ERROR, detail=completion_error)
+			return _with_evidence_all((*results, error))
 		if not inventory.valid:
 			# A successful worker must declare its laws; an absent or malformed
 			# inventory cannot be told apart from rows dropped on the way out.
@@ -733,6 +788,7 @@ def run_verification(
 		with tempfile.TemporaryDirectory(prefix="verify-committed-fixtures-") as fixture_directory:
 			fixtures_dir = Path(fixture_directory)
 			try:
+				pinned_ids = _pinned_law_ids(packs, tier)
 				_materialize_committed_fixtures(fixtures_dir)
 				load_fixtures(fixtures_dir, decode_types=False)
 			except KernelError as exc:
@@ -746,6 +802,7 @@ def run_verification(
 					budget_s=budget_s,
 					timeout_s=timeout_s,
 					fixtures_dir=fixtures_dir,
+					pinned_ids=pinned_ids,
 				)
 				for pack in candidate_packs:
 					candidate_results.extend(
