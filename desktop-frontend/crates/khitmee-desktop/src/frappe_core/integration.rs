@@ -344,7 +344,7 @@ pub(crate) fn apply_router_route(
     }.into());
     let doctype_crumb = match route {
         Route::Form { doctype, name } if !name.is_empty() => doctype.as_str(),
-        Route::NewForm { doctype } => doctype.as_str(),
+        Route::NewForm { doctype } | Route::Print { doctype, .. } => doctype.as_str(),
         _ => "",
     };
     app.set_shell_doctype_crumb(doctype_crumb.into());
@@ -548,14 +548,23 @@ fn queue_view_work(
         WORKSPACE_ASYNC_CONTEXT.with(|context| {
             let Some((_, desk)) = context.borrow().clone() else { return };
             let mut desk = desk.borrow_mut();
-            if let Route::Kanban { doctype, board } = desk.router.current().clone() {
-                if board != views.kanban.active_board_name && !views.kanban.active_board_name.is_empty() {
-                    desk.router.replace_current(Route::Kanban {
-                        doctype,
+            let resolved_route = match desk.router.current() {
+                Route::Kanban { doctype, board } if board != &views.kanban.active_board_name
+                    && !views.kanban.active_board_name.is_empty() => Some(Route::Kanban {
+                        doctype: doctype.clone(),
                         board: views.kanban.active_board_name.clone(),
-                    });
-                    apply_router_route(&app, desk.router.current(), desk.router.can_go_back(), desk.router.can_go_forward());
-                }
+                    }),
+                Route::Print { doctype, name, format } if !views.print_preview.document_name.is_empty()
+                    && (name != &views.print_preview.document_name || format != &views.print_preview.active_print_format) => Some(Route::Print {
+                        doctype: doctype.clone(),
+                        name: views.print_preview.document_name.clone(),
+                        format: views.print_preview.active_print_format.clone(),
+                    }),
+                _ => None,
+            };
+            if let Some(route) = resolved_route {
+                desk.router.replace_current(route);
+                apply_router_route(&app, desk.router.current(), desk.router.can_go_back(), desk.router.can_go_forward());
             }
             desk.views = views;
             sync_views_to_ui(&app, &desk);
@@ -593,9 +602,6 @@ fn load_view_route(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     let doctype = doctype.clone();
     queue_view_work(app, state, desk, move |views, client| {
         if let Route::Print { name, .. } = route {
-            let name = if name.is_empty() {
-                latest_submitted_document(client, &doctype).unwrap_or_default()
-            } else { name };
             let _ = views.open_print_preview(&doctype, &name, Some(client));
         } else {
             let _ = views.switch_view(mode, &doctype, Some(client));
@@ -1531,6 +1537,11 @@ pub fn sync_views_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
             .collect(),
     ));
 
+    if matches!(desk.router.current(), Route::Print { .. }) {
+        if let Some((_, breadcrumb)) = v.print_preview.breadcrumb.split_once(" / ") {
+            app.set_shell_breadcrumb(breadcrumb.into());
+        }
+    }
     app.set_print_formats(slint_model(
         v.print_preview
             .print_formats

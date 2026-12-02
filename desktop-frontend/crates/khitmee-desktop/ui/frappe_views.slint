@@ -572,7 +572,7 @@ component ChartTile inherits Rectangle {
             text: root.card.timespan == "" ? "Timespan" : root.card.timespan;
             accessible-name: "Chart timespan";
             selected: root.card.timespan;
-            items: ["Last Month", "Last Quarter", "Last Year"];
+            items: ["Last Year", "Last Quarter", "Last Month", "Last Week"];
             picked(index, value) => { root.option-selected(true, value); }
         }
         MenuButton {
@@ -580,7 +580,7 @@ component ChartTile inherits Rectangle {
             text: root.card.interval == "" ? "Interval" : root.card.interval;
             accessible-name: "Chart interval";
             selected: root.card.interval;
-            items: ["Daily", "Weekly", "Monthly", "Quarterly", "Yearly"];
+            items: ["Yearly", "Quarterly", "Monthly", "Weekly", "Daily"];
             picked(index, value) => { root.option-selected(false, value); }
         }
     }
