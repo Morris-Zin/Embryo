@@ -18,8 +18,9 @@ use serde_json::{json, Value};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NumberCardViewModel {
-    /// DocType opened when the card is clicked.
     pub name: String,
+    pub id: String,
+    pub filters: Value,
     pub label: String,
     pub value: String,
     pub subtitle: String,
@@ -39,13 +40,28 @@ pub struct ChartPointViewModel {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChartCardViewModel {
+    #[serde(default)]
+    pub document_name: String,
     /// SVG path of a line chart in a 1000 x 1000 view box, empty otherwise.
     pub name: String,
     pub title: String,
     pub chart_type: String,
+    pub timespan: String,
+    pub interval: String,
+    pub from_date: String,
+    pub to_date: String,
     pub subtitle: String,
     pub total_text: String,
     pub points: Vec<ChartPointViewModel>,
+}
+
+pub const CUSTOM_DATE_RANGE: &str = "Select Date Range";
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ChartTimeSettings {
+    pub timespan: String,
+    pub interval: String,
+    pub date_range: Option<(String, String)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -53,6 +69,7 @@ pub struct DashboardViewState {
     pub doctype: String,
     pub number_cards: Vec<NumberCardViewModel>,
     pub chart_cards: Vec<ChartCardViewModel>,
+    pub chart_choices: std::collections::HashMap<String, ChartTimeSettings>,
     pub status_message: String,
     pub loading: bool,
 }
@@ -158,7 +175,11 @@ pub fn merged_filters(doc: &Value, context: &DynamicContext) -> Value {
 }
 
 impl DashboardViewState {
-    pub fn load_from_erp(client: &ErpClient, doctype: &str) -> Result<Self, String> {
+    pub fn load_from_erp(
+        client: &ErpClient,
+        doctype: &str,
+        chart_choices: std::collections::HashMap<String, ChartTimeSettings>,
+    ) -> Result<Self, String> {
         let failed = |what: &str, err: String| {
             tidy_error(&format!("Failed to load {what} for {doctype}: {err}"))
         };
@@ -168,6 +189,7 @@ impl DashboardViewState {
             .map_err(|err| failed("dashboard charts", err.to_string()))?;
         let mut state = Self {
             doctype: doctype.to_owned(),
+            chart_choices,
             ..Self::default()
         };
         if card_docs.is_empty() && chart_docs.is_empty() {
@@ -210,18 +232,33 @@ impl DashboardViewState {
             );
             let mut vm = build_number_card_vm(card, result, currency, percentage, &defaults);
             vm.accent_index = (index % 6) as i32;
+            vm.filters = filters;
             state.number_cards.push(vm);
         }
 
         for chart in &chart_docs {
             let name = text(chart, "name");
             let filters = merged_filters(chart, &context);
+            let choice = state.chart_choices.get(name);
+            let interval = choice.map(|choice| choice.interval.as_str())
+                .filter(|interval| !interval.is_empty());
+            let timespan = choice.map(|choice| choice.timespan.as_str())
+                .filter(|timespan| !timespan.is_empty());
+            let range = choice.and_then(|choice| choice.date_range.as_ref());
+            let request_timespan = timespan.filter(|span| *span != CUSTOM_DATE_RANGE || range.is_some());
             let data = retry_when_busy(|| {
-                client.dashboard_chart_get_raw(name, Some(&filters), true, None, None, None, None)
+                client.dashboard_chart_get_raw(name, Some(&filters), true, interval, request_timespan,
+                    range.map(|(start, _)| start.as_str()), range.map(|(_, end)| end.as_str()))
             })
             .map(|payload| parse_dashboard_chart_response(name, text(chart, "type"), &payload));
             let currency = is_currency_field(&meta, doctype, text(chart, "value_based_on"));
             let mut vm = build_chart_card_vm(chart, data.as_ref().ok(), currency, &defaults);
+            if let Some(value) = timespan { vm.timespan = value.to_owned(); }
+            if let Some(value) = interval { vm.interval = value.to_owned(); }
+            if let Some((start, end)) = range {
+                vm.from_date = start.clone();
+                vm.to_date = end.clone();
+            }
             if let Err(err) = data {
                 vm.subtitle = tidy_error(&format!("Could not load: {err}"));
             }
@@ -340,6 +377,8 @@ pub fn build_number_card_vm(
         .unwrap_or_default();
     NumberCardViewModel {
         name: meta.document_type.clone(),
+        id: meta.name.clone(),
+        filters: json!([]),
         label: meta.label.clone(),
         value,
         subtitle: if trend.is_empty() {
@@ -441,9 +480,14 @@ pub fn build_chart_card_vm(
     };
     let timeseries = chart.get("timeseries").and_then(Value::as_i64).unwrap_or(0) != 0;
     let mut vm = ChartCardViewModel {
+        document_name: text(chart, "name").to_owned(),
         name: String::new(),
         title: title.to_owned(),
         chart_type: chart_type.clone(),
+        timespan: text(chart, "timespan").to_owned(),
+        interval: text(chart, "time_interval").to_owned(),
+        from_date: text(chart, "from_date").to_owned(),
+        to_date: text(chart, "to_date").to_owned(),
         subtitle: "Last synced just now".to_owned(),
         total_text: if timeseries {
             format!(
@@ -631,6 +675,7 @@ mod tests {
             &usd(),
         );
         assert!(line.name.starts_with("M 250.0 "));
+        assert_eq!(line.document_name, "L");
         let donut = build_chart_card_vm(
             &json!({"name": "D", "type": "Donut"}),
             Some(&data(&["a", "b"], &[1.0, 3.0])),
@@ -638,6 +683,7 @@ mod tests {
             &usd(),
         );
         assert!((donut.points[0].ratio - 0.25).abs() < 1e-6);
+        assert_eq!(donut.document_name, "D");
         assert!((donut.points[1].ratio - 1.0).abs() < 1e-6);
         let empty = build_chart_card_vm(&json!({"name": "E"}), Some(&data(&[], &[])), false, &usd());
         assert!(empty.points.is_empty());

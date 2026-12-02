@@ -67,6 +67,7 @@ class Mcp:
 KEYS = {
     "Control": "\x11", "Alt": "\x12", "Shift": "\x10", "Enter": "\n",
     "Escape": "\x1b", "Tab": "\t", "Backspace": "\x08",
+    "ArrowUp": "\uf700", "ArrowDown": "\uf701",
     "ArrowLeft": "\uf702", "ArrowRight": "\uf703",
 }
 
@@ -238,7 +239,9 @@ class NativeDriver:
 
     def click_breadcrumb(self, index):
         breadcrumb = self.breadcrumb()
-        self.click(self.find(re.escape(breadcrumb[index]), "Link"))
+        self.click(next(element for element in self.tree()
+                        if "WorkspaceBreadcrumb" in element_types(element)
+                        and label(element) == breadcrumb[index]))
 
     def open_list_row(self, index, name=None):
         if name is None:
@@ -371,7 +374,7 @@ class NativeDriver:
         for element in tree:
             position = element.get("absolutePosition", {})
             text = label(element).strip().removesuffix(" /")
-            if (text and position.get("y", 0) == 0 and position.get("x", -1) >= start_x
+            if (text and text != "/" and position.get("y", 0) == 0 and position.get("x", -1) >= start_x
                     and element.get("size", {}).get("height", 0) >= 40
                     and (element.get("accessibleRole") == "Text"
                          or "WorkspaceBreadcrumb" in element_types(element))):

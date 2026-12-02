@@ -1,5 +1,6 @@
 pub mod report;
 pub mod sysdefaults;
+mod user_settings;
 pub mod views;
 pub mod workspace;
 pub mod write_path;

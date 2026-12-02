@@ -74,8 +74,13 @@ pub(super) fn show_export_outcome(result: Result<ExportOutcome, String>) {
     }
 }
 
-pub(super) fn start_print(app: &AppWindow, desk: &FullDeskControllers, save_pdf: bool) {
-    let Some(client) = desk.workspace.client().cloned() else {
+pub(super) fn start_print(
+    app: &AppWindow,
+    state: &mut PilotState,
+    desk: &FullDeskControllers,
+    save_pdf: bool,
+) {
+    let Some(client) = active_client(state, desk) else {
         return;
     };
     let original = desk.views.print_preview.clone();

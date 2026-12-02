@@ -85,6 +85,7 @@ export struct FrappeField {
     label: string,
     value: string,
     fieldtype: string,
+    link-doctype: string,
     x: length,
     y: length,
     width: length,
@@ -488,6 +489,7 @@ export component FrappeListView inherits Rectangle {
     in property <[FrappeListCell]> cells;
     in property <[FrappeFilterField]> filters;
     in-out property <string> filter-text;
+    in-out property <length> scroll-y;
     in property <bool> show-load-more: false;
     in property <bool> show-add: true;
     in property <int> active-filter-count: 0;
@@ -894,6 +896,7 @@ export component FrappeListView inherits Rectangle {
     }
 
     list-scroll := Flickable {
+        content-y <=> root.scroll-y;
         x: 16px;
         y: root.table-top + 30px;
         width: root.content-width;

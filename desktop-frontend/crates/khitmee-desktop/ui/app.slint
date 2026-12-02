@@ -12,7 +12,7 @@ import { FrappeFormView } from "frappe_form.slint";
 import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, WorkspaceLinkCardGroup, WorkspaceLinkEntry, WorkspaceChartCard, AwesomebarItem, FrappeLoginView, FrappeWorkspaceView, FrappeAwesomebarOverlay } from "frappe_workspace.slint";
 import { ReportFilterItem, ReportSummaryCard, ReportGridColumn, ReportGridRow, ReportGridCell, ReportTotalCell, FrappeReportView } from "frappe_report.slint";
 import { FrappeLinkOption, FrappeDialogField, FrappeAttachmentItem, FrappeCommentItem, FrappeAssignmentItem, FrappeLinkAutocompletePopup, FrappeQuickEntryDialog, FrappeChildRowModal, FrappeConfirmDialog, FrappeCommentAssignPanel } from "frappe_dialogs.slint";
-import { FrappeNumberCard, FrappeChartPoint, FrappeChartCard, FrappeKanbanCard, FrappeKanbanColumn, FrappeCalendarEventPill, FrappeCalendarCell, FrappePrintBlock, FrappeViewSwitcherBar, FrappeDashboardView, FrappeKanbanView, FrappeCalendarView, FrappePrintPreviewView } from "frappe_views.slint";
+import { FrappeNumberCard, FrappeChartPoint, FrappeChartCard, FrappeKanbanCard, FrappeKanbanColumn, FrappeCalendarEventPill, FrappeCalendarCell, FrappePrintBlock, FrappeKanbanFilter, FrappeDashboardView, FrappeKanbanView, FrappeCalendarView, FrappePrintPreviewView } from "frappe_views.slint";
 import { AppShell } from "shell.slint";
 
 export { Theme }
@@ -66,6 +66,9 @@ export component AppWindow inherits Window {
     in property <string> shell-page-title: "Home";
     in property <string> shell-window-title: "Khitmee ERPNext — Home";
     in property <string> shell-breadcrumb: "Home";
+    in property <string> shell-doctype-crumb;
+    in property <bool> shell-form-crumb;
+    in-out property <length> frappe-list-scroll-y: 0px;
     in property <bool> shell-can-go-back: false;
     in property <bool> shell-can-go-forward: false;
     in-out property <bool> shell-sidebar-collapsed: false;
@@ -247,6 +250,7 @@ export component AppWindow inherits Window {
     in property <string> dashboard-status-message: "";
     in property <bool> dashboard-loading: false;
     in property <[string]> kanban-boards: [];
+    in property <[FrappeKanbanFilter]> kanban-filter-fields: [];
     in property <string> kanban-active-board: "";
     in property <[FrappeKanbanColumn]> kanban-columns: [];
     in property <string> kanban-status-message: "";
@@ -317,6 +321,7 @@ export component AppWindow inherits Window {
     callback frappe-tab-selected(int);
     callback frappe-section-toggled(string);
     callback frappe-field-edited(string, string);
+    callback frappe-link-opened(string, string);
     callback frappe-primary-action();
     callback frappe-previous-document();
     callback frappe-next-document();
@@ -336,9 +341,9 @@ export component AppWindow inherits Window {
     callback login-password-edited(string);
     callback login-remember-toggled(bool);
     callback workspace-selected(string);
-    callback workspace-shortcut-clicked(string, string, string);
+    callback workspace-shortcut-clicked(int, string, string, string);
     callback workspace-number-card-clicked(string, string);
-    callback workspace-link-clicked(string, string);
+    callback workspace-link-clicked(string, string, string);
     callback workspace-chart-clicked(string);
     callback awesomebar-open-requested();
     callback workspace-refresh-clicked();
@@ -411,6 +416,10 @@ export component AppWindow inherits Window {
     callback frappe-open-print-preview();
     callback dashboard-refresh-clicked();
     callback dashboard-card-clicked(string);
+    callback dashboard-chart-option-selected(string, bool, string);
+    callback dashboard-chart-range-selected(string, string, string);
+    callback kanban-filter-changed(string, string);
+    callback kanban-add-clicked(string);
     callback kanban-board-selected(string);
     callback kanban-card-opened(string);
     callback kanban-card-moved(string, string, string);
@@ -420,7 +429,7 @@ export component AppWindow inherits Window {
     callback calendar-today-clicked();
     callback calendar-mode-changed(string);
     callback calendar-event-clicked(string);
-    callback calendar-date-clicked(string);
+    callback calendar-date-clicked(string, int, int);
     callback calendar-refresh-clicked();
     callback print-preview-close-clicked();
     callback print-format-changed(string);
@@ -467,25 +476,68 @@ export component AppWindow inherits Window {
     }
 
     // Shell router callbacks
+    public function focus-desk-shortcuts() { root-keys.focus(); }
+    callback shell-doctype-clicked();
     callback shell-navigate-back();
     callback shell-navigate-forward();
     callback shell-open-desk();
 
+    property <bool> desk-shortcuts: root.current-screen >= 5 && root.current-screen != 8;
+    property <bool> desk-modal-open: root.quick-entry-open || root.child-modal-open || root.confirm-dialog-open;
+    property <bool> desk-new-available: root.current-screen == 5 || root.current-screen == 6
+        || root.current-screen == 7 || root.current-screen == 12 || root.current-screen == 13;
+
     root-keys := FocusScope {
         width: parent.width;
         height: parent.height;
-        KeyBinding { keys: @keys(Alt + LeftArrow); activated => { root.shell-navigate-back(); } }
-        KeyBinding { keys: @keys(Alt + RightArrow); activated => { root.shell-navigate-forward(); } }
-        KeyBinding {
-            keys: @keys(Control + K);
-            enabled: shell-chrome.visible && !root.awesomebar-open;
-            activated => { root.awesomebar-open-requested(); }
+        capture-key-pressed(event) => {
+            if !root.shell-visible || root.desk-modal-open { return reject; }
+            if event.modifiers.alt && !event.modifiers.control {
+                if event.text == Key.LeftArrow { root.shell-navigate-back(); return accept; }
+                if event.text == Key.RightArrow { root.shell-navigate-forward(); return accept; }
+            }
+            if event.text == Key.Escape {
+                if root.awesomebar-open { root.awesomebar-close-requested(); return accept; }
+                if root.link-popup-open { root.link-popup-dismissed(); return accept; }
+                if root.comment-panel-open { root.comment-panel-open = false; return accept; }
+            }
+            if !event.modifiers.control || event.modifiers.alt || event.modifiers.meta { return reject; }
+            if event.modifiers.shift {
+                if !root.awesomebar-open && (event.text == "r" || event.text == "R") {
+                    self.focus();
+                    root.workspace-refresh-clicked();
+                    return accept;
+                }
+                return reject;
+            }
+            if event.text == "k" || event.text == "K" {
+                root.awesomebar-open-requested();
+                return accept;
+            }
+            if root.awesomebar-open && (event.text == "g" || event.text == "G") {
+                root.awesomebar-global-search-requested(root.awesomebar-query);
+                return accept;
+            }
+            if root.awesomebar-open { return reject; }
+            if event.text == "b" || event.text == "B" {
+                if root.desk-new-available { root.frappe-add-clicked(); return accept; }
+                if !root.desk-shortcuts { root.shell-sidebar-collapsed = !root.shell-sidebar-collapsed; return accept; }
+            }
+            if root.current-screen == 6 && !root.link-popup-open {
+                if event.text == Key.UpArrow { root.frappe-previous-document(); return accept; }
+                if event.text == Key.DownArrow { root.frappe-next-document(); return accept; }
+                if root.frappe-primary-action-text == "Save" && (event.text == "s" || event.text == "S") {
+                    self.focus();
+                    root.frappe-primary-action();
+                    return accept;
+                }
+            }
+            return reject;
         }
-        KeyBinding { keys: @keys(Control + B); activated => { root.shell-sidebar-collapsed = !root.shell-sidebar-collapsed; } }
         KeyBinding { keys: @keys(F11); activated => { if root.counter-screen { root.counter-focus-mode = !root.counter-focus-mode; } } }
         KeyBinding { keys: @keys(F2); activated => { if root.counter-screen { root.counter-focus-request += 1; } } }
         KeyBinding { keys: @keys(F9); activated => { if root.current-screen == 0 || root.current-screen == 1 || root.current-screen == 4 { root.counter-submit-request += 1; } } }
-        KeyBinding { keys: @keys(Control + S); activated => { if root.current-screen == 6 { root.frappe-primary-action(); } } }
+
 
     if current-screen == 0 || current-screen == 4: CounterScreen {
         x: root.content-left; y: root.content-top;
@@ -602,6 +654,7 @@ export component AppWindow inherits Window {
         sort-label: root.frappe-sort-label;
         sort-ascending: root.frappe-sort-ascending;
         page-size: root.frappe-page-size;
+        scroll-y <=> root.frappe-list-scroll-y;
         loading: root.frappe-list-loading;
         error-message: root.frappe-list-error-message;
         empty-title: root.frappe-list-empty-title;
@@ -708,6 +761,7 @@ export component AppWindow inherits Window {
         section-toggled(key) => { root.frappe-section-toggled(key); }
         back-to-list => { root.frappe-back-to-list(); }
         field-edited(key, value) => { root.frappe-field-edited(key, value); }
+        link-opened(dt, name) => { root.frappe-link-opened(dt, name); }
         primary-action => { root.frappe-primary-action(); }
         previous-document => { root.frappe-previous-document(); }
         next-document => { root.frappe-next-document(); }
@@ -788,9 +842,9 @@ export component AppWindow inherits Window {
         links: root.workspace-links;
         charts: root.workspace-charts;
         workspace-selected(name) => { root.workspace-selected(name); }
-        shortcut-clicked(t, to, dv) => { root.workspace-shortcut-clicked(t, to, dv); }
+        shortcut-clicked(index, t, to, dv) => { root.workspace-shortcut-clicked(index, t, to, dv); }
         number-card-clicked(name, dt) => { root.workspace-number-card-clicked(name, dt); }
-        link-clicked(t, to) => { root.workspace-link-clicked(t, to); }
+        link-clicked(t, to, options) => { root.workspace-link-clicked(t, to, options); }
         chart-clicked(name) => { root.workspace-chart-clicked(name); }
         open-awesomebar => { root.awesomebar-open-requested(); }
         refresh-clicked => { root.workspace-refresh-clicked(); }
@@ -856,7 +910,9 @@ export component AppWindow inherits Window {
         nav-selected(idx) => { root.frappe-nav-selected(idx); }
         view-selected(v) => { root.frappe-view-selected(v); }
         refresh-clicked => { root.dashboard-refresh-clicked(); }
-        card-clicked(dt) => { root.dashboard-card-clicked(dt); }
+        card-clicked(name) => { root.dashboard-card-clicked(name); }
+        chart-option-selected(name, timespan, value) => { root.dashboard-chart-option-selected(name, timespan, value); }
+        chart-range-selected(name, start, end) => { root.dashboard-chart-range-selected(name, start, end); }
     }
 
     if current-screen == 12: FrappeKanbanView {
@@ -871,6 +927,7 @@ export component AppWindow inherits Window {
         nav-items: root.frappe-nav-items;
         dock-items: root.frappe-dock-items;
         boards: root.kanban-boards;
+        filter-fields: root.kanban-filter-fields;
         active-board: root.kanban-active-board;
         columns: root.kanban-columns;
         status-message: root.kanban-status-message;
@@ -881,6 +938,8 @@ export component AppWindow inherits Window {
         card-opened(name) => { root.kanban-card-opened(name); }
         card-moved(name, from-col, to-col) => { root.kanban-card-moved(name, from-col, to-col); }
         refresh-clicked => { root.kanban-refresh-clicked(); }
+        filter-changed(key, text) => { root.kanban-filter-changed(key, text); }
+        add-clicked(column) => { root.kanban-add-clicked(column); }
     }
 
     if current-screen == 13: FrappeCalendarView {
@@ -906,7 +965,8 @@ export component AppWindow inherits Window {
         today-clicked => { root.calendar-today-clicked(); }
         mode-changed(m) => { root.calendar-mode-changed(m); }
         event-clicked(name) => { root.calendar-event-clicked(name); }
-        date-clicked(d) => { root.calendar-date-clicked(d); }
+        date-clicked(d, start, end) => { root.calendar-date-clicked(d, start, end); }
+        add-clicked => { root.calendar-date-clicked("", -1, -1); }
         refresh-clicked => { root.calendar-refresh-clicked(); }
     }
 
@@ -948,7 +1008,12 @@ export component AppWindow inherits Window {
         sidebar-items: root.workspace-sidebar-items;
         user-name: root.workspace-user-display;
         server-url: root.workspace-server-display;
-        breadcrumb: root.counter-screen ? root.counter-breadcrumb : root.shell-breadcrumb;
+        breadcrumb: root.counter-screen ? root.counter-breadcrumb :
+            (root.shell-form-crumb && root.frappe-document-title != "" ? root.frappe-document-title :
+            (root.current-screen == 9 && root.shell-breadcrumb == "" ? root.workspace-title :
+            (root.current-screen == 12 && root.kanban-active-board != "" ? root.kanban-active-board : root.shell-breadcrumb)));
+        doctype-crumb: root.counter-screen ? "" : root.shell-doctype-crumb;
+        doctype-clicked => { root.shell-doctype-clicked(); }
         can-go-back: root.shell-can-go-back;
         can-go-forward: root.shell-can-go-forward;
         busy: root.shell-busy;

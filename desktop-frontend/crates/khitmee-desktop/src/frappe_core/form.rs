@@ -1428,6 +1428,7 @@ pub(crate) fn save_frappe_form(
                 }
                 let saved = form_document_matches(&saved, &doctype, &name).then_some(saved);
                 refresh_frappe_form_with_document(app, state, &name, saved);
+                app.invoke_focus_desk_shortcuts();
                 app.set_frappe_banner_text(confirmation.into());
                 show_alert(confirmation, "green");
             }
@@ -2219,6 +2220,12 @@ pub(crate) fn refresh_frappe_form_with_document(
                     label: label.into(),
                     value: display_value.into(),
                     fieldtype: fieldtype.into(),
+                    link_doctype: match fieldtype {
+                        "Link" => field["options"].as_str().unwrap_or_default(),
+                        "Dynamic Link" => field["options"].as_str()
+                            .and_then(|key| document[key].as_str()).unwrap_or_default(),
+                        _ => "",
+                    }.into(),
                     x,
                     y,
                     width: column_width,
