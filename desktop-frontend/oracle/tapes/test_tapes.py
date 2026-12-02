@@ -15,7 +15,7 @@ from urllib.request import Request, urlopen
 
 from impact import APP, select_scenarios
 from record import LONG_ORACLE_REQUEST_MS, Traffic, optimized_png, retry_busy_request
-from ratchet import compare
+from ratchet import FORMAT, compare
 from replay import SCENARIO_DIRS, load_scenarios, request_diff, scenario_archetype
 from replay_server import Replay, serve
 from tape import Store, canonical_json, live_read, match_key, request_key, response_body
@@ -408,6 +408,37 @@ class CorpusArtifactTests(unittest.TestCase):
                   patch.object(ci_artifact, "export_committed_corpus") as export):
                 self.assertTrue(ci_artifact.corpus("example/repo", out, "feat/desktop-polish", "base-sha"))
             export.assert_not_called()
+
+    def test_exact_baseline_must_match_the_corpus_oracle(self):
+        with TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            corpus = root / "corpus"
+            corpus.mkdir()
+            oracle = {"erpnext": "16.60.0", "frappe": "16.60.2", "site": "a" * 64}
+            Store(corpus).write_manifest(oracle, {}, {})
+            run = {
+                "id": 7, "head_sha": "base-sha", "head_branch": "feat/desktop-polish",
+                "event": "push", "head_repository": {"full_name": "example/repo"},
+            }
+
+            def check(site):
+                def write_baseline(repo, run_id, artifact, out):
+                    out.mkdir(parents=True, exist_ok=True)
+                    (out / "baseline.json").write_text(json.dumps({
+                        "format": FORMAT, "revision": "base-sha",
+                        "oracle": {**oracle, "site": site}, "scenarios": {},
+                    }), encoding="utf-8")
+                    return True
+
+                out = root / ("baseline-" + site[:1])
+                with (patch.object(ci_artifact, "workflow_runs", return_value=[run]),
+                      patch.object(ci_artifact, "download", side_effect=write_baseline)):
+                    return ci_artifact.baseline(
+                        "example/repo", out, "feat/desktop-polish", "base-sha", corpus,
+                    )
+
+            self.assertTrue(check("a" * 64))
+            self.assertFalse(check("b" * 64))
 
     def test_corrupt_manifest_oracle_digest_is_rejected(self):
         with TemporaryDirectory() as scratch:
