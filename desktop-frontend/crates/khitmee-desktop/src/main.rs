@@ -1775,7 +1775,12 @@ fn main() -> Result<(), slint::PlatformError> {
             open_settings(&app, &desk.borrow());
         }
     }
-    slint::run_event_loop()
+    let result = slint::run_event_loop();
+    // Drop controller and window references while the UI thread is still running.
+    SETTINGS_DIALOG.with(|slot| drop(slot.take()));
+    LIFECYCLE_CONTEXT.with(|slot| drop(slot.take()));
+    PILOT_STATE.with(|slot| drop(slot.take()));
+    result
 }
 
 #[cfg(test)]
