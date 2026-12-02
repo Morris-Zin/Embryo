@@ -1932,9 +1932,24 @@ pub fn bind_full_desk_callbacks(
     // --- Shard 1: Workspace & Awesomebar ---
     app.on_workspace_selected({
         let app = app.as_weak();
+        let state = state.clone();
         let desk = desk.clone();
         move |name| {
             let app = app.unwrap();
+            // Like the web Desk sidebar: selecting a workspace navigates to /app/<workspace>
+            // from any screen (list, form, report...), then its page loads in the background.
+            {
+                let mut state_ref = state.borrow_mut();
+                let mut desk_ref = desk.borrow_mut();
+                navigate_route(
+                    &app,
+                    &mut state_ref,
+                    &mut desk_ref,
+                    Route::Home {
+                        workspace: name.to_string(),
+                    },
+                );
+            }
             let _ = start_workspace_page_async(&app, &desk, name.as_str());
         }
     });
