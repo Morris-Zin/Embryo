@@ -354,11 +354,11 @@ export component AppShell inherits FocusScope {
         HorizontalLayout {
             x: 80px;
             y: 0px;
-            width: max(120px, parent.width - 80px - 260px);
+            width: max(120px, parent.width - 80px - 302px);
             height: 48px;
             spacing: 8px;
             for item[index] in root.sidebar-items: WorkspaceBreadcrumb {
-                visible: item.active;
+                visible: item.active && item.label != root.breadcrumb;
                 text: item.label + (root.breadcrumb != "" ? " /" : "");
                 navigable: root.breadcrumb != "";
                 activated => { root.sidebar-selected(index); }
@@ -375,9 +375,9 @@ export component AppShell inherits FocusScope {
             }
         }
         Rectangle {
-            x: parent.width - 244px;
+            x: parent.width - 286px;
             y: 9px;
-            width: 150px;
+            width: 192px;
             height: 30px;
             border-radius: 8px;
             border-width: 1px;

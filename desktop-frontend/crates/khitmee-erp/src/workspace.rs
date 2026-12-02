@@ -305,6 +305,18 @@ impl AwesomebarCatalog {
         }
     }
 
+    pub fn add_page(&mut self, title: &str, target: &str) {
+        if self.entries.iter().any(|(_, item)| {
+            item.kind == AwesomebarResultKind::Page && item.target == target
+        }) {
+            return;
+        }
+        self.add(
+            title,
+            route_result(format!("Open {title}"), AwesomebarResultKind::Page, "Page", "", target, 10),
+        );
+    }
+
     pub fn record_recent(&mut self, route: &Value) {
         if let Some(mut row) = result_from_desk_route(route) {
             let key = row.target.replace('-', " ").to_lowercase();

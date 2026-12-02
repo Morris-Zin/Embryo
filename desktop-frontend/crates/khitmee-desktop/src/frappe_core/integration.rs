@@ -280,7 +280,7 @@ pub(crate) fn route_for_screen(
 }
 
 fn normalize_route(route: Route, state: &PilotState, desk: &FullDeskControllers) -> Route {
-    match route {
+    match route.canonicalize() {
         Route::Home { workspace } => Route::Home {
             workspace: workspace.trim().to_owned(),
         },
@@ -389,7 +389,6 @@ fn apply_route_context(state: &mut PilotState, desk: &mut FullDeskControllers, r
         Route::Kanban { board, .. } if !board.is_empty() => {
             desk.views.kanban.active_board_name = board.clone();
         }
-        Route::Counter(_) => ensure_counter_data_loaded(state),
         _ => {}
     }
 }
@@ -401,7 +400,8 @@ pub(crate) fn navigate_route(
     route: Route,
 ) {
     let route = normalize_route(route, state, desk);
-    if desk.router.current() != &route {
+    let changed = desk.router.current() != &route;
+    if changed {
         snapshot_active_view(state, desk);
         clear_list_route_filters(state, desk);
     }
@@ -415,8 +415,26 @@ pub(crate) fn navigate_route(
         )
     };
     apply_router_route(app, &current, can_go_back, can_go_forward);
+    if changed {
+        enter_counter_route(app, state, desk, &current);
+    }
     app.set_frappe_active_workspace(state.frappe_active_workspace.clone().into());
     sync_route_sidebar(app, desk);
+}
+
+fn enter_counter_route(
+    app: &AppWindow,
+    state: &mut PilotState,
+    desk: &FullDeskControllers,
+    route: &Route,
+) {
+    app.set_shell_busy(false);
+    if let Route::Counter(screen) = route {
+        if matches!(screen, 0 | 1 | 4) {
+            reset_counter_draft(app, state);
+        }
+        load_counter_route(app, state, desk, *screen, false);
+    }
 }
 
 pub(crate) fn navigate_frappe_browser(
@@ -559,6 +577,14 @@ fn snapshot_active_view(state: &PilotState, desk: &mut FullDeskControllers) {
         Route::Form { .. } | Route::NewForm { .. } => {
             RouteViewState::Form { tab: state.frappe_active_tab }
         }
+        Route::Counter(2) => RouteViewState::InvoiceList {
+            filter: state.invoice_filter.clone(),
+            limit: state.invoice_limit,
+            ascending: state.invoice_sort_ascending,
+        },
+        Route::Counter(3) => RouteViewState::InvoiceDetail {
+            name: state.invoice_detail_name.clone(),
+        },
         _ => RouteViewState::None,
     };
     desk.router.snapshot_current(snapshot);
@@ -600,6 +626,16 @@ pub(crate) fn navigate_router_history(
                 _ => 0,
             };
         }
+        (Route::Counter(2), RouteViewState::InvoiceList { filter, limit, ascending }) => {
+            app.set_invoice_filter_text(filter.clone().into());
+            app.set_invoice_sort_label(if ascending { "Oldest" } else { "Newest" }.into());
+            state.invoice_filter = filter;
+            state.invoice_limit = limit;
+            state.invoice_sort_ascending = ascending;
+        }
+        (Route::Counter(3), RouteViewState::InvoiceDetail { name }) => {
+            state.invoice_detail_name = name;
+        }
         _ => {}
     }
     apply_router_route(
@@ -609,6 +645,7 @@ pub(crate) fn navigate_router_history(
         desk.router.can_go_forward(),
     );
     restore_route_context(app, state, desk, &route);
+    enter_counter_route(app, state, desk, &route);
     app.set_frappe_active_workspace(state.frappe_active_workspace.clone().into());
     sync_route_sidebar(app, desk);
     true
@@ -627,7 +664,7 @@ pub struct FullDeskControllers {
     list_route_filters: Option<ListRouteFilters>,
     /// Route requested at startup (KHITMEE_INITIAL_SCREEN) while auto-login is in flight;
     /// restored (with its data load) once the async login succeeds.
-    pending_initial_route: Option<Route>,
+    pub(crate) pending_initial_route: Option<Route>,
 }
 
 impl FullDeskControllers {
@@ -803,6 +840,7 @@ fn force_session_expired(
         sync_workspace_to_ui(app, &desk_ref);
     }
     let mut state_ref = state.borrow_mut();
+    clear_counter_session(app, &mut state_ref);
     state_ref.erp_client = None;
     let mut desk_ref = desk.borrow_mut();
     navigate_route(app, &mut state_ref, &mut desk_ref, Route::Login);
@@ -842,9 +880,9 @@ fn handle_workspace_async_message(
                     match desk_ref.pending_initial_route.take() {
                         Some(route) => {
                             restore_route_context(app, &mut state_ref, &mut desk_ref, &route);
-                            let (back, fwd) =
-                                (desk_ref.router.can_go_back(), desk_ref.router.can_go_forward());
-                            apply_router_route(app, &route, back, fwd);
+                            desk_ref.router = Router::new(route.clone());
+                            apply_router_route(app, &route, false, false);
+                            enter_counter_route(app, &mut state_ref, &desk_ref, &route);
                         }
                         None => navigate_route(
                             app,
@@ -954,6 +992,36 @@ fn install_workspace_async_context(
     });
 }
 
+pub(crate) fn restore_saved_counter(app: &AppWindow, client: ErpClient, user: String) -> bool {
+    WORKSPACE_ASYNC_CONTEXT.with(|context| {
+        let context = context.borrow();
+        let Some((state, desk)) = context.as_ref() else { return false };
+        let Some(route @ Route::Counter(_)) = desk.borrow().pending_initial_route.clone() else {
+            return false;
+        };
+        {
+            let mut state = state.borrow_mut();
+            let mut desk = desk.borrow_mut();
+            let session = SessionInfo {
+                base_url: client.base_url().to_owned(),
+                user,
+                full_name: None,
+                authenticated: true,
+            };
+            state.erp_client = Some(client.clone());
+            desk.workspace.attach_authenticated_client(client, session);
+            desk.pending_initial_route = None;
+            desk.router = Router::new(route.clone());
+            apply_router_route(app, &route, false, false);
+            sync_login_to_ui(app, &desk);
+            sync_workspace_to_ui(app, &desk);
+            enter_counter_route(app, &mut state, &desk, &route);
+        }
+        let _ = start_sidebar_async(app, desk);
+        true
+    })
+}
+
 pub fn sync_login_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_login_server_url(desk.workspace.login.server_url.clone().into());
     app.set_login_username(desk.workspace.login.username.clone().into());
@@ -968,6 +1036,7 @@ fn sync_route_sidebar(app: &AppWindow, desk: &FullDeskControllers) {
     let target = match route {
         Route::Home { workspace } if !workspace.is_empty() => workspace.clone(),
         Route::Home { .. } => desk.workspace.workspace.active_workspace.clone(),
+        Route::Counter(_) => route.format(),
         route if route_doctype(route).is_some() => app.get_frappe_active_workspace().to_string(),
         _ => String::new(),
     };
@@ -1002,8 +1071,7 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_workspace_server_display(snap.server_display.into());
     app.set_workspace_loading(snap.loading);
     app.set_workspace_error_message(snap.error_message.into());
-    app.set_workspace_sidebar_items(slint_model(
-        snap.sidebar_items
+    let mut sidebar_items: Vec<_> = snap.sidebar_items
             .into_iter()
             .map(|item| WorkspaceSidebarEntry {
                 name: item.name.into(),
@@ -1013,8 +1081,21 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
                 active: item.active,
                 indent: item.indent,
             })
-            .collect(),
-    ));
+            .collect();
+    if desk.workspace.client().is_some() {
+        sidebar_items.extend((0..=4).map(|screen| {
+            let route = Route::Counter(screen);
+            WorkspaceSidebarEntry {
+                name: route.format().into(),
+                label: route.page_title().into(),
+                module: "".into(),
+                icon: if screen == 1 { "stock" } else { "selling" }.into(),
+                active: false,
+                indent: 0,
+            }
+        }));
+    }
+    app.set_workspace_sidebar_items(slint_model(sidebar_items));
     sync_route_sidebar(app, desk);
     app.set_workspace_shortcuts(slint_model(
         snap.shortcuts
@@ -1672,10 +1753,22 @@ pub fn dispatch_navigation_target(
             );
         }
         WorkspaceNavigationTarget::Page { page_name } => {
-            app.set_status_text(format!("Page navigation: {page_name}").into());
+            let route = Route::parse(&page_name)
+                .ok()
+                .filter(|route| matches!(route, Route::Counter(_)))
+                .unwrap_or_else(|| Route::Page { page: page_name.clone() }.canonicalize());
+            if matches!(route, Route::Counter(_)) {
+                navigate_route(app, state, desk, route);
+            } else {
+                app.set_status_text(format!("Page navigation: {page_name}").into());
+            }
         }
         WorkspaceNavigationTarget::ExternalUrl { url } => {
-            app.set_status_text(format!("External URL: {url}").into());
+            if let Ok(route @ Route::Counter(_)) = Route::parse(&url) {
+                navigate_route(app, state, desk, route);
+            } else {
+                app.set_status_text(format!("External URL: {url}").into());
+            }
         }
     }
 }
@@ -1726,6 +1819,8 @@ pub fn resolve_initial_screen_and_bootstrap(
         _ => 0,
     };
 
+    let requested_counter = Route::from_screen_id(screen)
+        .filter(|route| matches!(route, Route::Counter(_)));
     let mut auto_login_pending = false;
     {
         let mut desk_ref = desk.borrow_mut();
@@ -1739,9 +1834,7 @@ pub fn resolve_initial_screen_and_bootstrap(
             desk_ref.workspace.login.password = pass;
         }
 
-        // Every Frappe Desk screen (5..=14 except the login screen) needs an authenticated
-        // desk session, not only Home: otherwise direct launches render "Guest" with no data.
-        if Route::is_frappe_screen(screen) && screen != 8 {
+        if Route::from_screen_id(screen).is_some_and(|route| route.uses_shell()) {
             let mut state_ref = state.borrow_mut();
             // Do not perform the ERP login synchronously here: resolve_initial_screen runs before
             // the first Slint window is shown, so a blocking login directly consumes the shell's
@@ -1787,7 +1880,9 @@ pub fn resolve_initial_screen_and_bootstrap(
     if auto_login_pending && start_login_async(app, desk).is_err() {
         screen = 8;
     }
-    if Route::is_frappe_screen(screen) && screen != 8 && desk.borrow().workspace.client().is_some() {
+    if Route::from_screen_id(screen).is_some_and(|route| route.uses_shell())
+        && desk.borrow().workspace.client().is_some()
+    {
         let _ = start_sidebar_async(app, desk);
     }
 
@@ -1886,8 +1981,10 @@ pub fn resolve_initial_screen_and_bootstrap(
         },
         other => other,
     };
-    if auto_login_pending && screen != 9 && desk_ref.workspace.client().is_none() {
-        desk_ref.pending_initial_route = Some(initial_route.clone());
+    if desk_ref.workspace.client().is_none() {
+        desk_ref.pending_initial_route = requested_counter.or_else(|| {
+            (auto_login_pending && screen != 9).then(|| initial_route.clone())
+        });
     }
     desk_ref.router = Router::new(initial_route);
 
@@ -1936,6 +2033,22 @@ fn adjacent_document_name(
     }
 }
 
+pub(crate) fn open_desk_home(
+    app: &AppWindow,
+    state: &Rc<RefCell<PilotState>>,
+    desk: &Rc<RefCell<FullDeskControllers>>,
+) {
+    let target = {
+        let mut state = state.borrow_mut();
+        let mut desk = desk.borrow_mut();
+        navigate_route(app, &mut state, &mut desk, Route::Home { workspace: String::new() });
+        landing_workspace(state.frappe_boot.as_ref(), &desk.workspace.workspace.sidebar_items)
+    };
+    if !target.is_empty() {
+        let _ = start_workspace_page_async(app, desk, &target);
+    }
+}
+
 pub fn bind_full_desk_callbacks(
     app: &AppWindow,
     state: &Rc<RefCell<PilotState>>,
@@ -1963,32 +2076,6 @@ pub fn bind_full_desk_callbacks(
             navigate_router_history(&app, &mut state_ref, &mut desk_ref, true);
         }
     });
-    app.on_shell_open_desk({
-        let app = app.as_weak();
-        let state = state.clone();
-        let desk = desk.clone();
-        move || {
-            let app = app.unwrap();
-            let target = {
-                let mut state_ref = state.borrow_mut();
-                let mut desk_ref = desk.borrow_mut();
-                navigate_route(
-                    &app,
-                    &mut state_ref,
-                    &mut desk_ref,
-                    Route::Home { workspace: String::new() },
-                );
-                landing_workspace(
-                    state_ref.frappe_boot.as_ref(),
-                    &desk_ref.workspace.workspace.sidebar_items,
-                )
-            };
-            if !target.is_empty() {
-                let _ = start_workspace_page_async(&app, &desk, &target);
-            }
-        }
-    });
-
     app.on_frappe_section_toggled({
         let app = app.as_weak();
         let state = state.clone();
@@ -2171,6 +2258,10 @@ pub fn bind_full_desk_callbacks(
         let desk = desk.clone();
         move |name| {
             let app = app.unwrap();
+            if let Ok(route @ Route::Counter(_)) = Route::parse(name.as_str()) {
+                navigate_route(&app, &mut state.borrow_mut(), &mut desk.borrow_mut(), route);
+                return;
+            }
             // Like the web Desk sidebar: selecting a workspace navigates to /app/<workspace>
             // from any screen (list, form, report...), then its page loads in the background.
             {
@@ -2210,6 +2301,9 @@ pub fn bind_full_desk_callbacks(
                         let _ = start_workspace_page_async(&app, &desk, &target);
                     }
                 }
+                Route::Counter(screen) => {
+                    load_counter_route(&app, &mut state.borrow_mut(), &desk.borrow(), *screen, true);
+                }
                 Route::Report { .. } | Route::ListReport { .. } => {
                     let mut state_ref = state.borrow_mut();
                     let mut desk_ref = desk.borrow_mut();
@@ -2238,6 +2332,7 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
             let _ = desk_ref.workspace.logout();
+            clear_counter_session(&app, &mut state.borrow_mut());
             state.borrow_mut().erp_client = None;
             sync_login_to_ui(&app, &desk_ref);
             let mut state_ref = state.borrow_mut();

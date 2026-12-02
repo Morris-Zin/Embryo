@@ -602,16 +602,12 @@ pub(crate) fn fixture_invoice_detail_doc(invoices: &[crate::frappe_core::state::
     })
 }
 
-pub(crate) fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, invoice_name: &str) {
-    let detail_result = if state.runtime_config.is_none() {
-        Ok(fixture_invoice_detail_doc(&state.invoices, invoice_name))
-    } else {
-        let Some(client) = live_erp_client(state) else {
-            app.set_status_text("ERP login failed while loading Sales Invoice detail".into());
-            return;
-        };
-        client.sales_invoice_detail(invoice_name)
-    };
+pub(crate) fn apply_invoice_detail(
+    app: &AppWindow,
+    state: &mut PilotState,
+    invoice_name: &str,
+    detail_result: khitmee_erp::ErpResult<serde_json::Value>,
+) {
     match detail_result {
         Ok(mut doc) => {
             app.set_invoice_detail_error_text("".into());
@@ -1576,29 +1572,17 @@ pub(crate) fn error_summary(message: &str) -> String {
     }
 }
 
-pub(crate) fn refresh_invoice_rows(app: &AppWindow, state: &mut PilotState) {
-    let filter = state.invoice_filter.clone();
-    if state.runtime_config.is_none() {
-        app.set_invoice_rows(invoice_model(&state.invoices, &filter, &state.sysdefaults));
-        app.set_invoice_error_text("".into());
-        return;
-    }
-    let Some(client) = live_erp_client(state) else {
-        app.set_invoice_error_text("ERP login failed while loading Sales Invoices".into());
-        app.set_status_text("ERP login failed while loading Sales Invoices".into());
-        return;
-    };
-    match client.sales_invoice_list(
-        &filter,
-        0,
-        state.invoice_limit,
-        state.invoice_sort_ascending,
-    ) {
-        Ok(payload) => {
+pub(crate) fn apply_invoice_rows(
+    app: &AppWindow,
+    state: &mut PilotState,
+    result: khitmee_erp::ErpResult<(serde_json::Value, Option<usize>)>,
+) {
+    match result {
+        Ok((payload, count)) => {
             state.invoices = parse_invoice_rows(&payload);
             app.set_invoice_rows(invoice_model(&state.invoices, "", &state.sysdefaults));
             app.set_invoice_error_text("".into());
-            if let Ok(count) = client.sales_invoice_count(&filter) {
+            if let Some(count) = count {
                 let total = if count > 1000 {
                     "1,000+".to_owned()
                 } else {
@@ -1920,13 +1904,8 @@ pub(crate) fn parse_counter_context(context: &serde_json::Value) -> CounterBootD
 
 pub(crate) fn fetch_counter_boot_data(
     config: &ErpRuntimeConfig,
-    session_client: Option<ErpClient>,
+    client: ErpClient,
 ) -> Result<CounterBootData, String> {
-    let client = match session_client {
-        Some(client) => client,
-        None => ErpClient::login(&config.base_url, &config.username, &config.password)
-            .map_err(|error| error_summary(&error.to_string()))?,
-    };
     let context = client
         .post_method(
             "khitmee_ops.api.search.get_counter_context",

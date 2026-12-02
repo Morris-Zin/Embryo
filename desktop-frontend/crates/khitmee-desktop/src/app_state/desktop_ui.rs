@@ -64,9 +64,13 @@ fn check_saved_session(
                 &session.server_url,
                 &session.sid,
             ));
-            decide_after_validation(validation, &session, &redirect_to)
+            let decision = decide_after_validation(validation, &session, &redirect_to);
+            let client = matches!(decision, PostValidationDecision::OpenRestoredRoute { .. })
+                .then(|| khitmee_erp::ErpClient::from_session_cookie(&session.server_url, &session.sid))
+                .transpose();
+            (decision, client)
         },
-        move |app, decision| {
+        move |app, (decision, client)| {
             let Some(splash) = splash.upgrade() else {
                 return;
             };
@@ -77,10 +81,15 @@ fn check_saved_session(
                 PostValidationDecision::ShowLoginPrefilled { .. } => {
                     show_sign_in(&app, &splash, "Session expired. Sign in again.");
                 }
-                // ErpClient currently only constructs authenticated clients from
-                // a password login. The session adapter needs a cookie constructor.
-                PostValidationDecision::OpenRestoredRoute { .. } => {
-                    show_sign_in(&app, &splash, "Sign in to continue.");
+                PostValidationDecision::OpenRestoredRoute { user, .. } => {
+                    if client.ok().flatten().is_some_and(|client| {
+                        crate::frappe_core::integration::restore_saved_counter(&app, client, user)
+                    }) && app.show().is_ok()
+                    {
+                        let _ = splash.hide();
+                    } else {
+                        show_sign_in(&app, &splash, "Sign in to continue.");
+                    }
                 }
             }
         },

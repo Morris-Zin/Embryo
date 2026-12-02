@@ -201,36 +201,187 @@ thread_local! {
     static PILOT_STATE: RefCell<Option<Rc<RefCell<PilotState>>>> = RefCell::new(None);
 }
 
-/// Loads counter boot data (warehouses, customers, payment modes, print formats) on the
-/// worker pool and applies it on the UI thread via `upgrade_in_event_loop` -- no polling
-/// timer, so the app stays at ~0% CPU while idle.
-fn start_counter_boot_loader(
+fn reset_counter_draft(app: &AppWindow, state: &mut PilotState) {
+    state.lines.clear();
+    state.client_voucher_id = new_client_voucher_id();
+    state.customer_search_generation.bump();
+    let default_warehouse = state.warehouses.first()
+        .map(|(_, value)| value.clone())
+        .unwrap_or_default();
+    if state.warehouse != default_warehouse || !state.customer.is_empty() {
+        state.counter_boot_ready = false;
+        state.catalog = CatalogIndex::rebuild(Vec::new());
+        state.by_code.clear();
+        state.catalog_size = 0;
+        app.set_search_results(search_model(&state.catalog, ""));
+    }
+    state.warehouse = default_warehouse;
+    state.customer.clear();
+    state.payment_mode.clear();
+    state.target_warehouse.clear();
+    state.outgoing_stock_entry.clear();
+    state.transfer_mode = "direct".into();
+    state.print_format = "voucher".into();
+    app.set_counter_warehouse_index(0);
+    app.set_counter_payment_index(0);
+    app.set_counter_target_index(0);
+    app.set_counter_mode_index(0);
+    app.set_counter_customer_query("".into());
+    app.set_counter_outgoing_entry("".into());
+    app.set_print_format("voucher".into());
+    app.set_search_open(false);
+    refresh_voucher(app, state);
+}
+
+fn clear_counter_session(app: &AppWindow, state: &mut PilotState) {
+    state.counter_boot_generation.bump();
+    state.invoice_generation.bump();
+    state.counter_boot_pending = false;
+    state.counter_boot_ready = false;
+    state.warehouses.clear();
+    state.customers.clear();
+    state.payment_modes.clear();
+    state.invoices.clear();
+    state.invoice_detail_doc = None;
+    state.invoice_detail_name.clear();
+    state.sysdefaults = Default::default();
+    reset_counter_draft(app, state);
+    sync_counter_choice_models(app, state);
+}
+
+fn load_counter_route(
     app: &AppWindow,
-    state: &Rc<RefCell<PilotState>>,
-    desk: &Rc<RefCell<FullDeskControllers>>,
-) -> Option<()> {
-    let config = state.borrow().runtime_config.clone()?;
-    let session_client = desk.borrow().workspace.client().cloned();
-    PILOT_STATE.with(|slot| *slot.borrow_mut() = Some(state.clone()));
+    state: &mut PilotState,
+    desk: &FullDeskControllers,
+    screen: i32,
+    refresh: bool,
+) {
+    let Some(client) = desk.workspace.client().cloned() else {
+        return;
+    };
+    match screen {
+        2 => refresh_invoice_rows(app, state),
+        3 => {
+            let name = state.invoice_detail_name.clone();
+            refresh_invoice_detail(app, state, &name);
+        }
+        0 | 1 | 4 if !state.counter_boot_pending && (refresh || !state.counter_boot_ready) => {
+            let config = ErpRuntimeConfig::for_session(&client, &desk.workspace.login.username);
+            let generation = state.counter_boot_generation.bump();
+            state.counter_boot_pending = true;
+            app.set_shell_busy(true);
+            crate::runtime::spawn_erp(
+                app.as_weak(),
+                move || fetch_counter_boot_data(&config, client),
+                move |app, result| {
+                    PILOT_STATE.with(|slot| {
+                        let slot = slot.borrow();
+                        let Some(state) = slot.as_ref() else { return };
+                        let mut state = state.borrow_mut();
+                        if !state.counter_boot_generation.is_current(generation) {
+                            return;
+                        }
+                        state.counter_boot_pending = false;
+                        if matches!(app.get_current_screen(), 0 | 1 | 4) {
+                            app.set_shell_busy(false);
+                        }
+                        match result {
+                            Ok(data) => {
+                                state.counter_boot_ready = true;
+                                apply_counter_boot_data(&app, &mut state, data);
+                            }
+                            Err(error) if matches!(app.get_current_screen(), 0 | 1 | 4) => {
+                                app.set_status_text(format!("Counter boot data failed: {error}").into());
+                            }
+                            Err(_) => {}
+                        }
+                    });
+                },
+            );
+        }
+        0 | 1 | 4 => app.set_shell_busy(state.counter_boot_pending),
+        _ => {}
+    }
+}
+
+fn refresh_invoice_rows(app: &AppWindow, state: &mut PilotState) {
+    let Some(client) = state.erp_client.clone() else { return };
+    let filter = state.invoice_filter.clone();
+    let limit = state.invoice_limit;
+    let ascending = state.invoice_sort_ascending;
+    let generation = state.invoice_generation.bump();
+    app.set_shell_busy(true);
     crate::runtime::spawn_erp(
         app.as_weak(),
-        move || fetch_counter_boot_data(&config, session_client),
-        move |app, result| {
-            let Some(state) = PILOT_STATE.with(|slot| slot.borrow().clone()) else {
-                return;
-            };
-            match result {
-                Ok(data) => {
-                    let mut state_ref = state.borrow_mut();
-                    apply_counter_boot_data(&app, &mut state_ref, data);
+        move || {
+            let defaults = client.system_defaults();
+            let result = client.sales_invoice_list(&filter, 0, limit, ascending).map(|rows| {
+                (rows, client.sales_invoice_count(&filter).ok())
+            });
+            (defaults, result)
+        },
+        move |app, (defaults, result)| {
+            PILOT_STATE.with(|slot| {
+                let slot = slot.borrow();
+                let Some(state) = slot.as_ref() else { return };
+                let mut state = state.borrow_mut();
+                if app.get_current_screen() != 2 || !state.invoice_generation.is_current(generation) {
+                    return;
                 }
-                Err(error) => {
-                    app.set_status_text(format!("Counter boot data failed: {error}").into());
-                }
-            }
+                app.set_shell_busy(false);
+                state.sysdefaults = defaults;
+                apply_invoice_rows(&app, &mut state, result);
+            });
         },
     );
-    Some(())
+}
+
+fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, invoice_name: &str) {
+    let Some(client) = state.erp_client.clone() else { return };
+    let invoice_name = invoice_name.to_owned();
+    let generation = state.invoice_generation.bump();
+    app.set_shell_busy(true);
+    crate::runtime::spawn_erp(
+        app.as_weak(),
+        move || {
+            let defaults = client.system_defaults();
+            let result = (|| {
+                let name = if invoice_name.is_empty() {
+                    let rows = client.sales_invoice_list("", 0, 1, false)?;
+                    parse_invoice_rows(&rows)
+                        .into_iter()
+                        .next()
+                        .map(|invoice| invoice.name)
+                        .ok_or_else(|| khitmee_erp::ErpError("No Sales Invoice was found".into()))?
+                } else {
+                    invoice_name
+                };
+                let doc = client.sales_invoice_detail(&name)?;
+                Ok((name, doc))
+            })();
+            (defaults, result)
+        },
+        move |app, (defaults, result)| {
+            PILOT_STATE.with(|slot| {
+                let slot = slot.borrow();
+                let Some(state) = slot.as_ref() else { return };
+                let mut state = state.borrow_mut();
+                if app.get_current_screen() != 3 || !state.invoice_generation.is_current(generation) {
+                    return;
+                }
+                app.set_shell_busy(false);
+                state.sysdefaults = defaults;
+                match result {
+                    Ok((name, doc)) => {
+                        state.invoice_detail_name = name.clone();
+                        app.set_shell_breadcrumb(format!("Sales Invoice / {name}").into());
+                        apply_invoice_detail(&app, &mut state, &name, Ok(doc));
+                    }
+                    Err(error) => apply_invoice_detail(&app, &mut state, "", Err(error)),
+                }
+            });
+        },
+    );
 }
 
 /// Applies a background customer search reply on the UI thread (called from the
@@ -329,10 +480,10 @@ fn handle_forwarded_route(path: Option<String>) {
             return;
         };
         if let Route::Counter(screen) = route {
-            ensure_counter_data_loaded(&mut state);
-            navigate_route(&app, &mut state, &mut desk, Route::Counter(screen));
-            if screen == 2 {
-                refresh_invoice_rows(&app, &mut state);
+            if desk.workspace.client().is_some() {
+                navigate_route(&app, &mut state, &mut desk, Route::Counter(screen));
+            } else {
+                desk.pending_initial_route = Some(Route::Counter(screen));
             }
             return;
         }
@@ -343,7 +494,7 @@ fn handle_forwarded_route(path: Option<String>) {
             Route::Home { ref workspace } if workspace.is_empty() => {
                 drop(state);
                 drop(desk);
-                app.invoke_shell_open_desk();
+                frappe_core::integration::open_desk_home(&app, &context.state, &context.desk);
             }
             Route::Print { doctype, name, format } => {
                 let client = desk.workspace.client().cloned();
@@ -493,9 +644,14 @@ fn main() -> Result<(), slint::PlatformError> {
         counter_catalog_rows: catalog_rows,
         counter_invoice_rows: invoice_rows,
         counter_data_loaded,
+        counter_boot_pending: false,
+        counter_boot_ready: false,
+        counter_boot_generation: Default::default(),
+        invoice_generation: Default::default(),
         invoice_filter: String::new(),
         invoice_limit: 20,
         invoice_sort_ascending: false,
+        invoice_detail_name: env::var("KHITMEE_INVOICE_NAME").unwrap_or_default().trim().to_owned(),
         client_voucher_id: new_client_voucher_id(),
         warehouses,
         customers,
@@ -654,9 +810,17 @@ fn main() -> Result<(), slint::PlatformError> {
         app.set_status_text(format!("Dark mode preference was not saved: {error}").into());
     }
     drop(desk_ref);
+    PILOT_STATE.with(|slot| *slot.borrow_mut() = Some(state.clone()));
     let initial_screen = resolve_initial_screen_and_bootstrap(&app, &state, &desk);
     let initial_route = desk.borrow().router.current().clone();
-    apply_router_route(&app, &initial_route, false, false);
+    if matches!(initial_route, Route::Counter(_)) && desk.borrow().workspace.login.busy {
+        apply_router_route(&app, &Route::Login, false, false);
+    } else {
+        apply_router_route(&app, &initial_route, false, false);
+    }
+    if let Route::Counter(screen) = initial_route {
+        load_counter_route(&app, &mut state.borrow_mut(), &desk.borrow(), screen, false);
+    }
     bind_full_desk_callbacks(&app, &state, &desk);
     let startup_splash = match startup_auth_decision {
         crate::app_state::StartupAuthDecision::ValidateStoredSession { session }
@@ -674,26 +838,6 @@ fn main() -> Result<(), slint::PlatformError> {
     primary_instance.start_listener(move |forwarded_path| {
         let _ = slint::invoke_from_event_loop(move || handle_forwarded_route(forwarded_path));
     });
-    if initial_screen == 2 {
-        let mut state_ref = state.borrow_mut();
-        refresh_invoice_rows(&app, &mut state_ref);
-    }
-    if initial_screen == 3 {
-        let mut state_ref = state.borrow_mut();
-        refresh_invoice_rows(&app, &mut state_ref);
-        let invoice_name = env::var("KHITMEE_INVOICE_NAME")
-            .ok()
-            .filter(|value| !value.trim().is_empty())
-            .or_else(|| {
-                state_ref
-                    .invoices
-                    .first()
-                    .map(|invoice| invoice.name.clone())
-            });
-        if let Some(invoice_name) = invoice_name {
-            refresh_invoice_detail(&app, &mut state_ref, &invoice_name);
-        }
-    }
     // Async login restores its pending route with the authenticated client.
     // Starting these legacy loaders here can block the first window on a second login.
     let login_pending = desk.borrow().workspace.login.busy;
@@ -1044,24 +1188,27 @@ fn main() -> Result<(), slint::PlatformError> {
     app.on_screen_navigated({
         let app = app.as_weak();
         let state = state.clone();
+        let desk = desk.clone();
         move |screen| {
-            if screen > 1 {
-                return;
+            if matches!(screen, 0 | 1) {
+                navigate_route(&app.unwrap(), &mut state.borrow_mut(), &mut desk.borrow_mut(), Route::Counter(screen));
             }
+        }
+    });
+
+    app.on_invoice_back_to_list({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
-            state.lines.clear();
-            state.warehouse = state
-                .warehouses
-                .first()
-                .map(|(_, value)| value.clone())
-                .unwrap_or_default();
-            state.customer.clear();
-            state.payment_mode.clear();
-            state.target_warehouse.clear();
-            state.outgoing_stock_entry.clear();
-            state.transfer_mode = "direct".into();
-            refresh_voucher(&app, &state);
+            let mut desk = desk.borrow_mut();
+            if desk.router.previous() == Some(&Route::Counter(2)) {
+                navigate_router_history(&app, &mut state, &mut desk, false);
+            } else {
+                navigate_route(&app, &mut state, &mut desk, Route::Counter(2));
+            }
         }
     });
 
@@ -1136,7 +1283,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     if sales_mode {
                         client.submit_sale(&client_voucher_id, &warehouse, &customer, &price_list, &items, (!payment_mode.is_empty()).then_some(payment_mode.as_str()), &print_format)
                     } else {
-                        client.submit_transfer(&client_voucher_id, &warehouse, &target_warehouse, &transfer_mode, (!outgoing_stock_entry.trim().is_empty()).then_some(outgoing_stock_entry.trim()), &items, "voucher")
+                        client.submit_transfer(&client_voucher_id, &warehouse, &target_warehouse, &transfer_mode, (!outgoing_stock_entry.trim().is_empty()).then_some(outgoing_stock_entry.trim()), &items, &print_format)
                     }
                 });
             match result {
@@ -1219,7 +1366,7 @@ fn main() -> Result<(), slint::PlatformError> {
         move |invoice_name| {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
-            refresh_invoice_detail(&app, &mut state, invoice_name.as_str());
+            state.invoice_detail_name = invoice_name.to_string();
             let mut desk_ref = desk.borrow_mut();
             navigate_route(&app, &mut state, &mut desk_ref, Route::Counter(3));
         }
@@ -1836,7 +1983,6 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    let _ = start_counter_boot_loader(&app, &state, &desk);
     if let Some(splash) = &startup_splash {
         splash.show()?;
         splash.invoke_retry();

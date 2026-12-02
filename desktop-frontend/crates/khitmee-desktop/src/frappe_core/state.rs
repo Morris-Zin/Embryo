@@ -27,9 +27,14 @@ pub(crate) struct PilotState {
     pub(crate) counter_catalog_rows: usize,
     pub(crate) counter_invoice_rows: usize,
     pub(crate) counter_data_loaded: bool,
+    pub(crate) counter_boot_pending: bool,
+    pub(crate) counter_boot_ready: bool,
+    pub(crate) counter_boot_generation: crate::runtime::RouteGeneration,
+    pub(crate) invoice_generation: crate::runtime::RouteGeneration,
     pub(crate) invoice_filter: String,
     pub(crate) invoice_limit: usize,
     pub(crate) invoice_sort_ascending: bool,
+    pub(crate) invoice_detail_name: String,
     pub(crate) client_voucher_id: String,
     pub(crate) warehouses: Vec<(String, String)>,
     pub(crate) customers: Vec<(String, String)>,
@@ -111,6 +116,18 @@ pub(crate) struct ErpRuntimeConfig {
 }
 
 impl ErpRuntimeConfig {
+    pub(crate) fn for_session(client: &ErpClient, username: &str) -> Self {
+        Self {
+            base_url: client.base_url().to_owned(),
+            username: username.to_owned(),
+            password: String::new(),
+            warehouse: env::var("KHITMEE_ERP_WAREHOUSE").unwrap_or_default(),
+            price_list: env::var("KHITMEE_ERP_PRICE_LIST")
+                .unwrap_or_else(|_| "Standard Selling".into()),
+            outcome_path: env::var("KHITMEE_NATIVE_OUTCOME").ok(),
+        }
+    }
+
     pub(crate) fn from_env() -> Option<Self> {
         // Accept the same aliases as the Desk auto-login (KHITMEE_ERP_USER/PASS).
         let username = env::var("KHITMEE_ERP_USERNAME")

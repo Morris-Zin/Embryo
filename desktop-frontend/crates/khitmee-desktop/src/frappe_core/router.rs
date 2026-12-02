@@ -575,8 +575,9 @@ impl Route {
             Self::Print { doctype, name, .. } => format!("Print {doctype} / {name}"),
             Self::Page { page } => page.clone(),
             Self::Counter(1) => "Stock Transfer".to_string(),
-            Self::Counter(2) => "Invoices".to_string(),
+            Self::Counter(2) => "Sales Invoices".to_string(),
             Self::Counter(3) => "Invoice Detail".to_string(),
+            Self::Counter(4) => "Item Search".to_string(),
             Self::Counter(_) => "Sales Counter".to_string(),
             Self::Login => "Login".to_string(),
         }
@@ -630,6 +631,12 @@ pub(crate) enum RouteViewState {
     None,
     List(ListViewState),
     Form { tab: usize },
+    InvoiceList {
+        filter: String,
+        limit: usize,
+        ascending: bool,
+    },
+    InvoiceDetail { name: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -700,6 +707,10 @@ impl Router {
 
     pub fn can_go_back(&self) -> bool {
         self.cursor > 0
+    }
+
+    pub(crate) fn previous(&self) -> Option<&Route> {
+        self.cursor.checked_sub(1).map(|index| &self.history[index].route)
     }
 
     pub fn can_go_forward(&self) -> bool {

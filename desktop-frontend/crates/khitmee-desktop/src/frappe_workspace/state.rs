@@ -348,6 +348,10 @@ impl AwesomebarState {
     ) {
         if let Some(catalog) = &mut self.catalog {
             catalog.set_workspaces(sidebar);
+            for screen in 0..=4 {
+                let page = crate::Route::Counter(screen);
+                catalog.add_page(&page.page_title(), &page.format());
+            }
             self.recompute_visible();
             return;
         }
@@ -397,6 +401,18 @@ impl AwesomebarState {
             }
         }
 
+        for screen in 0..=4 {
+            let page = crate::Route::Counter(screen);
+            catalog.push(AwesomebarResult {
+                title: format!("Open {}", page.page_title()),
+                subtitle: "Page".into(),
+                kind: AwesomebarResultKind::Page,
+                route_type: "Page".into(),
+                doctype: String::new(),
+                target: page.format(),
+                score: 10,
+            });
+        }
         self.local_catalog = catalog;
         self.recompute_visible();
     }

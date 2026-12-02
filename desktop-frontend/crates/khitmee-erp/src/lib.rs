@@ -42,6 +42,22 @@ pub struct SaleItem {
 }
 
 impl ErpClient {
+    pub fn from_session_cookie(base_url: &str, sid: &str) -> ErpResult<Self> {
+        let base_url = workspace::normalize_server_url(base_url).map_err(ErpError)?;
+        if sid.is_empty() || sid.bytes().any(|byte| !byte.is_ascii_alphanumeric() && byte != b'-' && byte != b'_') {
+            return Err(Box::new(ErpError("Invalid session cookie".into())));
+        }
+        let origin = reqwest::Url::parse(&base_url)?;
+        let jar = Arc::new(reqwest::cookie::Jar::default());
+        jar.add_cookie_str(&format!("sid={sid}; Path=/"), &origin);
+        Ok(Self {
+            base_url,
+            client: Client::builder().cookie_provider(jar).build()?,
+            csrf_token: Arc::new(RwLock::new(None)),
+            sysdefaults_cache: Arc::new(RwLock::new(None)),
+        })
+    }
+
     pub fn login(base_url: &str, username: &str, password: &str) -> ErpResult<Self> {
         let client = Client::builder().cookie_store(true).build()?;
         let response = client
