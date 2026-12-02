@@ -1893,11 +1893,12 @@ pub(crate) fn parse_counter_context(context: &serde_json::Value) -> CounterBootD
 pub(crate) fn fetch_counter_boot_data(
     config: &ErpRuntimeConfig,
     client: ErpClient,
+    mode: &str,
 ) -> Result<CounterBootData, String> {
     let context = client
         .post_method(
             "khitmee_ops.api.search.get_counter_context",
-            &serde_json::json!({"mode":"sales"}),
+            &serde_json::json!({"mode":mode}),
         )
         .map_err(|error| error_summary(&error.to_string()))?;
     let pos_profile_payload = client
@@ -2010,8 +2011,6 @@ pub(crate) fn apply_counter_boot_data(app: &AppWindow, state: &mut PilotState, d
         .collect();
     state.catalog_size = rows.len();
     state.catalog = CatalogIndex::rebuild(rows);
-    // Later visits to the counter must not reload over the live catalog.
-    state.counter_data_loaded = true;
     sync_counter_choice_models(app, state);
     app.set_search_results(search_model(&state.catalog, ""));
     // Totals drawn before boot had no site currency yet.

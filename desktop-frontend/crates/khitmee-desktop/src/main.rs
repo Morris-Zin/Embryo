@@ -181,22 +181,6 @@ fn should_preload_counter_data(initial_screen: Option<&str>, has_warehouse: bool
     }
 }
 
-pub(crate) fn ensure_counter_data_loaded(state: &mut PilotState) {
-    if state.counter_data_loaded {
-        return;
-    }
-    let rows = load_catalog(state.counter_catalog_rows)
-        .unwrap_or_else(|error| panic!("open the encrypted catalog store: {error}"));
-    state.by_code = rows
-        .iter()
-        .map(|row| (row.item_code.clone(), row.clone()))
-        .collect::<HashMap<_, _>>();
-    state.catalog_size = rows.len();
-    state.catalog = CatalogIndex::rebuild(rows);
-    state.invoices = fixture_invoices(state.counter_invoice_rows);
-    state.counter_data_loaded = true;
-}
-
 thread_local! {
     static PILOT_STATE: RefCell<Option<Rc<RefCell<PilotState>>>> = RefCell::new(None);
 }
@@ -257,7 +241,7 @@ fn reset_counter_draft(app: &AppWindow, state: &mut PilotState) {
         .map(|(_, value)| value.clone())
         .unwrap_or_default();
     if state.warehouse != default_warehouse || !state.customer.is_empty() {
-        state.counter_boot_ready = false;
+        state.counter_boot_mode = None;
         state.catalog = CatalogIndex::rebuild(Vec::new());
         state.by_code.clear();
         state.catalog_size = 0;
@@ -288,8 +272,8 @@ fn clear_counter_session(app: &AppWindow, state: &mut PilotState) {
     state.pending_counter_print = None;
     app.set_counter_submit_busy(false);
     app.set_counter_print_retry(false);
-    state.counter_boot_pending = false;
-    state.counter_boot_ready = false;
+    state.counter_boot_pending = None;
+    state.counter_boot_mode = None;
     state.warehouses.clear();
     state.customers.clear();
     state.payment_modes.clear();
@@ -350,14 +334,22 @@ fn load_counter_route(
             let name = state.invoice_detail_name.clone();
             refresh_invoice_detail(app, state, &name);
         }
-        0 | 1 | 4 if !state.counter_boot_pending && (refresh || !state.counter_boot_ready) => {
+        0 | 1 | 4 => {
+            let mode = if screen == 1 { "transfer" } else { "sales" };
+            if state.counter_boot_pending == Some(mode) {
+                app.set_shell_busy(true);
+                return;
+            }
+            if !refresh && state.counter_boot_mode == Some(mode) && state.counter_boot_pending.is_none() {
+                return;
+            }
             let config = ErpRuntimeConfig::for_session(&client, &desk.workspace.login.username);
             let generation = state.counter_boot_generation.bump();
-            state.counter_boot_pending = true;
+            state.counter_boot_pending = Some(mode);
             app.set_shell_busy(true);
             crate::runtime::spawn_erp(
                 app.as_weak(),
-                move || fetch_counter_boot_data(&config, client),
+                move || fetch_counter_boot_data(&config, client, mode),
                 move |app, result| {
                     PILOT_STATE.with(|slot| {
                         let slot = slot.borrow();
@@ -366,13 +358,13 @@ fn load_counter_route(
                         if !state.counter_boot_generation.is_current(generation) {
                             return;
                         }
-                        state.counter_boot_pending = false;
+                        state.counter_boot_pending = None;
                         if matches!(app.get_current_screen(), 0 | 1 | 4) {
                             app.set_shell_busy(false);
                         }
                         match result {
                             Ok(data) => {
-                                state.counter_boot_ready = true;
+                                state.counter_boot_mode = Some(mode);
                                 apply_counter_boot_data(&app, &mut state, data);
                             }
                             Err(error) if matches!(app.get_current_screen(), 0 | 1 | 4) => {
@@ -384,7 +376,6 @@ fn load_counter_route(
                 },
             );
         }
-        0 | 1 | 4 => app.set_shell_busy(state.counter_boot_pending),
         _ => {}
     }
 }
@@ -696,15 +687,14 @@ fn main() -> Result<(), slint::PlatformError> {
         initial_screen.as_deref(),
         env::var("KHITMEE_ERP_WAREHOUSE").is_ok(),
     );
-    let (stored_rows, invoice_seed_rows, counter_data_loaded) = if preload_counter_data {
+    let (stored_rows, invoice_seed_rows) = if preload_counter_data {
         (
             load_catalog(catalog_rows)
                 .unwrap_or_else(|error| panic!("open the encrypted catalog store: {error}")),
             fixture_invoices(invoice_rows),
-            true,
         )
     } else {
-        (Vec::new(), Vec::new(), false)
+        (Vec::new(), Vec::new())
     };
     let by_code = stored_rows
         .iter()
@@ -728,11 +718,8 @@ fn main() -> Result<(), slint::PlatformError> {
         by_code,
         lines: Vec::new(),
         invoices: invoice_seed_rows,
-        counter_catalog_rows: catalog_rows,
-        counter_invoice_rows: invoice_rows,
-        counter_data_loaded,
-        counter_boot_pending: false,
-        counter_boot_ready: false,
+        counter_boot_pending: None,
+        counter_boot_mode: None,
         counter_boot_generation: Default::default(),
         invoice_generation: Default::default(),
         catalog_generation: Default::default(),
