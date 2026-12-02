@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from copy import deepcopy
 from pathlib import Path
 from unittest import mock
 
@@ -156,7 +157,7 @@ class FakeClient:
     """Recorded-response GitHub fake; no network access."""
 
     def __init__(self, *, prs=None, rules=None, rules_error=None, events=None, pushed_at=PUSHED,
-                 check_runs=None, comments=None, thread_pages=None, files=None, issue_numbers=None):
+                 check_runs=None, comments=None, thread_pages=None, files=None, issue_numbers=None, rest=None):
         self.owner = "owner"
         self.repo_name = "repo"
         self.repo_slug = "owner/repo"
@@ -173,6 +174,7 @@ class FakeClient:
         self.issue_numbers = list(issue_numbers or [])
         self.requests = []
         self.graphql_calls = []
+        self.rest = dict(rest or {})
 
     def _request_json(self, url, *, method="GET", payload=None):
         del method, payload
@@ -191,6 +193,11 @@ class FakeClient:
         if path.startswith("pulls/19/files"):
             page = int(path.rsplit("page=", 1)[-1])
             return list(self.files.get(page, []))
+        if path in self.rest:
+            response = self.rest[path]
+            if isinstance(response, GuardError):
+                raise response
+            return deepcopy(response)
         raise AssertionError(f"unexpected REST request {url}")
 
     def _graphql(self, query, variables):
@@ -316,6 +323,177 @@ class CollectorTests(DoctorTestCase):
         client = FakeClient(prs=[pr_payload(head=SHA_A), pr_payload(head=SHA_B), pr_payload(head=SHA_B)])
         snapshot = self.collect(client)
         self.assertEqual(snapshot.head_sha, SHA_B)
+
+
+class RuleEditProducerTests(unittest.TestCase):
+    workflow = "actions/workflows/verify-rule-edit.yml"
+    run_detail = "actions/runs/70"
+    jobs = "actions/runs/70/attempts/2/jobs?per_page=100&page=1"
+    check = "check-runs/80"
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.repo = Path(temp.name)
+
+        def git(*args):
+            return subprocess.run(
+                ["git", "-C", str(self.repo), *args], check=True, text=True, capture_output=True,
+            ).stdout.strip()
+
+        git("init", "-b", "main")
+        workflow = Path(doctor_mod.RULE_EDIT_WORKFLOW)
+        gate = Path("tools/verify/rule_edit.py")
+        for path in (workflow, gate):
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_bytes((TOOLS_DIR.parent / path).read_bytes())
+        git("add", ".")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "trusted base")
+        base = git("rev-parse", "HEAD")
+        git("update-ref", "refs/remotes/origin/main", base)
+        git("checkout", "-b", "feature")
+        (self.repo / "src.py").write_text("pass\n")
+        git("add", ".")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "candidate")
+        self.head = git("rev-parse", "HEAD")
+        self.runs = (
+            f"actions/workflows/60/runs?event=pull_request_target&head_sha={self.head}&per_page=100&page=1"
+        )
+        self.pr = pr_payload(head=self.head, base=base)
+        self.pr["id"] = 19_000
+        self.pr["created_at"] = AFTER_PUSH
+        self.pr["base"]["repo"] = {"id": 50}
+        self.pr["head"]["repo"]["id"] = 50
+        self.rules = [{"type": "required_status_checks", "parameters": {"required_status_checks": [
+            {"context": "verify-rule-edit", "integration_id": 15368},
+        ]}}]
+        job = {
+            "id": 80, "name": "verify-rule-edit", "head_sha": self.head, "run_id": 70, "run_attempt": 2,
+            "check_run_url": f"https://api.github.test/repos/owner/repo/{self.check}",
+            "status": "completed", "conclusion": "success", "steps": [
+                {"name": "Check PR judge-side changes", "status": "completed", "conclusion": "success"},
+            ],
+        }
+        run = {
+            "id": 70, "head_sha": self.head, "workflow_id": 60, "path": doctor_mod.RULE_EDIT_WORKFLOW,
+            "event": "pull_request_target", "run_number": 14, "run_attempt": 2, "check_suite_id": 90,
+            "repository": {"id": 50}, "head_repository": {"id": 50}, "run_started_at": AFTER_PUSH,
+            "status": "completed", "conclusion": "success", "pull_requests": [deepcopy(self.pr)],
+        }
+        self.rest = {
+            self.workflow: {"id": 60, "path": doctor_mod.RULE_EDIT_WORKFLOW, "state": "active"},
+            self.runs: {"total_count": 1, "workflow_runs": [run]},
+            self.run_detail: deepcopy(run),
+            self.jobs: {"total_count": 1, "jobs": [job]},
+            self.check: {
+                "id": 80, "name": "verify-rule-edit", "head_sha": self.head, "status": "completed",
+                "conclusion": "success", "app": {"id": 15368}, "check_suite": {"id": 90},
+                "pull_requests": [deepcopy(self.pr)],
+            },
+        }
+
+    def finding(self, *, events=(), pr=None, rules=None, rest=None):
+        client = FakeClient(
+            prs=[self.pr if pr is None else pr], rules=self.rules if rules is None else rules,
+            events=events, rest=self.rest if rest is None else rest,
+            check_runs={self.head: [{"name": "verify-rule-edit", "conclusion": "success"}]},
+        )
+        with mock.patch.object(client, "get_head_push_time", return_value=PUSHED):
+            snapshot = doctor_mod.collect_snapshot(client, self.repo, 19, config=make_config())
+        findings = doctor_mod.evaluate(
+            snapshot, config=make_config(), proof=None, run_state=None, stage=FindingStage.MERGE,
+        )
+        return next(f for f in findings if f.check_id == doctor_mod.CHECKS_PRODUCIBLE)
+
+    def test_current_trusted_target_and_exact_completed_check_pass(self):
+        finding = self.finding()
+        self.assertEqual(finding.status, FindingStatus.PASS)
+        self.assertEqual(finding.observed["rule_edit_guard"], {
+            "producer": doctor_mod.RULE_EDIT_WORKFLOW, "run_id": 70, "run_attempt": 2,
+            "suite_id": 90, "workflow_id": 60, "check_id": 80, "app_id": 15368,
+            "base_sha": self.pr["base"]["sha"], "head_sha": self.head, "conclusion": "success",
+        })
+
+    def test_same_name_cannot_replace_trusted_producer(self):
+        pr = deepcopy(self.pr)
+        pr["base"]["ref"] = "stack"
+        self.assertEqual(self.finding(pr=pr).status, FindingStatus.BLOCK)
+        rules = deepcopy(self.rules)
+        rules[0]["parameters"]["required_status_checks"][0]["integration_id"] = 42
+        self.assertEqual(self.finding(rules=rules).status, FindingStatus.BLOCK)
+        fake_workflow = "on: pull_request\njobs:\n  verify-rule-edit:\n    runs-on: ubuntu-latest\n"
+        state = eval_state(workflows={".github/workflows/imposter.yml": fake_workflow})
+        state["doctor_evidence"]["rule_edit_guard"] = {
+            "producer": doctor_mod.RULE_EDIT_WORKFLOW, "conclusion": "success",
+        }
+        snapshot = make_snapshot(
+            required_contexts=("verify-rule-edit",), check_runs=(("verify-rule-edit", "success"),),
+        )
+        findings = doctor_mod.evaluate(
+            snapshot, config=make_config(), proof=None, run_state=state, stage=FindingStage.MERGE,
+        )
+        finding = next(f for f in findings if f.check_id == doctor_mod.CHECKS_PRODUCIBLE)
+        self.assertEqual(finding.status, FindingStatus.BLOCK)
+
+    def test_lost_or_mismatched_provenance_remains_pending_at_merge(self):
+        for label in (
+            "wrong event", "stale base", "wrong PR", "wrong check suite", "wrong app",
+            "skipped check step", "wrong attempt", "partial run page", "ambiguous attempt",
+            "ambiguous PR", "moving attempt", "access denied",
+        ):
+            with self.subTest(label=label):
+                rest = deepcopy(self.rest)
+                run = rest[self.runs]["workflow_runs"][0]
+                job = rest[self.jobs]["jobs"][0]
+                check = rest[self.check]
+                if label == "wrong event":
+                    run["event"] = "pull_request"
+                elif label == "stale base":
+                    run["pull_requests"][0]["base"]["sha"] = SHA_D
+                elif label == "wrong PR":
+                    run["pull_requests"][0]["number"] = 20
+                elif label == "wrong check suite":
+                    check["check_suite"]["id"] = 91
+                elif label == "wrong app":
+                    check["app"]["id"] = 42
+                elif label == "skipped check step":
+                    job["steps"][0]["conclusion"] = "skipped"
+                elif label == "wrong attempt":
+                    job["run_attempt"] = 1
+                elif label == "partial run page":
+                    rest[self.runs]["total_count"] = 2
+                elif label == "ambiguous attempt":
+                    rest[self.runs] = {"total_count": 2, "workflow_runs": [run, deepcopy(run)]}
+                elif label == "ambiguous PR":
+                    run["pull_requests"].append({**self.pr, "number": 20})
+                elif label == "moving attempt":
+                    rest[self.run_detail]["run_attempt"] += 1
+                else:
+                    rest[self.workflow] = GuardError("API 403")
+                finding = self.finding(rest=rest)
+                self.assertEqual(finding.status, FindingStatus.PENDING)
+                self.assertFalse(finding.is_blocking_at(FindingStage.PRE_REVIEW))
+                self.assertTrue(finding.is_blocking_at(FindingStage.MERGE))
+
+    def test_superseding_run_and_revoked_approval_block_earlier_success(self):
+        for status, conclusion, expected in (
+            ("in_progress", None, FindingStatus.PENDING),
+            ("completed", "neutral", FindingStatus.BLOCK),
+            ("completed", "skipped", FindingStatus.BLOCK),
+            ("completed", "failure", FindingStatus.BLOCK),
+        ):
+            with self.subTest(status=status, conclusion=conclusion):
+                rest = deepcopy(self.rest)
+                previous = rest[self.runs]["workflow_runs"][0]
+                newer = {**previous, "id": 71, "run_number": 15, "status": status, "conclusion": conclusion}
+                rest[self.runs] = {"total_count": 2, "workflow_runs": [previous, newer]}
+                finding = self.finding(rest=rest)
+                self.assertEqual(finding.status, expected)
+                self.assertEqual(finding.observed["rule_edit_guard"]["run_id"], 71)
+        removal = {"event": "unlabeled", "label": "allow-rule-edit", "actor": "owner", "created_at": AFTER_PUSH}
+        finding = self.finding(events=[removal])
+        self.assertEqual(finding.status, FindingStatus.PENDING)
+        self.assertIn("predates", finding.repair)
 
 
 class ParentLandingTests(unittest.TestCase):
