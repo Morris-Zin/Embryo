@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const require = createRequire(new URL('../../../perf-suite/browser/package.json', import.meta.url));
 export const { chromium } = require('@playwright/test');
@@ -39,8 +40,16 @@ export async function authenticate(context, baseUrl) {
     });
     if (!login.ok()) throw new Error(`web oracle login failed with HTTP ${login.status()}`);
   }
-  const response = await context.request.get(`${baseUrl}/api/method/frappe.auth.get_logged_user`, options);
-  const activeUser = response.ok() && (await response.json()).message;
+  const identityUrl = `${baseUrl}/api/method/frappe.auth.get_logged_user`;
+  let response = await context.request.get(identityUrl, options);
+  for (const backoff of [500, 1500]) {
+    if (response.status() !== 429) break;
+    await response.dispose();
+    await delay(backoff);
+    response = await context.request.get(identityUrl, options);
+  }
+  if (!response.ok()) throw new Error(`web oracle identity endpoint returned HTTP ${response.status()}`);
+  const { message: activeUser } = await response.json();
   if (!activeUser || activeUser === 'Guest' || (expectedUser && activeUser.toLowerCase() !== expectedUser.toLowerCase())) {
     throw new Error('web oracle did not authenticate the configured user');
   }
