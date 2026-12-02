@@ -1,9 +1,11 @@
 from contextlib import ExitStack, contextmanager, redirect_stderr
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
+from threading import Thread
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -16,7 +18,7 @@ from urllib.request import Request, urlopen
 from impact import APP, plan_impact, select_scenarios
 from record import LONG_ORACLE_REQUEST_MS, Traffic, optimized_png, prepare_fixture, retry_busy_request
 from ratchet import FORMAT, check_identity, compare, main as ratchet_main, read_evidence
-from replay import SCENARIO_DIRS, load_scenarios, request_diff, scenario_archetype
+from replay import Mcp, SCENARIO_DIRS, load_scenarios, request_diff, scenario_archetype
 from native_extra import NativeExtraRecorder, substitute_fixture
 from replay_server import Replay, serve
 from tape import Store, canonical_json, digest, live_read, match_key, read_request, request_key, response_body
@@ -290,6 +292,46 @@ class RecordingSupportTests(unittest.TestCase):
         self.assertLessEqual(len(optimized), len(original))
         with Image.open(BytesIO(optimized)) as image:
             self.assertEqual((image.size, image.getpixel((64, 64))), ((128, 128), (240, 240, 240)))
+
+
+class McpTransportTests(unittest.TestCase):
+    def test_initialize_and_tools_share_a_connection(self):
+        calls = []
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_POST(self):
+                request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                calls.append((self.client_address, request["method"], self.headers.get("Mcp-Session-Id")))
+                body = canonical_json({"result": {"content": [{"type": "text", "text": "{}"}]}})
+                if "id" not in request:
+                    body = b""
+                self.send_response(200 if body else 202)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Mcp-Session-Id", "test-session")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+            thread.start()
+            mcp = Mcp(server.server_address[1])
+            try:
+                mcp.initialize()
+                self.assertEqual(mcp.data("list_windows"), {})
+            finally:
+                mcp.close()
+                server.shutdown()
+                thread.join()
+
+        self.assertEqual(len({address for address, _, _ in calls}), 1)
+        self.assertEqual([(method, session) for _, method, session in calls], [
+            ("initialize", None), ("notifications/initialized", "test-session"), ("tools/call", "test-session"),
+        ])
 
 
 class ReplayTests(unittest.TestCase):

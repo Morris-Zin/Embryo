@@ -9,19 +9,23 @@ import re
 import socket
 import subprocess
 import time
-from http.client import HTTPException
+from http.client import HTTPConnection, HTTPException
 from urllib.error import URLError
 from urllib.parse import unquote
-from urllib.request import Request, urlopen
 
 from drivers import ActionError, SetupError, canonical_route, desk_slug, numeric_value, route_parts, until
 
 
 class Mcp:
     def __init__(self, port):
-        self.url = f"http://127.0.0.1:{port}/mcp"
+        # Keep the connection used for initialization. Reconnecting for every
+        # tool call can stall before Slint sends HTTP headers under parallel load.
+        self.connection = HTTPConnection("127.0.0.1", port)
         self.sequence = 0
         self.session = None
+
+    def close(self):
+        self.connection.close()
 
     def rpc(self, method, params, notification=False):
         self.sequence += 1
@@ -33,13 +37,27 @@ class Mcp:
             headers["Mcp-Session-Id"] = self.session
         tool = params.get("name") if method == "tools/call" else None
         timeout = 12 if tool in {"click_element", "dispatch_key_event"} else 3
-        with urlopen(Request(self.url, json.dumps(payload).encode(), headers), timeout=timeout) as response:
-            self.session = response.headers.get("Mcp-Session-Id", self.session)
-            body = response.read().decode()
-            if notification:
-                return None
-            if "text/event-stream" in response.headers.get("Content-Type", ""):
-                body = "\n".join(line[5:].strip() for line in body.splitlines() if line.startswith("data:"))
+        self.connection.timeout = timeout
+        if self.connection.sock is not None:
+            self.connection.sock.settimeout(timeout)
+        try:
+            self.connection.request("POST", "/mcp", json.dumps(payload).encode(), headers)
+            with self.connection.getresponse() as response:
+                body = response.read().decode()
+                if response.status not in {200, 202}:
+                    raise ActionError(f"Slint MCP {tool or method}: HTTP {response.status}")
+                self.session = response.headers.get("Mcp-Session-Id", self.session)
+                event_stream = "text/event-stream" in response.headers.get("Content-Type", "")
+        except TimeoutError as error:
+            self.close()
+            raise TimeoutError(f"Slint MCP {tool or method} timed out") from error
+        except (HTTPException, OSError):
+            self.close()
+            raise
+        if notification:
+            return None
+        if event_stream:
+            body = "\n".join(line[5:].strip() for line in body.splitlines() if line.startswith("data:"))
         reply = json.loads(body)
         if "error" in reply:
             raise ActionError(f"Slint MCP {method}: {reply['error']['message']}")
@@ -194,9 +212,13 @@ class NativeDriver:
         self.context = context
         self.viewport = viewport
         self.process = None
+        self.mcp = None
         self.builder_heading = ""
 
     def close(self):
+        if self.mcp is not None:
+            self.mcp.close()
+            self.mcp = None
         if self.process is not None and self.process.poll() is None:
             self.process.terminate()
             try:
