@@ -91,7 +91,7 @@ export component DeskField inherits Rectangle {
     panel := DeskPaint {
         x: input-x;
         y: input-y;
-        width: max(0px, parent.width - self.x);
+        width: min(max(1px, appearance.inner-width), max(0px, parent.width - self.x));
         height: stacked ? appearance.inner-height : parent.height;
         appearance: root.appearance;
         adjustment: root.adjustment;
@@ -117,7 +117,7 @@ export component DeskField inherits Rectangle {
             letter-spacing: appearance.letter-spacing + adjustment.letter-spacing;
             line-height-factor: root.text-line-height;
             color: appearance.ink;
-            horizontal-alignment: root.numeric || appearance.align == "right" ? right : left;
+            horizontal-alignment: appearance.align == "center" ? center : appearance.align == "right" ? right : left;
             vertical-alignment: root.multiline ? top : center;
             accessible-role: none;
             edited => { root.edited(self.text); }
@@ -147,10 +147,15 @@ export component DeskField inherits Rectangle {
             y: (appearance.icon-count > 0 ? appearance.icon-y : (parent.height - root.icon-size) / 2) + adjustment.icon-y;
             width: root.icon-size;
             height: root.icon-size;
-            Rectangle { x: 2px; y: 2px; width: 2px; height: parent.height - 4px; background: appearance.ink; }
-            Rectangle { x: 6px; y: 2px; width: 1px; height: parent.height - 4px; background: appearance.ink; }
-            Rectangle { x: 9px; y: 2px; width: 2px; height: parent.height - 4px; background: appearance.ink; }
-            Rectangle { x: 13px; y: 2px; width: 1px; height: parent.height - 4px; background: appearance.ink; }
+            Rectangle { x: 0px; y: 0px; width: parent.width * 0.34; height: 1.5px; background: appearance.ink; }
+            Rectangle { x: 0px; y: 0px; width: 1.5px; height: parent.height * 0.34; background: appearance.ink; }
+            Rectangle { x: parent.width * 0.66; y: 0px; width: parent.width * 0.34; height: 1.5px; background: appearance.ink; }
+            Rectangle { x: parent.width - 1.5px; y: 0px; width: 1.5px; height: parent.height * 0.34; background: appearance.ink; }
+            Rectangle { x: 0px; y: parent.height - 1.5px; width: parent.width * 0.34; height: 1.5px; background: appearance.ink; }
+            Rectangle { x: 0px; y: parent.height * 0.66; width: 1.5px; height: parent.height * 0.34; background: appearance.ink; }
+            Rectangle { x: parent.width * 0.66; y: parent.height - 1.5px; width: parent.width * 0.34; height: 1.5px; background: appearance.ink; }
+            Rectangle { x: parent.width - 1.5px; y: parent.height * 0.66; width: 1.5px; height: parent.height * 0.34; background: appearance.ink; }
+            Rectangle { x: parent.width * 0.22; y: (parent.height - 1.5px) / 2; width: parent.width * 0.56; height: 1.5px; background: appearance.ink; }
         }
         if root.has-icon && root.kind == "select": Rectangle {
             x: (appearance.icon-count > 0 ? appearance.icon-x : parent.width - root.icon-size -

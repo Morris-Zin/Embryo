@@ -201,7 +201,11 @@ async function makeSyntheticField(page, id, type) {
       parent.remove();
       return null;
     }
-    if (type === 'Percent') control.set_input(12.5);
+    if (type === 'Percent') {
+      control.set_input('12.5');
+      const input = control.$wrapper?.find('input').get(0);
+      if (input) input.value = '12.5';
+    }
     control.refresh();
     return { name };
   }, { id, type });
