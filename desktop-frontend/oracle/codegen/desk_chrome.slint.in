@@ -81,7 +81,9 @@ export component DeskButton inherits FocusScope {
     property <DeskStyle> appearance: DeskTokens.style(kind, state, dark);
     property <length> button-icon-size: max(0px, (appearance.icon-size > 0px ? appearance.icon-size : 16px) + adjustment.icon-size);
     property <length> icon-inset: appearance.icon-count > 0 ? appearance.icon-x : appearance.left;
-    property <length> label-inset: root.show-leading-icon ? icon-inset + button-icon-size + 4px : appearance.left;
+    property <length> label-inset: kind == "field-button" ? 0px :
+        root.show-leading-icon ? icon-inset + button-icon-size + 4px : appearance.left;
+    property <length> label-end-inset: kind == "field-button" ? 0px : appearance.right + adjustment.right;
     preferred-width: text == "" ? appearance.outer-width : caption.preferred-width + label-inset + appearance.right;
     preferred-height: size == "sm" ? min(28px, appearance.inner-height) : appearance.inner-height;
     accessible-role: button;
@@ -103,7 +105,7 @@ export component DeskButton inherits FocusScope {
         opacity: appearance.opacity;
     }
     if root.show-leading-icon: Image {
-        x: icon-inset + adjustment.icon-x;
+        x: (root.text == "" ? (parent.width - root.button-icon-size) / 2 : icon-inset) + adjustment.icon-x;
         y: (appearance.icon-count > 0 ? appearance.icon-y + (parent.height - appearance.inner-height) / 2 :
             (parent.height - root.button-icon-size) / 2) + adjustment.icon-y;
         width: root.button-icon-size;
@@ -114,7 +116,7 @@ export component DeskButton inherits FocusScope {
     caption := Text {
         x: root.label-inset + adjustment.left;
         y: adjustment.top;
-        width: max(0px, parent.width - self.x - appearance.right - adjustment.right);
+        width: max(0px, parent.width - self.x - root.label-end-inset);
         height: parent.height;
         text: root.loading ? "…" : root.text;
         font-family: appearance.font;

@@ -21,6 +21,7 @@ CHROME_FALLBACK_STATES = {
     "sidebar-item": ("hover", "checked"),
     "secondary-button": ("hover", "focus", "disabled"),
     "breadcrumb": ("hover",),
+    "shortcut-card": ("hover",),
 }
 ADJUSTMENTS = {
     "left": 2, "top": 2, "font-size": 1, "radius": 2,
@@ -218,7 +219,9 @@ def chrome_state(value: dict, name: str, state: str, tokens: dict, measured: boo
             **dict.fromkeys(("radius-tl", "radius-tr", "radius-br", "radius-bl"), 999)}
     if name == "breadcrumb":
         return {**value, **dict.fromkeys(("left", "right", "top", "bottom"), 0),
-            "ink": tokens["muted"] if state == "hover" else tokens["foreground"]}
+            "ink": tokens["foreground"] if state == "hover" else tokens["muted"]}
+    if name == "shortcut-card" and state == "hover":
+        return {**value, "fill": tokens["control"]}
     return value
 
 

@@ -632,6 +632,8 @@ export component FrappeListView inherits Rectangle {
     clip: true;
 
     DeskPageHead {
+        x: 0px;
+        y: 0px;
         width: parent.width;
         height: 49px;
         dark: Theme.dark;
@@ -652,14 +654,15 @@ export component FrappeListView inherits Rectangle {
         }
         Rectangle { horizontal-stretch: 1; }
         FrappeButton {
-            width: 72px;
+            width: 28px;
             height: 28px;
-            text: "Refresh";
+            leading-icon: @image-url("icons/refresh-cw.svg");
+            show-leading-icon: true;
             accessible-name: "Refresh list";
             clicked => { root.refresh-clicked(); }
         }
         FrappeButton {
-            width: 58px;
+            width: 28px;
             height: 28px;
             variant: "ghost";
             accessible-name: "More list actions";
@@ -915,11 +918,6 @@ export component FrappeListView inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 dark: Theme.dark;
-                outline-width: 1px;
-                outline: cell.pill-theme == "blue" ? FrappeTokens.status-blue-border :
-                    cell.pill-theme == "green" ? FrappeTokens.status-green-border :
-                    cell.pill-theme == "red" ? FrappeTokens.status-red-border :
-                    cell.pill-theme == "amber" ? FrappeTokens.status-amber-border : transparent;
                 fill: cell.pill-theme == "blue" ? FrappeTokens.status-blue-bg :
                     cell.pill-theme == "green" ? FrappeTokens.status-green-bg :
                     cell.pill-theme == "red" ? FrappeTokens.status-red-bg :
@@ -1076,6 +1074,8 @@ export component FrappeTreeView inherits Rectangle {
     clip: true;
 
     DeskPageHead {
+        x: 0px;
+        y: 0px;
         width: parent.width;
         height: 49px;
         dark: Theme.dark;
@@ -1101,14 +1101,15 @@ export component FrappeTreeView inherits Rectangle {
         }
         Rectangle { horizontal-stretch: 1; }
         FrappeButton {
-            width: 72px;
+            width: 28px;
             height: 28px;
-            text: "Refresh";
+            leading-icon: @image-url("icons/refresh-cw.svg");
+            show-leading-icon: true;
             accessible-name: "Refresh tree";
             clicked => { root.refresh-clicked(); }
         }
         FrappeButton {
-            width: 58px;
+            width: 28px;
             height: 28px;
             variant: "ghost";
             accessible-name: "More tree actions";
