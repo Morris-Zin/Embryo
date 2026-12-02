@@ -25,6 +25,7 @@ pub struct WorkspaceShortcutViewModel {
     pub count_text: String,
     pub badge_theme: String,
     pub doc_view: String,
+    pub icon: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,10 +49,19 @@ pub struct WorkspaceLinkCardGroupViewModel {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceLinkEntryViewModel {
     pub group_index: i32,
+    pub row_index: i32,
     pub label: String,
     pub link_to: String,
     pub link_type: String,
     pub description: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorkspaceChartPointViewModel {
+    pub label: String,
+    pub value_text: String,
+    pub ratio: f32,
+    pub show_label: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -60,7 +70,10 @@ pub struct WorkspaceChartCardViewModel {
     pub label: String,
     pub chart_type: String,
     pub summary_text: String,
-    pub bars: [f32; 6],
+    pub legend_text: String,
+    pub max_text: String,
+    pub mid_text: String,
+    pub points: Vec<WorkspaceChartPointViewModel>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -329,6 +342,21 @@ impl WorkspaceController {
                 }
             }
         }
+        for chart in &mut page.charts {
+            if let Ok(data) = client.dashboard_chart_get(
+                &chart.chart_name,
+                &chart.chart_type,
+                None,
+                false,
+            ) {
+                if let Some(series) = data.datasets.first() {
+                    chart.series_values = series.values.clone();
+                    chart.series_labels = data.labels.clone();
+                    chart.series_name = series.name.clone();
+                    chart.chart_type = data.chart_type.clone();
+                }
+            }
+        }
     }
 
     pub fn finish_select_workspace(&mut self, result: Result<WorkspacePage, String>) -> Result<(), String> {
@@ -514,6 +542,7 @@ impl WorkspaceController {
                         count_text: s.count_text.clone(),
                         badge_theme: normalize_theme_color(&s.color),
                         doc_view: s.doc_view.clone(),
+                        icon: shortcut_icon_key(&s.shortcut_type, &s.doc_view, &s.link_to, &s.label),
                     })
                     .collect();
 
@@ -551,9 +580,10 @@ impl WorkspaceController {
                         title: card.label.clone(),
                         item_count: card.links.len() as i32,
                     });
-                    for link in &card.links {
+                    for (row_idx, link) in card.links.iter().enumerate() {
                         links.push(WorkspaceLinkEntryViewModel {
                             group_index: group_idx as i32,
+                            row_index: row_idx as i32,
                             label: link.label.clone(),
                             link_to: link.link_to.clone(),
                             link_type: link.link_type.clone(),
@@ -569,8 +599,11 @@ impl WorkspaceController {
                         chart_name: c.chart_name.clone(),
                         label: c.label.clone(),
                         chart_type: c.chart_type.clone(),
-                        summary_text: c.summary_text.clone(),
-                        bars: normalize_six_bars(&c.series_values),
+                        summary_text: chart_summary_text(c),
+                        legend_text: if c.series_name.is_empty() { c.label.clone() } else { c.series_name.clone() },
+                        max_text: chart_axis_texts(&c.series_values).0,
+                        mid_text: chart_axis_texts(&c.series_values).1,
+                        points: build_chart_points(&c.series_values, &c.series_labels),
                     })
                     .collect();
 
@@ -734,20 +767,72 @@ fn normalize_theme_color(raw: &str) -> String {
     }
 }
 
-fn normalize_six_bars(values: &[f64]) -> [f32; 6] {
-    if values.is_empty() {
-        return [0.35, 0.55, 0.45, 0.72, 0.62, 0.85];
+fn shortcut_icon_key(shortcut_type: &str, doc_view: &str, link_to: &str, label: &str) -> String {
+    let kind = shortcut_type.trim().to_ascii_lowercase();
+    if kind == "report" {
+        "bar-chart".to_owned()
+    } else if kind == "page" {
+        "file-text".to_owned()
+    } else if doc_view.trim().eq_ignore_ascii_case("tree") {
+        "boxes".to_owned()
+    } else {
+        workspace_icon_key("", label, link_to)
     }
-    let max_val = values
+}
+
+fn build_chart_points(values: &[f64], labels: &[String]) -> Vec<WorkspaceChartPointViewModel> {
+    let count = values.len().min(10);
+    if count == 0 {
+        return Vec::new();
+    }
+    let start = values.len() - count;
+    let max_value = values[start..]
         .iter()
         .copied()
         .map(f64::abs)
-        .fold(0.0_f64, f64::max)
-        .max(1.0);
-    let mut bars = [0.12_f32; 6];
-    let take_start = values.len().saturating_sub(6);
-    for (slot, val) in values[take_start..].iter().enumerate() {
-        bars[slot] = ((val.abs() / max_val) as f32).clamp(0.08, 1.0);
+        .fold(0.0_f64, f64::max);
+    let mid_index = count / 2;
+    (0..count)
+        .map(|index| {
+            let value = values[start + index];
+            WorkspaceChartPointViewModel {
+                label: labels
+                    .get(start + index)
+                    .cloned()
+                    .filter(|label| !label.trim().is_empty())
+                    .unwrap_or_else(|| format!("#{}", index + 1)),
+                value_text: crate::format::format_compact(value),
+                ratio: if max_value > 0.0 {
+                    (value.abs() / max_value) as f32
+                } else {
+                    0.0
+                },
+                show_label: index == 0 || index == mid_index || index + 1 == count,
+            }
+        })
+        .collect()
+}
+
+fn chart_axis_texts(values: &[f64]) -> (String, String) {
+    let max_value = values
+        .iter()
+        .copied()
+        .map(f64::abs)
+        .fold(0.0_f64, f64::max);
+    (
+        crate::format::format_compact(max_value),
+        crate::format::format_compact(max_value / 2.0),
+    )
+}
+
+fn chart_summary_text(chart: &khitmee_erp::workspace::WorkspaceChart) -> String {
+    if chart.series_values.is_empty() {
+        return "No chart data".to_owned();
     }
-    bars
+    let total: f64 = chart.series_values.iter().sum();
+    format!(
+        "Total {} across {} points",
+        crate::format::format_compact(total),
+        chart.series_values.len()
+    )
 }

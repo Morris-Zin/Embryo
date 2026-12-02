@@ -1,16 +1,12 @@
 import "fonts/Inter-VariableFont.ttf";
 import { Design, Theme } from "theme.slint";
 import { FrappeTokens } from "frappe.slint";
+import { EmptyState, Skeleton, TextInput as DSTextInput, Button as DSButton } from "design-system.slint";
 
 // Native Frappe Login, Desk Workspace Home, and Ctrl+K Awesomebar Overlay.
 // Strictly uses centralized Design / FrappeTokens tokens (zero raw hex literals
 // inside component bodies).
 
-export global FrappeWorkspaceTokens {
-    out property <color> scrim: #0f172a66;
-    out property <color> card-shadow: #0f172a14;
-    out property <color> kbd-bg: #f1f5f9;
-}
 
 export struct WorkspaceSidebarEntry {
     name: string,
@@ -28,6 +24,7 @@ export struct WorkspaceShortcutTile {
     count-text: string,
     badge-theme: string,
     doc-view: string,
+    icon: string,
 }
 
 export struct WorkspaceNumberCardItem {
@@ -48,10 +45,18 @@ export struct WorkspaceLinkCardGroup {
 
 export struct WorkspaceLinkEntry {
     group-index: int,
+    row-index: int,
     label: string,
     link-to: string,
     link-type: string,
     description: string,
+}
+
+export struct WorkspaceChartPoint {
+    label: string,
+    value-text: string,
+    ratio: float,
+    show-label: bool,
 }
 
 export struct WorkspaceChartCard {
@@ -59,12 +64,10 @@ export struct WorkspaceChartCard {
     label: string,
     chart-type: string,
     summary-text: string,
-    bar-1: float,
-    bar-2: float,
-    bar-3: float,
-    bar-4: float,
-    bar-5: float,
-    bar-6: float,
+    legend-text: string,
+    max-text: string,
+    mid-text: string,
+    points: [WorkspaceChartPoint],
 }
 
 export struct AwesomebarItem {
@@ -106,55 +109,6 @@ export component WorkspaceIcon inherits Rectangle {
             : root.icon == "check" ? @image-url("icons/check.svg")
             : @image-url("icons/file-text.svg");
         colorize: root.foreground;
-    }
-}
-
-component WorkspaceTextInput inherits Rectangle {
-    in-out property <string> text <=> input.text;
-    in property <string> placeholder-text: "";
-    in property <string> accessible-name: "";
-    in property <bool> password: false;
-    in property <bool> enabled: true;
-    callback edited(string);
-    callback accepted(string);
-
-    height: Design.control-height;
-    border-radius: Design.radius-control;
-    border-width: 1px;
-    border-color: input.has-focus ? FrappeTokens.focus : Design.line-strong;
-    background: root.enabled ? FrappeTokens.surface : FrappeTokens.muted-bg;
-    forward-focus: input;
-    accessible-role: text-input;
-    accessible-label: root.accessible-name != "" ? root.accessible-name : root.placeholder-text;
-    accessible-enabled: root.enabled;
-
-    input := TextInput {
-        x: 12px;
-        width: parent.width - 24px;
-        height: parent.height;
-        enabled: root.enabled;
-        input-type: root.password ? InputType.password : InputType.text;
-        color: FrappeTokens.text-strong;
-        font-family: Design.font-family;
-        font-size: Design.font-size-body;
-        font-weight: 450;
-        vertical-alignment: center;
-        accessible-role: none;
-        edited => { root.edited(self.text); }
-        accepted => { root.accepted(self.text); }
-    }
-
-    if root.text == "": Text {
-        x: 12px;
-        width: parent.width - 24px;
-        height: parent.height;
-        text: root.placeholder-text;
-        color: FrappeTokens.placeholder;
-        font-family: Design.font-family;
-        font-size: Design.font-size-body;
-        vertical-alignment: center;
-        overflow: elide;
-        accessible-role: none;
     }
 }
 
@@ -203,7 +157,7 @@ export component FrappeLoginView inherits Rectangle {
                         text: "E";
                         color: FrappeTokens.surface;
                         font-family: Design.font-family;
-                        font-size: 20px;
+                        font-size: Theme.font-size-20;
                         font-weight: 700;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -217,7 +171,7 @@ export component FrappeLoginView inherits Rectangle {
                         text: root.app-title;
                         color: FrappeTokens.text-strong;
                         font-family: Design.font-family;
-                        font-size: 20px;
+                        font-size: Theme.font-size-20;
                         font-weight: 700;
                     }
                     Text {
@@ -259,7 +213,7 @@ export component FrappeLoginView inherits Rectangle {
                     font-size: Design.font-size-small;
                     font-weight: 600;
                 }
-                WorkspaceTextInput {
+                DSTextInput {
                     text <=> root.server-url;
                     placeholder-text: "http://127.0.0.1:18086";
                     accessible-name: "Server URL";
@@ -278,7 +232,7 @@ export component FrappeLoginView inherits Rectangle {
                     font-size: Design.font-size-small;
                     font-weight: 600;
                 }
-                WorkspaceTextInput {
+                DSTextInput {
                     text <=> root.username;
                     placeholder-text: "Administrator";
                     accessible-name: "Email or Username";
@@ -297,7 +251,7 @@ export component FrappeLoginView inherits Rectangle {
                     font-size: Design.font-size-small;
                     font-weight: 600;
                 }
-                WorkspaceTextInput {
+                DSTextInput {
                     text <=> root.password;
                     placeholder-text: "••••••••";
                     accessible-name: "Password";
@@ -329,7 +283,7 @@ export component FrappeLoginView inherits Rectangle {
                         text: root.remember-server ? "✓" : "";
                         color: FrappeTokens.surface;
                         font-family: Design.font-family;
-                        font-size: 12px;
+                        font-size: Theme.font-size-12;
                         font-weight: 700;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -359,28 +313,15 @@ export component FrappeLoginView inherits Rectangle {
                 }
             }
 
-            Rectangle {
+            DSButton {
+                width: 100%;
                 height: Design.touch-target;
-                border-radius: Design.radius-button;
-                background: root.busy ? Design.muted : FrappeTokens.text-strong;
-                accessible-role: button;
-                accessible-label: root.busy ? "Signing in" : "Login";
-                accessible-enabled: !root.busy;
-
-                TouchArea {
-                    enabled: !root.busy;
-                    clicked => { root.login-submitted(); }
-                }
-
-                Text {
-                    text: root.busy ? "Signing in..." : "Login";
-                    color: FrappeTokens.surface;
-                    font-family: Design.font-family;
-                    font-size: Design.font-size-body;
-                    font-weight: 600;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
+                text: root.busy ? "Signing in" : "Login";
+                accessible-name: root.busy ? "Signing in" : "Login";
+                variant: "primary";
+                loading: root.busy;
+                enabled: !root.busy;
+                clicked => { root.login-submitted(); }
             }
         }
     }
@@ -408,14 +349,15 @@ export component FrappeWorkspaceView inherits Rectangle {
     callback refresh-clicked();
     callback logout-clicked();
 
-    property <length> sidebar-width: 244px;
-    property <length> header-height: 52px;
-    property <length> canvas-width: max(480px, root.width - root.sidebar-width - 48px);
+    property <length> sidebar-width: 0px;
+    property <length> header-height: 0px;
+    property <length> canvas-width: max(480px, root.width - 48px);
 
     background: FrappeTokens.surface;
 
-    // Left Workspace Sidebar
+    // Legacy embedded sidebar suppressed in the persistent shell.
     Rectangle {
+        visible: false;
         x: 0px;
         y: 0px;
         width: root.sidebar-width;
@@ -442,7 +384,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                 text: "E";
                 color: FrappeTokens.surface;
                 font-family: Design.font-family;
-                font-size: 15px;
+                font-size: Theme.font-size-16;
                 font-weight: 700;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -456,7 +398,7 @@ export component FrappeWorkspaceView inherits Rectangle {
             text: "Workspaces";
             color: FrappeTokens.text-strong;
             font-family: Design.font-family;
-            font-size: 14px;
+            font-size: Theme.font-size-14;
             font-weight: 600;
             vertical-alignment: center;
         }
@@ -500,7 +442,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                     text: item.label;
                     color: item.active ? FrappeTokens.text-strong : FrappeTokens.text;
                     font-family: Design.font-family;
-                    font-size: 13px;
+                    font-size: Theme.font-size-13;
                     font-weight: item.active ? 600 : 450;
                     vertical-alignment: center;
                     overflow: elide;
@@ -535,7 +477,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                     text: "U";
                     color: FrappeTokens.text-strong;
                     font-family: Design.font-family;
-                    font-size: 12px;
+                    font-size: Theme.font-size-12;
                     font-weight: 600;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -550,7 +492,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                 text: root.user-display;
                 color: FrappeTokens.text-strong;
                 font-family: Design.font-family;
-                font-size: 12px;
+                font-size: Theme.font-size-12;
                 font-weight: 600;
                 overflow: elide;
             }
@@ -562,7 +504,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                 text: root.server-display;
                 color: Design.muted;
                 font-family: Design.font-family;
-                font-size: 11px;
+                font-size: Theme.font-size-11;
                 overflow: elide;
             }
 
@@ -581,7 +523,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                     text: "Logout";
                     color: FrappeTokens.text;
                     font-family: Design.font-family;
-                    font-size: 11px;
+                    font-size: Theme.font-size-11;
                     font-weight: 500;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -590,8 +532,9 @@ export component FrappeWorkspaceView inherits Rectangle {
         }
     }
 
-    // Top Header Bar
+    // Legacy embedded header suppressed in the persistent shell.
     Rectangle {
+        visible: false;
         x: root.sidebar-width;
         y: 0px;
         width: root.width - root.sidebar-width;
@@ -614,7 +557,7 @@ export component FrappeWorkspaceView inherits Rectangle {
             text: root.workspace-title;
             color: FrappeTokens.text-strong;
             font-family: Design.font-family;
-            font-size: 17px;
+            font-size: Theme.font-size-16;
             font-weight: 600;
             vertical-alignment: center;
             overflow: elide;
@@ -643,7 +586,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                 text: "Search or type a command...";
                 color: FrappeTokens.placeholder;
                 font-family: Design.font-family;
-                font-size: 13px;
+                font-size: Theme.font-size-13;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -654,14 +597,14 @@ export component FrappeWorkspaceView inherits Rectangle {
                 width: 48px;
                 height: 20px;
                 border-radius: 5px;
-                background: FrappeWorkspaceTokens.kbd-bg;
+                background: Theme.surface-muted;
                 border-width: 1px;
                 border-color: FrappeTokens.border;
                 Text {
                     text: "Ctrl K";
                     color: Design.muted;
                     font-family: Design.font-family;
-                    font-size: 10px;
+                    font-size: Theme.font-size-11;
                     font-weight: 600;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -684,7 +627,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                 text: root.loading ? "..." : "↻ Reload";
                 color: FrappeTokens.text;
                 font-family: Design.font-family;
-                font-size: 12px;
+                font-size: Theme.font-size-12;
                 font-weight: 500;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -720,24 +663,43 @@ export component FrappeWorkspaceView inherits Rectangle {
                     text: root.error-message;
                     color: Design.danger;
                     font-family: Design.font-family;
-                    font-size: 12px;
+                    font-size: Theme.font-size-12;
                     vertical-alignment: center;
                     overflow: elide;
                 }
             }
 
+            if root.loading: VerticalLayout {
+                spacing: 14px;
+                Skeleton { width: 180px; height: 22px; radius: 4px; }
+                Rectangle {
+                    height: 96px;
+                    Skeleton { x: 0px; y: 0px; width: parent.width * 0.31; height: 88px; radius: 10px; }
+                    Skeleton { x: parent.width * 0.345; y: 0px; width: parent.width * 0.31; height: 88px; radius: 10px; }
+                    Skeleton { x: parent.width * 0.69; y: 0px; width: parent.width * 0.31; height: 88px; radius: 10px; }
+                }
+                Skeleton { width: parent.width * 0.58; height: 150px; radius: 10px; }
+                Skeleton { width: parent.width * 0.92; height: 110px; radius: 10px; }
+            }
+
+            if !root.loading && root.shortcuts.length == 0 && root.number-cards.length == 0 && root.charts.length == 0 && root.link-groups.length == 0: EmptyState {
+                icon: @image-url("icons/home.svg");
+                title: root.workspace-title == "" ? "No workspace selected" : root.workspace-title + " is empty";
+                description: "This workspace does not have shortcuts, number cards, charts, or links yet.";
+            }
+
             // Section 1: Your Shortcuts
-            if root.shortcuts.length > 0: VerticalLayout {
+            if !root.loading && root.shortcuts.length > 0: VerticalLayout {
                 spacing: 10px;
                 Text {
                     text: "Your Shortcuts";
                     color: FrappeTokens.text-strong;
                     font-family: Design.font-family;
-                    font-size: 15px;
+                    font-size: Theme.font-size-16;
                     font-weight: 600;
                 }
                 Rectangle {
-                    property <int> cols: 3;
+                    property <int> cols: root.width >= 1080px ? 3 : root.width >= 680px ? 2 : 1;
                     property <length> gap: 12px;
                     property <length> tile-width: max(140px, (parent.width - (cols - 1) * gap) / cols);
                     property <length> tile-height: 46px;
@@ -749,25 +711,35 @@ export component FrappeWorkspaceView inherits Rectangle {
                         width: parent.tile-width;
                         height: parent.tile-height;
                         border-radius: 10px;
-                        background: FrappeTokens.surface;
                         border-width: 1px;
                         border-color: FrappeTokens.border;
+                        background: tile-touch.has-hover ? Design.surface-hover : FrappeTokens.surface;
                         accessible-role: button;
                         accessible-label: tile.label;
                         accessible-enabled: true;
 
-                        TouchArea {
+                        tile-touch := TouchArea {
+                            mouse-cursor: pointer;
                             clicked => { root.shortcut-clicked(tile.shortcut-type, tile.link-to, tile.doc-view); }
                         }
 
-                        Text {
+                        WorkspaceIcon {
                             x: 14px;
-                            width: parent.width - (tile.count-text != "" ? 84px : 34px);
+                            y: 15px;
+                            width: 16px;
+                            height: 16px;
+                            icon: tile.icon;
+                            foreground: Theme.primary;
+                        }
+
+                        Text {
+                            x: 38px;
+                            width: parent.width - (tile.count-text != "" ? 108px : 58px);
                             height: parent.height;
                             text: tile.label;
                             color: FrappeTokens.text-strong;
                             font-family: Design.font-family;
-                            font-size: 13px;
+                            font-size: Theme.font-size-13;
                             font-weight: 500;
                             vertical-alignment: center;
                             overflow: elide;
@@ -790,7 +762,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                                     : tile.badge-theme == "amber" ? FrappeTokens.status-amber-text
                                     : FrappeTokens.status-blue-text;
                                 font-family: Design.font-family;
-                                font-size: 11px;
+                                font-size: Theme.font-size-11;
                                 font-weight: 600;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
@@ -804,7 +776,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                             text: "↗";
                             color: Design.muted;
                             font-family: Design.font-family;
-                            font-size: 12px;
+                            font-size: Theme.font-size-12;
                             horizontal-alignment: center;
                             vertical-alignment: center;
                         }
@@ -813,17 +785,17 @@ export component FrappeWorkspaceView inherits Rectangle {
             }
 
             // Section 2: Number Cards
-            if root.number-cards.length > 0: VerticalLayout {
+            if !root.loading && root.number-cards.length > 0: VerticalLayout {
                 spacing: 10px;
                 Text {
                     text: "Key Metrics";
                     color: FrappeTokens.text-strong;
                     font-family: Design.font-family;
-                    font-size: 15px;
+                    font-size: Theme.font-size-16;
                     font-weight: 600;
                 }
                 Rectangle {
-                    property <int> cols: 3;
+                    property <int> cols: root.width >= 1080px ? 3 : root.width >= 680px ? 2 : 1;
                     property <length> gap: 12px;
                     property <length> card-width: max(160px, (parent.width - (cols - 1) * gap) / cols);
                     property <length> card-height: 92px;
@@ -881,7 +853,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                             text: card.label;
                             color: Design.muted;
                             font-family: Design.font-family;
-                            font-size: 12px;
+                            font-size: Theme.font-size-12;
                             font-weight: 500;
                             overflow: elide;
                         }
@@ -897,7 +869,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                                 : card.accent-theme == "blue" ? FrappeTokens.status-blue-text
                                 : FrappeTokens.text-strong;
                             font-family: Design.font-family;
-                            font-size: 22px;
+                            font-size: Theme.font-size-24;
                             font-weight: 700;
                             vertical-alignment: center;
                             overflow: elide;
@@ -911,7 +883,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                             text: card.subtitle;
                             color: Design.muted-light;
                             font-family: Design.font-family;
-                            font-size: 11px;
+                            font-size: Theme.font-size-11;
                             overflow: elide;
                         }
                     }
@@ -919,20 +891,20 @@ export component FrappeWorkspaceView inherits Rectangle {
             }
 
             // Section 3: Chart Summary Cards
-            if root.charts.length > 0: VerticalLayout {
+            if !root.loading && root.charts.length > 0: VerticalLayout {
                 spacing: 10px;
                 Text {
                     text: "Charts";
                     color: FrappeTokens.text-strong;
                     font-family: Design.font-family;
-                    font-size: 15px;
+                    font-size: Theme.font-size-16;
                     font-weight: 600;
                 }
                 Rectangle {
-                    property <int> cols: 2;
+                    property <int> cols: root.width >= 980px ? 2 : 1;
                     property <length> gap: 14px;
                     property <length> card-width: max(220px, (parent.width - (cols - 1) * gap) / cols);
-                    property <length> card-height: 148px;
+                    property <length> card-height: 218px;
                     height: floor((root.charts.length + cols - 1) / cols) * (card-height + gap);
 
                     for chart[idx] in root.charts: Rectangle {
@@ -958,7 +930,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                             text: chart.label;
                             color: FrappeTokens.text-strong;
                             font-family: Design.font-family;
-                            font-size: 13px;
+                            font-size: Theme.font-size-13;
                             font-weight: 600;
                             overflow: elide;
                         }
@@ -974,39 +946,96 @@ export component FrappeWorkspaceView inherits Rectangle {
                                 text: chart.chart-type;
                                 color: FrappeTokens.text;
                                 font-family: Design.font-family;
-                                font-size: 11px;
+                                font-size: Theme.font-size-11;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                             }
                         }
 
-                        // Native 6-bar sparkline visualization
-                        Rectangle {
-                            x: 16px;
-                            y: 44px;
-                            width: parent.width - 32px;
-                            height: 68px;
-                            border-radius: 6px;
-                            background: FrappeTokens.muted-bg;
+                        // Real series visualization with axis ticks, selective x labels, legend, and tooltips.
+                        Text {
+                            x: 14px; y: 39px; width: 34px; height: 14px;
+                            text: chart.max-text;
+                            color: Design.muted-light;
+                            font-family: Design.font-family;
+                            font-size: Theme.font-size-11;
+                            horizontal-alignment: right;
+                            overflow: elide;
+                        }
+                        Text {
+                            x: 14px; y: 88px; width: 34px; height: 14px;
+                            text: chart.mid-text;
+                            color: Design.muted-light;
+                            font-family: Design.font-family;
+                            font-size: Theme.font-size-11;
+                            horizontal-alignment: right;
+                            overflow: elide;
+                        }
+                        Rectangle { x: 54px; y: 46px; width: parent.width - 70px; height: 1px; background: FrappeTokens.subtle-line; }
+                        Rectangle { x: 54px; y: 96px; width: parent.width - 70px; height: 1px; background: FrappeTokens.subtle-line; }
+                        Rectangle { x: 54px; y: 146px; width: parent.width - 70px; height: 1px; background: FrappeTokens.border; }
 
-                            property <length> bar-slot: (self.width - 28px) / 6;
-                            Rectangle { x: 14px + 0 * parent.bar-slot; y: 60px - clamp(chart.bar-1, 0.08, 1.0) * 48px; width: max(12px, parent.bar-slot - 10px); height: clamp(chart.bar-1, 0.08, 1.0) * 48px; border-radius: 4px; background: FrappeTokens.brand; }
-                            Rectangle { x: 14px + 1 * parent.bar-slot; y: 60px - clamp(chart.bar-2, 0.08, 1.0) * 48px; width: max(12px, parent.bar-slot - 10px); height: clamp(chart.bar-2, 0.08, 1.0) * 48px; border-radius: 4px; background: FrappeTokens.brand; }
-                            Rectangle { x: 14px + 2 * parent.bar-slot; y: 60px - clamp(chart.bar-3, 0.08, 1.0) * 48px; width: max(12px, parent.bar-slot - 10px); height: clamp(chart.bar-3, 0.08, 1.0) * 48px; border-radius: 4px; background: FrappeTokens.brand; }
-                            Rectangle { x: 14px + 3 * parent.bar-slot; y: 60px - clamp(chart.bar-4, 0.08, 1.0) * 48px; width: max(12px, parent.bar-slot - 10px); height: clamp(chart.bar-4, 0.08, 1.0) * 48px; border-radius: 4px; background: FrappeTokens.brand; }
-                            Rectangle { x: 14px + 4 * parent.bar-slot; y: 60px - clamp(chart.bar-5, 0.08, 1.0) * 48px; width: max(12px, parent.bar-slot - 10px); height: clamp(chart.bar-5, 0.08, 1.0) * 48px; border-radius: 4px; background: FrappeTokens.brand; }
-                            Rectangle { x: 14px + 5 * parent.bar-slot; y: 60px - clamp(chart.bar-6, 0.08, 1.0) * 48px; width: max(12px, parent.bar-slot - 10px); height: clamp(chart.bar-6, 0.08, 1.0) * 48px; border-radius: 4px; background: Design.accent; }
+                        chart-plot := Rectangle {
+                            x: 54px;
+                            y: 46px;
+                            width: parent.width - 70px;
+                            height: 100px;
+                            accessible-role: none;
+                            property <length> bar-slot: self.width / max(1, chart.points.length);
+
+                            if chart.points.length == 0: Text {
+                                x: 0px; y: 38px; width: parent.width; height: 22px;
+                                text: "No chart data";
+                                color: Design.muted-light;
+                                font-family: Design.font-family;
+                                font-size: Theme.font-size-12;
+                                horizontal-alignment: center;
+                            }
+
+                            for point[pidx] in chart.points: Rectangle {
+                                x: pidx * parent.bar-slot + 4px;
+                                y: parent.height - max(2px, point.ratio * parent.height);
+                                width: max(7px, parent.bar-slot - 8px);
+                                height: max(2px, point.ratio * parent.height);
+                                border-radius: 4px;
+                                background: chart.chart-type == "Line" ? FrappeTokens.status-blue-text : FrappeTokens.brand;
+                                Tooltip { text: @markdown("\{point.label}: \{point.value-text}"); }
+                            }
+                            for point[pidx] in chart.points: Text {
+                                visible: point.show-label;
+                                x: pidx * parent.bar-slot;
+                                y: parent.height + 4px;
+                                width: parent.bar-slot;
+                                height: 16px;
+                                text: point.label;
+                                color: Design.muted-light;
+                                font-family: Design.font-family;
+                                font-size: Theme.font-size-11;
+                                horizontal-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+
+                        Rectangle { x: 16px; y: 178px; width: 8px; height: 8px; border-radius: 4px; background: FrappeTokens.brand; }
+                        Text {
+                            x: 30px; y: 172px; width: parent.width - 46px; height: 18px;
+                            text: chart.legend-text;
+                            color: Design.muted;
+                            font-family: Design.font-family;
+                            font-size: Theme.font-size-11;
+                            vertical-alignment: center;
+                            overflow: elide;
                         }
 
                         Text {
                             x: 16px;
-                            y: 120px;
+                            y: 196px;
                             width: parent.width - 32px;
-                            height: 18px;
+                            height: 16px;
                             text: chart.summary-text;
                             color: Design.muted;
                             font-family: Design.font-family;
-                            font-size: 11px;
+                            font-size: Theme.font-size-11;
                             overflow: elide;
                         }
                     }
@@ -1014,13 +1043,13 @@ export component FrappeWorkspaceView inherits Rectangle {
             }
 
             // Section 4: Reports & Masters (Link Cards grouped by section)
-            if root.link-groups.length > 0: VerticalLayout {
+            if !root.loading && root.link-groups.length > 0: VerticalLayout {
                 spacing: 12px;
                 Text {
                     text: "Reports & Masters";
                     color: FrappeTokens.text-strong;
                     font-family: Design.font-family;
-                    font-size: 15px;
+                    font-size: Theme.font-size-16;
                     font-weight: 600;
                 }
 
@@ -1039,7 +1068,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                         text: group.title;
                         color: FrappeTokens.text-strong;
                         font-family: Design.font-family;
-                        font-size: 14px;
+                        font-size: Theme.font-size-14;
                         font-weight: 600;
                         vertical-alignment: center;
                     }
@@ -1052,14 +1081,16 @@ export component FrappeWorkspaceView inherits Rectangle {
                         background: FrappeTokens.subtle-line;
                     }
 
-                    VerticalLayout {
+                    Rectangle {
                         x: 12px;
                         y: 46px;
                         width: parent.width - 24px;
-                        spacing: 2px;
+                        height: parent.height - 52px;
 
                         for link in root.links: Rectangle {
                             visible: link.group-index == g-idx;
+                            y: link.row-index * 32px;
+                            width: parent.width;
                             height: link.group-index == g-idx ? 30px : 0px;
                             border-radius: 6px;
                             background: touch.has-hover ? Design.surface-hover : transparent;
@@ -1079,7 +1110,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                                 text: link.label;
                                 color: FrappeTokens.text-strong;
                                 font-family: Design.font-family;
-                                font-size: 13px;
+                                font-size: Theme.font-size-13;
                                 font-weight: 450;
                                 vertical-alignment: center;
                                 overflow: elide;
@@ -1092,7 +1123,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                                 text: link.link-type;
                                 color: Design.muted;
                                 font-family: Design.font-family;
-                                font-size: 11px;
+                                font-size: Theme.font-size-11;
                                 horizontal-alignment: right;
                                 vertical-alignment: center;
                             }
@@ -1122,7 +1153,7 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
     }
 
     visible: root.open;
-    background: FrappeWorkspaceTokens.scrim;
+    background: Theme.overlay;
 
     // Backdrop click closes overlay
     TouchArea {
@@ -1182,7 +1213,7 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
                     text: "⌕";
                     color: Design.muted;
                     font-family: Design.font-family;
-                    font-size: 18px;
+                    font-size: Theme.font-size-20;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -1195,7 +1226,7 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
                     text <=> root.query;
                     color: FrappeTokens.text-strong;
                     font-family: Design.font-family;
-                    font-size: 15px;
+                    font-size: Theme.font-size-16;
                     font-weight: 500;
                     vertical-alignment: center;
                     accessible-role: text-input;
@@ -1212,7 +1243,7 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
                     text: "Jump to DocType, Document, Report, or Workspace...";
                     color: FrappeTokens.placeholder;
                     font-family: Design.font-family;
-                    font-size: 14px;
+                    font-size: Theme.font-size-14;
                     vertical-alignment: center;
                     overflow: elide;
                     accessible-role: none;
@@ -1224,7 +1255,7 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
                     width: 40px;
                     height: 22px;
                     border-radius: 5px;
-                    background: FrappeWorkspaceTokens.kbd-bg;
+                    background: Theme.surface-muted;
                     border-width: 1px;
                     border-color: FrappeTokens.border;
                     TouchArea { clicked => { root.close-requested(); } }
@@ -1232,7 +1263,7 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
                         text: "ESC";
                         color: Design.muted;
                         font-family: Design.font-family;
-                        font-size: 10px;
+                        font-size: Theme.font-size-11;
                         font-weight: 600;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -1265,7 +1296,7 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
                     text: root.searching ? "Searching Frappe Desk..." : "No matching DocTypes, Reports, or Workspaces";
                     color: Design.muted;
                     font-family: Design.font-family;
-                    font-size: 13px;
+                    font-size: Theme.font-size-13;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -1297,7 +1328,7 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
                         text: item.title;
                         color: FrappeTokens.text-strong;
                         font-family: Design.font-family;
-                        font-size: 13px;
+                        font-size: Theme.font-size-13;
                         font-weight: 600;
                         overflow: elide;
                     }
@@ -1310,7 +1341,7 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
                         text: item.subtitle;
                         color: Design.muted;
                         font-family: Design.font-family;
-                        font-size: 11px;
+                        font-size: Theme.font-size-11;
                         overflow: elide;
                     }
 
@@ -1331,7 +1362,7 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
                                 : item.route-type == "Form" ? FrappeTokens.status-blue-text
                                 : FrappeTokens.text;
                             font-family: Design.font-family;
-                            font-size: 11px;
+                            font-size: Theme.font-size-11;
                             font-weight: 500;
                             horizontal-alignment: center;
                             vertical-alignment: center;
@@ -1365,7 +1396,7 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
                     text: "↑↓ Navigate   ·   Enter Open   ·   Esc Close";
                     color: Design.muted;
                     font-family: Design.font-family;
-                    font-size: 11px;
+                    font-size: Theme.font-size-11;
                     vertical-alignment: center;
                 }
             }

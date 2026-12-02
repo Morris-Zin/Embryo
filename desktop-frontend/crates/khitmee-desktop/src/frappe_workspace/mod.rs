@@ -135,7 +135,7 @@ mod tests {
                 },
                 "charts": {
                     "items": [
-                        { "chart_name": "Revenue", "label": "Revenue", "type": "Bar", "values": [20.0, 50.0, 100.0] }
+                        { "chart_name": "Revenue", "label": "Revenue", "type": "Bar", "values": [20.0, 50.0, 100.0], "labels": ["Jan", "Feb", "Mar"], "series_name": "Revenue" }
                     ]
                 }
             }),
@@ -157,7 +157,11 @@ mod tests {
         assert_eq!(snap.link_groups.len(), 1);
         assert_eq!(snap.links.len(), 1);
         assert_eq!(snap.charts.len(), 1);
-        assert!((snap.charts[0].bars[2] - 1.0).abs() < 0.001);
+        assert_eq!(snap.charts[0].points.len(), 3);
+        assert!((snap.charts[0].points[2].ratio - 1.0).abs() < 0.001);
+        assert_eq!(snap.charts[0].max_text, "100");
+        assert_eq!(snap.charts[0].points[0].label, "Jan");
+        assert_eq!(snap.charts[0].legend_text, "Revenue");
 
         assert_eq!(
             controller.handle_shortcut_click("DocType", "Account", "Tree"),

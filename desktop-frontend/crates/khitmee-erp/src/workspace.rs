@@ -73,6 +73,8 @@ pub struct WorkspaceChart {
     pub chart_type: String,
     pub summary_text: String,
     pub series_values: Vec<f64>,
+    pub series_labels: Vec<String>,
+    pub series_name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -631,6 +633,24 @@ pub fn parse_workspace_page(page_name: &str, payload: &Value) -> WorkspacePage {
                     format!("{chart_type} chart")
                 }
             };
+            let series_labels = chart
+                .get("labels")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(ToOwned::to_owned)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let series_name = {
+                let explicit = json_str(chart, "series_name");
+                if explicit.is_empty() {
+                    json_str(chart, "dataset_name")
+                } else {
+                    explicit
+                }
+            };
             Some(WorkspaceChart {
                 chart_name: resolved_name.clone(),
                 label: if label.is_empty() {
@@ -641,6 +661,8 @@ pub fn parse_workspace_page(page_name: &str, payload: &Value) -> WorkspacePage {
                 chart_type,
                 summary_text,
                 series_values,
+                series_labels,
+                series_name,
             })
         })
         .collect();

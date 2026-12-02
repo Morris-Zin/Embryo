@@ -29,7 +29,7 @@ component ShellBarButton inherits Rectangle {
         text: root.label;
         color: Design.text-secondary;
         font-family: Design.font-family;
-        font-size: 15px;
+        font-size: Theme.font-size-16;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -76,7 +76,7 @@ export component AppShell inherits Rectangle {
             text: "E";
             color: FrappeTokens.surface;
             font-family: Design.font-family;
-            font-size: 13px;
+            font-size: Theme.font-size-13;
             font-weight: 700;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -86,7 +86,7 @@ export component AppShell inherits Rectangle {
             text: "Khitmee ERPNext";
             color: FrappeTokens.text-strong;
             font-family: Design.font-family;
-            font-size: 13px;
+            font-size: Theme.font-size-13;
             font-weight: 600;
             vertical-alignment: center;
             overflow: elide;
@@ -155,7 +155,7 @@ export component AppShell inherits Rectangle {
                         text: item.label;
                         color: item.active ? FrappeTokens.text-strong : FrappeTokens.text;
                         font-family: Design.font-family;
-                        font-size: 13px;
+                        font-size: Theme.font-size-13;
                         font-weight: item.active ? 560 : 420;
                         vertical-alignment: center;
                         overflow: elide;
@@ -177,7 +177,7 @@ export component AppShell inherits Rectangle {
                 text: root.user-initial;
                 color: FrappeTokens.text-strong;
                 font-family: Design.font-family;
-                font-size: 13px;
+                font-size: Theme.font-size-13;
                 font-weight: 600;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -187,7 +187,7 @@ export component AppShell inherits Rectangle {
                 text: root.user-name;
                 color: FrappeTokens.text-strong;
                 font-family: Design.font-family;
-                font-size: 12px;
+                font-size: Theme.font-size-12;
                 font-weight: 560;
                 vertical-alignment: center;
                 overflow: elide;
@@ -197,7 +197,7 @@ export component AppShell inherits Rectangle {
                 text: root.server-url;
                 color: FrappeTokens.placeholder;
                 font-family: Design.font-family;
-                font-size: 11px;
+                font-size: Theme.font-size-11;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -214,7 +214,7 @@ export component AppShell inherits Rectangle {
                 text: root.user-menu-open ? "▴" : "▾";
                 color: Design.text-secondary;
                 font-family: Design.font-family;
-                font-size: 13px;
+                font-size: Theme.font-size-13;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
@@ -247,7 +247,7 @@ export component AppShell inherits Rectangle {
                     text: "Dark mode";
                     color: FrappeTokens.text;
                     font-family: Design.font-family;
-                    font-size: 13px;
+                    font-size: Theme.font-size-13;
                     vertical-alignment: center;
                 }
                 Text {
@@ -255,7 +255,7 @@ export component AppShell inherits Rectangle {
                     text: Theme.dark ? "✓" : "";
                     color: Theme.primary;
                     font-family: Design.font-family;
-                    font-size: 13px;
+                    font-size: Theme.font-size-13;
                     font-weight: 600;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -279,7 +279,7 @@ export component AppShell inherits Rectangle {
                     text: "Log out";
                     color: FrappeTokens.text;
                     font-family: Design.font-family;
-                    font-size: 13px;
+                    font-size: Theme.font-size-13;
                     vertical-alignment: center;
                 }
             }
@@ -316,7 +316,7 @@ export component AppShell inherits Rectangle {
             text: root.breadcrumb;
             color: FrappeTokens.text-strong;
             font-family: Design.font-family;
-            font-size: 14px;
+            font-size: Theme.font-size-14;
             font-weight: 500;
             vertical-alignment: center;
             overflow: elide;
@@ -340,7 +340,7 @@ export component AppShell inherits Rectangle {
                 text: "Search or jump to…  Ctrl+K";
                 color: FrappeTokens.placeholder;
                 font-family: Design.font-family;
-                font-size: 11.5px;
+                font-size: Theme.font-size-12;
                 vertical-alignment: center;
                 overflow: elide;
             }
