@@ -285,9 +285,10 @@ def main():
             print("Shortcut registrations: " + ", ".join(sorted(shortcuts)), flush=True)
             if sum(outcome == "observed" for outcome in corpus.visits["list"].values()) < 6:
                 raise CrawlError("Fewer than six DocType lists rendered. Corpus left untouched.")
+            corpus.write(ROOT)
             if args.exercise_write:
                 observe_disposable_save(oracle, corpus)
-            corpus.write(ROOT)
+                corpus.write(ROOT)
             print(f"Wrote {len(corpus.entries)} corpus entries and {len(corpus.scenarios)} scenarios.", flush=True)
     except CrawlError as error:
         print(error, file=sys.stderr)

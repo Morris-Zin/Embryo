@@ -203,6 +203,30 @@ class ArtifactTests(unittest.TestCase):
         self.assertEqual(scenarios["oracle_app_item_sidebar_selling"]["steps"][1],
                          {"action": "click_sidebar", "label": "Selling"})
 
+    def test_resume_keeps_prior_evidence_and_accepts_new_routes(self):
+        item = Target("Item", "list", "/app/item", ("List", "Item", "List"))
+        customer = Target("Customer", "list", "/app/customer", ("List", "Customer", "List"))
+        corpus = Corpus()
+        corpus.visit(item, "observed")
+        corpus.shortcuts["list"].add("escape")
+        corpus.record(item, "list-row", "open_row", {
+            "calls": [], "result_route": "/app/item/{document}", "route_changed": True,
+        })
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            corpus.write(root)
+            resumed = Corpus.read(root)
+            resumed.visit(customer, "observed")
+            resumed.record(customer, "list-row", "open_row", {
+                "calls": [], "result_route": "/app/customer/{document}", "route_changed": True,
+            })
+            resumed.write(root)
+            row = json.loads((root / "corpus/list/list-row__open_row.json").read_text(encoding="utf-8"))
+            self.assertEqual(row["observed_count"], 2)
+            self.assertEqual(len(row["observations"]), 2)
+            self.assertEqual(resumed.visits["list"], {"/app/item": "observed", "/app/customer": "observed"})
+            self.assertEqual(resumed.shortcuts["list"], {"escape"})
+
     def test_discovery_ranks_by_count_and_attempts_every_list_archetype(self):
         class Site:
             def get_json(self, path, params):

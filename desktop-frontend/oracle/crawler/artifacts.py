@@ -13,7 +13,7 @@ def canonical(value):
 
 
 def effect(example):
-    return canonical({key: example.get(key) for key in ("calls", "route_changed", "feedback")})
+    return canonical({key: example.get(key) for key in ("calls", "result_route", "route_changed", "feedback")})
 
 
 class Corpus:
