@@ -1,0 +1,45 @@
+{
+  "applies_to": [
+    "tools/verify/packs/erpnext/**"
+  ],
+  "created_at": "2026-12-02T10:52:23Z",
+  "draft": false,
+  "evidence": "docs/verification-assurance.md#reproduced-findings",
+  "guards": [
+    {
+      "proof": {
+        "detail": "erpnext.idempotency_payload_completeness passed their clean worlds and killed cnr-truncated-sale-fingerprint",
+        "tree": "f5af4f44181a1afa9562f51ee1a429643284977b"
+      },
+      "ref": "tools/verify/packs/erpnext/canaries/cnr-truncated-sale-fingerprint.json",
+      "status": "proven",
+      "type": "property_law",
+      "why_not": ""
+    },
+    {
+      "proof": {
+        "detail": "erpnext.idempotency_payload_completeness passed their clean worlds and killed cnr-unordered-sale-fingerprint-tail",
+        "tree": "f5af4f44181a1afa9562f51ee1a429643284977b"
+      },
+      "ref": "tools/verify/packs/erpnext/canaries/cnr-unordered-sale-fingerprint-tail.json",
+      "status": "proven",
+      "type": "property_law",
+      "why_not": ""
+    }
+  ],
+  "id": "L-1f61ee079422",
+  "invariant": "Every material ordered sale line contributes to the idempotency fingerprint.",
+  "kind": "review_finding",
+  "occurrences": [
+    {
+      "created_at": "2026-12-02T10:52:23Z",
+      "evidence": "docs/verification-assurance.md#reproduced-findings",
+      "run_id": "assurance-20261202"
+    }
+  ],
+  "run_id": "assurance-20261202",
+  "schema": 2,
+  "status": "guarded",
+  "summary": "Edits and reorderings in later sale lines survived a law that exercised only the first two lines.",
+  "theme": "sale-fingerprint-tail"
+}

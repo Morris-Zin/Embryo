@@ -1,0 +1,45 @@
+{
+  "applies_to": [
+    "tools/autoloop/**"
+  ],
+  "created_at": "2026-12-02T10:52:30Z",
+  "draft": false,
+  "evidence": "docs/verification-assurance.md#reproduced-findings",
+  "guards": [
+    {
+      "proof": {
+        "detail": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests.test_ci_rejects_head_only_checks_when_merge_changes_behavior passes (OK)",
+        "tree": "f5af4f44181a1afa9562f51ee1a429643284977b"
+      },
+      "ref": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests.test_ci_rejects_head_only_checks_when_merge_changes_behavior",
+      "status": "proven",
+      "type": "process_guard",
+      "why_not": ""
+    },
+    {
+      "proof": {
+        "detail": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests.test_local_check_rejects_inputs_changed_by_a_passing_command passes (OK)",
+        "tree": "f5af4f44181a1afa9562f51ee1a429643284977b"
+      },
+      "ref": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests.test_local_check_rejects_inputs_changed_by_a_passing_command",
+      "status": "proven",
+      "type": "process_guard",
+      "why_not": ""
+    }
+  ],
+  "id": "L-0b609a3b5416",
+  "invariant": "Dynamic evidence must cover the same complete tree that will land, and checks must leave the observed checkout clean.",
+  "kind": "review_finding",
+  "occurrences": [
+    {
+      "created_at": "2026-12-02T10:52:30Z",
+      "evidence": "docs/verification-assurance.md#reproduced-findings",
+      "run_id": "assurance-20261202"
+    }
+  ],
+  "run_id": "assurance-20261202",
+  "schema": 2,
+  "status": "guarded",
+  "summary": "A passing frozen check at the PR head was credited to a prospective merge with different behavior.",
+  "theme": "dynamic-merge-tree"
+}
