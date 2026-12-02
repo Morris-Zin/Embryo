@@ -1,5 +1,7 @@
 use reqwest::blocking::Client;
-use reqwest::header::{COOKIE, SET_COOKIE};
+use reqwest::header::COOKIE;
+use khitmee_erp::workspace::SessionInfo;
+use khitmee_erp::ErpClient;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
@@ -7,7 +9,6 @@ use std::time::Duration;
 
 pub const SESSION_SECRET_SCHEMA_VERSION: u32 = 1;
 pub const KEYRING_SERVICE: &str = "Khitmee Desktop";
-pub const KEYRING_ACCOUNT: &str = "frappe-session";
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredSession {
@@ -62,20 +63,18 @@ pub trait SessionCredentialStore {
 }
 
 pub struct KeyringSessionStore {
-    service: &'static str,
-    account: &'static str,
+    account: String,
 }
 
 impl KeyringSessionStore {
     pub fn new() -> Self {
         Self {
-            service: KEYRING_SERVICE,
-            account: KEYRING_ACCOUNT,
+            account: format!("frappe-session-{}", super::local_state::profile_id()),
         }
     }
 
     fn entry(&self) -> Result<keyring::Entry, String> {
-        keyring::Entry::new(self.service, self.account)
+        keyring::Entry::new(KEYRING_SERVICE, &self.account)
             .map_err(|err| format!("open Windows Credential Manager entry: {err}"))
     }
 }
@@ -307,58 +306,17 @@ pub fn validation_from_result(result: Result<String, SidValidationError>) -> Ses
     }
 }
 
-pub fn extract_sid_from_set_cookie(value: &str) -> Option<String> {
-    value
-        .split(';')
-        .next()?
-        .trim()
-        .strip_prefix("sid=")
-        .map(str::trim)
-        .filter(|sid| !sid.is_empty())
-        .map(ToOwned::to_owned)
-}
-
 pub fn login_and_capture_session(
     base_url: &str,
     username: &str,
     password: &str,
-) -> Result<StoredSession, String> {
-    let base_url = base_url.trim_end_matches('/');
-    let client = Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|err| format!("create login client: {err}"))?;
-    let response = client
-        .post(format!("{base_url}/api/method/login"))
-        .json(&serde_json::json!({"usr": username, "pwd": password}))
-        .send()
-        .map_err(|err| format!("ERP login failed: {err}"))?;
-    let sid = response
-        .headers()
-        .get_all(SET_COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .find_map(extract_sid_from_set_cookie);
-    let status = response.status();
-    let body = response
-        .json::<Value>()
-        .unwrap_or_else(|_| serde_json::json!({"error": "non-json login response"}));
-    if !status.is_success() {
-        return Err(format!("ERP login failed with HTTP {status}"));
-    }
-    let Some(sid) = sid else {
-        return Err("ERP login did not return a sid cookie".to_owned());
-    };
-    let full_name = body
-        .get("full_name")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(ToOwned::to_owned);
-    let user = validate_sid(base_url, &sid)
-        .map_err(|_| "ERP login did not establish an authenticated session".to_owned())?;
-    Ok(StoredSession::new(base_url, user, sid, full_name))
+) -> Result<(ErpClient, SessionInfo, Option<StoredSession>), String> {
+    let (client, info) = ErpClient::login_with_session(base_url, username, password)
+        .map_err(|err| khitmee_erp::friendly_message(err.as_ref()))?;
+    let session = client.session_sid().map(|sid| {
+        StoredSession::new(&info.base_url, &info.user, sid, info.full_name.clone())
+    });
+    Ok((client, info, session))
 }
 
 #[cfg(test)]
@@ -549,14 +507,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn extracts_sid_cookie_without_attributes() {
-        assert_eq!(
-            extract_sid_from_set_cookie(
-                "sid=abc123; Expires=Wed, 02 Dec 2026 12:00:00 GMT; HttpOnly; Path=/"
-            ),
-            Some("abc123".to_owned())
-        );
-        assert_eq!(extract_sid_from_set_cookie("system_user=yes; Path=/"), None);
-    }
 }

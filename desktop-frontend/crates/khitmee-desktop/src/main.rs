@@ -430,20 +430,6 @@ fn main() -> Result<(), slint::PlatformError> {
             .ok()
             .is_some_and(|value| !value.trim().is_empty()),
     };
-    let stored_session = if env_auth.has_complete_credentials() {
-        None
-    } else {
-        crate::app_state::load_stored_session(&crate::app_state::KeyringSessionStore::new())
-            .unwrap_or_else(|error| {
-                eprintln!("khitmee-desktop: {error}");
-                None
-            })
-    };
-    let startup_auth_decision = crate::app_state::decide_startup_auth(
-        &env_auth,
-        stored_session,
-        restore_path,
-    );
     let catalog_rows = env::var("KHITMEE_CATALOG_ROWS")
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
@@ -596,54 +582,10 @@ fn main() -> Result<(), slint::PlatformError> {
             ("Receive from transit".to_owned(), "receive".to_owned()),
         ]));
     }
-    let stored_server_url = match &startup_auth_decision {
-        crate::app_state::StartupAuthDecision::ValidateStoredSession { session } => {
-            Some(session.server_url.clone())
-        }
-        crate::app_state::StartupAuthDecision::ShowLogin { server_url, .. }
-            if !server_url.trim().is_empty() =>
-        {
-            Some(server_url.clone())
-        }
-        _ => None,
-    };
-    let default_server_url = env::var("KHITMEE_ERP_URL")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .or(stored_server_url)
-        .unwrap_or_else(|| "http://127.0.0.1:18086".to_owned());
-    let desk = Rc::new(RefCell::new(FullDeskControllers::new(&default_server_url)));
-    match restored_route {
-        Some(Route::Home { workspace }) => {
-            desk.borrow_mut().workspace.workspace.active_workspace = workspace;
-        }
-        Some(Route::Form { name, .. } | Route::Print { name, .. }) => {
-            state.borrow_mut().frappe_current_document = name.clone();
-            desk.borrow_mut().active_document = name;
-        }
-        _ => {}
-    }
-    match &startup_auth_decision {
-        crate::app_state::StartupAuthDecision::ValidateStoredSession { session } => {
-            let mut desk_ref = desk.borrow_mut();
-            desk_ref.workspace.login.server_url = session.server_url.clone();
-            desk_ref.workspace.login.username = session.username.clone();
-        }
-        crate::app_state::StartupAuthDecision::ShowLogin {
-            server_url,
-            username,
-            ..
-        } => {
-            let mut desk_ref = desk.borrow_mut();
-            if !server_url.trim().is_empty() {
-                desk_ref.workspace.login.server_url = server_url.clone();
-            }
-            if !username.trim().is_empty() {
-                desk_ref.workspace.login.username = username.clone();
-            }
-        }
-        crate::app_state::StartupAuthDecision::AutomationLogin => {}
-    }
+    let desk = Rc::new(RefCell::new(FullDeskControllers::new(
+        env_auth.server_url.as_deref().unwrap_or_default(),
+    )));
+    desk.borrow_mut().pending_initial_route = restored_route;
     let theme = match desktop_state.theme.as_str() {
         "dark" => Some(true),
         "light" => Some(false),
@@ -658,10 +600,10 @@ fn main() -> Result<(), slint::PlatformError> {
     let initial_route = desk.borrow().router.current().clone();
     apply_router_route(&app, &initial_route, false, false);
     bind_full_desk_callbacks(&app, &state, &desk);
-    let startup_splash = match startup_auth_decision {
-        crate::app_state::StartupAuthDecision::ValidateStoredSession { session }
-            if initial_screen == 8 => Some(create_splash(&app, session, restore_path.to_owned())?),
-        _ => None,
+    let startup_splash = if initial_screen == 8 && !env_auth.has_complete_credentials() {
+        Some(create_splash(&app, env_auth, restore_path.to_owned())?)
+    } else {
+        None
     };
     LIFECYCLE_CONTEXT.with(|slot| {
         *slot.borrow_mut() = Some(LifecycleContext {
