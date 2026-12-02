@@ -452,15 +452,15 @@ def write_matrix(reports, metadata, matrix_directory=MATRIX_DIR):
         "# Desktop/web parity matrix", "",
         f"Run `{metadata['run']}`: {summary['both_pass']}/{summary['total']} scenarios pass on both targets; "
         f"web {summary['web_pass']}/{summary['total']}, native {summary['native_pass']}/{summary['total']}.", "",
-        "| Archetype | Control/action | Scenario | Web | Native | Web failure | Native failure | Native screenshot |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| Archetype | Control/action | Scenario | Web | Native | Web failure | Native failure | Web screenshot | Native screenshot |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for row in rows:
         lines.append(
             f"| {row['archetype']} | {row['control_action']} | {row['scenario']} | "
             f"{row['web']['status']} | {row['native']['status']} | "
             f"{table_cell(row['web']['failure_reason'])} | {table_cell(row['native']['failure_reason'])} | "
-            f"{table_cell(row['native']['screenshot'])} |"
+            f"{table_cell(row['web']['screenshot'])} | {table_cell(row['native']['screenshot'])} |"
         )
     lines.extend(["", "## Archetype counts", "", "| Archetype | Total | Web pass | Native pass | Both pass |", "| --- | ---: | ---: | ---: | ---: |"])
     for archetype, count in sorted(counts.items()):
