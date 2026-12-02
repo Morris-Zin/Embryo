@@ -158,7 +158,8 @@ export async function openIdleHome(page, baseUrl) {
   } catch (error) {
     const modal = page.locator('.modal.show:visible').filter({ hasText: homeError });
     if (!error.message.includes('Invalid expression set in filter account') || await modal.count() !== 1) throw error;
-    await modal.locator('.btn-modal-close, .modal-header .close').first().click({ timeout: 3000 });
+    await modal.locator('.btn-modal-close, .modal-header .close').or(modal.getByRole('button', { name: 'Close' }))
+      .first().click({ timeout: 3000 });
     await modal.waitFor({ state: 'hidden', timeout: 5000 });
     await assertDeskRendered(page);
     return { home_widget_error: 'Invalid expression set in filter account' };
@@ -190,7 +191,7 @@ export async function openCaptureRoute(page, baseUrl, route) {
     if (body.exc || !Array.isArray(body.message?.result) || !body.message.result.length || body.message.prepared_report) {
       throw new Error('Edge General Ledger did not return populated synchronous report rows');
     }
-    await page.locator('.dt-row:visible').first().waitFor({ timeout: 15000 });
+    await page.locator('.dt-row:not(.dt-row-header):visible').first().waitFor({ timeout: 15000 });
     await page.waitForFunction((expected) => {
       const actual = window.frappe?.query_report?.get_filter_values?.();
       return actual && Object.entries(expected).every(([key, value]) => actual[key] === value);

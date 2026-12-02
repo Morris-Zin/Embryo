@@ -57,7 +57,9 @@ async function main() {
         .map((element) => clean(element.innerText || element.getAttribute('aria-label'))).filter(Boolean);
       const listValues = [...document.querySelectorAll('.list-row .list-row-col, .list-row-container .list-row-col')]
         .map((element) => clean(element.innerText)).filter(Boolean);
-      const reportValues = [...document.querySelectorAll('.report-wrapper td, .datatable td')]
+      const reportValues = [...document.querySelectorAll(
+        '.report-wrapper td, .datatable td, .datatable .dt-row:not(.dt-row-header) .dt-cell__content'
+      )]
         .map((element) => clean(element.innerText)).filter(Boolean);
       const controlValues = [...document.querySelectorAll('.form-control, input, select, textarea')]
         .filter((element) => {
