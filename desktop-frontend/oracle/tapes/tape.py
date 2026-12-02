@@ -54,14 +54,25 @@ frappe.desk.query_report.get_script
 frappe.desk.reportview.get
 frappe.desk.reportview.get_count
 frappe.desk.reportview.get_list
+frappe.desk.search.get_link_title
 frappe.desk.search.search_link
 frappe.desk.treeview.get_children
 frappe.model.utils.user_settings.get
+frappe.printing.page.print.print.get_print_styles
+frappe.printing.page.print.print.get_print_settings_to_show
 frappe.www.printview.get_html_and_style
+erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule
 erpnext.accounts.utils.get_account_balances_coa
 erpnext.accounts.utils.get_fiscal_year
 erpnext.accounts.doctype.account.account.get_children
+erpnext.controllers.taxes_and_totals.get_round_off_applicable_accounts
+erpnext.controllers.taxes_and_totals.get_rounding_tax_settings
+erpnext.selling.doctype.customer.customer_overview.get_customer_companies
+erpnext.selling.doctype.sales_order.sales_order.get_stock_reservation_status
+erpnext.stock.dashboard.item_dashboard.get_data
+erpnext.stock.doctype.stock_settings.stock_settings.get_enable_stock_uom_editing
 erpnext.stock.doctype.warehouse.warehouse.get_children
+erpnext.stock.get_item_details.apply_price_list
 """.split())
 CLIENT_BOOKKEEPING = {
     "/api/method/frappe.model.utils.user_settings.save",

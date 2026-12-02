@@ -18,7 +18,7 @@ from ratchet import compare
 from replay import SCENARIO_DIRS, load_scenarios, request_diff, scenario_archetype
 from native_extra import NativeExtraRecorder
 from replay_server import Replay, serve
-from tape import Store, canonical_json, live_read, match_key, request_key, response_body
+from tape import Store, canonical_json, live_read, match_key, read_request, request_key, response_body
 
 
 JSON = "application/json"
@@ -110,6 +110,19 @@ class NormalizationTests(unittest.TestCase):
                 self.assertFalse(live_read(method, request_key(method, path)))
         path = "/api/method/frappe.desk.form.load.getdoctype"
         self.assertTrue(live_read("POST", request_key("POST", path)))
+
+    def test_form_sideband_calculations_are_reads(self):
+        for rpc in (
+            "erpnext.selling.doctype.customer.customer_overview.get_customer_companies",
+            "erpnext.stock.dashboard.item_dashboard.get_data",
+            "erpnext.controllers.taxes_and_totals.get_rounding_tax_settings",
+            "erpnext.stock.get_item_details.apply_price_list",
+            "frappe.printing.page.print.print.get_print_styles",
+            "frappe.desk.search.get_link_title",
+        ):
+            key = request_key("POST", "/api/method/" + rpc)
+            self.assertTrue(read_request(key), rpc)
+            self.assertTrue(live_read("POST", key), rpc)
 
 
 class FixturePreparationTests(unittest.TestCase):
