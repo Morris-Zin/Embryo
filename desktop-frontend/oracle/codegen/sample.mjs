@@ -65,8 +65,111 @@ export async function sample(page, element, evidence, id, state, provenance, fie
         fontSize: style.fontSize, fontWeight: style.fontWeight, lineHeight: style.lineHeight,
         letterSpacing: style.letterSpacing, textAlign: style.textAlign, boxShadow: style.boxShadow,
         opacity: style.opacity, outline: [style.outlineWidth, style.outlineStyle, style.outlineColor, style.outlineOffset],
+        display: style.display, position: style.position, overflowX: style.overflowX, overflowY: style.overflowY,
+        zIndex: style.zIndex, whiteSpace: style.whiteSpace, textOverflow: style.textOverflow,
+        textTransform: style.textTransform, verticalAlign: style.verticalAlign, objectFit: style.objectFit,
+        width: style.width, height: style.height, minWidth: style.minWidth, minHeight: style.minHeight,
+        maxWidth: style.maxWidth, maxHeight: style.maxHeight,
+        flexDirection: style.flexDirection, flexWrap: style.flexWrap, justifyContent: style.justifyContent,
+        alignItems: style.alignItems, alignContent: style.alignContent, rowGap: style.rowGap, columnGap: style.columnGap,
+        flexGrow: style.flexGrow, flexShrink: style.flexShrink, flexBasis: style.flexBasis,
+        alignSelf: style.alignSelf, order: style.order,
+        gridTemplateColumns: style.gridTemplateColumns, gridTemplateRows: style.gridTemplateRows,
+        gridColumn: style.gridColumn, gridRow: style.gridRow,
       };
     };
+    const rootRect = node.getBoundingClientRect();
+    const relative = (rect) => geometry({
+      x: rect.x - rootRect.x, y: rect.y - rootRect.y, width: rect.width, height: rect.height,
+    });
+    const collapse = (value) => (value || '').replace(/\s+/g, ' ');
+    const unionRect = (rects) => {
+      const boxes = [...rects].filter((rect) => rect.width || rect.height);
+      if (!boxes.length) return null;
+      const left = Math.min(...boxes.map((rect) => rect.x));
+      const top = Math.min(...boxes.map((rect) => rect.y));
+      return geometry({
+        x: left - rootRect.x, y: top - rootRect.y,
+        width: Math.max(...boxes.map((rect) => rect.right)) - left,
+        height: Math.max(...boxes.map((rect) => rect.bottom)) - top,
+      });
+    };
+    const directText = (item) => {
+      const pieces = [];
+      const ranges = [];
+      for (const child of item.childNodes) {
+        if (child.nodeType !== Node.TEXT_NODE) continue;
+        const value = collapse(child.textContent).trim();
+        if (!value) continue;
+        pieces.push(value);
+        const range = document.createRange();
+        range.selectNodeContents(child);
+        ranges.push(...range.getClientRects());
+        range.detach();
+      }
+      let text = pieces.join(' ');
+      if (item instanceof HTMLInputElement || item instanceof HTMLTextAreaElement) {
+        text = item.value || item.placeholder || item.getAttribute('data-placeholder') || text;
+      } else if (item instanceof HTMLSelectElement) {
+        text = item.selectedOptions?.[0]?.textContent?.trim() || text;
+      }
+      return { text: text.slice(0, 500), rect: unionRect(ranges) };
+    };
+    const serializeSvg = (item, style) => {
+      if (!(item instanceof SVGElement)) return null;
+      const clone = item.cloneNode(true);
+      for (const use of [...clone.querySelectorAll('use')]) {
+        const reference = use.getAttribute('href') || use.getAttribute('xlink:href');
+        const target = reference?.startsWith('#') ? document.getElementById(reference.slice(1)) : null;
+        if (!target) continue;
+        const fragment = document.createDocumentFragment();
+        for (const child of target.childNodes) fragment.appendChild(child.cloneNode(true));
+        use.replaceWith(fragment);
+      }
+      clone.querySelectorAll('[id]').forEach((child) => child.removeAttribute('id'));
+      clone.removeAttribute('id');
+      clone.removeAttribute('class');
+      if (!clone.getAttribute('viewBox')) {
+        const rect = item.getBoundingClientRect();
+        clone.setAttribute('viewBox', `0 0 ${Math.max(1, rect.width)} ${Math.max(1, rect.height)}`);
+      }
+      clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      return clone.outerHTML.replaceAll('currentColor', style.color).slice(0, 20000);
+    };
+    const structure = (() => {
+      const limit = 180;
+      const maximumDepth = 12;
+      let count = 0;
+      const build = (item, depth) => {
+        if (count >= limit || depth > maximumDepth || !visible(item)) return null;
+        const rect = item.getBoundingClientRect();
+        if (rect.width < 0.25 || rect.height < 0.25) return null;
+        count += 1;
+        const style = getComputedStyle(item);
+        const textual = directText(item);
+        const className = typeof item.className === 'string' ? item.className : item.className?.baseVal || '';
+        const result = {
+          tag: item.tagName.toLowerCase(),
+          className: collapse(className).trim().slice(0, 160),
+          rect: relative(rect), box: box(item), text: textual.text, textRect: textual.rect,
+          icon: null,
+          children: [],
+        };
+        if (item instanceof SVGElement || item instanceof HTMLImageElement || className.split(/\s+/).includes('icon')) {
+          result.icon = {
+            svg: serializeSvg(item, style),
+            src: item instanceof HTMLImageElement ? item.currentSrc || item.src : '',
+            alt: item instanceof HTMLImageElement ? item.alt || '' : item.getAttribute('aria-label') || '',
+          };
+        }
+        for (const child of item.children) {
+          const built = build(child, depth + 1);
+          if (built) result.children.push(built);
+        }
+        return result;
+      };
+      return build(node, 0);
+    })();
     const rect = node.getBoundingClientRect();
     const input = field ? [...node.querySelectorAll(inputSelector)].find(visible) : null;
     const label = field ? [...node.querySelectorAll('.control-label, .section-head, .grid-heading, .label-area')].find(visible) : null;
@@ -88,6 +191,7 @@ export async function sample(page, element, evidence, id, state, provenance, fie
     return {
       kind: node.tagName.toLowerCase(),
       box: box(node), input: input ? box(input) : null, label: label ? box(label) : null,
+      structure,
       inputOffset: offset(input), labelOffset: offset(label),
       labelGap: input && label ? input.getBoundingClientRect().top - label.getBoundingClientRect().bottom : null,
       icons: icons.map((icon) => geometry({

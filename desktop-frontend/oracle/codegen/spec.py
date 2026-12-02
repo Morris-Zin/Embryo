@@ -97,6 +97,60 @@ def normalize_box(raw: dict | None) -> dict | None:
     }
 
 
+def css_length(value: str):
+    if value in ("auto", "normal", "none", "min-content", "max-content", "fit-content"):
+        return None
+    if value.endswith("px") or value == "0":
+        return pixels(value)
+    if value.endswith("%"):
+        return value
+    return value
+
+
+def normalize_layout_box(raw: dict) -> dict:
+    result = normalize_box(raw)
+    result.update({
+        "display": raw["display"], "position": raw["position"],
+        "overflow": [raw["overflowX"], raw["overflowY"]],
+        "zIndex": raw["zIndex"], "whiteSpace": raw["whiteSpace"],
+        "textOverflow": raw["textOverflow"], "textTransform": raw["textTransform"],
+        "verticalAlign": raw["verticalAlign"], "objectFit": raw["objectFit"],
+        "size": [css_length(raw["width"]), css_length(raw["height"])],
+        "minSize": [css_length(raw["minWidth"]), css_length(raw["minHeight"])],
+        "maxSize": [css_length(raw["maxWidth"]), css_length(raw["maxHeight"])],
+        "flex": {
+            "direction": raw["flexDirection"], "wrap": raw["flexWrap"],
+            "justify": raw["justifyContent"], "alignItems": raw["alignItems"],
+            "alignContent": raw["alignContent"],
+            "gap": [css_length(raw["rowGap"]), css_length(raw["columnGap"])],
+            "grow": number(raw["flexGrow"]), "shrink": number(raw["flexShrink"]),
+            "basis": css_length(raw["flexBasis"]), "alignSelf": raw["alignSelf"],
+            "order": int(raw["order"]),
+        },
+        "grid": {
+            "columns": raw["gridTemplateColumns"], "rows": raw["gridTemplateRows"],
+            "column": raw["gridColumn"], "row": raw["gridRow"],
+        },
+    })
+    return result
+
+
+def normalize_structure(raw: dict | None) -> dict | None:
+    if raw is None:
+        return None
+    icon = raw.get("icon") or {}
+    return {
+        "tag": raw["tag"], "className": raw.get("className", ""),
+        "rect": geometry(raw["rect"]), "box": normalize_layout_box(raw["box"]),
+        "text": " ".join((raw.get("text") or "").split())[:500],
+        "textRect": geometry(raw.get("textRect")),
+        "icon": {
+            "svg": icon.get("svg"), "src": icon.get("src") or "", "alt": icon.get("alt") or "",
+        } if icon.get("svg") or icon.get("src") or icon.get("alt") else None,
+        "children": [child for child in (normalize_structure(item) for item in raw.get("children", [])) if child],
+    }
+
+
 def normalize_sample(raw: dict) -> dict:
     return {
         "tag": raw["kind"], "source": raw["provenance"],
@@ -107,6 +161,7 @@ def normalize_sample(raw: dict) -> dict:
         "required": bool(raw["preview"].get("required")),
         "icons": [geometry(icon) for icon in raw["icons"]],
         "surfaces": [color(paint) for paint in raw["surface"] if color(paint) != "#00000000"],
+        "structure": normalize_structure(raw.get("structure")),
     }
 
 
