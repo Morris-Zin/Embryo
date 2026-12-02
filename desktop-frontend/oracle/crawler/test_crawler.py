@@ -8,7 +8,7 @@ import unittest
 
 from artifacts import Corpus
 from behavior import delta, identity, route_example, safe_action
-from crawl import action_candidates, probe, reached
+from crawl import action_candidates, probe, reached, runner_route
 from discovery import Target, plan
 from disposable import EDIT, PREFIX, SAVE_RPC, permits_save
 from transport import Desk, Pacer, request_allowed, request_arguments
@@ -143,6 +143,18 @@ class PageTests(unittest.TestCase):
         self.assertTrue(reached(target, state))
         state["markers"]["report"] = False
         self.assertFalse(reached(target, state))
+
+    def test_new_document_quick_entry_is_checked_against_the_requested_type(self):
+        target = Target("Item", "form", "/app/item/new", ("Form", "Item", "@new"))
+        state = {"route": ["List", "Item", "List"], "formType": "", "formNew": False,
+                 "quickEntryType": "Item", "dialogFields": [{}]}
+        self.assertTrue(reached(target, state))
+        state["quickEntryType"] = "Customer"
+        self.assertFalse(reached(target, state))
+
+    def test_item_scenario_uses_the_native_driver_route_alias(self):
+        state = {"route": ["List", "Item", "List"], "path": "/desk/stock/item"}
+        self.assertEqual(runner_route(state, {"/app/item"}), ("/app/item", "/app/item"))
 
     def test_dialog_delta_keeps_structure_but_drops_field_values_and_messages(self):
         before = {"counts": {"dialogs": 0}, "dialogFields": [], "indicators": ["Draft"]}

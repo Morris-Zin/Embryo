@@ -28,6 +28,8 @@ def reached(target, state):
     route = tuple(str(part).casefold() for part in state["route"])
     expected = tuple(part.casefold() for part in target.desk)
     if expected[-1] == "@new":
+        if state.get("quickEntryType", "").casefold() == expected[1]:
+            return bool(state["dialogFields"])
         matched = route[:2] == expected[:2] and state["formType"].casefold() == expected[1] and state["formNew"]
     elif target.archetype == "list":
         matched = route in {expected, expected[:2]}
@@ -128,6 +130,8 @@ def runner_route(state, stable_pages):
             result = "/app" + result.removeprefix("/app/stock")
     else:
         result = actual
+    if semantic == result == "/app/item":
+        return semantic, result
     return path, result
 
 

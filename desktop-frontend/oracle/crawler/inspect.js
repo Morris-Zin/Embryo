@@ -54,6 +54,7 @@
             };
         });
         const active = window.cur_frm;
+        const quickEntry = window.frappe?.quick_entry;
         const route = window.frappe?.get_route?.() || [];
         const keyboard = window.frappe?.ui?.keys;
         const shortcuts = new Set(Object.keys(keyboard?.handlers || keyboard?.shortcuts || {}));
@@ -77,6 +78,7 @@
             formType: active?.doctype || "",
             formName: active?.docname || "",
             formNew: Boolean(active?.doc?.__islocal),
+            quickEntryType: quickEntry?.doc?.__islocal && visible(quickEntry.$wrapper?.[0]) ? quickEntry.doctype : "",
             view: window.cur_list?.view || window.cur_list?.view_name || "",
             markers: Object.fromEntries(Object.entries({
                 list: ".list-view, .list-row-container, .frappe-list, .result, .no-result",
