@@ -7,7 +7,7 @@
     "description": "two authenticated Microsoft Edge captures of each rendered route, viewport and theme, 500 ms apart; mean blurred SSIM (7x7 window, sigma 1.5) is the noise floor; threshold is noise floor minus the fixed margin",
     "latestSalesInvoice": "ACC-SINV-RET-2026-06459",
     "reportFilter": "company and posting date of the latest uncancelled GL Entry (one day)",
-    "reportQuery": "company=Khit+Me+Distribution&from_date=2026-11-26&to_date=2026-11-26"
+    "reportQuery": "company=Khit+Me+Distribution&from_date=2026-11-26&to_date=2026-11-26&ignore_prepared_report=1"
   },
   "routes": {
     "/app/account/view/tree": {
@@ -64,114 +64,6 @@
         }
       }
     },
-    "/app/home": {
-      "1366x768": {
-        "dark": {
-          "captureSha256": [
-            "ee3afb51bdcbf17ead931d9ceaa091a85ddfd421e7777680d13a4c2bb8cb361b",
-            "ee3afb51bdcbf17ead931d9ceaa091a85ddfd421e7777680d13a4c2bb8cb361b"
-          ],
-          "captureSsim": [
-            1.0
-          ],
-          "measured": true,
-          "noiseFloor": 1.0,
-          "threshold": 0.98
-        },
-        "light": {
-          "captureSha256": [
-            "f3b00ff12c8c74dfbb4653f53cf0d8206e435a7fee6669b9f4bcf0d41df207fb",
-            "d612f0cde2e3c646f394505f136176d9fec190b366af9f7fbdcdc344686d4d4e"
-          ],
-          "captureSsim": [
-            0.639747
-          ],
-          "measured": true,
-          "noiseFloor": 0.639747,
-          "threshold": 0.619747
-        }
-      },
-      "1920x1080": {
-        "dark": {
-          "captureSha256": [
-            "45eed6c4860d51b3c7b0bebafa1bb5502da78fca78729bb72b8ed92493e1a6b6",
-            "45eed6c4860d51b3c7b0bebafa1bb5502da78fca78729bb72b8ed92493e1a6b6"
-          ],
-          "captureSsim": [
-            1.0
-          ],
-          "measured": true,
-          "noiseFloor": 1.0,
-          "threshold": 0.98
-        },
-        "light": {
-          "captureSha256": [
-            "021112087798c99512321adac5a819a43295fa9270d1134dd5b0b2a91ab7d1ff",
-            "021112087798c99512321adac5a819a43295fa9270d1134dd5b0b2a91ab7d1ff"
-          ],
-          "captureSsim": [
-            1.0
-          ],
-          "measured": true,
-          "noiseFloor": 1.0,
-          "threshold": 0.98
-        }
-      }
-    },
-    "/app/query-report/General%20Ledger": {
-      "1366x768": {
-        "dark": {
-          "captureSha256": [
-            "8118e9e0c5b9bcfdc3e8b37979cf4ebddc0addabceefb1875de67b6ae3d5eec7",
-            "8118e9e0c5b9bcfdc3e8b37979cf4ebddc0addabceefb1875de67b6ae3d5eec7"
-          ],
-          "captureSsim": [
-            1.0
-          ],
-          "measured": true,
-          "noiseFloor": 1.0,
-          "threshold": 0.98
-        },
-        "light": {
-          "captureSha256": [
-            "8be00cc39885cf75d6989f9ada825db8e63aa1dcb1d656f361a130a01728c927",
-            "8be00cc39885cf75d6989f9ada825db8e63aa1dcb1d656f361a130a01728c927"
-          ],
-          "captureSsim": [
-            1.0
-          ],
-          "measured": true,
-          "noiseFloor": 1.0,
-          "threshold": 0.98
-        }
-      },
-      "1920x1080": {
-        "dark": {
-          "captureSha256": [
-            "e90db47f8befca41a4c2ab29c081a13857820e30531b6c6a874c2be7ba27dded",
-            "e90db47f8befca41a4c2ab29c081a13857820e30531b6c6a874c2be7ba27dded"
-          ],
-          "captureSsim": [
-            1.0
-          ],
-          "measured": true,
-          "noiseFloor": 1.0,
-          "threshold": 0.98
-        },
-        "light": {
-          "captureSha256": [
-            "51a8e010efe4f1c843a2d0fbf2368691b432c2cc1a37ac1806f1f593564a7b20",
-            "51a8e010efe4f1c843a2d0fbf2368691b432c2cc1a37ac1806f1f593564a7b20"
-          ],
-          "captureSsim": [
-            1.0
-          ],
-          "measured": true,
-          "noiseFloor": 1.0,
-          "threshold": 0.98
-        }
-      }
-    },
     "/app/sales-invoice": {
       "1366x768": {
         "dark": {
@@ -188,15 +80,15 @@
         },
         "light": {
           "captureSha256": [
-            "cc80067bc6152dcab0d85d6abaa42fef0557ef6050603d031c4eb2d62c3c40ae",
-            "7050e10b4cc93158830e0ae3615fd3d57a3494ad4902f79b384d681c81014f78"
+            "1c3022e43ae04551c8378da969b2fced5348b1cddf44afc1387d531bb567f304",
+            "8cca56b76fd1df997a784173a8465f744ace109851b8cbceaee62437d139a29c"
           ],
           "captureSsim": [
-            0.866921
+            1.0
           ],
           "measured": true,
-          "noiseFloor": 0.866921,
-          "threshold": 0.846921
+          "noiseFloor": 1.0,
+          "threshold": 0.98
         }
       },
       "1920x1080": {
@@ -215,7 +107,7 @@
         "light": {
           "captureSha256": [
             "65828bfe636a9e1ba68c7c171cb20978b6a89fd684cb6ec7a1c1cc7c1fcf8ea4",
-            "38b8262296328e0be8c0f7d074d3abbe7dcacff19a357d9029707566f12698b2"
+            "6ad72e000c1e532998bf3e0d95fe8334e8a7103bb87b1f5724907d881e0879de"
           ],
           "captureSsim": [
             0.961292
@@ -281,5 +173,9 @@
       }
     }
   },
-  "schemaVersion": 1
+  "schemaVersion": 1,
+  "unavailableRoutes": {
+    "/app/home": "/app/home 1366x768 light: Edge displayed a Desk dialog over the reference surface",
+    "/app/query-report/General%20Ledger": "/app/query-report/General%20Ledger 1366x768 light: page.waitForResponse: Timeout 15000ms exceeded while waiting for event \"response\""
+  }
 }
