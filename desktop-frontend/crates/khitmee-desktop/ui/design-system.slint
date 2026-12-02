@@ -1045,6 +1045,15 @@ export struct ToastMessage {
     text: string,
 }
 
+export component DeskRequestProgress inherits Rectangle {
+    height: 2px;
+    horizontal-stretch: 1;
+    visible: Theme.erp-requests-in-flight > 0;
+    background: Theme.primary;
+    accessible-role: progress-indicator;
+    accessible-label: "Working";
+}
+
 export component DeskAlertHost inherits Rectangle {
     vertical-stretch: 1;
     horizontal-stretch: 1;

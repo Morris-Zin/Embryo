@@ -10,6 +10,7 @@ export struct DeskAlertRow {
 export global Theme {
     in-out property <bool> dark: false;
     in-out property <[DeskAlertRow]> desk-alerts;
+    in-out property <int> erp-requests-in-flight: 0;
     callback dismiss-desk-alert(int);
     callback pause-desk-alert(int, bool);
 
