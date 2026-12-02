@@ -399,6 +399,7 @@ export component AppWindow inherits Window {
     callback dashboard-refresh-clicked();
     callback dashboard-card-clicked(string);
     callback dashboard-chart-option-selected(string, bool, string);
+    callback dashboard-chart-range-selected(string, string, string);
     callback kanban-filter-changed(string, string);
     callback kanban-add-clicked(string);
     callback kanban-board-selected(string);
@@ -883,6 +884,7 @@ export component AppWindow inherits Window {
         refresh-clicked => { root.dashboard-refresh-clicked(); }
         card-clicked(name) => { root.dashboard-card-clicked(name); }
         chart-option-selected(name, timespan, value) => { root.dashboard-chart-option-selected(name, timespan, value); }
+        chart-range-selected(name, start, end) => { root.dashboard-chart-range-selected(name, start, end); }
     }
 
     if current-screen == 12: FrappeKanbanView {

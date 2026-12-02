@@ -1445,6 +1445,8 @@ pub fn sync_views_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
                 chart_type: c.chart_type.clone().into(),
                 timespan: c.timespan.clone().into(),
                 interval: c.interval.clone().into(),
+                from_date: c.from_date.clone().into(),
+                to_date: c.to_date.clone().into(),
                 subtitle: c.subtitle.clone().into(),
                 total_text: c.total_text.clone().into(),
                 points: slint_model(
@@ -3133,7 +3135,36 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut desk = desk.borrow_mut();
             let selection = desk.views.dashboard.chart_choices.entry(chart.to_string()).or_default();
-            if is_timespan { selection.0 = value.to_string(); } else { selection.1 = value.to_string(); }
+            if is_timespan {
+                selection.timespan = value.to_string();
+                if value == crate::frappe_views::dashboard::CUSTOM_DATE_RANGE {
+                    if let Some(card) = desk.views.dashboard.chart_cards.iter_mut().find(|card| card.name == chart.as_str()) {
+                        card.timespan = value.to_string();
+                    }
+                    sync_views_to_ui(&app, &desk);
+                    return;
+                }
+                selection.date_range = None;
+            } else {
+                selection.interval = value.to_string();
+            }
+            let route = desk.router.current().clone();
+            load_view_route(&app, &mut state.borrow_mut(), &mut desk, &route);
+        }
+    });
+    app.on_dashboard_chart_range_selected({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |chart, start, end| {
+            let app = app.unwrap();
+            let parse = |raw: &str| chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok();
+            let Some((start, end)) = parse(start.as_str()).zip(parse(end.as_str())) else { return };
+            if start > end { return; }
+            let mut desk = desk.borrow_mut();
+            let selection = desk.views.dashboard.chart_choices.entry(chart.to_string()).or_default();
+            selection.timespan = crate::frappe_views::dashboard::CUSTOM_DATE_RANGE.into();
+            selection.date_range = Some((start.to_string(), end.to_string()));
             let route = desk.router.current().clone();
             load_view_route(&app, &mut state.borrow_mut(), &mut desk, &route);
         }

@@ -46,9 +46,20 @@ pub struct ChartCardViewModel {
     pub chart_type: String,
     pub timespan: String,
     pub interval: String,
+    pub from_date: String,
+    pub to_date: String,
     pub subtitle: String,
     pub total_text: String,
     pub points: Vec<ChartPointViewModel>,
+}
+
+pub const CUSTOM_DATE_RANGE: &str = "Select Date Range";
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ChartTimeSettings {
+    pub timespan: String,
+    pub interval: String,
+    pub date_range: Option<(String, String)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -56,7 +67,7 @@ pub struct DashboardViewState {
     pub doctype: String,
     pub number_cards: Vec<NumberCardViewModel>,
     pub chart_cards: Vec<ChartCardViewModel>,
-    pub chart_choices: std::collections::HashMap<String, (String, String)>,
+    pub chart_choices: std::collections::HashMap<String, ChartTimeSettings>,
     pub status_message: String,
     pub loading: bool,
 }
@@ -165,7 +176,7 @@ impl DashboardViewState {
     pub fn load_from_erp(
         client: &ErpClient,
         doctype: &str,
-        chart_choices: std::collections::HashMap<String, (String, String)>,
+        chart_choices: std::collections::HashMap<String, ChartTimeSettings>,
     ) -> Result<Self, String> {
         let failed = |what: &str, err: String| {
             tidy_error(&format!("Failed to load {what} for {doctype}: {err}"))
@@ -226,20 +237,26 @@ impl DashboardViewState {
         for chart in &chart_docs {
             let name = text(chart, "name");
             let filters = merged_filters(chart, &context);
-            let (timespan, interval) = state.chart_choices.get(name)
-                .map(|(timespan, interval)| (timespan.as_str(), interval.as_str()))
-                .unwrap_or_default();
-            let override_value = |value: &str| (!value.is_empty()).then_some(value.to_owned());
-            let timespan = override_value(timespan);
-            let interval = override_value(interval);
+            let choice = state.chart_choices.get(name);
+            let interval = choice.map(|choice| choice.interval.as_str())
+                .filter(|interval| !interval.is_empty());
+            let timespan = choice.map(|choice| choice.timespan.as_str())
+                .filter(|timespan| !timespan.is_empty());
+            let range = choice.and_then(|choice| choice.date_range.as_ref());
+            let request_timespan = timespan.filter(|span| *span != CUSTOM_DATE_RANGE || range.is_some());
             let data = retry_when_busy(|| {
-                client.dashboard_chart_get_raw(name, Some(&filters), true, interval.as_deref(), timespan.as_deref(), None, None)
+                client.dashboard_chart_get_raw(name, Some(&filters), true, interval, request_timespan,
+                    range.map(|(start, _)| start.as_str()), range.map(|(_, end)| end.as_str()))
             })
             .map(|payload| parse_dashboard_chart_response(name, text(chart, "type"), &payload));
             let currency = is_currency_field(&meta, doctype, text(chart, "value_based_on"));
             let mut vm = build_chart_card_vm(chart, data.as_ref().ok(), currency, &defaults);
-            if let Some(value) = timespan { vm.timespan = value; }
-            if let Some(value) = interval { vm.interval = value; }
+            if let Some(value) = timespan { vm.timespan = value.to_owned(); }
+            if let Some(value) = interval { vm.interval = value.to_owned(); }
+            if let Some((start, end)) = range {
+                vm.from_date = start.clone();
+                vm.to_date = end.clone();
+            }
             if let Err(err) = data {
                 vm.subtitle = tidy_error(&format!("Could not load: {err}"));
             }
@@ -466,6 +483,8 @@ pub fn build_chart_card_vm(
         chart_type: chart_type.clone(),
         timespan: text(chart, "timespan").to_owned(),
         interval: text(chart, "time_interval").to_owned(),
+        from_date: text(chart, "from_date").to_owned(),
+        to_date: text(chart, "to_date").to_owned(),
         subtitle: "Last synced just now".to_owned(),
         total_text: if timeseries {
             format!(

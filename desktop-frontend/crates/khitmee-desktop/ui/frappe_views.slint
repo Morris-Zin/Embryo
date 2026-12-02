@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Button, EmptyState, IconButton, TextInput, Skeleton } from "design-system.slint";
+import { Button, DateInput, EmptyState, IconButton, TextInput, Skeleton } from "design-system.slint";
 import { FrappeDockItem, FrappeNavItem } from "frappe.slint";
 
 // Centralized visual tokens for Dashboard, Kanban, Calendar, and Print Preview views.
@@ -57,6 +57,8 @@ export struct FrappeChartCard {
     name: string,
     timespan: string,
     interval: string,
+    from-date: string,
+    to-date: string,
     title: string,
     chart-type: string,
     subtitle: string,
@@ -527,6 +529,9 @@ component PiePlot inherits Rectangle {
 component ChartTile inherits Rectangle {
     in property <FrappeChartCard> card;
     callback option-selected(bool, string);
+    callback range-selected(string, string);
+    property <bool> custom-range: root.card.timespan == "Select Date Range";
+    property <length> plot-top: root.custom-range ? 130px : 94px;
     property <bool> cartesian: root.card.chart-type == "Bar" || root.card.chart-type == "Line";
     border-radius: Theme.radius-xl;
     border-width: 1px;
@@ -568,11 +573,11 @@ component ChartTile inherits Rectangle {
         height: 30px;
         spacing: Theme.spacing-2;
         MenuButton {
-            width: 120px;
+            width: 148px;
             text: root.card.timespan == "" ? "Timespan" : root.card.timespan;
             accessible-name: "Chart timespan";
             selected: root.card.timespan;
-            items: ["Last Year", "Last Quarter", "Last Month", "Last Week"];
+            items: ["Select Date Range", "Last Year", "Last Quarter", "Last Month", "Last Week"];
             picked(index, value) => { root.option-selected(true, value); }
         }
         MenuButton {
@@ -584,25 +589,48 @@ component ChartTile inherits Rectangle {
             picked(index, value) => { root.option-selected(false, value); }
         }
     }
+    if root.custom-range: HorizontalLayout {
+        x: Theme.spacing-4;
+        y: 92px;
+        width: parent.width - 2 * Theme.spacing-4;
+        height: 30px;
+        spacing: Theme.spacing-2;
+        from-date := DateInput {
+            width: 112px;
+            text: root.card.from-date;
+            accessible-name: "From date";
+        }
+        to-date := DateInput {
+            width: 112px;
+            text: root.card.to-date;
+            accessible-name: "To date";
+        }
+        Button {
+            text: "Apply";
+            size: "sm";
+            enabled: from-date.text != "" && to-date.text != "";
+            clicked => { root.range-selected(from-date.text, to-date.text); }
+        }
+    }
     if root.card.points.length == 0: ViewLabel {
-        y: 94px;
-        height: parent.height - 110px;
+        y: root.plot-top;
+        height: parent.height - root.plot-top - 16px;
         text: "No Data";
         color: Theme.text-subtle;
         horizontal-alignment: center;
     }
     if root.card.points.length > 0 && root.cartesian: BarLinePlot {
         x: Theme.spacing-3;
-        y: 94px;
+        y: root.plot-top;
         width: parent.width - Theme.spacing-5;
-        height: parent.height - 106px;
+        height: parent.height - root.plot-top - 12px;
         card: root.card;
     }
     if root.card.points.length > 0 && !root.cartesian: PiePlot {
         x: Theme.spacing-4;
-        y: 98px;
+        y: root.plot-top + 4px;
         width: parent.width - Theme.spacing-6;
-        height: parent.height - 114px;
+        height: parent.height - root.plot-top - 20px;
         card: root.card;
     }
 }
@@ -623,6 +651,7 @@ export component FrappeDashboardView inherits Rectangle {
     callback refresh-clicked();
     callback card-clicked(string);
     callback chart-option-selected(string, bool, string);
+    callback chart-range-selected(string, string, string);
 
     background: Theme.surface;
 
@@ -694,6 +723,7 @@ export component FrappeDashboardView inherits Rectangle {
                     height: body.chart-height;
                     card: chart;
                     option-selected(timespan, value) => { root.chart-option-selected(chart.name, timespan, value); }
+                    range-selected(start, end) => { root.chart-range-selected(chart.name, start, end); }
                 }
             }
         }
