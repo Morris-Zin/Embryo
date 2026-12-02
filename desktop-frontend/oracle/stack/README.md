@@ -74,3 +74,19 @@ and 59.24% aggregate CPU across the eight running services. In that sample,
 the backend used 473 MiB and 23.12% CPU, and MariaDB used 379 MiB and
 23.33% CPU. Docker reports 100% CPU per logical core. WSL had 3,735 MiB
 RAM available.
+
+## Benchmark limit restored
+
+After the live oracle checks passed on 2026-12-02, the running benchmark
+backend was restored from 384 MiB to 224 MiB for both Docker memory and
+memory-plus-swap.
+
+```powershell
+wsl -d KhitmeeERPNext -- docker update --memory 224m --memory-swap 224m khitmee-perf-backend-1
+```
+
+Docker reported 234,881,024 bytes for both limits. The backend cgroup
+reported `memory.max=234881024` and `memory.swap.max=0`. Container
+`a746a3be5de0` kept its original start time
+`2026-12-02T00:42:24.978932577Z`, stayed running, and its OOM-kill
+counter remained at 67.
