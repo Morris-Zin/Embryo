@@ -3,8 +3,8 @@ pub mod format;
 
 use self::export::{default_export_dir, export_report_to_dir, ExportFormat, ExportOutcome};
 use self::format::{
-    format_cell_value, format_summary_value, normalize_indicator, strip_html_tags, value_as_f64,
-    value_to_text,
+    format_cell_value, format_row_cell_value, format_summary_value, normalize_indicator, strip_html_tags,
+    value_as_f64, value_to_text,
 };
 use chrono::{Datelike, Local, NaiveDate};
 use khitmee_erp::report::{
@@ -725,7 +725,7 @@ impl ReportController {
             });
             for (col_idx, col) in result.columns.iter().enumerate() {
                 let raw_val = row.values.get(col_idx).unwrap_or(&Value::Null);
-                let text = format_cell_value(raw_val, col, &self.state.default_currency);
+                let text = format_row_cell_value(raw_val, col, &row.values, &result.columns, &self.state.default_currency);
                 let is_link = col.fieldtype == "Link" && !col.options.is_empty() && !text.is_empty();
                 let link_name = if is_link { text.clone() } else { String::new() };
                 cells.push(GridCellDto {
@@ -753,7 +753,7 @@ impl ReportController {
         };
 
         let meta_subtitle = match result.execution_time {
-            Some(secs) => format!("{} rows · {:.2}s", body_rows.len(), secs),
+            Some(secs) => format!("{} rows Â· {:.2}s", body_rows.len(), secs),
             None => format!("{} rows", body_rows.len()),
         };
 
@@ -787,7 +787,7 @@ fn project_explicit_total_row(
         .enumerate()
         .map(|(col_idx, col)| {
             let raw_val = row.values.get(col_idx).unwrap_or(&Value::Null);
-            let mut text = format_cell_value(raw_val, col, default_currency);
+            let mut text = format_row_cell_value(raw_val, col, &row.values, columns, default_currency);
             if col_idx == 0 && text.trim().is_empty() {
                 text = "Total".to_owned();
             }

@@ -10,12 +10,11 @@ pub fn format_cell_value(value: &Value, column: &ReportColumn, default_currency:
     match column.fieldtype.as_str() {
         "Currency" => {
             if let Some(num) = value_as_f64(value) {
-                let currency = if column.options.is_empty() || column.options.eq_ignore_ascii_case("currency") {
-                    default_currency
-                } else {
-                    &column.options
-                };
-                format_site_currency(num, Some(currency), &site_sysdefaults())
+                format_site_currency(
+                    num,
+                    Some(&static_currency_or_default(&column.options, default_currency)),
+                    &site_sysdefaults(),
+                )
             } else {
                 strip_html_tags(&value_to_text(value))
             }
@@ -50,10 +49,47 @@ pub fn format_cell_value(value: &Value, column: &ReportColumn, default_currency:
                 Value::String(s) => matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"),
                 _ => false,
             };
-            if checked { "✓".to_owned() } else { String::new() }
+            if checked { "âœ“".to_owned() } else { String::new() }
         }
         _ => strip_html_tags(&value_to_text(value)),
     }
+}
+
+
+fn static_currency_or_default(options: &str, default_currency: &str) -> String {
+    let options = options.trim();
+    if options.is_empty() || options.eq_ignore_ascii_case("currency") || options.chars().any(|ch| ch.is_ascii_lowercase()) {
+        default_currency.to_owned()
+    } else {
+        options.to_owned()
+    }
+}
+
+/// Formats a cell while resolving dynamic Frappe currency references such as
+/// `options: "presentation_currency"` against the column values in the same row.
+pub fn format_row_cell_value(
+    value: &Value,
+    column: &ReportColumn,
+    row_values: &[Value],
+    columns: &[ReportColumn],
+    default_currency: &str,
+) -> String {
+    if column.fieldtype != "Currency" {
+        return format_cell_value(value, column, default_currency);
+    }
+    let Some(num) = value_as_f64(value) else {
+        return if value.is_null() { String::new() } else { strip_html_tags(&value_to_text(value)) };
+    };
+    let options = column.options.trim();
+    let mut currency = static_currency_or_default(options, default_currency);
+    if !options.is_empty() && !options.eq_ignore_ascii_case("currency") {
+        if let Some(currency_idx) = columns.iter().position(|col| col.fieldname == options) {
+            if let Some(row_currency) = row_values.get(currency_idx).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()) {
+                currency = row_currency.to_owned();
+            }
+        }
+    }
+    format_site_currency(num, Some(&currency), &site_sysdefaults())
 }
 
 /// Formats a `ReportSummaryItem` value for KPI summary card display.
@@ -170,6 +206,31 @@ pub fn value_to_text(value: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn resolves_dynamic_row_currency_instead_of_printing_fieldname() {
+        let cols = vec![
+            ReportColumn {
+                fieldname: "debit".to_owned(),
+                label: "Debit".to_owned(),
+                fieldtype: "Currency".to_owned(),
+                options: "presentation_currency".to_owned(),
+                width: 120.0,
+                hidden: false,
+            },
+            ReportColumn {
+                fieldname: "presentation_currency".to_owned(),
+                label: "Currency".to_owned(),
+                fieldtype: "Data".to_owned(),
+                options: String::new(),
+                width: 80.0,
+                hidden: true,
+            },
+        ];
+        let row = vec![json!(200.0), json!("USD")];
+        assert_eq!(format_row_cell_value(&row[0], &cols[0], &row, &cols, "MMK"), "USD 200.00");
+        assert_eq!(format_cell_value(&row[0], &cols[0], "MMK"), "MMK 200.00");
+    }
 
     #[test]
     fn formats_currency_float_int_percent_and_html() {
