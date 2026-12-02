@@ -46,9 +46,13 @@ export async function withDesk(evidence, envFile, run) {
       const response = await retryLimited(() => context.request.get(endpoint + 'frappe.auth.get_logged_user', {
         timeout, maxRedirects: 0,
       }));
-      const verified = response.ok() && (await response.json()).message?.toLowerCase() === user.toLowerCase();
-      await response.dispose();
-      return verified;
+      try {
+        if (response.status() === 401 || response.status() === 403) return false;
+        if (!response.ok()) throw new Error('Desk identity returned HTTP ' + response.status());
+        return (await response.json()).message?.toLowerCase() === user.toLowerCase();
+      } finally {
+        await response.dispose();
+      }
     };
     if (!storage || !(await identity())) {
       // Never let a login POST reach Playwright output, tracing or committed evidence.

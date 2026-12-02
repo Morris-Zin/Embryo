@@ -61,6 +61,93 @@ async function restoreField(page, name, prior) {
   }, { name, prior });
 }
 
+async function revealDisplayField(page, name) {
+  return page.evaluate((key) => {
+    const control = cur_frm.fields_dict[key];
+    if (!control || !cur_frm.is_new()) return false;
+    const { doc } = cur_frm;
+    const previous = {
+      value: doc[key] ?? null, hidden: control.df.hidden ?? 0,
+      hiddenDueToDependency: control.df.hidden_due_to_dependency ?? 0,
+    };
+    const tab = control.$wrapper?.closest('.tab-pane').get(0);
+    if (tab?.id) {
+      const link = cur_frm.layout.wrapper.find('a[data-toggle=tab], a[data-bs-toggle=tab]').toArray()
+        .find((item) => item.getAttribute('href') === '#' + tab.id);
+      link?.click();
+    }
+    control.df.hidden = 0;
+    control.df.hidden_due_to_dependency = 0;
+    if (control.df.fieldtype === 'Read Only' && !doc[key]) doc[key] = 'Reference value';
+    control.refresh();
+    return previous;
+  }, name);
+}
+
+async function restoreDisplayField(page, name, previous) {
+  await page.evaluate(({ name, previous }) => {
+    const control = cur_frm.fields_dict[name];
+    cur_frm.doc[name] = previous.value;
+    control.df.hidden = previous.hidden;
+    control.df.hidden_due_to_dependency = previous.hiddenDueToDependency;
+    control.refresh();
+  }, { name, previous });
+}
+
+async function sampleDisabledAttribute(page, element, theme, id, source) {
+  const input = locator(element, 'input:enabled, select:enabled, textarea:enabled, button:enabled');
+  if (!(await input.count())) return;
+  // A handle anchors the same element after the :enabled selector stops matching.
+  const node = await input.elementHandle();
+  await node.evaluate((item) => { item.disabled = true; });
+  try {
+    await runStates(page, element, theme, id, { ...source, interaction: 'native disabled property' }, ['disabled'], true);
+  } finally {
+    await node.evaluate((item) => { item.disabled = false; });
+    await node.dispose();
+  }
+}
+
+async function captureField(page, element, id, candidate, source, structural) {
+  const interactive = !structural && !['html', 'table-grid', 'read-only'].includes(id);
+  const defaultStates = interactive || id === 'tab-break' ? ['default', 'hover', 'focus'] : ['default'];
+  for (const theme of themes) {
+    await setDeskTheme(page, theme);
+    await runStates(page, element, theme, id, source, defaultStates, !structural);
+    if (id === 'read-only') {
+      await runStates(page, element, theme, id, { ...source, interaction: 'read-only DocField' }, ['disabled'], true);
+    }
+    if (!interactive) continue;
+    for (const state of ['disabled', 'required']) {
+      if (state === 'required' && id === 'field-button') continue;
+      const prior = await activateFieldState(page, candidate.name, state);
+      if (!prior) continue;
+      try {
+        if (await element.count()) {
+          await runStates(page, element, theme, id, {
+            ...source, interaction: 'local ' + (state === 'required' ? 'reqd' : 'read_only') + ' metadata',
+          }, [state], true);
+        }
+      } finally {
+        await restoreField(page, candidate.name, prior);
+      }
+    }
+    if (!captures[theme][id]?.disabled) await sampleDisabledAttribute(page, element, theme, id, source);
+    if (id === 'check') {
+      const check = element.locator('input[type=checkbox]').first();
+      if (await check.count()) {
+        const initial = await check.isChecked();
+        await check.evaluate((node) => { node.checked = true; });
+        try {
+          await runStates(page, element, theme, id, { ...source, interaction: 'native checked property' }, ['checked'], true);
+        } finally {
+          await check.evaluate((node, value) => { node.checked = value; }, initial);
+        }
+      }
+    }
+  }
+}
+
 async function captureFields(page) {
   for (const doctype of forms) {
     const pending = Object.values(inventory.fields).filter((id) =>
@@ -76,9 +163,12 @@ async function captureFields(page) {
     }
     for (const [type, id] of Object.entries(inventory.fields)) {
       if (!pending.includes(id)) continue;
-      const candidates = catalog.filter((row) => row.type === type && !row.hidden);
-      const candidate = candidates.find((row) => row.visible && !row.readOnly) ??
-        candidates.find((row) => row.visible) ?? (type.endsWith('Break') ? candidates[0] : null);
+      const candidates = catalog.filter((row) => row.type === type);
+      const safeToReveal = ['attach', 'percent', 'read-only'].includes(id);
+      const editable = !['html', 'table-grid', 'read-only'].includes(id) && !type.endsWith('Break');
+      const candidate = (editable ? candidates.find((row) => row.editable && !row.readOnly) :
+        candidates.find((row) => row.visible)) ??
+        (safeToReveal || type.endsWith('Break') ? candidates.find((row) => !row.hidden) ?? candidates[0] : null);
       if (!candidate) continue;
       const selectors = {
         'section-break': '.form-section[data-fieldname], .section-head',
@@ -87,56 +177,31 @@ async function captureFields(page) {
       };
       const selector = selectors[id] ?? '.frappe-control[data-fieldname="' + candidate.name + '"]';
       const element = locator(page, selector);
-      if (!(await element.count())) continue;
       const structural = Boolean(selectors[id]);
+      const prior = safeToReveal && !(await element.count()) ? await revealDisplayField(page, candidate.name) : null;
       const source = {
         view: 'form', doctype, fieldType: type, selector,
         ...(structural ? {} : { fieldName: candidate.name }),
+        ...(prior ? { setup: 'locally revealed DocField on unsaved form' } : {}),
       };
-      const interactive = !structural && !['html', 'table-grid', 'read-only'].includes(id);
-      const defaultStates = interactive || id === 'tab-break' ? ['default', 'hover', 'focus'] : ['default'];
-      for (const theme of themes) {
-        await setDeskTheme(page, theme);
-        await runStates(page, element, theme, id, source, defaultStates, !structural);
-        if (!interactive) continue;
-        for (const state of ['disabled', 'required']) {
-          if (state === 'required' && id === 'field-button') continue;
-          const prior = await activateFieldState(page, candidate.name, state);
-          if (!prior) continue;
-          try {
-            if (await element.count()) {
-              await runStates(page, element, theme, id, {
-                ...source, interaction: 'local ' + (state === 'required' ? 'reqd' : 'read_only') + ' metadata',
-              }, [state], true);
-            }
-          } finally {
-            await restoreField(page, candidate.name, prior);
-          }
-        }
-        if (id === 'check') {
-          const check = element.locator('input[type=checkbox]').first();
-          if (await check.count()) {
-            const initial = await check.isChecked();
-            await check.evaluate((node) => { node.checked = true; });
-            try {
-              await runStates(page, element, theme, id, { ...source, interaction: 'native checked property' }, ['checked'], true);
-            } finally {
-              await check.evaluate((node, value) => { node.checked = value; }, initial);
-            }
-          }
-        }
+      try {
+        if (!(await element.count())) continue;
+        await captureField(page, element, id, candidate, source, structural);
+      } finally {
+        if (prior) await restoreDisplayField(page, candidate.name, prior);
       }
       console.log(doctype + ' ' + id);
     }
   }
 }
 
-async function captureChrome(page, group) {
-  for (const [id, [view, selector]] of Object.entries(inventory.chrome)) {
-    if (!wanted(id) || view !== group) continue;
+async function captureChrome(page, group, fallbacks = {}) {
+  for (const [id, [view, primarySelector]] of Object.entries(inventory.chrome)) {
+    if (!wanted(id) || (view !== group && !fallbacks[id])) continue;
+    const selector = fallbacks[id] || primarySelector;
     const element = locator(page, selector);
     if (!(await element.count())) continue;
-    const source = { view, selector };
+    const source = { view: group, selector };
     const states = ['default', 'hover'];
     if (['sidebar-item', 'breadcrumb', 'primary-button', 'secondary-button', 'ghost-button'].includes(id)) states.push('focus');
     for (const theme of themes) {
@@ -187,20 +252,29 @@ async function capture(page) {
     await page.evaluate(() => frappe.hide_msgprint());
   }
   if (wanted('alert-toast')) {
-    await page.evaluate(() => frappe.show_alert({ message: 'Reference alert', indicator: 'green' }, 30));
+    await page.evaluate(() => { frappe.show_alert({ message: 'Reference alert', indicator: 'green' }, 30); });
     await locator(page, inventory.chrome['alert-toast'][1]).waitFor({ timeout: 5000 }).catch(() => {});
     await captureChrome(page, 'toast');
-    await page.evaluate(() => document.querySelectorAll('.desk-alert').forEach((item) => item.remove()));
+    await page.evaluate((selector) => document.querySelectorAll(selector).forEach((item) => item.remove()),
+      inventory.chrome['alert-toast'][1]);
   }
   const documentName = await row.getAttribute('data-name');
   await route(page, 'Form', 'Sales Invoice', documentName);
   await locator(page, '.form-layout').waitFor();
-  await captureChrome(page, 'document');
+  const fallbackChrome = {
+    breadcrumb: '.page-head a.es-breadcrumbs__item, .page-head .navbar-breadcrumbs li, #navbar-breadcrumbs a',
+    'secondary-button': '.page-actions .secondary-action, .page-actions .btn-default:not(.menu-btn-group *)',
+  };
+  await captureChrome(page, 'document', Object.fromEntries(Object.entries(fallbackChrome).filter(
+    ([name]) => !captures.light[name]?.default)));
   await captureFields(page);
   for (const theme of themes) {
     const file = path.join(evidence, theme + '-samples.json');
     const prior = only ? await fs.readFile(file, 'utf8').then(JSON.parse, () => ({})) : {};
-    await fs.writeFile(file, JSON.stringify({ ...prior, ...captures[theme] }));
+    for (const [name, states] of Object.entries(captures[theme])) {
+      if (Object.keys(states).length) prior[name] = { ...prior[name], ...states };
+    }
+    await fs.writeFile(file, JSON.stringify(prior));
   }
 }
 

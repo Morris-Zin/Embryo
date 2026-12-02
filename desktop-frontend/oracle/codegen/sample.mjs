@@ -23,8 +23,8 @@ export async function captureTokens(page, evidence, theme) {
 }
 
 export const inputSelector = [
-  'input:not([type=hidden])', 'textarea', 'select', '[contenteditable=true]',
-  '.ace_editor', 'button', '.control-value .like-disabled-input',
+  'input:not([type=hidden]):not(.ace_text-input)', 'textarea:not(.ace_text-input)', 'select', '[contenteditable=true]',
+  '.ace_editor', 'button', '.control-value .like-disabled-input', '.control-value',
 ].join(', ');
 
 export async function sample(page, element, evidence, id, state, provenance, field) {
@@ -34,10 +34,14 @@ export async function sample(page, element, evidence, id, state, provenance, fie
   const target = field ? element.locator(inputSelector).filter({ visible: true }).first() : element;
   const hasTarget = Boolean(await target.count());
   if (state === 'hover') {
-    await (hasTarget ? target : element).hover({ timeout: 2500 });
+    await (hasTarget ? target : element).hover({ timeout: 2500, force: true });
+    if (!(await element.evaluate((node) => node.matches(':hover')))) return null;
   }
   if (state === 'focus') {
-    const focus = hasTarget ? target : element;
+    const descendants = element.locator('a[href], button, input, [tabindex="0"], .ace_text-input')
+      .filter({ visible: true }).first();
+    const focus = field && hasTarget && await target.evaluate((node) => node.matches('input, select, textarea, button, [contenteditable=true]'))
+      ? target : await descendants.count() ? descendants : element;
     await focus.focus({ timeout: 2500 });
     if (!(await element.evaluate((node) => node.contains(document.activeElement)))) return null;
   }
@@ -62,7 +66,10 @@ export async function sample(page, element, evidence, id, state, provenance, fie
     };
     const rect = node.getBoundingClientRect();
     const input = field && [...node.querySelectorAll(inputSelector)].find(visible);
-    const label = field && [...node.querySelectorAll('.control-label, .section-head, .grid-heading')].find(visible);
+    const label = field && [...node.querySelectorAll('.control-label, .section-head, .grid-heading, .label-area')].find(visible);
+    const offset = (item) => item ? {
+      x: item.getBoundingClientRect().x - rect.x, y: item.getBoundingClientRect().y - rect.y,
+    } : null;
     let ancestor = node.parentElement;
     const surface = [];
     while (ancestor) {
@@ -74,9 +81,7 @@ export async function sample(page, element, evidence, id, state, provenance, fie
     return {
       kind: node.tagName.toLowerCase(),
       box: box(node), input: input ? box(input) : null, label: label ? box(label) : null,
-      inputOffset: input ? {
-        x: input.getBoundingClientRect().x - rect.x, y: input.getBoundingClientRect().y - rect.y,
-      } : null,
+      inputOffset: offset(input), labelOffset: offset(label),
       labelGap: input && label ? input.getBoundingClientRect().top - label.getBoundingClientRect().bottom : null,
       icons: icons.map((icon) => geometry({
         x: icon.getBoundingClientRect().x - rect.x, y: icon.getBoundingClientRect().y - rect.y,
@@ -86,6 +91,7 @@ export async function sample(page, element, evidence, id, state, provenance, fie
       preview: {
         text: input ? (input.selectedOptions?.[0]?.textContent ?? input.value ?? text(input)) : text(node),
         label: text(label), placeholder: input?.placeholder ?? '', checked: input?.checked ?? false,
+        readOnly: Boolean(input?.matches(':disabled, [readonly], .control-value, .like-disabled-input')),
       },
     };
   }, { inputSelector, field });

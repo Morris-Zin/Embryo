@@ -23,7 +23,7 @@ STYLE_TYPES = {
     **dict.fromkeys((
         "outer-width", "outer-height", "inner-width", "inner-height", "input-x", "input-y",
         "left", "top", "right", "bottom", "radius-tl", "radius-tr", "radius-br", "radius-bl",
-        "stroke-width", "shadow-x", "shadow-y", "shadow-blur", "font-size", "letter-spacing",
+        "stroke-width", "shadow-x", "shadow-y", "shadow-blur", "shadow-spread", "font-size", "letter-spacing",
         "label-x", "label-y", "label-height", "label-size", "icon-size",
     ), "length"),
     **dict.fromkeys(("fill", "stroke", "ink", "shadow", "label-color"), "color"),
@@ -75,12 +75,18 @@ def palette(spec: dict) -> dict:
     }
 
 
-def shadow(css: str) -> tuple[str, float, float, float]:
-    first = re.match(r"^(rgba?\([^)]+\)) (-?[\d.]+px) (-?[\d.]+px) ([\d.]+px)(?: [\d.]+px)?(?![^,]*inset)", css)
+def native_font(name: str) -> str:
+    # Desk aliases its bundled Inter variable font in CSS. The desktop's
+    # shipped Inter files use the family name from the font metadata.
+    return {"InterVariable": "Inter", "system-ui": "", "-apple-system": ""}.get(name, name)
+
+
+def shadow(css: str) -> tuple[str, float, float, float, float]:
+    first = re.match(r"^(rgba?\([^)]+\)) (-?[\d.]+px) (-?[\d.]+px) ([\d.]+px)(?: (-?[\d.]+px))?(?=,|$)", css)
     if first:
-        paint, x, y, blur = first.groups()
-        return color(paint), pixels(x), pixels(y), pixels(blur)
-    return "#00000000", 0, 0, 0
+        paint, x, y, blur, spread = first.groups()
+        return color(paint), pixels(x), pixels(y), pixels(blur), pixels(spread or "0")
+    return "#00000000", 0, 0, 0, 0
 
 
 def style(sample: dict | None, tokens: dict, name: str) -> dict:
@@ -99,7 +105,8 @@ def style(sample: dict | None, tokens: dict, name: str) -> dict:
     top, right, bottom, left = box["padding"]
     border_width, _, border_color = max(box["border"], key=lambda side: side[0])
     radii = [min(corner) for corner in box["radius"]]
-    shadow_color, shadow_x, shadow_y, shadow_blur = shadow(box["shadow"])
+    shadow_color, shadow_x, shadow_y, shadow_blur, shadow_spread = shadow(box["shadow"])
+    label_x, label_y = sample.get("labelOffset") or (label["rect"][:2] if label else [0, 0])
     return {
         "outer-width": outer["rect"][2], "outer-height": outer["rect"][3],
         "inner-width": box["rect"][2], "inner-height": box["rect"][3],
@@ -111,11 +118,12 @@ def style(sample: dict | None, tokens: dict, name: str) -> dict:
         "stroke-width": border_width, "opacity": box["opacity"],
         "fill": box["background"], "stroke": border_color, "ink": box["foreground"],
         "shadow": shadow_color, "shadow-x": shadow_x, "shadow-y": shadow_y, "shadow-blur": shadow_blur,
-        "font": box["font"][0], "font-size": box["fontSize"] or tokens["font-size"],
+        "shadow-spread": shadow_spread,
+        "font": native_font(box["font"][0]), "font-size": box["fontSize"] or tokens["font-size"],
         "font-weight": box["fontWeight"], "letter-spacing": box["letterSpacing"] or 0,
-        "align": box["align"], "label-x": label["rect"][0] if label else 0,
-        "label-y": label["rect"][1] if label else 0, "label-height": label["rect"][3] if label else 0,
-        "label-font": label_style["font"][0], "label-size": label_style["fontSize"] or tokens["font-size"],
+        "align": box["align"], "label-x": label_x,
+        "label-y": label_y, "label-height": label["rect"][3] if label else 0,
+        "label-font": native_font(label_style["font"][0]), "label-size": label_style["fontSize"] or tokens["font-size"],
         "label-color": label_style["foreground"], "label-weight": label_style["fontWeight"],
         "icon-size": min(20, sample["icons"][0][2]) if sample.get("icons") else 0,
     }
@@ -183,7 +191,7 @@ def component_name(name: str) -> str:
 
 
 def source_for(name: str, template: str) -> str:
-    if name == "check":
+    if name in ("check", "field-button"):
         return ""
     parent = "DeskButton" if name in BUTTONS else "DeskSurface" if template == "chrome" else "DeskField"
     settings = [f'kind: "{name}";']
@@ -225,6 +233,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--specs", type=Path, default=HERE / "specs")
     parser.add_argument("--out", type=Path, default=GENERATED)
-    parser.add_argument("--tuning", type=Path, default=None)
+    parser.add_argument("--tuning", type=Path, default=(HERE / "tuning.json") if (HERE / "tuning.json").exists() else None)
     args = parser.parse_args()
     generate(args.specs, args.out, args.tuning)

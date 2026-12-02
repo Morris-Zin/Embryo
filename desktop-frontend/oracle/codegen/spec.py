@@ -16,7 +16,7 @@ INVENTORY = json.loads((HERE / "inventory.json").read_text(encoding="utf-8"))
 STATES = tuple(INVENTORY["states"])
 
 sys.path.insert(0, str(FRONTEND / "tools"))
-from extract_design_tokens import css_color_to_hex, extract  # noqa: E402
+from extract_design_tokens import css_color_to_hex, extract
 
 
 def read_json(path: Path):
@@ -102,6 +102,7 @@ def normalize_sample(raw: dict) -> dict:
         "tag": raw["kind"], "source": raw["provenance"],
         "box": normalize_box(raw["box"]), "input": normalize_box(raw["input"]),
         "label": normalize_box(raw["label"]), "inputOffset": geometry(raw["inputOffset"]),
+        "labelOffset": geometry(raw.get("labelOffset")),
         "labelGap": number(raw["labelGap"]) if raw["labelGap"] is not None else None,
         "icons": [geometry(icon) for icon in raw["icons"]],
         "surfaces": [color(paint) for paint in raw["surface"] if color(paint) != "#00000000"],
@@ -140,7 +141,20 @@ def main() -> None:
     parser.add_argument("--specs", type=Path, default=HERE / "specs")
     args = parser.parse_args()
     for theme in THEMES:
-        write_json(args.specs / f"{theme}.json", normalize_theme(args.evidence, theme))
+        spec = normalize_theme(args.evidence, theme)
+        components = spec.pop("components")
+        spec["components"] = {}
+        # Keep one sample per line while retaining readable theme and component keys.
+        header = json.dumps(spec, ensure_ascii=False, indent=2)[:-4] + "{\n"
+        blocks = []
+        for key, states in components.items():
+            rows = ",\n".join(f"      {json.dumps(state)}: " +
+                              json.dumps(sample, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+                              for state, sample in states.items())
+            blocks.append(f"    {json.dumps(key)}: " + ("{\n" + rows + "\n    }" if rows else "{}"))
+        args.specs.mkdir(parents=True, exist_ok=True)
+        (args.specs / f"{theme}.json").write_text(header + ",\n".join(blocks) + "\n  }\n}\n",
+                                                 encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":
