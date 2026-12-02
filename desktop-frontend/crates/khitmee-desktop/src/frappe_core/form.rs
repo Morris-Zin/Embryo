@@ -1,6 +1,8 @@
 // Khitmee Desktop native Frappe rendering engine.
 #![allow(unused_imports, dead_code)]
 use crate::*;
+use crate::frappe_write::ConfirmActionKind;
+use crate::runtime::services::alerts::show_alert;
 #[cfg(feature = "encrypted-catalog")]
 use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
 use khitmee_catalog::{CatalogIndex, CatalogItem};
@@ -1357,9 +1359,9 @@ fn form_document_for_save(
 pub(crate) fn save_frappe_form(
     app: &AppWindow,
     state: &mut PilotState,
-    desk: &FullDeskControllers,
+    desk: &mut FullDeskControllers,
 ) {
-    if app.get_frappe_form_busy() {
+    if app.get_frappe_form_busy() || desk.write.state.confirm_dialog.open {
         return;
     }
     let doctype = active_frappe_doctype(state).to_owned();
@@ -1367,7 +1369,11 @@ pub(crate) fn save_frappe_form(
     let action = app.get_frappe_primary_action_text();
     let (action, confirmation) = match action.as_str() {
         "Submit" => ("Submit", "Submitted"),
-        "Cancel" => ("Cancel", "Cancelled"),
+        "Cancel" => {
+            desk.write.request_confirm(ConfirmActionKind::Cancel, &doctype, &name);
+            crate::frappe_core::integration::sync_write_dialogs_to_ui(app, desk);
+            return;
+        }
         _ => ("Save", "Saved"),
     };
     let dirty = state.frappe_form_dirty;
@@ -1377,6 +1383,7 @@ pub(crate) fn save_frappe_form(
     }
     let Some(client) = state.erp_client.clone() else {
         show_frappe_form_error(app, action, "ERP login failed.");
+        show_alert("Sign in to save the document", "red");
         return;
     };
     let current = state.frappe_current_document_payload.clone();
@@ -1395,9 +1402,7 @@ pub(crate) fn save_frappe_form(
                 }
             }
             let saved = khitmee_erp::views::retry_when_busy(|| {
-                if action == "Cancel" {
-                    client.cancel_document(&doctype, &name)
-                } else if new_document {
+                if new_document {
                     client.save_new_doc(&doc)
                 } else {
                     client.savedocs(&doc, action)
@@ -1424,8 +1429,12 @@ pub(crate) fn save_frappe_form(
                 let saved = form_document_matches(&saved, &doctype, &name).then_some(saved);
                 refresh_frappe_form_with_document(app, state, &name, saved);
                 app.set_frappe_banner_text(confirmation.into());
+                show_alert(confirmation, "green");
             }
-            Err(message) => show_frappe_form_error(app, action, &message),
+            Err(message) => {
+                show_frappe_form_error(app, action, &message);
+                show_alert(message, "red");
+            }
         },
     );
 }

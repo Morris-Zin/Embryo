@@ -5,7 +5,8 @@ import "fonts/Inter-500.ttf";
 import "fonts/Inter-600.ttf";
 import "fonts/Inter-700.ttf";
 import { Design, Theme } from "theme.slint";
-import { BrowserButton, NavPill, PanelBox, PrintRadio } from "design-system.slint";
+import { BrowserButton, DeskAlertHost, DeskRequestProgress, NavPill, PanelBox, PrintRadio } from "design-system.slint";
+import { DeskNotificationsDropdown } from "notifications.slint";
 import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeTimelineEntry, FrappeField, FrappeFormTab, FrappeSectionBreak, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeTokens } from "frappe.slint";
 import { FrappeFormView } from "frappe_form.slint";
 import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, WorkspaceLinkCardGroup, WorkspaceLinkEntry, WorkspaceChartCard, AwesomebarItem, FrappeLoginView, FrappeWorkspaceView, FrappeAwesomebarOverlay } from "frappe_workspace.slint";
@@ -180,6 +181,7 @@ export component AppWindow inherits Window {
     in-out property <bool> awesomebar-open: false;
     in-out property <string> awesomebar-query: "";
     in property <bool> awesomebar-searching: false;
+    in property <bool> awesomebar-global-mode: false;
     in-out property <int> awesomebar-selected-index: 0;
     in property <[AwesomebarItem]> awesomebar-items: [];
 
@@ -350,6 +352,21 @@ export component AppWindow inherits Window {
     callback awesomebar-activate-selected();
     callback awesomebar-item-activated(int);
     callback awesomebar-close-requested();
+    callback awesomebar-global-search-requested(string);
+
+    property <bool> notifications-open: Theme.desk-notifications-open;
+    changed current-screen => {
+        if shell-chrome.visible { root-keys.focus(); }
+    }
+    changed notifications-open => {
+        if !self.notifications-open && !root.awesomebar-open && shell-chrome.visible {
+            root-keys.focus();
+        }
+    }
+    changed awesomebar-open => {
+        if self.awesomebar-open { awesomebar.focus-search(); }
+        else { root-keys.focus(); }
+    }
 
     // Shard 2 callbacks
     callback report-refresh-clicked();
@@ -441,7 +458,11 @@ export component AppWindow inherits Window {
         height: parent.height;
         KeyBinding { keys: @keys(Alt + LeftArrow); activated => { root.shell-navigate-back(); } }
         KeyBinding { keys: @keys(Alt + RightArrow); activated => { root.shell-navigate-forward(); } }
-        KeyBinding { keys: @keys(Control + K); activated => { root.awesomebar-open-requested(); } }
+        KeyBinding {
+            keys: @keys(Control + K);
+            enabled: shell-chrome.visible && !root.awesomebar-open;
+            activated => { root.awesomebar-open-requested(); }
+        }
         KeyBinding { keys: @keys(Control + B); activated => { root.shell-sidebar-collapsed = !root.shell-sidebar-collapsed; } }
         KeyBinding { keys: @keys(F11); activated => { if root.counter-screen { root.counter-focus-mode = !root.counter-focus-mode; } } }
         KeyBinding { keys: @keys(F2); activated => { if root.counter-screen { root.counter-focus-request += 1; } } }
@@ -1025,12 +1046,23 @@ export component AppWindow inherits Window {
         cancelled => { root.confirm-dialog-cancelled(); }
     }
 
-    // Shard 1 Awesomebar Global Overlay (Ctrl+K)
-    FrappeAwesomebarOverlay {
+    if shell-chrome.visible && root.notifications-open: Rectangle {
+        y: shell-chrome.content-y;
+        width: parent.width;
+        height: parent.height - self.y;
+        TouchArea { clicked => { Theme.desk-notifications-open = false; } }
+        DeskNotificationsDropdown {
+            x: parent.width - self.width - shell-chrome.notification-inset;
+            height: parent.height;
+        }
+    }
+
+    awesomebar := FrappeAwesomebarOverlay {
         width: parent.width; height: parent.height;
         open: root.awesomebar-open;
         query <=> root.awesomebar-query;
         searching: root.awesomebar-searching;
+        global-mode: root.awesomebar-global-mode;
         selected-index: root.awesomebar-selected-index;
         items: root.awesomebar-items;
         query-edited(q) => { root.awesomebar-query-edited(q); }
@@ -1038,6 +1070,15 @@ export component AppWindow inherits Window {
         activate-selected => { root.awesomebar-activate-selected(); }
         item-activated(idx) => { root.awesomebar-item-activated(idx); }
         close-requested => { root.awesomebar-close-requested(); }
+        global-search-requested(query) => { root.awesomebar-global-search-requested(query); }
+    }
+    DeskAlertHost {
+        width: parent.width;
+        height: parent.height;
+    }
+    DeskRequestProgress {
+        y: 0px;
+        width: parent.width;
     }
     }
 }

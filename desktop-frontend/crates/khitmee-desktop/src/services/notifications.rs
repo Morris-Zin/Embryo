@@ -65,6 +65,10 @@ pub fn start(app: &AppWindow, client: ErpClient, user: String, timezone_offset: 
     refresh();
 }
 
+pub fn is_active() -> bool {
+    SERVICE.with_borrow(|service| service.session.is_some())
+}
+
 /// Cancels the pending poll and ignores completions for a signed-out session.
 pub fn stop(app: &AppWindow) {
     SERVICE.with_borrow_mut(|service| {

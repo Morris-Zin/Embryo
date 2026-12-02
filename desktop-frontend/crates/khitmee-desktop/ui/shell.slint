@@ -4,6 +4,7 @@
 // screens suppress their own dock/sidebar when hosted inside it.
 import { Theme } from "theme.slint";
 import { WorkspaceSidebarEntry, WorkspaceIcon } from "frappe_workspace.slint";
+import { DeskNotificationBell } from "notifications.slint";
 
 component ShellBarButton inherits Rectangle {
     in property <string> label;
@@ -78,10 +79,10 @@ export component AppShell inherits FocusScope {
     out property <length> sidebar-width: root.sidebar-collapsed ? 0px : 260px;
     out property <length> content-x: root.sidebar-width;
     out property <length> content-y: 48px;
+    out property <length> notification-inset: 16px;
 
     focus-on-click: false;
     focus-on-tab-navigation: false;
-    KeyBinding { keys: @keys(Control + G); activated => { root.open-awesomebar(); } }
     KeyBinding { keys: @keys(Control + Shift + R); activated => { root.reload(); } }
     KeyBinding {
         keys: @keys(Escape);
@@ -407,15 +408,9 @@ export component AppShell inherits FocusScope {
             accessible-name: "Reload";
             clicked => { root.reload(); }
         }
-        if root.busy: Rectangle {
-            x: parent.width - 48px;
-            y: 15px;
-            width: 18px;
-            height: 18px;
-            border-radius: 9px;
-            border-width: 2px;
-            border-color: Theme.success;
-            opacity: 0.9;
+        DeskNotificationBell {
+            x: parent.width - self.width - root.notification-inset;
+            y: 8px;
         }
     }
 
