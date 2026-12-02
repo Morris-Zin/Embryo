@@ -27,9 +27,16 @@ if __package__ in (None, ""):
 from autoloop import EXIT_ERROR, EXIT_OK
 from autoloop.check_tools import (
     doctor,
+    run_shard_check_command,
     time_check_commands,
     verify_with_trusted_tooling,
     warn_slow_checks,
+)
+from autoloop.desktop_checks import (
+    desktop_scope,
+    require_desktop_check,
+    require_desktop_fast_check,
+    require_perf_lease_purpose,
 )
 from autoloop.doctor import (
     DoctorError,
@@ -781,6 +788,7 @@ def _run_cacheable_check(
 def _run_checks_with_cache(
     repo: Path, worktree: Path, snapshot: Path, commands: list[tuple[str, str]], steps: dict[str, float],
     args: argparse.Namespace, run: dict[str, Any], verified: dict[str, Any], tooling: dict[str, Any],
+    *, desktop_shards: frozenset[str],
 ) -> bool:
     require_phase2b("Check caching")
     report: dict[str, Any] = {"hits": 0, "eligible": 0, "subprocess_seconds_avoided": 0.0, "references": []}
@@ -792,13 +800,12 @@ def _run_checks_with_cache(
         for index, (shard, command) in enumerate(commands, 1):
             started = time.monotonic()
             try:
-                result = _run_cacheable_check(repo, worktree, run, shard, command, verified["head_sha"],
-                                              verified["code_tree_sha256"], tooling["sha256"], report)
+                result = None
+                if shard not in desktop_shards:
+                    result = _run_cacheable_check(repo, worktree, run, shard, command, verified["head_sha"],
+                                                  verified["code_tree_sha256"], tooling["sha256"], report)
                 if result is None:
-                    result = subprocess.run(
-                        command, cwd=worktree, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                        encoding="utf-8", errors="replace", check=False,
-                    )
+                    result = run_shard_check_command(command, worktree, desktop=shard in desktop_shards)
                 if result.stdout:
                     print(result.stdout, end="", file=sys.stderr)
                 if result.returncode:
@@ -898,6 +905,7 @@ def _run_legacy_check(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
     verification = {**_verification_options(args), "git_repo": worktree}
     check_shards = sorted(shards) if args.all_shards else [args.shard]
     commands = []
+    desktop_shards = set()
     for shard_id in check_shards:
         shard = shards.get(shard_id)
         if shard is None:
@@ -918,7 +926,11 @@ def _run_legacy_check(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
                     f"shard {shard_id!r} last_green_sha {green[:8]} is not an ancestor "
                     f"of integration HEAD {requested[:8]}"
                 )
-        commands.extend((shard_id, cmd) for cmd in contract["shards"][shard_id]["checks"])
+        frozen_shard = contract["shards"][shard_id]
+        if desktop_scope(frozen_shard["allowed_paths"]):
+            require_desktop_check(shard_id, frozen_shard, run_id=args.run_id, revision=contract["contract_revision"])
+            desktop_shards.add(shard_id)
+        commands.extend((shard_id, cmd) for cmd in frozen_shard["checks"])
 
     run_shadow("integrity", lambda: advise_test_integrity(worktree, run["base_sha"], requested, now=utc_now()))
     with TemporaryDirectory(prefix="autoloop-tooling-") as temp:
@@ -952,14 +964,22 @@ def _run_legacy_check(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
                 tooling["checkpoint_inventory"] = verified["checkpoint_inventory"]
             tooling["static_lint"] = verified["static_lint"]
             stage = "check"
+            if desktop_shards and args.skip_fast_check:
+                policy_globs = load_config(snapshot).get("critical_policy_globs") or []
+                require_desktop_fast_check(
+                    skip=True, integrated=args.all_shards,
+                    changed_paths=(verified["lint_scope"] or {}).get("changed_paths", []),
+                    policy_globs=policy_globs,
+                )
             if args.check_cache:
                 tooling["fast_check_ran"] = _run_checks_with_cache(
                     repo, worktree, snapshot, commands, steps, args, run, verified, tooling,
+                    desktop_shards=frozenset(desktop_shards),
                 )
             else:
                 tooling["fast_check_ran"] = time_check_commands(
                     snapshot, worktree, commands, steps, skip_fast_check=args.skip_fast_check,
-                    lint_scope=verified["lint_scope"],
+                    lint_scope=verified["lint_scope"], desktop_shards=frozenset(desktop_shards),
                 )
             if git_rev_parse(worktree, "HEAD") != head:
                 raise GuardError("target checkout HEAD moved during check; run check again")
@@ -1317,6 +1337,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_lease.add_argument("--ttl", type=float, default=300.0)
     p_lease.add_argument("--holder-pid", type=int, default=None)
     p_lease.add_argument("--token", default=None)
+    p_lease.add_argument("--purpose", choices=("perf", "timing", "functional"),
+                         help="Required as perf or timing when acquiring khitmee-perf")
 
     # lint
     p_lint = sub.add_parser("lint", help="Run full-tree static rules from .autoloop/rules/*.py")
@@ -1816,8 +1838,10 @@ def main(argv: list[str] | None = None) -> int:
                 }
             )
         elif cmd == "lease":
-            lock_dir = resource_lock_dir()
             resource = args.resource
+            if args.action == "acquire":
+                require_perf_lease_purpose(resource, args.purpose)
+            lock_dir = resource_lock_dir()
             if args.compose_project is not None or args.docker_host is not None:
                 resource = resource_lease_key(resource, compose_project=args.compose_project, docker_host=args.docker_host)
             if args.action != "status" and not args.owner:

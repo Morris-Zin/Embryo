@@ -1,0 +1,9 @@
+{
+  "contract_revision": 7,
+  "shards": {
+    "native": {
+      "allowed_paths": ["desktop-frontend/crates/khitmee-desktop/src/**"],
+      "checks": ["cd desktop-frontend && cargo test --locked"]
+    }
+  }
+}
