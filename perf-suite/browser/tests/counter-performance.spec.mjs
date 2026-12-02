@@ -281,6 +281,82 @@ test.describe("cashier counter performance regressions", () => {
     });
   }
 
+  for (const field of ["customer", "warehouse"]) {
+    test("changing the " + field + " invalidates an in-flight Enter selection", async ({ page }) => {
+      await openAuthenticatedCounter(page);
+      const selector = page.locator("#" + field);
+      const original = await selector.inputValue();
+      const current = await selector.locator("option").evaluateAll((options, selected) =>
+        options.map(option => option.value).find(value => value && value !== selected), original);
+      expect(current, "the seeded counter must have two selectable scopes").toBeTruthy();
+      const pending = [];
+      const reply = (route, rate, actualQty) => route.fulfill({
+        status: 200,
+        json: { message: { items: [{
+          item_code: "TEST-SCOPE",
+          item_name: "Scoped item",
+          stock_uom: "Nos",
+          rate,
+          actual_qty: actualQty,
+        }] } },
+      });
+      await page.route("**/api/method/khitmee_ops.api.search.search_items*", async (route) => {
+        const scope = new URL(route.request().url()).searchParams.get(field);
+        pending.push({ route, scope });
+        if (scope === current) await reply(route, 11.11, 500);
+      });
+
+      await page.locator("#item-search").fill("TEST-SCOPE");
+      await page.keyboard.press("Enter");
+      await expect.poll(() => pending.map(entry => entry.scope)).toEqual([original]);
+      await selector.selectOption(current);
+      await expect(page.locator("#search-results .rate")).toHaveText("11.11");
+      await expect(page.locator("#search-results .qty")).toHaveText("Stock 500");
+      expect(pending.map(entry => entry.scope)).toEqual([original, current]);
+      await reply(pending[0].route, 18.46, 480);
+      await expect.poll(() => pending[0].route.request().failure()?.errorText).toBe("net::ERR_ABORTED");
+      await expect(page.locator("#lines-body tr")).toHaveCount(0);
+
+      await page.locator("#search-results button").click();
+      await expect(page.locator("#lines-body .line-rate")).toHaveText("11.11");
+      await expect(page.locator("#subtotal")).toHaveText("11.11");
+    });
+  }
+
+  test("customer refill refreshes visible suggestions when it selects a customer", async ({ page }) => {
+    await openAuthenticatedCounter(page);
+    const customer = page.locator("#customer");
+    const selected = await customer.inputValue();
+    expect(selected).toBeTruthy();
+    await customer.selectOption("");
+    const scopes = [];
+    await page.route("**/api/method/khitmee_ops.api.search.search_items*", async (route) => {
+      const scope = new URL(route.request().url()).searchParams.get("customer");
+      scopes.push(scope);
+      await route.fulfill({
+        status: 200,
+        json: { message: { items: [{
+          item_code: "TEST-REFILL",
+          item_name: "Customer price",
+          stock_uom: "Nos",
+          rate: scope === selected ? 11.11 : 18.46,
+          actual_qty: 480,
+        }] } },
+      });
+    });
+    await page.route("**/api/method/khitmee_ops.api.search.search_customers*", (route) => route.fulfill({
+      status: 200,
+      json: { message: { customers: [{ name: selected, customer_name: "Matched customer" }], has_more: false } },
+    }));
+
+    await page.locator("#item-search").fill("TEST-REFILL");
+    await expect(page.locator("#search-results .rate")).toHaveText("18.46");
+    await page.locator("#customer-search").fill("Matched customer");
+    await expect(customer).toHaveValue(selected);
+    await expect(page.locator("#search-results .rate")).toHaveText("11.11");
+    expect(scopes).toEqual([null, selected]);
+  });
+
   test("failed scan searches never add stale autocomplete items", async ({ page }) => {
     await openAuthenticatedCounter(page);
     await page.locator("#item-search").fill(itemCode(0));
