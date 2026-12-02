@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import io
 import json
 import os
 import re
@@ -11,12 +12,25 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
-from verify.kernel.canaries import KillMatrix, assert_all_killed, corpus_from_pack, run_canaries
+from verify.kernel.canaries import (
+	CanaryCorpus,
+	KillMatrix,
+	_canary_from_mapping,
+	assert_all_killed,
+	corpus_from_pack,
+	reject_duplicate_matrix_keys,
+	run_canaries,
+)
 from verify.kernel.fixtures import load_fixtures, save_fixture
 from verify.kernel.manifest import manifest_from_git, manifest_from_worktree, verify_manifest
 from verify.kernel.model import (
@@ -29,6 +43,7 @@ from verify.kernel.model import (
 	Outcome,
 	RunVerdict,
 	Tier,
+	Verdict,
 )
 from verify.kernel.registry import Registry, candidate_registry, check_no_collisions
 from verify.kernel.report import build_report
@@ -42,6 +57,8 @@ TOOLS_DIR = VERIFY_DIR.parent
 REPO_ROOT = TOOLS_DIR.parent
 FIXTURES_DIR = VERIFY_DIR / "fixtures"
 DEFAULT_TIMEOUT_S = 120.0
+_ALWAYS_OFFLINE_PACKS = frozenset({"verify.packs.toyledger", "verify.packs.kernelself"})
+_ISOLATE_WORKER_STORAGE = ContextVar("verify_isolate_worker_storage", default=False)
 
 
 @dataclass(frozen=True)
@@ -57,8 +74,7 @@ class _WorkerInventory:
 	required_ids: tuple[str, ...] = ()
 	law_ids: tuple[str, ...] = ()
 	errors: tuple[str, ...] = ()
-	# Set only by _read_inventory: the worker wrote a well-formed required_ids list
-	# (possibly empty). Absent or malformed inventories read as invalid.
+	# Set only by _read_inventory after validating the worker's complete record.
 	valid: bool = False
 
 
@@ -87,26 +103,24 @@ def _write_inventory(out_path: Path, inventory: _WorkerInventory) -> None:
 	_write_text(_inventory_path(out_path), json.dumps(payload, sort_keys=True, separators=(",", ":")))
 
 
-def _string_tuple(value: Any) -> tuple[str, ...]:
-	if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-		return ()
-	return tuple(value)
-
-
 def _read_inventory(out_path: Path) -> _WorkerInventory:
 	try:
 		payload = json.loads(_inventory_path(out_path).read_text(encoding="utf-8"))
-	except (OSError, json.JSONDecodeError):
+	except (OSError, UnicodeError, json.JSONDecodeError):
 		return _WorkerInventory()
-	if not isinstance(payload, dict):
+	if not isinstance(payload, dict) or set(payload) != {"required_ids", "law_ids", "errors"}:
 		return _WorkerInventory()
-	declared = payload.get("required_ids")
-	return _WorkerInventory(
-		valid=isinstance(declared, list) and all(isinstance(item, str) and item for item in declared),
-		required_ids=_string_tuple(payload.get("required_ids")),
-		law_ids=_string_tuple(payload.get("law_ids")),
-		errors=_string_tuple(payload.get("errors")),
+	for items in payload.values():
+		if not isinstance(items, list) or any(not isinstance(item, str) or not item for item in items):
+			return _WorkerInventory()
+	required = payload["required_ids"]
+	law_ids = payload["law_ids"]
+	valid = (
+		len(set(required)) == len(required)
+		and len(set(law_ids)) == len(law_ids)
+		and set(required) <= set(law_ids)
 	)
+	return _WorkerInventory(tuple(required), tuple(law_ids), tuple(payload["errors"]), valid)
 
 
 def _read_verdict(path: Path) -> RunVerdict | None:
@@ -314,26 +328,34 @@ def _subprocess_env() -> dict[str, str]:
 	return env
 
 
-def _git_bytes(arguments: list[str]) -> bytes:
+def _git_bytes(
+	arguments: list[str], *, data: bytes | None = None, subject: str = "committed fixtures"
+) -> bytes:
 	try:
 		completed = subprocess.run(
-			["git", *arguments],
+			["git", "--no-replace-objects", *arguments],
 			cwd=REPO_ROOT,
-			stdin=subprocess.DEVNULL,
+			stdin=subprocess.DEVNULL if data is None else None,
+			input=data,
 			capture_output=True,
 			timeout=10,
 			check=False,
 		)
 	except (OSError, subprocess.TimeoutExpired) as exc:
-		raise KernelError(f"cannot inspect committed fixtures: {exc}") from exc
+		raise KernelError(f"cannot inspect {subject}: {exc}") from exc
 	if completed.returncode != 0:
 		detail = completed.stderr.decode("utf-8", errors="replace").strip()
-		raise KernelError(f"cannot inspect committed fixtures: git exited {completed.returncode}: {detail}")
+		raise KernelError(f"cannot inspect {subject}: git exited {completed.returncode}: {detail}")
 	return completed.stdout
 
 
-def _committed_fixture_files() -> tuple[tuple[str, str], ...]:
-	output = _git_bytes(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", "tools/verify/fixtures"])
+def _judge_commit() -> str:
+	output = _git_bytes(["rev-parse", "--verify", "HEAD^{commit}"], subject="judge commit")
+	return output.decode("ascii").strip()
+
+
+def _committed_fixture_files(commit: str) -> tuple[tuple[str, str], ...]:
+	output = _git_bytes(["ls-tree", "-r", "-z", "--name-only", commit, "--", "tools/verify/fixtures"])
 	prefix = "tools/verify/fixtures/"
 	files = []
 	for raw_path in output.split(b"\0"):
@@ -352,13 +374,14 @@ def _committed_fixture_files() -> tuple[tuple[str, str], ...]:
 	return tuple(sorted(files))
 
 
-def _materialize_committed_fixtures(directory: Path) -> None:
+def _materialize_committed_fixtures(directory: Path, *, commit: str | None = None) -> None:
 	try:
 		directory.mkdir(parents=True, exist_ok=True)
 	except OSError as exc:
 		raise KernelError(f"cannot create committed fixture directory {directory}: {exc}") from exc
-	for git_path, name in _committed_fixture_files():
-		blob = _git_bytes(["show", f"HEAD:{git_path}"])
+	commit = commit or _judge_commit()
+	for git_path, name in _committed_fixture_files(commit):
+		blob = _git_bytes(["show", f"{commit}:{git_path}"])
 		try:
 			(directory / name).write_bytes(blob)
 		except OSError as exc:
@@ -375,26 +398,33 @@ def _coerce_output(value: Any) -> str:
 
 def _run_worker_process(entrypoint: Path, arguments: list[str], timeout_s: float) -> _ProcessOutcome:
 	command = [sys.executable, str(entrypoint), *arguments]
-	try:
-		completed = subprocess.run(
-			command,
-			cwd=REPO_ROOT,
-			env=_subprocess_env(),
-			stdin=subprocess.DEVNULL,
-			capture_output=True,
-			text=True,
-			encoding="utf-8",
-			errors="replace",
-			timeout=timeout_s,
-			check=False,
-		)
-	except subprocess.TimeoutExpired as exc:
-		return _ProcessOutcome(
-			returncode=None,
-			timed_out=True,
-			stdout=_coerce_output(exc.stdout),
-			stderr=_coerce_output(exc.stderr),
-		)
+	env = _subprocess_env()
+	with ExitStack() as storage:
+		if _ISOLATE_WORKER_STORAGE.get():
+			# Hypothesis also writes its source constants with database=None.
+			directory = storage.enter_context(tempfile.TemporaryDirectory(prefix="verify-worker-storage-"))
+			env["HYPOTHESIS_STORAGE_DIRECTORY"] = directory
+			env["PYTHONDONTWRITEBYTECODE"] = "1"
+		try:
+			completed = subprocess.run(
+				command,
+				cwd=REPO_ROOT,
+				env=env,
+				stdin=subprocess.DEVNULL,
+				capture_output=True,
+				text=True,
+				encoding="utf-8",
+				errors="replace",
+				timeout=timeout_s,
+				check=False,
+			)
+		except subprocess.TimeoutExpired as exc:
+			return _ProcessOutcome(
+				returncode=None,
+				timed_out=True,
+				stdout=_coerce_output(exc.stdout),
+				stderr=_coerce_output(exc.stderr),
+			)
 	return _ProcessOutcome(completed.returncode, False, completed.stdout, completed.stderr)
 
 
@@ -413,6 +443,41 @@ def _worker_detail(label: str, outcome: _ProcessOutcome) -> str:
 	if stderr:
 		detail += f": {stderr.splitlines()[-1][:200]}"
 	return detail
+
+
+def _pinned_law_ids(packs: tuple[str, ...], tier: Tier) -> tuple[str, ...]:
+	"""Read the first-party minimum without importing packs or discovery hooks."""
+	builtins = [pack for pack in packs if pack.startswith("verify.packs.")]
+	if not builtins:
+		return ()
+	path = VERIFY_DIR / "packs" / "required-laws.toml"
+	try:
+		with path.open("rb") as handle:
+			pinned = tomllib.load(handle)
+	except (OSError, UnicodeError, ValueError) as exc:
+		raise KernelError(f"cannot read pinned law inventory {path.name}: {exc}") from exc
+	required = set()
+	valid_groups = {"all_tiers", *(supported.value for supported in Tier)}
+	for pack in builtins:
+		groups = pinned.get(pack)
+		if not isinstance(groups, dict) or not groups or set(groups) - valid_groups:
+			raise KernelError(f"missing or invalid pinned law inventory for {pack}")
+		for group, ids in groups.items():
+			if not isinstance(ids, list) or not ids or not all(isinstance(law_id, str) and law_id for law_id in ids):
+				raise KernelError(f"invalid law ids for {pack} in {group}")
+			if group in ("all_tiers", tier.value):
+				required.update(ids)
+	return tuple(sorted(required))
+
+
+def _worker_completion_error(verdict: RunVerdict, tier: Tier) -> str | None:
+	if verdict.tier is not tier:
+		return f"worker completed tier {verdict.tier.value}, expected {tier.value}"
+	if verdict.kernel_errors:
+		return "worker reported kernel errors: " + ", ".join(verdict.kernel_errors)
+	if verdict.candidate_results:
+		return "worker returned unexpected nested candidate results"
+	return None
 
 
 def _fill_worker_death(
@@ -444,6 +509,7 @@ def _run_base_judge(
 	budget_s: float | None,
 	timeout_s: float | None,
 	fixtures_dir: Path,
+	pinned_ids: tuple[str, ...],
 ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[LawResult, ...]]:
 	with tempfile.TemporaryDirectory(prefix="verify-judge-") as directory:
 		out_path = Path(directory) / "results.json"
@@ -457,15 +523,29 @@ def _run_base_judge(
 		inventory = _read_inventory(out_path)
 		verdict = _read_verdict(out_path)
 
-		required_ids = inventory.required_ids or (verdict.required_ids if verdict is not None else ())
-		law_ids = inventory.law_ids or required_ids
-		if not required_ids:
-			required_ids = ("__judge__",)
+		declared = set(inventory.required_ids)
+		reported = set(verdict.required_ids) if verdict is not None else set()
+		required_ids = tuple(sorted(declared | reported | set(pinned_ids))) or ("__judge__",)
+		law_ids = tuple(sorted(set(inventory.law_ids) | set(required_ids)))
 		if verdict is None or outcome.timed_out or outcome.returncode != 0:
 			results = () if verdict is None else verdict.results
 			results = _fill_worker_death(required_ids, tuple(results), _worker_detail("base judge", outcome))
 		else:
-			results = _with_evidence_all(tuple(verdict.results))
+			omitted = set(pinned_ids) - declared
+			results = tuple(row for row in verdict.results if row.law_id not in omitted)
+			results += tuple(
+				LawResult(law_id=law_id, outcome=Outcome.MISSING, detail="required by the pinned pack inventory")
+				for law_id in sorted(omitted)
+			)
+			# Registration failures can have synthetic worker error ids. A successful
+			# worker, in contrast, must account for the same ids in both records.
+			error = _worker_completion_error(verdict, tier)
+			if error is None and verdict.verdict is Verdict.PASS and (not inventory.valid or declared != reported or inventory.errors):
+				error = "base worker inventory disagrees with completion evidence"
+			if error is not None:
+				required_ids = tuple(sorted(set(required_ids) | {"__judge__"}))
+				results += (LawResult(law_id="__judge__", outcome=Outcome.ERROR, detail=error),)
+			results = _with_evidence_all(results)
 		return required_ids, law_ids, tuple(results)
 
 
@@ -538,6 +618,12 @@ def _run_candidate_pack(
 			required_ids = inventory_ids or (verdict.required_ids if verdict is not None else ()) or (worker_id,)
 			return _fill_worker_death(required_ids, tuple(results), _worker_detail("candidate judge", outcome))
 		results = tuple(verdict.results)
+		completion_error = _worker_completion_error(verdict, tier)
+		if completion_error is None and verdict.verdict is Verdict.PASS and inventory.errors:
+			completion_error = "candidate worker inventory reports errors: " + ", ".join(inventory.errors)
+		if completion_error is not None:
+			error = LawResult(law_id=worker_id, outcome=Outcome.ERROR, detail=completion_error)
+			return _with_evidence_all((*results, error))
 		if not inventory.valid:
 			# A successful worker must declare its laws; an absent or malformed
 			# inventory cannot be told apart from rows dropped on the way out.
@@ -649,6 +735,51 @@ def _canary_inventory(pack: str, timeout_s: float) -> set[tuple[str, str]]:
 	return expected
 
 
+def _committed_canary_inventory(pack: str, commit: str) -> set[tuple[str, str]]:
+	"""Read declared cells from a frozen Git tree without running pack discovery code."""
+	name = pack.removeprefix("verify.packs.")
+	if not re.fullmatch(r"[a-zA-Z0-9_]+", name):
+		raise KernelError(f"invalid first-party canary pack {pack!r}")
+	directory = f"tools/verify/packs/{name}/canaries"
+	prefix = directory.encode("ascii") + b"/"
+	listing = _git_bytes(["ls-tree", "-rz", commit, "--", directory], subject="committed canaries")
+	objects = []
+	for entry in listing.split(b"\0"):
+		if not entry:
+			continue
+		header, separator, path = entry.partition(b"\t")
+		if not separator or not path.startswith(prefix):
+			raise KernelError(f"malformed Git tree entry for {pack} canaries")
+		leaf = path[len(prefix) :]
+		if b"/" in leaf or not leaf.endswith(b".json"):
+			continue
+		mode, kind, oid = header.split()
+		if kind != b"blob" or mode not in (b"100644", b"100755"):
+			raise KernelError(f"canary descriptor must be a regular file: {path!r}")
+		objects.append((path, oid))
+	if not objects:
+		raise KernelError(f"no committed canary descriptors for {pack}")
+	data = b"".join(oid + b"\n" for _, oid in objects)
+	archive = io.BytesIO(_git_bytes(["cat-file", "--batch"], data=data, subject="committed canaries"))
+	corpus = CanaryCorpus()
+	for path, oid in objects:
+		header = archive.readline().split()
+		if len(header) != 3 or header[:2] != [oid, b"blob"] or not header[2].isdigit():
+			raise KernelError(f"cannot read committed canary descriptor {path!r}")
+		size = int(header[2])
+		content = archive.read(size)
+		if len(content) != size or archive.read(1) != b"\n":
+			raise KernelError(f"truncated committed canary descriptor {path!r}")
+		try:
+			entry = json.loads(content, object_pairs_hook=reject_duplicate_matrix_keys)
+			corpus.add(_canary_from_mapping(entry, path.decode("utf-8")))
+		except (KernelError, UnicodeError, json.JSONDecodeError) as exc:
+			raise KernelError(f"invalid committed canary descriptor {path!r}: {exc}") from exc
+	if archive.read(1):
+		raise KernelError(f"unexpected committed canary data for {pack}")
+	return {(case.case_id, law_id) for case in corpus.canaries() for law_id in case.law_ids}
+
+
 def _run_canary_worker(
 	pack: str,
 	packs: tuple[str, ...],
@@ -664,14 +795,20 @@ def _run_canary_worker(
 
 
 def _canary_errors(
-	packs: tuple[str, ...], tier: Tier, seed: int, *, budget_s: float | None, timeout_s: float | None
+	packs: tuple[str, ...], tier: Tier, seed: int, *, budget_s: float | None, timeout_s: float | None,
+	commit: str | None = None,
 ) -> tuple[str, ...]:
 	errors = []
 	timeout = _timeout_for(budget_s, timeout_s)
 	for pack in packs:
 		try:
-			# Freeze the expected cells independently of the worker's output.
-			expected = _canary_inventory(pack, timeout)
+			pinned = pack.startswith("verify.packs.")
+			if pinned:
+				if commit is None:
+					commit = _judge_commit()
+				expected = _committed_canary_inventory(pack, commit)
+			else:
+				expected = _canary_inventory(pack, timeout)
 			if not expected:
 				continue
 			matrix = _run_canary_worker(pack, packs, tier, seed, timeout)
@@ -679,6 +816,10 @@ def _canary_errors(
 			extra = sorted(matrix.keys() - expected)
 			if missing or extra:
 				raise KernelError(f"canary worker returned an incomplete kill matrix: missing cells {missing}, extra cells {extra}")
+			if pinned:
+				incomplete = sorted((key, state) for key, state in matrix.items() if state not in ("killed", "survived"))
+				if incomplete:
+					raise KernelError(f"canary worker returned nonterminal or invalid observations: {incomplete}")
 			assert_all_killed(matrix)
 		except Exception as exc:
 			errors.append(f"canary verification failed for {pack}: {exc}")
@@ -695,6 +836,22 @@ def _manifest_digest_or_error(manifest_digest: str | None) -> tuple[str | None, 
 		return None, (str(exc),)
 
 
+def _isolated_offline_workers(
+	packs: tuple[str, ...],
+	tier: Tier,
+	*,
+	candidate_packs: tuple[str, ...],
+	budget_s: float | None,
+	timeout_s: float | None,
+) -> bool:
+	if candidate_packs or budget_s is not None or timeout_s is not None or not packs:
+		return False
+	erpnext_offline = tier is Tier.EDIT and not os.environ.get("KHITMEE_VERIFY_BENCH_SITE")
+	return all(
+		pack in _ALWAYS_OFFLINE_PACKS or (erpnext_offline and pack == "verify.packs.erpnext")
+		for pack in packs
+	)
+
 
 def run_verification(
 	*,
@@ -706,6 +863,7 @@ def run_verification(
 	seed: int = 0,
 	budget_s: float | None = None,
 	timeout_s: float | None = None,
+	serial: bool = False,
 	repository: str | None = None,
 	run_id: str | None = None,
 	pr: int | None = None,
@@ -717,7 +875,7 @@ def run_verification(
 	review_identity: str | None = None,
 	parent_pins: tuple[str, ...] = (),
 ) -> tuple[RunVerdict, float]:
-	"""Run the trusted launcher's subprocess workflow and return its verdict."""
+	"""Run the launcher subprocesses, with optional serial scheduling for offline packs."""
 	start = time.monotonic()
 	tier = Tier(tier)
 	label = candidate_label if candidate_label is not None else (f"pr{pr}" if pr is not None else "candidate")
@@ -730,15 +888,30 @@ def run_verification(
 	actual_manifest_digest, manifest_errors = _manifest_digest_or_error(manifest_digest)
 	kernel_errors.extend(manifest_errors)
 	if not kernel_errors:
-		with tempfile.TemporaryDirectory(prefix="verify-committed-fixtures-") as fixture_directory:
+		with (
+			tempfile.TemporaryDirectory(prefix="verify-committed-fixtures-") as fixture_directory,
+			ExitStack() as workers,
+		):
 			fixtures_dir = Path(fixture_directory)
 			try:
-				_materialize_committed_fixtures(fixtures_dir)
+				pinned_ids = _pinned_law_ids(packs, tier)
+				commit = _judge_commit()
+				_materialize_committed_fixtures(fixtures_dir, commit=commit)
 				load_fixtures(fixtures_dir, decode_types=False)
 			except KernelError as exc:
 				kernel_errors.append(str(exc))
 
 			if not kernel_errors:
+				canary_errors = partial(_canary_errors, packs, tier, seed, budget_s=budget_s, timeout_s=timeout_s, commit=commit)
+				if _isolated_offline_workers(
+					packs, tier, candidate_packs=candidate_packs, budget_s=budget_s, timeout_s=timeout_s,
+				):
+					workers.callback(_ISOLATE_WORKER_STORAGE.reset, _ISOLATE_WORKER_STORAGE.set(True))
+					process_cpu_count = getattr(os, "process_cpu_count", os.cpu_count)
+					if not serial and (process_cpu_count() or 1) > 1:
+						# Each supervisor still waits for its own independent worker artifacts.
+						supervisor = workers.enter_context(ThreadPoolExecutor(max_workers=1))
+						canary_errors = supervisor.submit(copy_context().run, canary_errors).result
 				required_ids, base_law_ids, base_results = _run_base_judge(
 					packs,
 					tier,
@@ -746,6 +919,7 @@ def run_verification(
 					budget_s=budget_s,
 					timeout_s=timeout_s,
 					fixtures_dir=fixtures_dir,
+					pinned_ids=pinned_ids,
 				)
 				for pack in candidate_packs:
 					candidate_results.extend(
@@ -768,7 +942,7 @@ def run_verification(
 				)
 				if duplicates:
 					kernel_errors.append(f"duplicate candidate result ids: {', '.join(duplicates)}")
-				kernel_errors.extend(_canary_errors(packs, tier, seed, budget_s=budget_s, timeout_s=timeout_s))
+				kernel_errors.extend(canary_errors())
 
 	binding = Binding(
 		repository=repository,

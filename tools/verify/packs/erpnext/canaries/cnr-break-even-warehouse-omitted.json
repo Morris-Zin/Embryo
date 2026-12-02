@@ -1,0 +1,6 @@
+{
+  "case_id": "cnr-break-even-warehouse-omitted",
+  "description": "The query and model oracle both drop a warehouse with nonzero sales and expenses that net to zero profit.",
+  "law_ids": ["erpnext.constant_cost_profit_reference"],
+  "world": "erpnext.model.omits_break_even_warehouse"
+}
