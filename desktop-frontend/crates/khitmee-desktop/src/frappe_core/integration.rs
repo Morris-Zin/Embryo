@@ -23,7 +23,7 @@ use crate::frappe_write::{
 use crate::*;
 use chrono::Local;
 use khitmee_erp::report::ReportBuilderRequest;
-use khitmee_erp::workspace::{SessionInfo, WorkspacePage, WorkspaceSidebarItem};
+use khitmee_erp::workspace::{parse_workspace_sidebar_items, SessionInfo, WorkspacePage, WorkspaceSidebarItem};
 use khitmee_erp::{friendly_message, is_session_expired_error, ErpClient};
 use slint::{ComponentHandle, SharedString};
 use std::cell::RefCell;
@@ -298,7 +298,7 @@ pub(crate) fn route_for_screen(
 }
 
 fn normalize_route(route: Route, state: &PilotState, desk: &FullDeskControllers) -> Route {
-    match route {
+    match route.canonicalize() {
         Route::Home { workspace } => Route::Home {
             workspace: workspace.trim().to_owned(),
         },
@@ -363,6 +363,7 @@ pub(crate) fn apply_router_route(
     app.set_shell_window_title(route.window_title().into());
     app.set_shell_breadcrumb(match route {
         Route::Home { workspace } => workspace.clone(),
+        Route::Counter(_) => route.page_title(),
         _ => route.breadcrumb(),
     }.into());
     let doctype_crumb = match route {
@@ -414,7 +415,6 @@ fn apply_route_context(state: &mut PilotState, desk: &mut FullDeskControllers, r
         Route::Kanban { board, .. } if !board.is_empty() => {
             desk.views.kanban.active_board_name = board.clone();
         }
-        Route::Counter(_) => ensure_counter_data_loaded(state),
         _ => {}
     }
 }
@@ -426,7 +426,9 @@ pub(crate) fn navigate_route(
     route: Route,
 ) {
     let route = normalize_route(route, state, desk);
-    if desk.router.current() != &route {
+    let changed = desk.router.current() != &route;
+    if changed {
+        app.set_shell_busy(false);
         desk.view_generation.bump();
         snapshot_active_view(app, state, desk);
         clear_list_route_filters(state, desk);
@@ -446,8 +448,23 @@ pub(crate) fn navigate_route(
     };
     desk_services::record_recent_route(desk, current.clone());
     apply_router_route(app, &current, can_go_back, can_go_forward);
+    if changed {
+        enter_counter_route(app, state, desk, &current);
+    }
     app.set_frappe_active_workspace(state.frappe_active_workspace.clone().into());
     sync_route_sidebar(app, desk);
+}
+
+fn enter_counter_route(
+    app: &AppWindow,
+    state: &mut PilotState,
+    desk: &FullDeskControllers,
+    route: &Route,
+) {
+    if let Route::Counter(screen) = route {
+        app.set_shell_busy(false);
+        load_counter_route(app, state, desk, *screen, false);
+    }
 }
 
 pub(crate) fn navigate_frappe_browser(
@@ -546,21 +563,7 @@ fn restore_route_context(
         Route::Dashboard { .. } | Route::Kanban { .. } | Route::Calendar { .. } | Route::Print { .. } => {
             load_view_route(app, state, desk, route);
         }
-        Route::Counter(screen) => {
-            if matches!(screen, 2 | 3) {
-                refresh_invoice_rows(app, state);
-            }
-            if *screen == 3 {
-                let name = env::var("KHITMEE_INVOICE_NAME").ok()
-                    .filter(|name| !name.trim().is_empty())
-                    .or_else(|| state.invoices.first().map(|invoice| invoice.name.clone()));
-                if let Some(name) = name {
-                    refresh_invoice_detail(app, state, &name);
-                }
-            }
-            refresh_voucher(app, state);
-        }
-        Route::Page { .. } | Route::Login => {}
+        Route::Counter(_) | Route::Page { .. } | Route::Login => {}
     }
 }
 
@@ -693,6 +696,14 @@ fn snapshot_active_view(app: &AppWindow, state: &PilotState, desk: &mut FullDesk
         Route::Form { .. } | Route::NewForm { .. } => {
             RouteViewState::Form { tab: state.frappe_active_tab }
         }
+        Route::Counter(2) => RouteViewState::InvoiceList {
+            filter: state.invoice_filter.clone(),
+            limit: state.invoice_limit,
+            ascending: state.invoice_sort_ascending,
+        },
+        Route::Counter(3) => RouteViewState::InvoiceDetail {
+            name: state.invoice_detail_name.clone(),
+        },
         _ => RouteViewState::None,
     };
     desk.router.snapshot_current(snapshot);
@@ -713,6 +724,7 @@ pub(crate) fn navigate_router_history(
     let Some(route) = route else {
         return false;
     };
+    app.set_shell_busy(false);
     desk.view_generation.bump();
     clear_list_route_filters(state, desk);
     let mut scroll_y = 0;
@@ -739,6 +751,16 @@ pub(crate) fn navigate_router_history(
                 _ => 0,
             };
         }
+        (Route::Counter(2), RouteViewState::InvoiceList { filter, limit, ascending }) => {
+            app.set_invoice_filter_text(filter.clone().into());
+            app.set_invoice_sort_label(if ascending { "Oldest" } else { "Newest" }.into());
+            state.invoice_filter = filter;
+            state.invoice_limit = limit;
+            state.invoice_sort_ascending = ascending;
+        }
+        (Route::Counter(3), RouteViewState::InvoiceDetail { name }) => {
+            state.invoice_detail_name = name;
+        }
         _ => {}
     }
     apply_router_route(
@@ -748,6 +770,7 @@ pub(crate) fn navigate_router_history(
         desk.router.can_go_forward(),
     );
     restore_route_context(app, state, desk, &route);
+    enter_counter_route(app, state, desk, &route);
     app.set_frappe_list_scroll_y(scroll_y as f32);
     desk_services::record_recent_route(desk, route);
     app.set_frappe_active_workspace(state.frappe_active_workspace.clone().into());
@@ -772,6 +795,8 @@ pub struct FullDeskControllers {
     pending_initial_route: Option<Route>,
     pub(crate) pending_desk_path: Option<String>,
     pub(crate) saved_route_tables: super::router::RouteTables,
+    pub(crate) sidebar_pending: bool,
+    sidebar_generation: RouteGeneration,
 }
 
 impl FullDeskControllers {
@@ -792,6 +817,8 @@ impl FullDeskControllers {
             pending_initial_route: None,
             pending_desk_path: None,
             saved_route_tables: super::router::RouteTables::new(),
+            sidebar_pending: false,
+            sidebar_generation: RouteGeneration::default(),
         }
     }
 }
@@ -925,6 +952,9 @@ pub(crate) fn open_desk_path(
     if desk.workspace.client().is_none() {
         desk.pending_desk_path = Some(path);
     } else if let Some(route) = resolve_desk_path(&path, state, desk) {
+        if route == Route::Counter(3) {
+            state.invoice_detail_name = env::var("KHITMEE_INVOICE_NAME").unwrap_or_default().trim().to_owned();
+        }
         load_desk_route(app, state, desk, route, true);
     }
 }
@@ -944,8 +974,12 @@ fn load_desk_route(
             state.frappe_current_document.clear();
         }
     }
+    let reenter_counter = matches!(route, Route::Counter(_)) && desk.router.current() == &route;
     navigate_route(app, state, desk, route);
     let route = desk.router.current().clone();
+    if reenter_counter {
+        enter_counter_route(app, state, desk, &route);
+    }
     if load_workspace || !matches!(route, Route::Home { .. }) {
         restore_route_context(app, state, desk, &route);
     }
@@ -957,43 +991,64 @@ fn finish_authenticated_navigation(
     state: &Rc<RefCell<PilotState>>,
     desk: &Rc<RefCell<FullDeskControllers>>,
 ) {
-    {
+    let route = {
         let mut state_ref = state.borrow_mut();
         let mut desk_ref = desk.borrow_mut();
         state_ref.erp_client = desk_ref.workspace.client().cloned();
         let pending_path = desk_ref.pending_desk_path.take();
         let legacy_route = desk_ref.pending_initial_route.take();
-        let route = pending_path
+        pending_path
             .and_then(|path| resolve_desk_path(&path, &state_ref, &desk_ref))
             .or(legacy_route)
-            .unwrap_or_else(|| Route::Home { workspace: String::new() });
+            .unwrap_or_else(|| Route::Home { workspace: String::new() })
+    };
+    let counter = matches!(route, Route::Counter(_));
+    if counter {
+        let _ = start_sidebar_async(app, desk);
+    }
+    {
+        let mut state_ref = state.borrow_mut();
+        let mut desk_ref = desk.borrow_mut();
         load_desk_route(app, &mut state_ref, &mut desk_ref, route, false);
         sync_workspace_to_ui(app, &desk_ref);
     }
-    let _ = start_sidebar_async(app, desk);
+    if !counter {
+        let _ = start_sidebar_async(app, desk);
+    }
 }
 
 fn start_sidebar_async(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>) -> Result<(), String> {
     let (client, generation) = {
         let mut desk_ref = desk.borrow_mut();
         let client = desk_ref.workspace.begin_load_sidebar()?;
-        let generation = desk_ref.workspace_generation.bump();
+        let generation = desk_ref.sidebar_generation.bump();
+        desk_ref.sidebar_pending = true;
         (client, generation)
     };
-    let needs_boot = WORKSPACE_ASYNC_CONTEXT.with(|slot| {
-        slot.borrow().as_ref().is_none_or(|(state, _)| state.borrow().frappe_boot.is_none())
+    let (needs_boot, cached_items) = WORKSPACE_ASYNC_CONTEXT.with(|slot| {
+        let slot = slot.borrow();
+        let Some((state, _)) = slot.as_ref() else { return (true, Vec::new()) };
+        let state = state.borrow();
+        let items = state.frappe_boot.as_ref().and_then(|boot| boot.get("workspaces"))
+            .map(parse_workspace_sidebar_items)
+            .unwrap_or_default();
+        (state.frappe_boot.is_none(), items)
     });
     sync_workspace_to_ui(app, &desk.borrow());
     spawn_erp(
         app.as_weak(),
         move || {
             ensure_authenticated_session(&client)?;
-            let items = client
-                .workspace_sidebar_items()
-                .map_err(|err| workspace_async_error(err.as_ref()))?;
-            let boot = needs_boot.then(|| client.app_html().ok())
+            let boot = needs_boot.then(|| khitmee_erp::views::retry_when_busy(|| client.app_html()).ok())
                 .flatten()
                 .and_then(|html| crate::frappe_core::boot::frappe_extract_boot(&html));
+            let mut items = boot.as_ref().and_then(|boot| boot.get("workspaces"))
+                .map(parse_workspace_sidebar_items)
+                .unwrap_or(cached_items);
+            if items.is_empty() {
+                items = khitmee_erp::views::retry_when_busy(|| client.workspace_sidebar_items())
+                    .map_err(|err| workspace_async_error(err.as_ref()))?;
+            }
             Ok((items, boot))
         },
         move |app, result| {
@@ -1057,12 +1112,15 @@ fn force_session_expired(
         desk_ref
             .workspace
             .expire_local_session("Session expired, please sign in again");
+        desk_ref.sidebar_pending = false;
+        desk_ref.sidebar_generation.bump();
         sync_login_to_ui(app, &desk_ref);
         sync_workspace_to_ui(app, &desk_ref);
         sync_awesomebar_to_ui(app, &desk_ref);
         sync_write_dialogs_to_ui(app, &desk_ref);
     }
     let mut state_ref = state.borrow_mut();
+    clear_counter_session(app, &mut state_ref);
     state_ref.erp_client = None;
     state_ref.frappe_list_preferences_doctype.clear();
     state_ref.frappe_boot = None;
@@ -1111,9 +1169,10 @@ fn handle_workspace_async_message(
             let mut expired = false;
             let outcome = {
                 let mut desk_ref = desk.borrow_mut();
-                if !desk_ref.workspace_generation.is_current(generation) {
+                if !desk_ref.sidebar_generation.is_current(generation) {
                     return;
                 }
+                desk_ref.sidebar_pending = false;
                 let result = match result {
                     Ok((items, boot)) => {
                         let mut state_ref = state.borrow_mut();
@@ -1139,6 +1198,9 @@ fn handle_workspace_async_message(
             if expired {
                 force_session_expired(app, state, desk);
                 return;
+            }
+            if let Route::Counter(screen) = desk.borrow().router.current() {
+                load_counter_route(app, &mut state.borrow_mut(), &desk.borrow(), *screen, false);
             }
             if outcome.is_some_and(|outcome| outcome.is_ok()) {
                 let target = {
@@ -1438,6 +1500,7 @@ fn sync_route_sidebar(app: &AppWindow, desk: &FullDeskControllers) {
     let target = match route {
         Route::Home { workspace } if !workspace.is_empty() => workspace.clone(),
         Route::Home { .. } => desk.workspace.workspace.active_workspace.clone(),
+        Route::Counter(_) => route.format(),
         route if route_doctype(route).is_some() => app.get_frappe_active_workspace().to_string(),
         _ => String::new(),
     };
@@ -1472,8 +1535,7 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_workspace_server_display(snap.server_display.into());
     app.set_workspace_loading(snap.loading);
     app.set_workspace_error_message(snap.error_message.into());
-    app.set_workspace_sidebar_items(slint_model(
-        snap.sidebar_items
+    let mut sidebar_items: Vec<_> = snap.sidebar_items
             .into_iter()
             .map(|item| WorkspaceSidebarEntry {
                 name: item.name.into(),
@@ -1483,8 +1545,24 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
                 active: item.active,
                 indent: item.indent,
             })
-            .collect(),
-    ));
+            .collect();
+    if desk.workspace.client().is_some() {
+        let after_home = sidebar_items.iter()
+            .position(|item| item.name.eq_ignore_ascii_case("Home"))
+            .map_or(0, |index| index + 1);
+        sidebar_items.splice(after_home..after_home, (0..=4).map(|screen| {
+            let route = Route::Counter(screen);
+            WorkspaceSidebarEntry {
+                name: route.format().into(),
+                label: route.page_title().into(),
+                module: "".into(),
+                icon: if screen == 1 { "stock" } else { "selling" }.into(),
+                active: false,
+                indent: 0,
+            }
+        }));
+    }
+    app.set_workspace_sidebar_items(slint_model(sidebar_items));
     sync_route_sidebar(app, desk);
     app.set_workspace_shortcuts(slint_model(
         snap.shortcuts
@@ -2048,10 +2126,22 @@ pub fn dispatch_navigation_target(
             navigate_view_route(app, state, desk, Route::Dashboard { doctype: dashboard_name });
         }
         WorkspaceNavigationTarget::Page { page_name } => {
-            app.set_status_text(format!("Page navigation: {page_name}").into());
+            let route = Route::parse(&page_name)
+                .ok()
+                .filter(|route| matches!(route, Route::Counter(_)))
+                .unwrap_or_else(|| Route::Page { page: page_name.clone() }.canonicalize());
+            if matches!(route, Route::Counter(_)) {
+                navigate_route(app, state, desk, route);
+            } else {
+                app.set_status_text(format!("Page navigation: {page_name}").into());
+            }
         }
         WorkspaceNavigationTarget::ExternalUrl { url } => {
-            app.set_status_text(format!("External URL: {url}").into());
+            if let Ok(route @ Route::Counter(_)) = Route::parse(&url) {
+                navigate_route(app, state, desk, route);
+            } else {
+                app.set_status_text(format!("External URL: {url}").into());
+            }
         }
     }
 }
@@ -2102,6 +2192,8 @@ pub fn resolve_initial_screen_and_bootstrap(
         _ => 0,
     };
 
+    let requested_counter = Route::from_screen_id(screen)
+        .filter(|route| matches!(route, Route::Counter(_)));
     let mut auto_login_pending = false;
     {
         let mut desk_ref = desk.borrow_mut();
@@ -2115,9 +2207,7 @@ pub fn resolve_initial_screen_and_bootstrap(
             desk_ref.workspace.login.password = pass;
         }
 
-        // Every Frappe Desk screen (5..=14 except the login screen) needs an authenticated
-        // desk session, not only Home: otherwise direct launches render "Guest" with no data.
-        if Route::is_frappe_screen(screen) && screen != 8 {
+        if Route::from_screen_id(screen).is_some_and(|route| route.uses_shell()) {
             let state_ref = state.borrow();
             // Do not perform the ERP login synchronously here: resolve_initial_screen runs before
             // the first Slint window is shown, so a blocking login directly consumes the shell's
@@ -2160,7 +2250,9 @@ pub fn resolve_initial_screen_and_bootstrap(
         sync_views_to_ui(app, &desk_ref);
     }
 
-    if Route::is_frappe_screen(screen) && screen != 8 && desk.borrow().workspace.client().is_some() {
+    if Route::from_screen_id(screen).is_some_and(|route| route.uses_shell())
+        && desk.borrow().workspace.client().is_some()
+    {
         let _ = start_sidebar_async(app, desk);
     }
 
@@ -2219,8 +2311,10 @@ pub fn resolve_initial_screen_and_bootstrap(
         },
         other => other,
     };
-    if auto_login_pending && desk_ref.pending_initial_route.is_none() {
-        desk_ref.pending_initial_route = Some(initial_route.clone());
+    if desk_ref.workspace.client().is_none() && desk_ref.pending_initial_route.is_none() {
+        desk_ref.pending_initial_route = requested_counter.or_else(|| {
+            auto_login_pending.then(|| initial_route.clone())
+        });
     }
     desk_ref.router = Router::new(initial_route.clone());
     if !auto_login_pending && matches!(screen, 11..=14) {
@@ -2537,6 +2631,10 @@ pub fn bind_full_desk_callbacks(
         let desk = desk.clone();
         move |name| {
             let app = app.unwrap();
+            if let Ok(route @ Route::Counter(_)) = Route::parse(name.as_str()) {
+                navigate_route(&app, &mut state.borrow_mut(), &mut desk.borrow_mut(), route);
+                return;
+            }
             // Like the web Desk sidebar: selecting a workspace navigates to /app/<workspace>
             // from any screen (list, form, report...), then its page loads in the background.
             {
@@ -2576,6 +2674,9 @@ pub fn bind_full_desk_callbacks(
                         let _ = start_workspace_page_async(&app, &desk, &target);
                     }
                 }
+                Route::Counter(screen) => {
+                    load_counter_route(&app, &mut state.borrow_mut(), &desk.borrow(), *screen, true);
+                }
                 Route::Report { .. } | Route::ListReport { .. } => {
                     let mut state_ref = state.borrow_mut();
                     let mut desk_ref = desk.borrow_mut();
@@ -2613,10 +2714,13 @@ pub fn bind_full_desk_callbacks(
                 app.set_status_text(error.into());
             }
             let _ = desk_ref.workspace.logout();
+            desk_ref.sidebar_pending = false;
+            desk_ref.sidebar_generation.bump();
             sync_login_to_ui(&app, &desk_ref);
             sync_awesomebar_to_ui(&app, &desk_ref);
             sync_write_dialogs_to_ui(&app, &desk_ref);
             let mut state_ref = state.borrow_mut();
+            clear_counter_session(&app, &mut state_ref);
             state_ref.erp_client = None;
             state_ref.frappe_boot = None;
             state_ref.frappe_list_preferences_doctype.clear();

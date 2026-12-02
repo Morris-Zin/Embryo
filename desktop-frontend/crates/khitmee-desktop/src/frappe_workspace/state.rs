@@ -348,6 +348,10 @@ impl AwesomebarState {
     ) {
         if let Some(catalog) = &mut self.catalog {
             catalog.set_workspaces(sidebar);
+            for screen in 0..=4 {
+                let page = crate::Route::Counter(screen);
+                catalog.add_page(&page.page_title(), &page.format());
+            }
             self.recompute_visible();
             return;
         }
@@ -397,6 +401,18 @@ impl AwesomebarState {
             }
         }
 
+        for screen in 0..=4 {
+            let page = crate::Route::Counter(screen);
+            catalog.push(AwesomebarResult {
+                title: format!("Open {}", page.page_title()),
+                subtitle: "Page".into(),
+                kind: AwesomebarResultKind::Page,
+                route_type: "Page".into(),
+                doctype: String::new(),
+                target: page.format(),
+                score: 10,
+            });
+        }
         self.local_catalog = catalog;
         self.recompute_visible();
     }
@@ -407,9 +423,22 @@ impl AwesomebarState {
         } else if let Some(catalog) = &self.catalog {
             catalog.search(&self.query, &self.remote_results)
         } else {
+            let suggestions;
+            let local_catalog = if self.query.trim().is_empty() {
+                suggestions = self.local_catalog.iter()
+                    .filter(|item| {
+                        item.kind != AwesomebarResultKind::Page
+                            || !matches!(crate::Route::parse(&item.target), Ok(crate::Route::Counter(_)))
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                &suggestions
+            } else {
+                &self.local_catalog
+            };
             merge_awesomebar_results(
                 &self.query,
-                &self.local_catalog,
+                local_catalog,
                 &self.remote_results,
                 AWESOMEBAR_MAX_RESULTS,
             )
