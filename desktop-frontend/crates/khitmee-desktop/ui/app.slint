@@ -137,6 +137,9 @@ export component AppWindow inherits Window {
     in property <bool> frappe-show-avatar: false;
     in property <bool> frappe-show-submit-banner: false;
     in property <string> frappe-banner-text: "";
+    in property <[string]> frappe-form-tags: [];
+    in-out property <string> frappe-comment-draft: "";
+    in property <bool> frappe-form-busy: false;
     in property <string> frappe-primary-action-text: "Save";
     in property <bool> frappe-show-primary-action: true;
     in property <bool> frappe-show-form-sidebar: true;
@@ -319,6 +322,10 @@ export component AppWindow inherits Window {
     callback frappe-next-document();
     callback frappe-action-selected(string);
     callback frappe-comment-submitted(string);
+    callback frappe-tag-added(string) -> bool;
+    callback frappe-tag-removed(string);
+    callback frappe-comment-deleted(string);
+    callback frappe-assignment-requested();
     callback frappe-add-clicked();
     callback frappe-refresh-clicked();
 
@@ -652,6 +659,10 @@ export component AppWindow inherits Window {
         show-avatar: root.frappe-show-avatar;
         show-submit-banner: root.frappe-show-submit-banner;
         banner-text: root.frappe-banner-text;
+        tags: root.frappe-form-tags;
+        comment-draft <=> root.frappe-comment-draft;
+        collaboration-actions-enabled: true;
+        busy: root.frappe-form-busy;
         primary-action-text: root.frappe-primary-action-text;
         show-primary-action: root.frappe-show-primary-action;
         show-sidebar: root.frappe-show-form-sidebar;
@@ -666,6 +677,10 @@ export component AppWindow inherits Window {
         next-document => { root.frappe-next-document(); }
         action-selected(action) => { root.frappe-action-selected(action); }
         comment-submitted(text) => { root.frappe-comment-submitted(text); }
+        tag-added(tag) => { return root.frappe-tag-added(tag); }
+        tag-removed(tag) => { root.frappe-tag-removed(tag); }
+        comment-deleted(name) => { root.frappe-comment-deleted(name); }
+        assignment-requested => { root.frappe-assignment-requested(); }
     }
 
     if current-screen == 3: InvoiceDetailScreen {
@@ -934,7 +949,7 @@ export component AppWindow inherits Window {
             attach-path-draft <=> root.comment-panel-attach-path;
             attach-is-private <=> root.comment-panel-attach-private;
             status-message: root.comment-panel-status;
-            busy: root.comment-panel-busy;
+            busy: root.comment-panel-busy || root.frappe-form-busy;
             add-comment(t) => { root.comment-panel-add-comment(t); }
             add-assignment(u, d) => { root.comment-panel-add-assignment(u, d); }
             remove-assignment(u) => { root.comment-panel-remove-assignment(u); }

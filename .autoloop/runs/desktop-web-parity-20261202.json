@@ -206,19 +206,23 @@
     "form_sidebar_actions_missing": {
       "evidence": "PR #84 e2e report",
       "finding_id": "form_sidebar_actions_missing",
+      "fix_summary": "PR #95 (37f75a67): wired to Desk endpoints with visible feedback; E2E form_save/form_tag/form_comment/form_assign/list_open_back/form_header_visual PASS on native release (header SSIM 0.98817).",
       "opened_at": "2026-12-02T06:13:44Z",
+      "resolved_at": "2026-12-02T11:09:52Z",
       "severity": "P1",
       "source": "incident",
-      "status": "open",
+      "status": "fixed_pending_review",
       "summary": "E2E form_tag/form_comment/form_assign: native form sidebar shows Tags/Assign as plain text with no Add Tag / Assign buttons and no comment Delete; web has these controls."
     },
     "form_write_silent": {
       "evidence": "Owner report 2026-12-02 (screenshot), code inspection",
       "finding_id": "form_write_silent",
+      "fix_summary": "PR #95 (37f75a67): wired to Desk endpoints with visible feedback; E2E form_save/form_tag/form_comment/form_assign/list_open_back/form_header_visual PASS on native release (header SSIM 0.98817).",
       "opened_at": "2026-12-02T04:46:33Z",
+      "resolved_at": "2026-12-02T11:09:51Z",
       "severity": "P1",
       "source": "incident",
-      "status": "open",
+      "status": "fixed_pending_review",
       "summary": "Form Save/tags/comments do nothing visible: failures are written to status_text which the Desk shell never shows, Save returns early when frappe_current_document_payload is None, and the native client uses frappe.client.save instead of the web's frappe.desk.form.save.savedocs"
     },
     "lifecycle_route_fidelity": {
@@ -235,10 +239,12 @@
     "list_open_blank_form": {
       "evidence": "PR #84 e2e report local-release-2850fcb2",
       "finding_id": "list_open_blank_form",
+      "fix_summary": "PR #95 (37f75a67): wired to Desk endpoints with visible feedback; E2E form_save/form_tag/form_comment/form_assign/list_open_back/form_header_visual PASS on native release (header SSIM 0.98817).",
       "opened_at": "2026-12-02T06:13:43Z",
+      "resolved_at": "2026-12-02T11:09:52Z",
       "severity": "P1",
       "source": "incident",
-      "status": "open",
+      "status": "fixed_pending_review",
       "summary": "E2E list_open_back: clicking a Sales Invoice list row on native opens a blank form showing 'Pick a document' instead of the document (web opens the form)."
     },
     "session_not_persisted": {
@@ -785,6 +791,21 @@
       "at": "2026-12-02T10:58:13Z",
       "event": "resolve-finding",
       "finding_id": "lifecycle_route_fidelity"
+    },
+    {
+      "at": "2026-12-02T11:09:51Z",
+      "event": "resolve-finding",
+      "finding_id": "form_write_silent"
+    },
+    {
+      "at": "2026-12-02T11:09:52Z",
+      "event": "resolve-finding",
+      "finding_id": "form_sidebar_actions_missing"
+    },
+    {
+      "at": "2026-12-02T11:09:52Z",
+      "event": "resolve-finding",
+      "finding_id": "list_open_blank_form"
     }
   ],
   "issue_number": 64,
@@ -1182,7 +1203,7 @@
   },
   "status": "in_progress",
   "total_attempts": 0,
-  "updated_at": "2026-12-02T10:58:13Z",
+  "updated_at": "2026-12-02T11:09:52Z",
   "verification": {
     "shard:shard_codegen": {
       "decisions": {

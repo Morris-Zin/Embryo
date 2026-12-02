@@ -75,6 +75,8 @@
         "kind": "description"
       },
       "value": "{original}"
-    }
+    },
+    "click_action Save",
+    "feedback_shown No changes in document"
   ]
 }
