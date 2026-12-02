@@ -283,7 +283,7 @@ component FrappeInput inherits Rectangle {
     }
     if root.show-dropdown: Text {
         x: parent.width - 22px; width: 16px; height: parent.height;
-        text: "v"; color: FrappeTokens.disabled-border; font-family: "Inter"; font-size: 15px;
+        text: "⌄"; color: FrappeTokens.disabled-border; font-family: "Inter"; font-size: 15px;
         horizontal-alignment: center; vertical-alignment: center;
     }
     if root.text == "": Text {
@@ -779,7 +779,7 @@ export component FrappeListView inherits Rectangle {
                         border-width: 1px;
                         border-color: FrappeTokens.checkbox-border;
                         background: filter.checked ? FrappeTokens.checkbox-checked-bg : FrappeTokens.surface;
-                        Text { x: 0px; y: -1px; width: 14px; height: 14px; text: filter.checked ? "Ã¢Å“â€œ" : ""; color: white; font-family: "Inter"; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { x: 0px; y: -1px; width: 14px; height: 14px; text: filter.checked ? "x" : ""; color: white; font-family: "Inter"; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
                     }
                     Text {
                         x: 23px;
@@ -967,7 +967,7 @@ export component FrappeListView inherits Rectangle {
                 x: 2px; y: 3px; width: 14px; height: 14px; border-radius: 2px;
                 background: cell.checked ? FrappeTokens.checkbox-checked-bg : transparent;
                 border-width: cell.checked ? 0px : 1px; border-color: FrappeTokens.checkbox-border;
-                Text { x: 0px; y: -1px; width: 14px; height: 14px; text: cell.checked ? "Ã¢Å“â€œ" : ""; color: white; font-family: "Inter"; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                Text { x: 0px; y: -1px; width: 14px; height: 14px; text: cell.checked ? "x" : ""; color: white; font-family: "Inter"; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
             }
             pill-text := Text {
                 visible: !cell.check;
@@ -995,7 +995,7 @@ export component FrappeListView inherits Rectangle {
             Text { x: 12px; y: 11px; width: 44px; height: 18px; text: row.modified-text; color: FrappeTokens.text; font-family: "Inter"; font-size: 12px; horizontal-alignment: right; overflow: elide; }
             Image { x: 66px; y: 12px; width: 16px; height: 16px; source: row.comment-icon; }
             Text { x: 88px; y: 9px; width: 18px; height: 21px; text: row.comment-count; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; vertical-alignment: center; }
-            Text { x: 109px; y: 9px; width: 8px; height: 21px; text: "Ã‚Â·"; color: FrappeTokens.placeholder; font-family: "Inter"; font-size: 13px; vertical-alignment: center; }
+            Text { x: 109px; y: 9px; width: 8px; height: 21px; text: "-"; color: FrappeTokens.placeholder; font-family: "Inter"; font-size: 13px; vertical-alignment: center; }
             Image { x: 124px; y: 13px; width: 16px; height: 16px; source: row.like-icon; }
         }
     }
@@ -1032,7 +1032,7 @@ export component FrappeListView inherits Rectangle {
             height: 44px;
             border-radius: 22px;
             background: FrappeTokens.control-bg;
-            Text { width: parent.width; height: parent.height; text: "Ã¢â€“Â¡"; color: FrappeTokens.placeholder; font-size: 20px; horizontal-alignment: center; vertical-alignment: center; }
+            Text { width: parent.width; height: parent.height; text: "+"; color: FrappeTokens.placeholder; font-size: 20px; horizontal-alignment: center; vertical-alignment: center; }
         }
         Text {
             x: 0px;
@@ -1565,7 +1565,7 @@ export component FrappeFormView inherits Rectangle {
                     x: 0px; y: 1px; width: 16px; height: 16px; border-radius: 3px; border-width: 1px; border-color: FrappeTokens.disabled-text; background: field.checked ? FrappeTokens.text-strong : FrappeTokens.surface;
                     accessible-role: checkbox; accessible-label: field.label; accessible-value: field.checked ? "on" : "off";
                     TouchArea { enabled: !field.read-only; clicked => { root.field-edited(field.key, field.checked ? "0" : "1"); } }
-                    if field.checked: Text { width: 16px; height: 16px; text: "Ã¢Å“â€œ"; color: FrappeTokens.surface; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                    if field.checked: Text { width: 16px; height: 16px; text: "✓"; color: FrappeTokens.surface; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
                 }
                 if field.fieldtype != "Check" && !field.read-only && (field.fieldtype == "Small Text" || field.fieldtype == "Text" || field.fieldtype == "Long Text" || field.fieldtype == "Text Editor" || field.fieldtype == "Markdown Editor" || field.fieldtype == "HTML Editor" || field.fieldtype == "Code" || field.fieldtype == "JSON"): FrappeTextArea {
                     x: 0px; y: 27px; width: parent.width; height: field.height;
@@ -1686,12 +1686,12 @@ export component FrappeFormView inherits Rectangle {
             for table in root.child-tables: Rectangle {
                 x: table.x - 296px + table.width - 30px; y: table.y - root.content-top; width: 30px; height: 32px;
                 background: FrappeTokens.muted-bg; border-top-right-radius: 6px;
-                Text { x: 7px; y: 8px; width: 16px; height: 16px; text: "Ã¢Å¡â„¢"; color: FrappeTokens.disabled-border; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+                Text { x: 7px; y: 8px; width: 16px; height: 16px; text: "⚙"; color: FrappeTokens.disabled-border; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
             }
             for row in root.child-rows: Rectangle {
                 x: root.child-x - 296px + root.child-width - 30px; y: row.y - root.content-top; width: 30px; height: 44px;
                 background: FrappeTokens.surface;
-                Text { x: 6px; y: 13px; width: 18px; height: 18px; text: "Ã¢Å“Å½"; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; horizontal-alignment: center; }
+                Text { x: 6px; y: 13px; width: 18px; height: 18px; text: "✎"; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; horizontal-alignment: center; }
             }
             Text { x: 0px; y: root.activity-y - root.content-top; width: 120px; height: 26px; text: "Comments"; accessible-role: text; accessible-label: "Comments"; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 15px; font-weight: 600; }
             Rectangle { x: 0px; y: root.activity-y + 31px - root.content-top; width: 30px; height: 30px; border-radius: 15px; background: FrappeTokens.avatar-bg;
@@ -1715,9 +1715,9 @@ export component FrappeFormView inherits Rectangle {
             accessible-role: button; accessible-label: action.label;
             Text { width: parent.width; height: parent.height; text: action.label; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 14px; font-weight: 420; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
         }
-        FrappeButton { x: parent.width - 185px + (root.show-primary-action ? 0px : 56px); y: 10px; width: 28px; text: "Ã¢â‚¬Â¹"; clicked => { root.back-to-list(); } }
-        FrappeButton { x: parent.width - 150px + (root.show-primary-action ? 0px : 56px); y: 10px; width: 28px; text: "+"; }
-        FrappeButton { visible: root.show-sidebar; x: parent.width - 115px + (root.show-primary-action ? 0px : 56px); y: 10px; width: 28px; text: "Ã¢â€¹Â¯"; }
+        FrappeButton { x: parent.width - 185px + (root.show-primary-action ? 0px : 56px); y: 10px; width: 28px; text: "‹"; clicked => { root.back-to-list(); } }
+        FrappeButton { x: parent.width - 150px + (root.show-primary-action ? 0px : 56px); y: 10px; width: 28px; text: "›"; }
+        FrappeButton { visible: root.show-sidebar; x: parent.width - 115px + (root.show-primary-action ? 0px : 56px); y: 10px; width: 28px; text: "⋯"; }
         if root.show-primary-action: FrappeButton { x: parent.width - 82px; y: 10px; width: 64px; text: root.primary-action-text; primary: true; clicked => { root.primary-action(); } }
     }
 }

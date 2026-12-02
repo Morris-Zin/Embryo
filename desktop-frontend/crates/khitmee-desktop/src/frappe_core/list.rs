@@ -1079,6 +1079,8 @@ fn sync_workspace_sidebar_active(app: &AppWindow, module: &str) {
 
 pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     let doctype = active_frappe_doctype(state).to_owned();
+    app.set_frappe_list_loading(true);
+    app.set_frappe_list_error_message("".into());
     let Some(client) = live_erp_client(state) else {
         app.set_status_text("ERP login failed while loading original Frappe metadata".into());
         app.set_frappe_list_loading(false);
