@@ -16,7 +16,7 @@ import posting_evidence as evidence
 from posting_evidence import need, canonical
 import perf_parity
 
-SCHEMA = "khitmee-native-replay-plan-v1"
+SCHEMA = "khitmee-native-replay-plan-v2"
 
 
 def sha(obj):
@@ -89,6 +89,9 @@ def replay_row(cid,start):
 
 
 def extract(events, before, posting_date, ordered_ids=None, after=None):
+    need(before.get("schema") == evidence.SCHEMA, "original opening receipt has a different posting capture schema")
+    if after is not None:
+        need(after.get("schema") == evidence.SCHEMA, "original closing receipt has a different posting capture schema")
     done,_ = evidence.index_events(events)
     starts = {e["client_voucher_id"]:e for e in events if e.get("event")=="voucher_start"}
     if after is None:
@@ -126,7 +129,8 @@ def extract(events, before, posting_date, ordered_ids=None, after=None):
              and after["completed_ids_sha256"]==sha(sorted(done)), "original closing receipt does not describe the input set")
         need(after["ledger_order"]["method"]=="posted-sle-per-warehouse-item-v1"
              and after["ledger_order"]["movements"]>0,"missing observed economic posting order")
-    return {"schema":SCHEMA,"fixture_sha256":req["fixture_sha256"],"seed":req["seed"],"baseline_commit":req["baseline_commit"],
+    return {"schema":SCHEMA,"posting_capture_schema":evidence.SCHEMA,
+            "fixture_sha256":req["fixture_sha256"],"seed":req["seed"],"baseline_commit":req["baseline_commit"],
             "source_namespace":before["arm"]["namespace"],"opening_sha256":opening(before["image"]),"posting_date":posting_date,
             "order_source":source,
             "expected_ledger_order":after["ledger_order"] if after is not None else None,"operations":records}
@@ -232,6 +236,7 @@ def arm(envelope):
 def validate_plan(plan):
     need(plan.get("schema")==SCHEMA and isinstance(plan.get("operations"),list) and plan["operations"],
          "empty or unsupported stock plan")
+    need(plan.get("posting_capture_schema") == evidence.SCHEMA, "replay plan has a different posting capture schema")
     seen=set()
     stamp=datetime.combine(date.fromisoformat(plan["posting_date"]),time())
     for index,record in enumerate(plan["operations"]):

@@ -43,7 +43,7 @@ python3 native_replay.py pin-stock --upstream-checkout "$TRUSTED_ERPNEXT_CHECKOU
 The native stock reference uses this shape. The examples below show the structure. The actual file contains all four controller pins and all completed operations.
 
 ```text
-schema = "khitmee-stock-posting-capture-v1"
+schema = "khitmee-stock-posting-capture-v2"
 fixture_sha256, seed, baseline_commit, namespace, upstream_revision, order_scope
 order = {method, streams, movements, sha256}
 stock_source = {backend_image_id, controllers: {ERPNext-relative path: SHA-256}}
@@ -59,5 +59,7 @@ snapshot.doc.payment_ledger = sorted party/account/amount and linked-voucher row
 The 13-table inventory includes every parent and item table for the four voucher types, POS payments, GL, SLE, Payment Ledger, and client reservations. The ending scan removes only the rows attributed to confirmed voucher names. Each remaining table must preserve its opening row count and the four summed 64-bit limbs of SHA-256 over its captured fields, including row identities. This catches an extra committed document under a rejected client ID, orphan child/ledger rows, historical changes to captured fields, duplicate allocations, and missing rows. Exact comparison to the native stock capture checks the contents within each confirmed voucher. Posting captures preserve decimal values as strings and validate payable, tender, transfer and purchase-detail linkage. A confirmed lost-reply retry must independently have the original voucher and final voucher names, one submitted database row, valid client reservation for sales/transfers, and the matched GL/stock effects.
 
 `posting-before.json` and `posting-after.json` retain the inventory and Bin evidence in the arm folder. The financial verifier consumes the returned operations and the seasonal driver retains its verdict. A full native reference trace for the requested seed is a prerequisite for running the comparison.
+
+Capture v2 includes GL transaction currency, transaction-currency debit and credit, transaction exchange rate, finance book and project in both the historical inventory and the voucher comparison. These values retain their native decimal strings or SQL nulls. The replay plan binds the source receipts to capture v2. A seasonal reference requires both source receipts, a fresh native stock replay and the existing digest checks. Use the corresponding immutable v1 release to reproduce earlier captures and plans.
 
 For a retried voucher, the observer records the two confirmations and verifies the final committed rows for its client ID. The reported per-voucher row deltas describe those final rows. Physical table inventory is sampled at the beginning and end of the whole workload.
