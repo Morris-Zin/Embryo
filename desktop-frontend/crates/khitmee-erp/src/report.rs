@@ -156,6 +156,10 @@ impl ReportBuilderRequest {
             add_totals_row: false,
         }
     }
+
+    pub fn title(&self) -> String {
+        format!("Report: {}", self.doctype)
+    }
 }
 
 impl ErpClient {
@@ -331,7 +335,7 @@ impl ErpClient {
         }
         let payload = self.post_method("frappe.desk.reportview.get", &body)?;
         Ok(parse_report_builder_response(
-            &format!("{} Report", request.doctype),
+            &request.title(),
             &payload,
             false,
         ))

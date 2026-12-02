@@ -302,10 +302,29 @@ fn contextual_route_doctype(screen: i32, doctype: &str, state: &PilotState) -> S
 }
 
 fn configured_report_name() -> String {
+    named_report_override().unwrap_or_else(|| "General Ledger".to_owned())
+}
+
+fn named_report_override() -> Option<String> {
     env::var("KHITMEE_REPORT_NAME")
         .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "General Ledger".to_owned())
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+fn startup_report_route(
+    screen_name: Option<&str>,
+    doctype: Option<String>,
+    report: Option<String>,
+) -> Route {
+    if screen_name == Some("frappe-report") && report.is_none() {
+        if let Some(doctype) = doctype {
+            return Route::ListReport { doctype };
+        }
+    }
+    Route::Report {
+        name: report.unwrap_or_else(|| "General Ledger".to_owned()),
+    }
 }
 
 fn report_route_name_with_default(current_name: &str, default_name: &str) -> String {
@@ -666,10 +685,20 @@ fn open_report_async(
         apply_report_columns(app, columns.iter().cloned());
     }
     let mut report = desk.report.for_run();
+    let metadata = state.frappe_metadata.get(name).cloned().filter(|_| builder);
     let name = name.to_owned();
     spawn_desk_load(app, &state.desk_loads.report, move || {
         if builder {
-            let _ = report.open_report_builder(&client, ReportBuilderRequest::new(name, vec!["name".into()]));
+            let mut request = ReportBuilderRequest::new(&name, vec!["name".into()]);
+            request.page_length = 20;
+            request.order_by = Some("creation desc".into());
+            report.configure_report_builder(request);
+            if let Ok((metadata, _)) = super::route_cache::load_metadata(&client, &name, metadata) {
+                if let Some(meta) = frappe_root_meta(&metadata, &name) {
+                    report.set_builder_columns(report_builder_fields(&meta), meta);
+                }
+            }
+            let _ = report.run_active_report(&client, false);
         } else {
             let _ = report.open_query_report_with_filters(&client, &name, &filters);
         }
@@ -708,6 +737,35 @@ fn run_report_async(app: &AppWindow, state: &PilotState, desk: &mut FullDeskCont
         desk.report.finish_run(report);
         sync_report_to_ui(app, desk);
     });
+}
+
+fn report_builder_fields(meta: &serde_json::Value) -> Vec<String> {
+    let mut fields = vec!["name".to_owned(), "docstatus".to_owned()];
+    let mut add = |field: &str| {
+        if !field.is_empty() && !fields.iter().any(|existing| existing == field) {
+            fields.push(field.to_owned());
+        }
+    };
+    for field in ["title_field", "image_field"] {
+        if let Some(name) = meta[field].as_str() {
+            add(name);
+        }
+    }
+    for field in meta["fields"].as_array().into_iter().flatten() {
+        if (frappe_boolish(field.get("in_list_view")) || frappe_boolish(field.get("in_standard_filter")))
+            && !frappe_boolish(field.get("report_hide"))
+            && !frappe_boolish(field.get("is_virtual"))
+            && !matches!(field["fieldtype"].as_str(), Some(
+                "Section Break" | "Column Break" | "Tab Break" | "Table" | "Table MultiSelect"
+                | "HTML" | "Button" | "Image" | "Fold" | "Heading"
+            ))
+        {
+            if let Some(name) = field["fieldname"].as_str() {
+                add(name);
+            }
+        }
+    }
+    fields
 }
 
 fn queue_view_work(
@@ -2399,15 +2457,19 @@ pub fn resolve_initial_screen_and_bootstrap(
         }
     }
 
-    let initial_route = route_for_screen(screen, &state_ref, &desk_ref);
-    let initial_route = match initial_route {
-        Route::Report { name } if name.trim().is_empty() => Route::Report {
-            name: env::var("KHITMEE_REPORT_NAME")
-                .ok()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| "General Ledger".to_owned()),
-        },
-        other => other,
+    let initial_route = if screen == 10 {
+        startup_report_route(
+            explicit.as_deref(),
+            configured_doctype_override(),
+            named_report_override(),
+        )
+    } else if screen == 6 && auto_login_pending {
+        Route::Form {
+            doctype: active_frappe_doctype(&state_ref).to_owned(),
+            name: configured_document_override().unwrap_or_default(),
+        }
+    } else {
+        route_for_screen(screen, &state_ref, &desk_ref)
     };
     if desk_ref.workspace.client().is_none() && desk_ref.pending_initial_route.is_none() {
         desk_ref.pending_initial_route = requested_counter.or_else(|| {
@@ -3884,6 +3946,41 @@ mod tests {
         assert_eq!(
             report_route_name_with_default("Stock Balance", "General Ledger"),
             "Stock Balance"
+        );
+    }
+
+    #[test]
+    fn report_startup_distinguishes_doctype_view_from_named_report() {
+        assert_eq!(
+            startup_report_route(Some("frappe-report"), Some("Item".into()), None),
+            Route::ListReport { doctype: "Item".into() }
+        );
+        assert_eq!(
+            startup_report_route(Some("frappe-report"), Some("Item".into()), Some("Stock Balance".into())),
+            Route::Report { name: "Stock Balance".into() }
+        );
+        assert_eq!(
+            startup_report_route(Some("report"), Some("Item".into()), None),
+            Route::Report { name: "General Ledger".into() }
+        );
+    }
+
+    #[test]
+    fn report_builder_fields_follow_doctype_defaults() {
+        let meta = serde_json::json!({
+            "title_field": "item_name",
+            "image_field": "image",
+            "fields": [
+                {"fieldname": "item_name", "fieldtype": "Data", "in_list_view": 1},
+                {"fieldname": "item_group", "fieldtype": "Link", "in_standard_filter": 1},
+                {"fieldname": "secret", "fieldtype": "Data", "in_list_view": 1, "report_hide": 1},
+                {"fieldname": "children", "fieldtype": "Table", "in_list_view": 1},
+                {"fieldname": "computed", "fieldtype": "Data", "in_list_view": 1, "is_virtual": 1}
+            ]
+        });
+        assert_eq!(
+            report_builder_fields(&meta),
+            ["name", "docstatus", "item_name", "image", "item_group"]
         );
     }
 
