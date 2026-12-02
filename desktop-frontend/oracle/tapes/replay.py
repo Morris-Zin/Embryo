@@ -13,6 +13,7 @@ import sys
 import time
 from urllib.parse import quote
 
+from impact import changed_paths, select_scenarios
 from replay_server import LOGIN, REPLAY_PASSWORD, Replay, business_request, request_rows, serve
 from tape import Store, atomic_write, canonical_json, digest
 
@@ -21,7 +22,7 @@ sys.path.insert(0, str(ROOT / "e2e"))
 
 from drivers import SetupError, until
 from drivers.native import Mcp, NativeDriver, wait_for_tcp_port
-from run import PACKAGE, SCENARIO_DIRS
+from run import PACKAGE, SCENARIO_DIRS, scenario_archetype
 from scenario import load_scenarios
 from visual import capture_header, compare
 
@@ -216,12 +217,21 @@ def main():
     parser.add_argument("--native-exe", type=Path, default=PACKAGE / "khitmee-desktop.exe")
     parser.add_argument("--workers", type=int, choices=range(1, 9), default=4)
     parser.add_argument("--scenario", action="append", choices=scenarios)
+    parser.add_argument("--base", help="Select the impact of the Git merge-base diff")
     args = parser.parse_args()
+    if args.base and args.scenario:
+        parser.error("--base and --scenario are mutually exclusive")
     if not args.native_exe.is_file():
         parser.error(f"Native executable missing: {args.native_exe}")
     if args.out.exists() and any(args.out.iterdir()):
         parser.error("--out must be a fresh directory")
-    return run_matrix(Store(args.corpus), args.scenario or list(scenarios), scenarios,
+    names = (select_scenarios(scenarios, changed_paths(args.base), scenario_archetype)
+             if args.base else args.scenario or list(scenarios))
+    if not names:
+        atomic_write(args.out / "report.json", canonical_json({"counts": {}, "scenarios": {}, "seconds": 0}))
+        print("No impacted Desk scenarios")
+        return 0
+    return run_matrix(Store(args.corpus), names, scenarios,
                       args.native_exe.resolve(), args.out.resolve(), args.workers)
 
 
