@@ -6,6 +6,7 @@ from importlib.util import find_spec
 from verify.kernel.registry import Registry
 from verify.packs.erpnext import laws as _laws
 from verify.packs.erpnext.world_gap import (
+	DoubledSaleConsiderationWorld,
 	DoubledSellingWorld,
 	GapModelWorld,
 	IgnoresValuationDirtyWorld,
@@ -26,6 +27,7 @@ from verify.packs.erpnext.world_model import (
 def register(registry: Registry) -> None:
 	"""Register the ERPNext worlds and discover the pack's laws."""
 	registry.register_world("erpnext.model", GapModelWorld)
+	registry.register_world("erpnext.model.doubles_sale_consideration", DoubledSaleConsiderationWorld)
 	registry.register_world("erpnext.model.doubles_selling", DoubledSellingWorld)
 	registry.register_world("erpnext.model.omits_break_even_warehouse", OmitsBreakEvenWarehouseWorld)
 	registry.register_world("erpnext.model.swapped_warehouse_buying", SwappedWarehouseBuyingWorld)

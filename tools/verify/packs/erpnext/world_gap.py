@@ -225,6 +225,13 @@ class DoubledSellingWorld(GapModelWorld):
 		return super()._format_groups(doubled, filters)
 
 
+class DoubledSaleConsiderationWorld(GapModelWorld):
+	"""Double sale receivables and income without upsetting journal balance."""
+
+	def _sale_gl_entries(self, voucher, amount, cost):
+		return super()._sale_gl_entries(voucher, amount * 2, cost)
+
+
 class OmitsBreakEvenWarehouseWorld(GapModelWorld):
 	"""Shared report formatting hides the activity of break-even warehouses."""
 
