@@ -186,6 +186,8 @@ export component FrappeReportPanel inherits Rectangle {
     in property <[ReportSummaryCard]> summary-cards: [];
     in property <[ReportGridColumn]> columns: [];
     in property <[ReportGridRow]> rows: [];
+    in property <int> row-count: 0;
+    callback visible-rows(int, int);
     in property <[ReportGridCell]> cells: [];
     in property <[ReportTotalCell]> total-cells: [];
 
@@ -207,6 +209,12 @@ export component FrappeReportPanel inherits Rectangle {
     property <length> col-gap: 12px;
     property <length> grid-inset: 12px;
     property <length> row-pitch: 36px;
+    property <int> window-first: max(0, floor(-grid-scroll.content-y / (4 * root.row-pitch)) * 4 - 4);
+    property <int> window-size: ceil(grid-scroll.height / root.row-pitch) + 12;
+
+    init => { root.visible-rows(root.window-first, root.window-size); }
+    changed window-first => { root.visible-rows(root.window-first, root.window-size); }
+    changed window-size => { root.visible-rows(root.window-first, root.window-size); }
     property <length> grid-viewport-width: max(320px, grid-host.width - 2 * root.grid-inset);
 
     property <length> fixed-width-sum:
@@ -397,17 +405,17 @@ export component FrappeReportPanel inherits Rectangle {
                     }
                     ReportActionButton {
                         text: "Export CSV";
-                        enabled: root.rows.length > 0;
+                        enabled: root.row-count > 0;
                         clicked => { root.export-csv-clicked(); }
                     }
                     ReportActionButton {
                         text: "Export XLSX";
-                        enabled: root.rows.length > 0;
+                        enabled: root.row-count > 0;
                         clicked => { root.export-xlsx-clicked(); }
                     }
                     ReportActionButton {
                         text: "Print";
-                        enabled: root.rows.length > 0;
+                        enabled: root.row-count > 0;
                         clicked => { root.print-clicked(); }
                     }
                 }
@@ -784,7 +792,7 @@ export component FrappeReportPanel inherits Rectangle {
                     background: FrappeTokens.surface;
                     clip: true;
 
-                    if root.rows.length == 0 && !root.is-loading: Rectangle {
+                    if root.row-count == 0 && !root.is-loading: Rectangle {
                         x: max(16px, (parent.width - 380px) / 2);
                         y: max(24px, (parent.height - 128px) / 2);
                         width: min(380px, parent.width - 32px);
@@ -878,21 +886,21 @@ export component FrappeReportPanel inherits Rectangle {
                     }
 
                     grid-scroll := ScrollView {
-                        visible: root.rows.length > 0;
+                        visible: root.row-count > 0;
                         width: parent.width;
                         height: parent.height;
                         content-width: root.natural-grid-width;
-                        content-height: max(self.height, root.rows.length * root.row-pitch);
+                        content-height: max(self.height, root.row-count * root.row-pitch);
 
                         // Row backgrounds & dividers
-                        for row[idx] in root.rows: Rectangle {
+                        for row in root.rows: Rectangle {
                             x: 0px;
-                            y: idx * root.row-pitch;
+                            y: row.row-index * root.row-pitch;
                             width: root.natural-grid-width;
                             height: root.row-pitch;
                             background: row.is-total
                                 ? FrappeTokens.muted-bg
-                                : (Math.mod(idx, 2) == 1 ? Design.surface-subtle : FrappeTokens.surface);
+                                : (Math.mod(row.row-index, 2) == 1 ? Design.surface-subtle : FrappeTokens.surface);
 
                             Rectangle {
                                 x: 0px;
@@ -944,7 +952,7 @@ export component FrappeReportPanel inherits Rectangle {
                         }
                     }
 
-                    if root.rows.length > 0 && root.columns.length > 0: Rectangle {
+                    if root.row-count > 0 && root.columns.length > 0: Rectangle {
                         x: 0px;
                         y: 0px;
                         width: root.frozen-pane-width;
@@ -952,14 +960,14 @@ export component FrappeReportPanel inherits Rectangle {
                         clip: true;
                         background: transparent;
 
-                        for row[idx] in root.rows: Rectangle {
+                        for row in root.rows: Rectangle {
                             x: 0px;
-                            y: idx * root.row-pitch + grid-scroll.content-y;
+                            y: row.row-index * root.row-pitch + grid-scroll.content-y;
                             width: parent.width;
                             height: root.row-pitch;
                             background: row.is-total
                                 ? FrappeTokens.muted-bg
-                                : (Math.mod(idx, 2) == 1 ? Design.surface-subtle : FrappeTokens.surface);
+                                : (Math.mod(row.row-index, 2) == 1 ? Design.surface-subtle : FrappeTokens.surface);
 
                             Rectangle {
                                 x: 0px;
@@ -1114,6 +1122,8 @@ export component FrappeReportView inherits Rectangle {
     in property <[ReportSummaryCard]> summary-cards: [];
     in property <[ReportGridColumn]> columns: [];
     in property <[ReportGridRow]> rows: [];
+    in property <int> row-count: 0;
+    callback visible-rows(int, int);
     in property <[ReportGridCell]> cells: [];
     in property <[ReportTotalCell]> total-cells: [];
 
@@ -1163,6 +1173,8 @@ export component FrappeReportView inherits Rectangle {
             summary-cards: root.summary-cards;
             columns: root.columns;
             rows: root.rows;
+            row-count: root.row-count;
+            visible-rows(first, size) => { root.visible-rows(first, size); }
             cells: root.cells;
             total-cells: root.total-cells;
 

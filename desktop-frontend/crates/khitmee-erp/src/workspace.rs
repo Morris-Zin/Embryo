@@ -606,6 +606,7 @@ impl ErpClient {
 
         let erp_client = Self {
             base_url: normalized_url.clone(),
+            username: username.to_owned(),
             client,
             session_cookies: Some(jar),
             csrf_token: Arc::new(RwLock::new(None)),
@@ -627,7 +628,7 @@ impl ErpClient {
             base_url: normalized_url,
             authenticated: true,
         };
-        Ok((erp_client, session))
+        Ok((erp_client.with_verified_username(&session.user), session))
     }
 
     pub fn get_logged_user(&self) -> ErpResult<String> {

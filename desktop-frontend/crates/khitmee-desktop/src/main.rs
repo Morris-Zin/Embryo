@@ -810,6 +810,7 @@ fn main() -> Result<(), slint::PlatformError> {
             .filter(|values| !values.is_empty())
             .unwrap_or_default(),
         frappe_active_doctype: 0,
+        desk_loads: Default::default(),
         frappe_metadata: HashMap::new(),
         frappe_boot: None,
         frappe_active_workspace: String::new(),
@@ -850,6 +851,8 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     let app = AppWindow::new()?;
+    crate::runtime::perf_trace::install(app.window())
+        .map_err(|error| slint::PlatformError::Other(format!("Cannot open perf trace: {error}")))?;
     {
         use slint::winit_030::{
             winit::event::{ElementState, MouseButton, WindowEvent},
@@ -858,6 +861,9 @@ fn main() -> Result<(), slint::PlatformError> {
 
         let app_handle = app.as_weak();
         app.window().on_winit_window_event(move |_, event| {
+            if matches!(event, WindowEvent::RedrawRequested) {
+                crate::runtime::perf_trace::software_redraw();
+            }
             let WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button,
@@ -965,12 +971,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let current = state_ref.frappe_current_document.trim().to_owned();
             (!current.is_empty()).then_some(current)
         });
-        if let Some(document_name) = document_name {
-            refresh_frappe_form(&app, &mut state_ref, &document_name);
-        } else if state_ref.erp_client.is_some() {
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            show_form_pick_document_empty_state(&app, &mut state_ref, &doctype);
-        }
+        refresh_frappe_form(&app, &mut state_ref, &document_name.unwrap_or_default());
     }
     app.set_search_results(search_model(&state.borrow().catalog, "retail"));
     refresh_voucher(&app, &state.borrow());
@@ -1827,10 +1828,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             state.frappe_active_tab = index as usize;
-            let document = state.frappe_current_document.clone();
-            if state.frappe_current_document_payload.is_some() {
-                refresh_frappe_form(&app, &mut state, &document);
-            }
+            repaint_frappe_form(&app, &mut state);
         }
     });
 
@@ -1859,8 +1857,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             if fieldtype == "Check" {
-                let document_name = state.frappe_current_document.clone();
-                refresh_frappe_form(&app, &mut state, &document_name);
+                repaint_frappe_form(&app, &mut state);
             }
         }
     });
@@ -1914,7 +1911,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let desk = desk.clone();
         move |name| {
             frappe_core::integration::open_frappe_list_document(
-                &app.unwrap(), &state.borrow(), &desk.borrow(), name,
+                &app.unwrap(), &mut state.borrow_mut(), &mut desk.borrow_mut(), name,
             );
         }
     });
@@ -2009,19 +2006,11 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut state = state.borrow_mut();
             state.frappe_active_tab = 0;
             state.frappe_current_document = name.to_string();
-            state.frappe_current_document_payload = None;
             state.frappe_form_dirty = false;
             let doctype = active_frappe_doctype(&state).to_owned();
-            refresh_frappe_form(&app, &mut state, name.as_str());
             let mut desk_ref = desk.borrow_mut();
-            navigate_route(
-                &app,
-                &mut state,
-                &mut desk_ref,
-                Route::Form {
-                    doctype,
-                    name: name.to_string(),
-                },
+            frappe_core::integration::navigate_and_load(
+                &app, &mut state, &mut desk_ref, Route::Form { doctype, name: name.to_string() },
             );
         }
     });

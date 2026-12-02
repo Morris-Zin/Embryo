@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::env;
 use std::rc::Rc;
 
-pub(crate) fn frappe_build_timeline_entries(client: &ErpClient, doctype: &str, document: &serde_json::Value, activity_y: f32, tz_offset: i64, boot: Option<&serde_json::Value>) -> Vec<FrappeTimelineEntry> {
+fn load_timeline(client: Option<&ErpClient>, doctype: &str, document: &serde_json::Value, tz_offset: i64, boot: Option<&serde_json::Value>) -> Vec<(String, String)> {
     let mut raw = Vec::<(String, String, String)>::new(); // Text, creation timestamp, removable Comment ID.
     let user = boot.and_then(|boot| boot.get("user"));
     let username = user.and_then(|user| user.get("name")).and_then(serde_json::Value::as_str);
@@ -22,7 +22,7 @@ pub(crate) fn frappe_build_timeline_entries(client: &ErpClient, doctype: &str, d
         .is_some_and(|roles| roles.iter().any(|role| role.as_str() == Some("System Manager")));
     let can_delete_comments = frappe_boot_user_can(boot, "can_delete", "Comment");
     let document_name = document.get("name").and_then(|value| value.as_str()).unwrap_or_default();
-    if !document_name.is_empty() && !frappe_truthy(document.get("__islocal")) {
+    if let Some(client) = client.filter(|_| !document_name.is_empty() && !frappe_truthy(document.get("__islocal"))) {
         let filters = serde_json::json!([["Version", "ref_doctype", "=", doctype], ["Version", "docname", "=", document_name]]);
         let fieldnames = vec!["data".to_owned(), "owner".to_owned(), "creation".to_owned()];
         if let Ok(result) = client.document_list_raw(
@@ -60,11 +60,9 @@ pub(crate) fn frappe_build_timeline_entries(client: &ErpClient, doctype: &str, d
                         let old_v = row[1].as_str().unwrap_or_default();
                         let new_v = row[2].as_str().unwrap_or_default();
                         let mut text = format!("You changed the value of {} from {} to {}", label, old_v, new_v);
-                        if text.len() > 110 {
-                        let boundary = text.char_indices().map(|(index, _)| index).take(108).last().unwrap_or(0);
-                        text.truncate(boundary);
-                        text.push_str("...");
-                    }
+                        if text.chars().count() > 110 {
+                            text = text.chars().take(108).collect::<String>() + "...";
+                        }
                         text.push_str(&format!(" · {}", reltime));
                         raw.push((text, creation.to_owned(), String::new()));
                     }
@@ -72,7 +70,7 @@ pub(crate) fn frappe_build_timeline_entries(client: &ErpClient, doctype: &str, d
             }
         }
     }
-    if !document_name.is_empty() && !frappe_truthy(document.get("__islocal")) {
+    if let Some(client) = client.filter(|_| !document_name.is_empty() && !frappe_truthy(document.get("__islocal"))) {
         if let Ok(items) = client.post_method(
             "frappe.client.get_list",
             &serde_json::json!({
@@ -124,16 +122,20 @@ pub(crate) fn frappe_build_timeline_entries(client: &ErpClient, doctype: &str, d
         raw.push((format!("You last edited this · {}", modified_rel), modified_iso.clone(), String::new()));
     }
     raw.sort_by(|a, b| b.1.cmp(&a.1));
-    let mut entries = Vec::new();
+    raw.into_iter().take(6).map(|(text, _, comment)| (text, comment)).collect()
+}
+
+fn timeline_entries(raw: &[(String, String)], activity_y: f32) -> Vec<FrappeTimelineEntry> {
+    let mut entries = Vec::with_capacity(raw.len());
     let mut y = activity_y + 148.0;
-    for (text, _iso, removable_comment) in raw.into_iter().take(6) {
+    for (text, removable_comment) in raw {
         let chars_per_line = 80.0f32;
         let lines = (text.chars().count() as f32 / chars_per_line).ceil().max(1.0);
         let height = (lines * 20.0 + 24.0).max(41.0);
         entries.push(FrappeTimelineEntry {
-            text: text.into(),
+            text: text.as_str().into(),
             time_text: "".into(),
-            removable_comment: removable_comment.into(),
+            removable_comment: removable_comment.as_str().into(),
             y,
             height,
         });
@@ -459,8 +461,9 @@ pub(crate) fn frappe_field_required(field: &serde_json::Value, doc: &serde_json:
 // oracle form control rule: Link values display the target document's title_field
 // value when the target doctype opts in via show_title_field_in_link (same rule as
 // list columns) — otherwise the raw docname renders.
-pub(crate) fn frappe_resolve_link_title(
-    state: &mut PilotState,
+fn load_link_title(
+    metadata: &mut HashMap<String, Option<serde_json::Value>>,
+    boot: Option<&serde_json::Value>,
     client: &ErpClient,
     meta: &serde_json::Value,
     fieldname: &str,
@@ -474,8 +477,14 @@ pub(crate) fn frappe_resolve_link_title(
         .find(|field| field.get("fieldname").and_then(|value| value.as_str()) == Some(fieldname))
         .and_then(|field| field.get("options").and_then(|value| value.as_str()))?
         .to_owned();
-    let target_meta_payload = frappe_metadata_for(state, client, &target)?;
-    let target_meta = frappe_root_meta(&target_meta_payload, &target)?;
+    if let Some(targets) = boot.and_then(|boot| boot.get("link_title_doctypes")).and_then(|value| value.as_array()) {
+        if !targets.iter().any(|value| value.as_str() == Some(&target)) {
+            return None;
+        }
+    }
+    let target_meta = metadata.entry(target.clone())
+        .or_insert_with(|| client.doctype_metadata(&target).ok().and_then(|payload| frappe_root_meta(&payload, &target)))
+        .as_ref()?;
     if !frappe_boolish(target_meta.get("show_title_field_in_link")) {
         return None;
     }
@@ -485,7 +494,7 @@ pub(crate) fn frappe_resolve_link_title(
         .filter(|value| !value.trim().is_empty() && *value != "name")?;
     let filters = serde_json::json!([[target, "name", "=", raw]]);
     let payload = client
-        .document_list_raw(target.as_str(), &vec!["name".to_owned(), title_field.to_owned()], filters, 0, 1, "name asc")
+        .document_list_raw(target.as_str(), &[title_field.to_owned()], filters, 0, 1, "name asc")
         .ok()?;
     let keys = payload.get("keys").and_then(|value| value.as_array()).cloned().unwrap_or_default();
     let title_pos = keys.iter().position(|key| key.as_str() == Some(title_field))?;
@@ -1355,6 +1364,11 @@ pub(crate) fn show_frappe_form_error(app: &AppWindow, action: &str, message: &st
     app.set_frappe_banner_text(format!("{action} failed: {message}").into());
 }
 
+pub(super) fn set_form_feedback(app: &AppWindow, state: &mut PilotState, message: &str) {
+    state.desk_loads.form_feedback = Some(message.to_owned());
+    app.set_frappe_banner_text(message.into());
+}
+
 fn form_document_for_save(
     current: Option<&serde_json::Value>,
     dirty: bool,
@@ -1406,7 +1420,7 @@ pub(crate) fn save_frappe_form(
     };
     let dirty = state.frappe_form_dirty;
     if action == "Save" && !dirty && !name.is_empty() {
-        app.set_frappe_banner_text("No changes in document".into());
+        set_form_feedback(app, state, "No changes in document");
         return;
     }
     let Some(client) = state.erp_client.clone() else {
@@ -1445,6 +1459,7 @@ pub(crate) fn save_frappe_form(
         },
         move |app, state, desk, result| match result {
             Ok((doctype, name, saved)) => {
+                super::route_cache::invalidate_after_write(app, state, &doctype, &name);
                 state.frappe_form_dirty = false;
                 state.frappe_current_document_payload = None;
                 app.set_frappe_form_dirty(false);
@@ -1457,7 +1472,7 @@ pub(crate) fn save_frappe_form(
                 let saved = form_document_matches(&saved, &doctype, &name).then_some(saved);
                 refresh_frappe_form_with_document(app, state, &name, saved);
                 app.invoke_focus_desk_shortcuts();
-                app.set_frappe_banner_text(confirmation.into());
+                set_form_feedback(app, state, confirmation);
                 show_alert(confirmation, "green");
             }
             Err(message) => {
@@ -1529,8 +1544,12 @@ pub(crate) fn change_frappe_form_tag(
                 tags.retain(|existing| existing.as_str() != tag);
             }
             let stored = tags.iter().map(|value| value.as_str()).collect::<Vec<_>>().join(",");
-            edit_frappe_form_field(app, state, "_user_tags", "Data", &stored);
+            if let Some(doc) = state.frappe_current_document_payload.as_mut().and_then(serde_json::Value::as_object_mut) {
+                doc.insert("_user_tags".into(), stored.into());
+            }
+            state.desk_loads.list_pages.clear();
             app.set_frappe_form_tags(slint_model(tags));
+            set_form_feedback(app, state, if add { "Tag added" } else { "Tag removed" });
         },
     )
 }
@@ -1572,53 +1591,41 @@ pub(crate) fn delete_frappe_form_comment(
         |app, state, _, result| match result {
             Ok(name) => {
                 refresh_frappe_form(app, state, &name);
-                app.set_frappe_banner_text("Comment deleted".into());
+                set_form_feedback(app, state, "Comment deleted");
             }
             Err(message) => show_frappe_form_error(app, action, &message),
         },
     );
 }
 
-pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &str) {
-    refresh_frappe_form_with_document(app, state, document_name, None);
+#[derive(Clone, Default, PartialEq)]
+pub(super) struct FormExtras {
+    hide_empty_read_only_fields: bool,
+    connection_counts: HashMap<(String, String), i64>,
+    connection_activity: Option<serde_json::Value>,
+    link_titles: HashMap<String, (String, String)>,
+    timeline: Vec<(String, String)>,
 }
 
-fn load_dashboard_counts(
-    app: &AppWindow,
-    client: khitmee_erp::ErpClient,
-    doctype: String,
+struct LoadedForm {
     name: String,
-    links: &slint::ModelRc<FrappeDashboardLink>,
-) {
-    let queries: Vec<_> = links.iter()
-        .filter(|link| !link.report && !link.filter_field.is_empty())
-        .map(|link| (link.target.to_string(), link.filter_field.to_string()))
-        .collect();
-    if queries.is_empty() || name.is_empty() {
-        return;
-    }
-    let request_name = name.clone();
-    crate::runtime::spawn_erp(app.as_weak(), move || {
-        queries.into_iter().filter_map(|(target, field)| {
-            let filters = serde_json::json!([[target, field, "=", request_name]]);
-            let count = client.document_count_raw(&target, filters).ok()?;
-            (count > 0).then_some(((target, field), count))
-        }).collect::<std::collections::HashMap<_, _>>()
-    }, move |app, counts| {
-        if app.get_current_screen() != 6 || app.get_frappe_document_name().as_str() != name
-            || app.get_frappe_doctype_title().as_str() != doctype
-        {
-            return;
-        }
-        let links = app.get_frappe_dashboard_links();
-        for (index, mut link) in links.iter().enumerate() {
-            let key = (link.target.to_string(), link.filter_field.to_string());
-            if let Some(count) = counts.get(&key) {
-                link.text = format!("{} {count}", link.target).into();
-                links.set_row_data(index, link);
-            }
-        }
-    });
+    metadata: serde_json::Value,
+    document: serde_json::Value,
+    boot: Option<serde_json::Value>,
+    stale_metadata: bool,
+    extras: FormExtras,
+}
+
+pub(super) fn form_is_fresh(state: &PilotState, doctype: &str, name: &str) -> bool {
+    !name.is_empty()
+        && state.frappe_current_document_payload.as_ref().is_some_and(|doc| form_document_matches(doc, doctype, name))
+        && state.desk_loads.form_loaded.as_ref().is_some_and(|(dt, doc, loaded)| {
+            dt == doctype && doc == name && loaded.elapsed() < std::time::Duration::from_secs(10)
+        })
+}
+
+pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &str) {
+    refresh_frappe_form_with_document(app, state, document_name, None);
 }
 
 pub(crate) fn refresh_frappe_form_with_document(
@@ -1628,65 +1635,292 @@ pub(crate) fn refresh_frappe_form_with_document(
     loaded: Option<serde_json::Value>,
 ) {
     let doctype = active_frappe_doctype(state).to_owned();
+    let name = document_name.to_owned();
     let matching = state.frappe_current_document_payload.as_ref()
-        .is_some_and(|doc| form_document_matches(doc, &doctype, document_name));
+        .is_some_and(|doc| form_document_matches(doc, &doctype, &name));
     if !matching {
-        state.frappe_current_document_payload = None;
-        state.frappe_form_dirty = false;
-        app.set_frappe_form_dirty(false);
+        show_form_pick_document_empty_state(app, state, &doctype);
+        app.set_frappe_document_title(if name.is_empty() { doctype.as_str().into() } else { name.as_str().into() });
+        app.set_frappe_banner_text("Loading document…".into());
     }
-    let Some(client) = live_erp_client(state) else {
-        if !matching {
-            show_form_pick_document_empty_state(app, state, &doctype);
-        }
+    let generation = &state.desk_loads.form;
+    let Some(client) = state.erp_client.clone() else {
+        generation.bump();
         show_frappe_form_error(app, "Open document", "ERP login failed.");
         return;
     };
-    let Some(metadata_payload) = frappe_metadata_for(state, &client, &doctype) else {
-        if !matching {
-            show_form_pick_document_empty_state(app, state, &doctype);
-        }
-        show_frappe_form_error(app, "Open document", &format!("Could not load {doctype} metadata."));
+    let pending = state.frappe_current_document_payload.clone().filter(|_| matching);
+    let hide_empty = state.desk_loads.hide_empty_read_only_fields;
+    let dirty = state.frappe_form_dirty;
+    let metadata = state.frappe_metadata.get(&doctype).cloned();
+    let boot = state.frappe_boot.clone();
+    let known_sprites = state.frappe_icon_sprites.keys().cloned().collect::<Vec<_>>();
+    let known_currencies = state.frappe_currency_symbols.keys().cloned().collect::<Vec<_>>();
+    let target = doctype.clone();
+    super::integration::spawn_desk_load(
+        app,
+        generation,
+        move || -> Result<Option<LoadedForm>, String> {
+            let name = if name.is_empty() && pending.is_none() {
+                let Some(name) = super::integration::form_document_fallback(&client, &target) else {
+                    return Ok(None);
+                };
+                name
+            } else {
+                name
+            };
+            let (metadata, stale_metadata) = super::route_cache::load_metadata(&client, &target, metadata)
+                .map_err(|error| format!("Could not load {target} metadata: {error}"))?;
+            let meta = frappe_root_meta(&metadata, &target)
+                .ok_or_else(|| format!("Could not load {target} metadata."))?;
+            let document = if let Some(document) = loaded {
+                document
+            } else if name.is_empty() {
+                match pending {
+                    Some(doc) if doc.get("name").and_then(serde_json::Value::as_str).is_some_and(|name| !name.is_empty()) => doc,
+                    seed => khitmee_erp::write_path::build_new_doc(&target, &meta, seed.as_ref()),
+                }
+            } else if dirty && pending.is_some() {
+                pending.unwrap_or_default()
+            } else {
+                let document = khitmee_erp::views::retry_when_busy(|| client.get_document(&target, &name))
+                    .or_else(|error| pending.ok_or(error))
+                    .map_err(|error| khitmee_erp::friendly_message(error.as_ref()))?;
+                if !form_document_matches(&document, &target, &name) {
+                    return Err("Desk returned a different document.".into());
+                }
+                document
+            };
+            let boot = super::boot::route_boot(&client, boot);
+            let extras = FormExtras {
+                hide_empty_read_only_fields: hide_empty.unwrap_or(true),
+                timeline: load_timeline(None, &target, &document, frappe_boot_tz_offset(boot.as_ref()), boot.as_ref()),
+                ..FormExtras::default()
+            };
+            Ok(Some(LoadedForm { name, metadata, document, boot, stale_metadata, extras }))
+        },
+        move |app, state, desk, result| match result {
+            Ok(Some(loaded)) => {
+                let LoadedForm { name, metadata, mut document, boot, stale_metadata, extras } = loaded;
+                if state.frappe_form_dirty {
+                    if let Some(edited) = state.frappe_current_document_payload.as_ref().filter(|doc| {
+                        form_document_matches(doc, &doctype, &name)
+                            && (!name.is_empty() || doc.get("__islocal").is_some())
+                    }) {
+                        document = edited.clone();
+                    }
+                }
+                if stale_metadata {
+                    super::route_cache::revalidate_metadata(app, state, doctype.clone(), metadata.clone());
+                }
+                state.frappe_metadata.insert(doctype.clone(), metadata);
+                if state.frappe_boot.is_none() {
+                    state.frappe_boot = boot;
+                }
+                if matches!(desk.router.current(), Route::Form { name: current, .. } if current.is_empty()) && !name.is_empty() {
+                    desk.router.replace_current(Route::Form { doctype: doctype.clone(), name: name.clone() });
+                    apply_router_route(app, desk.router.current(), desk.router.can_go_back(), desk.router.can_go_forward());
+                }
+                desk.active_document = name.clone();
+                state.desk_loads.form_loaded = Some((doctype.clone(), name.clone(), std::time::Instant::now()));
+                state.frappe_current_document = name;
+                state.frappe_current_document_payload = Some(document.clone());
+                state.desk_loads.form_extras = Some(extras.clone());
+                state.desk_loads.form_enriched = false;
+                repaint_frappe_form(app, state);
+                crate::runtime::perf_trace::data_applied(app.window());
+                load_deferred_form_data(app, state, doctype, document, extras, known_sprites, known_currencies);
+            }
+            Ok(None) => show_form_pick_document_empty_state(app, state, &doctype),
+            Err(message) => show_frappe_form_error(app, "Open document", &message),
+        },
+    );
+}
+
+pub(super) fn complete_cached_form(app: &AppWindow, state: &mut PilotState, doctype: &str, name: &str) {
+    // A route change can drop a previous enrichment completion. Keep the
+    // document on screen and resume just the ancillary reads in that case.
+    if state.desk_loads.form_rendered_tab != Some(state.frappe_active_tab)
+        || app.get_frappe_document_name().as_str() != name
+    {
+        repaint_frappe_form(app, state);
+    }
+    crate::runtime::perf_trace::data_applied(app.window());
+    if state.desk_loads.form_enriched {
         return;
-    };
-    let Some(meta) = frappe_root_meta(&metadata_payload, &doctype) else {
-        if !matching {
-            show_form_pick_document_empty_state(app, state, &doctype);
+    }
+    if let (Some(document), Some(extras)) = (state.frappe_current_document_payload.clone(), state.desk_loads.form_extras.clone()) {
+        load_deferred_form_data(
+            app, state, doctype.to_owned(), document, extras,
+            state.frappe_icon_sprites.keys().cloned().collect(),
+            state.frappe_currency_symbols.keys().cloned().collect(),
+        );
+    }
+}
+
+fn load_deferred_form_data(
+    app: &AppWindow,
+    state: &PilotState,
+    doctype: String,
+    document: serde_json::Value,
+    extras: FormExtras,
+    known_sprites: Vec<String>,
+    known_currencies: Vec<String>,
+) {
+    let Some(client) = state.erp_client.clone() else { return };
+    let Some(meta) = state.frappe_metadata.get(&doctype).and_then(|metadata| frappe_root_meta(metadata, &doctype)) else { return };
+    let boot = state.frappe_boot.clone();
+    let hide_empty = state.desk_loads.hide_empty_read_only_fields;
+    super::integration::spawn_desk_background(app, &state.desk_loads.form, move || {
+        let mut extras = extras;
+        let hide_empty = hide_empty.or_else(|| {
+            let settings = client.get_document("System Settings", "System Settings").ok()?;
+            settings.get("hide_empty_read_only_fields").map(|value| frappe_boolish(Some(value)))
+        }).unwrap_or(true);
+        extras.hide_empty_read_only_fields = hide_empty;
+        extras.timeline = load_timeline(Some(&client), &doctype, &document, frappe_boot_tz_offset(boot.as_ref()), boot.as_ref());
+        let sprites = super::boot::load_route_sprites(&client, boot.as_ref(), &meta, &doctype, &known_sprites);
+        let (extras, currencies) = load_form_extras(&client, &doctype, &meta, &document, boot.as_ref(), &known_currencies, extras);
+        (extras, sprites, currencies)
+    }, |app, state, _, (extras, sprites, currencies)| {
+        state.desk_loads.form_enriched = true;
+        state.desk_loads.hide_empty_read_only_fields = Some(extras.hide_empty_read_only_fields);
+        if state.desk_loads.form_extras.as_ref() != Some(&extras) || !sprites.is_empty() || !currencies.is_empty() {
+            state.frappe_icon_cache.clear();
+            state.frappe_icon_sprites.extend(sprites);
+            state.frappe_currency_symbols.extend(currencies);
+            state.desk_loads.form_extras = Some(extras);
+            render_frappe_form(app, state, true);
         }
-        show_frappe_form_error(app, "Open document", &format!("Could not load {doctype} metadata."));
-        return;
-    };
-    let is_unsaved_new = document_name.is_empty() && matching;
-    let pending = state.frappe_current_document_payload.as_ref()
-        .filter(|_| is_unsaved_new || state.frappe_form_dirty);
-    let document = if let Some(loaded) = loaded {
-        loaded
-    } else if let Some(pending) = pending {
-        if is_unsaved_new && pending.get("name").and_then(serde_json::Value::as_str)
-            .unwrap_or_default().is_empty()
-        {
-            khitmee_erp::write_path::build_new_doc(&doctype, &meta, Some(pending))
-        } else {
-            pending.clone()
-        }
-    } else {
-        match client.get_document(&doctype, document_name) {
-            Ok(document) => document,
-            Err(error) => {
-                if let Some(doc) = state.frappe_current_document_payload.clone() {
-                    doc
-                } else {
-                    show_form_pick_document_empty_state(app, state, &doctype);
-                    show_frappe_form_error(app, "Open document", &khitmee_erp::friendly_message(error.as_ref()));
-                    return;
+    });
+}
+
+fn load_form_extras(
+    client: &ErpClient,
+    doctype: &str,
+    meta: &serde_json::Value,
+    document: &serde_json::Value,
+    boot: Option<&serde_json::Value>,
+    known_currencies: &[String],
+    mut extras: FormExtras,
+) -> (FormExtras, HashMap<String, String>) {
+    let name = document.get("name").and_then(|value| value.as_str()).unwrap_or_default();
+    if !name.is_empty() && !frappe_truthy(document.get("__islocal")) {
+        if let Some(dashboard) = meta.get("__dashboard") {
+            let mut heatmap_targets = Vec::new();
+            for group in dashboard.get("transactions").and_then(|value| value.as_array()).into_iter().flatten() {
+                for target in group.get("items").and_then(|value| value.as_array()).into_iter().flatten().filter_map(|item| item.as_str()) {
+                    if !frappe_boot_user_can(boot, "can_read", target) {
+                        continue;
+                    }
+                    heatmap_targets.push(target);
+                    let field = group.get("fieldnames").and_then(|fields| fields.get(target))
+                        .or_else(|| group.get("fieldname"))
+                        .or_else(|| dashboard.get("fieldname"))
+                        .and_then(|value| value.as_str()).unwrap_or_default();
+                    if !field.is_empty() {
+                        extras.connection_counts.entry((target.to_owned(), field.to_owned())).or_insert_with(|| {
+                            client.document_count_raw(target, serde_json::json!([[target, field, "=", name]])).unwrap_or(0)
+                        });
+                    }
                 }
             }
+            if !heatmap_targets.is_empty() && frappe_truthy(dashboard.get("heatmap")) {
+                extras.connection_activity = client.post_method("frappe.desk.notifications.get_open_count",
+                    &serde_json::json!({"doctype": doctype, "name": name, "items": heatmap_targets})).ok();
+            }
         }
+    }
+    let mut target_meta = HashMap::new();
+    let mut currencies = HashMap::new();
+    for field in frappe_fields(meta) {
+        let Some(fieldname) = field.get("fieldname").and_then(|value| value.as_str()) else { continue };
+        match field.get("fieldtype").and_then(|value| value.as_str()) {
+            Some("Link") => {
+                let raw = document.get(fieldname).and_then(|value| value.as_str()).unwrap_or_default();
+                if let Some(title) = load_link_title(&mut target_meta, boot, client, meta, fieldname, raw) {
+                    extras.link_titles.insert(fieldname.to_owned(), (raw.to_owned(), title));
+                }
+            }
+            Some("Currency") => {
+                let code = super::boot::frappe_currency_code(boot, document, meta, fieldname);
+                if !known_currencies.contains(&code) {
+                    currencies.entry(code.clone()).or_insert_with(|| super::boot::load_currency_symbol(client, &code));
+                }
+            }
+            _ => {}
+        }
+    }
+    (extras, currencies)
+}
+
+pub(crate) fn repaint_frappe_form(app: &AppWindow, state: &mut PilotState) {
+    render_frappe_form(app, state, false);
+}
+
+fn render_frappe_form(app: &AppWindow, state: &mut PilotState, preserve_editors: bool) {
+    let doctype = active_frappe_doctype(state).to_owned();
+    let Some(metadata_payload) = state.frappe_metadata.get(&doctype).cloned() else { return };
+    let Some(meta) = frappe_root_meta(&metadata_payload, &doctype) else { return };
+    let Some(document) = state.frappe_current_document_payload.clone() else { return };
+    let document_name = state.frappe_current_document.clone();
+    let boot = state.frappe_boot.clone();
+    let Some(extras) = state.desk_loads.form_extras.take() else { return };
+    apply_frappe_form(app, state, &doctype, &document_name, &metadata_payload, &meta, &document, boot, &extras, preserve_editors);
+    state.desk_loads.form_extras = Some(extras);
+    state.desk_loads.form_rendered_tab = Some(state.frappe_active_tab);
+}
+
+// Enrichment runs while the user can type. Replacing the model destroys the
+// repeated controls and drops keyboard focus, even when values are unchanged.
+fn update_form_fields(app: &AppWindow, fields: Vec<FrappeField>) {
+    let model = app.get_frappe_form_fields();
+    let Some(current) = model.as_any().downcast_ref::<VecModel<FrappeField>>() else {
+        app.set_frappe_form_fields(slint_model(fields));
+        return;
     };
-    state.frappe_current_document = document_name.to_owned();
-    state.frappe_current_document_payload = Some(document.clone());
-    app.set_frappe_form_tags(slint_model(frappe_form_tags(Some(&document))));
-    let boot = frappe_boot_for(state, &client);
+    let keys: std::collections::HashSet<_> = fields.iter().map(|field| field.key.clone()).collect();
+    for index in (0..current.row_count()).rev() {
+        if current.row_data(index).is_some_and(|field| !keys.contains(&field.key)) {
+            current.remove(index);
+        }
+    }
+    for (index, mut field) in fields.into_iter().enumerate() {
+        match current.row_data(index) {
+            Some(existing) if existing.key == field.key => {
+                if existing.select_options.iter().eq(field.select_options.iter()) {
+                    field.select_options = existing.select_options.clone();
+                }
+                if existing != field {
+                    current.set_row_data(index, field);
+                }
+            }
+            _ => {
+                if let Some(previous) = (index + 1..current.row_count())
+                    .find(|position| current.row_data(*position).is_some_and(|row| row.key == field.key))
+                {
+                    current.remove(previous);
+                }
+                current.insert(index, field);
+            }
+        }
+    }
+}
+
+fn apply_frappe_form(
+    app: &AppWindow,
+    state: &mut PilotState,
+    doctype: &str,
+    document_name: &str,
+    metadata_payload: &serde_json::Value,
+    meta: &serde_json::Value,
+    document: &serde_json::Value,
+    boot: Option<serde_json::Value>,
+    extras: &FormExtras,
+    preserve_editors: bool,
+) {
+    let is_unsaved_new = document_name.is_empty();
+    app.set_frappe_form_tags(slint_model(frappe_form_tags(Some(document))));
     let form_js_hidden_fields = frappe_form_js_hidden_fields(&meta, boot.as_ref(), &document);
     let form_js_read_only_fields = frappe_form_js_read_only_fields(&meta, boot.as_ref(), &document);
     let form_js_disabled = frappe_form_js_disables_form(&meta, boot.as_ref(), &document);
@@ -1712,12 +1946,7 @@ pub(crate) fn refresh_frappe_form_with_document(
         || form_js_disabled
         || frappe_form_js_global_read_only(&meta, &document)
         || document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) != 0;
-    let hide_empty_read_only_fields = client
-        .get_document("System Settings", "System Settings")
-        .ok()
-        .and_then(|settings| settings.get("hide_empty_read_only_fields").and_then(|value| value.as_i64()))
-        .unwrap_or(1)
-        != 0;
+    let hide_empty_read_only_fields = extras.hide_empty_read_only_fields;
     let user_time_zone = boot
         .as_ref()
         .and_then(|boot| boot.get("time_zone"))
@@ -1729,7 +1958,7 @@ pub(crate) fn refresh_frappe_form_with_document(
         && document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) == 0;
     app.set_frappe_show_submit_banner(show_submit_banner);
     let intro_text = frappe_form_intro_text(&meta, &document).unwrap_or_default();
-    app.set_frappe_banner_text(intro_text.clone().into());
+    app.set_frappe_banner_text(state.desk_loads.form_feedback.as_deref().unwrap_or(&intro_text).into());
     let show_cancel_action = frappe_boolish(meta.get("is_submittable"))
         && document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) == 1;
     let docstatus = document["docstatus"].as_i64().unwrap_or(0);
@@ -1907,9 +2136,8 @@ pub(crate) fn refresh_frappe_form_with_document(
                         }
                     }
                 }
-                if !hm_items.is_empty() && !document_name_value.is_empty() {
-                    let args = serde_json::json!({"doctype": doctype, "name": document_name_value, "items": hm_items});
-                    if let Ok(message) = client.post_method("frappe.desk.notifications.get_open_count", &args) {
+                if !hm_items.is_empty() && !document_name.is_empty() {
+                    if let Some(message) = &extras.connection_activity {
                         let timeline = message.get("timeline_data").and_then(|value| value.as_object()).cloned().unwrap_or_default();
                         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
                         let today = now - now % 86400;
@@ -2038,7 +2266,10 @@ pub(crate) fn refresh_frappe_form_with_document(
                         let card_width = (column_width - 30.0).min(250.0);
                         let mut link_y = row_start_y + if label_empty { 8.0 } else { 31.0 };
                         for (target, fieldname) in items {
-                            let text = target.clone();
+                            let count = if transactional && !fieldname.is_empty() && !document_name.is_empty() {
+                                *extras.connection_counts.get(&(target.clone(), fieldname.clone())).unwrap_or(&0)
+                            } else { 0 };
+                            let text = if count > 0 { format!("{target} {count}") } else { target.clone() };
                             let estimated_lines = ((text.chars().count() as f32 * 6.8) / (card_width - if transactional { 54.0 } else { 18.0 })).ceil().max(1.0);
                             let height = 20.0 + estimated_lines * 19.5;
                             dashboard_links.push(FrappeDashboardLink {
@@ -2074,7 +2305,10 @@ pub(crate) fn refresh_frappe_form_with_document(
                     let card_width = (column_width - 30.0).min(250.0);
                     let mut link_y = row_start_y + if label_empty { 8.0 } else { 31.0 };
                     for (target, fieldname) in items {
-                        let text = target.clone();
+                        let count = if transactional && !fieldname.is_empty() && !document_name.is_empty() {
+                            *extras.connection_counts.get(&(target.clone(), fieldname.clone())).unwrap_or(&0)
+                        } else { 0 };
+                        let text = if count > 0 { format!("{target} {count}") } else { target.clone() };
                         let estimated_lines = ((text.chars().count() as f32 * 6.8) / (card_width - if transactional { 54.0 } else { 18.0 })).ceil().max(1.0);
                         let height = 20.0 + estimated_lines * 19.5;
                         dashboard_links.push(FrappeDashboardLink {
@@ -2247,7 +2481,7 @@ pub(crate) fn refresh_frappe_form_with_document(
                         .unwrap_or_default()
                 } else if fieldtype == "Link" {
                     let raw = document.get(fieldname).and_then(|value| value.as_str()).unwrap_or_default();
-                    match frappe_resolve_link_title(state, &client, &meta, fieldname, raw) {
+                    match extras.link_titles.get(fieldname).filter(|(name, _)| name == raw).map(|(_, title)| title.clone()) {
                         Some(title) => title,
                         None => frappe_scalar_text(document.get(fieldname), false),
                     }
@@ -2257,7 +2491,7 @@ pub(crate) fn refresh_frappe_form_with_document(
                         .and_then(|value| value.as_str().and_then(|text| text.parse::<usize>().ok()).or_else(|| value.as_u64().map(|number| number as usize)))
                         .unwrap_or(2);
                     let currency_symbol = if fieldtype == "Currency" {
-                        frappe_currency_symbol_for_field(state, &client, boot.as_ref(), &document, &meta, fieldname)
+                        frappe_currency_symbol_for_field(state, boot.as_ref(), &document, &meta, fieldname)
                     } else {
                         String::new()
                     };
@@ -2380,7 +2614,7 @@ pub(crate) fn refresh_frappe_form_with_document(
                 &mut child_columns,
                 &mut child_cells,
                 &mut child_rows,
-                &frappe_currency_symbol_for_field(state, &client, boot.as_ref(), &document, &meta, "currency"),
+                &frappe_currency_symbol_for_field(state, boot.as_ref(), &document, &meta, "currency"),
                 form_read_only,
             );
             cursor_y = table_end_y + 12.0;
@@ -2409,7 +2643,7 @@ pub(crate) fn refresh_frappe_form_with_document(
     let module = frappe_shell_for_doctype(boot.as_ref(), &doctype, metadata_module);
     app.set_frappe_module_title(frappe_sidebar_title(boot.as_ref(), &module).into());
     app.set_frappe_doctype_title(doctype.clone().into());
-    app.set_frappe_document_doctype(doctype.as_str().into());
+    app.set_frappe_document_doctype(doctype.into());
     app.set_frappe_document_title(title.clone().into());
     app.set_frappe_document_has_title_field(!title_field.is_empty());
     app.set_frappe_document_name(document_name.into());
@@ -2428,20 +2662,18 @@ pub(crate) fn refresh_frappe_form_with_document(
     app.set_frappe_activity_y(activity_y);
     // generic form-footer activity timeline: version-change entries (newest first),
     // then last-edited, then created — mirroring frappe's form timeline composition.
-    let timeline_entries = frappe_build_timeline_entries(
-        &client, &doctype, &document, activity_y, frappe_boot_tz_offset(boot.as_ref()), boot.as_ref(),
-    );
+    let timeline_entries = timeline_entries(&extras.timeline, activity_y);
     let timeline_height = timeline_entries.last().map(|entry| entry.y + entry.height).unwrap_or(0.0) - activity_y + 8.0;
     app.set_frappe_timeline_entries(slint_model(timeline_entries));
     let content_top = if tabs.is_empty() { 48.0 } else { 90.0 };
     app.set_frappe_content_height((activity_y + 160.0 + timeline_height - content_top).max(640.0));
-    app.set_frappe_assign_icon(frappe_icon_image(state, &client, "frappe", Some("user-plus")));
-    app.set_frappe_attachment_icon(frappe_icon_image(state, &client, "frappe", Some("paperclip")));
-    app.set_frappe_tag_icon(frappe_icon_image(state, &client, "frappe", Some("tag")));
-    app.set_frappe_share_icon(frappe_icon_image(state, &client, "frappe", Some("share-2")));
-    app.set_frappe_edit_icon(frappe_icon_image(state, &client, "frappe", Some("pencil")));
-    app.set_frappe_print_icon(frappe_icon_image(state, &client, "frappe", Some("printer")));
-    app.set_frappe_like_icon(frappe_icon_image(state, &client, "frappe", Some("heart")));
+    app.set_frappe_assign_icon(frappe_icon_image(state, "frappe", Some("user-plus")));
+    app.set_frappe_attachment_icon(frappe_icon_image(state, "frappe", Some("paperclip")));
+    app.set_frappe_tag_icon(frappe_icon_image(state, "frappe", Some("tag")));
+    app.set_frappe_share_icon(frappe_icon_image(state, "frappe", Some("share-2")));
+    app.set_frappe_edit_icon(frappe_icon_image(state, "frappe", Some("pencil")));
+    app.set_frappe_print_icon(frappe_icon_image(state, "frappe", Some("printer")));
+    app.set_frappe_like_icon(frappe_icon_image(state, "frappe", Some("heart")));
     app.set_frappe_modified_text(frappe_relative_time(document.get("modified"), frappe_boot_tz_offset(boot.as_ref())).into());
     app.set_frappe_created_text(frappe_relative_time(document.get("creation"), frappe_boot_tz_offset(boot.as_ref())).into());
     let image_field = meta
@@ -2474,14 +2706,13 @@ pub(crate) fn refresh_frappe_form_with_document(
     let sidebar_items = {
         let app_name = frappe_app_for_shell(boot.as_ref(), &module);
         frappe_sidebar_nav_items(boot.as_ref(), &module, &doctype, |icon_name| {
-            frappe_icon_image(state, &client, &app_name, icon_name)
+            frappe_icon_image(state, &app_name, icon_name)
         })
     };
     app.set_frappe_dock_items(slint_model(frappe_dock_items(
         boot.as_ref(),
         &module,
         state,
-        &client,
     )));
     let nav_rows = if sidebar_items.is_empty() {
         state
@@ -2511,7 +2742,6 @@ pub(crate) fn refresh_frappe_form_with_document(
     app.set_frappe_form_tabs(slint_model(tabs));
     app.set_frappe_dashboard_groups(slint_model(dashboard_groups));
     let dashboard_links = slint_model(dashboard_links);
-    load_dashboard_counts(app, client, doctype.clone(), document_name.to_owned(), &dashboard_links);
     app.set_frappe_dashboard_links(dashboard_links);
     app.set_frappe_heatmap_cells(slint_model(heatmap_cells));
     app.set_frappe_heatmap_months(slint_model(heatmap_months));
@@ -2536,7 +2766,11 @@ pub(crate) fn refresh_frappe_form_with_document(
     app.set_frappe_section_breaks(slint_model(section_breaks));
     app.set_frappe_form_sections(slint_model(sections));
     app.set_frappe_form_dirty(is_unsaved_new || state.frappe_form_dirty);
-    app.set_frappe_form_fields(slint_model(fields));
+    if preserve_editors {
+        update_form_fields(app, fields);
+    } else {
+        app.set_frappe_form_fields(slint_model(fields));
+    }
     app.set_frappe_description_blocks(slint_model(description_blocks));
     app.set_frappe_child_tables(slint_model(child_tables));
     app.set_frappe_child_columns(slint_model(child_columns));
@@ -2554,6 +2788,7 @@ pub(crate) fn show_form_pick_document_empty_state(
     state.frappe_current_document_payload = None;
     state.frappe_form_dirty = false;
     app.set_frappe_form_tags(slint_model(Vec::<SharedString>::new()));
+    app.set_frappe_doctype_title(doctype.into());
     app.set_frappe_document_title(format!("Pick a {doctype}").into());
     app.set_frappe_document_name("".into());
     app.set_frappe_document_doctype("".into());

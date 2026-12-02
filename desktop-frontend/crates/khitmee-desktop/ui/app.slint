@@ -355,6 +355,8 @@ export component AppWindow inherits Window {
     callback frappe-filter-field-edited(string, string);
     callback frappe-sort-column(int);
     callback frappe-open-row(string);
+    callback frappe-list-visible-rows(int, int);
+    in property <int> frappe-list-row-count: 0;
     callback frappe-tree-toggle(string);
     callback frappe-tree-open(string);
     callback frappe-tree-expand-collapse();
@@ -427,6 +429,8 @@ export component AppWindow inherits Window {
     callback report-filter-select-clicked(string);
     callback report-sort-column(int);
     callback report-cell-link-clicked(string, string);
+    callback report-visible-rows(int, int);
+    in property <int> report-row-count: 0;
 
     // Shard 3 callbacks
     callback link-popup-query-edited(string);
@@ -681,6 +685,8 @@ export component AppWindow inherits Window {
         columns: root.frappe-list-columns;
         rows: root.frappe-list-rows;
         cells: root.frappe-list-cells;
+        row-count: root.frappe-list-row-count;
+        visible-rows(first, size) => { root.frappe-list-visible-rows(first, size); }
         filters: root.frappe-filter-fields;
         filter-text <=> root.frappe-filter-text;
         show-load-more: root.frappe-show-load-more;
@@ -932,6 +938,8 @@ export component AppWindow inherits Window {
         columns: root.report-columns;
         rows: root.report-rows;
         cells: root.report-cells;
+        row-count: root.report-row-count;
+        visible-rows(first, size) => { root.report-visible-rows(first, size); }
         total-cells: root.report-total-cells;
         nav-selected(idx) => { root.frappe-nav-selected(idx); }
         refresh-clicked => { root.report-refresh-clicked(); }

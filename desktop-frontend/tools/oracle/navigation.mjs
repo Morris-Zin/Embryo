@@ -5,6 +5,8 @@ const listRoute = '/app/sales-invoice';
 const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
 const labelIs = (name) => (element) => element.accessibleLabel === name;
 const isRow = (element) => element.accessibleRole === 'ListItem';
+const hasId = (element, component, id) => element.typeNamesAndIds?.some((entry) =>
+  entry.typeName === component && entry.id === id);
 
 export async function nativeObservation(slint) {
   const elements = await slint.elements();
@@ -19,13 +21,28 @@ export async function nativeObservation(slint) {
   };
   const workspaceButton = elements.find((element) => element.accessibleRole === 'Button' && inCrumb(element));
   const crumbText = elements.find((element) => element.accessibleRole === 'Text' && inCrumb(element));
+  if (workspaceButton?.accessibleLabel === 'Sales Invoice' && crumbText) {
+    requireElement(elements, 'loaded invoice actions', labelIs('Duplicate'));
+    const heading = requireElement(elements, 'loaded invoice heading', (element) =>
+      hasId(element, 'FrappeFormView', 'document-title') && clean(element.accessibleDescription));
+    const selected = heading.accessibleDescription;
+    return {
+      route: `${listRoute}/${encodeURIComponent(selected)}`,
+      title: clean(heading.accessibleLabel),
+      breadcrumb: ['Sales Invoice', clean(crumbText.accessibleLabel)],
+      selected,
+    };
+  }
   const routeSegments = crumbText ? clean(crumbText.accessibleLabel).split(' / ') : [];
   const activeWorkspace = workspaceButton && clean(workspaceButton.accessibleLabel).replace(/ *\/$/, '');
   const breadcrumb = [...(activeWorkspace ? [activeWorkspace] : []), ...routeSegments];
   if (!breadcrumb.length) throw new Error('native oracle could not read the shell breadcrumb');
 
-  if (!routeSegments.length) {
-    const title = activeWorkspace;
+  const renderedWorkspace = routeSegments.length === 1 && !activeWorkspace &&
+    elements.some((element) => element.accessibleRole === 'Button' && element.accessibleItemSelected &&
+      clean(element.accessibleLabel) === routeSegments[0]);
+  if (!routeSegments.length || renderedWorkspace) {
+    const title = renderedWorkspace ? routeSegments[0] : activeWorkspace;
     return { route: `/app/${title.toLowerCase().replaceAll(' ', '-')}`, title, breadcrumb, selected: '' };
   }
   if (routeSegments[0] === 'Stock Entry' && routeSegments.length === 1) {

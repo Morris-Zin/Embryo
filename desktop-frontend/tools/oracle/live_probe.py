@@ -5,12 +5,13 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from contextlib import nullcontext
 from pathlib import Path
 
-from capture_pair import ROOT, executable, free_port, native_environment, pace_native_login, require_native_slot
+from capture_pair import ROOT, executable, free_port, native_environment, pace_native_login
 from idle_gateway import observe_erp_requests
 
 
@@ -84,7 +85,6 @@ def run_driver(config, timeout, env=None):
 
 def measure_native_startup(args):
 	pace_native_login()
-	require_native_slot()
 	output = args.out.with_suffix(".startup.json")
 	config = {
 		"mode": "cold-native", "startupPort": free_port(), "output": str(output),
@@ -98,9 +98,10 @@ def measure_native_startup(args):
 
 def run(args, native_url, frames):
 	pace_native_login()
-	require_native_slot()
 	port = free_port()
+	trace = args.out.with_suffix(".native-trace.jsonl")
 	env = native_environment() | {
+		"KHITMEE_ALLOW_MULTIPLE_INSTANCES": "1",
 		"SLINT_MCP_PORT": str(port),
 		"SLINT_EMIT_DEBUG_INFO": "1",
 		"KHITMEE_INITIAL_SCREEN": "9" if args.mode == "idle" else "5",
@@ -110,6 +111,8 @@ def run(args, native_url, frames):
 		"KHITMEE_NATIVE_DATA_DIR": str(args.out.parent / "native-data"),
 	}
 	idle = args.mode == "idle"
+	if args.mode == "perf":
+		env["KHITMEE_PERF_TRACE"] = str(trace)
 	if idle:
 		env["SLINT_DEBUG_PERFORMANCE"] = "refresh_lazy,console"
 	actions = json.loads(args.action_file.read_text(encoding="utf-8")) if args.action_file else []
@@ -127,6 +130,15 @@ def run(args, native_url, frames):
 				"mode": args.mode, "port": port, "pid": process.pid, "output": str(args.out),
 				"python": sys.executable, "baseUrl": args.base_url, "seconds": args.seconds, "actions": actions,
 			}
+			if args.mode == "perf":
+				sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "perf"))
+				from edge_job import EdgeJob
+
+				edge_port = free_port()
+				with tempfile.TemporaryDirectory(prefix="khitmee-edge-perf-", ignore_cleanup_errors=True) as profile:
+					with EdgeJob(profile, edge_port) as edge:
+						config.update(edgePort=edge_port, edgeJob=edge.name, nativeTrace=str(trace))
+						return run_driver(config, timeout=args.seconds + 180)
 			return run_driver(config, timeout=args.seconds + 180)
 		finally:
 			if process.poll() is None:
