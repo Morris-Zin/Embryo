@@ -4,12 +4,12 @@ const { chromium } = require('@playwright/test');
 const pw = process.env.ADMIN_PASSWORD;
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1180, height: 760 } });
-await page.goto('http://127.0.0.1:18086/login');
+await page.goto('http://127.0.0.1:18087/login');
 await page.fill('#login_email', 'Administrator');
 await page.fill('#login_password', pw);
 await page.click('.btn-login, button[type="submit"]');
 await page.waitForTimeout(2500);
-await page.goto('http://127.0.0.1:18086/app/stock-ledger-entry');
+await page.goto('http://127.0.0.1:18087/app/stock-ledger-entry');
 await page.waitForTimeout(5000);
 const data = await page.evaluate(() => {
   const cols = [...document.querySelectorAll('.list-row-head .list-header-subject, .list-row-head .list-row-col')].map(el => {

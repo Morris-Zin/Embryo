@@ -364,7 +364,7 @@ class DriverTests(unittest.TestCase):
             "/", True, False, None, True, None, None,
             {"HttpOnly": True, "SameSite": "Lax"}, False,
         ))
-        state = storage_state_from_cookies("http://127.0.0.1:18086", jar)
+        state = storage_state_from_cookies("http://127.0.0.1:18087", jar)
         self.assertEqual(state["origins"], [])
         self.assertEqual(len(state["cookies"]), 1)
         cookie = state["cookies"][0]
@@ -406,7 +406,7 @@ class DriverTests(unittest.TestCase):
         browser.new_context.return_value = context
         storage_state = {"cookies": [{"name": "sid", "value": "test-session"}], "origins": []}
         driver = WebDriver(
-            Credentials("http://127.0.0.1:18086", "user", "password"), CONTEXT, (1366, 768),
+            Credentials("http://127.0.0.1:18087", "user", "password"), CONTEXT, (1366, 768),
             browser=browser, storage_state=storage_state,
         )
         self.assertIs(browser.new_context.call_args.kwargs["storage_state"], storage_state)

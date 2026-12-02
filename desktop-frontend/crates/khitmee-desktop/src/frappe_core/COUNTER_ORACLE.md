@@ -1,6 +1,6 @@
 # Sales counter / stock transfer: web oracle
 
-Observed 2026-12-02 on `http://127.0.0.1:18086` with Playwright (Edge, `msedge`, 1366×768 and
+Observed 2026-12-02 on `http://127.0.0.1:18087` with Playwright (Edge, `msedge`, 1366×768 and
 1920×1080), logged in through `POST /api/method/login`. Read-only: the only requests were `GET`;
 no voucher was submitted. Source: `apps/khitmee_ops/khitmee_ops/www/khitmee_{sales,transfer}.html`,
 `public/js/counter_core.js`, `public/css/counter.css`.

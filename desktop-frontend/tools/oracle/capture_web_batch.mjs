@@ -54,7 +54,7 @@ async function captureRoute(context, baseUrl, items) {
 
 async function main() {
   const config = JSON.parse(await fs.readFile(configPath, 'utf8'));
-  const baseUrl = String(config.baseUrl || 'http://127.0.0.1:18086').replace(/\/$/, '');
+  const baseUrl = String(config.baseUrl || 'http://127.0.0.1:18087').replace(/\/$/, '');
   const browserChannel = config.browser || process.env.KHITMEE_VERIFY_WEB_BROWSER || 'msedge';
   const results = [];
   const unavailable = {};

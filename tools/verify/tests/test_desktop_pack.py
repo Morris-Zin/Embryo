@@ -61,7 +61,7 @@ class DesktopPackSkeletonTests(unittest.TestCase):
 		with tempfile.TemporaryDirectory() as directory:
 			env_file = Path(directory) / "khitmee.env"
 			env_file.write_text(
-				"KHITMEE_ERP_URL=http://127.0.0.1:18086\n"
+				"KHITMEE_ERP_URL=http://127.0.0.1:18087\n"
 				"KHITMEE_ERP_USER=oracle-user\n"
 				"export KHITMEE_ERP_PASS='oracle-secret'\n",
 				encoding="utf-8",
@@ -70,7 +70,7 @@ class DesktopPackSkeletonTests(unittest.TestCase):
 				env = _oracle_env()
 		self.assertEqual(env["KHITMEE_ERP_USER"], "oracle-user")
 		self.assertEqual(env["KHITMEE_ERP_PASS"], "oracle-secret")
-		self.assertEqual(env["KHITMEE_ERP_URL"], "http://127.0.0.1:18086")
+		self.assertEqual(env["KHITMEE_ERP_URL"], "http://127.0.0.1:18087")
 
 	def test_edge_storage_is_reused_for_all_contexts_in_a_worker(self):
 		env = {
