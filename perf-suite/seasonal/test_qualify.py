@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import json
 import unittest
@@ -668,6 +669,17 @@ class QualifyEntryPointTests(unittest.TestCase):
 
     def write_decision_artifact(self, root, *, profile="acceptance", restart_after=0, oom_after=False, oracle=True):
         artifact = Path(root)
+        config = {
+            "run_id": "run-1", "run_prefix": "K6S-run-1-", "profile": profile, "managers_enabled": True,
+            "phases": [{"name": "baseline", "phase": "baseline", "duration_seconds": 3600}],
+        }
+        start = {
+            "event": "voucher_start", "client_voucher_id": "K6S-run-1-sale-a", "type": "sale",
+            "line_count": 10, "phase": "baseline", "segment": "baseline",
+        }
+        events = [{"event": "config", "config": config}, start, dict(start, event="voucher_complete", voucher_no="SI-001")]
+        log = "".join("noise KHITMEE_SEASONAL_EVENT " + json.dumps(event) + "\n" for event in events).encode("utf-8")
+        (artifact / "k6.log").write_bytes(log)
         def proof(restart=0, oom=False):
             return {
                 "measurement_passed": True,
@@ -712,7 +724,8 @@ class QualifyEntryPointTests(unittest.TestCase):
             "guest-attestation-after.json": {"passed": True, "cpuset_cpus_effective": "2-3", "cpu_max": "200000 100000", "memory_max_bytes": 2147483648, "memory_swap_max": "0", "online_cpu_count": 2, "nproc_count": 2, "guest_mem_total_bytes": 2000 * 1024**2, "guest_swap_total_bytes": 0},
             "seasonal-verification.json": {
                 "passed": True, "run_id": "run-1", "run_prefix": "K6S-run-1-",
-                "started": 0, "completed": 0, "rejected": 0, "unknown": 0, "by_type": {},
+                "k6_log_sha256": hashlib.sha256(log).hexdigest(),
+                "started": 1, "completed": 1, "rejected": 0, "unknown": 0, "by_type": {},
             },
             "load-generator-attestation.json": {
                 "schema_version": "seasonal-load-generator-attestation-v1",
@@ -744,11 +757,6 @@ class QualifyEntryPointTests(unittest.TestCase):
             (artifact / "oracle-evidence.json").write_text(json.dumps({
                 "schema_version": "seasonal-stock-oracle-v1", "run_id": "run-1", "passed": True, "checks": checks,
             }))
-        config = {
-            "run_id": "run-1", "run_prefix": "K6S-run-1-", "profile": profile, "managers_enabled": True,
-            "phases": [{"name": "baseline", "phase": "baseline", "duration_seconds": 3600}],
-        }
-        (artifact / "k6.log").write_text("noise KHITMEE_SEASONAL_EVENT " + json.dumps({"event": "config", "config": config}) + chr(10))
         attribution_dir = artifact / "attribution"
         attribution_dir.mkdir(exist_ok=True)
         (attribution_dir / "attribution-summary.json").write_text(json.dumps({
@@ -1117,6 +1125,17 @@ class QualifyEntryPointTests(unittest.TestCase):
             result = module.decide(td, 0, "run-1", "acceptance")
             self.assertEqual(result["qualified"], "NO-GO")
             self.assertIn("k6 log run_id does not match", " ".join(result["qualification_evidence_problems"]))
+
+    def test_qualification_database_receipt_binds_exact_vouchers(self):
+        module = self.decision_module()
+        with tempfile.TemporaryDirectory() as td:
+            self.write_decision_artifact(td)
+            self.assertEqual(module.decide(td, 0, "run-1", "acceptance")["qualified"], "GO")
+            log = Path(td) / "k6.log"
+            log.write_bytes(log.read_bytes().replace(b'"SI-001"', b'"SI-002"'))
+            result = module.decide(td, 0, "run-1", "acceptance")
+            self.assertFalse(result["independent_database_correctness_ok"], result)
+            self.assertEqual(result["qualified"], "NO-GO")
 
     def test_smoke_workload_pass_can_never_qualify_as_2gb(self):
         module = self.decision_module()

@@ -844,7 +844,7 @@ def correctness_gate(verification, events):
         if not verify_run.verification_matches_workload(verification, events):
             return Gate(
                 "Independent database correctness", "FAIL", "database receipt disagrees with the k6 run",
-                "verifier must pass for the same run and outcome counts",
+                "verifier must pass for the exact k6 log and outcome counts",
             )
         observed = (
             f"started {verification.get('started')}; confirmed {verification.get('completed')}; unknown {verification.get('unknown', 0)}; "

@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 from collections import Counter, defaultdict
+from hashlib import sha256
 from pathlib import Path
 
 EVENT_PREFIX = "KHITMEE_SEASONAL_EVENT "
@@ -51,6 +52,11 @@ def chunks(values, size=200):
         yield values[index : index + size]
 
 
+def read_hashed_input(path):
+    data = Path(path).read_bytes()
+    return data, sha256(data).hexdigest()
+
+
 def parse_events(path):
     started = {}
     completed = {}
@@ -59,9 +65,11 @@ def parse_events(path):
     config = {}
     events = []
     try:
-        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+        data, digest = read_hashed_input(path)
     except OSError as exc:
         raise ValueError(f"cannot read k6 log {path}: {exc}") from exc
+    lines = data.decode("utf-8", errors="replace").splitlines()
+    del data
     for line in lines:
         raw = None
         try:
@@ -115,6 +123,7 @@ def parse_events(path):
         "rejected": rejected,
         "unknown": unknown,
         "config": config,
+        "k6_log_sha256": digest,
     }
 
 
@@ -529,6 +538,7 @@ def workload_identity(events):
     return {
         "run_prefix": str(config.get("run_prefix") or ""),
         "run_id": config.get("run_id"),
+        "k6_log_sha256": events.get("k6_log_sha256"),
         "started": len(events["started"]),
         "completed": len(events["completed"]),
         "rejected": len(events["rejected"]),
@@ -540,7 +550,8 @@ def verification_matches_workload(verification, events):
     identity = workload_identity(events)
     return (
         isinstance(identity["run_id"], str)
-        and bool(identity["run_id"] and identity["run_prefix"])
+        and bool(identity["run_id"] and identity["run_prefix"] and identity["k6_log_sha256"])
+        and identity["started"] > 0
         and all(type(verification.get(key)) is type(value) and verification[key] == value for key, value in identity.items())
     )
 

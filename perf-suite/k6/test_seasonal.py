@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 import math
 import re
@@ -581,16 +582,31 @@ class SeasonalEvaluatorTests(unittest.TestCase):
         self.assertIn("unknown", completion.detail)
 
     def test_database_pass_must_describe_the_same_workload_without_resolving_http_unknowns(self):
-        events = events_bundle(
-            [start_event("cid"), unknown_event("cid")],
-            {"run_id": "run-1", "run_prefix": "K6S-run-1-"},
-        )
+        config = {"event": "config", "config": {"run_id": "run-1", "run_prefix": "K6S-run-1-"}}
+        log = "".join(
+            verify_run.EVENT_PREFIX + json.dumps(event) + "\n"
+            for event in (config, start_event("cid"), unknown_event("cid"))
+        ).encode("utf-8")
         verification = {
             "passed": True, "run_id": "run-1", "run_prefix": "K6S-run-1-",
+            "k6_log_sha256": hashlib.sha256(log).hexdigest(),
             "started": 1, "completed": 0, "rejected": 0, "unknown": 1,
         }
+        with tempfile.TemporaryDirectory() as td:
+            logfile = Path(td) / "k6.log"
+            logfile.write_bytes(log)
+            events = verify_run.parse_events(logfile)
+            logfile.write_bytes(log.replace(b'"cid"', b'"other-cid"'))
+            different_log = verify_run.parse_events(logfile)
+            logfile.write_bytes(log.splitlines(keepends=True)[0])
+            empty_run = verify_run.parse_events(logfile)
         self.assertEqual(evaluate_seasonal.correctness_gate(verification, events).status, "PASS")
         self.assertEqual(evaluate_seasonal.workflow_completion_gate(events).status, "FAIL")
+        self.assertEqual(evaluate_seasonal.correctness_gate(verification, different_log).status, "FAIL")
+        empty_receipt = {**verification, **verify_run.workload_identity(empty_run)}
+        self.assertEqual(evaluate_seasonal.correctness_gate(empty_receipt, empty_run).status, "FAIL")
+        no_digest = {key: value for key, value in verification.items() if key != "k6_log_sha256"}
+        self.assertEqual(evaluate_seasonal.correctness_gate(no_digest, events).status, "FAIL")
         for changes in ({"run_id": "other-run"}, {"run_prefix": "other-prefix"}, {"unknown": 0}, {"started": True}):
             with self.subTest(changes=changes):
                 gate = evaluate_seasonal.correctness_gate({**verification, **changes}, events)
