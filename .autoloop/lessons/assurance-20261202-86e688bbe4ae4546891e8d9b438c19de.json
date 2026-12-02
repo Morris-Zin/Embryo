@@ -25,6 +25,16 @@
       "status": "proven",
       "type": "property_law",
       "why_not": ""
+    },
+    {
+      "proof": {
+        "detail": "erpnext.idempotency_payload_completeness passed their clean worlds and killed cnr-unordered-two-line-sale-fingerprint",
+        "tree": "0e6babab9d77131ce2ccd0b724ddf5d8a3d08cb3"
+      },
+      "ref": "tools/verify/packs/erpnext/canaries/cnr-unordered-two-line-sale-fingerprint.json",
+      "status": "proven",
+      "type": "property_law",
+      "why_not": ""
     }
   ],
   "id": "L-1f61ee079422",
