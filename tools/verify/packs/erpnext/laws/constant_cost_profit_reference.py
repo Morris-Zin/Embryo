@@ -6,6 +6,10 @@ a Nos sale, a break-even sale, a cancelled sale and an out-of-range sale.
 Expected values come from the input terms in integer cents, without using model
 reports, ledgers, grouping or precision helpers. The comparison checks group
 membership, stock quantity, selling amount, buying amount and gross profit.
+For the scenario's active sales and linked return it also checks the model's
+Debtors and Income entries by voucher, account, debit, credit and multiplicity.
+This journal projection does not check posting times, inactive entries, other
+accounts, receipt journals or cancellation and reversal journals.
 Changing valuation, taxes, currencies, ratios and the live bench are outside
 this law's scope.
 """
@@ -25,13 +29,18 @@ from verify.kernel.registry import Registry
 from verify.packs.erpnext.protocol import Cancel, ProfitFilters, Receipt, Return, Sale, SaleLine
 
 LAW_ID = "erpnext.constant_cost_profit_reference"
-_REQUIRED_CLASSES = frozenset({"warehouse_groups", "month_groups", "filtered_return", "empty_report", "break_even_group"})
+_REQUIRED_CLASSES = frozenset({
+	"warehouse_groups", "month_groups", "filtered_return", "empty_report", "break_even_group", "commercial_gl_amounts",
+})
 _RECEIPT_DAY = "2026-01-30"
 _SALE_DAY = "2026-01-31"
 _RETURN_DAY = "2026-02-01"
 _BREAK_EVEN_DAY = "2026-02-02"
 _OUTSIDE_DAY = "2026-02-03"
 _ITEM = "ITEM-A"
+# These names are the offline model's observable account roles.
+_RECEIVABLE = "Debtors"
+_INCOME = "Income"
 
 
 def _money(cents: int) -> Decimal:
@@ -109,6 +118,23 @@ def _check_rows(ctx: LawContext, filters: ProfitFilters, group_field: str, expec
 	ctx.check_equal(actual, Counter(expected), f"constant-cost reference differs for {filters!r}")
 
 
+def _check_commercial_journal(ctx: LawContext, sales: dict[str, int], return_cents: int) -> None:
+	zero = Decimal(0)
+	returned = _money(return_cents)
+	expected = Counter((("RETURN", _RECEIVABLE, zero, returned), ("RETURN", _INCOME, returned, zero)))
+	for ref, cents in sales.items():
+		amount = _money(cents)
+		expected.update(((ref, _RECEIVABLE, amount, zero), (ref, _INCOME, zero, amount)))
+	actual = Counter(
+		(entry.voucher_ref, entry.account, entry.debit, entry.credit)
+		for entry in ctx.world.gl_entries()
+		if not entry.is_cancelled
+		and entry.account in {_RECEIVABLE, _INCOME}
+		and (entry.voucher_ref in sales or entry.voucher_ref == "RETURN")
+	)
+	ctx.check_equal(actual, expected, "commercial journal differs from the submitted sale and return amounts")
+
+
 def constant_cost_profit_reference(ctx: LawContext) -> None:
 	terms = ctx.draw(_terms())
 	_apply_scenario(ctx, terms)
@@ -145,6 +171,11 @@ def constant_cost_profit_reference(ctx: LawContext) -> None:
 		(after_return.row("SHOP-A"), b.row("SHOP-B"), c.row("SHOP-C"), (total + c).row("Total")),
 	)
 	ctx.cover("break_even_group")
+	_check_commercial_journal(
+		ctx, {"SA": a.selling_cents, "SB": b.selling_cents, "SC": c.selling_cents, "OUTSIDE": b.selling_cents},
+		-refund.selling_cents,
+	)
+	ctx.cover("commercial_gl_amounts")
 
 
 def register(registry: Registry) -> None:
@@ -153,5 +184,8 @@ def register(registry: Registry) -> None:
 		LawKind.DIFFERENTIAL,
 		world="erpnext.model",
 		required_classes=_REQUIRED_CLASSES,
-		description="offline constant-cost profit groups match an independent calculation from exact-cent input terms",
+		description=(
+			"offline constant-cost profit groups and active Debtors and Income entries "
+			"match an independent calculation from exact-cent input terms"
+		),
 	)(constant_cost_profit_reference)
