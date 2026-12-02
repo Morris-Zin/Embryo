@@ -931,11 +931,6 @@ pub(crate) fn frappe_list_definition(meta: &serde_json::Value) -> Vec<(String, S
 
 
 
-pub(crate) fn prepare_frappe_browser(app: &AppWindow, state: &mut PilotState) -> i32 {
-    refresh_frappe_list(app, state);
-    if frappe_state_is_tree(state) { 7 } else { 5 }
-}
-
 pub(crate) fn frappe_currency_code_for_field(
     defaults: &crate::SysDefaults,
     document: &serde_json::Value,
@@ -1077,83 +1072,121 @@ pub(crate) fn sync_workspace_sidebar_active(app: &AppWindow, module: &str) {
     }
 }
 
+type ListDefinition = Vec<(String, String, bool, bool, f32)>;
+
+struct ListRequest {
+    route_filters: Option<Vec<serde_json::Value>>,
+    filters: HashMap<String, String>,
+    limit: usize,
+    sort_field: String,
+    sort_ascending: bool,
+}
+
+struct LoadedList {
+    definition: ListDefinition,
+    list_js: FrappeListJsConfig,
+    keys: Vec<serde_json::Value>,
+    values: Vec<serde_json::Value>,
+    link_titles: HashMap<(String, String), String>,
+    base_filter_count: usize,
+    total_count: Option<i64>,
+}
+
+enum BrowserData {
+    List(LoadedList),
+    Tree(super::tree::LoadedTree),
+}
+
 pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     let doctype = active_frappe_doctype(state).to_owned();
-    app.set_frappe_list_loading(true);
-    app.set_frappe_list_error_message("".into());
-    let Some(client) = live_erp_client(state) else {
-        app.set_status_text("ERP login failed while loading original Frappe metadata".into());
-        app.set_frappe_list_loading(false);
-        app.set_frappe_list_error_message("ERP login failed while loading list data.".into());
-        return;
-    };
-    let Some(metadata_payload) = frappe_metadata_for(state, &client, &doctype) else {
-        app.set_status_text(format!("Could not load DocType metadata for {doctype}").into());
-        app.set_frappe_list_loading(false);
-        app.set_frappe_list_error_message(format!("Could not load DocType metadata for {doctype}.").into());
-        return;
-    };
-    let Some(meta) = frappe_root_meta(&metadata_payload, &doctype) else {
-        app.set_status_text(format!("DocType metadata for {doctype} is incomplete").into());
-        app.set_frappe_list_loading(false);
-        app.set_frappe_list_error_message(format!("DocType metadata for {doctype} is incomplete.").into());
-        return;
-    };
-    if frappe_meta_is_tree_view(&metadata_payload, &meta) {
-        let metadata_module = meta
-            .get("module")
-            .and_then(|value| value.as_str())
-            .unwrap_or("Desk");
-        let boot = frappe_boot_for(state, &client);
-        let module = frappe_shell_for_doctype(boot.as_ref(), &doctype, metadata_module);
-        let workspace = frappe_workspace_for_doctype(boot.as_ref(), &module, &doctype);
-        state.frappe_active_workspace = workspace.clone();
-        app.set_frappe_active_workspace(workspace.clone().into());
-        sync_workspace_sidebar_active(app, &workspace);
-        app.set_frappe_module_title(frappe_sidebar_title(boot.as_ref(), &module).into());
-        app.set_frappe_doctype_title(doctype.clone().into());
-        app.set_frappe_add_label(format!("Add {doctype}").into());
-        crate::frappe_apply_list_add_permission(app, frappe_boot_user_can(boot.as_ref(), "can_create", &doctype));
-        let sidebar_items = {
-            let app_name = frappe_app_for_shell(boot.as_ref(), &module);
-            frappe_sidebar_nav_items(boot.as_ref(), &module, &doctype, |icon_name| {
-                frappe_icon_image(state, &client, &app_name, icon_name)
-            })
-        };
-        app.set_frappe_dock_items(slint_model(frappe_dock_items(
-            boot.as_ref(),
-            &module,
-            state,
-            &client,
-        )));
-        let nav_rows = if sidebar_items.is_empty() {
-            state
-                .frappe_doctypes
-                .iter()
-                .enumerate()
-                .map(|(index, label)| {
-                    (
-                        FrappeNavItem {
-                            label: label.clone().into(),
-                            active: index == state.frappe_active_doctype,
-                            level: 0,
-                            section: false,
-                            icon: slint::Image::default(),
-                        },
-                        Some(label.clone()),
-                    )
-                })
-                .collect::<Vec<_>>()
-        } else {
-            sidebar_items
-        };
-        state.frappe_nav_targets = nav_rows.iter().map(|(_, target)| target.clone()).collect();
-        app.set_frappe_nav_items(slint_model(
-            nav_rows.into_iter().map(|(item, _)| item).collect(),
-        ));
-        refresh_frappe_tree(app, state, &client, &meta, &doctype);
+    let screen = app.get_current_screen();
+    // A few write actions also request an off-screen list refresh. Returning to
+    // the route fetches current rows and avoids replacing the current form shell.
+    if !matches!(screen, 5 | 7) {
         return;
     }
+    app.set_frappe_doctype_title(doctype.clone().into());
+    app.set_frappe_list_loading(true);
+    app.set_frappe_list_error_message("".into());
+    app.set_frappe_tree_loading(true);
+    app.set_frappe_tree_error_message("".into());
+    state.frappe_list_fields.clear();
+    let Some(client) = state.erp_client.clone() else {
+        show_browser_error(app, "ERP login failed while loading list data.");
+        return;
+    };
+    let metadata = state.frappe_metadata.get(&doctype).cloned();
+    let boot = state.frappe_boot.clone();
+    let known_paths = state.frappe_icon_sprites.keys().cloned().collect::<Vec<_>>();
+    let expanded = state.frappe_tree_expanded.clone();
+    let request = ListRequest {
+        route_filters: state.desk_loads.list_route_filters.clone(),
+        filters: state.frappe_filters.clone(),
+        limit: state.frappe_limit,
+        sort_field: state.frappe_sort_field.clone(),
+        sort_ascending: state.frappe_sort_ascending,
+    };
+    let target = doctype.clone();
+    super::integration::spawn_desk_load(
+        app,
+        &state.desk_loads.list,
+        move || {
+            let metadata = metadata.map(Ok).unwrap_or_else(|| client.doctype_metadata(&target))
+                .map_err(|error| format!("Could not load {target} metadata: {error}"))?;
+            let meta = frappe_root_meta(&metadata, &target)
+                .ok_or_else(|| format!("DocType metadata for {target} is incomplete."))?;
+            let boot = super::boot::route_boot(&client, boot);
+            let data = if screen == 7 || (request.route_filters.is_none() && frappe_meta_is_tree_view(&metadata, &meta)) {
+                BrowserData::Tree(super::tree::load_frappe_tree(&client, &meta, &target, &expanded))
+            } else {
+                BrowserData::List(load_frappe_list(&client, &target, &metadata, &meta, boot.as_ref(), &request)?)
+            };
+            let sprites = super::boot::load_route_sprites(&client, boot.as_ref(), &meta, &target, &known_paths);
+            Ok((metadata, meta, boot, sprites, data))
+        },
+        move |app, state, desk, result: Result<_, String>| match result {
+            Ok((metadata, meta, boot, sprites, data)) => {
+                state.frappe_metadata.insert(doctype.clone(), metadata);
+                if state.frappe_boot.is_none() {
+                    state.frappe_boot = boot;
+                }
+                state.frappe_icon_sprites.extend(sprites);
+                let boot = state.frappe_boot.clone();
+                apply_browser_chrome(app, state, &doctype, &meta, boot.as_ref());
+                match data {
+                    BrowserData::Tree(tree) => {
+                        if desk.router.current() == &(Route::List { doctype: doctype.clone() }) {
+                            desk.router.replace_current(Route::Tree { doctype });
+                            apply_router_route(app, desk.router.current(), desk.router.can_go_back(), desk.router.can_go_forward());
+                        }
+                        super::tree::apply_frappe_tree(app, tree);
+                    }
+                    BrowserData::List(list) => apply_frappe_list(app, state, &doctype, &meta, boot.as_ref(), list),
+                }
+                app.set_frappe_list_loading(false);
+                app.set_frappe_tree_loading(false);
+            }
+            Err(error) => show_browser_error(app, &error),
+        },
+    );
+}
+
+fn show_browser_error(app: &AppWindow, error: &str) {
+    app.set_status_text(error.into());
+    app.set_frappe_list_error_message(error.into());
+    app.set_frappe_tree_error_message(error.into());
+    app.set_frappe_list_loading(false);
+    app.set_frappe_tree_loading(false);
+}
+
+fn load_frappe_list(
+    client: &ErpClient,
+    doctype: &str,
+    metadata_payload: &serde_json::Value,
+    meta: &serde_json::Value,
+    boot: Option<&serde_json::Value>,
+    request: &ListRequest,
+) -> Result<LoadedList, String> {
     let list_js = frappe_parse_list_js(&meta);
     let mut definition = frappe_list_definition(&meta);
     for (fieldname, label, _, _, _) in &mut definition {
@@ -1161,10 +1194,6 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
             *label = rename.clone();
         }
     }
-    state.frappe_list_fields = definition
-        .iter()
-        .map(|(fieldname, _, _, _, _)| fieldname.clone())
-        .collect();
     let fieldnames = definition
         .iter()
         .filter(|(fieldname, _, _, _, _)| !matches!(fieldname.as_str(), "name" | "_status"))
@@ -1234,7 +1263,9 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         .and_then(|settings| settings.get("filters"))
         .and_then(|filters| filters.as_array())
         .cloned();
-    let mut query_filters = if let Some(filters) = saved_user_filters.as_ref().filter(|filters| !filters.is_empty()) {
+    let mut query_filters = if let Some(filters) = &request.route_filters {
+        filters.clone()
+    } else if let Some(filters) = saved_user_filters.as_ref().filter(|filters| !filters.is_empty()) {
         filters.clone()
     } else if saved_user_filters.is_some() {
         Vec::new()
@@ -1251,7 +1282,7 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         .filter(|(_, _, fieldtype)| fieldtype == "Check")
         .map(|(fieldname, _, _)| fieldname)
         .collect::<std::collections::HashSet<_>>();
-    for (field, value) in &state.frappe_filters {
+    for (field, value) in &request.filters {
         if !value.trim().is_empty() {
             if check_filter_fields.contains(field) {
                 query_filters.push(serde_json::json!([doctype, field, "=", if value == "1" { 1 } else { 0 }]));
@@ -1261,13 +1292,13 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         }
     }
     let query_filters = serde_json::Value::Array(query_filters);
-    let payload = match client.document_list_raw(
+    let payload = client.document_list_raw(
         &doctype,
         &query_fieldnames,
         query_filters.clone(),
         0,
-        state.frappe_limit,
-        &if state.frappe_sort_field.is_empty() {
+        request.limit,
+        &if request.sort_field.is_empty() {
             let user_settings = frappe_user_settings(&metadata_payload);
             let user_list_settings = user_settings
                 .as_ref()
@@ -1287,23 +1318,15 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         } else {
             format!(
                 "{} {}",
-                state.frappe_sort_field,
-                if state.frappe_sort_ascending {
+                request.sort_field,
+                if request.sort_ascending {
                     "asc"
                 } else {
                     "desc"
                 }
             )
         },
-    ) {
-        Ok(payload) => payload,
-        Err(error) => {
-            app.set_status_text(format!("Original Frappe list query failed: {error}").into());
-            app.set_frappe_list_loading(false);
-            app.set_frappe_list_error_message(format!("List query failed: {error}").into());
-            return;
-        }
-    };
+    ).map_err(|error| format!("List query failed: {error}"))?;
     let keys = payload
         .get("keys")
         .and_then(|value| value.as_array())
@@ -1314,16 +1337,6 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         .and_then(|value| value.as_array())
         .cloned()
         .unwrap_or_default();
-    let mut columns = definition
-        .iter()
-        .map(|(_, label, numeric, _, width)| FrappeListColumn {
-            label: label.clone().into(),
-            numeric: *numeric,
-            width: *width,
-        })
-        .collect::<Vec<_>>();
-    let boot = frappe_boot_for(state, &client);
-    let empty_document = serde_json::json!({});
     // generic link-title resolution: original Frappe list views display the
     // linked document's title_field value instead of the raw docname whenever
     // the target doctype declares a title_field (e.g. Scheduled Job Type shows
@@ -1340,6 +1353,11 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         else {
             continue;
         };
+        if let Some(title_doctypes) = boot.and_then(|boot| boot.get("link_title_doctypes")).and_then(|value| value.as_array()) {
+            if !title_doctypes.iter().any(|value| value.as_str() == Some(target)) {
+                continue;
+            }
+        }
         let target_meta_payload = client.doctype_metadata(target).unwrap_or_default();
         let target_meta = target_meta_payload
             .get("docs")
@@ -1399,6 +1417,86 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
             }
         }
     }
+    let total_count = client.document_count_raw(doctype, query_filters).ok();
+    Ok(LoadedList { definition, list_js, keys, values, link_titles, base_filter_count, total_count })
+}
+
+fn apply_browser_chrome(
+    app: &AppWindow,
+    state: &mut PilotState,
+    doctype: &str,
+    meta: &serde_json::Value,
+    boot: Option<&serde_json::Value>,
+) {
+    let metadata_module = meta
+        .get("module")
+        .and_then(|value| value.as_str())
+        .unwrap_or("Desk");
+    let module = frappe_shell_for_doctype(boot, &doctype, metadata_module);
+    let workspace = frappe_workspace_for_doctype(boot, &module, &doctype);
+    state.frappe_active_workspace = workspace.clone();
+    app.set_frappe_active_workspace(workspace.clone().into());
+    sync_workspace_sidebar_active(app, &workspace);
+    app.set_frappe_module_title(frappe_sidebar_title(boot, &module).into());
+    app.set_frappe_doctype_title(doctype.clone().into());
+    app.set_frappe_add_label(format!("Add {doctype}").into());
+    let sidebar_items = {
+        let app_name = frappe_app_for_shell(boot, &module);
+        frappe_sidebar_nav_items(boot, &module, &doctype, |icon_name| {
+            frappe_icon_image(state, &app_name, icon_name)
+        })
+    };
+    app.set_frappe_dock_items(slint_model(frappe_dock_items(
+        boot,
+        &module,
+        state,
+    )));
+    let nav_rows = if sidebar_items.is_empty() {
+        state
+            .frappe_doctypes
+            .iter()
+            .enumerate()
+            .map(|(index, label)| {
+                (
+                    FrappeNavItem {
+                        label: label.clone().into(),
+                        active: index == state.frappe_active_doctype,
+                        level: 0,
+                        section: false,
+                        icon: slint::Image::default(),
+                    },
+                    Some(label.clone()),
+                )
+            })
+            .collect::<Vec<_>>()
+    } else {
+        sidebar_items
+    };
+    state.frappe_nav_targets = nav_rows.iter().map(|(_, target)| target.clone()).collect();
+    app.set_frappe_nav_items(slint_model(
+        nav_rows.into_iter().map(|(item, _)| item).collect(),
+    ));
+    crate::frappe_apply_list_add_permission(app, frappe_boot_user_can(boot, "can_create", doctype));
+}
+
+fn apply_frappe_list(
+    app: &AppWindow,
+    state: &mut PilotState,
+    doctype: &str,
+    meta: &serde_json::Value,
+    boot: Option<&serde_json::Value>,
+    list: LoadedList,
+) {
+    let LoadedList { definition, list_js, keys, values, link_titles, base_filter_count, total_count } = list;
+    state.frappe_list_fields = definition.iter().map(|(name, ..)| name.clone()).collect();
+    let columns = definition
+        .iter()
+        .map(|(_, label, numeric, _, width)| FrappeListColumn {
+            label: label.clone().into(),
+            numeric: *numeric,
+            width: *width,
+        })
+        .collect::<Vec<_>>();
     let mut rows = Vec::new();
     let mut cells = Vec::new();
     for (row_index, row_values) in values.iter().enumerate() {
@@ -1435,8 +1533,8 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                 .unwrap_or(0)
                 .to_string()
                 .into(),
-            comment_icon: frappe_icon_image(state, &client, "frappe", Some("message-circle")),
-            like_icon: frappe_icon_image(state, &client, "frappe", Some("heart")),
+            comment_icon: frappe_icon_image(state, "frappe", Some("message-circle")),
+            like_icon: frappe_icon_image(state, "frappe", Some("heart")),
         });
         for (column_index, (fieldname, _, numeric, _currency, _width)) in
             definition.iter().enumerate()
@@ -1527,25 +1625,9 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
             cells.push(cell);
         }
     }
-    let metadata_module = meta
-        .get("module")
-        .and_then(|value| value.as_str())
-        .unwrap_or("Desk");
-    let module = frappe_shell_for_doctype(boot.as_ref(), &doctype, metadata_module);
-    let workspace = frappe_workspace_for_doctype(boot.as_ref(), &module, &doctype);
-    state.frappe_active_workspace = workspace.clone();
-    app.set_frappe_active_workspace(workspace.clone().into());
-    sync_workspace_sidebar_active(app, &workspace);
-    app.set_frappe_module_title(frappe_sidebar_title(boot.as_ref(), &module).into());
-    app.set_frappe_doctype_title(doctype.clone().into());
-    app.set_frappe_add_label(format!("Add {doctype}").into());
-    let list_can_create = frappe_boot_user_can(boot.as_ref(), "can_create", &doctype);
-    app.set_frappe_show_add(list_can_create);
     let active_filter_count = base_filter_count + state.frappe_filters.values().filter(|value| !value.trim().is_empty()).count();
     app.set_frappe_active_filter_count(active_filter_count as i32);
-    let total_count = client
-        .document_count_raw(&doctype, query_filters.clone())
-        .unwrap_or(rows.len() as i64);
+    let total_count = total_count.unwrap_or(rows.len() as i64);
     let total_text = if total_count > 1000 { "1,000+".to_owned() } else { total_count.to_string() };
     app.set_frappe_count_text(format!("{} of {}", rows.len(), total_text).into());
     app.set_frappe_show_load_more(rows.len() < total_count as usize);
@@ -1578,7 +1660,7 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                     .unwrap_or_default()
                     .into(),
                 has_operator: matches!(fieldtype.as_str(), "Data" | "Read Only" | "Small Text" | "Text"),
-                operator_icon: frappe_icon_image(state, &client, "frappe", Some("equal-approximately")),
+                operator_icon: frappe_icon_image(state, "frappe", Some("equal-approximately")),
                 is_check: fieldtype == "Check",
                 checked: fieldtype == "Check" && state.frappe_filters.get(key).is_some_and(|value| value == "1"),
             };
@@ -1600,43 +1682,6 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         app.set_frappe_filter_fields(slint_model(filter_fields));
     }
     app.set_frappe_table_top(100.0);
-    let sidebar_items = {
-        let app_name = frappe_app_for_shell(boot.as_ref(), &module);
-        frappe_sidebar_nav_items(boot.as_ref(), &module, &doctype, |icon_name| {
-            frappe_icon_image(state, &client, &app_name, icon_name)
-        })
-    };
-    app.set_frappe_dock_items(slint_model(frappe_dock_items(
-        boot.as_ref(),
-        &module,
-        state,
-        &client,
-    )));
-    let nav_rows = if sidebar_items.is_empty() {
-        state
-            .frappe_doctypes
-            .iter()
-            .enumerate()
-            .map(|(index, label)| {
-                (
-                    FrappeNavItem {
-                        label: label.clone().into(),
-                        active: index == state.frappe_active_doctype,
-                        level: 0,
-                        section: false,
-                        icon: slint::Image::default(),
-                    },
-                    Some(label.clone()),
-                )
-            })
-            .collect::<Vec<_>>()
-    } else {
-        sidebar_items
-    };
-    state.frappe_nav_targets = nav_rows.iter().map(|(_, target)| target.clone()).collect();
-    app.set_frappe_nav_items(slint_model(
-        nav_rows.into_iter().map(|(item, _)| item).collect(),
-    ));
     // oracle architecture: DocField.width declarative metadata pins a column as
     // fixed flex-basis (`cint(col.df.width)` -> `flex: 0 0 <width>px`, clamped
     // 50..400 in apply_column_widths); unpinned columns share the remaining

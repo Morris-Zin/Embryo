@@ -56,6 +56,7 @@ pub(crate) struct PilotState {
     pub(crate) invoice_detail_editing_index: i32,
     pub(crate) frappe_doctypes: Vec<String>,
     pub(crate) frappe_active_doctype: usize,
+    pub(crate) desk_loads: super::integration::DeskLoads,
     pub(crate) frappe_metadata: HashMap<String, serde_json::Value>,
     pub(crate) frappe_boot: Option<serde_json::Value>,
     pub(crate) frappe_active_workspace: String,

@@ -345,19 +345,8 @@ fn handle_forwarded_route(path: Option<String>) {
                 drop(desk);
                 app.invoke_shell_open_desk();
             }
-            Route::Print { doctype, name, format } => {
-                let client = desk.workspace.client().cloned();
-                let _ = desk.views.open_print_preview(&doctype, &name, None);
-                let preview = &mut desk.views.print_preview;
-                if !format.is_empty() {
-                    preview.active_print_format = format;
-                }
-                if let Some(client) = client.as_ref() {
-                    let _ = preview.load_from_erp(client);
-                }
-                let format = preview.active_print_format.clone();
-                sync_views_to_ui(&app, &desk);
-                navigate_route(&app, &mut state, &mut desk, Route::Print { doctype, name, format });
+            route @ Route::Print { .. } => {
+                frappe_core::integration::navigate_and_load(&app, &mut state, &mut desk, route);
             }
             route => {
                 if let Some(target) = app_state::navigation_target_for_route(&route) {
@@ -533,6 +522,7 @@ fn main() -> Result<(), slint::PlatformError> {
             .filter(|values| !values.is_empty())
             .unwrap_or_default(),
         frappe_active_doctype: 0,
+        desk_loads: Default::default(),
         frappe_metadata: HashMap::new(),
         frappe_boot: None,
         frappe_active_workspace: String::new(),
@@ -708,12 +698,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let current = state_ref.frappe_current_document.trim().to_owned();
             (!current.is_empty()).then_some(current)
         });
-        if let Some(document_name) = document_name {
-            refresh_frappe_form(&app, &mut state_ref, &document_name);
-        } else if state_ref.erp_client.is_some() {
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            show_form_pick_document_empty_state(&app, &mut state_ref, &doctype);
-        }
+        refresh_frappe_form(&app, &mut state_ref, &document_name.unwrap_or_default());
     }
     app.set_search_results(search_model(&state.borrow().catalog, "retail"));
     refresh_voucher(&app, &state.borrow());
@@ -1450,10 +1435,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             state.frappe_active_tab = index as usize;
-            let document = state.frappe_current_document.clone();
-            if !document.is_empty() {
-                refresh_frappe_form(&app, &mut state, &document);
-            }
+            repaint_frappe_form(&app, &mut state);
         }
     });
 
@@ -1516,8 +1498,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
             }
             if fieldtype == "Check" {
-                let document_name = state.frappe_current_document.clone();
-                refresh_frappe_form(&app, &mut state, &document_name);
+                repaint_frappe_form(&app, &mut state);
             }
         }
     });
@@ -1554,14 +1535,9 @@ fn main() -> Result<(), slint::PlatformError> {
             }));
             state.frappe_form_dirty = true;
             state.frappe_active_tab = 0;
-            refresh_frappe_form(&app, &mut state, "");
             let mut desk_ref = desk.borrow_mut();
-            navigate_route(
-                &app,
-                &mut state,
-                &mut desk_ref,
-                Route::NewForm { doctype },
-            );
+            navigate_route(&app, &mut state, &mut desk_ref, Route::NewForm { doctype });
+            refresh_frappe_form(&app, &mut state, "");
         }
     });
 
@@ -1647,16 +1623,9 @@ fn main() -> Result<(), slint::PlatformError> {
             state.frappe_current_document_payload = None;
             state.frappe_form_dirty = false;
             let doctype = active_frappe_doctype(&state).to_owned();
-            refresh_frappe_form(&app, &mut state, name.as_str());
             let mut desk_ref = desk.borrow_mut();
-            navigate_route(
-                &app,
-                &mut state,
-                &mut desk_ref,
-                Route::Form {
-                    doctype,
-                    name: name.to_string(),
-                },
+            frappe_core::integration::navigate_and_load(
+                &app, &mut state, &mut desk_ref, Route::Form { doctype, name: name.to_string() },
             );
         }
     });
@@ -1752,16 +1721,9 @@ fn main() -> Result<(), slint::PlatformError> {
             state.frappe_current_document_payload = None;
             state.frappe_form_dirty = false;
             let doctype = active_frappe_doctype(&state).to_owned();
-            refresh_frappe_form(&app, &mut state, name.as_str());
             let mut desk_ref = desk.borrow_mut();
-            navigate_route(
-                &app,
-                &mut state,
-                &mut desk_ref,
-                Route::Form {
-                    doctype,
-                    name: name.to_string(),
-                },
+            frappe_core::integration::navigate_and_load(
+                &app, &mut state, &mut desk_ref, Route::Form { doctype, name: name.to_string() },
             );
         }
     });

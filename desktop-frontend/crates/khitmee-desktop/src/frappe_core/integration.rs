@@ -2,12 +2,15 @@
 #![allow(dead_code)]
 
 use crate::frappe_core::{
-    active_frappe_doctype, live_erp_client, refresh_frappe_form, refresh_frappe_tree,
-    prepare_frappe_browser, show_form_pick_document_empty_state, slint_model, PilotState,
+    active_frappe_doctype, live_erp_client, refresh_frappe_form,
+    show_form_pick_document_empty_state, slint_model, PilotState,
 };
 use crate::frappe_report::export::ExportFormat;
 use crate::frappe_report::ReportController;
-use crate::frappe_views::{CalendarMode, FrappeViewMode, FrappeViewsController};
+use crate::frappe_views::{
+    CalendarMode, CalendarViewState, DashboardViewState, FrappeViewMode,
+    FrappeViewsController, KanbanViewState, PrintPreviewState,
+};
 use crate::frappe_workspace::{WorkspaceController, WorkspaceNavigationTarget};
 use crate::runtime::{spawn_erp, RouteGeneration};
 use super::router::{ListViewState, RouteViewState};
@@ -29,6 +32,45 @@ thread_local! {
     static WORKSPACE_ASYNC_CONTEXT: RefCell<
         Option<(Rc<RefCell<PilotState>>, Rc<RefCell<FullDeskControllers>>)>,
     > = RefCell::new(None);
+}
+
+#[derive(Default)]
+pub(crate) struct DeskLoads {
+    pub(super) list: RouteGeneration,
+    pub(super) list_route_filters: Option<Vec<serde_json::Value>>,
+    pub(super) form: RouteGeneration,
+    pub(super) form_extras: Option<super::form::FormExtras>,
+    report: RouteGeneration,
+    view: RouteGeneration,
+}
+
+impl DeskLoads {
+    fn invalidate(&self) {
+        self.list.bump();
+        self.form.bump();
+        self.report.bump();
+        self.view.bump();
+    }
+}
+
+pub(super) fn spawn_desk_load<T: Send + 'static>(
+    app: &AppWindow,
+    generation: &RouteGeneration,
+    job: impl FnOnce() -> T + Send + 'static,
+    apply: impl FnOnce(&AppWindow, &mut PilotState, &mut FullDeskControllers, T) + Send + 'static,
+) {
+    let generation = generation.clone();
+    let token = generation.bump();
+    let queued_generation = generation.clone();
+    spawn_erp(app.as_weak(), move || queued_generation.is_current(token).then(job), move |app, result| {
+        if !generation.is_current(token) {
+            return;
+        }
+        let context = WORKSPACE_ASYNC_CONTEXT.with(|slot| slot.borrow().clone());
+        if let (Some((state, desk)), Some(result)) = (context, result) {
+            apply(&app, &mut state.borrow_mut(), &mut desk.borrow_mut(), result);
+        }
+    });
 }
 
 #[derive(Debug)]
@@ -402,6 +444,7 @@ pub(crate) fn navigate_route(
 ) {
     let route = normalize_route(route, state, desk);
     if desk.router.current() != &route {
+        state.desk_loads.invalidate();
         snapshot_active_view(state, desk);
         clear_list_route_filters(state, desk);
     }
@@ -424,7 +467,7 @@ pub(crate) fn navigate_frappe_browser(
     state: &mut PilotState,
     desk: &mut FullDeskControllers,
 ) {
-    let screen = prepare_frappe_browser(app, state);
+    let screen = if frappe_state_is_tree(state) { 7 } else { 5 };
     let doctype = choose_context_doctype(
         screen,
         active_frappe_doctype(state),
@@ -436,6 +479,7 @@ pub(crate) fn navigate_frappe_browser(
         Route::List { doctype }
     };
     navigate_route(app, state, desk, route);
+    refresh_frappe_list(app, state);
 }
 
 fn restore_route_context(
@@ -462,29 +506,10 @@ fn restore_route_context(
         }
         Route::ListReport { doctype } => {
             desk.views.active_view = FrappeViewMode::Report;
-            if let Some(client) = active_client(state, desk) {
-                let request = ReportBuilderRequest::new(doctype.clone(), vec!["name".into()]);
-                let _ = desk.report.open_report_builder(&client, request);
-                sync_report_to_ui(app, desk);
-            }
-            sync_views_to_ui(app, desk);
+            app.set_frappe_active_view(FrappeViewMode::Report.as_str().into());
+            open_report_async(app, state, desk, doctype, true);
         }
-        Route::Form { doctype, name } => {
-            let resolved_name = if !name.trim().is_empty() {
-                Some(name.clone())
-            } else {
-                active_client(state, desk)
-                    .and_then(|client| form_document_fallback(&client, doctype))
-            };
-            if let Some(document_name) = resolved_name {
-                state.frappe_current_document = document_name.clone();
-                desk.active_document = document_name.clone();
-                refresh_frappe_form(app, state, &document_name);
-            } else {
-                desk.active_document.clear();
-                show_form_pick_document_empty_state(app, state, doctype);
-            }
-        }
+        Route::Form { name, .. } => refresh_frappe_form(app, state, name),
         Route::NewForm { doctype } => {
             state.frappe_current_document = String::new();
             state.frappe_current_document_payload = Some(serde_json::json!({
@@ -494,51 +519,177 @@ fn restore_route_context(
             state.frappe_form_dirty = true;
             refresh_frappe_form(app, state, "");
         }
-        Route::Report { name } => {
-            if should_open_report_route(
-                &desk.report.state().report_name,
-                desk.report.state().result.is_some(),
-                name,
-            ) {
-                if let Some(client) = active_client(state, desk) {
-                    let _ = desk.report.open_query_report(&client, name);
-                    sync_report_to_ui(app, desk);
-                }
-            }
-        }
-        Route::Dashboard { doctype } => {
-            let client = active_client(state, desk);
-            let _ = desk
-                .views
-                .switch_view(FrappeViewMode::Dashboard, doctype, client.as_ref());
-            sync_views_to_ui(app, desk);
-        }
-        Route::Kanban { doctype, .. } => {
-            let client = active_client(state, desk);
-            let _ = desk
-                .views
-                .switch_view(FrappeViewMode::Kanban, doctype, client.as_ref());
-            sync_views_to_ui(app, desk);
-        }
-        Route::Calendar { doctype } => {
-            let client = active_client(state, desk);
-            let _ = desk
-                .views
-                .switch_view(FrappeViewMode::Calendar, doctype, client.as_ref());
-            sync_views_to_ui(app, desk);
-        }
-        Route::Print {
-            doctype,
-            name,
-            format,
-        } => {
-            desk.views.print_preview.active_print_format = format.clone();
-            let client = active_client(state, desk);
-            let _ = desk.views.open_print_preview(doctype, name, client.as_ref());
-            sync_views_to_ui(app, desk);
-        }
+        Route::Report { name } => open_report_async(app, state, desk, name, false),
+        Route::Dashboard { doctype } => load_view_async(app, state, desk, FrappeViewMode::Dashboard, doctype),
+        Route::Kanban { doctype, .. } => load_view_async(app, state, desk, FrappeViewMode::Kanban, doctype),
+        Route::Calendar { doctype } => load_view_async(app, state, desk, FrappeViewMode::Calendar, doctype),
+        Route::Print { doctype, name, format } => open_print_async(app, state, desk, doctype, name, format),
         Route::Page { .. } | Route::Counter(_) | Route::Login => {}
     }
+}
+
+pub(crate) fn navigate_and_load(
+    app: &AppWindow,
+    state: &mut PilotState,
+    desk: &mut FullDeskControllers,
+    route: Route,
+) {
+    navigate_route(app, state, desk, route);
+    let current = desk.router.current().clone();
+    restore_route_context(app, state, desk, &current);
+}
+
+fn open_report_async(
+    app: &AppWindow,
+    state: &PilotState,
+    desk: &mut FullDeskControllers,
+    name: &str,
+    builder: bool,
+) {
+    desk.report.begin_route_load(if builder { format!("{name} Report") } else { name.to_owned() }, builder);
+    let Some(client) = state.erp_client.clone() else {
+        desk.report.state_mut().is_loading = false;
+        desk.report.state_mut().error_message = Some("Sign in to load reports".into());
+        sync_report_to_ui(app, desk);
+        return;
+    };
+    sync_report_to_ui(app, desk);
+    let mut report = desk.report.for_run();
+    let name = name.to_owned();
+    spawn_desk_load(app, &state.desk_loads.report, move || {
+        if builder {
+            let _ = report.open_report_builder(&client, ReportBuilderRequest::new(name, vec!["name".into()]));
+        } else {
+            let _ = report.open_query_report(&client, &name);
+        }
+        report
+    }, |app, _, desk, mut report| {
+        report.state_mut().available_reports = std::mem::take(&mut desk.report.state_mut().available_reports);
+        desk.report = report;
+        sync_report_to_ui(app, desk);
+    });
+}
+
+fn run_report_async(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, ignore_prepared: bool) {
+    let Some(client) = state.erp_client.clone() else { return };
+    let mut report = desk.report.for_run();
+    desk.report.state_mut().is_loading = true;
+    app.set_report_is_loading(true);
+    spawn_desk_load(app, &state.desk_loads.report, move || {
+        let _ = report.run_active_report(&client, ignore_prepared);
+        report
+    }, |app, _, desk, report| {
+        desk.report.finish_run(report);
+        sync_report_to_ui(app, desk);
+    });
+}
+
+fn load_view_async(
+    app: &AppWindow,
+    state: &PilotState,
+    desk: &mut FullDeskControllers,
+    mode: FrappeViewMode,
+    doctype: &str,
+) {
+    desk.views.active_view = mode;
+    desk.views.active_doctype = doctype.to_owned();
+    let Some(client) = state.erp_client.clone() else { return };
+    match mode {
+        FrappeViewMode::Dashboard => {
+            desk.views.dashboard = DashboardViewState { doctype: doctype.to_owned(), loading: true, ..Default::default() };
+            sync_views_to_ui(app, desk);
+            let doctype = doctype.to_owned();
+            spawn_desk_load(app, &state.desk_loads.view, move || {
+                DashboardViewState::load_from_erp(&client, &doctype)
+                    .unwrap_or_else(|error| DashboardViewState::failed(&doctype, &error))
+            }, |app, _, desk, dashboard| {
+                desk.views.dashboard = dashboard;
+                sync_views_to_ui(app, desk);
+            });
+        }
+        FrappeViewMode::Kanban => {
+            let board = std::mem::take(&mut desk.views.kanban.active_board_name);
+            desk.views.kanban = KanbanViewState::default();
+            desk.views.kanban.doctype = doctype.to_owned();
+            desk.views.kanban.active_board_name = board.clone();
+            desk.views.kanban.loading = true;
+            sync_views_to_ui(app, desk);
+            let doctype = doctype.to_owned();
+            spawn_desk_load(app, &state.desk_loads.view, move || {
+                KanbanViewState::load_from_erp(&client, &doctype, Some(board.as_str()).filter(|name| !name.is_empty()))
+                    .unwrap_or_else(|error| KanbanViewState::failed(&doctype, &error))
+            }, |app, _, desk, kanban| {
+                desk.views.kanban = kanban;
+                sync_views_to_ui(app, desk);
+            });
+        }
+        FrappeViewMode::Calendar => {
+            if desk.views.calendar.doctype != doctype {
+                desk.views.calendar = CalendarViewState::new(doctype, desk.views.calendar.today);
+            }
+            desk.views.calendar.loading = true;
+            sync_views_to_ui(app, desk);
+            let mut calendar = desk.views.calendar.clone();
+            spawn_desk_load(app, &state.desk_loads.view, move || {
+                let _ = calendar.load_from_erp(&client);
+                calendar
+            }, |app, _, desk, calendar| {
+                desk.views.calendar = calendar;
+                sync_views_to_ui(app, desk);
+            });
+        }
+        _ => {}
+    }
+}
+
+fn open_print_async(
+    app: &AppWindow,
+    state: &PilotState,
+    desk: &mut FullDeskControllers,
+    doctype: &str,
+    name: &str,
+    format: &str,
+) {
+    desk.views.active_view = FrappeViewMode::PrintPreview;
+    desk.views.active_doctype = doctype.to_owned();
+    desk.views.print_preview = PrintPreviewState {
+        active_print_format: format.to_owned(),
+        loading: true,
+        ..PrintPreviewState::new(doctype, name)
+    };
+    refresh_print_async(app, state, desk, true);
+}
+
+fn refresh_print_async(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, open: bool) {
+    let Some(client) = state.erp_client.clone() else { return };
+    desk.views.print_preview.loading = true;
+    sync_views_to_ui(app, desk);
+    let mut print = desk.views.print_preview.clone();
+    spawn_desk_load(app, &state.desk_loads.view, move || {
+        if open {
+            if print.document_name.is_empty() {
+                print.document_name = configured_document_override().unwrap_or_default();
+            }
+            let _ = print.load_from_erp(&client);
+        } else {
+            let _ = print.refresh_preview(&client);
+        }
+        print
+    }, |app, _, desk, print| {
+        if matches!(desk.router.current(), Route::Print { .. }) {
+            desk.router.replace_current(Route::Print {
+                doctype: print.doctype.clone(), name: print.document_name.clone(), format: print.active_print_format.clone(),
+            });
+            apply_router_route(app, desk.router.current(), desk.router.can_go_back(), desk.router.can_go_forward());
+        }
+        desk.views.print_preview = print;
+        sync_views_to_ui(app, desk);
+    });
+}
+
+fn navigate_print(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers, doctype: String, name: String) {
+    let format = desk.views.print_preview.active_print_format.clone();
+    navigate_and_load(app, state, desk, Route::Print { doctype, name, format });
 }
 
 fn snapshot_active_view(state: &PilotState, desk: &mut FullDeskControllers) {
@@ -579,6 +730,7 @@ pub(crate) fn navigate_router_history(
     let Some(route) = route else {
         return false;
     };
+    state.desk_loads.invalidate();
     clear_list_route_filters(state, desk);
     match (&route, desk.router.current_view().clone()) {
         (Route::List { doctype }, RouteViewState::List(view)) => {
@@ -841,10 +993,10 @@ fn handle_workspace_async_message(
                     let mut desk_ref = desk.borrow_mut();
                     match desk_ref.pending_initial_route.take() {
                         Some(route) => {
-                            restore_route_context(app, &mut state_ref, &mut desk_ref, &route);
                             let (back, fwd) =
                                 (desk_ref.router.can_go_back(), desk_ref.router.can_go_forward());
                             apply_router_route(app, &route, back, fwd);
+                            restore_route_context(app, &mut state_ref, &mut desk_ref, &route);
                         }
                         None => navigate_route(
                             app,
@@ -1486,7 +1638,6 @@ fn select_or_push_doctype(state: &mut PilotState, doctype: &str) {
 struct ListRouteFilters {
     doctype: String,
     filters: Vec<serde_json::Value>,
-    original_settings: Option<serde_json::Value>,
 }
 
 fn parse_route_filters(doctype: &str, raw: &str) -> Option<Vec<serde_json::Value>> {
@@ -1506,18 +1657,8 @@ fn parse_route_filters(doctype: &str, raw: &str) -> Option<Vec<serde_json::Value
 }
 
 fn clear_list_route_filters(state: &mut PilotState, desk: &mut FullDeskControllers) {
-    if let Some(route_filters) = desk.list_route_filters.take() {
-        if let Some(metadata) = state
-            .frappe_metadata
-            .get_mut(&route_filters.doctype)
-            .and_then(serde_json::Value::as_object_mut)
-        {
-            match route_filters.original_settings {
-                Some(settings) => { metadata.insert("user_settings".into(), settings); }
-                None => { metadata.remove("user_settings"); }
-            }
-        }
-    }
+    desk.list_route_filters = None;
+    state.desk_loads.list_route_filters = None;
 }
 
 fn apply_list_route_filters(
@@ -1526,29 +1667,8 @@ fn apply_list_route_filters(
     doctype: &str,
     filters: Vec<serde_json::Value>,
 ) {
-    let Some(client) = active_client(state, desk) else { return };
-    if crate::frappe_core::boot::frappe_metadata_for(state, &client, doctype).is_none() {
-        return;
-    }
-    clear_list_route_filters(state, desk);
-    let Some(metadata) = state.frappe_metadata.get_mut(doctype) else { return };
-    let mut settings = crate::frappe_core::tree::frappe_user_settings(metadata)
-        .filter(serde_json::Value::is_object)
-        .unwrap_or_else(|| serde_json::json!({}));
-    if !settings["List"].is_object() {
-        settings["List"] = serde_json::json!({});
-    }
-    settings["List"]["filters"] = serde_json::Value::Array(filters.clone());
-    settings["last_view"] = "List".into();
-    let Some(metadata) = metadata.as_object_mut() else { return };
-    // List rendering reads the settings embedded in DocType metadata. Keep the
-    // route filters scoped to this visit and restore the server settings on exit.
-    let original_settings = metadata.insert("user_settings".into(), settings);
-    desk.list_route_filters = Some(ListRouteFilters {
-        doctype: doctype.to_owned(),
-        filters,
-        original_settings,
-    });
+    state.desk_loads.list_route_filters = Some(filters.clone());
+    desk.list_route_filters = Some(ListRouteFilters { doctype: doctype.to_owned(), filters });
 }
 
 fn open_filtered_list(
@@ -1584,45 +1704,17 @@ pub fn dispatch_navigation_target(
             select_or_push_doctype(state, &doctype);
             match view.as_deref().map(|s| s.to_ascii_lowercase()).as_deref() {
                 Some("tree") => {
-                    navigate_frappe_browser(app, state, desk);
+                    navigate_route(app, state, desk, Route::Tree { doctype });
+                    refresh_frappe_list(app, state);
                 }
                 Some("report") => {
                     let route = Route::ListReport { doctype };
                     navigate_route(app, state, desk, route.clone());
                     restore_route_context(app, state, desk, &route);
                 }
-                Some("dashboard") => {
-                    let client = active_client(state, desk);
-                    let _ = desk
-                        .views
-                        .switch_view(FrappeViewMode::Dashboard, &doctype, client.as_ref());
-                    sync_views_to_ui(app, desk);
-                    navigate_route(app, state, desk, Route::Dashboard { doctype });
-                }
-                Some("kanban") => {
-                    let client = active_client(state, desk);
-                    let _ = desk
-                        .views
-                        .switch_view(FrappeViewMode::Kanban, &doctype, client.as_ref());
-                    sync_views_to_ui(app, desk);
-                    navigate_route(
-                        app,
-                        state,
-                        desk,
-                        Route::Kanban {
-                            doctype,
-                            board: String::new(),
-                        },
-                    );
-                }
-                Some("calendar") => {
-                    let client = active_client(state, desk);
-                    let _ = desk
-                        .views
-                        .switch_view(FrappeViewMode::Calendar, &doctype, client.as_ref());
-                    sync_views_to_ui(app, desk);
-                    navigate_route(app, state, desk, Route::Calendar { doctype });
-                }
+                Some("dashboard") => navigate_and_load(app, state, desk, Route::Dashboard { doctype }),
+                Some("kanban") => navigate_and_load(app, state, desk, Route::Kanban { doctype, board: String::new() }),
+                Some("calendar") => navigate_and_load(app, state, desk, Route::Calendar { doctype }),
                 Some("new") => {
                     let route = Route::NewForm { doctype };
                     navigate_route(app, state, desk, route.clone());
@@ -1637,8 +1729,8 @@ pub fn dispatch_navigation_target(
         WorkspaceNavigationTarget::DocTypeTree { doctype } => {
             desk.active_doctype = doctype.clone();
             select_or_push_doctype(state, &doctype);
-            refresh_frappe_list(app, state);
             navigate_route(app, state, desk, Route::Tree { doctype });
+            refresh_frappe_list(app, state);
         }
         WorkspaceNavigationTarget::DocumentForm { doctype, name } => {
             let route = Route::Form { doctype, name };
@@ -1650,26 +1742,10 @@ pub fn dispatch_navigation_target(
             restore_route_context(app, state, desk, &route);
         }
         WorkspaceNavigationTarget::Report { report_name } => {
-            if let Some(client) = active_client(state, desk) {
-                let _ = desk.report.open_query_report(&client, &report_name);
-                sync_report_to_ui(app, desk);
-            }
-            navigate_route(app, state, desk, Route::Report { name: report_name });
+            navigate_and_load(app, state, desk, Route::Report { name: report_name });
         }
         WorkspaceNavigationTarget::Dashboard { dashboard_name } => {
-            let client = active_client(state, desk);
-            let _ = desk
-                .views
-                .switch_view(FrappeViewMode::Dashboard, &dashboard_name, client.as_ref());
-            sync_views_to_ui(app, desk);
-            navigate_route(
-                app,
-                state,
-                desk,
-                Route::Dashboard {
-                    doctype: dashboard_name,
-                },
-            );
+            navigate_and_load(app, state, desk, Route::Dashboard { doctype: dashboard_name });
         }
         WorkspaceNavigationTarget::Page { page_name } => {
             app.set_status_text(format!("Page navigation: {page_name}").into());
@@ -1801,78 +1877,10 @@ pub fn resolve_initial_screen_and_bootstrap(
         desk_ref.active_doctype = chosen.clone();
         desk_ref.views.active_doctype = chosen;
     }
-    if !auto_login_pending {
-        match screen {
-            6 => {
-                let doctype = active_frappe_doctype(&state_ref).to_owned();
-                let client = active_client(&mut state_ref, &desk_ref);
-                let docname = configured_document_override()
-                    .or_else(|| {
-                        let current = state_ref.frappe_current_document.trim().to_owned();
-                        (!current.is_empty()).then_some(current)
-                    })
-                    .or_else(|| {
-                        client
-                            .as_ref()
-                            .and_then(|client| latest_document(client, &doctype))
-                    })
-                    .unwrap_or_default();
-                state_ref.frappe_current_document = docname.clone();
-                desk_ref.active_document = docname;
-            }
-            9 => {}
-            10 => {
-                let report_name = configured_report_name();
-                if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                    let _ = desk_ref.report.open_query_report(&client, &report_name);
-                    sync_report_to_ui(app, &desk_ref);
-                }
-            }
-            11 => {
-                let doctype = active_frappe_doctype(&state_ref).to_owned();
-                let client = active_client(&mut state_ref, &desk_ref);
-                let _ = desk_ref
-                    .views
-                    .switch_view(FrappeViewMode::Dashboard, &doctype, client.as_ref());
-                sync_views_to_ui(app, &desk_ref);
-            }
-            12 => {
-                let doctype = active_frappe_doctype(&state_ref).to_owned();
-                let client = active_client(&mut state_ref, &desk_ref);
-                let _ = desk_ref
-                    .views
-                    .switch_view(FrappeViewMode::Kanban, &doctype, client.as_ref());
-                sync_views_to_ui(app, &desk_ref);
-            }
-            13 => {
-                let doctype = active_frappe_doctype(&state_ref).to_owned();
-                let client = active_client(&mut state_ref, &desk_ref);
-                let _ = desk_ref
-                    .views
-                    .switch_view(FrappeViewMode::Calendar, &doctype, client.as_ref());
-                sync_views_to_ui(app, &desk_ref);
-            }
-            14 => {
-                let doctype = active_frappe_doctype(&state_ref).to_owned();
-                let client = active_client(&mut state_ref, &desk_ref);
-                let docname = configured_document_override()
-                    .or_else(|| {
-                        let current = state_ref.frappe_current_document.trim().to_owned();
-                        (!current.is_empty()).then_some(current)
-                    })
-                    .or_else(|| {
-                        client
-                            .as_ref()
-                            .and_then(|client| latest_submitted_document(client, &doctype))
-                    })
-                    .unwrap_or_default();
-                desk_ref.active_document = docname.clone();
-                let _ = desk_ref
-                    .views
-                    .open_print_preview(&doctype, &docname, client.as_ref());
-                sync_views_to_ui(app, &desk_ref);
-            }
-            _ => {}
+    if matches!(screen, 6 | 14) {
+        if let Some(name) = configured_document_override() {
+            state_ref.frappe_current_document = name.clone();
+            desk_ref.active_document = name;
         }
     }
 
@@ -1889,7 +1897,10 @@ pub fn resolve_initial_screen_and_bootstrap(
     if auto_login_pending && screen != 9 && desk_ref.workspace.client().is_none() {
         desk_ref.pending_initial_route = Some(initial_route.clone());
     }
-    desk_ref.router = Router::new(initial_route);
+    desk_ref.router = Router::new(initial_route.clone());
+    if !auto_login_pending && matches!(screen, 10..=14) {
+        restore_route_context(app, &mut state_ref, &mut desk_ref, &initial_route);
+    }
 
     screen
 }
@@ -2001,8 +2012,7 @@ pub fn bind_full_desk_callbacks(
             } else {
                 state_ref.frappe_collapsed_sections.push(key);
             }
-            let document_name = state_ref.frappe_current_document.clone();
-            refresh_frappe_form(&app, &mut state_ref, &document_name);
+            repaint_frappe_form(&app, &mut state_ref);
         }
     });
     app.on_frappe_comment_submitted({
@@ -2097,22 +2107,13 @@ pub fn bind_full_desk_callbacks(
                         state_ref.frappe_current_document_payload = Some(duplicate);
                         state_ref.frappe_current_document.clear();
                         state_ref.frappe_form_dirty = true;
-                        refresh_frappe_form(&app, &mut state_ref, "");
                         navigate_route(&app, &mut state_ref, &mut desk_ref, Route::NewForm { doctype });
+                        refresh_frappe_form(&app, &mut state_ref, "");
                     }
                 }
                 "Print" => {
                     if !docname.is_empty() {
-                        let client = active_client(&mut state_ref, &desk_ref);
-                        let _ = desk_ref.views.open_print_preview(&doctype, &docname, client.as_ref());
-                        sync_views_to_ui(&app, &desk_ref);
-                        let print_format = desk_ref.views.print_preview.active_print_format.clone();
-                        navigate_route(
-                            &app,
-                            &mut state_ref,
-                            &mut desk_ref,
-                            Route::Print { doctype, name: docname, format: print_format },
-                        );
+                        navigate_print(&app, &mut state_ref, &mut desk_ref, doctype, docname);
                     }
                 }
                 _ => {}
@@ -2213,10 +2214,7 @@ pub fn bind_full_desk_callbacks(
                 Route::Report { .. } | Route::ListReport { .. } => {
                     let mut state_ref = state.borrow_mut();
                     let mut desk_ref = desk.borrow_mut();
-                    if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                        let _ = desk_ref.report.run_active_report(&client, false);
-                        sync_report_to_ui(&app, &desk_ref);
-                    }
+                    run_report_async(&app, &state_ref, &mut desk_ref, false);
                 }
                 Route::NewForm { .. } => {
                     refresh_frappe_form(&app, &mut state.borrow_mut(), "");
@@ -2415,10 +2413,7 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                let _ = desk_ref.report.run_active_report(&client, true);
-                sync_report_to_ui(&app, &desk_ref);
-            }
+            run_report_async(&app, &state_ref, &mut desk_ref, true);
         }
     });
     app.on_report_run_clicked({
@@ -2429,10 +2424,7 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                let _ = desk_ref.report.run_active_report(&client, false);
-                sync_report_to_ui(&app, &desk_ref);
-            }
+            run_report_async(&app, &state_ref, &mut desk_ref, false);
         }
     });
     app.on_report_clear_filters_clicked({
@@ -2464,9 +2456,7 @@ pub fn bind_full_desk_callbacks(
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             desk_ref.report.set_filter_value(key.as_str(), val.to_string());
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                let _ = desk_ref.report.run_active_report(&client, false);
-            }
+            run_report_async(&app, &state_ref, &mut desk_ref, false);
             sync_report_to_ui(&app, &desk_ref);
         }
     });
@@ -2561,22 +2551,7 @@ pub fn bind_full_desk_callbacks(
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             let report_name = desk_ref.report.state().report_name.clone();
-            let client = active_client(&mut state_ref, &desk_ref);
-            let _ = desk_ref
-                .views
-                .open_print_preview("Report", &report_name, client.as_ref());
-            sync_views_to_ui(&app, &desk_ref);
-            let print_format = desk_ref.views.print_preview.active_print_format.clone();
-            navigate_route(
-                &app,
-                &mut state_ref,
-                &mut desk_ref,
-                Route::Print {
-                    doctype: "Report".to_owned(),
-                    name: report_name,
-                    format: print_format.clone(),
-                },
-            );
+            navigate_print(&app, &mut state_ref, &mut desk_ref, "Report".to_owned(), report_name);
         }
     });
 
@@ -2689,13 +2664,7 @@ pub fn bind_full_desk_callbacks(
                     sync_write_dialogs_to_ui(&app, &desk_ref);
                     if !name.is_empty() {
                         let doctype = active_frappe_doctype(&state_ref).to_owned();
-                        refresh_frappe_form(&app, &mut state_ref, &name);
-                        navigate_route(
-                            &app,
-                            &mut state_ref,
-                            &mut desk_ref,
-                            Route::Form { doctype, name },
-                        );
+                        navigate_and_load(&app, &mut state_ref, &mut desk_ref, Route::Form { doctype, name });
                     }
                 } else {
                     sync_write_dialogs_to_ui(&app, &desk_ref);
@@ -2716,13 +2685,8 @@ pub fn bind_full_desk_callbacks(
                 state_ref.frappe_form_dirty = true;
                 sync_write_dialogs_to_ui(&app, &desk_ref);
                 let doctype = active_frappe_doctype(&state_ref).to_owned();
+                navigate_route(&app, &mut state_ref, &mut desk_ref, Route::NewForm { doctype });
                 refresh_frappe_form(&app, &mut state_ref, "");
-                navigate_route(
-                    &app,
-                    &mut state_ref,
-                    &mut desk_ref,
-                    Route::NewForm { doctype },
-                );
             }
         }
     });
@@ -3046,37 +3010,16 @@ pub fn bind_full_desk_callbacks(
                     restore_route_context(&app, &mut state_ref, &mut desk_ref, &route);
                 }
                 FrappeViewMode::Dashboard | FrappeViewMode::Kanban | FrappeViewMode::Calendar => {
-                    let client = active_client(&mut state_ref, &desk_ref);
-                    let _ = desk_ref.views.switch_view(mode, &doctype, client.as_ref());
-                    sync_views_to_ui(&app, &desk_ref);
                     let route = match mode {
                         FrappeViewMode::Dashboard => Route::Dashboard { doctype },
-                        FrappeViewMode::Kanban => Route::Kanban {
-                            doctype,
-                            board: String::new(),
-                        },
+                        FrappeViewMode::Kanban => Route::Kanban { doctype, board: String::new() },
                         _ => Route::Calendar { doctype },
                     };
-                    navigate_route(&app, &mut state_ref, &mut desk_ref, route);
+                    navigate_and_load(&app, &mut state_ref, &mut desk_ref, route);
                 }
                 FrappeViewMode::PrintPreview => {
                     let docname = state_ref.frappe_current_document.clone();
-                    let client = active_client(&mut state_ref, &desk_ref);
-                    let _ = desk_ref
-                        .views
-                        .open_print_preview(&doctype, &docname, client.as_ref());
-                    sync_views_to_ui(&app, &desk_ref);
-                    let print_format = desk_ref.views.print_preview.active_print_format.clone();
-                    navigate_route(
-                        &app,
-                        &mut state_ref,
-                        &mut desk_ref,
-                        Route::Print {
-                            doctype,
-                            name: docname,
-                            format: print_format.clone(),
-                        },
-                    );
+                    navigate_print(&app, &mut state_ref, &mut desk_ref, doctype, docname);
                 }
             }
         }
@@ -3091,22 +3034,7 @@ pub fn bind_full_desk_callbacks(
             let mut desk_ref = desk.borrow_mut();
             let doctype = active_frappe_doctype(&state_ref).to_owned();
             let docname = state_ref.frappe_current_document.clone();
-            let client = active_client(&mut state_ref, &desk_ref);
-            let _ = desk_ref
-                .views
-                .open_print_preview(&doctype, &docname, client.as_ref());
-            sync_views_to_ui(&app, &desk_ref);
-            let print_format = desk_ref.views.print_preview.active_print_format.clone();
-            navigate_route(
-                &app,
-                &mut state_ref,
-                &mut desk_ref,
-                Route::Print {
-                    doctype,
-                    name: docname,
-                    format: print_format.clone(),
-                },
-            );
+            navigate_print(&app, &mut state_ref, &mut desk_ref, doctype, docname);
         }
     });
     app.on_dashboard_refresh_clicked({
@@ -3118,11 +3046,7 @@ pub fn bind_full_desk_callbacks(
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             let doctype = desk_ref.views.active_doctype.clone();
-            let client = active_client(&mut state_ref, &desk_ref);
-            let _ = desk_ref
-                .views
-                .switch_view(FrappeViewMode::Dashboard, &doctype, client.as_ref());
-            sync_views_to_ui(&app, &desk_ref);
+            load_view_async(&app, &state_ref, &mut desk_ref, FrappeViewMode::Dashboard, &doctype);
         }
     });
     app.on_dashboard_card_clicked({
@@ -3148,12 +3072,22 @@ pub fn bind_full_desk_callbacks(
     });
     app.on_kanban_board_selected({
         let app = app.as_weak();
+        let state = state.clone();
         let desk = desk.clone();
         move |board| {
             let app = app.unwrap();
-            let mut desk_ref = desk.borrow_mut();
-            desk_ref.views.kanban.select_board(board.as_str());
-            sync_views_to_ui(&app, &desk_ref);
+            let state = state.borrow();
+            let mut desk = desk.borrow_mut();
+            let mut kanban = desk.views.kanban.clone();
+            let board = board.to_string();
+            app.set_kanban_loading(true);
+            spawn_desk_load(&app, &state.desk_loads.view, move || {
+                kanban.select_board(&board);
+                kanban
+            }, |app, _, desk, kanban| {
+                desk.views.kanban = kanban;
+                sync_views_to_ui(app, desk);
+            });
         }
     });
     app.on_kanban_card_opened({
@@ -3203,11 +3137,7 @@ pub fn bind_full_desk_callbacks(
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             let doctype = desk_ref.views.active_doctype.clone();
-            let client = active_client(&mut state_ref, &desk_ref);
-            let _ = desk_ref
-                .views
-                .switch_view(FrappeViewMode::Kanban, &doctype, client.as_ref());
-            sync_views_to_ui(&app, &desk_ref);
+            load_view_async(&app, &state_ref, &mut desk_ref, FrappeViewMode::Kanban, &doctype);
         }
     });
     app.on_calendar_prev_period({
@@ -3219,10 +3149,8 @@ pub fn bind_full_desk_callbacks(
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             desk_ref.views.calendar.prev_period();
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                let _ = desk_ref.views.calendar.load_from_erp(&client);
-            }
-            sync_views_to_ui(&app, &desk_ref);
+            let doctype = desk_ref.views.active_doctype.clone();
+            load_view_async(&app, &state_ref, &mut desk_ref, FrappeViewMode::Calendar, &doctype);
         }
     });
     app.on_calendar_next_period({
@@ -3234,10 +3162,8 @@ pub fn bind_full_desk_callbacks(
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             desk_ref.views.calendar.next_period();
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                let _ = desk_ref.views.calendar.load_from_erp(&client);
-            }
-            sync_views_to_ui(&app, &desk_ref);
+            let doctype = desk_ref.views.active_doctype.clone();
+            load_view_async(&app, &state_ref, &mut desk_ref, FrappeViewMode::Calendar, &doctype);
         }
     });
     app.on_calendar_today_clicked({
@@ -3249,10 +3175,8 @@ pub fn bind_full_desk_callbacks(
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             desk_ref.views.calendar.go_today();
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                let _ = desk_ref.views.calendar.load_from_erp(&client);
-            }
-            sync_views_to_ui(&app, &desk_ref);
+            let doctype = desk_ref.views.active_doctype.clone();
+            load_view_async(&app, &state_ref, &mut desk_ref, FrappeViewMode::Calendar, &doctype);
         }
     });
     app.on_calendar_mode_changed({
@@ -3265,10 +3189,8 @@ pub fn bind_full_desk_callbacks(
             let mut desk_ref = desk.borrow_mut();
             let mode = CalendarMode::from_str(mode_str.as_str());
             desk_ref.views.calendar.set_mode(mode);
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                let _ = desk_ref.views.calendar.load_from_erp(&client);
-            }
-            sync_views_to_ui(&app, &desk_ref);
+            let doctype = desk_ref.views.active_doctype.clone();
+            load_view_async(&app, &state_ref, &mut desk_ref, FrappeViewMode::Calendar, &doctype);
         }
     });
     app.on_calendar_event_clicked({
@@ -3299,10 +3221,8 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                let _ = desk_ref.views.calendar.load_from_erp(&client);
-                sync_views_to_ui(&app, &desk_ref);
-            }
+            let doctype = desk_ref.views.active_doctype.clone();
+            load_view_async(&app, &state_ref, &mut desk_ref, FrappeViewMode::Calendar, &doctype);
         }
     });
     app.on_print_preview_close_clicked({
@@ -3316,12 +3236,7 @@ pub fn bind_full_desk_callbacks(
             if !navigate_router_history(&app, &mut state_ref, &mut desk_ref, false) {
                 let doctype = active_frappe_doctype(&state_ref).to_owned();
                 let name = state_ref.frappe_current_document.clone();
-                navigate_route(
-                    &app,
-                    &mut state_ref,
-                    &mut desk_ref,
-                    Route::Form { doctype, name },
-                );
+                navigate_and_load(&app, &mut state_ref, &mut desk_ref, Route::Form { doctype, name });
             }
         }
     });
@@ -3334,10 +3249,7 @@ pub fn bind_full_desk_callbacks(
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             desk_ref.views.print_preview.active_print_format = fmt.to_string();
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                let _ = desk_ref.views.print_preview.refresh_preview(&client);
-                sync_views_to_ui(&app, &desk_ref);
-            }
+            refresh_print_async(&app, &state_ref, &mut desk_ref, false);
         }
     });
     app.on_print_letterhead_toggled({
@@ -3349,10 +3261,7 @@ pub fn bind_full_desk_callbacks(
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             desk_ref.views.print_preview.include_letterhead = include;
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                let _ = desk_ref.views.print_preview.refresh_preview(&client);
-                sync_views_to_ui(&app, &desk_ref);
-            }
+            refresh_print_async(&app, &state_ref, &mut desk_ref, false);
         }
     });
     app.on_print_letterhead_selected({
@@ -3364,10 +3273,7 @@ pub fn bind_full_desk_callbacks(
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             desk_ref.views.print_preview.active_letterhead = lh.to_string();
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                let _ = desk_ref.views.print_preview.refresh_preview(&client);
-                sync_views_to_ui(&app, &desk_ref);
-            }
+            refresh_print_async(&app, &state_ref, &mut desk_ref, false);
         }
     });
     app.on_print_save_pdf_clicked({
@@ -3406,10 +3312,7 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                let _ = desk_ref.views.print_preview.refresh_preview(&client);
-                sync_views_to_ui(&app, &desk_ref);
-            }
+            refresh_print_async(&app, &state_ref, &mut desk_ref, false);
         }
     });
 }

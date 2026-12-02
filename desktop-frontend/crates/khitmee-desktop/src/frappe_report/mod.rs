@@ -379,6 +379,39 @@ impl ReportController {
         );
     }
 
+    pub(crate) fn begin_route_load(&mut self, name: String, builder: bool) {
+        self.state = ReportViewState {
+            report_name: name,
+            report_type: if builder { "Report Builder" } else { "Query Report" }.into(),
+            is_loading: true,
+            default_currency: self.state.default_currency.clone(),
+            available_reports: std::mem::take(&mut self.state.available_reports),
+            ..ReportViewState::default()
+        };
+    }
+
+    pub(crate) fn for_run(&self) -> Self {
+        Self {
+            state: ReportViewState {
+                report_name: self.state.report_name.clone(),
+                report_type: self.state.report_type.clone(),
+                ref_doctype: self.state.ref_doctype.clone(),
+                mode: self.state.mode.clone(),
+                filters: self.state.filters.clone(),
+                default_currency: self.state.default_currency.clone(),
+                ..ReportViewState::default()
+            },
+        }
+    }
+
+    pub(crate) fn finish_run(&mut self, mut run: Self) {
+        if let Some(result) = run.state.result.take() {
+            self.apply_report_result(result);
+        }
+        self.state.is_loading = false;
+        self.state.error_message = run.state.error_message;
+    }
+
     /// Loads report metadata + filters from Frappe and immediately runs the report if mandatory filters are present.
     pub fn open_query_report(
         &mut self,

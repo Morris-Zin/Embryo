@@ -81,7 +81,21 @@ pub(crate) fn frappe_tree_children(
         .unwrap_or_default()
 }
 
-pub(crate) fn append_frappe_tree_nodes(
+pub(super) struct TreeNode {
+    value: String,
+    title: String,
+    depth: i32,
+    expandable: bool,
+    expanded: bool,
+}
+
+pub(super) struct LoadedTree {
+    title: String,
+    company: String,
+    nodes: Vec<TreeNode>,
+}
+
+fn append_frappe_tree_nodes(
     client: &ErpClient,
     method: &str,
     doctype: &str,
@@ -90,7 +104,7 @@ pub(crate) fn append_frappe_tree_nodes(
     is_root: bool,
     depth: i32,
     expanded_nodes: &[String],
-    output: &mut Vec<FrappeTreeNode>,
+    output: &mut Vec<TreeNode>,
 ) {
     if depth > 8 || output.len() > 300 {
         return;
@@ -109,15 +123,7 @@ pub(crate) fn append_frappe_tree_nodes(
             .to_owned();
         let expandable = node.get("expandable").and_then(|item| item.as_i64()).unwrap_or(0) != 0;
         let expanded = expanded_nodes.iter().any(|expanded| expanded == &value);
-        output.push(FrappeTreeNode {
-            value: value.clone().into(),
-            title: title.into(),
-            depth,
-            expandable,
-            expanded,
-            is_root: false,
-            balance: "".into(),
-        });
+        output.push(TreeNode { value: value.clone(), title, depth, expandable, expanded });
         if expandable && expanded {
             append_frappe_tree_nodes(
                 client,
@@ -134,15 +140,12 @@ pub(crate) fn append_frappe_tree_nodes(
     }
 }
 
-pub(crate) fn refresh_frappe_tree(
-    app: &AppWindow,
-    state: &mut PilotState,
+pub(super) fn load_frappe_tree(
     client: &ErpClient,
     meta: &serde_json::Value,
     doctype: &str,
-) {
-    app.set_frappe_tree_loading(true);
-    app.set_frappe_tree_error_message("".into());
+    expanded: &[String],
+) -> LoadedTree {
     let js = meta.get("__tree_js").and_then(|value| value.as_str()).unwrap_or_default();
     let title = frappe_js_string_setting(js, "title").unwrap_or_else(|| format!("{doctype} Tree"));
     let method = frappe_js_string_setting(js, "get_tree_nodes")
@@ -164,14 +167,12 @@ pub(crate) fn refresh_frappe_tree(
     let configured_root = frappe_js_string_setting(js, "root_label").unwrap_or_else(|| doctype.to_owned());
     let root_label = if uses_company_filter && !company.is_empty() { company.clone() } else { configured_root };
     let api_parent = if uses_company_filter { root_label.clone() } else { String::new() };
-    let mut nodes = vec![FrappeTreeNode {
-        value: root_label.clone().into(),
-        title: root_label.clone().into(),
+    let mut nodes = vec![TreeNode {
+        value: root_label.clone(),
+        title: root_label,
         depth: 0,
         expandable: true,
         expanded: true,
-        is_root: true,
-        balance: "".into(),
     }];
     append_frappe_tree_nodes(
         client,
@@ -181,9 +182,23 @@ pub(crate) fn refresh_frappe_tree(
         &api_parent,
         true,
         1,
-        &state.frappe_tree_expanded,
+        expanded,
         &mut nodes,
     );
+    LoadedTree { title, company, nodes }
+}
+
+pub(super) fn apply_frappe_tree(app: &AppWindow, tree: LoadedTree) {
+    let LoadedTree { title, company, nodes } = tree;
+    let nodes = nodes.into_iter().map(|node| FrappeTreeNode {
+        value: node.value.into(),
+        title: node.title.into(),
+        depth: node.depth,
+        expandable: node.expandable,
+        expanded: node.expanded,
+        is_root: node.depth == 0,
+        balance: "".into(),
+    }).collect();
     app.set_frappe_tree_title(title.into());
     app.set_frappe_tree_company(company.into());
     app.set_frappe_tree_nodes(slint_model(nodes));
