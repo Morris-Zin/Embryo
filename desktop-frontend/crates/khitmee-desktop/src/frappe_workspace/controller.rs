@@ -511,9 +511,13 @@ impl WorkspaceController {
 
     /// Applies hook or Global Search results only to the request that owns the view.
     pub fn finish_awesomebar_results(&mut self, revision: u64, results: Vec<AwesomebarResult>) {
-        if self.awesomebar.open && self.awesomebar.revision == revision {
+        if self.is_current_awesomebar_request(revision) {
             self.awesomebar.set_remote_results(results);
         }
+    }
+
+    pub fn is_current_awesomebar_request(&self, revision: u64) -> bool {
+        self.awesomebar.open && self.awesomebar.revision == revision
     }
 
     pub fn move_awesomebar_selection(&mut self, delta: i32) {

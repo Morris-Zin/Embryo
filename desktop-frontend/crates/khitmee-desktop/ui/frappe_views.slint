@@ -54,6 +54,7 @@ export struct FrappeChartPoint {
 }
 
 export struct FrappeChartCard {
+    document-name: string,
     name: string,
     timespan: string,
     interval: string,
@@ -722,8 +723,8 @@ export component FrappeDashboardView inherits Rectangle {
                     width: body.chart-width;
                     height: body.chart-height;
                     card: chart;
-                    option-selected(timespan, value) => { root.chart-option-selected(chart.name, timespan, value); }
-                    range-selected(start, end) => { root.chart-range-selected(chart.name, start, end); }
+                    option-selected(timespan, value) => { root.chart-option-selected(chart.document-name, timespan, value); }
+                    range-selected(start, end) => { root.chart-range-selected(chart.document-name, start, end); }
                 }
             }
         }

@@ -40,6 +40,8 @@ pub struct ChartPointViewModel {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChartCardViewModel {
+    #[serde(default)]
+    pub document_name: String,
     /// SVG path of a line chart in a 1000 x 1000 view box, empty otherwise.
     pub name: String,
     pub title: String,
@@ -478,6 +480,7 @@ pub fn build_chart_card_vm(
     };
     let timeseries = chart.get("timeseries").and_then(Value::as_i64).unwrap_or(0) != 0;
     let mut vm = ChartCardViewModel {
+        document_name: text(chart, "name").to_owned(),
         name: String::new(),
         title: title.to_owned(),
         chart_type: chart_type.clone(),
@@ -672,6 +675,7 @@ mod tests {
             &usd(),
         );
         assert!(line.name.starts_with("M 250.0 "));
+        assert_eq!(line.document_name, "L");
         let donut = build_chart_card_vm(
             &json!({"name": "D", "type": "Donut"}),
             Some(&data(&["a", "b"], &[1.0, 3.0])),
@@ -679,6 +683,7 @@ mod tests {
             &usd(),
         );
         assert!((donut.points[0].ratio - 0.25).abs() < 1e-6);
+        assert_eq!(donut.document_name, "D");
         assert!((donut.points[1].ratio - 1.0).abs() < 1e-6);
         let empty = build_chart_card_vm(&json!({"name": "E"}), Some(&data(&[], &[])), false, &usd());
         assert!(empty.points.is_empty());

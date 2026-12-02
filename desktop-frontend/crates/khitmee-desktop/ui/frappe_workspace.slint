@@ -1198,14 +1198,6 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
             height: parent.height;
 
             key-pressed(event) => {
-                if (event.modifiers.control && (event.text == "k" || event.text == "K")) {
-                    root.close-requested();
-                    return accept;
-                }
-                if (event.modifiers.control && (event.text == "g" || event.text == "G")) {
-                    root.global-search-requested(root.query);
-                    return accept;
-                }
                 if (event.text == Key.UpArrow) {
                     root.move-selection(-1);
                     return accept;
