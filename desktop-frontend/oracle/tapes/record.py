@@ -30,7 +30,7 @@ FEEDBACK = {"Not Saved", "Saved", "Assigned", "Comment added", "Tag added"}
 SAFE_HEADERS = {"content-type", "location", "content-language"}
 DESK_PAGES = {"/app/desktop", "/app/modules", "/app/user-profile"}
 LONG_ORACLE_REQUEST_MS = 115000
-NETWORK_SETTLE_TIMEOUT = 125
+NETWORK_SETTLE_TIMEOUT = 180
 
 
 def retry_busy_request(driver, route):
@@ -249,10 +249,9 @@ def record_scenario(web, bench, credentials, scenario, oracle, store, bootstrap,
 
         # The shared driver retries method calls. Extend the same admission
         # handling to document navigations and REST requests.
-        driver.page.route(
-            re.compile(re.escape(credentials.url) + r"/(?:app|desk|api/(?:resource|method))(?:/|\?|$)"),
-            lambda route: retry_busy_request(driver, route),
-        )
+        long_account_tree = r"api/method/erpnext\.accounts\.utils\.get_account_balances_coa"
+        oracle_routes = re.escape(credentials.url) + rf"/(?:app|desk|api/resource|{long_account_tree})(?:/|\?|$)"
+        driver.page.route(re.compile(oracle_routes), lambda route: retry_busy_request(driver, route))
         rows = []
         state = {}
         for index, raw in enumerate(scenario["steps"], 1):
