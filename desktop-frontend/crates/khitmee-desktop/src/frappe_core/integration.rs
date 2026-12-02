@@ -45,6 +45,7 @@ pub(crate) struct DeskLoads {
     pub(super) report_columns: std::collections::VecDeque<(Route, Vec<crate::frappe_report::GridColumnDto>)>,
     pub(super) list_route_filters: Option<Vec<serde_json::Value>>,
     pub(super) form: RouteGeneration,
+    pub(super) form_rendered_tab: Option<usize>,
     pub(super) form_enriched: bool,
     pub(super) hide_empty_read_only_fields: Option<bool>,
     pub(super) form_extras: Option<super::form::FormExtras>,
@@ -527,7 +528,6 @@ fn restore_route_context(
     desk: &mut FullDeskControllers,
     route: &Route,
 ) {
-    apply_route_context(state, desk, route);
     match route {
         Route::Home { workspace } => {
             let workspace = if workspace.is_empty() {
@@ -624,6 +624,12 @@ fn open_report_async(
             pages.push_back((route, columns));
         }
         sync_report_to_ui(app, desk);
+        if desk.report.state().result.is_none() {
+            let current = desk.router.current();
+            if let Some((_, columns)) = state.desk_loads.report_columns.iter().find(|(key, _)| key == current) {
+                apply_report_columns(app, columns.iter().cloned());
+            }
+        }
     });
 }
 
@@ -817,6 +823,7 @@ pub(crate) fn navigate_router_history(
         desk.router.can_go_back(),
         desk.router.can_go_forward(),
     );
+    apply_route_context(state, desk, &route);
     restore_route_context(app, state, desk, &route);
     app.set_frappe_active_workspace(state.frappe_active_workspace.clone().into());
     sync_route_sidebar(app, desk);
@@ -1068,6 +1075,7 @@ fn handle_workspace_async_message(
                             let (back, fwd) =
                                 (desk_ref.router.can_go_back(), desk_ref.router.can_go_forward());
                             apply_router_route(app, &route, back, fwd);
+                            apply_route_context(&mut state_ref, &mut desk_ref, &route);
                             restore_route_context(app, &mut state_ref, &mut desk_ref, &route);
                         }
                         None => navigate_route(
@@ -1978,6 +1986,7 @@ pub fn resolve_initial_screen_and_bootstrap(
     }
     desk_ref.router = Router::new(initial_route.clone());
     if !auto_login_pending && matches!(screen, 10..=14) {
+        apply_route_context(&mut state_ref, &mut desk_ref, &initial_route);
         restore_route_context(app, &mut state_ref, &mut desk_ref, &initial_route);
     }
 

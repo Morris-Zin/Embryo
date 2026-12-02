@@ -1647,7 +1647,12 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
 pub(super) fn complete_cached_form(app: &AppWindow, state: &mut PilotState, doctype: &str, name: &str) {
     // A route change can drop a previous enrichment completion. Keep the
     // document on screen and resume just the ancillary reads in that case.
-    if state.desk_loads.form_enriched && app.get_frappe_document_name() == name {
+    if state.desk_loads.form_rendered_tab != Some(state.frappe_active_tab)
+        || app.get_frappe_document_name().as_str() != name
+    {
+        repaint_frappe_form(app, state);
+    }
+    if state.desk_loads.form_enriched {
         return;
     }
     if let (Some(document), Some(extras)) = (state.frappe_current_document_payload.clone(), state.desk_loads.form_extras.clone()) {
@@ -1765,6 +1770,7 @@ pub(crate) fn repaint_frappe_form(app: &AppWindow, state: &mut PilotState) {
     let Some(extras) = state.desk_loads.form_extras.take() else { return };
     apply_frappe_form(app, state, &doctype, &document_name, &metadata_payload, &meta, &document, boot, &extras);
     state.desk_loads.form_extras = Some(extras);
+    state.desk_loads.form_rendered_tab = Some(state.frappe_active_tab);
 }
 
 fn apply_frappe_form(
