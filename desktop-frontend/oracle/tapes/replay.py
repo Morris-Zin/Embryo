@@ -108,11 +108,11 @@ class HeadlessDriver(NativeDriver):
             self.observed_tree = None
 
 
-def request_diff(expected, observed):
+def request_diff(expected, observed, fixture_id=None):
     def action(key):
         return business_request(key) and not read_request(key) and key["path"] not in CLIENT_BOOKKEEPING
 
-    expected = [match_key(key) for key in expected if action(key)]
+    expected = [match_key(key, fixture_id) for key in expected if action(key)]
     actual = [row["request"] for row in observed
               if row["match"] != "bootstrap" and action(row["request"])]
     expected_counts = Counter(map(canonical_json, expected))
@@ -210,7 +210,8 @@ def replay_scenario(store, tape, executable, directory, renderer, record_miss=No
         for index, result in enumerate(steps):
             if result["status"] == "SKIP":
                 continue
-            result["requests"] = request_diff(request_rows(tape["steps"][index]["traffic"]), replay.requests(index))
+            result["requests"] = request_diff(request_rows(tape["steps"][index]["traffic"]),
+                                              replay.requests(index), replay.fixture_id)
             if (result.get("error") or not result["requests"]["passed"]
                     or not result.get("assertion", {}).get("passed", True)
                     or not result.get("ssim", {}).get("passed", True)):

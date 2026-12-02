@@ -196,7 +196,7 @@ def live_read(method, key):
                                 or path.startswith(("/assets/frappe/icons/", "/assets/erpnext/icons/")))
 
 
-def match_key(key):
+def match_key(key, fixture_id=None):
     """Apply matching rules to both legacy tape keys and incoming requests."""
     path = key["path"]
     args = dict(key["args"])
@@ -208,7 +208,8 @@ def match_key(key):
         key = {**key, "method": "READ"}
     if path == SAVEDOCS and isinstance(args.get("doc"), dict):
         args["doc"] = normalize_saved_doc(args["doc"])
-    return {**key, "path": normalize_fixture_suffix(path), "args": normalize_fixture_suffix(args)}
+    return {**key, "path": normalize_fixture_suffix(path, fixture_id),
+            "args": normalize_fixture_suffix(args, fixture_id)}
 
 
 def normalize_saved_doc(doc):
@@ -229,13 +230,18 @@ def normalize_saved_doc(doc):
     return fields
 
 
-def normalize_fixture_suffix(value):
+def normalize_fixture_suffix(value, fixture_id=None):
     if isinstance(value, dict):
-        return {key: normalize_fixture_suffix(item) for key, item in value.items()}
+        return {key: normalize_fixture_suffix(item, fixture_id) for key, item in value.items()}
     if isinstance(value, list):
-        return [normalize_fixture_suffix(item) for item in value]
+        return [normalize_fixture_suffix(item, fixture_id) for item in value]
     if isinstance(value, str):
-        return FIXTURE_SUFFIX.sub(lambda match: match[0][:-12].lower() + "[fixture]", value)
+        def replace(match):
+            prefix, suffix = match[0][:-12], match[0][-12:]
+            if fixture_id is None or fixture_id.casefold() == suffix.casefold():
+                return prefix.lower() + "[fixture]"
+            return match[0]
+        return FIXTURE_SUFFIX.sub(replace, value)
     return value
 
 

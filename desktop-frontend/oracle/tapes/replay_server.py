@@ -33,6 +33,7 @@ class Replay:
     def __init__(self, store, tape, record_miss=None):
         self.store = store
         self.tape = tape
+        self.fixture_id = tape.get("context", {}).get("document", "").rsplit("-", 1)[-1]
         self.lock = Lock()
         self.log = []
         self.last_request = 0.0
@@ -44,11 +45,11 @@ class Replay:
         self.comments = {}
         self.record_miss = record_miss
         self.extra = {
-            canonical_json(match_key(row["request"])): row
+            canonical_json(match_key(row["request"], self.fixture_id)): row
             for row in tape.get("native_extra", [])
             if read_request(row["request"])
         }
-        self.bootstrap = {canonical_json(match_key(row["request"])): row["response"]
+        self.bootstrap = {canonical_json(match_key(row["request"], self.fixture_id)): row["response"]
                           for row in tape["bootstrap"]}
 
     def begin(self, index, bootstrap=False):
@@ -57,14 +58,14 @@ class Replay:
                 for row in self.tape["steps"][prior]["traffic"]:
                     request = row["request"]
                     if "response" in row and not row.get("external") and read_request(request):
-                        self.reads[canonical_json(match_key(request))] = row["response"]
+                        self.reads[canonical_json(match_key(request, self.fixture_id))] = row["response"]
             self.step = index
             self.bootstrap_enabled = bootstrap
             self.last_request = time.monotonic()
             self.active = defaultdict(deque)
             for row in self.tape["steps"][index]["traffic"]:
                 if "response" in row and not row.get("external"):
-                    key = canonical_json(match_key(row["request"]))
+                    key = canonical_json(match_key(row["request"], self.fixture_id))
                     self.active[key].append(row["response"])
 
     def idle(self, seconds=0.18, timeout=2):
@@ -81,7 +82,7 @@ class Replay:
             return [dict(row) for row in self.log if index is None or row["step"] == index]
 
     def dispatch(self, key, wire=None):
-        key = match_key(key)
+        key = match_key(key, self.fixture_id)
         identity = canonical_json(key)
         with self.lock:
             self.last_request = time.monotonic()
@@ -134,7 +135,7 @@ class Replay:
         path, args = key["path"], key["args"]
         if path == SAVEDOCS:
             for doc in json.loads(body).get("docs", []):
-                self.saved_docs[doc["doctype"], normalize_fixture_suffix(doc["name"])] = doc
+                self.saved_docs[doc["doctype"], normalize_fixture_suffix(doc["name"], self.fixture_id)] = doc
         elif path == ADD_COMMENT:
             comment = json.loads(body).get("message")
             if isinstance(comment, dict):
@@ -153,7 +154,7 @@ class Replay:
                 if not isinstance(items.get("message"), list):
                     return body
                 added = [comment for comment in reversed(self.comments.values()) if comment
-                         and all(normalize_fixture_suffix(comment.get(field)) == value
+                         and all(normalize_fixture_suffix(comment.get(field), self.fixture_id) == value
                                  for field, value in filters.items())]
                 existing = [comment for comment in items["message"] if comment["name"] not in self.comments]
                 limit = int(args.get("limit_page_length", len(added) + len(existing)))

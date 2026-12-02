@@ -100,6 +100,8 @@ class NormalizationTests(unittest.TestCase):
         second = match_key(request_key("GET", "/api/resource/Item/E2E-123456fedcba"))
         self.assertEqual(first, second)
         self.assertNotEqual(first, match_key(request_key("GET", "/api/resource/Item/E2E-fixed")))
+        self.assertNotEqual(first, match_key(request_key("GET", "/api/resource/Item/E2E-123456fedcba"),
+                                             "123456abcdef"))
 
     def test_live_fill_requires_an_explicit_read_even_for_get(self):
         for path in ("/api/method/frappe.client.delete", "/api/method/custom.get_and_delete"):
