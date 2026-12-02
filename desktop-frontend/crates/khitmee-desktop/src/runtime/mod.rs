@@ -15,6 +15,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 
+pub(crate) mod perf_trace;
+
 #[path = "../services/mod.rs"]
 pub mod services;
 

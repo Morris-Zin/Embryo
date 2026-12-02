@@ -1304,6 +1304,7 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
             state.desk_loads.rendered_list = Some(request.clone());
             restore_list_scroll(app, state);
             app.set_frappe_list_loading(false);
+            crate::runtime::perf_trace::data_applied(app.window());
             if loaded.elapsed() < std::time::Duration::from_secs(10) {
                 state.desk_loads.list.bump();
                 return;
@@ -1382,6 +1383,7 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                 }
                 app.set_frappe_list_loading(false);
                 app.set_frappe_tree_loading(false);
+                crate::runtime::perf_trace::data_applied(app.window());
             }
             Err(error) if shown.is_some() => app.set_status_text(error.into()),
             Err(error) => show_browser_error(app, &error),

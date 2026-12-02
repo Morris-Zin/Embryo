@@ -6,8 +6,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { authenticate, chromium, deskRoute, openCaptureRoute, openIdleHome, serializeDeskReads, verifiedStorage } from './desk_session.mjs';
-import { invoiceListLink, invoiceRowLink, matchingInvoices, nativeAction, nativeObservation, openNativeHome, waitForRoute, webAction, webObservation } from './navigation.mjs';
+import { invoiceListLink, invoiceRowLink, matchingInvoices, nativeAction, nativeObservation, openNativeHome, webAction, webObservation } from './navigation.mjs';
 import { connectSlint, eventually, requireElement } from './slint_session.mjs';
+import { installWebRouteTiming, nativeRouteTiming, webRouteTiming } from '../perf/route_timing.mjs';
 
 const exec = promisify(execFile);
 const counterScript = fileURLToPath(new URL('../perf/process_evidence.py', import.meta.url));
@@ -105,13 +106,15 @@ async function journey(probe, routeA, routeB, document) {
   for (let index = 0; index < 20; index += 1) {
     const opening = index % 2 === 0;
     const element = await probe.target(opening, document);
-    const started = performance.now();
-    await probe.click(element);
-    await waitForRoute(probe.observe, opening ? routeB : routeA, probe.name);
-    await probe.paint();
-    timings.push(performance.now() - started);
+    timings.push(await timedRoute(probe, element, opening ? routeB : routeA));
   }
   return timings;
+}
+
+async function timedRoute(probe, element, route, open = probe.click) {
+  await probe.timing.arm(route);
+  await open(element);
+  return probe.timing.ready(route);
 }
 
 async function performanceProbe(probe, document) {
@@ -134,17 +137,18 @@ async function measureJourneys(probe, document) {
   const form = `${list}/${encodeURIComponent(document)}`;
   // Warm both views before measuring the repeat journeys in the same process.
   for (const [opening, route] of [[true, form], [false, list]]) {
-    await probe.click(await probe.target(opening, document));
-    await waitForRoute(probe.observe, route, probe.name);
-    await probe.paint();
+    await timedRoute(probe, await probe.target(opening, document), route);
   }
   const start = await probe.sample();
   const first = await journey(probe, list, form, document);
   const firstEnd = await probe.sample();
   const second = await journey(probe, list, form, document);
   const secondEnd = await probe.sample();
+  const samples = [...first, ...second];
   return {
-    route_change_ms: p95([...first, ...second]),
+    route_change_ms: p95(samples.map(({ paint }) => paint)),
+    journey_data_visible_ms: p95(samples.map(({ data }) => data)),
+    route_samples: samples,
     journey_cpu_seconds: cpuDelta(start, firstEnd),
     journey_memory_bytes: total(firstEnd, 'private_bytes'),
     repeat_memory_bytes: total(secondEnd, 'private_bytes'),
@@ -205,6 +209,7 @@ async function coldNative(config, result) {
   const profile = path.join(path.dirname(config.output), 'cold-profile');
   const env = {
     ...process.env,
+    KHITMEE_ALLOW_MULTIPLE_INSTANCES: '1',
     SLINT_MCP_PORT: String(config.startupPort),
     SLINT_EMIT_DEBUG_INFO: '1',
     KHITMEE_INITIAL_SCREEN: 'workspace',
@@ -240,6 +245,7 @@ async function coldWeb(edge, baseUrl, result) {
   });
   try {
     await authenticate(context, baseUrl);
+    await context.addInitScript(installWebRouteTiming);
     const page = await context.newPage();
     const started = performance.now();
     try {
@@ -248,7 +254,9 @@ async function coldWeb(edge, baseUrl, result) {
       return { data_visible_ms: performance.now() - started };
     } finally {
       result.first_paint_ms = await page.evaluate(() =>
-        performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? null).catch(() => null);
+        window.khitmeeRouteTiming.entries.paint.find((entry) => entry.name === 'first-contentful-paint')?.startTime
+          ?? performance.getEntriesByName('first-contentful-paint')[0]?.startTime
+          ?? null).catch(() => null);
     }
   } finally {
     await context.close();
@@ -259,13 +267,10 @@ async function uncachedJourneys(probe, documents) {
   const timings = [];
   for (const document of documents) {
     const target = await probe.target(true, document);
-    const started = performance.now();
-    await probe.openUncached(target, document);
-    await waitForRoute(probe.observe, `${list}/${encodeURIComponent(document)}`, probe.name);
-    await probe.paint();
-    timings.push(performance.now() - started);
-    await probe.click(await probe.target(false));
-    await waitForRoute(probe.observe, list, probe.name);
+    const measurement = await timedRoute(probe, target, `${list}/${encodeURIComponent(document)}`,
+      (element) => probe.openUncached(element, document));
+    timings.push(measurement.data);
+    await timedRoute(probe, await probe.target(false), list);
   }
   return { network_data_visible_ms: p95(timings), uncached_samples: timings };
 }
@@ -274,24 +279,22 @@ async function perf(config, slint, page, edge, nativeSample, edgeSample) {
   const [document, ...otherInvoices] = await matchingInvoices(page, slint);
   const native = {
     name: 'native', sample: nativeSample,
-    observe: () => nativeObservation(slint), paint: () => slint.screenshot(),
+    timing: nativeRouteTiming(config.nativeTrace),
     click: (element) => slint.click(element), openUncached: (element) => slint.click(element), input: () => nativeInput(slint),
     async prepareList() {
-      if ((await nativeObservation(slint).catch(() => null))?.selected) {
-        await nativeAction(slint, { op: 'breadcrumb' });
+      const back = await slint.find('Back to list', 'Button');
+      if (back) {
+        await timedRoute(native, back, list);
       }
-      await waitForRoute(native.observe, list, native.name);
     },
     target(opening, name = document) {
-      return eventually(async () => (await slint.elements()).find((element) =>
-        opening ? element.accessibleRole === 'ListItem' && element.accessibleLabel === name
-          : element.accessibleLabel === 'Back to list'),
+      return eventually(() => opening ? slint.find(name, 'ListItem') : slint.find('Back to list', 'Button'),
       opening ? 'native matching invoice row' : 'native Back to list', 8000);
     },
   };
   const web = {
     name: 'Edge', sample: edgeSample,
-    observe: () => webObservation(page), paint: () => page.screenshot({ timeout: 8000 }),
+    timing: webRouteTiming(page),
     click: (element) => element.click({ timeout: 8000 }),
     async openUncached(element, document) {
       const [response] = await Promise.all([
@@ -339,7 +342,7 @@ async function main() {
     await fs.writeFile(config.output, JSON.stringify(result, null, 2) + '\n');
     return;
   }
-  const slint = await connectSlint(config.port);
+  const slint = await connectSlint(config.port, { minimumWidth: 1024 });
   await exec(config.python, [counterScript, '--resize', String(config.pid), '1366', '768'], { timeout: 8000 });
   if (config.mode === 'idle') await openNativeHome(slint);
   else {
@@ -352,11 +355,18 @@ async function main() {
         elements.some((element) => element.accessibleRole === 'ListItem' && element.accessibleLabel?.trim());
     }, 'native Desk shell and Sales Invoice rows', 15000);
   }
-  const edge = await chromium.launch({ channel: process.env.KHITMEE_VERIFY_WEB_BROWSER || 'msedge', headless: true });
+  const edge = config.edgePort
+    ? await eventually(async () => {
+      const endpoint = `http://127.0.0.1:${config.edgePort}`;
+      const version = await fetch(`${endpoint}/json/version`, { signal: AbortSignal.timeout(1000) }).catch(() => null);
+      return version?.ok ? chromium.connectOverCDP(endpoint, { timeout: 8000 }) : null;
+    }, 'dedicated Edge CDP endpoint', 10000)
+    : await chromium.launch({ channel: process.env.KHITMEE_VERIFY_WEB_BROWSER || 'msedge', headless: true });
   try {
     const context = await edge.newContext({ viewport: { width: 1366, height: 768 }, storageState: verifiedStorage(config.baseUrl) });
     await authenticate(context, config.baseUrl);
     await serializeDeskReads(context, config.baseUrl);
+    if (config.mode === 'perf') await context.addInitScript(installWebRouteTiming);
     const page = await context.newPage();
     const route = config.mode === 'idle' ? home : list;
     const idleReference = config.mode === 'idle' ? await openIdleHome(page, config.baseUrl) : {};
@@ -366,9 +376,10 @@ async function main() {
       // Observe and time the application with its own request behavior.
       await context.unrouteAll({ behavior: 'wait' });
     }
-    const cdp = await edge.newBrowserCDPSession();
+    const cdp = config.edgeJob ? null : await edge.newBrowserCDPSession();
     const nativeSample = () => counters(config.python, ['--tree', config.pid]);
     const edgeSample = async () => {
+      if (config.edgeJob) return counters(config.python, ['--job', config.edgeJob]);
       const result = await cdp.send('SystemInfo.getProcessInfo');
       return counters(config.python, ['--pids', ...result.processInfo.map((item) => item.id)]);
     };

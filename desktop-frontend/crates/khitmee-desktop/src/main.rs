@@ -851,6 +851,8 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     let app = AppWindow::new()?;
+    crate::runtime::perf_trace::install(app.window())
+        .map_err(|error| slint::PlatformError::Other(format!("Cannot open perf trace: {error}")))?;
     {
         use slint::winit_030::{
             winit::event::{ElementState, MouseButton, WindowEvent},
@@ -859,6 +861,9 @@ fn main() -> Result<(), slint::PlatformError> {
 
         let app_handle = app.as_weak();
         app.window().on_winit_window_event(move |_, event| {
+            if matches!(event, WindowEvent::RedrawRequested) {
+                crate::runtime::perf_trace::software_redraw();
+            }
             let WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button,

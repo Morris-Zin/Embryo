@@ -39,7 +39,7 @@ def perf_budget(ctx: LawContext) -> None:
 	ctx.cover("perf:leak")
 	cpu = required_metric(ctx, native, "journey_cpu_seconds")
 	web_cpu = required_metric(ctx, web, "journey_cpu_seconds")
-	ctx.check(cpu <= web_cpu * 0.3, f"journey CPU seconds native={cpu} Edge={web_cpu}")
+	ctx.check(cpu <= web_cpu * 0.25, f"journey CPU seconds native={cpu} Edge={web_cpu}")
 
 	input_ms = required_metric(ctx, native, "input_latency_p95_ms")
 	ctx.check(input_ms <= 16, f"native input latency p95 {input_ms}ms exceeds 16ms")

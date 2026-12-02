@@ -458,11 +458,13 @@ pub(crate) fn apply_router_route(
     can_go_back: bool,
     can_go_forward: bool,
 ) {
+    let path = route.desk_path().unwrap_or_default();
+    crate::runtime::perf_trace::start(&path);
     if !matches!(route, Route::Print { .. }) {
         app.set_print_page_image(slint::Image::default());
     }
     app.set_current_screen(route.screen_id());
-    app.set_shell_desk_path(route.desk_path().unwrap_or_default().into());
+    app.set_shell_desk_path(path.into());
     app.set_shell_page_title(route.page_title().into());
     app.set_shell_window_title(route.window_title().into());
     app.set_shell_breadcrumb(match route {
@@ -532,6 +534,7 @@ pub(crate) fn navigate_route(
     let route = normalize_route(route, state, desk);
     let changed = desk.router.current() != &route;
     if changed {
+        crate::runtime::perf_trace::start(&route.desk_path().unwrap_or_default());
         app.set_shell_busy(false);
         state.desk_loads.invalidate();
         desk.view_generation.bump();
@@ -929,6 +932,7 @@ pub(crate) fn navigate_router_history(
     let Some(route) = route else {
         return false;
     };
+    crate::runtime::perf_trace::start(&route.desk_path().unwrap_or_default());
     app.set_shell_busy(false);
     state.desk_loads.invalidate();
     desk.view_generation.bump();

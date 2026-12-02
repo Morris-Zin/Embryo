@@ -1728,6 +1728,7 @@ pub(crate) fn refresh_frappe_form_with_document(
                 state.desk_loads.form_extras = Some(extras.clone());
                 state.desk_loads.form_enriched = false;
                 repaint_frappe_form(app, state);
+                crate::runtime::perf_trace::data_applied(app.window());
                 load_deferred_form_data(app, state, doctype, document, extras, known_sprites, known_currencies);
             }
             Ok(None) => show_form_pick_document_empty_state(app, state, &doctype),
@@ -1744,6 +1745,7 @@ pub(super) fn complete_cached_form(app: &AppWindow, state: &mut PilotState, doct
     {
         repaint_frappe_form(app, state);
     }
+    crate::runtime::perf_trace::data_applied(app.window());
     if state.desk_loads.form_enriched {
         return;
     }
