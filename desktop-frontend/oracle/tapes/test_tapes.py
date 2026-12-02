@@ -32,7 +32,7 @@ class NormalizationTests(unittest.TestCase):
         expected = request_key("POST", path, body, JSON)
         self.assertEqual(expected, request_key("post", path + "?" + query))
         self.assertEqual(expected, request_key("POST", path, query.rsplit("&", 1)[0].encode(), FORM))
-        self.assertNotEqual(expected, request_key("GET", path + "?" + query))
+        self.assertEqual(expected, request_key("GET", path + "?" + query))
         self.assertNotEqual(expected, request_key("POST", path, canonical_json({
             **values, "filters": [["Item", "disabled", "=", "0"]],
         }), JSON))
@@ -65,6 +65,19 @@ class NormalizationTests(unittest.TestCase):
         self.assertNotEqual(
             request_key("POST", "/api/method/rename", canonical_json({"name": "E2E-fixed"}), JSON),
             request_key("POST", "/api/method/rename", canonical_json({"name": "E2E-other"}), JSON),
+        )
+
+    def test_read_method_transport_is_normalized_but_writes_are_not(self):
+        args = urlencode({"doctype": "Item", "name": "E2E-1"}).encode()
+        read = "/api/method/frappe.desk.form.load.getdoc"
+        self.assertEqual(
+            request_key("GET", "http://oracle" + read, args, "application/x-www-form-urlencoded"),
+            request_key("POST", "http://oracle" + read, args, "application/x-www-form-urlencoded"),
+        )
+        write = "/api/method/frappe.desk.form.save.savedocs"
+        self.assertNotEqual(
+            request_key("GET", "http://oracle" + write, args, "application/x-www-form-urlencoded")["method"],
+            request_key("POST", "http://oracle" + write, args, "application/x-www-form-urlencoded")["method"],
         )
 
     def test_secrets_removed_from_request_and_response(self):
