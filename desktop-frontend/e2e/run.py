@@ -213,7 +213,7 @@ def main(argv=None):
     targets = ("web", "native") if args.target == "both" else (args.target,)
     names = list(scenarios) if args.scenario == "all" else [args.scenario]
     run = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
-    directory = (args.out or ROOT / "artifacts" / f"{run}-{uuid4().hex[:6]}").resolve()
+    directory = (args.out or ROOT / "test-results" / f"{run}-{uuid4().hex[:6]}").resolve()
     directory.mkdir(parents=True, exist_ok=False)
     metadata = {"schema": 1, "run": run, "targets": targets, "viewport": VIEWPORT}
     reports = {}
