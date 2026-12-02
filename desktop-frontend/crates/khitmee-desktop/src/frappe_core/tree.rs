@@ -185,5 +185,7 @@ pub(crate) fn refresh_frappe_tree(
     app.set_frappe_tree_title(title.into());
     app.set_frappe_tree_company(company.into());
     app.set_frappe_tree_nodes(slint_model(nodes));
+    app.set_frappe_tree_loading(false);
+    app.set_frappe_tree_error_message("".into());
 }
 

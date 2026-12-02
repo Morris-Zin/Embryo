@@ -69,6 +69,7 @@ pub(crate) struct PilotState {
     pub(crate) frappe_list_fields: Vec<String>,
     pub(crate) frappe_tree_expanded: Vec<String>,
     pub(crate) frappe_limit: usize,
+    pub(crate) frappe_page_size: usize,
 }
 
 #[derive(Clone)]

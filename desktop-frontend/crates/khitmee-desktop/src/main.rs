@@ -239,6 +239,7 @@ fn main() -> Result<(), slint::PlatformError> {
         frappe_list_fields: Vec::new(),
         frappe_tree_expanded: Vec::new(),
         frappe_limit: 20,
+        frappe_page_size: 20,
     }));
     if let Ok(active) = env::var("KHITMEE_FRAPPE_DOCTYPE") {
         let mut state_ref = state.borrow_mut();
@@ -1150,7 +1151,20 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
-            state.frappe_limit += 20;
+            state.frappe_limit += state.frappe_page_size.max(20);
+            refresh_frappe_list(&app, &mut state);
+        }
+    });
+
+    app.on_frappe_page_size_selected({
+        let app = app.as_weak();
+        let state = state.clone();
+        move |size| {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            let size = size.max(20) as usize;
+            state.frappe_page_size = size;
+            state.frappe_limit = size;
             refresh_frappe_list(&app, &mut state);
         }
     });

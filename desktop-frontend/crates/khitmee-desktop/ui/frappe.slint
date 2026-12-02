@@ -283,7 +283,7 @@ component FrappeInput inherits Rectangle {
     }
     if root.show-dropdown: Text {
         x: parent.width - 22px; width: 16px; height: parent.height;
-        text: "Ã¢Å’â€ž"; color: FrappeTokens.disabled-border; font-family: "Inter"; font-size: 15px;
+        text: "v"; color: FrappeTokens.disabled-border; font-family: "Inter"; font-size: 15px;
         horizontal-alignment: center; vertical-alignment: center;
     }
     if root.text == "": Text {
@@ -400,7 +400,7 @@ export component FrappeShell inherits Rectangle {
         TouchArea { clicked => { root.nav-selected(index); } }
         Image { x: 8px; y: 6px; width: 16px; height: 16px; source: item.icon; }
         Text { x: item.level == 1 ? 39px : 32px; width: item.level == 1 ? 165px : 176px; height: 28px; text: item.label; color: item.active ? FrappeTokens.text-strong : FrappeTokens.text; font-family: "Inter"; font-size: 14px; font-weight: item.active || item.section ? 500 : 420; vertical-alignment: center; overflow: elide; }
-        if item.section: Text { x: 190px; width: 14px; height: 28px; text: "Ã¢â‚¬Âº"; color: FrappeTokens.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+        if item.section: Text { x: 190px; width: 14px; height: 28px; text: "+"; color: FrappeTokens.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
     }
     Rectangle { x: 281px; y: 0px; width: root.width - 281px; height: 49px; background: FrappeTokens.surface; }
     Rectangle { x: 281px; y: 48px; width: root.width - 281px; height: 1px; background: FrappeTokens.border; }
@@ -839,7 +839,7 @@ export component FrappeListView inherits Rectangle {
                 x: 10px;
                 width: parent.width - 20px;
                 height: parent.height;
-                text: "Sort: " + root.sort-label + (root.sort-ascending ? " Ã¢â€ â€˜" : " Ã¢â€ â€œ");
+                text: "Sort: " + root.sort-label + (root.sort-ascending ? " asc" : " desc");
                 color: FrappeTokens.text;
                 font-family: "Inter";
                 font-size: 12px;
@@ -1197,7 +1197,7 @@ export component FrappeTreeView inherits Rectangle {
             y: 2px;
             width: 156px;
             height: 28px;
-            text: "Expand/Collapse  Ã¢Å’â€ž";
+            text: "Expand/Collapse";
             accessible-name: "Expand or collapse tree";
         }
     }
@@ -1249,7 +1249,7 @@ export component FrappeTreeView inherits Rectangle {
                 Text {
                     width: parent.width;
                     height: parent.height;
-                    text: node.expanded ? "Ã¢Å’â€ž" : "Ã¢â‚¬Âº";
+                    text: node.expanded ? "v" : "+";
                     color: FrappeTokens.text;
                     font-size: 15px;
                     horizontal-alignment: center;
@@ -1714,7 +1714,7 @@ export component FrappeFormView inherits Rectangle {
             Text { width: parent.width; height: parent.height; text: action.label; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 14px; font-weight: 420; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
         }
         FrappeButton { x: parent.width - 185px + (root.show-primary-action ? 0px : 56px); y: 10px; width: 28px; text: "Ã¢â‚¬Â¹"; clicked => { root.back-to-list(); } }
-        FrappeButton { x: parent.width - 150px + (root.show-primary-action ? 0px : 56px); y: 10px; width: 28px; text: "Ã¢â‚¬Âº"; }
+        FrappeButton { x: parent.width - 150px + (root.show-primary-action ? 0px : 56px); y: 10px; width: 28px; text: "+"; }
         FrappeButton { visible: root.show-sidebar; x: parent.width - 115px + (root.show-primary-action ? 0px : 56px); y: 10px; width: 28px; text: "Ã¢â€¹Â¯"; }
         if root.show-primary-action: FrappeButton { x: parent.width - 82px; y: 10px; width: 64px; text: root.primary-action-text; primary: true; clicked => { root.primary-action(); } }
     }
