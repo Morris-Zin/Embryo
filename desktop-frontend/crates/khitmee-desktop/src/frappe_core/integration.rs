@@ -819,9 +819,11 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
                 name: card.name.into(),
                 label: card.label.into(),
                 value_text: card.value_text.into(),
+                full_value_text: card.full_value_text.into(),
                 subtitle: card.subtitle.into(),
                 accent_theme: card.accent_theme.into(),
                 document_type: card.document_type.into(),
+                icon: card.icon.into(),
             })
             .collect(),
     ));

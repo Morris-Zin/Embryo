@@ -31,9 +31,11 @@ pub struct WorkspaceNumberCardViewModel {
     pub name: String,
     pub label: String,
     pub value_text: String,
+    pub full_value_text: String,
     pub subtitle: String,
     pub accent_theme: String,
     pub document_type: String,
+    pub icon: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -513,20 +515,30 @@ impl WorkspaceController {
                     })
                     .collect();
 
+                let defaults = crate::format::site_sysdefaults();
                 let number_cards = page
                     .number_cards
                     .iter()
-                    .map(|c| WorkspaceNumberCardViewModel {
-                        name: c.name.clone(),
-                        label: c.label.clone(),
-                        value_text: c.value_text.clone(),
-                        subtitle: if c.document_type.is_empty() {
-                            c.function.clone()
-                        } else {
-                            c.document_type.clone()
-                        },
-                        accent_theme: normalize_theme_color(&c.color),
-                        document_type: c.document_type.clone(),
+                    .map(|c| {
+                        let display = format_number_card_value_display(
+                            &c.value_text,
+                            &c.function,
+                            &defaults,
+                        );
+                        WorkspaceNumberCardViewModel {
+                            name: c.name.clone(),
+                            label: c.label.clone(),
+                            value_text: display.compact,
+                            full_value_text: display.full,
+                            subtitle: if c.document_type.is_empty() {
+                                c.function.clone()
+                            } else {
+                                c.document_type.clone()
+                            },
+                            accent_theme: normalize_theme_color(&c.color),
+                            document_type: c.document_type.clone(),
+                            icon: display.icon,
+                        }
                     })
                     .collect();
 
@@ -579,6 +591,94 @@ impl WorkspaceController {
             charts,
         }
     }
+}
+
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NumberCardValueDisplay {
+    pub compact: String,
+    pub full: String,
+    pub icon: String,
+}
+
+pub fn format_number_card_value_display(
+    raw: &str,
+    function: &str,
+    defaults: &khitmee_erp::sysdefaults::SysDefaults,
+) -> NumberCardValueDisplay {
+    let trimmed = raw.trim();
+    let Some(value) = parse_number_card_numeric(trimmed) else {
+        let fallback = if trimmed.is_empty() { "—" } else { trimmed };
+        return NumberCardValueDisplay {
+            compact: fallback.to_owned(),
+            full: fallback.to_owned(),
+            icon: "chart-column".to_owned(),
+        };
+    };
+
+    let function_key = function.trim().to_ascii_lowercase();
+    let is_count = function_key.is_empty() || function_key.contains("count");
+    let is_currency_like = !is_count
+        && matches!(function_key.as_str(), "sum" | "average" | "avg" | "min" | "max");
+    let precision = if (value.fract()).abs() < f64::EPSILON {
+        0
+    } else if is_currency_like {
+        defaults.currency_precision
+    } else {
+        defaults.float_precision
+    };
+    let full = if is_currency_like {
+        crate::format::format_currency(value, None, defaults)
+    } else {
+        crate::format::format_number(value, precision, defaults)
+    };
+    let compact = if is_currency_like {
+        if value.abs() >= 1_000.0 {
+            format!(
+                "{} {}",
+                crate::format::format_compact(value),
+                defaults.default_currency
+            )
+        } else {
+            full.clone()
+        }
+    } else if value.abs() >= 1_000.0 {
+        crate::format::format_compact(value)
+    } else {
+        full.clone()
+    };
+    NumberCardValueDisplay {
+        compact,
+        full,
+        icon: if is_count {
+            "clipboard-list".to_owned()
+        } else {
+            "chart-column".to_owned()
+        },
+    }
+}
+
+fn parse_number_card_numeric(raw: &str) -> Option<f64> {
+    if raw.is_empty() || raw == "—" || raw == "â€”" {
+        return None;
+    }
+    let mut cleaned = String::with_capacity(raw.len());
+    let mut seen_digit = false;
+    for ch in raw.chars() {
+        match ch {
+            '0'..='9' => {
+                seen_digit = true;
+                cleaned.push(ch);
+            }
+            '.' | '-' | '+' => cleaned.push(ch),
+            ',' | ' ' | '\u{00a0}' => {}
+            _ => {}
+        }
+    }
+    if !seen_digit {
+        return None;
+    }
+    cleaned.parse::<f64>().ok().filter(|value| value.is_finite())
 }
 
 fn normalize_theme_color(raw: &str) -> String {

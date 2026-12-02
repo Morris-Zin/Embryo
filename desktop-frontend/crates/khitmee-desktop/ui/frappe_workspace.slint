@@ -33,9 +33,11 @@ export struct WorkspaceNumberCardItem {
     name: string,
     label: string,
     value-text: string,
+    full-value-text: string,
     subtitle: string,
     accent-theme: string,
     document-type: string,
+    icon: string,
 }
 
 export struct WorkspaceLinkCardGroup {
@@ -811,10 +813,37 @@ export component FrappeWorkspaceView inherits Rectangle {
                             clicked => { root.number-card-clicked(card.name, card.document-type); }
                         }
 
-                        Text {
+                        Tooltip {
+                            text: @markdown("\{card.full-value-text}");
+                        }
+
+                        Rectangle {
                             x: 16px;
+                            y: 13px;
+                            width: 20px;
+                            height: 20px;
+                            border-radius: 6px;
+                            background: card.accent-theme == "green" ? FrappeTokens.status-green-bg
+                                : card.accent-theme == "red" ? FrappeTokens.status-red-bg
+                                : card.accent-theme == "blue" ? FrappeTokens.status-blue-bg
+                                : FrappeTokens.control-bg;
+                            Image {
+                                x: 4px;
+                                y: 4px;
+                                width: 12px;
+                                height: 12px;
+                                source: card.icon == "clipboard-list" ? @image-url("icons/clipboard-list.svg") : @image-url("icons/chart-column.svg");
+                                colorize: card.accent-theme == "green" ? FrappeTokens.status-green-text
+                                    : card.accent-theme == "red" ? FrappeTokens.status-red-text
+                                    : card.accent-theme == "blue" ? FrappeTokens.status-blue-text
+                                    : FrappeTokens.text;
+                            }
+                        }
+
+                        Text {
+                            x: 44px;
                             y: 12px;
-                            width: parent.width - 32px;
+                            width: parent.width - 60px;
                             height: 18px;
                             text: card.label;
                             color: Design.muted;
@@ -826,9 +855,9 @@ export component FrappeWorkspaceView inherits Rectangle {
 
                         Text {
                             x: 16px;
-                            y: 34px;
+                            y: 36px;
                             width: parent.width - 32px;
-                            height: 30px;
+                            height: 28px;
                             text: card.value-text;
                             color: card.accent-theme == "green" ? FrappeTokens.status-green-text
                                 : card.accent-theme == "red" ? FrappeTokens.status-red-text
