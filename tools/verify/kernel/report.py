@@ -14,12 +14,14 @@ from dataclasses import dataclass
 from typing import Any
 
 from verify.kernel.model import (
+	ExitCode,
 	KernelError,
 	LawResult,
 	LawSpec,
 	Level,
 	Outcome,
 	RunVerdict,
+	Tier,
 )
 
 
@@ -157,8 +159,21 @@ def _results_by_id(verdict: RunVerdict) -> dict[str, LawResult]:
 
 
 def _claim_for_law(spec: LawSpec, results: Mapping[str, LawResult], verdict: RunVerdict) -> Claim:
-	result = results.get(spec.id) or results.get(spec.qualified_id)
-	passed = result is not None and result.outcome is Outcome.PASS
+	result = results.get(spec.qualified_id)
+	covered = result.covered_classes if result is not None else frozenset()
+	missing = spec.required_classes - covered
+	if result is not None:
+		missing |= result.missing_classes
+	passed = (
+		result is not None
+		and result.outcome is Outcome.PASS
+		and result.examples > 0
+		and not missing
+		and spec.qualified_id in verdict.required_ids
+		and (result.fresh or not (spec.live or spec.needs_bench or verdict.tier is Tier.NIGHTLY))
+		and verdict.exit is not ExitCode.KERNEL
+		and not verdict.kernel_errors
+	)
 	level = _law_level(spec, result) if passed else Level.UNVERIFIED
 	evidence: dict[str, Any] = {
 		"law_id": spec.id,
@@ -168,8 +183,8 @@ def _claim_for_law(spec: LawSpec, results: Mapping[str, LawResult], verdict: Run
 		"max_level": spec.max_level.value,
 		"outcome": result.outcome.value if result is not None else "missing",
 		"examples": result.examples if result is not None else 0,
-		"covered_classes": sorted(result.covered_classes) if result is not None else [],
-		"missing_classes": sorted(result.missing_classes) if result is not None else sorted(spec.required_classes),
+		"covered_classes": sorted(covered),
+		"missing_classes": sorted(missing),
 		"fresh": result.fresh if result is not None else False,
 	}
 	if spec.world is not None:
@@ -197,8 +212,6 @@ def _claim_for_law(spec: LawSpec, results: Mapping[str, LawResult], verdict: Run
 
 def _law_level(spec: LawSpec, result: LawResult) -> Level:
 	ceiling = _cap_at_tested(spec.max_level)
-	if result.level is Level.UNVERIFIED:
-		return ceiling
 	if result.level.rank < ceiling.rank:
 		return ceiling
 	return _cap_at_tested(result.level)

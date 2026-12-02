@@ -123,6 +123,8 @@ The kernel is part of the trust base, so it is tested independently of any domai
 - Mutation testing of the kernel itself in the nightly tier (from increment 6).
 - Self-tests for frozen-ID accounting, vacuity detection, fail-closed exits, cache-eligibility rules and determinism.
 
+A canary kill requires an observed false predicate through `ctx.check` or `ctx.check_equal`. Framework and world exceptions are execution errors. Autoloop's property and differential guards also require the same law to pass on its declared clean world before marking the lesson guarded. See the [verification assurance assessment](../verification-assurance.md) for reproduced failures and remaining trust assumptions.
+
 ### 10. Judge-side changes and the `allow-rule-edit` label
 
 **Scope is behavior, not law files.** A base-owned **judge inventory** lists every component whose change can alter a verdict:

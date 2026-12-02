@@ -1,0 +1,9 @@
+{
+  "case_id": "fx-9d2d0360f449b832",
+  "drawn": [
+    "operation-crash"
+  ],
+  "law_id": "kernel.runner_evidence_classification",
+  "law_version": 1,
+  "note": "At 26f6ae3, an unrelated world operation exception could be credited as a canary kill."
+}

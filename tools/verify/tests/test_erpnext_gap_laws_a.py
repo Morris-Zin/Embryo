@@ -8,6 +8,7 @@ TOOLS_DIR = Path(__file__).resolve().parents[2]
 if str(TOOLS_DIR) not in sys.path:
 	sys.path.insert(0, str(TOOLS_DIR))
 
+from verify.kernel.canaries import CanaryCorpus, corpus_from_pack, run_canaries
 from verify.kernel.context import LawContext
 from verify.kernel.model import LawKind, Outcome, Tier
 from verify.kernel.registry import Registry
@@ -23,6 +24,9 @@ from verify.packs.erpnext.gap_defects import (
 	RealProfitRoundingWorld,
 	RealSaleFingerprintWorld,
 	SortedRowFloatQtyFingerprintWorld,
+	TailSortedSaleFingerprintWorld,
+	TruncatedSaleFingerprintWorld,
+	TwoLineSortedSaleFingerprintWorld,
 	pinned_flt,
 )
 from verify.packs.erpnext.laws import idempotency_payload_completeness, rounding_exactness
@@ -80,6 +84,8 @@ class IdempotencyPayloadCompletenessTests(unittest.TestCase):
 				idempotency_payload_completeness.SEMANTIC_FIELD,
 				idempotency_payload_completeness.LINE_ORDER,
 				idempotency_payload_completeness.NONSEMANTIC_EQUIVALENCE,
+				"single_line",
+				"two_lines",
 			},
 		)
 
@@ -100,6 +106,44 @@ class IdempotencyPayloadCompletenessTests(unittest.TestCase):
 	def test_real_sale_fingerprint_passes(self):
 		result = run_idempotency(RealSaleFingerprintWorld)
 		self.assertIs(result.outcome, Outcome.PASS)
+		self.assertIn(idempotency_payload_completeness.TAIL_LINES, result.covered_classes)
+		self.assertIn(idempotency_payload_completeness.TAIL_ORDER, result.covered_classes)
+		self.assertLessEqual({"single_line", "two_lines", "three_lines"}, result.covered_classes)
+
+	def assert_canary_killed(self, case_id):
+		registry = Registry()
+		idempotency_payload_completeness.register(registry)
+		corpus = corpus_from_pack("verify.packs.erpnext")
+		canary = next(case for case in corpus.canaries() if case.case_id == case_id)
+		matrix = run_canaries(CanaryCorpus((canary,)), registry, tier=Tier.EDIT, seed=0)
+		self.assertEqual(matrix[case_id, IDEMPOTENCY], "killed")
+
+	def test_truncated_rows_canary_is_killed_by_a_third_line_change(self):
+		payload = dict(PAYLOAD, items=[*PAYLOAD["items"], dict(PAYLOAD["items"][0], item_code="ITEM-3")])
+		idempotency_payload_completeness.idempotency_payload_completeness(FixedContext(RealSaleFingerprintWorld(), payload))
+		ctx = FixedContext(TruncatedSaleFingerprintWorld(), payload)
+		with self.assertRaisesRegex(AssertionError, "line 3 item code"):
+			idempotency_payload_completeness.idempotency_payload_completeness(ctx)
+		self.assert_canary_killed("cnr-truncated-sale-fingerprint")
+
+	def test_tail_sort_canary_is_killed_by_reordering_at_positions_three_and_four(self):
+		third = dict(PAYLOAD["items"][0], item_code="ITEM-3")
+		fourth = dict(PAYLOAD["items"][1], item_code="ITEM-4")
+		payload = dict(PAYLOAD, items=[*PAYLOAD["items"], third, fourth])
+		idempotency_payload_completeness.idempotency_payload_completeness(FixedContext(RealSaleFingerprintWorld(), payload))
+		ctx = FixedContext(TailSortedSaleFingerprintWorld(), payload)
+		with self.assertRaisesRegex(AssertionError, "line order changes at positions 3 and 4"):
+			idempotency_payload_completeness.idempotency_payload_completeness(ctx)
+		self.assert_canary_killed("cnr-unordered-sale-fingerprint-tail")
+
+	def test_order_bug_confined_to_two_line_baskets_is_killed(self):
+		third = dict(PAYLOAD["items"][0], item_code="ITEM-3")
+		fourth = dict(PAYLOAD["items"][1], item_code="ITEM-4")
+		payload = dict(PAYLOAD, items=[*PAYLOAD["items"], third, fourth])
+		ctx = FixedContext(TwoLineSortedSaleFingerprintWorld(), payload)
+		with self.assertRaisesRegex(AssertionError, "line order changes at positions 1 and 2 in a 2-line basket"):
+			idempotency_payload_completeness.idempotency_payload_completeness(ctx)
+		self.assert_canary_killed("cnr-unordered-two-line-sale-fingerprint")
 
 	def test_registration(self):
 		registry = Registry()

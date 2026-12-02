@@ -4,6 +4,7 @@ import json
 import sys
 import unittest
 from dataclasses import replace
+from itertools import product
 from pathlib import Path
 
 TOOLS_DIR = Path(__file__).resolve().parents[2]
@@ -42,6 +43,41 @@ def result(law_id="law", outcome=Outcome.PASS, **overrides):
 
 
 class VerdictAggregationTests(unittest.TestCase):
+	def test_bounded_aggregation_matches_independent_decision_table(self):
+		# Enumerate two independently varying required laws, one candidate law,
+		# a non-required failure and both states of the kernel error flag. The
+		# table is the contract, independent of Outcome.is_failure/aggregate.
+		terminal = ("pass", "fail", "inconclusive", "error", "skipped", "missing", "duplicate", "vacuous", "worker_death")
+		self.assertEqual(set(terminal), {outcome.value for outcome in Outcome})
+		single = (*terminal, "unchecked", "uncovered")
+		required_states = (*single, "absent", "repeated")
+		exit_by_state = {state: 1 for state in required_states} | {"pass": 0, "absent_candidate": 0, "inconclusive": 2}
+		verdict_by_exit = (Verdict.PASS, Verdict.FAIL, Verdict.INCONCLUSIVE, Verdict.FAIL)
+
+		def rows(law_id, state):
+			if state in ("absent", "absent_candidate"):
+				return ()
+			if state == "repeated":
+				return (result(law_id), result(law_id))
+			if state == "unchecked":
+				return (result(law_id, examples=0),)
+			if state == "uncovered":
+				return (result(law_id, missing_classes=frozenset({"required"})),)
+			return (result(law_id, Outcome(state)),)
+
+		for left, right, added, broken in product(required_states, required_states, (*single, "absent_candidate"), (False, True)):
+			statuses = {exit_by_state[state] for state in (left, right, added)}
+			expected = 3 if broken else next(status for status in (1, 2, 0) if status in statuses or status == 0)
+			verdict = aggregate(
+				("left", "right"),
+				rows("right", right) + (result("unrelated", Outcome.FAIL),) + rows("left", left),
+				tier=Tier.PR,
+				candidate_results=rows("candidate:test/added", added),
+				kernel_errors=("unreliable judge",) if broken else (),
+			)
+			self.assertEqual((verdict.verdict, verdict.exit), (verdict_by_exit[expected], expected), (left, right, added, broken))
+			self.assertEqual(from_json(to_json(verdict)), verdict)
+
 	def test_all_required_pass_exits_zero(self):
 		verdict = aggregate(
 			("law_b", "law_a"),
@@ -266,6 +302,32 @@ class VerdictOutputTests(unittest.TestCase):
 			from_json("{}")
 		with self.assertRaises(KernelError):
 			from_json(json.dumps({"verdict": "pass", "exit": 0, "tier": "edit"}))
+
+	def test_decoding_rejects_contradictory_or_incomplete_evidence(self):
+		payload = json.loads(to_json(aggregate(("law",), (result(),), tier=Tier.PR)))
+		row = payload["results"][0]
+		candidate = row | {"id": "candidate:test/extra"}
+		cases = (
+			{"exit": 1},
+			{"exit": False},
+			{"verdict": "fail"},
+			{"required_ids": ["law", "law"]},
+			{"required_ids": []},
+			{"results": []},
+			{"results": [row, row]},
+			{"results": [row | {"outcome": "inconclusive"}]},
+			{"results": [row | {"examples": 0}]},
+			{"results": [row | {"missing_classes": ["required"]}]},
+			{"results": [row | {"duration_s": 10**400}]},
+			{"candidate_results": [candidate | {"outcome": "fail"}]},
+			{"candidate_results": [candidate, candidate]},
+			{"kernel_errors": ["canary survived"]},
+		)
+		for change in cases:
+			with self.subTest(change=change), self.assertRaises(KernelError):
+				from_json(json.dumps(payload | change))
+		with self.assertRaises(KernelError):
+			from_json(to_json(aggregate(("law",), (result(),), tier=Tier.PR)).replace('"exit": 0,', '"exit": 1, "exit": 0,'))
 
 	def test_one_line_pass_counts_reused_and_ran_required_laws(self):
 		verdict = aggregate(

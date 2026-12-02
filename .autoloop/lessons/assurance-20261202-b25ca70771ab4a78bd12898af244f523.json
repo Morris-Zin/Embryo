@@ -1,0 +1,55 @@
+{
+  "applies_to": [
+    "tools/verify/kernel/**"
+  ],
+  "created_at": "2026-12-02T10:52:19Z",
+  "draft": false,
+  "evidence": "docs/verification-assurance.md#reproduced-findings",
+  "guards": [
+    {
+      "proof": {
+        "detail": "kernel.runner_evidence_classification passed their clean worlds and killed ks-runner-observed-violation-forgotten",
+        "tree": "f5af4f44181a1afa9562f51ee1a429643284977b"
+      },
+      "ref": "tools/verify/packs/kernelself/canaries/ks-runner-observed-violation-forgotten.json",
+      "status": "proven",
+      "type": "property_law",
+      "why_not": ""
+    },
+    {
+      "proof": {
+        "detail": "kernel.runner_evidence_classification passed their clean worlds and killed ks-runner-crash-credited",
+        "tree": "f5af4f44181a1afa9562f51ee1a429643284977b"
+      },
+      "ref": "tools/verify/packs/kernelself/canaries/ks-runner-crash-credited.json",
+      "status": "proven",
+      "type": "property_law",
+      "why_not": ""
+    },
+    {
+      "proof": {
+        "detail": "kernel.runner_evidence_classification passed their clean worlds and killed ks-runner-predicate-truthiness",
+        "tree": "f5af4f44181a1afa9562f51ee1a429643284977b"
+      },
+      "ref": "tools/verify/packs/kernelself/canaries/ks-runner-predicate-truthiness.json",
+      "status": "proven",
+      "type": "property_law",
+      "why_not": ""
+    }
+  ],
+  "id": "L-ce300a95f8c5",
+  "invariant": "Only an observed false Boolean predicate supplies generated law failure evidence.",
+  "kind": "review_finding",
+  "occurrences": [
+    {
+      "created_at": "2026-12-02T10:52:19Z",
+      "evidence": "docs/verification-assurance.md#reproduced-findings",
+      "run_id": "assurance-20261202"
+    }
+  ],
+  "run_id": "assurance-20261202",
+  "schema": 2,
+  "status": "guarded",
+  "summary": "A false predicate remains a violation even if the law catches it. Runtime errors and invalid predicates cannot provide a canary kill or coverage.",
+  "theme": "law-execution-evidence"
+}

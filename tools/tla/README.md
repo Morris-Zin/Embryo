@@ -16,7 +16,7 @@ python tools/tla/check.py              # every spec and config
 python tools/tla/check.py --spec StockLocks
 ```
 
-The runner needs Java 17+ and downloads `tla2tools.jar` (version and SHA-256 pinned in `check.py`) into `.autoloop/tmp/tla/`. It refuses a jar whose hash differs. For every spec, `<Name>.cfg` must pass and every `<Name>.bug*.cfg` must produce an invariant, property or deadlock violation. A bug config that passes fails the run: the model would no longer be able to see the bug it exists to catch. With no Java on PATH the runner exits 2. It never reports success.
+The runner needs Java 17+ and downloads `tla2tools.jar` (version and SHA-256 pinned in `check.py`) into `.autoloop/tmp/tla/`. It refuses a jar whose hash differs. For every spec, `<Name>.cfg` must complete successfully and every `<Name>.bug*.cfg` must produce its expected violation with the corresponding TLC exit status. With no Java on PATH the runner exits 2.
 
 Without a local JDK, use a throwaway container:
 
@@ -29,4 +29,4 @@ CI runs the models in the `tla-models` job. fast-check runs only the runner's of
 
 ## Adding a model
 
-Add `specs/<Name>.tla`, a passing `specs/<Name>.cfg` and at least one `specs/<Name>.bug-<what>.cfg` that enables the mistake the model guards against. Keep constants small enough that each config finishes in well under a minute. Attach the model to the lesson it guards with `python tools/autoloop/cli.py guard-attach --lesson <id> --type model_check --ref <Name>`.
+Add `specs/<Name>.tla`, a passing `specs/<Name>.cfg` and at least one `specs/<Name>.bug-<what>.cfg` that enables the mistake the model guards against. Declare the expected result in each bug config. Use `\* EXPECT_VIOLATION invariant NoDoublePost`, `\* EXPECT_VIOLATION property EventuallyDone`, or `\* EXPECT_VIOLATION deadlock` as appropriate. The passing config must also exercise that check. A bug config for a property must list that single property because TLC can report a temporal violation without naming the property. Keep constants small enough that each config finishes in well under a minute. Attach the model to the lesson it guards with `python tools/autoloop/cli.py guard-attach --lesson <id> --type model_check --ref <Name>`.

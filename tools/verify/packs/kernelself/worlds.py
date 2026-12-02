@@ -86,6 +86,11 @@ class KernelWorld:
 			return ExitCode.PASS
 		return worker_exit(candidate, abnormal, timed_out)
 
+	def runner_evidence(self, case):
+		from verify.packs.kernelself.runner_probe import observed_evidence
+
+		return observed_evidence(case, self.variant, KernelWorld)
+
 	def replay_datetime(self, original):
 		codec = self._module("codec")
 		replayed = codec.decode(codec.encode(original))

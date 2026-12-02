@@ -239,10 +239,27 @@ jobs:
       - name: Run candidate fast-check (isolated VM)
         env:
           AUTOLOOP_PINNED_KNIP: "6.46.1"
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
+          verify_checkout() {
+            local actual_head changes
+            actual_head="$(git rev-parse --verify HEAD)"
+            if [ "${actual_head}" != "${HEAD_SHA}" ]; then
+              echo "ERROR: candidate checkout HEAD ${actual_head} != expected ${HEAD_SHA}" >&2
+              exit 3
+            fi
+            changes="$(git status --porcelain=v1 --untracked-files=all)"
+            if [ -n "${changes}" ]; then
+              echo "ERROR: candidate checkout has uncommitted or untracked changes" >&2
+              printf '%s\n' "${changes}" >&2
+              exit 3
+            fi
+          }
+          verify_checkout
           env -u GITHUB_OUTPUT -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_STEP_SUMMARY \
             python -B tools/khitmee_dev.py fast-check
+          verify_checkout
 
   autoloop-shard-checks:
     name: autoloop-shard-checks (${{ matrix.shard.shard_id }})
@@ -316,6 +333,9 @@ jobs:
           import base64, hashlib, json, os, re, subprocess, sys
           from pathlib import Path
 
+          sys.path.insert(0, "trusted-tools/tools")
+          from autoloop.guard import GuardError, assert_clean_worktree_for_check, compute_code_tree_sha256, git_rev_parse
+
           head_sha = (os.environ.get("HEAD_SHA") or "").strip()
           run_id = (os.environ.get("RUN_ID") or "").strip()
           target_sid = (os.environ.get("SHARD_ID") or "").strip()
@@ -344,12 +364,19 @@ jobs:
               print(f"ERROR: shard {target_sid!r} not found in frozen shard manifest", file=sys.stderr)
               sys.exit(3)
 
-          actual_head = subprocess.check_output(
-              ["git", "rev-parse", "HEAD"], cwd="candidate-repo", text=True
-          ).strip()
-          if actual_head != head_sha:
-              print(f"ERROR: candidate checkout HEAD {actual_head} != expected {head_sha}", file=sys.stderr)
-              sys.exit(3)
+          candidate = Path("candidate-repo").resolve()
+
+          def verify_checkout():
+              try:
+                  actual_head = git_rev_parse(candidate, "HEAD")
+                  if actual_head != head_sha:
+                      raise GuardError(f"candidate checkout HEAD {actual_head} != expected {head_sha}")
+                  assert_clean_worktree_for_check(candidate)
+              except GuardError as exc:
+                  print(f"ERROR: {exc}", file=sys.stderr)
+                  sys.exit(exc.exit_code)
+
+          verify_checkout()
 
           # Recompute with trusted default-branch tooling before executing candidate checks.
           algorithm = (os.environ.get("TREE_HASH_ALGORITHM") or "").strip()
@@ -364,10 +391,7 @@ jobs:
               print(f"ERROR: unsupported tree hash algorithm {algorithm!r}", file=sys.stderr)
               sys.exit(3)
           if legacy_rollout_fallback:
-              sys.path.insert(0, "trusted-tools/tools")
-              from autoloop.guard import compute_code_tree_sha256
-
-              computed_tree_sha = compute_code_tree_sha256(Path("candidate-repo"), head_sha, run_id=run_id)
+              computed_tree_sha = compute_code_tree_sha256(candidate, head_sha, run_id=run_id)
           else:
               hash_cmd = [
                   sys.executable,
@@ -418,9 +442,11 @@ jobs:
           }
           for cmd in shard_item.get("checks") or []:
               print(f"Running frozen shard check [{target_sid}]: {cmd}")
-              subprocess.run(cmd, shell=True, cwd="candidate-repo", env=child_env, check=True)
+              subprocess.run(cmd, shell=True, cwd=candidate, env=child_env, check=True)
 
-          out_dir = Path("/tmp/autoloop-shard-att")
+          verify_checkout()
+
+          out_dir = Path(os.environ["RUNNER_TEMP"]) / "autoloop-shard-att"
           out_dir.mkdir(parents=True, exist_ok=True)
           (out_dir / f"shard-{shard_key}.json").write_text(
               json.dumps({"shard_id": target_sid, "code_tree_sha256": computed_tree_sha}, sort_keys=True),
@@ -432,7 +458,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: autoloop-shard-att-${{ matrix.shard.shard_key }}
-          path: /tmp/autoloop-shard-att/shard-${{ matrix.shard.shard_key }}.json
+          path: ${{ runner.temp }}/autoloop-shard-att/shard-${{ matrix.shard.shard_key }}.json
           retention-days: 1
           if-no-files-found: error
 

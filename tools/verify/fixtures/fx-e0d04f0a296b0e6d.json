@@ -1,0 +1,45 @@
+{
+  "case_id": "fx-e0d04f0a296b0e6d",
+  "drawn": [
+    {
+      "customer": "Customer-0",
+      "items": [
+        {
+          "discount_amount": "0.00",
+          "item_code": "ITEM-0",
+          "qty": "1.000",
+          "rate": "0.00",
+          "uom": "Nos"
+        },
+        {
+          "discount_amount": "0.00",
+          "item_code": "ITEM-0",
+          "qty": "1.001",
+          "rate": "0.01",
+          "uom": "Nos"
+        },
+        {
+          "discount_amount": "0.00",
+          "item_code": "ITEM-0",
+          "qty": "1.000",
+          "rate": "0.00",
+          "uom": "Nos"
+        },
+        {
+          "discount_amount": "0.00",
+          "item_code": "ITEM-0",
+          "qty": "1.001",
+          "rate": "0.01",
+          "uom": "Nos"
+        }
+      ],
+      "override_rate": false,
+      "payment_mode": "Cash",
+      "price_list": "Price-0",
+      "warehouse": "Shop-0"
+    }
+  ],
+  "law_id": "erpnext.idempotency_payload_completeness",
+  "law_version": 2,
+  "note": "proposed by verify run"
+}

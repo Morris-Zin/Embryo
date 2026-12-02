@@ -24,6 +24,8 @@ compose=(docker compose --project-name khitmee-verify --env-file "$state/compose
   --timeout-s 9000 --json sites/.verify/verdict.json
 ```
 
+The ERPNext PR and nightly tiers require `erpnext.complete_query_differential.live`. A diagnostic about the missing `erpnext.bench` world means the launcher needs the bench's Python interpreter and `KHITMEE_VERIFY_BENCH_SITE`. Use `--tier edit` for offline verification.
+
 The maintained parity CLI can connect to this site from inside the isolated service. Its verification cases target the separate perf dataset, including `Shop 1` and `Dist Hub 1`.
 
 ```bash

@@ -15,6 +15,7 @@ from hypothesis import strategies as st
 
 from verify.kernel.canaries import Canary, CanaryCorpus, run_canaries
 from verify.kernel.codec import encode
+from verify.kernel.context import LawViolation
 from verify.kernel.model import (
 	KernelError,
 	LawKind,
@@ -49,7 +50,7 @@ class FakeContext:
 	def check(self, condition, message=""):
 		self._checks += 1
 		if not condition:
-			raise AssertionError(message)
+			raise LawViolation(message)
 
 	def check_equal(self, actual, expected, message=""):
 		self.check(actual == expected, message or f"{actual!r} != {expected!r}")
@@ -190,18 +191,19 @@ class RunnerTests(unittest.TestCase):
 		)
 		self.assertEqual(json.loads(result.detail), {"drawn": [0], "law_id": "law.fail"})
 
-	def test_exception_in_law_is_a_failure(self):
+	def test_exception_in_law_is_an_error_without_a_counterexample(self):
 		def law(ctx):
 			ctx.draw(st.integers(min_value=1, max_value=1))
 			raise RuntimeError("broken law")
 
 		result = run_spec(spec_for("law.exception", law))
 
-		self.assertEqual(result.outcome, Outcome.FAIL)
-		self.assertEqual(json.loads(result.counterexample), [1])
+		self.assertEqual(result.outcome, Outcome.ERROR)
+		self.assertIn("RuntimeError: broken law", result.detail)
+		self.assertIsNone(result.counterexample)
 		self.assertIsNone(result.replay)
 
-	def test_kernel_error_raised_by_law_body_is_a_failure(self):
+	def test_kernel_error_raised_by_law_body_is_an_error(self):
 		def law(ctx):
 			raise KernelError("operation under test rejected its inputs")
 
@@ -210,7 +212,59 @@ class RunnerTests(unittest.TestCase):
 		for fixtures in ((), (fixture,)):
 			with self.subTest(fixtures=fixtures):
 				result = run_law(spec, FakeWorld, tier=Tier.EDIT, max_examples=1, fixtures=fixtures)
-				self.assertEqual(result.outcome, Outcome.FAIL)
+				self.assertEqual(result.outcome, Outcome.ERROR)
+				self.assertIn("KernelError: operation under test rejected its inputs", result.detail)
+
+	def test_observed_violation_cannot_be_swallowed_or_reclassified(self):
+		for reaction in ("return", "reject", "cleanup error"):
+			def law(ctx):
+				value = ctx.draw(st.booleans())
+				ctx.cover("representative")
+				try:
+					ctx.check_equal(value, False)
+				except AssertionError:
+					if reaction == "reject":
+						ctx.reject("misclassified failed check")
+					if reaction == "cleanup error":
+						raise RuntimeError("cleanup failed")
+
+			spec = spec_for("law.violation", law, required_classes=frozenset({"representative"}))
+			fixture = FakeFixture("fx-violation", spec.id, 1, (True,))
+			for fixtures in ((), (fixture,)):
+				with self.subTest(reaction=reaction, fixtures=fixtures):
+					result = run_law(spec, FakeWorld, tier=Tier.EDIT, max_examples=2, fixtures=fixtures)
+					self.assertEqual(result.outcome, Outcome.FAIL)
+					self.assertEqual(json.loads(result.detail), {"law_id": spec.id, "drawn": [True]})
+
+	def test_non_boolean_check_cannot_be_swallowed_or_counted(self):
+		def law(ctx):
+			try:
+				ctx.check(lambda: False)
+			except Exception:
+				pass
+			ctx.check(True)
+
+		result = run_law(spec_for("law.non-boolean", law), FakeWorld, tier=Tier.EDIT, max_examples=1)
+
+		self.assertEqual(result.outcome, Outcome.ERROR)
+		self.assertIn("check condition must be a bool", result.detail)
+
+	def test_equality_error_cannot_be_swallowed(self):
+		class BrokenComparison:
+			def __eq__(self, other):
+				raise RuntimeError("comparison failed")
+
+		def law(ctx):
+			try:
+				ctx.check_equal(BrokenComparison(), 2)
+			except Exception:
+				pass
+			ctx.check(True)
+
+		result = run_law(spec_for("law.comparison", law), FakeWorld, tier=Tier.EDIT, max_examples=1)
+
+		self.assertEqual(result.outcome, Outcome.ERROR)
+		self.assertIn("context equality check: comparison failed", result.detail)
 
 	def test_draw_encoding_error_cannot_kill_a_canary(self):
 		def law(ctx):
@@ -504,7 +558,7 @@ class RunnerTests(unittest.TestCase):
 			ctx.check(True)
 
 		def failing(ctx):
-			raise RuntimeError("bad")
+			ctx.check(False, "bad")
 
 		specs = {
 			"z.pass": spec_for("z.pass", passing, world="good"),

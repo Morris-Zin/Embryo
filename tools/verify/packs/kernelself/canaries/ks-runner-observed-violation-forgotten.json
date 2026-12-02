@@ -1,0 +1,8 @@
+{
+  "case_id": "ks-runner-observed-violation-forgotten",
+  "law_ids": [
+    "kernel.runner_evidence_classification"
+  ],
+  "world": "kernelself.runner-observed-violation-forgotten",
+  "description": "The runner discards a predicate violation after the law catches it."
+}
