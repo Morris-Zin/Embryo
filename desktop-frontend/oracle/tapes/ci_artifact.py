@@ -14,7 +14,7 @@ import time
 from urllib.parse import urlencode
 
 from ratchet import FORMAT
-from tape import Store
+from tape import Store, canonical_json, digest
 
 COMMITTED_CORPUS = Path("desktop-frontend/oracle/tapes/corpus")
 COMMITTED_CORPUS_PATH = COMMITTED_CORPUS.as_posix()
@@ -135,6 +135,10 @@ def corpus_digest_current(repo, out):
     oracle = manifest_oracle(out)
     if oracle is None:
         return False
+    marker = out / "manifest.sha256"
+    if marker.is_file() and marker.read_text(encoding="ascii").strip() != digest(canonical_json(Store(out).manifest())):
+        print("Oracle tape manifest differs from its committed SHA-256.", file=sys.stderr)
+        return False
     if oracle != expected_oracle(repo, oracle):
         print(
             "Oracle tape digest is stale: corpus has "
@@ -146,19 +150,21 @@ def corpus_digest_current(repo, out):
     return True
 
 
-def corpus(repo, out, branch, base_revision=None):
-    runs = workflow_runs(repo, "desktop-oracle-tapes.yml", branch=branch, status="completed", per_page=30)
+def freshness(repo, out, branch):
+    runs = workflow_runs(repo, "desktop-oracle-tape-freshness.yml", branch=branch, status="success", per_page=30)
     for run in runs:
-        if run["event"] in ("schedule", "workflow_dispatch") and run["head_repository"]["full_name"] == repo:
+        if (run["event"] in ("schedule", "workflow_dispatch") and run["head_branch"] == branch
+                and run["conclusion"] == "success" and run["head_repository"]["full_name"] == repo):
             if download(repo, run["id"], "synthetic-oracle-tapes", out):
                 return True
-    return export_committed_corpus(base_revision, out)
+    return copy_committed_corpus(out)
 
 
 def baseline(repo, out, branch, head, corpus=None):
     oracle = variable_oracle(repo) if corpus is None else manifest_oracle(corpus)
     if corpus is not None and oracle is None:
         return False
+    corpus_digest = digest(canonical_json(Store(corpus).manifest())) if corpus is not None else None
     runs = workflow_runs(repo, "desktop-oracle-tapes.yml", branch=branch, head_sha=head,
                          event="push", status="completed", per_page=12)
     for run in runs:
@@ -168,14 +174,13 @@ def baseline(repo, out, branch, head, corpus=None):
         if download(repo, run["id"], "oracle-tape-baseline", out):
             result = json.loads((out / "baseline.json").read_bytes())
             if (result["format"] == FORMAT and result["revision"] == head
-                    and (oracle is None or result["oracle"] == oracle)):
+                    and (oracle is None or result["oracle"] == oracle)
+                    and (corpus_digest is None or result.get("corpus_digest") == corpus_digest)):
                 return True
     return False
 
 
 def desktop(repo, out, head, base, pull_request, wait):
-    if not Path(".github/workflows/desktop-build.yml").is_file():
-        return False
     event, profile = ("pull_request", "verify") if pull_request else ("push", "release")
     deadline = time.monotonic() + wait
     while True:
@@ -199,7 +204,7 @@ def desktop(repo, out, head, base, pull_request, wait):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=("corpus", "desktop", "baseline"))
+    parser.add_argument("kind", choices=("corpus", "freshness", "desktop", "baseline"))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--branch")
     parser.add_argument("--default-branch")
@@ -210,11 +215,15 @@ def main():
     parser.add_argument("--pr")
     parser.add_argument("--wait", type=int, default=0)
     args = parser.parse_args()
+    if args.kind == "corpus" and not args.base_revision:
+        parser.error("Committed replay requires --base-revision")
     repo = os.environ["GITHUB_REPOSITORY"]
     branch = args.branch or args.default_branch
     try:
         if args.kind == "corpus":
-            found = corpus(repo, args.out, branch, args.base_revision)
+            found = export_committed_corpus(args.base_revision, args.out)
+        elif args.kind == "freshness":
+            found = freshness(repo, args.out, branch)
         elif args.kind == "baseline":
             found = baseline(repo, args.out, branch, args.head, args.corpus)
         else:

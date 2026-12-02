@@ -71,17 +71,27 @@ For a single-step HTTP probe, use `replay_server.py --corpus DIR --scenario NAME
 
 ## CI and freshness
 
-PRs run the impact-selected replay. Pushes to the desktop integration branch and
-main select the whole matrix and publish a revision-keyed baseline artifact.
+PRs freeze the impacted scenario IDs from the exact base inventory and also
+replay new candidate IDs. Every selected ID needs one result. A rename counts
+as a removal and an addition. A no-impact plan still validates the base
+revision, oracle, and corpus digest. To retire a scenario, first land an
+owner-reviewed `desktop-frontend/oracle/tapes/tape-removals.json` entry keyed
+by scenario ID with a `reason` and `scenario_hash` (the canonical scenario
+SHA-256 in its tape). A later PR can remove that definition and the ratchet
+prints the approved reason. The deletion PR cannot approve its own removal.
+
+Pushes to the desktop integration branch and main select the whole matrix and
+publish a revision-keyed baseline artifact.
 The PR gate fails when a base PASS becomes FAIL or BLOCKED, or when a scenario
 adds an unmatched write occurrence. It prints improvements. If the exact base
-artifact is unavailable, the job replays the base executable with the current
-harness and corpus. The offline gate looks for a complete freshness artifact on
-the pull request's base branch (or the pushed branch). If none exists, it uses
-`desktop-frontend/oracle/tapes/corpus/`; for a pull request that corpus is
-exported from the exact base revision rather than relying on the PR branch to
-contain it. Manifest validation checks the schema and oracle digest before the
-corpus is trusted. The manifest's oracle tuple is the replay source of truth.
+artifact is unavailable, the job replays the base executable using its own
+scenario definitions with the current harness and corpus. The offline gate
+exports `desktop-frontend/oracle/tapes/corpus/` from the exact PR base SHA
+or pushed SHA. The owner reviews the synthetic site provenance and commits
+the corpus and `manifest.sha256` to main before the first desktop integration
+PR. The bootstrap PR verifies the complete scenario inventory and hashes all
+referenced content. Baseline reuse requires the base SHA, oracle tuple, corpus
+digest, and result format to agree.
 Repository variables `KHITMEE_ORACLE_ERPNEXT_VERSION`,
 `KHITMEE_ORACLE_FRAPPE_VERSION`, and `KHITMEE_ORACLE_SITE_SHA256` are optional
 overrides. A mismatch, corrupt manifest, or invalid manifest digest fails with a
@@ -102,10 +112,12 @@ environment. Reserve that oracle for the freshness job.
 The job records when versions, the seeded snapshot, or scenario definitions
 change or a tape lacks the native read section. Account Tree recording waits for
 a visible tree node and tracks unfinished account balances and session wizard
-requests as background traffic. The job reports changed tape sections, republishes the complete synthetic
-baseline for offline CI, and runs the existing live web/native differential
-nightly. If neither a complete freshness artifact nor a committed corpus is
-available, the offline job fails with a setup error.
+requests as background traffic. The job reports changed tape sections,
+publishes the synthetic corpus for owner review, and runs the live web/native
+differential nightly. To adopt a refreshed recording for PR replay, review
+its synthetic data and commit the corpus with the SHA-256 of its canonical
+manifest JSON in `manifest.sha256`. A missing base corpus fails with a setup
+error.
 
 ```powershell
 python -m unittest discover -s desktop-frontend/oracle/tapes -p "test_*.py"

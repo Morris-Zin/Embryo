@@ -13,9 +13,9 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from impact import APP, select_scenarios
+from impact import APP, plan_impact, select_scenarios
 from record import LONG_ORACLE_REQUEST_MS, Traffic, optimized_png, prepare_fixture, retry_busy_request
-from ratchet import FORMAT, compare
+from ratchet import FORMAT, check_identity, compare, main as ratchet_main, read_evidence
 from replay import SCENARIO_DIRS, load_scenarios, request_diff, scenario_archetype
 from native_extra import NativeExtraRecorder, substitute_fixture
 from replay_server import Replay, serve
@@ -336,6 +336,27 @@ class ReplayTests(unittest.TestCase):
         self.assertTrue(diff["passed"])
         self.assertEqual((diff["missing"], diff["extra"], diff["unmatched"]), ([], [], []))
 
+    def test_identical_resource_get_sees_the_matched_save(self):
+        read = request_key("GET", "/api/resource/Item/X")
+        write = request_key("POST", "/api/method/frappe.desk.form.save.savedocs")
+        draft = {"doctype": "Item", "name": "X", "description": "draft"}
+        saved = {**draft, "description": "saved"}
+        replay = Replay(self.store, {"bootstrap": [], "steps": [
+            {"traffic": [{"request": read, "response": self.response(data=draft)}]},
+            {"traffic": [{"request": write, "response": self.response(docs=[saved])}]},
+            {"traffic": []},
+        ]})
+        replay.begin(0)
+        self.assertEqual(json.loads(replay.dispatch(read)[2])["data"], draft)
+        self.assertEqual(replay.dispatch(write)[0], 404)
+        self.assertEqual(json.loads(replay.dispatch(read)[2])["data"], draft)
+        replay.begin(1)
+        self.assertEqual(replay.dispatch(write)[0], 200)
+        self.assertEqual(json.loads(replay.dispatch(read)[2])["data"], saved)
+        replay.begin(2)
+        self.assertEqual(json.loads(replay.dispatch(read)[2])["data"], saved)
+        self.assertEqual(replay.requests(2)[-1]["match"], "write_readback")
+
     def test_hybrid_read_is_cached_and_cannot_satisfy_a_write(self):
         read = request_key("POST", "/api/method/frappe.client.get_list")
         write = request_key("POST", "/api/method/frappe.client.delete")
@@ -532,27 +553,29 @@ class CorpusArtifactTests(unittest.TestCase):
             self.assertEqual(Store(out).manifest()["oracle"], oracle)
             self.assertTrue((out / "tapes" / ("b" * 64 + ".json")).is_file())
 
-    def test_corpus_uses_base_branch_then_committed_base_fallback(self):
+    def test_freshness_uses_committed_corpus_if_no_successful_run_exists(self):
         with TemporaryDirectory() as scratch:
             out = Path(scratch) / "out"
             with (patch.object(ci_artifact, "workflow_runs", return_value=[]) as runs,
-                  patch.object(ci_artifact, "export_committed_corpus", return_value=True) as export):
-                self.assertTrue(ci_artifact.corpus("example/repo", out, "feat/desktop-polish", "base-sha"))
+                  patch.object(ci_artifact, "copy_committed_corpus", return_value=True) as copy):
+                self.assertTrue(ci_artifact.freshness("example/repo", out, "main"))
             runs.assert_called_once_with(
-                "example/repo", "desktop-oracle-tapes.yml", branch="feat/desktop-polish",
-                status="completed", per_page=30,
+                "example/repo", "desktop-oracle-tape-freshness.yml", branch="main",
+                status="success", per_page=30,
             )
-            export.assert_called_once_with("base-sha", out)
+            copy.assert_called_once_with(out)
 
-    def test_published_base_branch_corpus_is_preferred(self):
-        run = {"id": 7, "event": "schedule", "head_repository": {"full_name": "example/repo"}}
+    def test_freshness_restores_only_default_branch_recordings(self):
+        run = {"id": 7, "event": "schedule", "head_branch": "main", "conclusion": "success",
+               "head_repository": {"full_name": "example/repo"}}
         with TemporaryDirectory() as scratch:
             out = Path(scratch) / "out"
-            with (patch.object(ci_artifact, "workflow_runs", return_value=[run]),
-                  patch.object(ci_artifact, "download", return_value=True),
-                  patch.object(ci_artifact, "export_committed_corpus") as export):
-                self.assertTrue(ci_artifact.corpus("example/repo", out, "feat/desktop-polish", "base-sha"))
-            export.assert_not_called()
+            with (patch.object(ci_artifact, "workflow_runs", return_value=[{**run, "id": 6, "event": "pull_request"}, run]),
+                  patch.object(ci_artifact, "download", return_value=True) as download,
+                  patch.object(ci_artifact, "copy_committed_corpus") as copy):
+                self.assertTrue(ci_artifact.freshness("example/repo", out, "main"))
+            download.assert_called_once_with("example/repo", 7, "synthetic-oracle-tapes", out)
+            copy.assert_not_called()
 
     def test_exact_baseline_must_match_the_corpus_oracle(self):
         with TemporaryDirectory() as scratch:
@@ -571,7 +594,9 @@ class CorpusArtifactTests(unittest.TestCase):
                     out.mkdir(parents=True, exist_ok=True)
                     (out / "baseline.json").write_text(json.dumps({
                         "format": FORMAT, "revision": "base-sha",
-                        "oracle": {**oracle, "site": site}, "scenarios": {},
+                        "oracle": {**oracle, "site": site},
+                        "corpus_digest": digest(canonical_json(Store(corpus).manifest())),
+                        "scenarios": {},
                     }), encoding="utf-8")
                     return True
 
@@ -670,10 +695,74 @@ class RatchetTests(unittest.TestCase):
         head = {"scenarios": {"fixed": result("PASS"), "broken": result("BLOCKED"),
                               "known": result("FAIL", request, request), "old": result("FAIL", request),
                               "new": result("FAIL")}}
-        regressions, improvements = compare(base, head)
+        selection = {"expected": list(base["scenarios"]), "added": ["new"], "removals": {}}
+        regressions, improvements = compare(base, head, selection)
         self.assertEqual(regressions, ["broken: PASS → BLOCKED",
                                        "known: 1 new unmatched POST /api/method/save"])
         self.assertEqual(improvements, ["fixed: FAIL → PASS"])
+
+    def setUp(self):
+        self.sale = {"name": "sale", "steps": [{"action": "open_route", "route": "/app/sales-invoice"}]}
+        self.other = {"name": "other", "steps": []}
+        self.inventory = {"sale": self.sale, "other": self.other}
+        self.result = {"status": "PASS", "unmatched_writes": []}
+        self.base = {"format": FORMAT, "revision": "base", "oracle": {"site": "site"},
+                     "corpus_digest": "corpus", "scenarios": {"sale": self.result, "other": self.result}}
+
+    def selection(self, head, paths=(), approvals=None):
+        return plan_impact("base", self.inventory, head, paths, scenario_archetype, approvals or {})
+
+    def test_deleted_scenario_fails_even_if_not_reported(self):
+        selection = self.selection({"other": self.other}, ["desktop-frontend/e2e/scenarios/sale.json"])
+        self.assertEqual(selection["expected"], ["sale"])
+        for status in ("PASS", "FAIL"):
+            self.base["scenarios"]["sale"] = {**self.result, "status": status}
+            regressions, _ = compare(self.base, {"scenarios": {}}, selection)
+            self.assertEqual(regressions, ["sale: missing candidate result (deleted or not replayed)"])
+
+    def test_rename_requires_evidence_for_the_original_id(self):
+        selection = self.selection({"other": self.other, "renamed": {**self.sale, "name": "renamed"}})
+        self.assertEqual(selection["expected"], ["sale"])
+        self.assertEqual(selection["added"], ["renamed"])
+        regressions, _ = compare(self.base, {"scenarios": {"renamed": self.result}}, selection)
+        self.assertEqual(regressions, ["sale: missing candidate result (deleted or not replayed)"])
+
+    def test_empty_inventory_cannot_produce_a_no_impact_plan(self):
+        with self.assertRaisesRegex(ValueError, "inventories must both be nonempty"):
+            self.selection({})
+
+    def test_removal_requires_a_reason_bound_to_the_base_definition(self):
+        head = {"other": self.other}
+        record = {"scenario_hash": digest(canonical_json(self.sale)), "reason": "Legacy route retired"}
+        selection = self.selection(head, approvals={"sale": record})
+        self.assertEqual(selection["removals"], {"sale": "Legacy route retired"})
+        self.assertEqual(compare(self.base, {"scenarios": {}}, selection), ([], []))
+        self.assertFalse(self.selection(head, approvals={"sale": {**record, "scenario_hash": "old"}})["removals"])
+
+    def test_verified_no_impact_still_checks_baseline_identity(self):
+        selection = self.selection(self.inventory, ["docs/architecture.md"])
+        self.assertIs(selection["no_impact"], True)
+        scratch = Path(self.enterContext(TemporaryDirectory()))
+        report, baseline, plan = (scratch / name for name in ("report.json", "baseline.json", "plan.json"))
+        report.write_bytes(canonical_json({**self.base, "scenarios": {}}))
+        baseline.write_bytes(canonical_json(self.base))
+        plan.write_bytes(canonical_json(selection))
+        args = ["ratchet", "--report", str(report), "--revision", "head", "--baseline", str(baseline),
+                "--base-revision", "base", "--selection", str(plan)]
+        with patch("sys.argv", args):
+            self.assertEqual(ratchet_main(), 0)
+            baseline.write_bytes(canonical_json({**self.base, "revision": "wrong"}))
+            with self.assertRaises(SystemExit), redirect_stderr(StringIO()) as errors:
+                ratchet_main()
+            self.assertIn("Baseline revision", errors.getvalue())
+        with self.assertRaisesRegex(ValueError, "corpus differs"):
+            check_identity(self.base, {**self.base, "corpus_digest": "different"}, "base")
+
+    def test_duplicate_result_ids_are_rejected(self):
+        report = Path(self.enterContext(TemporaryDirectory())) / "report.json"
+        report.write_text('{"scenarios":{"sale":{},"sale":{}}}', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Duplicate evidence key: sale"):
+            read_evidence(report)
 
 
 class ImpactTests(unittest.TestCase):

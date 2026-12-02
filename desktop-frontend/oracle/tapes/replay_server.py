@@ -44,6 +44,7 @@ class Replay:
         self.active = {}
         self.reads = {}
         self.documents = {}
+        self.written_documents = {}
         self.comments = {}
         self.record_miss = record_miss
         self.extra = {
@@ -70,7 +71,7 @@ class Replay:
                     key = canonical_json(match_key(row["request"], self.fixture_id))
                     self.active[key].append(row["response"])
                     if row["request"]["path"] == GETDOC and row["response"]["status"] == 200:
-                        self.remember_documents(self.store.read("http", row["response"]["body"]))
+                        self.remember_documents(self.store.read("http", row["response"]["body"]), self.documents)
 
     def idle(self, seconds=0.18, timeout=2):
         deadline = time.monotonic() + timeout
@@ -92,12 +93,16 @@ class Replay:
             self.last_request = time.monotonic()
             response = None
             is_read = read_request(key)
-            if (self.bootstrap_enabled or is_read) and identity in self.bootstrap:
+            written = self.written_documents.get(key["path"]) if is_read else None
+            if (self.bootstrap_enabled or is_read) and written is None and identity in self.bootstrap:
                 response, match = self.bootstrap[identity], "bootstrap"
             elif self.active.get(identity):
                 response, match = self.active[identity].popleft(), "step"
                 if is_read:
                     self.reads[identity] = response
+            elif written is not None:
+                self.log.append({"step": self.step, "request": key, "match": "write_readback"})
+                return 200, {"content-type": "application/json"}, canonical_json({"data": written})
             elif is_read and identity in self.reads:
                 response, match = self.reads[identity], "repeated_read"
             elif is_read and (document := self.resource_document(key)) is not None:
@@ -138,7 +143,7 @@ class Replay:
     def apply_write(self, key, body):
         path, args = key["path"], key["args"]
         if path in {SAVEDOCS, CANCEL}:
-            self.remember_documents(body)
+            self.remember_documents(body, self.written_documents)
         elif path == ADD_COMMENT:
             comment = json.loads(body).get("message")
             if isinstance(comment, dict):
@@ -146,12 +151,14 @@ class Replay:
         elif path == DELETE_DOC and args.get("doctype") == "Comment":
             self.comments[args["name"]] = None
 
-    def remember_documents(self, body):
+    def remember_documents(self, body, documents):
         # Web getdoc and form writes return the document in a docs envelope.
         # Native fetches the same document through the resource endpoint.
         for doc in json.loads(body).get("docs", []):
             if doc.get("doctype") and doc.get("name") and not doc.get("__islocal"):
-                self.documents[doc["doctype"], normalize_fixture_suffix(doc["name"], self.fixture_id)] = doc
+                name = normalize_fixture_suffix(doc["name"], self.fixture_id)
+                path = "/api/resource/" + quote(doc["doctype"], safe="") + "/" + name
+                documents[path] = doc
 
     def project_read(self, key, body):
         path, args = key["path"], key["args"]
@@ -174,11 +181,7 @@ class Replay:
         path = key["path"]
         if path.startswith("/api/resource/Comment/"):
             return self.comments.get(path.removeprefix("/api/resource/Comment/"))
-        if path.startswith("/api/resource/"):
-            for (doctype, name), doc in self.documents.items():
-                if path == "/api/resource/" + quote(doctype, safe="") + "/" + name:
-                    return doc
-        return None
+        return self.documents.get(path)
 
 
 class ReplayHandler(BaseHTTPRequestHandler):
