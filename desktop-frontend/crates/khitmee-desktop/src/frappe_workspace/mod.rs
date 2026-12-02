@@ -2,7 +2,7 @@ pub mod controller;
 pub mod state;
 
 pub use controller::{
-    format_number_card_value_display, AwesomebarItemViewModel, NumberCardValueDisplay,
+    format_number_card_value_display, workspace_icon_key, AwesomebarItemViewModel, NumberCardValueDisplay,
     WorkspaceChartCardViewModel, WorkspaceController, WorkspaceLinkCardGroupViewModel,
     WorkspaceLinkEntryViewModel, WorkspaceNumberCardViewModel, WorkspaceShortcutViewModel,
     WorkspaceSidebarViewModel, WorkspaceViewSnapshot,
@@ -178,6 +178,15 @@ mod tests {
                 view: None
             }
         );
+    }
+
+    #[test]
+    fn workspace_icons_map_frappe_workspace_names_to_bundled_keys() {
+        assert_eq!(workspace_icon_key("home", "Home", ""), "home");
+        assert_eq!(workspace_icon_key("accounting", "Accounting", "Accounts"), "chart-column");
+        assert_eq!(workspace_icon_key("selling", "Selling", "Selling"), "shopping-cart");
+        assert_eq!(workspace_icon_key("stock", "Stock", "Stock"), "boxes");
+        assert_eq!(workspace_icon_key("", "Unknown Workspace", ""), "file-text");
     }
 
     #[test]

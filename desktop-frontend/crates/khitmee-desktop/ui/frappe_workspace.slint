@@ -1,5 +1,5 @@
 import "fonts/Inter-VariableFont.ttf";
-import { Design } from "theme.slint";
+import { Design, Theme } from "theme.slint";
 import { FrappeTokens } from "frappe.slint";
 
 // Native Frappe Login, Desk Workspace Home, and Ctrl+K Awesomebar Overlay.
@@ -16,6 +16,7 @@ export struct WorkspaceSidebarEntry {
     name: string,
     label: string,
     module: string,
+    icon: string,
     active: bool,
     indent: int,
 }
@@ -74,6 +75,38 @@ export struct AwesomebarItem {
     doctype: string,
     target: string,
     selected: bool,
+}
+
+export component WorkspaceIcon inherits Rectangle {
+    in property <string> icon: "file-text";
+    in property <color> foreground: Theme.text-muted;
+
+    width: 16px;
+    height: 16px;
+    accessible-role: none;
+
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.icon == "home" ? @image-url("icons/home.svg")
+            : root.icon == "chart" || root.icon == "chart-column" ? @image-url("icons/chart-column.svg")
+            : root.icon == "bar-chart" ? @image-url("icons/bar-chart-3.svg")
+            : root.icon == "clipboard-list" ? @image-url("icons/clipboard-list.svg")
+            : root.icon == "file-clock" ? @image-url("icons/file-clock.svg")
+            : root.icon == "package" ? @image-url("icons/package.svg")
+            : root.icon == "boxes" ? @image-url("icons/boxes.svg")
+            : root.icon == "receipt" ? @image-url("icons/receipt.svg")
+            : root.icon == "cart" || root.icon == "shopping-cart" ? @image-url("icons/shopping-cart.svg")
+            : root.icon == "users" ? @image-url("icons/users.svg")
+            : root.icon == "user" ? @image-url("icons/user.svg")
+            : root.icon == "warehouse" ? @image-url("icons/warehouse.svg")
+            : root.icon == "calendar" ? @image-url("icons/calendar.svg")
+            : root.icon == "settings" ? @image-url("icons/settings.svg")
+            : root.icon == "info" ? @image-url("icons/info.svg")
+            : root.icon == "check" ? @image-url("icons/check.svg")
+            : @image-url("icons/file-text.svg");
+        colorize: root.foreground;
+    }
 }
 
 component WorkspaceTextInput inherits Rectangle {
@@ -451,18 +484,18 @@ export component FrappeWorkspaceView inherits Rectangle {
 
                 TouchArea { clicked => { root.workspace-selected(item.name); } }
 
-                Rectangle {
+                WorkspaceIcon {
                     x: 10px;
-                    y: 11px;
-                    width: 8px;
-                    height: 8px;
-                    border-radius: 4px;
-                    background: item.active ? FrappeTokens.brand : Design.line-strong;
+                    y: 7px;
+                    width: 16px;
+                    height: 16px;
+                    icon: item.icon;
+                    foreground: item.active ? Theme.primary : Theme.text-muted;
                 }
 
                 Text {
-                    x: 26px;
-                    width: parent.width - 34px;
+                    x: 34px;
+                    width: parent.width - 42px;
                     height: parent.height;
                     text: item.label;
                     color: item.active ? FrappeTokens.text-strong : FrappeTokens.text;

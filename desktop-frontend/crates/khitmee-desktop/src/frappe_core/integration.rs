@@ -794,6 +794,7 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
                 name: item.name.into(),
                 label: item.label.into(),
                 module: item.module.into(),
+                icon: item.icon.into(),
                 active: item.active,
                 indent: item.indent,
             })

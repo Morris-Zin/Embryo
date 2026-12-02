@@ -4,7 +4,7 @@
 // screens suppress their own dock/sidebar when hosted inside it.
 import { Design, Theme } from "theme.slint";
 import { FrappeTokens } from "frappe.slint";
-import { WorkspaceSidebarEntry } from "frappe_workspace.slint";
+import { WorkspaceSidebarEntry, WorkspaceIcon } from "frappe_workspace.slint";
 
 component ShellBarButton inherits Rectangle {
     in property <string> label;
@@ -54,6 +54,7 @@ export component AppShell inherits Rectangle {
     callback toggle-dark-mode();
 
     property <bool> user-menu-open: false;
+    property <int> sidebar-key-index: 0;
 
     out property <length> sidebar-width: root.sidebar-collapsed ? 0px : 260px;
     out property <length> content-x: root.sidebar-width;
@@ -91,36 +92,74 @@ export component AppShell inherits Rectangle {
             overflow: elide;
         }
 
-        Flickable {
+        sidebar-key-scope := FocusScope {
             x: 0px;
             y: 48px;
             width: 260px;
             height: parent.height - 48px - 76px;
-            content-height: max(self.height, root.sidebar-items.length * 30px + 8px);
-            interactive: true;
-            for item[index] in root.sidebar-items: Rectangle {
-                x: 8px;
-                y: 4px + index * 30px;
-                width: 244px;
-                height: 28px;
-                border-radius: 6px;
-                background: item.active ? FrappeTokens.surface : transparent;
-                border-width: item.active ? 1px : 0px;
-                border-color: FrappeTokens.border;
-                accessible-role: button;
-                accessible-label: item.label;
-                TouchArea { clicked => { root.sidebar-selected(index); } }
-                Text {
-                    x: 12px + item.indent * 14px;
-                    width: parent.width - 20px - item.indent * 14px;
+
+            key-pressed(event) => {
+                if (event.text == Key.UpArrow && root.sidebar-items.length > 0) {
+                    root.sidebar-key-index = max(0, root.sidebar-key-index - 1);
+                    accept
+                } else if (event.text == Key.DownArrow && root.sidebar-items.length > 0) {
+                    root.sidebar-key-index = min(root.sidebar-items.length - 1, root.sidebar-key-index + 1);
+                    accept
+                } else if ((event.text == Key.Return || event.text == " ") && root.sidebar-items.length > 0) {
+                    root.sidebar-selected(root.sidebar-key-index);
+                    accept
+                } else {
+                    reject
+                }
+            }
+
+            Flickable {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                content-height: max(self.height, root.sidebar-items.length * 30px + 8px);
+                interactive: true;
+                for item[index] in root.sidebar-items: Rectangle {
+                    x: 8px;
+                    y: 4px + index * 30px;
+                    width: 244px;
                     height: 28px;
-                    text: item.label;
-                    color: item.active ? FrappeTokens.text-strong : FrappeTokens.text;
-                    font-family: Design.font-family;
-                    font-size: 13px;
-                    font-weight: item.active ? 560 : 420;
-                    vertical-alignment: center;
-                    overflow: elide;
+                    border-radius: 6px;
+                    background: item.active ? FrappeTokens.surface : (row-touch.has-hover ? Design.surface-hover : transparent);
+                    border-width: item.active || (sidebar-key-scope.has-focus && index == root.sidebar-key-index) ? 1px : 0px;
+                    border-color: sidebar-key-scope.has-focus && index == root.sidebar-key-index ? Theme.focus-ring : FrappeTokens.border;
+                    accessible-role: button;
+                    accessible-label: item.label;
+                    accessible-item-selected: item.active;
+                    row-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.sidebar-key-index = index;
+                            sidebar-key-scope.focus();
+                            root.sidebar-selected(index);
+                        }
+                    }
+                    WorkspaceIcon {
+                        x: 12px + item.indent * 14px;
+                        y: 6px;
+                        width: 16px;
+                        height: 16px;
+                        icon: item.icon;
+                        foreground: item.active ? Theme.primary : FrappeTokens.text;
+                    }
+                    Text {
+                        x: 36px + item.indent * 14px;
+                        width: parent.width - 44px - item.indent * 14px;
+                        height: 28px;
+                        text: item.label;
+                        color: item.active ? FrappeTokens.text-strong : FrappeTokens.text;
+                        font-family: Design.font-family;
+                        font-size: 13px;
+                        font-weight: item.active ? 560 : 420;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
                 }
             }
         }

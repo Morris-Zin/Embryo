@@ -12,6 +12,7 @@ pub struct WorkspaceSidebarViewModel {
     pub name: String,
     pub label: String,
     pub module: String,
+    pub icon: String,
     pub active: bool,
     pub indent: i32,
 }
@@ -495,6 +496,7 @@ impl WorkspaceController {
                 name: item.name.clone(),
                 label: item.label.clone(),
                 module: item.module.clone(),
+                icon: workspace_icon_key(&item.icon, &item.label, &item.module),
                 active: item.name == self.workspace.active_workspace,
                 indent: if item.parent_page.is_empty() { 0 } else { 1 },
             })
@@ -593,6 +595,47 @@ impl WorkspaceController {
     }
 }
 
+
+
+pub fn workspace_icon_key(icon: &str, label: &str, module: &str) -> String {
+    let haystack = format!("{} {} {}", icon, label, module).to_ascii_lowercase();
+    let normalized = haystack.replace('_', "-");
+    let has = |needle: &str| normalized.contains(needle);
+    if has("home") || has("dashboard") {
+        "home"
+    } else if has("account") || has("finance") || has("ledger") {
+        "chart-column"
+    } else if has("selling") || has("sales") || has("crm") || has("pos") {
+        "shopping-cart"
+    } else if has("buying") || has("purchase") || has("invoice") || has("billing") {
+        "receipt"
+    } else if has("warehouse") {
+        "warehouse"
+    } else if has("stock") || has("inventory") {
+        "boxes"
+    } else if has("item") || has("product") {
+        "package"
+    } else if has("project") || has("task") {
+        "clipboard-list"
+    } else if has("hr") || has("human-resource") || has("payroll") || has("employee") || has("user") {
+        "users"
+    } else if has("quality") || has("check") {
+        "check"
+    } else if has("calendar") {
+        "calendar"
+    } else if has("setup") || has("setting") || has("tool") || has("customize") {
+        "settings"
+    } else if has("support") || has("help") || has("issue") {
+        "info"
+    } else if has("report") || has("analytics") {
+        "bar-chart"
+    } else if has("manufacturing") || has("production") || has("asset") {
+        "boxes"
+    } else {
+        "file-text"
+    }
+    .to_owned()
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NumberCardValueDisplay {
