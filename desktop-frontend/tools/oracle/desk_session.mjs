@@ -46,7 +46,11 @@ export function verifiedStorage(baseUrl) {
   const state = process.env.KHITMEE_VERIFY_EDGE_STORAGE;
   if (!state) return undefined;
   checkSessionOrigin(baseUrl);
-  return JSON.parse(state);
+  try {
+    return JSON.parse(state);
+  } catch {
+    throw new Error('web oracle storage state is malformed');
+  }
 }
 
 async function withRateLimitRetry(send) {

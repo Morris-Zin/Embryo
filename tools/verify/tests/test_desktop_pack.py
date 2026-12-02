@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import os
 import urllib.error
 import sys
@@ -41,6 +42,7 @@ from verify.packs.desktop.worlds import (
 	FakePerfRegressionWorld,
 	FakeVisualRegressionWorld,
 	LiveDesktopPairWorld,
+	ORACLE_DIR,
 	_desk_json,
 	_oracle_env,
 )
@@ -146,6 +148,20 @@ class DesktopPackSkeletonTests(unittest.TestCase):
 		self.assertTrue(Path(first.native.screenshot_path).exists())
 		self.assertIsNotNone(first.web.memory_bytes)
 		self.assertIsNotNone(first.native.cpu_percent)
+
+
+class DesktopNativeTelemetryTests(unittest.TestCase):
+	def test_repaint_evidence_rejects_gaps_and_keeps_positive_counts(self):
+		loader = importlib.util.spec_from_file_location("desktop_live_probe", ORACLE_DIR / "live_probe.py")
+		probe = importlib.util.module_from_spec(loader)
+		with mock.patch.object(sys, "path", [str(ORACLE_DIR), *sys.path]):
+			loader.loader.exec_module(probe)
+		complete = [(float(second), 0) for second in range(1, 62)]
+		self.assertEqual(probe.frame_evidence(complete, 0.5, 60.5)["repaints"], 0)
+		missing = complete[:29] + complete[30:]
+		self.assertIsNone(probe.frame_evidence(missing, 0.5, 60.5)["repaints"])
+		self.assertEqual(probe.frame_evidence([*missing, (31.1, 2)], 0.5, 60.5)["repaints"], 2)
+		self.assertIsNone(probe.frame_evidence([], 0.5, 60.5)["repaints"])
 
 
 class DesktopVisualLawTests(unittest.TestCase):

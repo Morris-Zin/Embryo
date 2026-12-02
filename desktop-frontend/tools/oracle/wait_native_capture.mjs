@@ -43,5 +43,6 @@ if (parts[0] === 'query-report') {
     element.accessibleRole === 'Button' && element.accessibleLabel === 'Run'), 'General Ledger Run button');
   await slint.click(run);
   await eventually(async () => (await slint.elements()).some((element) =>
-    element.accessibleRole === 'Button' && element.accessibleLabel === 'Run'), 'General Ledger completed run', 60000);
+    element.accessibleRole === 'Button' && element.accessibleLabel === 'Export CSV' &&
+    element.accessibleEnabled), 'General Ledger populated result', 60000);
 }

@@ -60,7 +60,7 @@ def frame_evidence(samples, start, end):
 	# Each Slint frame report counts renders over a trailing one-second window.
 	# Repaints between uncovered windows cannot be ruled out.
 	window = [(stamp, count) for stamp, count in samples if start + 1 <= stamp <= end]
-	count = sum(value for _, value in window)
+	count = max((value for _, value in window), default=0)
 	covering = [(stamp, value) for stamp, value in samples if start <= stamp <= end + 1]
 	complete = (
 		len(covering) >= 2 and covering[0][0] - 1 <= start and covering[-1][0] >= end
