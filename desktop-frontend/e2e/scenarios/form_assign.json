@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "name": "form_assign",
+  "steps": [
+    "open_route /app/item/{document}",
+    "route_is /app/item/{document}",
+    "title_contains {document}",
+    {
+      "assert": "server_state",
+      "check": {
+        "kind": "assignment",
+        "user": "Administrator"
+      },
+      "value": false
+    },
+    "assign_to Administrator",
+    {
+      "assert": "server_state",
+      "check": {
+        "kind": "assignment",
+        "user": "Administrator"
+      },
+      "value": true
+    },
+    "click_action Remove assignment",
+    {
+      "assert": "server_state",
+      "check": {
+        "kind": "assignment",
+        "user": "Administrator"
+      },
+      "value": false
+    }
+  ]
+}
