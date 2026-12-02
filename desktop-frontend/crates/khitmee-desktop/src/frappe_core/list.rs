@@ -1102,9 +1102,11 @@ pub(super) struct CachedListPage {
 }
 
 pub(super) struct ListGrid {
-    rows: Vec<FrappeListRow>,
-    cells: Vec<FrappeListCell>,
-    columns: usize,
+    page: std::sync::Arc<LoadedList>,
+    meta: serde_json::Value,
+    tz_offset: i64,
+    comment_icon: slint::Image,
+    like_icon: slint::Image,
 }
 
 pub(super) fn sync_list_window(app: &AppWindow, state: &PilotState) {
@@ -1115,11 +1117,12 @@ pub(super) fn sync_list_window(app: &AppWindow, state: &PilotState) {
         return;
     };
     let (first, size) = state.desk_loads.list_window.unwrap_or((0, 24));
-    let first = first.min(grid.rows.len().saturating_sub(size));
-    let end = (first + size).min(grid.rows.len());
-    app.set_frappe_list_row_count(grid.rows.len() as i32);
-    app.set_frappe_list_rows(slint_model(grid.rows[first..end].to_vec()));
-    app.set_frappe_list_cells(slint_model(grid.cells[first * grid.columns..end * grid.columns].to_vec()));
+    let count = grid.page.values.len();
+    let first = first.min(count.saturating_sub(size));
+    let (rows, cells) = project_list_window(grid, &state.sysdefaults, first, size);
+    app.set_frappe_list_row_count(count as i32);
+    app.set_frappe_list_rows(slint_model(rows));
+    app.set_frappe_list_cells(slint_model(cells));
 }
 
 enum BrowserData {
@@ -1136,6 +1139,10 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         return;
     }
     app.set_frappe_doctype_title(doctype.clone().into());
+    app.set_frappe_active_view("List".into());
+    if screen == 7 {
+        app.set_frappe_tree_title(format!("{doctype} Tree").into());
+    }
     app.set_frappe_list_error_message("".into());
     app.set_frappe_tree_loading(true);
     app.set_frappe_tree_error_message("".into());
@@ -1162,11 +1169,11 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         if let Some(meta) = metadata.as_ref().and_then(|payload| frappe_root_meta(payload, &doctype)) {
             if !state.desk_loads.rendered_list.as_ref().is_some_and(|rendered| rendered == &request) {
                 apply_browser_chrome(app, state, &doctype, &meta, boot.as_ref());
-                apply_frappe_list(app, state, &doctype, &meta, boot.as_ref(), &page);
+                apply_frappe_list(app, state, &doctype, &meta, boot.as_ref(), page.clone());
             }
             state.desk_loads.rendered_list = Some(request.clone());
             app.set_frappe_list_loading(false);
-            if loaded.elapsed() < std::time::Duration::from_secs(2) {
+            if loaded.elapsed() < std::time::Duration::from_secs(10) {
                 state.desk_loads.list.bump();
                 return;
             }
@@ -1221,15 +1228,18 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                             Some(previous) if *previous == list => previous,
                             _ => {
                                 apply_browser_chrome(app, state, &doctype, &meta, boot.as_ref());
-                                apply_frappe_list(app, state, &doctype, &meta, boot.as_ref(), &list);
-                                std::sync::Arc::new(list)
+                                let page = std::sync::Arc::new(list);
+                                apply_frappe_list(app, state, &doctype, &meta, boot.as_ref(), page.clone());
+                                page
                             }
                         };
                         state.desk_loads.rendered_list = Some(request.clone());
                         let pages = &mut state.desk_loads.list_pages;
                         pages.retain(|item| item.request != request);
                         if pages.len() >= 4 { pages.pop_front(); }
-                        pages.push_back(CachedListPage { request, page, loaded: std::time::Instant::now() });
+                        if page.values.len() <= 100 {
+                            pages.push_back(CachedListPage { request, page, loaded: std::time::Instant::now() });
+                        }
                     },
                 }
                 app.set_frappe_list_loading(false);
@@ -1402,7 +1412,7 @@ fn load_frappe_list(
         .and_then(|value| value.as_array())
         .cloned()
         .unwrap_or_default();
-    let values = payload
+    let mut values = payload
         .get("values")
         .and_then(|value| value.as_array())
         .cloned()
@@ -1487,7 +1497,18 @@ fn load_frappe_list(
             }
         }
     }
-    let total_count = client.document_count_raw(doctype, query_filters).ok();
+    // Desk requests a count separately. A short first page already establishes
+    // the count without another request.
+    let total_count = if values.len() < request.limit {
+        Some(values.len() as i64)
+    } else {
+        client.document_count_raw(doctype, query_filters).ok()
+    };
+    if let Some(name_pos) = keys.iter().position(|key| key.as_str() == Some("name")) {
+        values.retain(|row| row.get(name_pos).and_then(|value| value.as_str()).is_some_and(|name| !name.is_empty()));
+    } else {
+        values.clear();
+    }
     Ok(LoadedList { definition, list_js, keys, values, link_titles, base_filter_count, total_count })
 }
 
@@ -1555,9 +1576,9 @@ fn apply_frappe_list(
     doctype: &str,
     meta: &serde_json::Value,
     boot: Option<&serde_json::Value>,
-    list: &LoadedList,
+    list: std::sync::Arc<LoadedList>,
 ) {
-    let LoadedList { definition, list_js, keys, values, link_titles, base_filter_count, total_count } = list;
+    let LoadedList { definition, values, base_filter_count, total_count, .. } = list.as_ref();
     state.frappe_list_fields = definition.iter().map(|(name, ..)| name.clone()).collect();
     let columns = definition
         .iter()
@@ -1567,141 +1588,12 @@ fn apply_frappe_list(
             width: *width,
         })
         .collect::<Vec<_>>();
-    let mut rows = Vec::new();
-    let mut cells = Vec::new();
-    for row_values in values.iter() {
-        let Some(row_values) = row_values.as_array() else {
-            continue;
-        };
-        let key_index = |key: &str| {
-            keys.iter()
-                .position(|candidate| candidate.as_str() == Some(key))
-        };
-        let mut row_map = serde_json::Map::new();
-        for (index, key) in keys.iter().enumerate() {
-            if let (Some(key), Some(value)) = (key.as_str(), row_values.get(index)) {
-                row_map.insert(key.to_owned(), value.clone());
-            }
-        }
-        let row_document = serde_json::Value::Object(row_map);
-        let name = key_index("name")
-            .and_then(|index| row_values.get(index))
-            .and_then(|value| value.as_str())
-            .unwrap_or_default()
-            .to_owned();
-        if name.is_empty() {
-            continue;
-        }
-        let row_index = rows.len();
-        rows.push(FrappeListRow {
-            name: name.clone().into(),
-            y: row_index as f32 * 41.0,
-            status: String::new().into(),
-            modified_text: frappe_relative_time_short(key_index("modified").and_then(|index| row_values.get(index)), frappe_boot_tz_offset(boot)).into(),
-            comment_count: key_index("_comment_count")
-                .and_then(|index| row_values.get(index))
-                .and_then(|value| value.as_i64())
-                .unwrap_or(0)
-                .to_string()
-                .into(),
-            comment_icon: frappe_icon_image(state, "frappe", Some("message-circle")),
-            like_icon: frappe_icon_image(state, "frappe", Some("heart")),
-        });
-        for (column_index, (fieldname, _, numeric, _currency, _width)) in
-            definition.iter().enumerate()
-        {
-            let status_value = key_index("status")
-                .and_then(|index| row_values.get(index))
-                .and_then(|value| value.as_str())
-                .filter(|value| !value.trim().is_empty());
-            let value = if fieldname == "_status" {
-                if status_value.is_some() {
-                    key_index("status").and_then(|index| row_values.get(index))
-                } else {
-                    key_index("docstatus").and_then(|index| row_values.get(index))
-                }
-            } else {
-                key_index(fieldname).and_then(|index| row_values.get(index))
-            };
-            let cell_fieldtype = if fieldname == "_status" { String::new() } else { frappe_field_type_and_precision(&meta, fieldname).0 };
-            let mut cell = FrappeListCell {
-                row_index: row_index as i32,
-                column_index: column_index as i32,
-                text: if fieldname == "_status" {
-                    let explicit_status = key_index("status")
-                        .and_then(|index| row_values.get(index))
-                        .and_then(|value| value.as_str())
-                        .filter(|value| !value.trim().is_empty());
-                    if let Some(text) = explicit_status {
-                        text.into()
-                    } else if let Some(disabled) = key_index("disabled")
-                        .and_then(|index| row_values.get(index))
-                        .and_then(|value| value.as_i64())
-                    {
-                        if disabled != 0 { "Disabled".into() } else { "Enabled".into() }
-                    } else if let Some(enabled) = key_index("enabled")
-                        .and_then(|index| row_values.get(index))
-                        .and_then(|value| value.as_i64())
-                    {
-                        if enabled != 0 { "Enabled".into() } else { "Disabled".into() }
-                    } else {
-                        match key_index("docstatus")
-                            .and_then(|index| row_values.get(index))
-                            .and_then(|value| value.as_i64())
-                            .unwrap_or(0)
-                        {
-                            1 => "Submitted".into(),
-                            2 => "Cancelled".into(),
-                            _ => "Draft".into(),
-                        }
-                    }
-                } else {
-                    {
-                        let (typed_fieldtype, precision) = frappe_field_type_and_precision(&meta, fieldname);
-                        let currency_code = if typed_fieldtype == "Currency" {
-                            frappe_currency_code_for_field(&state.sysdefaults, &row_document, &meta, fieldname)
-                        } else {
-                            String::new()
-                        };
-                        if let Some(formatter) = list_js.formatters.get(fieldname) {
-                            frappe_execute_list_formatter(formatter, value, &row_document)
-                                .map(|formatted| frappe_compare_text(Some(&formatted)))
-                                .unwrap_or_default()
-                                .into()
-                        } else if typed_fieldtype == "Check" {
-                            "".into()
-                        } else if typed_fieldtype == "Link" {
-                            let raw = value.and_then(|entry| entry.as_str()).unwrap_or_default();
-                            if let Some(title) = link_titles.get(&(fieldname.clone(), raw.to_owned())) {
-                                title.clone().into()
-                            } else {
-                                frappe_list_scalar_text_with_type(value, &typed_fieldtype, precision, &currency_code, &state.sysdefaults).into()
-                            }
-                        } else {
-                            frappe_list_scalar_text_with_type(value, &typed_fieldtype, precision, &currency_code, &state.sysdefaults).into()
-                        }
-                    }
-                },
-                numeric: *numeric,
-                strong: column_index == 0,
-                pill: fieldname == "_status",
-                pill_theme: "".into(),
-                check: cell_fieldtype == "Check" && !list_js.formatters.contains_key(fieldname),
-                checked: cell_fieldtype == "Check" && frappe_boolish(value),
-            };
-            if cell_fieldtype == "Select" && !cell.text.trim().is_empty() {
-                cell.pill = true;
-            }
-            cell.pill_theme = frappe_list_indicator_theme(cell.text.as_str()).into();
-            cells.push(cell);
-        }
-    }
     let active_filter_count = *base_filter_count + state.frappe_filters.values().filter(|value| !value.trim().is_empty()).count();
     app.set_frappe_active_filter_count(active_filter_count as i32);
-    let total_count = total_count.unwrap_or(rows.len() as i64);
+    let total_count = total_count.unwrap_or(values.len() as i64);
     let total_text = if total_count > 1000 { "1,000+".to_owned() } else { total_count.to_string() };
-    app.set_frappe_count_text(format!("{} of {}", rows.len(), total_text).into());
-    app.set_frappe_show_load_more(rows.len() < total_count as usize);
+    app.set_frappe_count_text(format!("{} of {}", values.len(), total_text).into());
+    app.set_frappe_show_load_more(values.len() < total_count as usize);
     let mut filter_x = 296.0;
     let mut filter_y = 62.0;
     let mut filter_bottom: f32 = 84.0;
@@ -1764,9 +1656,7 @@ fn apply_frappe_list(
             column.width = column.width.clamp(50.0, 400.0);
         }
     }
-    state.desk_loads.list_grid = Some(ListGrid { rows, cells, columns: columns.len() });
     app.set_frappe_list_columns(slint_model(columns));
-    sync_list_window(app, state);
     app.set_frappe_filter_text(state.frappe_filter.clone().into());
     let sort_label = if state.frappe_sort_field.is_empty() {
         meta.get("sort_field")
@@ -1782,10 +1672,158 @@ fn apply_frappe_list(
     app.set_frappe_list_error_message("".into());
     app.set_frappe_list_empty_title(format!("No {doctype} yet").into());
     app.set_frappe_list_empty_description(format!("Create the first {doctype} document to see it here.").into());
+    state.desk_loads.list_grid = Some(ListGrid {
+        page: list,
+        meta: meta.clone(),
+        tz_offset: frappe_boot_tz_offset(boot),
+        comment_icon: frappe_icon_image(state, "frappe", Some("message-circle")),
+        like_icon: frappe_icon_image(state, "frappe", Some("heart")),
+    });
+    sync_list_window(app, state);
 }
 
 
 
+
+fn project_list_window(grid: &ListGrid, defaults: &crate::SysDefaults, first: usize, size: usize)
+    -> (Vec<FrappeListRow>, Vec<FrappeListCell>)
+{
+    let LoadedList { definition, list_js, keys, values, link_titles, .. } = grid.page.as_ref();
+    let meta = &grid.meta;
+    let mut rows = Vec::new();
+    let mut cells = Vec::new();
+    let key_positions: HashMap<_, _> = keys.iter().enumerate()
+        .filter_map(|(index, key)| Some((key.as_str()?, index))).collect();
+    let key_index = |key: &str| key_positions.get(key).copied();
+    let types = definition.iter().map(|(fieldname, ..)| {
+        frappe_field_type_and_precision(meta, fieldname)
+    }).collect::<Vec<_>>();
+    let needs_document = !list_js.formatters.is_empty() || types.iter().any(|(kind, _)| kind == "Currency");
+    for (row_index, row_values) in values.iter().enumerate().skip(first).take(size) {
+        let Some(row_values) = row_values.as_array() else {
+            continue;
+        };
+        let mut row_map = serde_json::Map::new();
+        if needs_document {
+            for (index, key) in keys.iter().enumerate() {
+                if let (Some(key), Some(value)) = (key.as_str(), row_values.get(index)) {
+                    row_map.insert(key.to_owned(), value.clone());
+                }
+            }
+        }
+        let row_document = serde_json::Value::Object(row_map);
+        let name = key_index("name")
+            .and_then(|index| row_values.get(index))
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        if name.is_empty() {
+            continue;
+        }
+        rows.push(FrappeListRow {
+            name: name.clone().into(),
+            y: row_index as f32 * 41.0,
+            status: String::new().into(),
+            modified_text: frappe_relative_time_short(key_index("modified").and_then(|index| row_values.get(index)), grid.tz_offset).into(),
+            comment_count: key_index("_comment_count")
+                .and_then(|index| row_values.get(index))
+                .and_then(|value| value.as_i64())
+                .unwrap_or(0)
+                .to_string()
+                .into(),
+            comment_icon: grid.comment_icon.clone(),
+            like_icon: grid.like_icon.clone(),
+        });
+        for (column_index, (fieldname, _, numeric, _currency, _width)) in
+            definition.iter().enumerate()
+        {
+            let status_value = key_index("status")
+                .and_then(|index| row_values.get(index))
+                .and_then(|value| value.as_str())
+                .filter(|value| !value.trim().is_empty());
+            let value = if fieldname == "_status" {
+                if status_value.is_some() {
+                    key_index("status").and_then(|index| row_values.get(index))
+                } else {
+                    key_index("docstatus").and_then(|index| row_values.get(index))
+                }
+            } else {
+                key_index(fieldname).and_then(|index| row_values.get(index))
+            };
+            let (cell_fieldtype, precision) = &types[column_index];
+            let mut cell = FrappeListCell {
+                row_index: row_index as i32,
+                column_index: column_index as i32,
+                text: if fieldname == "_status" {
+                    let explicit_status = key_index("status")
+                        .and_then(|index| row_values.get(index))
+                        .and_then(|value| value.as_str())
+                        .filter(|value| !value.trim().is_empty());
+                    if let Some(text) = explicit_status {
+                        text.into()
+                    } else if let Some(disabled) = key_index("disabled")
+                        .and_then(|index| row_values.get(index))
+                        .and_then(|value| value.as_i64())
+                    {
+                        if disabled != 0 { "Disabled".into() } else { "Enabled".into() }
+                    } else if let Some(enabled) = key_index("enabled")
+                        .and_then(|index| row_values.get(index))
+                        .and_then(|value| value.as_i64())
+                    {
+                        if enabled != 0 { "Enabled".into() } else { "Disabled".into() }
+                    } else {
+                        match key_index("docstatus")
+                            .and_then(|index| row_values.get(index))
+                            .and_then(|value| value.as_i64())
+                            .unwrap_or(0)
+                        {
+                            1 => "Submitted".into(),
+                            2 => "Cancelled".into(),
+                            _ => "Draft".into(),
+                        }
+                    }
+                } else {
+                    {
+                        let currency_code = if cell_fieldtype == "Currency" {
+                            frappe_currency_code_for_field(defaults, &row_document, meta, fieldname)
+                        } else {
+                            String::new()
+                        };
+                        if let Some(formatter) = list_js.formatters.get(fieldname) {
+                            frappe_execute_list_formatter(formatter, value, &row_document)
+                                .map(|formatted| frappe_compare_text(Some(&formatted)))
+                                .unwrap_or_default()
+                                .into()
+                        } else if cell_fieldtype == "Check" {
+                            "".into()
+                        } else if cell_fieldtype == "Link" {
+                            let raw = value.and_then(|entry| entry.as_str()).unwrap_or_default();
+                            if let Some(title) = link_titles.get(&(fieldname.clone(), raw.to_owned())) {
+                                title.clone().into()
+                            } else {
+                                frappe_list_scalar_text_with_type(value, cell_fieldtype, *precision, &currency_code, defaults).into()
+                            }
+                        } else {
+                            frappe_list_scalar_text_with_type(value, cell_fieldtype, *precision, &currency_code, defaults).into()
+                        }
+                    }
+                },
+                numeric: *numeric,
+                strong: column_index == 0,
+                pill: fieldname == "_status",
+                pill_theme: "".into(),
+                check: cell_fieldtype == "Check" && !list_js.formatters.contains_key(fieldname),
+                checked: cell_fieldtype == "Check" && frappe_boolish(value),
+            };
+            if cell_fieldtype == "Select" && !cell.text.trim().is_empty() {
+                cell.pill = true;
+            }
+            cell.pill_theme = frappe_list_indicator_theme(cell.text.as_str()).into();
+            cells.push(cell);
+        }
+    }
+    (rows, cells)
+}
 
 #[cfg(test)]
 mod list_format_tests {

@@ -44,25 +44,7 @@ pub struct SaleItem {
 
 impl ErpClient {
     pub fn login(base_url: &str, username: &str, password: &str) -> ErpResult<Self> {
-        let client = Client::builder().cookie_store(true).build()?;
-        let response = client
-            .post(format!(
-                "{}/api/method/login",
-                base_url.trim_end_matches('/')
-            ))
-            .json(&json!({"usr": username, "pwd": password}))
-            .send()?;
-        if !response.status().is_success() {
-            return Err(Box::new(ErpError(format!(
-                "ERP login failed with HTTP {}",
-                response.status()
-            ))));
-        }
         let base_url = base_url.trim_end_matches('/').to_owned();
-        // Frappe rotates/validates CSRF tokens in a browser-specific way. Reusing the
-        // first token as a static default header makes subsequent POSTs fail with
-        // CSRFTokenError; cookie-authenticated API calls are accepted without that
-        // stale header.
         let client = Client::builder().cookie_store(true).build()?;
         // Re-login through the CSRF-aware client so its cookie jar is authoritative for calls.
         let response = client

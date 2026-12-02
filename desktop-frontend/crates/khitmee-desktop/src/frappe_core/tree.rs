@@ -81,7 +81,7 @@ pub(crate) fn frappe_tree_children(
         .unwrap_or_default()
 }
 
-pub(super) struct TreeNode {
+pub(crate) struct TreeNode {
     value: String,
     title: String,
     depth: i32,
@@ -95,7 +95,7 @@ pub(super) struct LoadedTree {
     nodes: Vec<TreeNode>,
 }
 
-fn append_frappe_tree_nodes(
+pub(crate) fn append_frappe_tree_nodes(
     client: &ErpClient,
     method: &str,
     doctype: &str,

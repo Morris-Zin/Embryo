@@ -1098,6 +1098,13 @@ mod tests {
         assert_eq!(view.total_cells[0].text, "Total");
         assert_eq!(view.total_cells[1].text, "MMK 10,000.00");
 
+        let window = ctrl.project_view_window(1, 1);
+        assert_eq!(window.row_count, 3);
+        assert_eq!(window.rows.len(), 1);
+        assert_eq!(window.rows[0].row_index, 1);
+        assert_eq!(window.cells[0].text, "Bank");
+        assert_eq!(window.total_cells, view.total_cells);
+
         // Sort by Debit ascending: Cash (2000), Bank (3000), Assets (5000), Total stays pinned.
         ctrl.toggle_sort(1);
         let sorted = ctrl.project_view();

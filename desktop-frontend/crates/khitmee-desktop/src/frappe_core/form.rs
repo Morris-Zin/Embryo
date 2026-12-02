@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::env;
 use std::rc::Rc;
 
-fn load_timeline(client: &ErpClient, doctype: &str, document: &serde_json::Value, tz_offset: i64, boot: Option<&serde_json::Value>) -> Vec<(String, String)> {
+fn project_timeline(bundle: Option<&khitmee_erp::write_path::DocInfoBundle>, document: &serde_json::Value, tz_offset: i64, boot: Option<&serde_json::Value>) -> Vec<(String, String)> {
     let mut raw = Vec::<(String, String, String)>::new(); // Text, creation timestamp, removable Comment ID.
     let user = boot.and_then(|boot| boot.get("user"));
     let username = user.and_then(|user| user.get("name")).and_then(serde_json::Value::as_str);
@@ -19,97 +19,46 @@ fn load_timeline(client: &ErpClient, doctype: &str, document: &serde_json::Value
         .and_then(serde_json::Value::as_array)
         .is_some_and(|roles| roles.iter().any(|role| role.as_str() == Some("System Manager")));
     let can_delete_comments = frappe_boot_user_can(boot, "can_delete", "Comment");
-    let document_name = document.get("name").and_then(|value| value.as_str()).unwrap_or_default();
-    if !document_name.is_empty() && !frappe_truthy(document.get("__islocal")) {
-        let filters = serde_json::json!([["Version", "ref_doctype", "=", doctype], ["Version", "docname", "=", document_name]]);
-        let fieldnames = vec!["data".to_owned(), "owner".to_owned(), "creation".to_owned()];
-        if let Ok(result) = client.document_list_raw(
-            "Version",
-            &fieldnames,
-            filters,
-            0,
-            5,
-            "creation desc",
-        ) {
-            let keys = result.get("keys").and_then(|value| value.as_array()).cloned().unwrap_or_default();
-            let key_pos = |wanted: &str| keys.iter().position(|key| key.as_str().map(|text| text.trim_start_matches(|c: char| !char::is_alphanumeric(c)).replace('`', "").split('.').last().unwrap_or("") == wanted || key.as_str() == Some(wanted)).unwrap_or(false));
-            let data_pos = key_pos("data");
-            let creation_pos = key_pos("creation");
-            let versions = result.get("values").and_then(|value| value.as_array()).cloned().unwrap_or_default();
-            for version in &versions {
-                let row = version.as_array().cloned().unwrap_or_default();
-                let cell = |pos: Option<usize>| pos.and_then(|index| row.get(index)).cloned().unwrap_or(serde_json::Value::Null);
-                let data_text = cell(data_pos).as_str().unwrap_or_default().to_owned();
-                let parsed: serde_json::Value = serde_json::from_str(&data_text).unwrap_or_default();
-                let creation_value = cell(creation_pos);
-                let creation = creation_value.as_str().unwrap_or_default().to_owned();
-                let reltime = frappe_relative_time(Some(&creation_value), tz_offset);
-                if let Some(changed) = parsed.get("changed").and_then(|value| value.as_array()) {
-                    for change in changed.iter().take(2) {
-                        let row = change.as_array().cloned().unwrap_or_default();
-                        if row.len() < 3 { continue; }
-                        let fieldname = row[0].as_str().unwrap_or_default();
-                        let label = fieldname.replace('_', " ");
-                        let mut label_chars = label.chars();
-                        let label = match label_chars.next() {
-                            Some(first) => first.to_uppercase().collect::<String>() + label_chars.as_str(),
-                            None => label,
-                        };
-                        let old_v = row[1].as_str().unwrap_or_default();
-                        let new_v = row[2].as_str().unwrap_or_default();
-                        let mut text = format!("You changed the value of {} from {} to {}", label, old_v, new_v);
-                        if text.len() > 110 {
-                        let boundary = text.char_indices().map(|(index, _)| index).take(108).last().unwrap_or(0);
-                        text.truncate(boundary);
-                        text.push_str("...");
-                    }
-                        text.push_str(&format!(" · {}", reltime));
-                        raw.push((text, creation.to_owned(), String::new()));
-                    }
-                }
+    for version in bundle.into_iter().flat_map(|info| info.versions.iter()).take(5) {
+        let data = version.get("data").and_then(|value| value.as_str()).unwrap_or_default();
+        let parsed: serde_json::Value = serde_json::from_str(data).unwrap_or_default();
+        let creation = version.get("creation").and_then(|value| value.as_str()).unwrap_or_default();
+        let reltime = frappe_relative_time(version.get("creation"), tz_offset);
+        let Some(changes) = parsed.get("changed").and_then(|value| value.as_array()) else { continue };
+        for row in changes.iter().take(2).filter_map(|value| value.as_array()).filter(|row| row.len() >= 3) {
+            let fieldname = row[0].as_str().unwrap_or_default().replace('_', " ");
+            let mut chars = fieldname.chars();
+            let label = chars.next().map_or(fieldname.clone(), |first| {
+                first.to_uppercase().collect::<String>() + chars.as_str()
+            });
+            let old = row[1].as_str().unwrap_or_default();
+            let new = row[2].as_str().unwrap_or_default();
+            let mut text = format!("You changed the value of {label} from {old} to {new}");
+            if text.chars().count() > 110 {
+                text = text.chars().take(108).collect::<String>() + "...";
             }
+            text.push_str(&format!(" · {reltime}"));
+            raw.push((text, creation.to_owned(), String::new()));
         }
     }
-    if !document_name.is_empty() && !frappe_truthy(document.get("__islocal")) {
-        if let Ok(items) = client.post_method(
-            "frappe.client.get_list",
-            &serde_json::json!({
-                "doctype": "Comment",
-                "fields": ["name", "content", "owner", "creation"],
-                "filters": {
-                    "reference_doctype": doctype,
-                    "reference_name": document_name,
-                    "comment_type": "Comment",
-                },
-                "order_by": "creation desc",
-                "limit_page_length": 8,
-            }),
-        ) {
-            for item in items.as_array().cloned().unwrap_or_default() {
-                let content = frappe_html_description_text(
-                    item.get("content").and_then(|value| value.as_str()).unwrap_or_default(),
-                );
-                if content.trim().is_empty() {
-                    continue;
-                }
-                let owner = item.get("owner").and_then(|value| value.as_str()).unwrap_or("Someone");
-                let creation_value = item.get("creation").cloned().unwrap_or(serde_json::Value::Null);
-                let creation = creation_value.as_str().unwrap_or_default().to_owned();
-                let reltime = frappe_relative_time(Some(&creation_value), tz_offset);
-                let mut text = format!("{owner}: {} - {}", content.trim(), reltime);
-                if text.len() > 140 {
-                    let boundary = text.char_indices().map(|(index, _)| index).take(137).last().unwrap_or(0);
-                    text.truncate(boundary);
-                    text.push_str("...");
-                }
-                let removable_comment = if can_delete_comments && (username == Some(owner) || system_manager) {
-                    item.get("name").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned()
-                } else {
-                    String::new()
-                };
-                raw.push((text, creation, removable_comment));
-            }
+    for comment in bundle.into_iter().flat_map(|info| info.comments.iter()).filter(|comment| comment.comment_type == "Comment").take(8) {
+        let content = frappe_html_description_text(&comment.content);
+        if content.trim().is_empty() {
+            continue;
         }
+        let creation = serde_json::Value::String(comment.creation.clone());
+        let reltime = frappe_relative_time(Some(&creation), tz_offset);
+        let owner = if comment.owner.is_empty() { "Someone" } else { &comment.owner };
+        let mut text = format!("{owner}: {} - {reltime}", content.trim());
+        if text.chars().count() > 140 {
+            text = text.chars().take(137).collect::<String>() + "...";
+        }
+        let removable_comment = if can_delete_comments && (username == Some(owner) || system_manager) {
+            comment.name.clone()
+        } else {
+            String::new()
+        };
+        raw.push((text, comment.creation.clone(), removable_comment));
     }
     let modified_rel = frappe_relative_time(document.get("modified"), tz_offset);
     let created_rel = frappe_relative_time(document.get("creation"), tz_offset);
@@ -1524,7 +1473,7 @@ pub(crate) fn delete_frappe_form_comment(
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(super) struct FormExtras {
     hide_empty_read_only_fields: bool,
     connection_counts: HashMap<(String, String), i64>,
@@ -1538,8 +1487,6 @@ struct LoadedForm {
     metadata: serde_json::Value,
     document: serde_json::Value,
     boot: Option<serde_json::Value>,
-    sprites: HashMap<String, String>,
-    currencies: HashMap<String, String>,
     stale_metadata: bool,
     extras: FormExtras,
 }
@@ -1548,7 +1495,7 @@ pub(super) fn form_is_fresh(state: &PilotState, doctype: &str, name: &str) -> bo
     !name.is_empty()
         && state.frappe_current_document_payload.as_ref().is_some_and(|doc| form_document_matches(doc, doctype, name))
         && state.desk_loads.form_loaded.as_ref().is_some_and(|(dt, doc, loaded)| {
-            dt == doctype && doc == name && loaded.elapsed() < std::time::Duration::from_secs(2)
+            dt == doctype && doc == name && loaded.elapsed() < std::time::Duration::from_secs(10)
         })
 }
 
@@ -1591,6 +1538,7 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
                 .map_err(|error| format!("Could not load {target} metadata: {error}"))?;
             let meta = frappe_root_meta(&metadata, &target)
                 .ok_or_else(|| format!("Could not load {target} metadata."))?;
+            let mut bundle = None;
             let document = if name.is_empty() {
                 match pending {
                     Some(doc) if doc.get("name").and_then(serde_json::Value::as_str).is_some_and(|name| !name.is_empty()) => doc,
@@ -1599,17 +1547,27 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
             } else if dirty && pending.is_some() {
                 pending.unwrap_or_default()
             } else {
-                client.get_document(&target, &name).or_else(|error| pending.ok_or(error))
-                    .map_err(|error| khitmee_erp::friendly_message(error.as_ref()))?
+                bundle = client.load_doc_with_info(&target, &name).ok()
+                    .filter(|info| form_document_matches(&info.doc, &target, &name));
+                match bundle.as_ref() {
+                    Some(info) => info.doc.clone(),
+                    None => client.get_document(&target, &name).or_else(|error| pending.ok_or(error))
+                        .map_err(|error| khitmee_erp::friendly_message(error.as_ref()))?,
+                }
             };
             let boot = super::boot::route_boot(&client, boot);
-            let sprites = super::boot::load_route_sprites(&client, boot.as_ref(), &meta, &target, &known_sprites);
-            let (extras, currencies) = load_form_extras(&client, &target, &meta, &document, boot.as_ref(), &known_currencies);
-            Ok(Some(LoadedForm { name, metadata, document, boot, sprites, currencies, stale_metadata, extras }))
+            let extras = FormExtras {
+                hide_empty_read_only_fields: boot.as_ref().and_then(|boot| boot.get("sysdefaults"))
+                    .and_then(|defaults| defaults.get("hide_empty_read_only_fields"))
+                    .map_or(true, |setting| frappe_boolish(Some(setting))),
+                timeline: project_timeline(bundle.as_ref(), &document, frappe_boot_tz_offset(boot.as_ref()), boot.as_ref()),
+                ..FormExtras::default()
+            };
+            Ok(Some(LoadedForm { name, metadata, document, boot, stale_metadata, extras }))
         },
         move |app, state, desk, result| match result {
             Ok(Some(loaded)) => {
-                let LoadedForm { name, metadata, mut document, boot, sprites, currencies, stale_metadata, extras } = loaded;
+                let LoadedForm { name, metadata, mut document, boot, stale_metadata, extras } = loaded;
                 if state.frappe_form_dirty {
                     if let Some(edited) = state.frappe_current_document_payload.as_ref().filter(|doc| {
                         form_document_matches(doc, &doctype, &name)
@@ -1625,8 +1583,6 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
                 if state.frappe_boot.is_none() {
                     state.frappe_boot = boot;
                 }
-                state.frappe_icon_sprites.extend(sprites);
-                state.frappe_currency_symbols.extend(currencies);
                 if matches!(desk.router.current(), Route::Form { name: current, .. } if current.is_empty()) && !name.is_empty() {
                     desk.router.replace_current(Route::Form { doctype: doctype.clone(), name: name.clone() });
                     apply_router_route(app, desk.router.current(), desk.router.can_go_back(), desk.router.can_go_forward());
@@ -1634,14 +1590,42 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
                 desk.active_document = name.clone();
                 state.desk_loads.form_loaded = Some((doctype.clone(), name.clone(), std::time::Instant::now()));
                 state.frappe_current_document = name;
-                state.frappe_current_document_payload = Some(document);
-                state.desk_loads.form_extras = Some(extras);
+                state.frappe_current_document_payload = Some(document.clone());
+                state.desk_loads.form_extras = Some(extras.clone());
                 repaint_frappe_form(app, state);
+                load_deferred_form_data(app, state, doctype, document, extras, known_sprites, known_currencies);
             }
             Ok(None) => show_form_pick_document_empty_state(app, state, &doctype),
             Err(message) => show_frappe_form_error(app, "Open document", &message),
         },
     );
+}
+
+fn load_deferred_form_data(
+    app: &AppWindow,
+    state: &PilotState,
+    doctype: String,
+    document: serde_json::Value,
+    extras: FormExtras,
+    known_sprites: Vec<String>,
+    known_currencies: Vec<String>,
+) {
+    let Some(client) = state.erp_client.clone() else { return };
+    let Some(meta) = state.frappe_metadata.get(&doctype).and_then(|metadata| frappe_root_meta(metadata, &doctype)) else { return };
+    let boot = state.frappe_boot.clone();
+    super::integration::spawn_desk_background(app, &state.desk_loads.form, move || {
+        let sprites = super::boot::load_route_sprites(&client, boot.as_ref(), &meta, &doctype, &known_sprites);
+        let (extras, currencies) = load_form_extras(&client, &doctype, &meta, &document, boot.as_ref(), &known_currencies, extras);
+        (extras, sprites, currencies)
+    }, |app, state, _, (extras, sprites, currencies)| {
+        if state.desk_loads.form_extras.as_ref() != Some(&extras) || !sprites.is_empty() || !currencies.is_empty() {
+            state.frappe_icon_cache.clear();
+            state.frappe_icon_sprites.extend(sprites);
+            state.frappe_currency_symbols.extend(currencies);
+            state.desk_loads.form_extras = Some(extras);
+            repaint_frappe_form(app, state);
+        }
+    });
 }
 
 fn load_form_extras(
@@ -1651,14 +1635,8 @@ fn load_form_extras(
     document: &serde_json::Value,
     boot: Option<&serde_json::Value>,
     known_currencies: &[String],
+    mut extras: FormExtras,
 ) -> (FormExtras, HashMap<String, String>) {
-    let mut extras = FormExtras {
-        hide_empty_read_only_fields: boot.and_then(|boot| boot.get("sysdefaults"))
-            .and_then(|defaults| defaults.get("hide_empty_read_only_fields"))
-            .map_or(true, |setting| frappe_boolish(Some(setting))),
-        timeline: load_timeline(client, doctype, document, frappe_boot_tz_offset(boot), boot),
-        ..FormExtras::default()
-    };
     let name = document.get("name").and_then(|value| value.as_str()).unwrap_or_default();
     if !name.is_empty() && !frappe_truthy(document.get("__islocal")) {
         if let Some(dashboard) = meta.get("__dashboard") {

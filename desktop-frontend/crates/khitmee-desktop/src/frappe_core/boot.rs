@@ -534,12 +534,11 @@ pub(crate) fn frappe_metadata_for(
 }
 
 pub(crate) fn frappe_root_meta(payload: &serde_json::Value, doctype: &str) -> Option<serde_json::Value> {
-    payload
-        .get("docs")?
-        .as_array()?
-        .iter()
-        .find(|doc| doc.get("name").and_then(|value| value.as_str()) == Some(doctype))
-        .cloned()
+    frappe_root_meta_ref(payload, doctype).cloned()
+}
+
+pub(super) fn frappe_root_meta_ref<'a>(payload: &'a serde_json::Value, doctype: &str) -> Option<&'a serde_json::Value> {
+    frappe_meta_docs(payload).iter().find(|doc| doc.get("name").and_then(|value| value.as_str()) == Some(doctype))
 }
 
 pub(crate) fn frappe_meta_docs(payload: &serde_json::Value) -> &[serde_json::Value] {

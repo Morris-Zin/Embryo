@@ -32,7 +32,7 @@ pub use frappe_core::*;
 // Re-exported architecture hooks from `frappe_core` submodules.
 #[allow(unused_imports)]
 pub(crate) use frappe_core::{
-    append_frappe_child_table, frappe_array_member_search,
+    append_frappe_child_table, append_frappe_tree_nodes, frappe_array_member_search,
     frappe_boot_user_can, frappe_child_table_multiple_add, frappe_currency_symbol_for_field,
     frappe_custom_action_labels, frappe_depends_visible, frappe_document_indicator,
     frappe_eval_in_list, frappe_execute_list_formatter, frappe_form_js_disables_form,

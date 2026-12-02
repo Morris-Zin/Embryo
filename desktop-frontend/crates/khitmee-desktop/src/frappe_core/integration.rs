@@ -72,17 +72,42 @@ pub(super) fn spawn_desk_load<T: Send + 'static>(
     job: impl FnOnce() -> T + Send + 'static,
     apply: impl FnOnce(&AppWindow, &mut PilotState, &mut FullDeskControllers, T) + Send + 'static,
 ) {
+    spawn_desk_job(app, generation, true, job, apply);
+}
+
+pub(super) fn spawn_desk_background<T: Send + 'static>(
+    app: &AppWindow,
+    generation: &RouteGeneration,
+    job: impl FnOnce() -> T + Send + 'static,
+    apply: impl FnOnce(&AppWindow, &mut PilotState, &mut FullDeskControllers, T) + Send + 'static,
+) {
+    spawn_desk_job(app, generation, false, job, apply);
+}
+
+fn spawn_desk_job<T: Send + 'static>(
+    app: &AppWindow,
+    generation: &RouteGeneration,
+    foreground: bool,
+    job: impl FnOnce() -> T + Send + 'static,
+    apply: impl FnOnce(&AppWindow, &mut PilotState, &mut FullDeskControllers, T) + Send + 'static,
+) {
     let generation = generation.clone();
     let token = generation.bump();
     let queued_generation = generation.clone();
-    spawn_erp(app.as_weak(), move || queued_generation.is_current(token).then(job), move |app, result| {
+    let job = move || queued_generation.is_current(token).then(job);
+    let complete = move |app: AppWindow, result| {
         if !generation.is_current(token) {
             return;
         }
         if let Some(result) = result {
             with_desk_state(|state, desk| apply(&app, state, desk, result));
         }
-    });
+    };
+    if foreground {
+        spawn_erp(app.as_weak(), job, complete);
+    } else {
+        crate::runtime::spawn_erp_background(app.as_weak(), job, complete);
+    }
 }
 
 #[derive(Debug)]
@@ -123,7 +148,7 @@ enum WorkspaceAsyncMessage {
     },
     Sidebar {
         generation: u64,
-        result: Result<(Vec<WorkspaceSidebarItem>, Option<serde_json::Value>), WorkspaceAsyncError>,
+        result: Result<(Vec<WorkspaceSidebarItem>, Option<serde_json::Value>, crate::SysDefaults), WorkspaceAsyncError>,
     },
     WorkspacePage {
         generation: u64,
@@ -418,10 +443,10 @@ fn apply_route_context(state: &mut PilotState, desk: &mut FullDeskControllers, r
         let module = state
             .frappe_metadata
             .get(&doctype)
-            .and_then(|metadata| crate::frappe_core::boot::frappe_root_meta(metadata, &doctype))
-            .and_then(|metadata| metadata.get("module")?.as_str().map(str::to_owned))
+            .and_then(|metadata| super::boot::frappe_root_meta_ref(metadata, &doctype))
+            .and_then(|metadata| metadata.get("module")?.as_str())
             .unwrap_or_default();
-        let shell = crate::frappe_core::boot::frappe_shell_for_doctype(boot, &doctype, &module);
+        let shell = crate::frappe_core::boot::frappe_shell_for_doctype(boot, &doctype, module);
         state.frappe_active_workspace =
             crate::frappe_core::boot::frappe_workspace_for_doctype(boot, &shell, &doctype);
         desk.active_doctype = doctype.clone();
@@ -509,8 +534,7 @@ fn restore_route_context(
                 workspace.clone()
             };
             if !workspace.is_empty() {
-                let _ = desk.workspace.select_workspace(&workspace);
-                sync_workspace_to_ui(app, desk);
+                let _ = start_workspace_page(app, desk, &workspace);
             }
         }
         Route::List { .. } | Route::Tree { .. } => {
@@ -925,7 +949,7 @@ fn start_sidebar_async(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>)
                 .app_html()
                 .ok()
                 .and_then(|html| crate::frappe_core::boot::frappe_extract_boot(&html));
-            Ok((items, boot))
+            Ok((items, boot, client.system_defaults()))
         },
         move |app, result| {
             dispatch_workspace_async_message(
@@ -942,14 +966,15 @@ fn start_workspace_page_async(
     desk: &Rc<RefCell<FullDeskControllers>>,
     workspace_name: &str,
 ) -> Result<(), String> {
-    let (client, generation) = {
-        let mut desk_ref = desk.borrow_mut();
-        let client = desk_ref.workspace.begin_select_workspace()?;
-        let generation = desk_ref.workspace_generation.bump();
-        (client, generation)
-    };
+    start_workspace_page(app, &mut desk.borrow_mut(), workspace_name)
+}
+
+fn start_workspace_page(app: &AppWindow, desk: &mut FullDeskControllers, workspace_name: &str) -> Result<(), String> {
+    let client = desk.workspace.begin_select_workspace()?;
+    let generation = desk.workspace_generation.bump();
     let workspace_name = workspace_name.to_owned();
-    sync_workspace_to_ui(app, &desk.borrow());
+    app.set_workspace_loading(true);
+    app.set_workspace_error_message("".into());
     spawn_erp(
         app.as_weak(),
         move || {
@@ -1065,10 +1090,13 @@ fn handle_workspace_async_message(
                     return;
                 }
                 let result = match result {
-                    Ok((items, boot)) => {
+                    Ok((items, boot, defaults)) => {
+                        let mut state = state.borrow_mut();
                         if let Some(boot) = boot {
-                            state.borrow_mut().frappe_boot = Some(boot);
+                            state.frappe_boot = Some(boot);
                         }
+                        state.sysdefaults = defaults;
+                        crate::format::set_site_sysdefaults(state.sysdefaults.clone());
                         Ok(items)
                     }
                     Err(err) => {
@@ -1744,9 +1772,7 @@ pub fn dispatch_navigation_target(
 ) {
     match target {
         WorkspaceNavigationTarget::Workspace { name } => {
-            let _ = desk.workspace.select_workspace(&name);
-            sync_workspace_to_ui(app, desk);
-            navigate_route(app, state, desk, Route::Home { workspace: name });
+            navigate_and_load(app, state, desk, Route::Home { workspace: name });
         }
         WorkspaceNavigationTarget::DocTypeList { doctype, view } => {
             desk.active_doctype = doctype.clone();
@@ -1956,22 +1982,13 @@ pub fn resolve_initial_screen_and_bootstrap(
 
 fn adjacent_document_name(
     client: &ErpClient,
-    state: &PilotState,
     doctype: &str,
     current: &str,
     delta: isize,
+    order_by: &str,
 ) -> Option<String> {
-    let order_by = if state.frappe_sort_field.is_empty() {
-        "modified desc".to_owned()
-    } else {
-        format!(
-            "{} {}",
-            state.frappe_sort_field,
-            if state.frappe_sort_ascending { "asc" } else { "desc" }
-        )
-    };
     let payload = client
-        .document_list(doctype, &[], &[], 0, 100, &order_by)
+        .document_list(doctype, &[], &[], 0, 100, order_by)
         .ok()?;
     let keys = payload.get("keys")?.as_array()?;
     let name_pos = keys.iter().position(|key| key.as_str() == Some("name"))?;
@@ -1994,6 +2011,27 @@ fn adjacent_document_name(
     } else {
         names.get(target as usize).cloned()
     }
+}
+
+fn navigate_adjacent_document(app: &AppWindow, state: &PilotState, delta: isize) {
+    let Some(client) = state.erp_client.clone() else { return };
+    let doctype = active_frappe_doctype(state).to_owned();
+    let current = state.frappe_current_document.clone();
+    let order_by = if state.frappe_sort_field.is_empty() {
+        "modified desc".to_owned()
+    } else {
+        format!("{} {}", state.frappe_sort_field, if state.frappe_sort_ascending { "asc" } else { "desc" })
+    };
+    spawn_desk_load(app, &state.desk_loads.form, move || {
+        let target = adjacent_document_name(&client, &doctype, &current, delta, &order_by);
+        (doctype, target)
+    }, move |app, state, desk, (doctype, target)| {
+        if let Some(name) = target {
+            dispatch_navigation_target(app, state, desk, WorkspaceNavigationTarget::DocumentForm { doctype, name });
+        } else {
+            app.set_status_text(if delta < 0 { "No previous document" } else { "No next document" }.into());
+        }
+    });
 }
 
 pub fn bind_full_desk_callbacks(
@@ -2094,46 +2132,12 @@ pub fn bind_full_desk_callbacks(
     app.on_frappe_previous_document({
         let app = app.as_weak();
         let state = state.clone();
-        let desk = desk.clone();
-        move || {
-            let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let current = state_ref.frappe_current_document.clone();
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                if let Some(target) = adjacent_document_name(&client, &state_ref, &doctype, &current, -1) {
-                    dispatch_navigation_target(
-                        &app, &mut state_ref, &mut desk_ref,
-                        WorkspaceNavigationTarget::DocumentForm { doctype, name: target },
-                    );
-                } else {
-                    app.set_status_text("No previous document".into());
-                }
-            }
-        }
+        move || navigate_adjacent_document(&app.unwrap(), &state.borrow(), -1)
     });
     app.on_frappe_next_document({
         let app = app.as_weak();
         let state = state.clone();
-        let desk = desk.clone();
-        move || {
-            let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let current = state_ref.frappe_current_document.clone();
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                if let Some(target) = adjacent_document_name(&client, &state_ref, &doctype, &current, 1) {
-                    dispatch_navigation_target(
-                        &app, &mut state_ref, &mut desk_ref,
-                        WorkspaceNavigationTarget::DocumentForm { doctype, name: target },
-                    );
-                } else {
-                    app.set_status_text("No next document".into());
-                }
-            }
-        }
+        move || navigate_adjacent_document(&app.unwrap(), &state.borrow(), 1)
     });
     app.on_frappe_action_selected({
         let app = app.as_weak();
@@ -2741,6 +2745,7 @@ pub fn bind_full_desk_callbacks(
                     sync_write_dialogs_to_ui(&app, &desk_ref);
                     if !name.is_empty() {
                         let doctype = active_frappe_doctype(&state_ref).to_owned();
+                        super::route_cache::invalidate_after_write(&app, &mut state_ref, &doctype, &name);
                         navigate_and_load(&app, &mut state_ref, &mut desk_ref, Route::Form { doctype, name });
                     }
                 } else {
@@ -2945,10 +2950,12 @@ pub fn bind_full_desk_callbacks(
                 ) {
                     sync_write_dialogs_to_ui(&app, &desk_ref);
                     match outcome {
-                        ConfirmedActionOutcome::Deleted { .. } => {
+                        ConfirmedActionOutcome::Deleted { doctype, name } => {
+                            super::route_cache::invalidate_after_write(&app, &mut state_ref, &doctype, &name);
                             navigate_frappe_browser(&app, &mut state_ref, &mut desk_ref);
                         }
-                        ConfirmedActionOutcome::Cancelled { name, .. } => {
+                        ConfirmedActionOutcome::Cancelled { doctype, name } => {
+                            super::route_cache::invalidate_after_write(&app, &mut state_ref, &doctype, &name);
                             refresh_frappe_form(&app, &mut state_ref, &name);
                         }
                         ConfirmedActionOutcome::Amended { doc } => {
@@ -3193,16 +3200,17 @@ pub fn bind_full_desk_callbacks(
         let desk = desk.clone();
         move |name, from_col, to_col| {
             let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            let client = active_client(&mut state_ref, &desk_ref);
-            let _ = desk_ref.views.move_kanban_card(
-                client.as_ref(),
-                name.as_str(),
-                from_col.as_str(),
-                to_col.as_str(),
-            );
-            sync_views_to_ui(&app, &desk_ref);
+            let state = state.borrow();
+            let mut views = desk.borrow().views.clone();
+            let client = state.erp_client.clone();
+            let (name, from, to) = (name.to_string(), from_col.to_string(), to_col.to_string());
+            spawn_desk_load(&app, &state.desk_loads.view, move || {
+                let _ = views.move_kanban_card(client.as_ref(), &name, &from, &to);
+                views.kanban
+            }, |app, _, desk, kanban| {
+                desk.views.kanban = kanban;
+                sync_views_to_ui(app, desk);
+            });
         }
     });
     app.on_kanban_refresh_clicked({
