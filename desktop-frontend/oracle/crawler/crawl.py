@@ -313,7 +313,8 @@ def main():
             print("Shortcut registrations: " + ", ".join(sorted(shortcuts)), flush=True)
             if not args.fixtures_only and sum(outcome == "observed" for outcome in corpus.visits["list"].values()) < 6:
                 raise CrawlError("Fewer than six DocType lists rendered. Corpus left untouched.")
-            corpus.write(ROOT)
+            if not args.fixtures_only:
+                corpus.write(ROOT)
             if args.exercise_write:
                 observe_disposable_save(oracle, corpus)
                 corpus.write(ROOT)
