@@ -28,12 +28,6 @@ export global ViewTokens {
     out property <color> calendar-weekend-bg: Theme.surface-muted;
     out property <color> print-canvas-bg: Theme.surface-muted;
     out property <color> print-paper-border: Theme.border-strong;
-    // The printed page stays light in the dark theme.
-    out property <color> paper: Theme.dark ? Theme.text : Theme.surface;
-    out property <color> paper-text: Theme.dark ? Theme.bg : Theme.text;
-    out property <color> paper-muted: Theme.dark ? Theme.border-strong : Theme.text-muted;
-    out property <color> paper-line: Theme.dark ? Theme.text-muted : Theme.border;
-    out property <color> paper-header: Theme.dark ? Theme.text-muted : Theme.surface-muted;
 }
 
 export struct FrappeNumberCard {
@@ -107,17 +101,6 @@ export struct FrappeCalendarCell {
     events: [FrappeCalendarEventPill],
 }
 
-export struct FrappePrintBlock {
-    kind: string,
-    label: string,
-    text: string,
-    secondary: string,
-    col1: string,
-    col2: string,
-    col3: string,
-    col4: string,
-}
-
 // ------------------------------------------------ chrome shared by the views
 
 component ViewLabel inherits Text {
@@ -134,6 +117,7 @@ component MenuButton inherits Rectangle {
     in property <[string]> items;
     in property <string> accessible-name;
     in property <string> selected;
+    in property <bool> enabled: true;
     // Minimum menu width; the menu never gets narrower than its button.
     in property <length> menu-width: 260px;
     callback picked(int, string);
@@ -149,11 +133,11 @@ component MenuButton inherits Rectangle {
     accessible-role: combobox;
     accessible-label: root.accessible-name;
     accessible-value: root.text;
-    accessible-action-default => { popup.show(); }
+    accessible-action-default => { if root.enabled { popup.show(); } }
 
     focus := FocusScope {
         key-pressed(event) => {
-            if (event.text == Key.Return || event.text == " ") {
+            if root.enabled && (event.text == Key.Return || event.text == " ") {
                 popup.show();
                 return accept;
             }
@@ -161,6 +145,7 @@ component MenuButton inherits Rectangle {
         }
     }
     touch := TouchArea {
+        enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => { popup.show(); }
     }
@@ -1596,223 +1581,6 @@ export component FrappeCalendarView inherits Rectangle {
 
 // -------------------------------------------------------------------- print
 
-component PaperText inherits ViewLabel {
-    in property <float> zoom: 1;
-    in property <bool> muted;
-    in property <bool> strong;
-    color: root.muted ? ViewTokens.paper-muted : ViewTokens.paper-text;
-    font-size: Theme.font-size-13 * root.zoom;
-    font-weight: root.strong ? Theme.font-weight-semibold : Theme.font-weight-regular;
-    vertical-alignment: top;
-    wrap: word-wrap;
-    min-width: 0px;
-}
-
-// One row of the paper page; see frappe_views/print_layout.rs for the slots.
-component PrintRow inherits VerticalLayout {
-    in property <FrappePrintBlock> block;
-    in property <float> zoom: 1;
-    in property <length> row-width;
-    property <bool> header: root.block.kind == "table-header";
-
-    if root.block.kind == "letterhead": HorizontalLayout {
-        padding-bottom: Theme.spacing-4 * root.zoom;
-        spacing: Theme.spacing-4;
-        VerticalLayout {
-            alignment: start;
-            width: root.row-width * 0.55;
-            PaperText {
-                zoom: root.zoom;
-                text: root.block.text;
-                strong: true;
-                font-size: Theme.font-size-16 * root.zoom;
-            }
-            if root.block.label != "": PaperText {
-                zoom: root.zoom;
-                muted: true;
-                text: root.block.label;
-            }
-        }
-        VerticalLayout {
-            alignment: start;
-            PaperText {
-                zoom: root.zoom;
-                text: root.block.secondary;
-                strong: true;
-                horizontal-alignment: right;
-            }
-            PaperText {
-                zoom: root.zoom;
-                muted: true;
-                text: root.block.col1;
-                horizontal-alignment: right;
-            }
-            if root.block.col2 != "": PaperText {
-                zoom: root.zoom;
-                muted: true;
-                text: root.block.col2;
-                horizontal-alignment: right;
-            }
-        }
-    }
-    if root.block.kind == "heading": VerticalLayout {
-        padding-bottom: Theme.spacing-3 * root.zoom;
-        PaperText {
-            zoom: root.zoom;
-            text: root.block.text;
-            strong: true;
-            font-size: Theme.font-size-20 * root.zoom;
-        }
-        if root.block.secondary != "": PaperText {
-            zoom: root.zoom;
-            muted: true;
-            text: root.block.secondary;
-        }
-    }
-    if root.block.kind == "subheading" || root.block.kind == "paragraph": VerticalLayout {
-        padding-bottom: Theme.spacing-1 * root.zoom;
-        PaperText {
-            zoom: root.zoom;
-            text: root.block.text;
-            strong: root.block.kind == "subheading";
-        }
-    }
-    if root.block.kind == "divider": VerticalLayout {
-        padding-top: Theme.spacing-2 * root.zoom;
-        padding-bottom: Theme.spacing-2 * root.zoom;
-        Rectangle {
-            height: 1px;
-            background: ViewTokens.paper-line;
-        }
-    }
-    if root.block.kind == "split": split := HorizontalLayout {
-        padding-top: Theme.spacing-1 * root.zoom;
-        padding-bottom: Theme.spacing-1 * root.zoom;
-        spacing: Theme.spacing-5 * root.zoom;
-        property <bool> two: root.block.col4 == "two";
-        property <length> half: self.two ? (root.row-width - self.spacing) / 2 : root.row-width;
-        HorizontalLayout {
-            width: split.half;
-            spacing: Theme.spacing-2 * root.zoom;
-            if root.block.label != "": PaperText {
-                zoom: root.zoom;
-                muted: true;
-                text: root.block.label;
-                width: split.two ? parent.width * 0.35 : 140px * root.zoom;
-            }
-            PaperText {
-                zoom: root.zoom;
-                text: root.block.text;
-                strong: root.block.col2 == "bold";
-                muted: root.block.col2 == "muted";
-                horizontal-stretch: 1;
-            }
-        }
-        if split.two: HorizontalLayout {
-            width: split.half;
-            spacing: Theme.spacing-2 * root.zoom;
-            PaperText {
-                zoom: root.zoom;
-                muted: root.block.col3 != "bold";
-                strong: root.block.col3 == "bold";
-                text: root.block.secondary;
-                width: parent.width * 0.45;
-            }
-            PaperText {
-                zoom: root.zoom;
-                text: root.block.col1;
-                strong: root.block.col3 == "bold";
-                horizontal-alignment: right;
-                horizontal-stretch: 1;
-            }
-        }
-    }
-    if root.block.kind == "fields": HorizontalLayout {
-        padding-top: Theme.spacing-1 * root.zoom;
-        padding-bottom: Theme.spacing-1 * root.zoom;
-        spacing: Theme.spacing-3 * root.zoom;
-        property <length> third: (root.row-width - 2 * self.spacing) / 3;
-        VerticalLayout {
-            width: parent.third;
-            alignment: start;
-            PaperText { zoom: root.zoom; muted: true; text: root.block.label; }
-            PaperText { zoom: root.zoom; text: root.block.text; }
-        }
-        VerticalLayout {
-            width: parent.third;
-            alignment: start;
-            PaperText { zoom: root.zoom; muted: true; text: root.block.secondary; }
-            PaperText { zoom: root.zoom; text: root.block.col1; }
-        }
-        VerticalLayout {
-            width: parent.third;
-            alignment: start;
-            PaperText { zoom: root.zoom; muted: true; text: root.block.col2; }
-            PaperText { zoom: root.zoom; text: root.block.col3; }
-        }
-    }
-    if root.block.kind == "table-header" || root.block.kind == "table-row": Rectangle {
-        height: table-row.preferred-height;
-        background: root.header ? ViewTokens.paper-header : transparent;
-        table-row := HorizontalLayout {
-            width: root.row-width;
-            padding: Theme.spacing-2 * root.zoom;
-            spacing: Theme.spacing-2 * root.zoom;
-            if root.block.label != "": PaperText {
-                zoom: root.zoom;
-                muted: root.header;
-                text: root.block.label;
-                width: 28px * root.zoom;
-            }
-            PaperText {
-                zoom: root.zoom;
-                muted: root.header;
-                text: root.block.text;
-                horizontal-stretch: 1;
-            }
-            if root.block.secondary != "": PaperText {
-                zoom: root.zoom;
-                muted: root.header;
-                text: root.block.secondary;
-                width: 104px * root.zoom;
-            }
-            if root.block.col1 != "": PaperText {
-                zoom: root.zoom;
-                muted: root.header;
-                text: root.block.col1;
-                width: 76px * root.zoom;
-                horizontal-alignment: right;
-            }
-            if root.block.col2 != "": PaperText {
-                zoom: root.zoom;
-                muted: root.header;
-                text: root.block.col2;
-                width: 76px * root.zoom;
-                horizontal-alignment: right;
-            }
-            if root.block.col3 != "": PaperText {
-                zoom: root.zoom;
-                muted: root.header;
-                text: root.block.col3;
-                width: 76px * root.zoom;
-                horizontal-alignment: right;
-            }
-            if root.block.col4 != "": PaperText {
-                zoom: root.zoom;
-                muted: root.header;
-                text: root.block.col4;
-                width: 76px * root.zoom;
-                horizontal-alignment: right;
-            }
-        }
-        Rectangle {
-            y: parent.height - 1px;
-            height: 1px;
-            background: ViewTokens.paper-line;
-        }
-    }
-}
-
 export component FrappePrintPreviewView inherits Rectangle {
     in property <bool> embedded: false;
     in property <string> module-title;
@@ -1822,10 +1590,16 @@ export component FrappePrintPreviewView inherits Rectangle {
     in property <[FrappeDockItem]> dock-items;
     in property <[string]> print-formats;
     in property <string> active-print-format: "Standard";
-    in-out property <bool> include-letterhead: true;
     in property <[string]> letterheads;
     in property <string> active-letterhead: "";
-    in property <[FrappePrintBlock]> preview-blocks;
+    in property <string> title;
+    in property <[string]> languages;
+    in property <string> active-language;
+    in property <image> page-image;
+    in property <int> page-index;
+    in property <int> page-count;
+    in property <int> zoom: 100;
+    in property <bool> has-pdf;
     in property <string> status-message: "";
     in property <bool> status-is-error: false;
     in property <bool> loading: false;
@@ -1833,28 +1607,26 @@ export component FrappePrintPreviewView inherits Rectangle {
     callback nav-selected(int);
     callback close-clicked();
     callback print-format-selected(string);
-    callback letterhead-toggled(bool);
     callback letterhead-selected(string);
     callback save-pdf-clicked();
     callback print-clicked();
     callback refresh-clicked();
-
-    // 0 means "fit the page to the window".
-    property <float> zoom-level: 0;
-    // The first block carries the page breadcrumb.
-    property <bool> has-page: root.preview-blocks.length > 1;
+    callback language-selected(int);
+    callback page-changed(int);
+    callback zoom-changed(int);
+    callback settings-clicked();
 
     background: Theme.surface;
 
     VerticalLayout {
         padding-left: ViewTokens.chrome-inset;
         PageHead {
-            title: root.preview-blocks.length > 0 && root.preview-blocks[0].kind == "title" ? root.preview-blocks[0].text : "Print";
+            title: root.title == "" ? "Print" : root.title;
             IconButton {
                 icon: @image-url("icons/download.svg");
                 accessible-name: "Download PDF";
                 variant: "secondary";
-                enabled: root.has-page;
+                enabled: root.has-pdf && !root.loading;
                 clicked => { root.save-pdf-clicked(); }
             }
             IconButton {
@@ -1873,7 +1645,7 @@ export component FrappePrintPreviewView inherits Rectangle {
             Button {
                 text: "Print";
                 width: 80px;
-                enabled: root.has-page;
+                enabled: root.has-pdf && !root.loading;
                 clicked => { root.print-clicked(); }
             }
         }
@@ -1891,10 +1663,6 @@ export component FrappePrintPreviewView inherits Rectangle {
                     spacing: Theme.spacing-2;
                     alignment: start;
                     ViewLabel {
-                        text: "Format";
-                        color: Theme.text-subtle;
-                    }
-                    ViewLabel {
                         text: "Print Format";
                         color: Theme.text-muted;
                     }
@@ -1902,6 +1670,7 @@ export component FrappePrintPreviewView inherits Rectangle {
                         text: root.active-print-format;
                         selected: root.active-print-format;
                         items: root.print-formats;
+                        enabled: !root.loading && self.items.length > 0;
                         menu-width: 0px;
                         accessible-name: "Print Format";
                         picked(index, name) => { root.print-format-selected(name); }
@@ -1914,9 +1683,28 @@ export component FrappePrintPreviewView inherits Rectangle {
                         text: root.active-letterhead == "" ? "No Letterhead" : root.active-letterhead;
                         selected: self.text;
                         items: root.letterheads;
+                        enabled: !root.loading && self.items.length > 0;
                         menu-width: 0px;
                         accessible-name: "Letter Head";
                         picked(index, name) => { root.letterhead-selected(name); }
+                    }
+                    ViewLabel {
+                        text: "Language";
+                        color: Theme.text-muted;
+                    }
+                    MenuButton {
+                        text: root.active-language;
+                        selected: root.active-language;
+                        items: root.languages;
+                        enabled: !root.loading && self.items.length > 0;
+                        menu-width: 0px;
+                        accessible-name: "Language";
+                        picked(index, name) => { root.language-selected(index); }
+                    }
+                    Button {
+                        text: "Print Settings";
+                        variant: "secondary";
+                        clicked => { root.settings-clicked(); }
                     }
                 }
                 Rectangle {
@@ -1929,17 +1717,23 @@ export component FrappePrintPreviewView inherits Rectangle {
                 horizontal-stretch: 1;
                 background: ViewTokens.print-canvas-bg;
                 clip: true;
-                property <float> fit: min(1.0, max(0.4, (self.width - 2 * Theme.spacing-4) / 794px));
-                property <float> zoom: root.zoom-level == 0 ? self.fit : root.zoom-level;
+                property <bool> has-page: root.page-count > 0;
+                property <length> page-width: root.page-image.width * 1px;
+                property <length> page-height: root.page-image.height * 1px;
+                property <int> fit-zoom: page-width > 0px && page-height > 0px
+                    ? round(max(50, min(200, root.zoom * min(
+                        (self.width - 2 * Theme.spacing-4) / page-width,
+                        (self.height - 80px) / page-height))))
+                    : 100;
 
-                if !root.loading && !root.has-page && root.status-message == "": CenteredState {
+                if !root.loading && !canvas.has-page && root.status-message == "": CenteredState {
                     width: parent.width;
                     height: parent.height;
                     icon: @image-url("icons/printer.svg");
                     title: "Nothing to print";
                     description: "Open a document and choose Print.";
                 }
-                if root.has-page: pages := Flickable {
+                if canvas.has-page && !root.loading: pages := Flickable {
                     width: parent.width;
                     height: parent.height;
                     content-width: max(self.width, paper.width + 2 * Theme.spacing-4);
@@ -1948,27 +1742,21 @@ export component FrappePrintPreviewView inherits Rectangle {
                     paper := Rectangle {
                         x: max(Theme.spacing-4, (pages.width - self.width) / 2);
                         y: Theme.spacing-4;
-                        // A4 at 96 dpi.
-                        width: 794px * canvas.zoom;
-                        height: max(1000px * canvas.zoom, sheet.preferred-height);
-                        background: ViewTokens.paper;
+                        width: canvas.page-width;
+                        height: canvas.page-height;
                         border-width: 1px;
                         border-color: ViewTokens.print-paper-border;
                         accessible-role: groupbox;
-                        accessible-label: "Print preview of " + root.document-name;
-                        sheet := VerticalLayout {
-                            width: paper.width;
-                            padding: 48px * canvas.zoom;
-                            alignment: start;
-                            for block in root.preview-blocks: PrintRow {
-                                block: block;
-                                zoom: canvas.zoom;
-                                row-width: paper.width - 96px * canvas.zoom;
-                            }
+                        accessible-label: "Print preview page " + (root.page-index + 1);
+                        Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: root.page-image;
+                            image-fit: contain;
                         }
                     }
                 }
-                if root.has-page: Rectangle {
+                if canvas.has-page: Rectangle {
                     x: (parent.width - self.width) / 2;
                     y: parent.height - self.height - Theme.spacing-3;
                     width: zoom-row.preferred-width;
@@ -1981,14 +1769,36 @@ export component FrappePrintPreviewView inherits Rectangle {
                         padding: Theme.spacing-1;
                         spacing: Theme.spacing-1;
                         Button {
+                            text: "‹";
+                            accessible-name: "Previous page";
+                            variant: "secondary";
+                            width: 36px;
+                            enabled: !root.loading && root.page-index > 0;
+                            clicked => { root.page-changed(-1); }
+                        }
+                        ViewLabel {
+                            text: (root.page-index + 1) + " / " + root.page-count;
+                            horizontal-alignment: center;
+                            min-width: 60px;
+                        }
+                        Button {
+                            text: "›";
+                            accessible-name: "Next page";
+                            variant: "secondary";
+                            width: 36px;
+                            enabled: !root.loading && root.page-index + 1 < root.page-count;
+                            clicked => { root.page-changed(1); }
+                        }
+                        Button {
                             text: "−";
                             accessible-name: "Zoom out";
                             variant: "secondary";
                             width: 36px;
-                            clicked => { root.zoom-level = max(0.5, canvas.zoom - 0.1); }
+                            enabled: !root.loading && root.zoom > 50;
+                            clicked => { root.zoom-changed(max(50, root.zoom - 10)); }
                         }
                         ViewLabel {
-                            text: round(canvas.zoom * 100) + "%";
+                            text: root.zoom + "%";
                             horizontal-alignment: center;
                             width: 56px;
                         }
@@ -1997,13 +1807,15 @@ export component FrappePrintPreviewView inherits Rectangle {
                             accessible-name: "Zoom in";
                             variant: "secondary";
                             width: 36px;
-                            clicked => { root.zoom-level = min(2.0, canvas.zoom + 0.1); }
+                            enabled: !root.loading && root.zoom < 200;
+                            clicked => { root.zoom-changed(min(200, root.zoom + 10)); }
                         }
                         Button {
                             text: "Fit";
                             variant: "secondary";
                             width: 48px;
-                            clicked => { root.zoom-level = 0; }
+                            enabled: !root.loading;
+                            clicked => { root.zoom-changed(canvas.fit-zoom); }
                         }
                     }
                 }
