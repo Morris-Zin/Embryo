@@ -68,7 +68,7 @@ enum WorkspaceAsyncMessage {
     },
     Sidebar {
         generation: u64,
-        result: Result<Vec<WorkspaceSidebarItem>, WorkspaceAsyncError>,
+        result: Result<(Vec<WorkspaceSidebarItem>, Option<serde_json::Value>), WorkspaceAsyncError>,
     },
     WorkspacePage {
         generation: u64,
@@ -281,13 +281,12 @@ pub(crate) fn route_for_screen(
 fn normalize_route(route: Route, state: &PilotState, desk: &FullDeskControllers) -> Route {
     match route {
         Route::Home { workspace } => Route::Home {
-            workspace: if workspace.trim().is_empty() {
-                desk.workspace.workspace.active_workspace.clone()
-            } else {
-                workspace.trim().to_owned()
-            },
+            workspace: workspace.trim().to_owned(),
         },
         Route::List { doctype } => Route::List {
+            doctype: contextual_route_doctype(5, &doctype, state),
+        },
+        Route::ListReport { doctype } => Route::ListReport {
             doctype: contextual_route_doctype(5, &doctype, state),
         },
         Route::Form { doctype, name } => Route::Form {
@@ -344,7 +343,15 @@ pub(crate) fn apply_router_route(
     app.set_current_screen(route.screen_id());
     app.set_shell_page_title(route.page_title().into());
     app.set_shell_window_title(route.window_title().into());
-    app.set_shell_breadcrumb(route.breadcrumb().into());
+    let breadcrumb = match route {
+        Route::Home { .. } => String::new(),
+        _ => route
+            .breadcrumb()
+            .strip_prefix("Home / ")
+            .unwrap_or(&route.page_title())
+            .to_owned(),
+    };
+    app.set_shell_breadcrumb(breadcrumb.into());
     app.set_shell_can_go_back(can_go_back);
     app.set_shell_can_go_forward(can_go_forward);
 }
@@ -352,6 +359,16 @@ pub(crate) fn apply_router_route(
 fn apply_route_context(state: &mut PilotState, desk: &mut FullDeskControllers, route: &Route) {
     if let Some(doctype) = route_doctype(route).map(str::to_owned) {
         select_or_push_doctype(state, &doctype);
+        let boot = state.frappe_boot.as_ref();
+        let module = state
+            .frappe_metadata
+            .get(&doctype)
+            .and_then(|metadata| crate::frappe_core::boot::frappe_root_meta(metadata, &doctype))
+            .and_then(|metadata| metadata.get("module")?.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let shell = crate::frappe_core::boot::frappe_shell_for_doctype(boot, &doctype, &module);
+        state.frappe_active_workspace =
+            crate::frappe_core::boot::frappe_workspace_for_doctype(boot, &shell, &doctype);
         desk.active_doctype = doctype.clone();
         desk.views.active_doctype = doctype;
     }
@@ -383,6 +400,9 @@ pub(crate) fn navigate_route(
     route: Route,
 ) {
     let route = normalize_route(route, state, desk);
+    if desk.router.current() != &route {
+        clear_list_route_filters(state, desk);
+    }
     apply_route_context(state, desk, &route);
     let (current, can_go_back, can_go_forward) = {
         let current = desk.router.navigate(route).clone();
@@ -393,6 +413,8 @@ pub(crate) fn navigate_route(
         )
     };
     apply_router_route(app, &current, can_go_back, can_go_forward);
+    app.set_frappe_active_workspace(state.frappe_active_workspace.clone().into());
+    sync_route_sidebar(app, desk);
 }
 
 pub(crate) fn navigate_frappe_browser(
@@ -423,8 +445,13 @@ fn restore_route_context(
     apply_route_context(state, desk, route);
     match route {
         Route::Home { workspace } => {
+            let workspace = if workspace.is_empty() {
+                landing_workspace(state.frappe_boot.as_ref(), &desk.workspace.workspace.sidebar_items)
+            } else {
+                workspace.clone()
+            };
             if !workspace.is_empty() {
-                let _ = desk.workspace.select_workspace(workspace);
+                let _ = desk.workspace.select_workspace(&workspace);
                 sync_workspace_to_ui(app, desk);
             }
         }
@@ -432,10 +459,12 @@ fn restore_route_context(
             refresh_frappe_list(app, state);
         }
         Route::ListReport { doctype } => {
-            let client = active_client(state, desk);
-            let _ = desk
-                .views
-                .switch_view(FrappeViewMode::Report, doctype, client.as_ref());
+            desk.views.active_view = FrappeViewMode::Report;
+            if let Some(client) = active_client(state, desk) {
+                let request = ReportBuilderRequest::new(doctype.clone(), vec!["name".into()]);
+                let _ = desk.report.open_report_builder(&client, request);
+                sync_report_to_ui(app, desk);
+            }
             sync_views_to_ui(app, desk);
         }
         Route::Form { doctype, name } => {
@@ -525,6 +554,7 @@ pub(crate) fn navigate_router_history(
     let Some(route) = route else {
         return false;
     };
+    clear_list_route_filters(state, desk);
     restore_route_context(app, state, desk, &route);
     apply_router_route(
         app,
@@ -532,6 +562,8 @@ pub(crate) fn navigate_router_history(
         desk.router.can_go_back(),
         desk.router.can_go_forward(),
     );
+    app.set_frappe_active_workspace(state.frappe_active_workspace.clone().into());
+    sync_route_sidebar(app, desk);
     true
 }
 
@@ -545,6 +577,7 @@ pub struct FullDeskControllers {
     login_generation: RouteGeneration,
     workspace_generation: RouteGeneration,
     pub router: Router,
+    list_route_filters: Option<ListRouteFilters>,
     /// Route requested at startup (KHITMEE_INITIAL_SCREEN) while auto-login is in flight;
     /// restored (with its data load) once the async login succeeds.
     pending_initial_route: Option<Route>,
@@ -563,6 +596,7 @@ impl FullDeskControllers {
             login_generation: RouteGeneration::default(),
             workspace_generation: RouteGeneration::default(),
             router: Router::default(),
+            list_route_filters: None,
             pending_initial_route: None,
         }
     }
@@ -576,6 +610,32 @@ fn active_client(state: &mut PilotState, desk: &FullDeskControllers) -> Option<E
         return Some(client.clone());
     }
     live_erp_client(state)
+}
+
+fn landing_workspace(boot: Option<&serde_json::Value>, sidebar: &[WorkspaceSidebarItem]) -> String {
+    let user = boot.and_then(|boot| boot.get("user"));
+    let preferred = user
+        .and_then(|user| user.get("default_workspace"))
+        .or_else(|| boot.and_then(|boot| boot.get("default_workspace")));
+    let last = user
+        .and_then(|user| user.get("last_workspace"))
+        .or_else(|| boot.and_then(|boot| boot.get("last_workspace")));
+    let workspace_name = |value: Option<&serde_json::Value>| {
+        value
+            .and_then(|value| value.as_str().or_else(|| value.get("name")?.as_str()))
+            .filter(|name| !name.trim().is_empty())
+            .map(str::to_owned)
+    };
+    workspace_name(preferred)
+        .or_else(|| workspace_name(last))
+        .or_else(|| {
+            sidebar
+                .iter()
+                .find(|item| item.name.eq_ignore_ascii_case("Home"))
+                .or_else(|| sidebar.first())
+                .map(|item| item.name.clone())
+        })
+        .unwrap_or_default()
 }
 
 
@@ -628,9 +688,14 @@ fn start_sidebar_async(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>)
         app.as_weak(),
         move || {
             ensure_authenticated_session(&client)?;
-            client
+            let items = client
                 .workspace_sidebar_items()
-                .map_err(|err| workspace_async_error(err.as_ref()))
+                .map_err(|err| workspace_async_error(err.as_ref()))?;
+            let boot = client
+                .app_html()
+                .ok()
+                .and_then(|html| crate::frappe_core::boot::frappe_extract_boot(&html));
+            Ok((items, boot))
         },
         move |app, result| {
             dispatch_workspace_async_message(
@@ -758,7 +823,12 @@ fn handle_workspace_async_message(
                     return;
                 }
                 let result = match result {
-                    Ok(items) => Ok(items),
+                    Ok((items, boot)) => {
+                        if let Some(boot) = boot {
+                            state.borrow_mut().frappe_boot = Some(boot);
+                        }
+                        Ok(items)
+                    }
                     Err(err) => {
                         expired = err.session_expired;
                         Err(err.message)
@@ -776,15 +846,21 @@ fn handle_workspace_async_message(
                 force_session_expired(app, state, desk);
                 return;
             }
-            let active_workspace = state.borrow().frappe_active_workspace.clone();
-            if matches!(app.get_current_screen(), 5 | 6 | 7) && !active_workspace.trim().is_empty() {
-                crate::frappe_core::list::sync_workspace_sidebar_active(app, &active_workspace);
-            }
             if outcome.is_some_and(|outcome| outcome.is_ok()) {
-                let active = desk.borrow().workspace.workspace.active_workspace.clone();
-                if !active.is_empty() {
-                    let _ = start_workspace_page_async(app, desk, &active);
-                    sync_workspace_to_ui(app, &desk.borrow());
+                let target = {
+                    let state_ref = state.borrow();
+                    let desk_ref = desk.borrow();
+                    match desk_ref.router.current() {
+                        Route::Home { workspace } if !workspace.is_empty() => workspace.clone(),
+                        Route::Home { .. } => landing_workspace(
+                            state_ref.frappe_boot.as_ref(),
+                            &desk_ref.workspace.workspace.sidebar_items,
+                        ),
+                        _ => String::new(),
+                    }
+                };
+                if !target.is_empty() {
+                    let _ = start_workspace_page_async(app, desk, &target);
                 }
             }
         }
@@ -840,6 +916,38 @@ pub fn sync_login_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_login_busy(desk.workspace.login.busy);
 }
 
+fn sync_route_sidebar(app: &AppWindow, desk: &FullDeskControllers) {
+    let route = desk.router.current();
+    let target = match route {
+        Route::Home { workspace } if !workspace.is_empty() => workspace.clone(),
+        Route::Home { .. } => desk.workspace.workspace.active_workspace.clone(),
+        route if route_doctype(route).is_some() => app.get_frappe_active_workspace().to_string(),
+        _ => String::new(),
+    };
+    let model = app.get_workspace_sidebar_items();
+    let mut items: Vec<_> = (0..model.row_count())
+        .filter_map(|index| model.row_data(index))
+        .collect();
+    let matches_exactly = |item: &WorkspaceSidebarEntry| {
+        !target.is_empty()
+            && (item.name.eq_ignore_ascii_case(&target) || item.label.eq_ignore_ascii_case(&target))
+    };
+    let selected = items.iter().position(matches_exactly).or_else(|| {
+        items
+            .iter()
+            .position(|item| !target.is_empty() && item.module.eq_ignore_ascii_case(&target))
+    });
+    let mut changed = false;
+    for (index, item) in items.iter_mut().enumerate() {
+        let active = Some(index) == selected;
+        changed |= item.active != active;
+        item.active = active;
+    }
+    if changed {
+        app.set_workspace_sidebar_items(slint_model(items));
+    }
+}
+
 pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     let snap = desk.workspace.snapshot();
     app.set_workspace_title(snap.workspace_title.into());
@@ -860,10 +968,7 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
             })
             .collect(),
     ));
-    let active_workspace = app.get_frappe_active_workspace().to_string();
-    if matches!(app.get_current_screen(), 5 | 6 | 7) && !active_workspace.trim().is_empty() {
-        crate::frappe_core::list::sync_workspace_sidebar_active(app, &active_workspace);
-    }
+    sync_route_sidebar(app, desk);
     app.set_workspace_shortcuts(slint_model(
         snap.shortcuts
             .into_iter()
@@ -1331,6 +1436,90 @@ fn select_or_push_doctype(state: &mut PilotState, doctype: &str) {
     state.frappe_filter_signature.clear();
 }
 
+struct ListRouteFilters {
+    doctype: String,
+    filters: Vec<serde_json::Value>,
+    original_settings: Option<serde_json::Value>,
+}
+
+fn parse_route_filters(doctype: &str, raw: &str) -> Option<Vec<serde_json::Value>> {
+    let rows = serde_json::from_str::<Vec<Vec<serde_json::Value>>>(raw).ok()?;
+    rows.into_iter()
+        .map(|mut row| {
+            if row.len() == 3 {
+                row.insert(0, doctype.into());
+            }
+            if row.len() == 4 && row[..3].iter().all(serde_json::Value::is_string) {
+                Some(serde_json::Value::Array(row))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+fn clear_list_route_filters(state: &mut PilotState, desk: &mut FullDeskControllers) {
+    if let Some(route_filters) = desk.list_route_filters.take() {
+        if let Some(metadata) = state
+            .frappe_metadata
+            .get_mut(&route_filters.doctype)
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            match route_filters.original_settings {
+                Some(settings) => { metadata.insert("user_settings".into(), settings); }
+                None => { metadata.remove("user_settings"); }
+            }
+        }
+    }
+}
+
+fn apply_list_route_filters(
+    state: &mut PilotState,
+    desk: &mut FullDeskControllers,
+    doctype: &str,
+    filters: Vec<serde_json::Value>,
+) {
+    let Some(client) = active_client(state, desk) else { return };
+    if crate::frappe_core::boot::frappe_metadata_for(state, &client, doctype).is_none() {
+        return;
+    }
+    clear_list_route_filters(state, desk);
+    let Some(metadata) = state.frappe_metadata.get_mut(doctype) else { return };
+    let mut settings = crate::frappe_core::tree::frappe_user_settings(metadata)
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}));
+    if !settings["List"].is_object() {
+        settings["List"] = serde_json::json!({});
+    }
+    settings["List"]["filters"] = serde_json::Value::Array(filters.clone());
+    settings["last_view"] = "List".into();
+    let Some(metadata) = metadata.as_object_mut() else { return };
+    // List rendering reads the settings embedded in DocType metadata. Keep the
+    // route filters scoped to this visit and restore the server settings on exit.
+    let original_settings = metadata.insert("user_settings".into(), settings);
+    desk.list_route_filters = Some(ListRouteFilters {
+        doctype: doctype.to_owned(),
+        filters,
+        original_settings,
+    });
+}
+
+fn open_filtered_list(
+    app: &AppWindow,
+    state: &mut PilotState,
+    desk: &mut FullDeskControllers,
+    doctype: &str,
+    filters: Vec<serde_json::Value>,
+) {
+    navigate_route(app, state, desk, Route::List { doctype: doctype.to_owned() });
+    state.frappe_filter.clear();
+    state.frappe_filters.clear();
+    state.frappe_limit = state.frappe_page_size;
+    apply_list_route_filters(state, desk, doctype, filters);
+    refresh_frappe_list(app, state);
+    sync_route_sidebar(app, desk);
+}
+
 pub fn dispatch_navigation_target(
     app: &AppWindow,
     state: &mut PilotState,
@@ -1351,19 +1540,9 @@ pub fn dispatch_navigation_target(
                     navigate_frappe_browser(app, state, desk);
                 }
                 Some("report") => {
-                    if let Some(client) = active_client(state, desk) {
-                        let req = ReportBuilderRequest::new(doctype.clone(), vec!["name".into()]);
-                        let _ = desk.report.open_report_builder(&client, req);
-                        sync_report_to_ui(app, desk);
-                    }
-                    navigate_route(
-                        app,
-                        state,
-                        desk,
-                        Route::Report {
-                            name: format!("{} Report", doctype),
-                        },
-                    );
+                    let route = Route::ListReport { doctype };
+                    navigate_route(app, state, desk, route.clone());
+                    restore_route_context(app, state, desk, &route);
                 }
                 Some("dashboard") => {
                     let client = active_client(state, desk);
@@ -1557,7 +1736,7 @@ pub fn resolve_initial_screen_and_bootstrap(
     if auto_login_pending && start_login_async(app, desk).is_err() {
         screen = 8;
     }
-    if screen == 9 && desk.borrow().workspace.client().is_some() {
+    if Route::is_frappe_screen(screen) && screen != 8 && desk.borrow().workspace.client().is_some() {
         let _ = start_sidebar_async(app, desk);
     }
 
@@ -1739,16 +1918,23 @@ pub fn bind_full_desk_callbacks(
         let desk = desk.clone();
         move || {
             let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            navigate_route(
-                &app,
-                &mut state_ref,
-                &mut desk_ref,
-                Route::Home {
-                    workspace: String::new(),
-                },
-            );
+            let target = {
+                let mut state_ref = state.borrow_mut();
+                let mut desk_ref = desk.borrow_mut();
+                navigate_route(
+                    &app,
+                    &mut state_ref,
+                    &mut desk_ref,
+                    Route::Home { workspace: String::new() },
+                );
+                landing_workspace(
+                    state_ref.frappe_boot.as_ref(),
+                    &desk_ref.workspace.workspace.sidebar_items,
+                )
+            };
+            if !target.is_empty() {
+                let _ = start_workspace_page_async(&app, &desk, &target);
+            }
         }
     });
 
@@ -2002,6 +2188,27 @@ pub fn bind_full_desk_callbacks(
                 link_to.as_str(),
                 doc_view.as_str(),
             );
+            if let WorkspaceNavigationTarget::DocTypeList { doctype, view } = &target {
+                let is_list = view.as_deref().is_none_or(|view| view.eq_ignore_ascii_case("list"));
+                let filters = desk_ref.workspace.workspace.current_page.as_ref().and_then(|page| {
+                    if !is_list {
+                        return None;
+                    }
+                    let mut matching = page.shortcuts.iter().filter(|shortcut| {
+                        shortcut.link_to == link_to.as_str() && shortcut.shortcut_type == shortcut_type.as_str()
+                            && shortcut.doc_view == doc_view.as_str()
+                    });
+                    let shortcut = matching.next()?;
+                    if matching.next().is_some() || shortcut.stats_filter.trim().is_empty() {
+                        return None;
+                    }
+                    parse_route_filters(doctype, &shortcut.stats_filter)
+                });
+                if let Some(filters) = filters {
+                    open_filtered_list(&app, &mut state_ref, &mut desk_ref, doctype, filters);
+                    return;
+                }
+            }
             dispatch_navigation_target(&app, &mut state_ref, &mut desk_ref, target);
         }
     });
@@ -2030,6 +2237,20 @@ pub fn bind_full_desk_callbacks(
             let target = desk_ref
                 .workspace
                 .handle_number_card_click(name.as_str(), doctype.as_str());
+            if let WorkspaceNavigationTarget::DocTypeList { doctype, .. } = &target {
+                let filters = desk_ref.workspace.workspace.current_page.as_ref().and_then(|page| {
+                    let card = page.number_cards.iter().find(|card| card.name == name.as_str())?;
+                    if card.filters_json.trim().is_empty() {
+                        Some(Vec::new())
+                    } else {
+                        parse_route_filters(doctype, &card.filters_json)
+                    }
+                });
+                if let Some(filters) = filters {
+                    open_filtered_list(&app, &mut state_ref, &mut desk_ref, doctype, filters);
+                    return;
+                }
+            }
             dispatch_navigation_target(&app, &mut state_ref, &mut desk_ref, target);
         }
     });
@@ -2751,21 +2972,9 @@ pub fn bind_full_desk_callbacks(
                     navigate_frappe_browser(&app, &mut state_ref, &mut desk_ref);
                 }
                 FrappeViewMode::Report => {
-                    desk_ref.views.active_view = FrappeViewMode::Report;
-                    desk_ref.views.active_doctype = doctype.clone();
-                    if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                        let req = ReportBuilderRequest::new(doctype, vec!["name".into()]);
-                        let _ = desk_ref.report.open_report_builder(&client, req);
-                        sync_report_to_ui(&app, &desk_ref);
-                    }
-                    sync_views_to_ui(&app, &desk_ref);
-                    let name = desk_ref.report.state().report_name.clone();
-                    navigate_route(
-                        &app,
-                        &mut state_ref,
-                        &mut desk_ref,
-                        Route::Report { name },
-                    );
+                    let route = Route::ListReport { doctype };
+                    navigate_route(&app, &mut state_ref, &mut desk_ref, route.clone());
+                    restore_route_context(&app, &mut state_ref, &mut desk_ref, &route);
                 }
                 FrappeViewMode::Dashboard | FrappeViewMode::Kanban | FrappeViewMode::Calendar => {
                     let client = active_client(&mut state_ref, &desk_ref);
@@ -3139,6 +3348,36 @@ pub fn bind_full_desk_callbacks(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_workspace_precedes_last_workspace() {
+        let mut boot = serde_json::json!({
+            "user": {
+                "default_workspace": {"name": "Selling"},
+                "last_workspace": "Stock"
+            }
+        });
+        assert_eq!(landing_workspace(Some(&boot), &[]), "Selling");
+        boot["user"]["default_workspace"] = serde_json::Value::Null;
+        assert_eq!(landing_workspace(Some(&boot), &[]), "Stock");
+    }
+
+    #[test]
+    fn workspace_filters_preserve_operators_values_and_repeated_fields() {
+        let filters = parse_route_filters(
+            "Sales Invoice",
+            r#"[["docstatus","=",1],["Sales Invoice","posting_date",">=","2026-01-01"],["posting_date","<","2027-01-01"]]"#,
+        );
+        assert_eq!(
+            filters,
+            Some(vec![
+                serde_json::json!(["Sales Invoice", "docstatus", "=", 1]),
+                serde_json::json!(["Sales Invoice", "posting_date", ">=", "2026-01-01"]),
+                serde_json::json!(["Sales Invoice", "posting_date", "<", "2027-01-01"]),
+            ]),
+        );
+        assert_eq!(parse_route_filters("Sales Invoice", "[[1,2,3]]"), None);
+    }
 
     #[test]
     fn context_doctype_defaults_are_screen_specific() {
