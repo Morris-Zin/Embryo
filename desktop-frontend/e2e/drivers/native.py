@@ -362,7 +362,7 @@ class NativeDriver:
         for element in tree:
             position = element.get("absolutePosition", {})
             text = label(element).strip().removesuffix(" /")
-            if (text and position.get("y", 0) == 0 and position.get("x", -1) >= start_x
+            if (text and text != "/" and position.get("y", 0) == 0 and position.get("x", -1) >= start_x
                     and element.get("size", {}).get("height", 0) >= 40
                     and (element.get("accessibleRole") == "Text"
                          or "WorkspaceBreadcrumb" in element_types(element))):

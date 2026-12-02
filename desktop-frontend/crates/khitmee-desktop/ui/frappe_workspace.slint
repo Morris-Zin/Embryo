@@ -1262,7 +1262,7 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
                     font-weight: 500;
                     vertical-alignment: center;
                     accessible-role: text-input;
-                    accessible-label: "Awesomebar search";
+                    accessible-label: root.global-mode ? "Global Search" : "Awesomebar search";
                     edited => { root.query-edited(self.text); }
                     accepted => {
                         if (root.global-mode && root.items.length == 0) {
