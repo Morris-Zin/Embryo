@@ -15,6 +15,28 @@ const wanted = (id) => !only || only.includes(id);
 const empty = () => Object.fromEntries(themes.map((theme) => [theme, {}]));
 const captures = empty();
 
+async function writeCaptures() {
+  for (const theme of themes) {
+    const file = path.join(evidence, theme + '-samples.json');
+    const prior = only ? await fs.readFile(file, 'utf8').then(JSON.parse, () => ({})) : {};
+    for (const [name, states] of Object.entries(captures[theme])) {
+      if (Object.keys(states).length) prior[name] = { ...prior[name], ...states };
+    }
+    const temporary = file + '.tmp';
+    await fs.writeFile(temporary, JSON.stringify(prior));
+    await fs.rename(temporary, file);
+  }
+}
+
+async function dismissDialogs(page) {
+  await page.evaluate(() => {
+    for (let index = 0; index < 3; index++) window.frappe?.hide_msgprint?.();
+    document.querySelectorAll('.modal.show [data-dismiss=modal], .modal.show [data-bs-dismiss=modal], .modal.show .close, .modal.show .btn-close')
+      .forEach((button) => button.click());
+  });
+  await locator(page, '.modal.show').waitFor({ state: 'hidden', timeout: 1500 }).catch(() => {});
+}
+
 function locator(page, selector) {
   return page.locator(selector).filter({ visible: true }).first();
 }
@@ -29,7 +51,10 @@ async function runStates(page, element, theme, id, source, states, field = false
     if (capture[state]) continue;
     try {
       const row = await sample(page, element, evidence, theme + '--' + id, state, source, field);
-      if (row) capture[state] = row;
+      if (row) {
+        capture[state] = row;
+        await writeCaptures();
+      }
     } catch (error) {
       if (error.name !== 'TimeoutError') throw error;
       console.log(theme + ' ' + id + ' ' + state + ' could not be captured');
@@ -223,6 +248,7 @@ async function captureChrome(page, group, fallbacks = {}) {
 
 async function capture(page) {
   await home(page);
+  await dismissDialogs(page);
   await locator(page, '.number-widget-box, .standard-sidebar-item').waitFor();
   for (const theme of themes) {
     await setDeskTheme(page, theme);
@@ -241,6 +267,7 @@ async function capture(page) {
   await captureChrome(page, 'list');
   const menu = locator(page, inventory.chrome['ghost-button'][1]);
   if (await menu.count() && wanted('dropdown-menu')) {
+    await dismissDialogs(page);
     await menu.click();
     await captureChrome(page, 'menu');
     await page.keyboard.press('Escape');
@@ -269,14 +296,7 @@ async function capture(page) {
   await captureChrome(page, 'document', Object.fromEntries(Object.entries(fallbackChrome).filter(
     ([name]) => !captures.light[name]?.default)));
   await captureFields(page);
-  for (const theme of themes) {
-    const file = path.join(evidence, theme + '-samples.json');
-    const prior = only ? await fs.readFile(file, 'utf8').then(JSON.parse, () => ({})) : {};
-    for (const [name, states] of Object.entries(captures[theme])) {
-      if (Object.keys(states).length) prior[name] = { ...prior[name], ...states };
-    }
-    await fs.writeFile(file, JSON.stringify(prior));
-  }
+  await writeCaptures();
 }
 
 await fs.mkdir(evidence, { recursive: true, mode: 0o700 });
