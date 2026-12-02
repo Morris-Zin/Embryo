@@ -18,10 +18,26 @@
 python desktop-frontend/tools/discover.py
 python desktop-frontend/tools/architecture_lint.py
 python desktop-frontend/packaging/test_packaging.py
-cd desktop-frontend && CARGO_BUILD_JOBS=2 ./cargo-msvc.cmd cargo test --locked
 ```
 
-On Windows, use `cargo-msvc.cmd` for Cargo commands that compile C dependencies. Its first Cargo argument is the literal Cargo subcommand, for example `./cargo-msvc.cmd cargo test --locked`.
+### Building fast
+
+Run these commands from `desktop-frontend` on Windows. Pass `cargo` as the first argument to `cargo-msvc.cmd`. Start with `check` for quick feedback. Use `clippy` when reviewing Rust lints, then run the locked tests.
+
+```powershell
+$env:CARGO_BUILD_JOBS = '2'
+.\cargo-msvc.cmd cargo check --locked
+.\cargo-msvc.cmd cargo clippy --locked
+.\cargo-msvc.cmd cargo test --locked
+```
+
+For live testing, download the current PR's Windows build with `.\tools\fetch_pr_build.ps1 -Pr <number>`. It prints the executable path under `E:\khitmee-builds\pr-<number>\`. To compile locally, take the `cargo-release` lease, then run `.\cargo-msvc.cmd cargo build --locked --profile verify -p khitmee-desktop` and launch `target\verify\khitmee-desktop.exe`. Release the lease after the build. The fat-LTO `release` profile is for final packaging. The Windows integration workflow builds it on `feat/desktop-polish`.
+
+Install the shared compiler cache once with `.\cargo-msvc.cmd cargo install sccache --locked --version 0.20.1`. On later runs the wrapper picks it up automatically and keeps each worktree's `target` separate. The default cache cap is 2 GiB. The wrapper uses `D:\khitmee-sccache` when that directory exists, otherwise `%LOCALAPPDATA%\Khitmee\sccache`. Set `SCCACHE_DIR` and `SCCACHE_CACHE_SIZE` before the cache server starts to choose a different location or cap.
+
+Use `.\tools\clean_stale_targets.ps1` to see stale targets and their sizes. Pass `-Delete` to remove eligible targets.
+
+See [Windows desktop build measurements](docs/build-speed.md) for wall time, host commit, and target sizes.
 
 Run the native pilot with MCP inspection enabled. On this Windows VM use the MSVC wrapper; `--no-default-features` bypasses SQLCipher only for fixture UI smoke testing and must not be reported as encrypted-catalog evidence:
 
