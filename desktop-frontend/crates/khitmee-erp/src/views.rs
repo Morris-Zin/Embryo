@@ -53,13 +53,27 @@ pub struct KanbanColumn {
     pub order: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KanbanCardField {
+    pub fieldname: String,
+    pub label: String,
+    pub icon: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KanbanBoard {
     pub name: String,
     pub reference_doctype: String,
     pub field_name: String,
     pub private: bool,
     pub columns: Vec<KanbanColumn>,
+    pub title_field: String,
+    pub card_fields: Vec<KanbanCardField>,
+    /// Saved board filters, a JSON list as stored on the board.
+    pub filters: String,
+    pub use_kanban_v2: bool,
+    pub show_assigned_to: bool,
+    pub footer_date_field: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -261,6 +275,82 @@ impl ErpClient {
             &json!({ "doctype": doctype }),
         )?;
         Ok(parse_kanban_boards(&payload))
+    }
+
+    /// The board definition (`get_kanban_boards` only lists names).
+    pub fn get_kanban_board(&self, board_name: &str) -> ErpResult<KanbanBoard> {
+        let payload = self.post_method(
+            "frappe.client.get",
+            &json!({ "doctype": "Kanban Board", "name": board_name }),
+        )?;
+        parse_kanban_boards(&Value::Array(vec![payload]))
+            .pop()
+            .ok_or_else(|| {
+                Box::new(ErpError(format!("Kanban Board {board_name} not found")))
+                    as Box<dyn std::error::Error + Send + Sync>
+            })
+    }
+
+    fn kanban_query(board: &KanbanBoard, doctype: &str, fields: &[String]) -> Value {
+        json!({
+            "board_name": board.name,
+            "doctype": doctype,
+            "fields": json!(fields).to_string(),
+            "order_by": "modified desc",
+            "filters": if board.filters.trim().is_empty() { "[]" } else { board.filters.as_str() },
+            "with_comment_count": 1,
+        })
+    }
+
+    /// First page of every column: `columns[name] = {total, cards: {keys, values}}`.
+    pub fn kanban_board_data(
+        &self,
+        board: &KanbanBoard,
+        doctype: &str,
+        fields: &[String],
+    ) -> ErpResult<Value> {
+        self.post_method(
+            "frappe.desk.doctype.kanban_board.kanban_board.get_kanban_board_data",
+            &Self::kanban_query(board, doctype, fields),
+        )
+    }
+
+    pub fn kanban_column_page(
+        &self,
+        board: &KanbanBoard,
+        doctype: &str,
+        fields: &[String],
+        column_name: &str,
+        start: usize,
+        length: usize,
+    ) -> ErpResult<Value> {
+        let mut query = Self::kanban_query(board, doctype, fields);
+        query["column_name"] = json!(column_name);
+        query["kanban_start"] = json!(start);
+        query["kanban_page_length"] = json!(length);
+        self.post_method(
+            "frappe.desk.doctype.kanban_board.kanban_board.get_kanban_column_page",
+            &query,
+        )
+    }
+
+    /// The write the web Desk makes when a card is dragged to another column.
+    pub fn set_field_value(
+        &self,
+        doctype: &str,
+        name: &str,
+        fieldname: &str,
+        value: &str,
+    ) -> ErpResult<Value> {
+        self.post_method(
+            "frappe.client.set_value",
+            &json!({
+                "doctype": doctype,
+                "name": name,
+                "fieldname": fieldname,
+                "value": value,
+            }),
+        )
     }
 
     pub fn update_kanban_order(
@@ -668,12 +758,36 @@ pub fn parse_kanban_boards(payload: &Value) -> Vec<KanbanBoard> {
                 .and_then(Value::as_array)
                 .map(|cols| cols.iter().filter_map(parse_kanban_column).collect())
                 .unwrap_or_default();
+            let card_fields = item
+                .get("card_fields")
+                .and_then(Value::as_array)
+                .map(|fields| {
+                    fields
+                        .iter()
+                        .map(|field| KanbanCardField {
+                            fieldname: string_field(field, "fieldname"),
+                            label: string_field(field, "label"),
+                            icon: string_field(field, "icon"),
+                        })
+                        .filter(|field| !field.fieldname.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
             Some(KanbanBoard {
                 name,
                 reference_doctype,
                 field_name,
                 private,
                 columns,
+                title_field: string_field(item, "title_field"),
+                card_fields,
+                filters: string_field(item, "filters"),
+                use_kanban_v2: value_to_bool(item.get("use_kanban_v2")),
+                show_assigned_to: item
+                    .get("show_assigned_to")
+                    .map(|value| value_to_bool(Some(value)))
+                    .unwrap_or(true),
+                footer_date_field: string_field(item, "footer_date_field"),
             })
         })
         .collect()

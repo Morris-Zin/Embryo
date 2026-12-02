@@ -84,12 +84,15 @@ impl FrappeViewsController {
         Self {
             active_doctype: doctype.to_owned(),
             active_view: FrappeViewMode::List,
+            // Until the first load answers, "empty" would be a false statement.
             dashboard: DashboardViewState {
                 doctype: doctype.to_owned(),
+                loading: true,
                 ..DashboardViewState::default()
             },
             kanban: KanbanViewState {
                 doctype: doctype.to_owned(),
+                loading: true,
                 ..KanbanViewState::default()
             },
             calendar: CalendarViewState::new(doctype, today),
@@ -118,14 +121,16 @@ impl FrappeViewsController {
                     }
                 }
                 FrappeViewMode::Kanban => {
-                    let preferred = if self.kanban.doctype == doctype
-                        && !self.kanban.active_board_name.is_empty()
-                    {
-                        Some(self.kanban.active_board_name.as_str())
-                    } else {
-                        None
-                    };
-                    self.kanban = KanbanViewState::load_from_erp(client, doctype, preferred)?;
+                    // A route may preselect a board; the loader ignores unknown names.
+                    let preferred = Some(self.kanban.active_board_name.as_str())
+                        .filter(|name| !name.is_empty());
+                    match KanbanViewState::load_from_erp(client, doctype, preferred) {
+                        Ok(kanban) => self.kanban = kanban,
+                        Err(message) => {
+                            self.kanban = KanbanViewState::failed(doctype, &message);
+                            return Err(message);
+                        }
+                    }
                 }
                 FrappeViewMode::Calendar => {
                     if self.calendar.doctype != doctype {
@@ -161,6 +166,10 @@ impl FrappeViewsController {
         from_column: &str,
         to_column: &str,
     ) -> Result<(), String> {
+        // The view asks for a column's next page through the same callback.
+        if card_name == kanban::LOAD_MORE_CARD && from_column == to_column {
+            return self.kanban.load_more(from_column);
+        }
         match client {
             Some(client) => {
                 self.kanban

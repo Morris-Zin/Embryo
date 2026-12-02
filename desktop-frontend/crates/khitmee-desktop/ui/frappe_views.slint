@@ -16,7 +16,14 @@ export global ViewTokens {
         return Theme.heatmap-level-4;
     }
     out property <color> kanban-lane-bg: Theme.surface-muted;
-    out property <color> kanban-card-shadow: Theme.border;
+    pure public function indicator(name: string) -> color {
+        if name == "red" || name == "pink" { return Theme.danger; }
+        if name == "orange" || name == "yellow" { return Theme.warning; }
+        if name == "green" { return Theme.success; }
+        if name == "blue" { return Theme.primary; }
+        if name == "purple" || name == "cyan" || name == "light blue" { return Theme.info; }
+        return Theme.text-subtle;
+    }
     out property <color> calendar-today-bg: Theme.text;
     out property <color> calendar-weekend-bg: Theme.surface-muted;
     out property <color> print-canvas-bg: Theme.surface-muted;
@@ -244,6 +251,7 @@ component MenuButton inherits Rectangle {
     height: Theme.control-height-md;
     min-width: 96px;
     preferred-width: row.preferred-width;
+    horizontal-stretch: 0;
     border-radius: Theme.radius-lg;
     background: touch.has-hover || focus.has-focus ? Theme.surface-hover : Theme.surface-muted;
     border-width: focus.has-focus ? 1px : 0px;
@@ -768,6 +776,139 @@ export component FrappeDashboardView inherits Rectangle {
     }
 }
 
+// ------------------------------------------------------------------- kanban
+
+component KanbanCardTile inherits Rectangle {
+    in property <FrappeKanbanCard> card;
+    in property <string> left-name;
+    in property <string> right-name;
+    callback open(string);
+    callback drag-to(length, length);
+    callback drop();
+    callback move-to(string);
+
+    property <bool> dragging;
+    property <bool> was-drag;
+
+    height: content.preferred-height;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: focus.has-focus ? Theme.focus-ring : (touch.has-hover ? Theme.border-strong : Theme.border);
+    background: Theme.surface;
+    opacity: root.dragging ? 0.4 : 1.0;
+    accessible-role: button;
+    accessible-label: root.card.title;
+    accessible-description: "Drag, or press Control with Left or Right, to change column";
+    accessible-action-default => { root.open(root.card.name); }
+
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Return) {
+                root.open(root.card.name);
+                return accept;
+            }
+            if (event.modifiers.control && event.text == Key.LeftArrow && root.card.can-move-left) {
+                root.move-to(root.left-name);
+                return accept;
+            }
+            if (event.modifiers.control && event.text == Key.RightArrow && root.card.can-move-right) {
+                root.move-to(root.right-name);
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.pointer;
+        moved => {
+            if (self.pressed) {
+                if (abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px) {
+                    root.dragging = true;
+                    root.was-drag = true;
+                }
+                if (root.dragging) {
+                    root.drag-to(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+        }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                root.was-drag = false;
+                focus.focus();
+            } else if (root.dragging && (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel)) {
+                root.dragging = false;
+                root.drop();
+            }
+        }
+        clicked => {
+            if (!root.was-drag) {
+                root.open(root.card.name);
+            }
+        }
+    }
+    content := VerticalLayout {
+        padding: Theme.spacing-3;
+        spacing: Theme.spacing-2;
+        ViewLabel {
+            text: root.card.title;
+            font-weight: Theme.font-weight-medium;
+            wrap: word-wrap;
+        }
+        if root.card.subtitle != "": ViewLabel {
+            text: root.card.subtitle;
+            color: Theme.text-muted;
+            font-size: Theme.font-size-12;
+        }
+        if root.card.badge != "": HorizontalLayout {
+            alignment: start;
+            Rectangle {
+                height: 20px;
+                border-radius: 10px;
+                background: root.card.badge-theme == "red" ? Theme.danger-soft : (root.card.badge-theme == "amber" ? Theme.warning-soft : Theme.surface-muted);
+                HorizontalLayout {
+                    padding-left: Theme.spacing-2;
+                    padding-right: Theme.spacing-2;
+                    ViewLabel {
+                        text: root.card.badge;
+                        font-size: Theme.font-size-12;
+                        color: root.card.badge-theme == "red" ? Theme.danger : (root.card.badge-theme == "amber" ? Theme.warning : Theme.text-muted);
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.spacing-2;
+            if root.card.left-column != "": Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
+                background: Theme.warning-soft;
+                ViewLabel {
+                    text: root.card.left-column;
+                    color: Theme.warning;
+                    font-size: Theme.font-size-12;
+                    horizontal-alignment: center;
+                }
+            }
+            if root.card.right-column != "": ViewLabel {
+                text: root.card.right-column;
+                color: Theme.text-muted;
+                font-size: Theme.font-size-12;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            ViewLabel {
+                text: root.card.meta;
+                color: Theme.text-subtle;
+                font-size: Theme.font-size-12;
+                horizontal-alignment: right;
+                height: 22px;
+            }
+        }
+    }
+}
+
 export component FrappeKanbanView inherits Rectangle {
     in property <bool> embedded: false;
     in property <string> module-title;
@@ -775,7 +916,7 @@ export component FrappeKanbanView inherits Rectangle {
     in property <[FrappeNavItem]> nav-items;
     in property <[FrappeDockItem]> dock-items;
     in property <[string]> boards;
-    in property <string> active-board;
+    in property <string> active-board: "";
     in property <[FrappeKanbanColumn]> columns;
     in property <string> status-message: "";
     in property <bool> loading: false;
@@ -787,306 +928,197 @@ export component FrappeKanbanView inherits Rectangle {
     callback card-moved(string, string, string);
     callback refresh-clicked();
 
-    function indicator-color(indicator: string) -> color {
-        if indicator == "Green" || indicator == "green" { return FrappeTokens.status-green-text; }
-        if indicator == "Blue" || indicator == "blue" { return FrappeTokens.status-blue-text; }
-        if indicator == "Red" || indicator == "red" { return FrappeTokens.status-red-text; }
-        if indicator == "Orange" || indicator == "Amber" || indicator == "Yellow" || indicator == "amber" { return FrappeTokens.status-amber-text; }
-        if indicator == "Purple" || indicator == "purple" { return ViewTokens.status-purple-text; }
-        return FrappeTokens.text;
-    }
+    property <length> column-width: 320px;
+    property <length> column-pitch: self.column-width + Theme.spacing-3;
+    property <bool> drag-active;
+    property <FrappeKanbanCard> drag-card;
+    property <length> drag-x;
+    property <length> drag-y;
 
-    function pill-bg(theme: string) -> color {
-        if theme == "green" { return FrappeTokens.status-green-bg; }
-        if theme == "blue" { return FrappeTokens.status-blue-bg; }
-        if theme == "red" { return FrappeTokens.status-red-bg; }
-        if theme == "amber" { return FrappeTokens.status-amber-bg; }
-        if theme == "purple" { return ViewTokens.status-purple-bg; }
-        return FrappeTokens.control-bg;
-    }
+    background: Theme.surface;
 
-    function pill-fg(theme: string) -> color {
-        if theme == "green" { return FrappeTokens.status-green-text; }
-        if theme == "blue" { return FrappeTokens.status-blue-text; }
-        if theme == "red" { return FrappeTokens.status-red-text; }
-        if theme == "amber" { return FrappeTokens.status-amber-text; }
-        if theme == "purple" { return ViewTokens.status-purple-text; }
-        return FrappeTokens.text;
-    }
-
-    shell := FrappeShell {
-        embedded: root.embedded;
-        width: root.width;
-        height: root.height;
-        module-title: root.module-title;
-        title-prefix: root.doctype-title != "" ? root.doctype-title + " / " : "";
-        title: root.active-board != "" ? root.active-board : "Kanban";
-        nav-items: root.nav-items;
-        dock-items: root.dock-items;
-        nav-selected(index) => { root.nav-selected(index); }
-
-        refresh-btn := ViewActionButton {
-            x: parent.width - 104px;
-            y: 10px;
-            width: 80px;
-            text: root.loading ? "Loading..." : "↻ Refresh";
-            enabled: !root.loading;
-            clicked => { root.refresh-clicked(); }
-        }
-
-        FrappeViewSwitcherBar {
-            x: refresh-btn.x - 404px;
-            y: 7px;
-            width: 392px;
-            active-view: "kanban";
-            view-selected(v) => { root.view-selected(v); }
-        }
-
-        // Board selector strip
-        HorizontalLayout {
-            x: 298px;
-            y: 58px;
-            width: parent.width - 322px;
-            height: 30px;
-            spacing: 8px;
-            Text {
-                width: 52px;
-                text: "Boards:";
-                color: FrappeTokens.description-text;
-                font-family: "Inter";
-                font-size: 12.5px;
-                vertical-alignment: center;
+    VerticalLayout {
+        padding-left: ViewTokens.chrome-inset;
+        PageHead {
+            title: root.active-board == "" ? root.doctype-title + " Kanban" : root.active-board;
+            if root.boards.length > 0: MenuButton {
+                text: root.active-board;
+                selected: root.active-board;
+                items: root.boards;
+                accessible-name: "Kanban board";
+                width: 220px;
+                picked(index, board) => { root.board-selected(board); }
             }
-            for board-name in root.boards: ViewActionButton {
-                width: max(92px, board-name.character-count * 8px + 24px);
-                text: board-name;
-                active: board-name == root.active-board;
-                clicked => { root.board-selected(board-name); }
+            ViewSwitcher {
+                view: "kanban";
+                view-selected(v) => { root.view-selected(v); }
             }
-            if root.status-message != "": Text {
-                horizontal-stretch: 1;
-                text: root.status-message;
-                color: FrappeTokens.info-banner-text;
-                font-family: "Inter";
-                font-size: 12px;
-                horizontal-alignment: right;
-                vertical-alignment: center;
-                overflow: elide;
+            IconButton {
+                icon: @image-url("icons/refresh-cw.svg");
+                accessible-name: "Refresh board";
+                variant: "secondary";
+                loading: root.loading;
+                clicked => { root.refresh-clicked(); }
             }
         }
+        if root.status-message != "": ErrorBanner {
+            message: root.status-message;
+            retry => { root.refresh-clicked(); }
+        }
+        board := Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+            property <length> content-length: Theme.spacing-4 * 2 + root.columns.length * root.column-pitch - Theme.spacing-3;
+            property <int> drop-target: !root.drag-active ? -1 : floor((root.drag-x - self.absolute-position.x - lanes.content-x - Theme.spacing-4) / root.column-pitch);
 
-        // Horizontally scrollable Kanban lanes
-        kanban-scroll := Flickable {
-            x: 298px;
-            y: 98px;
-            width: parent.width - 318px;
-            height: root.height - 112px;
-            content-width: max(self.width, root.columns.length * 296px + 16px);
-            content-height: self.height;
-
-            for col[col-idx] in root.columns: Rectangle {
-                x: col-idx * 296px;
-                y: 0px;
-                width: 282px;
-                height: parent.height - 8px;
-                border-radius: 10px;
-                background: ViewTokens.kanban-lane-bg;
-                border-width: 1px;
-                border-color: FrappeTokens.border;
-
-                // Column header
-                Rectangle {
-                    x: 12px;
-                    y: 14px;
-                    width: 10px;
-                    height: 10px;
-                    border-radius: 5px;
-                    background: root.indicator-color(col.indicator);
+            function drop() {
+                // `drop-target` is only defined while the drag is active.
+                if (self.drop-target >= 0 && self.drop-target < root.columns.length && root.columns[self.drop-target].name != root.drag-card.column-name) {
+                    root.card-moved(root.drag-card.name, root.drag-card.column-name, root.columns[self.drop-target].name);
                 }
-                Text {
-                    x: 28px;
-                    y: 8px;
-                    width: 196px;
-                    height: 22px;
-                    text: col.title;
-                    color: FrappeTokens.text-strong;
-                    font-family: "Inter";
-                    font-size: 13.5px;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                Rectangle {
-                    x: parent.width - 44px;
-                    y: 9px;
-                    width: 32px;
-                    height: 20px;
-                    border-radius: 10px;
-                    background: FrappeTokens.surface;
-                    border-width: 1px;
-                    border-color: FrappeTokens.border;
-                    Text {
-                        width: parent.width;
-                        height: parent.height;
-                        text: col.count-text;
-                        color: FrappeTokens.text;
-                        font-family: "Inter";
-                        font-size: 11px;
-                        font-weight: 600;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
+                root.drag-active = false;
+            }
 
-                // Vertical card stack
-                Flickable {
-                    x: 8px;
-                    y: 38px;
-                    width: parent.width - 16px;
-                    height: parent.height - 46px;
-                    content-width: self.width;
-                    content-height: max(self.height, col.cards.length * 116px + 12px);
+            if !root.loading && root.boards.length == 0 && root.status-message == "": CenteredState {
+                width: parent.width;
+                height: parent.height;
+                icon: @image-url("icons/clipboard-list.svg");
+                title: "No Kanban boards";
+                description: "Create a board for this DocType from the list view in the web Desk.";
+            }
+            lanes := Flickable {
+                // Mouse drags move cards; the wheel and the scrollbar pan.
+                interactive: false;
+                width: parent.width;
+                height: parent.height - (scrollbar.visible ? Theme.spacing-3 : 0px);
+                content-width: max(self.width, board.content-length);
+                content-height: self.height;
 
-                    for card[card-idx] in col.cards: Rectangle {
-                        x: 0px;
-                        y: card-idx * 116px;
-                        width: parent.width;
-                        height: 106px;
-                        border-radius: 8px;
-                        background: FrappeTokens.surface;
-                        border-width: 1px;
-                        border-color: ViewTokens.kanban-card-shadow;
-                        accessible-role: list-item;
-                        accessible-label: card.title;
-                        accessible-enabled: true;
+                for column[index] in root.columns: Rectangle {
+                    x: Theme.spacing-4 + index * root.column-pitch;
+                    y: Theme.spacing-2;
+                    width: root.column-width;
+                    height: parent.height - Theme.spacing-4;
+                    border-radius: Theme.radius-lg;
+                    background: ViewTokens.kanban-lane-bg;
+                    border-width: board.drop-target == index ? 1px : 0px;
+                    border-color: Theme.focus-ring;
+                    accessible-role: groupbox;
+                    accessible-label: column.title + " " + column.count-text;
 
-                        TouchArea {
-                            y: 0px;
-                            width: parent.width;
-                            height: 70px;
-                            clicked => { root.card-opened(card.name); }
-                        }
-
-                        Text {
-                            x: 10px;
-                            y: 8px;
-                            width: parent.width - 20px;
-                            height: 20px;
-                            text: card.title;
-                            color: FrappeTokens.text-strong;
-                            font-family: "Inter";
-                            font-size: 13px;
-                            font-weight: 600;
-                            overflow: elide;
-                        }
-
-                        Text {
-                            x: 10px;
-                            y: 28px;
-                            width: parent.width - 20px;
-                            height: 16px;
-                            text: card.subtitle;
-                            color: FrappeTokens.text;
-                            font-family: "Inter";
-                            font-size: 11.5px;
-                            overflow: elide;
-                        }
-
-                        Text {
-                            x: 10px;
-                            y: 47px;
-                            width: parent.width - 104px;
-                            height: 16px;
-                            text: card.meta;
-                            color: FrappeTokens.description-text;
-                            font-family: "Inter";
-                            font-size: 11px;
-                            overflow: elide;
-                        }
-
-                        if card.badge != "": Rectangle {
-                            x: parent.width - 88px;
-                            y: 45px;
-                            width: 78px;
-                            height: 20px;
-                            border-radius: 6px;
-                            background: root.pill-bg(card.badge-theme);
-                            Text {
-                                x: 6px;
-                                width: parent.width - 12px;
-                                height: parent.height;
-                                text: card.badge;
-                                color: root.pill-fg(card.badge-theme);
-                                font-family: "Inter";
-                                font-size: 10.5px;
-                                font-weight: 500;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                        }
-
-                        // Card move footer
+                    HorizontalLayout {
+                        y: 0px;
+                        height: 36px;
+                        padding-left: Theme.spacing-4;
+                        padding-right: Theme.spacing-4;
+                        spacing: Theme.spacing-2;
                         Rectangle {
-                            x: 8px;
-                            y: 72px;
-                            width: parent.width - 16px;
-                            height: 1px;
-                            background: FrappeTokens.subtle-line;
+                            width: 8px;
+                            height: 8px;
+                            y: 14px;
+                            border-radius: 4px;
+                            background: ViewTokens.indicator(column.indicator);
                         }
-                        if card.can-move-left: Rectangle {
-                            x: 8px;
-                            y: 77px;
-                            width: 82px;
-                            height: 22px;
-                            border-radius: 5px;
-                            background: FrappeTokens.control-bg;
-                            accessible-role: button;
-                            accessible-label: "Move " + card.name + " to " + card.left-column;
-                            accessible-enabled: true;
-                            TouchArea {
-                                clicked => { root.card-moved(card.name, card.column-name, card.left-column); }
-                            }
-                            Text {
-                                width: parent.width;
-                                height: parent.height;
-                                text: "← Move";
-                                color: FrappeTokens.text-strong;
-                                font-family: "Inter";
-                                font-size: 11px;
-                                font-weight: 500;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
+                        ViewLabel {
+                            text: column.title;
+                            font-weight: Theme.font-weight-medium;
                         }
-                        if card.can-move-right: Rectangle {
-                            x: parent.width - 90px;
-                            y: 77px;
-                            width: 82px;
-                            height: 22px;
-                            border-radius: 5px;
-                            background: FrappeTokens.control-bg;
-                            accessible-role: button;
-                            accessible-label: "Move " + card.name + " to " + card.right-column;
-                            accessible-enabled: true;
-                            TouchArea {
-                                clicked => { root.card-moved(card.name, card.column-name, card.right-column); }
+                        ViewLabel {
+                            text: column.count-text;
+                            color: Theme.text-subtle;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    cards := Flickable {
+                        interactive: false;
+                        x: 0px;
+                        y: 36px;
+                        width: parent.width;
+                        height: parent.height - 36px;
+                        content-height: max(self.height, stack.preferred-height);
+                        stack := VerticalLayout {
+                            width: cards.width;
+                            padding: Theme.spacing-3;
+                            spacing: Theme.spacing-2;
+                            alignment: start;
+                            for card in column.cards: KanbanCardTile {
+                                card: card;
+                                left-name: index > 0 ? root.columns[index - 1].name : "";
+                                right-name: index + 1 < root.columns.length ? root.columns[index + 1].name : "";
+                                open(name) => { root.card-opened(name); }
+                                drag-to(x, y) => {
+                                    root.drag-card = card;
+                                    root.drag-x = x;
+                                    root.drag-y = y;
+                                    root.drag-active = true;
+                                }
+                                drop() => { board.drop(); }
+                                move-to(target) => { root.card-moved(card.name, column.name, target); }
                             }
-                            Text {
-                                width: parent.width;
-                                height: parent.height;
-                                text: "Move →";
-                                color: FrappeTokens.text-strong;
-                                font-family: "Inter";
-                                font-size: 11px;
-                                font-weight: 500;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                            if column.cards.length < column.count-text.to-float(): HorizontalLayout {
+                                alignment: center;
+                                Button {
+                                    width: 120px;
+                                    text: "Load more";
+                                    size: "sm";
+                                    variant: "secondary";
+                                    // `__more__` is handled by the views controller.
+                                    clicked => { root.card-moved("__more__", column.name, column.name); }
+                                }
                             }
                         }
                     }
                 }
             }
+            scrollbar := Rectangle {
+                visible: board.content-length > board.width;
+                x: Theme.spacing-4;
+                y: parent.height - Theme.spacing-3;
+                width: parent.width - 2 * Theme.spacing-4;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.surface-muted;
+                accessible-role: slider;
+                accessible-label: "Scroll columns";
+                property <length> travel: max(0px, board.content-length - lanes.width);
+                Rectangle {
+                    width: max(40px, parent.width * lanes.width / max(1px, board.content-length));
+                    x: (parent.width - self.width) * min(1, -lanes.content-x / max(1px, scrollbar.travel));
+                    border-radius: 3px;
+                    background: thumb.has-hover || thumb.pressed ? Theme.text-subtle : Theme.border-strong;
+                    thumb := TouchArea {
+                        property <length> start;
+                        mouse-cursor: pointer;
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.down) {
+                                self.start = lanes.content-x;
+                            }
+                        }
+                        moved => {
+                            if (self.pressed) {
+                                lanes.content-x = clamp(lanes.content-x - (self.mouse-x - self.pressed-x) * scrollbar.travel / max(1px, scrollbar.width - parent.width), -scrollbar.travel, 0px);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if root.drag-active: Rectangle {
+        x: root.drag-x - root.absolute-position.x - self.width / 2;
+        y: root.drag-y - root.absolute-position.y - Theme.spacing-4;
+        width: root.column-width - 2 * Theme.spacing-3;
+        height: 44px;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: Theme.focus-ring;
+        background: Theme.surface;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: Theme.shadow;
+        ViewLabel {
+            x: Theme.spacing-3;
+            width: parent.width - Theme.spacing-5;
+            text: root.drag-card.title;
         }
     }
 }
