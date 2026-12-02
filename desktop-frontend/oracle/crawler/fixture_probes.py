@@ -126,7 +126,10 @@ def grid_columns(page):
     return page.evaluate("(window.cur_frm?.doc?.columns || []).map((row) => row.column_name)")
 
 
-def save_grid_fixture(oracle, target, corpus, fixture, permission):
+def save_grid_fixture(oracle, target, corpus, fixture, permission_state):
+    def permission(*request):
+        return permits_kanban_save(fixture["board_name"], permission_state["baseline"], *request)
+
     capture_probe(
         oracle, target, corpus, "button", "save",
         {"kind": "button", "control_type": "button", "role": "button", "label": "Save"},
@@ -135,7 +138,7 @@ def save_grid_fixture(oracle, target, corpus, fixture, permission):
     saved = fixture_document(
         oracle, "GET", "/api/resource/Kanban%20Board/" + fixture["board_name"],
     )
-    permission["baseline"] = saved
+    permission_state["baseline"] = saved
     return saved
 
 
@@ -181,10 +184,7 @@ def observe_grid_fixture(oracle, corpus, navigate):
             raise CrawlError("Grid edit did not update the disposable child row")
         page.keyboard.press("Escape")
         page.wait_for_timeout(180)
-        saved = save_grid_fixture(
-            oracle, target, corpus, fixture,
-            lambda *request: permits_kanban_save(board_name, permission["baseline"], *request),
-        )
+        saved = save_grid_fixture(oracle, target, corpus, fixture, permission)
         if "Open Edited" not in [row.get("column_name") for row in saved.get("columns", [])]:
             raise CrawlError("Grid edit was not confirmed by readback")
 
@@ -215,10 +215,7 @@ def observe_grid_fixture(oracle, corpus, navigate):
             raise CrawlError("Grid add did not create the controlled child row")
         page.keyboard.press("Escape")
         page.wait_for_timeout(180)
-        saved = save_grid_fixture(
-            oracle, target, corpus, fixture,
-            lambda *request: permits_kanban_save(board_name, permission["baseline"], *request),
-        )
+        saved = save_grid_fixture(oracle, target, corpus, fixture, permission)
         if "e2e-crawler-row" not in [row.get("column_name") for row in saved.get("columns", [])]:
             raise CrawlError("Grid add was not confirmed by readback")
 
@@ -239,10 +236,7 @@ def observe_grid_fixture(oracle, corpus, navigate):
             "!(window.cur_frm?.doc?.columns || []).some((row) => row.column_name === 'e2e-crawler-row')",
             timeout=5000,
         )
-        saved = save_grid_fixture(
-            oracle, target, corpus, fixture,
-            lambda *request: permits_kanban_save(board_name, permission["baseline"], *request),
-        )
+        saved = save_grid_fixture(oracle, target, corpus, fixture, permission)
         if "e2e-crawler-row" in [row.get("column_name") for row in saved.get("columns", [])]:
             raise CrawlError("Grid delete was not confirmed by readback")
 
