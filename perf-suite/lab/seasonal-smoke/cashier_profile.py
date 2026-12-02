@@ -41,8 +41,9 @@ def profile(path):
                             "next_checks": ["Capture per-voucher SQL, lock waits, backend CPU and queue time during the same arrival mix before selecting a code change."]}]}
     if "telemetry" in receipt:
         t = receipt["telemetry"]
-        top_sql = [r for r in t["sql"]["statements"]["top_by_time"] if r["count_delta"]]
         db = t["sql"]
+        statements = db["statements"]
+        top_sql = [r for r in statements["top_by_time"] if r["count_delta"]] if statements.get("supported") is True else []
         kernel = t["kernel"]
         start, end = kernel["before"], kernel["after"]
         report = {"duration_seconds": t["window"]["measured_duration_seconds"],
@@ -52,18 +53,19 @@ def profile(path):
                   "disk_bytes_read": end["read_bytes"] - start["read_bytes"],
                   "disk_bytes_written": end["written_bytes"] - start["written_bytes"],
                   "site_digest_calls": sum(r["count_delta"] for r in top_sql),
-                  "site_sql_seconds": sum(r["time_ms_delta"] for r in top_sql) / 1000,
+                  "site_sql_seconds": sum(r["time_ms_delta"] for r in top_sql) / 1000 if top_sql else None,
                   "lock_waits": db["lock_waits"],
                   "site_digest_top_by_time": [{k: row.get(k) for k in (
                       "digest", "digest_text", "count_delta", "time_ms_delta", "rows_examined_delta", "rows_sent_delta")}
                       for row in top_sql[:8]]}
         result_profile["resource_window"] = report
         result_profile["coverage"] = {"measured": ["cashier wall and HTTP waiting time", "container CPU and throttling",
-                "sampled container and guest memory", "guest and container block I/O", "site SQL digest counters",
+                "sampled container and guest memory", "guest and container block I/O",
                 "instance-wide InnoDB row locks", "database outcome"],
             "missing": ["per-voucher CPU/SQL/locks", "queue time within HTTP waiting", "server-only latency"]}
+        result_profile["coverage"]["measured" if top_sql else "missing"].append("site SQL digest counters")
         result_profile["rankings"].extend({"metric": r["metric"], "unit": r["unit"], "entries": r["entries"][:8]}
-                                          for r in t["rankings"])
+                                          for r in t["rankings"] if top_sql or r["metric"] != "sql_digest_time_delta_ms")
         wait_by_group = {}
         for name in groups:
             samples = sorted(e["http_waiting_ms"] for e in confirmations if by_id[e["id"]] == name)
