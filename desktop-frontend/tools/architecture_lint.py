@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -90,6 +91,29 @@ def lint_design_token_centralization() -> list[str]:
                 if literals:
                     errors.append(f"{path}:{line_number}: hard-coded color literal {', '.join(literals)} outside centralized design tokens")
     return errors
+
+
+def lint_design_system_literal_warnings() -> list[str]:
+    warnings = []
+    ui_dir = ROOT / "crates" / "khitmee-desktop" / "ui"
+    exempt = {"theme.slint", "design-system.slint"}
+    hex_literal = re.compile(r"#[0-9a-fA-F]{3,8}\b")
+    font_px_literal = re.compile(r"\bfont-size\s*:\s*[0-9]+(?:\.[0-9]+)?px\b")
+    for path in sorted(ui_dir.glob("*.slint")):
+        if path.name in exempt:
+            continue
+        for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            code = line.split("//", 1)[0]
+            colors = hex_literal.findall(code)
+            if colors:
+                warnings.append(
+                    f"{path}:{line_number}: R3.4 hard-coded color literal {', '.join(colors)} in screen file; use Theme tokens"
+                )
+            if font_px_literal.search(code):
+                warnings.append(
+                    f"{path}:{line_number}: R3.4 hard-coded font-size px literal in screen file; use Theme type-scale tokens"
+                )
+    return warnings
 
 
 def lint_frappe_generic_architecture() -> list[str]:
@@ -225,6 +249,9 @@ def lint_registry() -> list[str]:
 
 
 def main() -> int:
+    warnings = lint_design_system_literal_warnings()
+    for warning in warnings:
+        print(f"architecture-lint warning: {warning}", file=sys.stderr)
     errors = lint_dependencies() + lint_design_token_centralization() + lint_frappe_generic_architecture() + lint_registry()
     if errors:
         for error in errors:
