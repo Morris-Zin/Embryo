@@ -62,7 +62,7 @@ def _check_contents(wheel: Path) -> None:
     missing = required - contents
     if missing:
         raise RuntimeError(f"wheel lacks runtime modules {sorted(missing)}")
-    excluded = ("verify/packs/erpnext/", "verify/bench/", "verify/campaigns/", "apps/", "frappe_config/")
+    excluded = ("verify/packs/erpnext/", "verify/bench/", "verify/campaigns/", "apps/", "frappe-config/")
     if any(path.startswith(excluded) for path in contents):
         raise RuntimeError("wheel includes repository-specific application or bench code")
 
@@ -92,7 +92,7 @@ def _commit(repo: Path, env: dict[str, str]) -> None:
          "commit", "-qm", "Portable wheel smoke fixture", cwd=repo, env=env)
 
 
-def smoke(wheel: Path) -> None:
+def smoke(wheel: Path, demo: Path | None = None) -> None:
     _check_contents(wheel)
     env = os.environ.copy()
     for name in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"):
@@ -132,13 +132,17 @@ def smoke(wheel: Path) -> None:
              cwd=root, env=env)
         if not (repo / ".autoloop/runs/wheel-smoke.json").is_file():
             raise RuntimeError("installed Autoloop failed to initialize a checkpoint in the foreign project")
+        if demo is not None:
+            print(_run(python, "-I", "-B", demo, cwd=root, env=env), end="")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("wheel", type=Path)
+    parser.add_argument("--demo", type=Path, help="Run the portable example with the installed interpreter")
     args = parser.parse_args()
-    smoke(args.wheel.resolve(strict=True))
+    demo = args.demo.resolve(strict=True) if args.demo is not None else None
+    smoke(args.wheel.resolve(strict=True), demo)
     print("Portable wheel smoke passed")
     return 0
 
