@@ -125,9 +125,10 @@ impl RouteTables {
 
     pub fn extend_from_boot(&mut self, boot: &serde_json::Value) {
         if let Some(sidebars) = boot["module_sidebars"].as_object() {
-            self.shell_slugs.extend(sidebars.keys().map(|shell| {
-                shell.to_lowercase().replace('&', " and ").split_whitespace().collect::<Vec<_>>().join("-")
-            }));
+            self.shell_slugs.extend(sidebars.keys().map(|name| frappe_shell_slug(name)));
+        }
+        if let Some(modules) = boot["module_app"].as_object() {
+            self.shell_slugs.extend(modules.keys().map(|module| frappe_shell_slug(&module.replace('_', " "))));
         }
         for name in boot["user"]["can_read"].as_array().into_iter().flatten() {
             if let Some(name) = name.as_str() {
@@ -207,6 +208,14 @@ impl std::error::Error for RouteParseError {}
 /// hyphens. It intentionally does not strip punctuation or underscores.
 pub fn frappe_router_slug(name: &str) -> String {
     name.to_lowercase().replace(' ', "-")
+}
+
+fn frappe_shell_slug(name: &str) -> String {
+    name.to_lowercase()
+        .replace('&', " and ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join("-")
 }
 
 fn humanize_slug_fallback(slug: &str) -> String {
@@ -802,6 +811,7 @@ mod tests {
         ];
         tables.extend_from_boot(&serde_json::json!({
             "module_sidebars": {"Selling": {}, "Shift & Attendance": {}},
+            "module_app": {"quality_management": "erpnext"},
         }));
         for (doctype, slug) in doctypes {
             tables.insert_doctype(doctype);
@@ -813,6 +823,7 @@ mod tests {
                 path,
                 format!("/desk/selling/{slug}/view/tree"),
                 format!("/desk/shift-and-attendance/{slug}/view/tree"),
+                format!("/desk/quality-management/{slug}/view/tree"),
             ] {
                 assert_eq!(Route::parse_with_tables(&input, &tables), Ok(route.clone()));
             }
