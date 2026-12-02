@@ -1177,6 +1177,214 @@ fn install_workspace_async_context(
     });
 }
 
+pub(crate) fn spawn_form_operation<T: Send + 'static>(
+    app: &AppWindow,
+    desk: &FullDeskControllers,
+    job: impl FnOnce() -> T + Send + 'static,
+    complete: impl FnOnce(&AppWindow, &mut PilotState, &mut FullDeskControllers, T) + Send + 'static,
+) -> bool {
+    if app.get_frappe_form_busy() {
+        return false;
+    }
+    let route = desk.router.current().clone();
+    let screen = app.get_current_screen();
+    app.set_frappe_form_busy(true);
+    spawn_erp(app.as_weak(), job, move |app, result| {
+        app.set_frappe_form_busy(false);
+        let context = WORKSPACE_ASYNC_CONTEXT.with(|slot| slot.borrow().clone());
+        if let Some((state, desk)) = context {
+            let mut desk = desk.borrow_mut();
+            if desk.router.current() == &route && app.get_current_screen() == screen {
+                complete(&app, &mut state.borrow_mut(), &mut desk, result);
+            }
+        }
+    });
+    true
+}
+
+fn saved_form_session(
+    app: &AppWindow,
+    state: &PilotState,
+    action: &str,
+) -> Option<(ErpClient, String, String)> {
+    let doctype = active_frappe_doctype(state);
+    let document = &state.frappe_current_document;
+    if document.is_empty() {
+        show_frappe_form_error(app, action, "Open a saved document first.");
+        return None;
+    }
+    let Some(client) = state.erp_client.clone() else {
+        show_frappe_form_error(app, action, "ERP login failed.");
+        return None;
+    };
+    Some((client, doctype.to_owned(), document.clone()))
+}
+
+pub(crate) fn open_frappe_list_document(
+    app: &AppWindow,
+    state: &PilotState,
+    desk: &FullDeskControllers,
+    name: SharedString,
+) {
+    let doctype = active_frappe_doctype(state).to_owned();
+    let name = name.to_string();
+    if name.is_empty() {
+        return;
+    }
+    let Some(client) = state.erp_client.clone() else {
+        app.set_frappe_list_error_message("Could not open document: ERP login failed.".into());
+        return;
+    };
+    let request_doctype = doctype.clone();
+    let request_name = name.clone();
+    spawn_form_operation(
+        app,
+        desk,
+        move || khitmee_erp::views::retry_when_busy(|| client.load_doc_with_info(&request_doctype, &request_name))
+            .map_err(|error| friendly_message(error.as_ref())),
+        move |app, state, desk, result| {
+            if active_frappe_doctype(state) != doctype {
+                return;
+            }
+            let bundle = match result {
+                Ok(bundle) if bundle.doc.get("name").and_then(serde_json::Value::as_str) == Some(name.as_str())
+                    && bundle.doc.get("doctype").and_then(serde_json::Value::as_str) == Some(doctype.as_str()) => bundle,
+                Ok(_) => {
+                    app.set_frappe_list_error_message("Could not open document: Desk returned a different document.".into());
+                    return;
+                }
+                Err(error) => {
+                    app.set_frappe_list_error_message(format!("Could not open {name}: {error}").into());
+                    return;
+                }
+            };
+            app.set_frappe_list_error_message("".into());
+            navigate_route(app, state, desk, Route::Form {
+                doctype,
+                name: name.clone(),
+            });
+            state.frappe_active_tab = 0;
+            state.frappe_form_dirty = false;
+            state.frappe_current_document_payload = None;
+            refresh_frappe_form_with_document(app, state, &name, Some(bundle.doc));
+        },
+    );
+}
+
+fn submit_frappe_form_comment(
+    app: &AppWindow,
+    state: &PilotState,
+    desk: &FullDeskControllers,
+    text: SharedString,
+    from_panel: bool,
+) {
+    let Some((client, doctype, name)) = saved_form_session(app, state, "Comment") else {
+        return;
+    };
+    let login = &desk.workspace.login;
+    let Some(user) = login.logged_user.clone() else {
+        show_frappe_form_error(app, "Comment", "ERP login failed.");
+        return;
+    };
+    let display_name = login.user_display_name();
+    let text = text.to_string();
+    spawn_form_operation(
+        app,
+        desk,
+        move || {
+            let mut write = FrappeWriteController::new();
+            let comment = write.submit_comment(&client, &doctype, &name, &text, &user, &display_name)?;
+            Ok((name, comment))
+        },
+        move |app, state, desk, result: Result<_, String>| match result {
+            Ok((name, comment)) => {
+                desk.write.state.collaboration.comments.insert(0, comment);
+                desk.write.state.collaboration.status_message = "Comment posted".to_owned();
+                if from_panel {
+                    app.set_comment_panel_comment_draft("".into());
+                } else {
+                    app.set_frappe_comment_draft("".into());
+                }
+                refresh_frappe_form(app, state, &name);
+                app.set_frappe_banner_text("Comment posted".into());
+                sync_write_dialogs_to_ui(app, desk);
+            }
+            Err(error) => show_frappe_form_error(app, "Comment", &error),
+        },
+    );
+}
+
+fn open_frappe_assignment_panel(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers) {
+    let Some((client, doctype, name)) = saved_form_session(app, state, "Assign") else {
+        return;
+    };
+    spawn_form_operation(
+        app,
+        desk,
+        move || {
+            let mut write = FrappeWriteController::new();
+            write.refresh_docinfo(&client, &doctype, &name)?;
+            Ok(write.state.collaboration)
+        },
+        |app, _, desk, result: Result<_, String>| match result {
+            Ok(collaboration) => {
+                desk.write.state.collaboration = collaboration;
+                sync_write_dialogs_to_ui(app, desk);
+                app.set_comment_panel_tab(1);
+                app.set_comment_panel_assign_user("".into());
+                app.set_comment_panel_assign_desc(app.get_frappe_document_title());
+                app.set_comment_panel_open(true);
+            }
+            Err(error) => show_frappe_form_error(app, "Assign", &error),
+        },
+    );
+}
+
+fn change_frappe_assignment(
+    app: &AppWindow,
+    state: &PilotState,
+    desk: &FullDeskControllers,
+    user: SharedString,
+    description: Option<SharedString>,
+) {
+    let action = if description.is_some() { "Assign" } else { "Remove assignment" };
+    let Some((client, doctype, name)) = saved_form_session(app, state, action) else {
+        return;
+    };
+    let user = user.trim().to_owned();
+    let assign_to_me = desk.workspace.login.logged_user.as_deref() == Some(user.as_str());
+    let adding = description.is_some();
+    let description = description.map(|value| value.to_string());
+    let mut write = FrappeWriteController::new();
+    write.state.collaboration = desk.write.state.collaboration.clone();
+    spawn_form_operation(
+        app,
+        desk,
+        move || {
+            if let Some(description) = description {
+                write.assign_form_user(&client, &doctype, &name, &user, &description, assign_to_me)?;
+            } else {
+                write.unassign_user(&client, &doctype, &name, &user)?;
+            }
+            Ok(write.state.collaboration)
+        },
+        move |app, _, desk, result: Result<_, String>| match result {
+            Ok(collaboration) => {
+                app.set_frappe_banner_text(collaboration.status_message.as_str().into());
+                desk.write.state.collaboration = collaboration;
+                if adding {
+                    app.set_comment_panel_assign_user("".into());
+                }
+                sync_write_dialogs_to_ui(app, desk);
+            }
+            Err(error) => {
+                show_frappe_form_error(app, action, &error);
+                app.set_comment_panel_status(app.get_frappe_banner_text());
+            }
+        },
+    );
+}
+
 pub fn sync_login_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_login_server_url(desk.workspace.login.server_url.clone().into());
     app.set_login_username(desk.workspace.login.username.clone().into());
@@ -2156,32 +2364,37 @@ pub fn bind_full_desk_callbacks(
             refresh_frappe_form(&app, &mut state_ref, &document_name);
         }
     });
+    app.on_frappe_tag_added({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |tag| change_frappe_form_tag(&app.unwrap(), &state.borrow(), &desk.borrow(), tag.as_str(), true)
+    });
+    app.on_frappe_tag_removed({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |tag| {
+            change_frappe_form_tag(&app.unwrap(), &state.borrow(), &desk.borrow(), tag.as_str(), false);
+        }
+    });
     app.on_frappe_comment_submitted({
         let app = app.as_weak();
         let state = state.clone();
         let desk = desk.clone();
-        move |text| {
-            let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let docname = state_ref.frappe_current_document.clone();
-            if docname.is_empty() {
-                return;
-            }
-            let user_name = desk_ref.workspace.login.user_display_name();
-            let user_email = desk_ref.workspace.login.username.clone();
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                match desk_ref.write.submit_comment(&client, &doctype, &docname, text.as_str(), &user_email, &user_name) {
-                    Ok(_) => {
-                        app.set_status_text("Comment posted".into());
-                        refresh_frappe_form(&app, &mut state_ref, &docname);
-                    }
-                    Err(error) => app.set_status_text(format!("Comment failed: {error}").into()),
-                }
-                sync_write_dialogs_to_ui(&app, &desk_ref);
-            }
-        }
+        move |text| submit_frappe_form_comment(&app.unwrap(), &state.borrow(), &desk.borrow(), text, false)
+    });
+    app.on_frappe_comment_deleted({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |name| delete_frappe_form_comment(&app.unwrap(), &state.borrow(), &desk.borrow(), name.as_str())
+    });
+    app.on_frappe_assignment_requested({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || open_frappe_assignment_panel(&app.unwrap(), &state.borrow(), &desk.borrow())
     });
     app.on_frappe_previous_document({
         let app = app.as_weak();
@@ -3051,99 +3264,75 @@ pub fn bind_full_desk_callbacks(
         let desk = desk.clone();
         move |kind_str| {
             let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            if let Some(kind) = ConfirmActionKind::from_action_str(kind_str.as_str()) {
-                desk_ref.write.state.confirm_dialog.kind = Some(kind);
+            let state = state.borrow();
+            let mut desk = desk.borrow_mut();
+            let Some(kind) = ConfirmActionKind::from_action_str(kind_str.as_str()) else {
+                return;
+            };
+            if app.get_frappe_form_busy() {
+                return;
             }
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let meta = state_ref.frappe_metadata.get(&doctype).cloned();
-            let current_doc = state_ref.frappe_current_document_payload.clone();
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                if let Ok(outcome) = desk_ref.write.execute_confirmed_action(
-                    &client,
-                    current_doc.as_ref(),
-                ) {
-                    sync_write_dialogs_to_ui(&app, &desk_ref);
-                    match outcome {
-                        ConfirmedActionOutcome::Deleted { .. } => {
-                            navigate_frappe_browser(&app, &mut state_ref, &mut desk_ref);
+            let action = match kind {
+                ConfirmActionKind::Delete => "Delete",
+                ConfirmActionKind::Cancel => "Cancel",
+                ConfirmActionKind::Amend => "Amend",
+            };
+            let Some((client, doctype, _)) = saved_form_session(&app, &state, action) else {
+                desk.write.state.confirm_dialog.close();
+                sync_write_dialogs_to_ui(&app, &desk);
+                return;
+            };
+            let current_doc = state.frappe_current_document_payload.clone();
+            let mut write = desk.write.clone();
+            write.state.confirm_dialog.kind = Some(kind);
+            desk.write.state.confirm_dialog.busy = true;
+            sync_write_dialogs_to_ui(&app, &desk);
+            spawn_form_operation(
+                &app,
+                &desk,
+                move || write.execute_confirmed_action(&client, current_doc.as_ref()),
+                move |app, state, desk, result| {
+                    desk.write.state.confirm_dialog.close();
+                    sync_write_dialogs_to_ui(app, desk);
+                    match result {
+                        Ok(ConfirmedActionOutcome::Deleted { .. }) => {
+                            navigate_frappe_browser(app, state, desk);
                         }
-                        ConfirmedActionOutcome::Cancelled { name, .. } => {
-                            refresh_frappe_form(&app, &mut state_ref, &name);
+                        Ok(ConfirmedActionOutcome::Cancelled { name, .. }) => {
+                            state.frappe_form_dirty = false;
+                            refresh_frappe_form(app, state, &name);
+                            app.set_frappe_banner_text("Cancelled".into());
                         }
-                        ConfirmedActionOutcome::Amended { doc } => {
-                            state_ref.frappe_current_document_payload = Some(doc);
-                            state_ref.frappe_form_dirty = true;
-                            refresh_frappe_form(&app, &mut state_ref, "");
+                        Ok(ConfirmedActionOutcome::Amended { doc }) => {
+                            state.frappe_current_document_payload = Some(doc);
+                            state.frappe_current_document.clear();
+                            state.frappe_form_dirty = true;
+                            navigate_route(app, state, desk, Route::NewForm { doctype });
+                            refresh_frappe_form(app, state, "");
                         }
+                        Err(error) => show_frappe_form_error(app, action, &error),
                     }
-                } else {
-                    sync_write_dialogs_to_ui(&app, &desk_ref);
-                }
-            }
+                },
+            );
         }
     });
     app.on_comment_panel_add_comment({
         let app = app.as_weak();
         let state = state.clone();
         let desk = desk.clone();
-        move |text| {
-            let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let docname = state_ref.frappe_current_document.clone();
-            let user_name = desk_ref.workspace.login.user_display_name();
-            let user_email = desk_ref.workspace.login.username.clone();
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                let _ = desk_ref.write.submit_comment(
-                    &client,
-                    &doctype,
-                    &docname,
-                    text.as_str(),
-                    &user_email,
-                    &user_name,
-                );
-                sync_write_dialogs_to_ui(&app, &desk_ref);
-            }
-        }
+        move |text| submit_frappe_form_comment(&app.unwrap(), &state.borrow(), &desk.borrow(), text, true)
     });
     app.on_comment_panel_add_assignment({
         let app = app.as_weak();
         let state = state.clone();
         let desk = desk.clone();
-        move |user, desc| {
-            let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let docname = state_ref.frappe_current_document.clone();
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                let _ = desk_ref
-                    .write
-                    .assign_user(&client, &doctype, &docname, user.as_str(), desc.as_str());
-                sync_write_dialogs_to_ui(&app, &desk_ref);
-            }
-        }
+        move |user, desc| change_frappe_assignment(&app.unwrap(), &state.borrow(), &desk.borrow(), user, Some(desc))
     });
     app.on_comment_panel_remove_assignment({
         let app = app.as_weak();
         let state = state.clone();
         let desk = desk.clone();
-        move |user| {
-            let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let docname = state_ref.frappe_current_document.clone();
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                let _ = desk_ref
-                    .write
-                    .unassign_user(&client, &doctype, &docname, user.as_str());
-                sync_write_dialogs_to_ui(&app, &desk_ref);
-            }
-        }
+        move |user| change_frappe_assignment(&app.unwrap(), &state.borrow(), &desk.borrow(), user, None)
     });
     app.on_comment_panel_attach_file({
         let app = app.as_weak();
