@@ -10,6 +10,7 @@ component FormLineInput inherits Rectangle {
     in property <string> accessible-name;
     in property <bool> numeric: false;
     in property <bool> dropdown: false;
+    in property <bool> read-only: false;
     in property <string> placeholder-text: "";
     callback edited(string);
     callback accepted(string);
@@ -26,6 +27,7 @@ component FormLineInput inherits Rectangle {
         x: Theme.spacing-3;
         width: parent.width - Theme.spacing-4 - (root.dropdown ? 18px : 0px);
         height: parent.height;
+        read-only: root.read-only;
         color: Theme.text;
         font-family: Theme.font-family;
         font-size: Theme.font-size-13;
