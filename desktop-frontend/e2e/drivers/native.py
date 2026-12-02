@@ -172,7 +172,9 @@ class NativeDriver:
                     raise SetupError("Native Desk did not become visible after sign-in")
                 return
             except SetupError as error:
-                if "sign-in returned HTTP 429" not in str(error) or attempt == 4:
+                message = str(error)
+                retryable = "sign-in returned HTTP 429" in message or "Slint MCP did not initialize" in message
+                if not retryable or attempt == 4:
                     raise
                 self.close()
                 time.sleep(min(2.0 ** attempt, 10.0))
