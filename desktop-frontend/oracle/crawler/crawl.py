@@ -116,6 +116,17 @@ def inspect_shortcuts(state):
                    if re.fullmatch(r"[a-zA-Z0-9_+ -]{1,32}", shortcut["keys"])})
 
 
+def inspect_shortcut_details(state):
+    rows = {}
+    for row in state.get("shortcutDetails", []):
+        keys = row.get("keys", "").lower()
+        description = re.sub(r"\s+", " ", row.get("description", "")).strip()[:120]
+        scope = row.get("scope") if row.get("scope") in {"global", "page"} else "global"
+        if re.fullmatch(r"[a-zA-Z0-9_+/-]{1,32}", keys):
+            rows[keys] = {"description": description, "scope": scope}
+    return rows
+
+
 def runner_route(state, stable_pages):
     # Preserve the shell spelling expected by the current web driver. Only
     # standard public routes seen in the crawl plan can enter scenarios.
@@ -301,6 +312,7 @@ def main():
                     print("  blocked RPCs: " + ", ".join(sorted(oracle.blocked)), flush=True)
                 if state:
                     corpus.shortcuts[target.archetype].update(inspect_shortcuts(state))
+                    corpus.shortcut_details[target.archetype].update(inspect_shortcut_details(state))
                     record_dialog_state(target, state, corpus)
                     source, result = runner_route(state, stable_pages)
                     if source and result:

@@ -29,6 +29,7 @@ class Corpus:
         self.scenarios = {}
         self.visits = defaultdict(dict)
         self.shortcuts = defaultdict(set)
+        self.shortcut_details = defaultdict(dict)
         self.sample = []
 
     @classmethod
@@ -37,6 +38,11 @@ class Corpus:
         coverage = json.loads((root / "coverage.json").read_text(encoding="utf-8"))
         corpus.visits.update(coverage["route_attempts"])
         corpus.shortcuts.update({key: set(values) for key, values in coverage["shortcut_registrations"].items()})
+        corpus.shortcut_details.update({
+            key: {row["keys"]: {k: row[k] for k in ("description", "scope") if k in row}
+                  for row in rows if isinstance(row, dict) and isinstance(row.get("keys"), str)}
+            for key, rows in coverage.get("shortcut_details", {}).items()
+        })
         corpus.sample = list(coverage.get("usage_sample", []))
         for path in sorted(root.glob("corpus/*/*.json")):
             row = json.loads(path.read_text(encoding="utf-8"))
@@ -115,6 +121,10 @@ class Corpus:
             "schema": 1, "matrix": dict(matrix), "route_attempts": dict(self.visits),
             "scenarios": len(self.scenarios), "usage_sample": list(self.sample),
             "shortcut_registrations": {key: sorted(values) for key, values in self.shortcuts.items()},
+            "shortcut_details": {
+                key: [{"keys": keys, **details} for keys, details in sorted(rows.items())]
+                for key, rows in self.shortcut_details.items()
+            },
         }
         for relative, value in sorted(output.items()):
             path = root / relative
