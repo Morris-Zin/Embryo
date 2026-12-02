@@ -152,14 +152,6 @@ def merge_node(base: dict, variant: dict, key: tuple[str, str]) -> None:
             base.setdefault("children", []).append(insertion)
 
 
-def ordered_children(node: dict) -> None:
-    node["children"] = sorted(node.get("children", []), key=lambda child: (
-        (child.get("rect") or [0, 0])[1], (child.get("rect") or [0, 0])[0], child.get("tag", ""),
-    ))
-    for child in node["children"]:
-        ordered_children(child)
-
-
 def prepare_tree(samples: dict[tuple[str, str], dict]) -> tuple[dict | None, list[tuple[str, str]]]:
     keys = [(theme, state) for theme in THEMES for state in STATES if (theme, state) in samples]
     if not keys:
@@ -170,7 +162,6 @@ def prepare_tree(samples: dict[tuple[str, str], dict]) -> tuple[dict | None, lis
     for key in keys:
         if key != preferred:
             merge_node(base, samples[key], key)
-    ordered_children(base)
     return base, keys
 
 
@@ -568,10 +559,6 @@ def structure_components(specs: dict, inventory_fields, inventory_chrome) -> tup
         root_rect = tree.get("rect") or [0, 0, 1, 1]
         root_copy = copy.deepcopy(tree)
         root_copy["rect"] = [0, 0, root_rect[2], root_rect[3]]
-        for child in root_copy.get("children", []):
-            # Child coordinates are already root-relative. Moving the root to
-            # the origin keeps those coordinates unchanged.
-            pass
         lines.extend(render_node(root_copy, keys, assets, "    ", [0, 0], bind_path))
         lines.append("}")
         components.append("\n".join(lines))
