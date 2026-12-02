@@ -5,11 +5,80 @@ import re
 import time
 from urllib.parse import parse_qsl, urlsplit
 
-from drivers import ActionError, SetupError, canonical_route
+from drivers import ActionError, SetupError, canonical_route, route_parts
 
 
 def desk_route(url):
     return canonical_route(url)
+
+ACRONYMS = {"pos": "POS", "uom": "UOM", "gst": "GST", "hsn": "HSN", "bom": "BOM", "gl": "GL"}
+WORKSPACE_SLUGS = {
+    "accounting", "assets", "buying", "crm", "hr", "manufacturing", "payroll",
+    "projects", "quality-management", "selling", "setup", "stock", "support", "users",
+}
+PAGE_SLUGS = {"desktop", "modules", "user-profile"}
+VIEW_NAMES = {
+    "report": "Report", "dashboard": "Dashboard", "tree": "Tree",
+    "kanban": "Kanban", "calendar": "Calendar", "list": "List",
+}
+DESK_MARKERS = {
+    "list": ".list-view, .list-row-container, .frappe-list, .result, .no-result",
+    "form": ".form-layout",
+    "report": ".report-wrapper, .frappe-report, .datatable, .report-view",
+    "query-report": ".query-report, .report-wrapper, .report-summary, .datatable",
+    "print": ".print-preview, .print-format, .print-wrapper, .print-preview-wrapper, .preview-beta-wrapper, .print-preview-sidebar",
+    "kanban": ".kanban-board, .kanban-column",
+    "calendar": ".fc, .calendar",
+    "dashboard": ".dashboard-view, .dashboard-charts",
+    "tree": ".tree, .tree-node",
+    "workspace": ".workspace, .workspace-page, .widget-group, .codex-editor",
+    "page": ".page-head, .page-content, .desktop-container",
+}
+
+
+def humanize_slug(value):
+    return " ".join(ACRONYMS.get(part, part.capitalize()) for part in value.split("-"))
+
+
+def visible_marker(selector):
+    return ", ".join(part.strip() + ":visible" for part in selector.split(","))
+
+
+def desk_route_archetype(route):
+    parts = route_parts(canonical_route(route))
+    if not parts:
+        return "workspace"
+    if parts[0] == "query-report":
+        return "query-report"
+    if parts[0] == "print":
+        return "print"
+    if len(parts) == 1:
+        return "workspace" if parts[0] in WORKSPACE_SLUGS else (
+            "page" if parts[0] in PAGE_SLUGS else "list"
+        )
+    if len(parts) >= 3 and parts[1] == "view":
+        return parts[2]
+    return "form"
+
+
+def desk_route_parts(route):
+    """Translate the shared `/app` route vocabulary to Frappe's internal route tuple."""
+    parts = route_parts(canonical_route(route))
+    if not parts:
+        return []
+    if len(parts) == 1:
+        if parts[0] in WORKSPACE_SLUGS or parts[0] in PAGE_SLUGS:
+            return [parts[0]]
+        return ["List", humanize_slug(parts[0]), "List"]
+    if parts[0] == "query-report" and len(parts) >= 2:
+        return ["query-report", parts[1]]
+    if parts[0] == "print" and len(parts) >= 3:
+        return ["print", humanize_slug(parts[1]), parts[2]]
+    if len(parts) >= 3 and parts[1] == "view":
+        return ["List", humanize_slug(parts[0]), VIEW_NAMES.get(parts[2], parts[2].capitalize())]
+    if len(parts) == 2:
+        return ["Form", humanize_slug(parts[0]), parts[1]]
+    raise ActionError(f"No Desk route mapping for {route}")
 
 
 def argument_shape(value):
@@ -115,7 +184,7 @@ class WebDriver:
             if storage_state is None:
                 self.login()
             self.page = self.session.new_page()
-            self.page.set_default_timeout(7000)
+            self.page.set_default_timeout(15000)
             self.rpc_log = []
             self.page.on("request", self.record_request)
             self.page.route(credentials.url + "/api/method/**", self.retry_busy_request)
@@ -242,29 +311,73 @@ class WebDriver:
                 }))"""
         )
 
-    def open_route(self, route):
-        if route == "/app/item" or route.startswith("/app/item/"):
-            route = "/desk/stock" + route.removeprefix("/app")
-        elif route == "/app/customer" or route.startswith("/app/customer/"):
-            route = "/desk/selling" + route.removeprefix("/app")
-        elif route.startswith("/app/sales-order/"):
-            route = "/desk/selling" + route.removeprefix("/app")
+    def boot_desk(self):
+        try:
+            ready = self.page.evaluate(
+                "Boolean(window.frappe?.set_route && window.frappe?.get_route?.())"
+            )
+        except self.playwright_error:
+            ready = False
+        if ready:
+            return
+        self.navigate("/app", wait_until="domcontentloaded")
+        self.page.wait_for_function(
+            "Boolean(window.frappe?.set_route && window.frappe?.get_route?.())", timeout=25000,
+        )
+
+    def navigate(self, route, wait_until="commit"):
         for attempt in range(5):
             try:
-                response = self.page.goto(route, wait_until="commit", timeout=20000)
-                if response is not None and response.status == 429:
-                    if attempt == 4:
-                        raise SetupError("Desk navigation remained rate-limited after five attempts")
-                    time.sleep(min(3 * (2 ** attempt), 15))
-                    continue
-                if response is not None and not response.ok:
-                    raise ActionError(f"Desk navigation returned HTTP {response.status}")
-                self.page.locator(".page-head:visible").first.wait_for(timeout=12000)
-                return
+                response = self.page.goto(route, wait_until=wait_until, timeout=20000)
             except self.playwright_error as error:
                 if attempt == 4 or not (isinstance(error, self.timeout_error) or "net::ERR_ABORTED" in str(error)):
                     raise
                 time.sleep(0.35)
+                continue
+            if response is None or response.ok:
+                return
+            if response.status != 429:
+                raise ActionError(f"Desk navigation returned HTTP {response.status}")
+            if attempt == 4:
+                raise SetupError("Desk navigation remained rate-limited after five attempts")
+            time.sleep(min(3 * (2 ** attempt), 15))
+
+    def wait_for_shared_route(self, expected, timeout=20):
+        deadline = time.monotonic() + timeout
+        actual = canonical_route(self.page.url)
+        while time.monotonic() < deadline:
+            actual = canonical_route(self.page.url)
+            if actual == expected:
+                return actual
+            time.sleep(0.12)
+        raise ActionError(f"Desk navigation ended at {actual}")
+
+    def open_route(self, route):
+        # The oracle crawler navigates through Desk's client-side router after
+        # booting `/app`. Directly requesting deep `/desk/<module>/...` URLs is
+        # not equivalent: several tree/list/page routes are slow or invalid as
+        # server entry points even though they are valid SPA destinations.
+        expected = canonical_route(route)
+        internal = desk_route_parts(expected)
+        if len(internal) == 3 and internal[0] == "Form" and internal[2] != "new":
+            # Owner form scenarios exercise the document's interactive controls.
+            # A fresh deep link mounts the full form view; the SPA router can expose
+            # the title/breadcrumb before those controls are interactable.
+            module = {"Item": "stock", "Customer": "selling", "Sales Order": "selling"}.get(internal[1])
+            deep_route = f"/desk/{module}" + expected.removeprefix("/app") if module else expected
+            self.navigate(deep_route)
+            self.page.locator(".page-head:visible").first.wait_for(timeout=20000)
+            return
+        self.boot_desk()
+        if len(internal) == 3 and internal[0] == "Form" and internal[2] == "new":
+            self.page.evaluate("(parts) => { window.frappe.new_doc(parts[1]); }", internal)
+        elif internal:
+            self.page.evaluate("(parts) => { window.frappe.set_route(...parts); }", internal)
+        else:
+            self.page.evaluate("() => { window.frappe.set_route(); }")
+        self.wait_for_shared_route(expected)
+        marker = DESK_MARKERS.get(desk_route_archetype(expected), DESK_MARKERS["page"])
+        self.page.locator(visible_marker(marker)).first.wait_for(timeout=20000)
 
     def click_sidebar(self, label):
         sidebar = self.page.locator("#desk-dock:visible")

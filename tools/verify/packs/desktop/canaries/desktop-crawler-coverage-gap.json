@@ -1,0 +1,8 @@
+{
+  "case_id": "desktop-crawler-coverage-gap",
+  "law_ids": [
+    "desktop.crawler_coverage"
+  ],
+  "world": "desktop.fake.crawler_gap",
+  "description": "The crawler observes a form save control that no fake matrix scenario covers, so crawler coverage must fail closed."
+}

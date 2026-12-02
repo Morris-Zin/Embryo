@@ -48,6 +48,8 @@ def canonical_route(route):
     elif len(parts) >= 2 and parts[0] in MODULE_PREFIXES and parts[1] not in {"view", "query-report"}:
         parts = parts[1:]
     if len(parts) == 3 and parts[1:] == ["view", "list"]:
+        # Desk v16 expands the default list route to `/view/list`; that is a
+        # spelling of the same canonical list route used by the native shell.
         parts = parts[:1]
     return "/app" + ("/" + "/".join(parts) if parts else "")
 

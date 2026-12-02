@@ -5,7 +5,18 @@
   "created_at": "2026-12-02T05:40:18Z",
   "draft": false,
   "evidence": "contract revs 3-4 of desktop-web-parity-20261202",
-  "guards": [],
+  "guards": [
+    {
+      "proof": {
+        "detail": "tools/autoloop/test_desktop_checks.py::DesktopCheckTests.test_check_refuses_frozen_bare_cargo_and_static_rule_flags_checkpoint passes (OK)",
+        "tree": "7d82d89c41187d659ca887516b34792b05f963f6"
+      },
+      "ref": "tools/autoloop/test_desktop_checks.py::DesktopCheckTests.test_check_refuses_frozen_bare_cargo_and_static_rule_flags_checkpoint",
+      "status": "proven",
+      "type": "process_guard",
+      "why_not": ""
+    }
+  ],
   "id": "L-9b1a104b17fd",
   "invariant": "Every frozen desktop shard check invokes .\\cargo-msvc.cmd cargo ... rather than cargo directly.",
   "kind": "process",
@@ -18,7 +29,7 @@
   ],
   "run_id": "desktop-web-parity-20261202",
   "schema": 2,
-  "status": "active",
+  "status": "guarded",
   "summary": "Frozen shard checks that call plain 'cargo' or bare 'cargo-msvc.cmd' fail in the coordinator's cmd.exe check shell (not on PATH / not resolved by bare name); desktop shard checks must call .\\cargo-msvc.cmd from desktop-frontend.",
   "theme": "desktop-check-wrapper"
 }
