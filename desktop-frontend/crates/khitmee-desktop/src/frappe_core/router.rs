@@ -454,7 +454,7 @@ impl Route {
             });
         }
 
-        let first_slug = segments[0].to_ascii_lowercase();
+        let first_slug = segments[0].to_lowercase();
         if segments.len() >= 3 && segments[1] == "view" {
             let doctype = tables.resolve_doctype(&first_slug);
             let view = segments[2].to_ascii_lowercase();
@@ -488,7 +488,7 @@ impl Route {
             if let Some(workspace) = tables.resolve_workspace(&first_slug) {
                 return Ok(Self::Home { workspace });
             }
-            if tables.knows_doctype(&first_slug) || tables.pages_by_slug.is_empty() {
+            if tables.knows_doctype(&first_slug) {
                 return Ok(Self::List {
                     doctype: tables.resolve_doctype(&first_slug),
                 });
@@ -897,6 +897,18 @@ mod tests {
     #[test]
     fn parse_rejects_non_desk_paths() {
         assert!(Route::parse("/setup-wizard").is_err());
+    }
+
+    #[test]
+    fn resolves_unicode_workspace_slugs_case_insensitively() {
+        let mut tables = RouteTables::new();
+        tables.insert_workspace("Équipe Ventes");
+        assert_eq!(
+            Route::parse_with_tables("/app/%C3%89quipe-Ventes", &tables),
+            Ok(Route::Home {
+                workspace: "Équipe Ventes".into(),
+            })
+        );
     }
 
     #[test]
