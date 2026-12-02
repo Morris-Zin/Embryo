@@ -1,6 +1,7 @@
 // Khitmee Desktop native Frappe rendering engine.
 #![allow(dead_code)]
 
+mod desk_print;
 mod desk_services;
 mod desk_writes;
 
@@ -438,6 +439,9 @@ pub(crate) fn apply_router_route(
     can_go_back: bool,
     can_go_forward: bool,
 ) {
+    if !matches!(route, Route::Print { .. }) {
+        app.set_print_page_image(slint::Image::default());
+    }
     app.set_current_screen(route.screen_id());
     app.set_shell_page_title(route.page_title().into());
     app.set_shell_window_title(route.window_title().into());
@@ -475,6 +479,9 @@ fn apply_route_context(state: &mut PilotState, desk: &mut FullDeskControllers, r
             crate::frappe_core::boot::frappe_workspace_for_doctype(boot, &shell, &doctype);
         desk.active_doctype = doctype.clone();
         desk.views.active_doctype = doctype;
+    }
+    if !matches!(route, Route::Print { .. }) {
+        desk.views.print_preview.discard_pdf();
     }
     match route {
         Route::Form { name, .. } => {
@@ -762,8 +769,8 @@ fn load_view_route(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
             (doctype, FrappeViewMode::Kanban)
         }
         Route::Calendar { doctype } => (doctype, FrappeViewMode::Calendar),
-        Route::Print { doctype, format, .. } => {
-            desk.views.print_preview.active_print_format = format.clone();
+        Route::Print { doctype, name, format } => {
+            desk_print::prepare(state, desk, doctype, name, format);
             (doctype, FrappeViewMode::PrintPreview)
         }
         _ => return,
@@ -2120,47 +2127,7 @@ pub fn sync_views_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
             .collect(),
     ));
 
-    if matches!(desk.router.current(), Route::Print { .. }) {
-        if let Some((_, breadcrumb)) = v.print_preview.breadcrumb.split_once(" / ") {
-            app.set_shell_breadcrumb(breadcrumb.into());
-        }
-    }
-    app.set_print_formats(slint_model(
-        v.print_preview
-            .print_formats
-            .iter()
-            .map(|f| SharedString::from(f.name.as_str()))
-            .collect(),
-    ));
-    app.set_print_active_format(v.print_preview.active_print_format.clone().into());
-    app.set_print_include_letterhead(v.print_preview.include_letterhead);
-    app.set_print_letterheads(slint_model(
-        v.print_preview
-            .letterheads
-            .iter()
-            .map(|lh| SharedString::from(lh.name.as_str()))
-            .collect(),
-    ));
-    app.set_print_active_letterhead(v.print_preview.active_letterhead.clone().into());
-    app.set_print_status_message(v.print_preview.status_message.clone().into());
-    app.set_print_status_is_error(v.print_preview.status_is_error);
-    app.set_print_loading(v.print_preview.loading);
-    app.set_print_preview_blocks(slint_model(
-        v.print_preview
-            .preview_blocks
-            .iter()
-            .map(|b| FrappePrintBlock {
-                kind: b.kind.clone().into(),
-                label: b.label.clone().into(),
-                text: b.text.clone().into(),
-                secondary: b.secondary.clone().into(),
-                col1: b.col1.clone().into(),
-                col2: b.col2.clone().into(),
-                col3: b.col3.clone().into(),
-                col4: b.col4.clone().into(),
-            })
-            .collect(),
-    ));
+    desk_print::sync(app, desk);
 }
 
 fn select_or_push_doctype(state: &mut PilotState, doctype: &str) {
@@ -3841,88 +3808,7 @@ pub fn bind_full_desk_callbacks(
             });
         }
     });
-    app.on_print_preview_close_clicked({
-        let app = app.as_weak();
-        let state = state.clone();
-        let desk = desk.clone();
-        move || {
-            let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            if !navigate_router_history(&app, &mut state_ref, &mut desk_ref, false) {
-                let doctype = active_frappe_doctype(&state_ref).to_owned();
-                let name = state_ref.frappe_current_document.clone();
-                navigate_and_load(&app, &mut state_ref, &mut desk_ref, Route::Form { doctype, name });
-            }
-        }
-    });
-    app.on_print_format_changed({
-        let app = app.as_weak();
-        let state = state.clone();
-        let desk = desk.clone();
-        move |fmt| {
-            let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            desk_ref.views.print_preview.active_print_format = fmt.to_string();
-            queue_view_work(&app, &mut state_ref, &mut desk_ref, |views, client| {
-                let _ = views.print_preview.refresh_preview(client);
-            });
-        }
-    });
-    app.on_print_letterhead_toggled({
-        let app = app.as_weak();
-        let state = state.clone();
-        let desk = desk.clone();
-        move |include| {
-            let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            desk_ref.views.print_preview.include_letterhead = include;
-            queue_view_work(&app, &mut state_ref, &mut desk_ref, |views, client| {
-                let _ = views.print_preview.refresh_preview(client);
-            });
-        }
-    });
-    app.on_print_letterhead_selected({
-        let app = app.as_weak();
-        let state = state.clone();
-        let desk = desk.clone();
-        move |lh| {
-            let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            desk_ref.views.print_preview.active_letterhead = lh.to_string();
-            queue_view_work(&app, &mut state_ref, &mut desk_ref, |views, client| {
-                let _ = views.print_preview.refresh_preview(client);
-            });
-        }
-    });
-    app.on_print_save_pdf_clicked({
-        let app = app.as_weak();
-        let state = state.clone();
-        let desk = desk.clone();
-        move || desk_writes::start_print(&app.unwrap(), &mut state.borrow_mut(), &desk.borrow(), true)
-    });
-    app.on_print_to_printer_clicked({
-        let app = app.as_weak();
-        let state = state.clone();
-        let desk = desk.clone();
-        move || desk_writes::start_print(&app.unwrap(), &mut state.borrow_mut(), &desk.borrow(), false)
-    });
-    app.on_print_refresh_clicked({
-        let app = app.as_weak();
-        let state = state.clone();
-        let desk = desk.clone();
-        move || {
-            let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            queue_view_work(&app, &mut state_ref, &mut desk_ref, |views, client| {
-                let _ = views.print_preview.refresh_preview(client);
-            });
-        }
-    });
+    desk_print::bind(app, state, desk);
 }
 
 #[cfg(test)]
