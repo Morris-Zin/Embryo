@@ -5,14 +5,20 @@ use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
 use khitmee_catalog::{CatalogIndex, CatalogItem};
 use khitmee_erp::sysdefaults::SysDefaults;
 use khitmee_erp::{ErpClient, SaleItem};
-use slint::{Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, PhysicalPosition, PhysicalSize, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::env;
 use std::rc::Rc;
 
+use app_state::desktop_ui::{
+    create_splash, focus, set_theme, show_settings, SettingsDialog, StartupSplash, SETTINGS_ROUTE,
+};
+use frappe_core::integration::sync_views_to_ui;
+
 slint::include_modules!();
 
+pub mod app_state;
 pub mod frappe_core;
 pub mod format;
 pub mod runtime;
@@ -268,10 +274,176 @@ fn apply_customer_search_result(
     app.set_customer_options(label_model(&filter_customer_rows(&state_ref.customers, &query)));
 }
 
+struct LifecycleContext {
+    app: slint::Weak<AppWindow>,
+    splash: Option<slint::Weak<StartupSplash>>,
+    state: Rc<RefCell<PilotState>>,
+    desk: Rc<RefCell<FullDeskControllers>>,
+}
+
+thread_local! {
+    static LIFECYCLE_CONTEXT: RefCell<Option<LifecycleContext>> = const { RefCell::new(None) };
+    static SETTINGS_DIALOG: RefCell<Option<SettingsDialog>> = const { RefCell::new(None) };
+}
+
+fn open_settings(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>) {
+    match show_settings(app, desk) {
+        Ok(settings) => SETTINGS_DIALOG.with(|slot| {
+            if let Some(previous) = slot.replace(Some(settings)) {
+                let _ = previous.hide();
+            }
+        }),
+        Err(error) => app.set_status_text(format!("Cannot open Settings. {error}").into()),
+    }
+}
+
+fn handle_forwarded_route(path: Option<String>) {
+    LIFECYCLE_CONTEXT.with(|slot| {
+        let context = slot.borrow();
+        let Some(context) = context.as_ref() else { return };
+        if let Some(splash) = context.splash.as_ref().and_then(slint::Weak::upgrade) {
+            if splash.window().is_visible() {
+                focus(splash.window());
+                return;
+            }
+        }
+        let Some(app) = context.app.upgrade() else { return };
+        focus(app.window());
+        let Some(path) = path else { return };
+        if path == SETTINGS_ROUTE {
+            open_settings(&app, &context.desk);
+            return;
+        }
+        let mut desk = context.desk.borrow_mut();
+        let mut state = context.state.borrow_mut();
+        let mut tables = frappe_core::router::RouteTables::from_routes(
+            &desk.router.history().cloned().collect::<Vec<_>>(),
+        );
+        for item in &desk.workspace.workspace.sidebar_items {
+            tables.insert_workspace(item.name.clone());
+        }
+        for name in &state.frappe_doctypes {
+            tables.insert_doctype(name.clone());
+        }
+        let Some(route) = app_state::route_from_frappe_path(&path, &tables) else {
+            return;
+        };
+        if let Route::Counter(screen) = route {
+            ensure_counter_data_loaded(&mut state);
+            navigate_route(&app, &mut state, &mut desk, Route::Counter(screen));
+            if screen == 2 {
+                refresh_invoice_rows(&app, &mut state);
+            }
+            return;
+        }
+        if desk.workspace.client().is_none() {
+            return;
+        }
+        match route {
+            Route::Home { ref workspace } if workspace.is_empty() => {
+                drop(state);
+                drop(desk);
+                app.invoke_shell_open_desk();
+            }
+            Route::Print { doctype, name, format } => {
+                let client = desk.workspace.client().cloned();
+                let _ = desk.views.open_print_preview(&doctype, &name, None);
+                let preview = &mut desk.views.print_preview;
+                if !format.is_empty() {
+                    preview.active_print_format = format;
+                }
+                if let Some(client) = client.as_ref() {
+                    let _ = preview.load_from_erp(client);
+                }
+                let format = preview.active_print_format.clone();
+                sync_views_to_ui(&app, &desk);
+                navigate_route(&app, &mut state, &mut desk, Route::Print { doctype, name, format });
+            }
+            route => {
+                if let Some(target) = app_state::navigation_target_for_route(&route) {
+                    dispatch_navigation_target(&app, &mut state, &mut desk, target);
+                }
+            }
+        }
+    });
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     if env::var_os("SLINT_BACKEND").is_none() {
         env::set_var("SLINT_BACKEND", "software");
     }
+    let launch_args = crate::app_state::parse_launch_args(env::args().skip(1))
+        .unwrap_or_else(|error| {
+            eprintln!("khitmee-desktop: {error}");
+            std::process::exit(2);
+        });
+    let primary_instance = match crate::app_state::acquire_single_instance(launch_args.route.as_deref())
+        .map_err(|error| slint::PlatformError::Other(format!("Khitmee instance unavailable: {error}")))?
+    {
+        crate::app_state::InstanceAcquisition::Primary(primary) => primary,
+        crate::app_state::InstanceAcquisition::Secondary => return Ok(()),
+    };
+    let desktop_state_path = crate::app_state::default_state_path();
+    let persisted_state = crate::app_state::load_state(&desktop_state_path).ok();
+    let desktop_state = persisted_state.clone().unwrap_or_default();
+    let show_initial_settings = launch_args.route.as_deref() == Some(SETTINGS_ROUTE);
+    let requested_path = launch_args.route.as_deref()
+        .filter(|path| *path != SETTINGS_ROUTE)
+        .or_else(|| persisted_state.as_ref().map(|state| state.last_route.as_str()));
+    let restore_path = requested_path.unwrap_or("/app");
+    let restored_route = if env::var("KHITMEE_INITIAL_SCREEN").is_err() {
+        let mut tables = desktop_state.route_tables();
+        if let Ok(doctypes) = env::var("KHITMEE_FRAPPE_DOCTYPES") {
+            for name in doctypes.split(',').map(str::trim).filter(|name| !name.is_empty()) {
+                tables.insert_doctype(name);
+            }
+        }
+        requested_path
+            .and_then(|path| app_state::route_from_frappe_path(path, &tables))
+            .filter(|route| !matches!(route, Route::Login))
+    } else {
+        None
+    };
+    if let Some(restored_route) = &restored_route {
+        let launch = crate::app_state::legacy_launch_for_route(restored_route);
+        env::set_var("KHITMEE_INITIAL_SCREEN", launch.initial_screen.to_string());
+        if let Some(doctype) = launch.doctype {
+            env::set_var("KHITMEE_FRAPPE_DOCTYPE", doctype);
+        }
+        if let Some(document) = launch.document {
+            env::set_var("KHITMEE_FRAPPE_DOCUMENT", document);
+        }
+        if let Some(report) = launch.report {
+            env::set_var("KHITMEE_REPORT_NAME", report);
+        }
+    }
+    let env_auth = crate::app_state::EnvAuthConfig {
+        server_url: env::var("KHITMEE_ERP_URL")
+            .ok()
+            .filter(|value| !value.trim().is_empty()),
+        username: env::var("KHITMEE_ERP_USER")
+            .or_else(|_| env::var("KHITMEE_ERP_USERNAME"))
+            .ok()
+            .filter(|value| !value.trim().is_empty()),
+        has_password: env::var("KHITMEE_ERP_PASS")
+            .or_else(|_| env::var("KHITMEE_ERP_PASSWORD"))
+            .ok()
+            .is_some_and(|value| !value.trim().is_empty()),
+    };
+    let stored_session = if env_auth.has_complete_credentials() {
+        None
+    } else {
+        crate::app_state::load_stored_session(&crate::app_state::KeyringSessionStore::new())
+            .unwrap_or_else(|error| {
+                eprintln!("khitmee-desktop: {error}");
+                None
+            })
+    };
+    let startup_auth_decision = crate::app_state::decide_startup_auth(
+        &env_auth,
+        stored_session,
+        restore_path,
+    );
     let catalog_rows = env::var("KHITMEE_CATALOG_ROWS")
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
@@ -398,6 +570,18 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     let app = AppWindow::new()?;
+    app.set_shell_sidebar_collapsed(desktop_state.sidebar_collapsed);
+    app.window().set_size(PhysicalSize::new(
+        desktop_state.window.width,
+        desktop_state.window.height,
+    ));
+    if let (Some(x), Some(y)) = (desktop_state.window.x, desktop_state.window.y) {
+        app.window()
+            .set_position(PhysicalPosition::new(x, y));
+    }
+    if desktop_state.window.maximized {
+        app.window().set_maximized(true);
+    }
     app.set_fixture_note(
         SharedString::from(format!(
             "Fixture-only qualification data: {catalog_rows} catalog rows and {invoice_rows} invoice rows. ERPNext parity is pending live reference capture."
@@ -412,17 +596,84 @@ fn main() -> Result<(), slint::PlatformError> {
             ("Receive from transit".to_owned(), "receive".to_owned()),
         ]));
     }
+    let stored_server_url = match &startup_auth_decision {
+        crate::app_state::StartupAuthDecision::ValidateStoredSession { session } => {
+            Some(session.server_url.clone())
+        }
+        crate::app_state::StartupAuthDecision::ShowLogin { server_url, .. }
+            if !server_url.trim().is_empty() =>
+        {
+            Some(server_url.clone())
+        }
+        _ => None,
+    };
     let default_server_url = env::var("KHITMEE_ERP_URL")
         .ok()
         .filter(|s| !s.trim().is_empty())
+        .or(stored_server_url)
         .unwrap_or_else(|| "http://127.0.0.1:18086".to_owned());
     let desk = Rc::new(RefCell::new(FullDeskControllers::new(&default_server_url)));
-    app.global::<Theme>()
-        .set_dark(desk.borrow().workspace.dark_mode());
+    match restored_route {
+        Some(Route::Home { workspace }) => {
+            desk.borrow_mut().workspace.workspace.active_workspace = workspace;
+        }
+        Some(Route::Form { name, .. } | Route::Print { name, .. }) => {
+            state.borrow_mut().frappe_current_document = name.clone();
+            desk.borrow_mut().active_document = name;
+        }
+        _ => {}
+    }
+    match &startup_auth_decision {
+        crate::app_state::StartupAuthDecision::ValidateStoredSession { session } => {
+            let mut desk_ref = desk.borrow_mut();
+            desk_ref.workspace.login.server_url = session.server_url.clone();
+            desk_ref.workspace.login.username = session.username.clone();
+        }
+        crate::app_state::StartupAuthDecision::ShowLogin {
+            server_url,
+            username,
+            ..
+        } => {
+            let mut desk_ref = desk.borrow_mut();
+            if !server_url.trim().is_empty() {
+                desk_ref.workspace.login.server_url = server_url.clone();
+            }
+            if !username.trim().is_empty() {
+                desk_ref.workspace.login.username = username.clone();
+            }
+        }
+        crate::app_state::StartupAuthDecision::AutomationLogin => {}
+    }
+    let theme = match desktop_state.theme.as_str() {
+        "dark" => Some(true),
+        "light" => Some(false),
+        _ => None,
+    };
+    let mut desk_ref = desk.borrow_mut();
+    if let Err(error) = set_theme(&app, &mut desk_ref, theme) {
+        app.set_status_text(format!("Dark mode preference was not saved: {error}").into());
+    }
+    drop(desk_ref);
     let initial_screen = resolve_initial_screen_and_bootstrap(&app, &state, &desk);
     let initial_route = desk.borrow().router.current().clone();
     apply_router_route(&app, &initial_route, false, false);
     bind_full_desk_callbacks(&app, &state, &desk);
+    let startup_splash = match startup_auth_decision {
+        crate::app_state::StartupAuthDecision::ValidateStoredSession { session }
+            if initial_screen == 8 => Some(create_splash(&app, session, restore_path.to_owned())?),
+        _ => None,
+    };
+    LIFECYCLE_CONTEXT.with(|slot| {
+        *slot.borrow_mut() = Some(LifecycleContext {
+            app: app.as_weak(),
+            splash: startup_splash.as_ref().map(ComponentHandle::as_weak),
+            state: state.clone(),
+            desk: desk.clone(),
+        });
+    });
+    primary_instance.start_listener(move |forwarded_path| {
+        let _ = slint::invoke_from_event_loop(move || handle_forwarded_route(forwarded_path));
+    });
     if initial_screen == 2 {
         let mut state_ref = state.borrow_mut();
         refresh_invoice_rows(&app, &mut state_ref);
@@ -443,12 +694,15 @@ fn main() -> Result<(), slint::PlatformError> {
             refresh_invoice_detail(&app, &mut state_ref, &invoice_name);
         }
     }
-    if initial_screen == 5 || initial_screen == 7 {
+    // Async login restores its pending route with the authenticated client.
+    // Starting these legacy loaders here can block the first window on a second login.
+    let login_pending = desk.borrow().workspace.login.busy;
+    if !login_pending && matches!(initial_screen, 5 | 7) {
         let mut state_ref = state.borrow_mut();
         let mut desk_ref = desk.borrow_mut();
         navigate_frappe_browser(&app, &mut state_ref, &mut desk_ref);
     }
-    if initial_screen == 6 {
+    if !login_pending && initial_screen == 6 {
         let mut state_ref = state.borrow_mut();
         let document_name = configured_document_override().or_else(|| {
             let current = state_ref.frappe_current_document.trim().to_owned();
@@ -470,8 +724,13 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
-            match desk_ref.workspace.toggle_dark_mode() {
-                Ok(dark) => app.global::<Theme>().set_dark(dark),
+            let dark = !app.global::<Theme>().get_dark();
+            match set_theme(&app, &mut desk_ref, Some(dark)) {
+                Ok(()) => SETTINGS_DIALOG.with(|slot| {
+                    if let Some(settings) = slot.borrow().as_ref() {
+                        app_state::desktop_ui::apply_settings_theme(settings, dark);
+                    }
+                }),
                 Err(error) => {
                     app.set_status_text(format!("Dark mode preference was not saved: {error}").into());
                 }
@@ -1507,8 +1766,95 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    let _counter_boot_timer = start_counter_boot_loader(&app, &state, &desk);
-    app.run()
+    app.window().on_close_requested({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        let desktop_state_path = desktop_state_path.clone();
+        let state = state.clone();
+        let restore_path = restore_path.to_owned();
+        move || {
+            if let Some(app) = app.upgrade() {
+                let size = app.window().size();
+                let position = app.window().position();
+                let desk = desk.borrow();
+                let route = desk.router.current();
+                let last_route = if matches!(route, Route::Login) {
+                    desk.router.history().filter(|route| !matches!(route, Route::Login)).last()
+                } else {
+                    Some(route)
+                };
+                let mut workspace_names: Vec<String> = desk.workspace.workspace.sidebar_items
+                    .iter()
+                    .map(|item| item.name.clone())
+                    .collect();
+                if workspace_names.is_empty() {
+                    workspace_names.clone_from(&desktop_state.workspace_names);
+                }
+                let mut doctype_names = desktop_state.doctype_names.clone();
+                for name in &state.borrow().frappe_doctypes {
+                    if !doctype_names.contains(name) {
+                        doctype_names.push(name.clone());
+                    }
+                }
+                let snapshot = app_state::DesktopState {
+                    last_route: last_route
+                        .map(app_state::route_to_frappe_path)
+                        .unwrap_or_else(|| restore_path.clone()),
+                    window: crate::app_state::WindowState {
+                        width: size.width.max(1024),
+                        height: size.height.max(680),
+                        x: Some(position.x),
+                        y: Some(position.y),
+                        maximized: app.window().is_maximized(),
+                    },
+                    sidebar_collapsed: app.get_shell_sidebar_collapsed(),
+                    theme: if app.global::<Theme>().get_dark() {
+                        "dark".to_owned()
+                    } else {
+                        "light".to_owned()
+                    },
+                    workspace_slugs: desktop_state.workspace_slugs.clone(),
+                    workspace_names,
+                    doctype_names,
+                    last_page: match last_route {
+                        Some(Route::Page { page }) => Some(page.clone()),
+                        None => desktop_state.last_page.clone(),
+                        _ => None,
+                    },
+                    ..app_state::DesktopState::default()
+                };
+                if let Err(error) = crate::app_state::save_state_atomic(&desktop_state_path, &snapshot) {
+                    eprintln!("khitmee-desktop: {error}");
+                }
+            }
+            SETTINGS_DIALOG.with(|slot| {
+                if let Some(settings) = slot.take() {
+                    let _ = settings.hide();
+                }
+            });
+            CloseRequestResponse::HideWindow
+        }
+    });
+
+    let _ = start_counter_boot_loader(&app, &state, &desk);
+    if let Some(splash) = &startup_splash {
+        splash.show()?;
+        splash.invoke_retry();
+    } else {
+        app.show()?;
+        if show_initial_settings {
+            open_settings(&app, &desk);
+        }
+    }
+    let result = slint::run_event_loop();
+    // The workspace callback context retains the controllers in thread-local storage.
+    // Release blocking HTTP clients before Windows shuts down their worker threads.
+    state.borrow_mut().erp_client = None;
+    desk.borrow_mut().workspace.expire_local_session("");
+    SETTINGS_DIALOG.with(|slot| drop(slot.take()));
+    LIFECYCLE_CONTEXT.with(|slot| drop(slot.take()));
+    PILOT_STATE.with(|slot| drop(slot.take()));
+    result
 }
 
 #[cfg(test)]

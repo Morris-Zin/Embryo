@@ -13,6 +13,14 @@ use khitmee_erp::ErpClient;
 use serde_json::Value;
 use std::path::Path;
 
+fn desk_editor_html(text: &str) -> String {
+    let escaped = text.trim().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let paragraphs = escaped.lines().map(|line| {
+        if line.is_empty() { "<p><br></p>".to_owned() } else { format!("<p>{line}</p>") }
+    }).collect::<String>();
+    format!(r#"<div class="ql-editor read-mode">{paragraphs}</div>"#)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConfirmedActionOutcome {
     Deleted { doctype: String, name: String },
@@ -437,10 +445,12 @@ impl FrappeWriteController {
         }
         self.state.collaboration.busy = true;
         let result = client
-            .add_comment(doctype, docname, trimmed, user_email, user_name)
-            .map_err(|err| err.to_string());
+            .add_comment(doctype, docname, &desk_editor_html(trimmed), user_email, user_name)
+            .map_err(|err| khitmee_erp::friendly_message(err.as_ref()));
         self.state.collaboration.busy = false;
-        let payload = result?;
+        let payload = result.inspect_err(|err| {
+            self.state.collaboration.status_message = format!("Comment failed: {err}");
+        })?;
         let comment = CommentInfo {
             name: payload
                 .get("name")
@@ -469,16 +479,35 @@ impl FrappeWriteController {
         user: &str,
         description: &str,
     ) -> Result<(), String> {
+        self.assign_form_user(client, doctype, docname, user, description, false)
+    }
+
+    pub fn assign_form_user(
+        &mut self,
+        client: &ErpClient,
+        doctype: &str,
+        docname: &str,
+        user: &str,
+        description: &str,
+        assign_to_me: bool,
+    ) -> Result<(), String> {
         let trimmed = user.trim();
         if trimmed.is_empty() {
             return Err("Assignee cannot be empty".to_owned());
         }
         self.state.collaboration.busy = true;
+        let description_html = if description.trim().is_empty() {
+            String::new()
+        } else {
+            desk_editor_html(description)
+        };
         let result = client
-            .assign_to_add(doctype, docname, &[trimmed.to_owned()], description)
-            .map_err(|err| err.to_string());
+            .assign_to(doctype, docname, &[trimmed.to_owned()], &description_html, assign_to_me)
+            .map_err(|err| khitmee_erp::friendly_message(err.as_ref()));
         self.state.collaboration.busy = false;
-        result?;
+        result.inspect_err(|err| {
+            self.state.collaboration.status_message = format!("Assignment failed: {err}");
+        })?;
         self.state
             .collaboration
             .assignments
@@ -651,5 +680,13 @@ mod tests {
         assert_eq!(dup["__islocal"], 1);
         assert!(dup.get("amended_from").is_none());
         assert_eq!(dup["amount"], 500);
+    }
+
+    #[test]
+    fn comment_editor_html_escapes_user_text_and_preserves_lines() {
+        assert_eq!(
+            desk_editor_html("Stock < low & order\n\nReview"),
+            r#"<div class="ql-editor read-mode"><p>Stock &lt; low &amp; order</p><p><br></p><p>Review</p></div>"#
+        );
     }
 }

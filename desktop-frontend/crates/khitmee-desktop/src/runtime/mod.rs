@@ -9,12 +9,14 @@
 
 use crate::AppWindow;
 use slint::Weak;
-use std::any::Any;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, OnceLock};
 use std::thread;
 
-type ErasedJob = Box<dyn FnOnce() -> Box<dyn Any + Send> + Send>;
+#[path = "../services/mod.rs"]
+pub mod services;
+
 type ErasedTask = Box<dyn FnOnce() + Send>;
 
 struct WorkerPool {
@@ -40,14 +42,10 @@ impl WorkerPool {
         }
     }
 
-    fn spawn(job: ErasedTask) {
+    fn spawn(job: ErasedTask) -> bool {
         let pool = Self::global();
         let index = pool.next.fetch_add(1, Ordering::Relaxed) % pool.senders.len();
-        if pool.senders[index].send(job).is_err() {
-            // The pool is static and lives for the process lifetime; a send
-            // failure can only occur during thread teardown and means the
-            // result is no longer useful.
-        }
+        pool.senders[index].send(job).is_ok()
     }
 
     fn global() -> &'static Self {
@@ -63,15 +61,47 @@ pub fn spawn_erp<T: Send + 'static>(
     job: impl FnOnce() -> T + Send + 'static,
     on_done: impl FnOnce(AppWindow, T) + Send + 'static,
 ) {
-    let erased_job: ErasedJob = Box::new(move || Box::new(job()) as Box<dyn Any + Send>);
-    WorkerPool::spawn(Box::new(move || {
-        let result = erased_job();
+    spawn_erp_job(weak, job, on_done, true);
+}
+
+/// Runs background maintenance without changing the foreground progress bar.
+pub fn spawn_erp_background<T: Send + 'static>(
+    weak: Weak<AppWindow>,
+    job: impl FnOnce() -> T + Send + 'static,
+    on_done: impl FnOnce(AppWindow, T) + Send + 'static,
+) {
+    spawn_erp_job(weak, job, on_done, false);
+}
+
+fn spawn_erp_job<T: Send + 'static>(
+    weak: Weak<AppWindow>,
+    job: impl FnOnce() -> T + Send + 'static,
+    on_done: impl FnOnce(AppWindow, T) + Send + 'static,
+    foreground: bool,
+) {
+    let window = foreground.then(|| weak.upgrade()).flatten();
+    if let Some(app) = &window {
+        services::progress::start(app);
+    }
+    let tracked = window.is_some();
+    let accepted = WorkerPool::spawn(Box::new(move || {
+        // In unwind builds, release the progress slot and keep the worker alive
+        // if the job panics. Rust's panic hook still reports the panic.
+        let result = catch_unwind(AssertUnwindSafe(job));
         let _ = weak.upgrade_in_event_loop(move |app| {
-            if let Ok(result) = result.downcast::<T>() {
-                on_done(app, *result);
+            if tracked {
+                services::progress::finish(&app);
+            }
+            if let Ok(value) = result {
+                on_done(app, value);
             }
         });
     }));
+    if !accepted {
+        if let Some(app) = &window {
+            services::progress::finish(app);
+        }
+    }
 }
 
 /// Monotonic route/load generation used to drop stale worker replies.

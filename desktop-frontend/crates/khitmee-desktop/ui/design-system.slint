@@ -2,6 +2,7 @@ import { DatePickerPopup, Date } from "std-widgets.slint";
 import { Design, Theme } from "theme.slint";
 
 export { Date }
+export { DeskNotificationBell, DeskNotificationsDropdown } from "notifications.slint";
 
 // Reusable ERPNext-native primitives. Styling belongs here or in theme.slint,
 // not in individual migration screens.
@@ -260,6 +261,8 @@ export component IconButton inherits FocusScope {
     in property <string> variant: "ghost";
     in property <string> size: "md";
     in property <bool> loading: false;
+    in property <color> foreground: !root.enabled ? Theme.text-subtle :
+        root.variant == "primary" || root.variant == "danger" ? Theme.on-primary : Theme.text-muted;
     callback clicked;
 
     width: root.size == "sm" ? Theme.control-height-sm : Theme.control-height-md;
@@ -311,8 +314,7 @@ export component IconButton inherits FocusScope {
             width: root.size == "sm" ? 14px : 16px;
             height: root.size == "sm" ? 14px : 16px;
             source: root.icon;
-            colorize: !root.enabled ? Theme.text-subtle :
-                root.variant == "primary" || root.variant == "danger" ? Theme.on-primary : Theme.text-muted;
+            colorize: root.foreground;
         }
     }
 }
@@ -1042,6 +1044,78 @@ export struct ToastMessage {
     id: int,
     kind: string,
     text: string,
+}
+
+export component DeskRequestProgress inherits Rectangle {
+    height: 2px;
+    horizontal-stretch: 1;
+    visible: Theme.erp-requests-in-flight > 0;
+    background: Theme.primary;
+    accessible-role: progress-indicator;
+    accessible-label: "Working";
+}
+
+export component DeskAlertHost inherits Rectangle {
+    vertical-stretch: 1;
+    horizontal-stretch: 1;
+
+    stack := VerticalLayout {
+        width: max(0px, min(280px, root.width - 32px));
+        x: root.width - self.width - 20px;
+        height: self.preferred-height;
+        y: root.height - self.height - 12px;
+        spacing: 8px;
+
+        for entry in Theme.desk-alerts: Rectangle {
+            min-height: max(44px, message.preferred-height + 20px);
+            background: Theme.desk-alert-surface;
+            border-radius: 10px;
+            drop-shadow-color: Theme.shadow;
+            drop-shadow-offset-y: 6px;
+            drop-shadow-blur: 16px;
+            accessible-role: groupbox;
+            accessible-label: entry.text;
+            accessible-live-region: entry.kind == "error" ? AccessibleLiveness.assertive : AccessibleLiveness.polite;
+            property <bool> paused: hover-area.has-hover || close-button.has-focus;
+            changed paused => { Theme.pause-desk-alert(entry.id, self.paused); }
+
+            hover-area := TouchArea {}
+            Image {
+                x: 12px;
+                y: 14px;
+                width: 16px;
+                height: 16px;
+                source: entry.kind == "success" ? @image-url("icons/circle-check.svg")
+                    : entry.kind == "error" ? @image-url("icons/circle-x.svg")
+                    : entry.kind == "warning" ? @image-url("icons/triangle-alert.svg")
+                    : @image-url("icons/info.svg");
+                colorize: entry.kind == "success" ? Theme.desk-alert-success
+                    : entry.kind == "error" ? Theme.desk-alert-error
+                    : entry.kind == "warning" ? Theme.desk-alert-warning
+                    : Theme.desk-alert-info;
+            }
+            message := Text {
+                x: 36px;
+                width: parent.width - 76px;
+                height: parent.height;
+                text: entry.text;
+                color: Theme.desk-alert-text;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-14;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            close-button := IconButton {
+                x: parent.width - 34px;
+                y: 8px;
+                size: "sm";
+                icon: @image-url("icons/x.svg");
+                foreground: Theme.desk-alert-text;
+                accessible-name: "Close";
+                clicked => { Theme.dismiss-desk-alert(entry.id); }
+            }
+        }
+    }
 }
 
 export component ToastHost inherits Rectangle {

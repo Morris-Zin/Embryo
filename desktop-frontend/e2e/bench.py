@@ -1,0 +1,221 @@
+"""Session-authenticated REST readback and disposable Item fixtures."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from html import unescape
+from http.cookiejar import CookieJar
+import json
+from pathlib import Path
+import re
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlencode
+from urllib.request import HTTPCookieProcessor, Request, build_opener
+
+
+@dataclass(frozen=True)
+class Credentials:
+    url: str
+    user: str
+    password: str = field(repr=False)
+
+    @classmethod
+    def load(cls, path: Path, url: str | None = None) -> Credentials:
+        values = {}
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            key, separator, value = line.strip().partition("=")
+            if separator and key in {"KHITMEE_ERP_URL", "KHITMEE_ERP_USER", "KHITMEE_ERP_PASS"}:
+                values[key] = value.strip()
+        try:
+            result = cls(
+                (url or values["KHITMEE_ERP_URL"]).rstrip("/"),
+                values["KHITMEE_ERP_USER"],
+                values["KHITMEE_ERP_PASS"],
+            )
+        except KeyError as error:
+            raise ValueError(f"Missing {error.args[0]} in {path}") from None
+        if not all((result.url, result.user, result.password)):
+            raise ValueError("Bench URL, username and password must be non-empty")
+        return result
+
+
+def plain_text(value):
+    return unescape(re.sub(r"<[^>]*>", "", value or "")).strip()
+
+
+class BenchError(RuntimeError):
+    def __init__(self, method, path, status, reason=None):
+        self.status = status
+        super().__init__(f"{method} {path}: HTTP {status}" + (f" ({reason})" if reason else ""))
+
+
+class Bench:
+    def __init__(self, credentials: Credentials):
+        self.url = credentials.url
+        self.session = build_opener(HTTPCookieProcessor(CookieJar()))
+        self.csrf = None
+        self.item_defaults = None
+        self.request(
+            "POST", "/api/method/login",
+            form={"usr": credentials.user, "pwd": credentials.password},
+        )
+        html = self.request("GET", "/app", raw=True)
+        match = re.search(r"""(?:frappe|window)\.csrf_token\s*=\s*["']([^"']+)""", html)
+        self.csrf = match[1] if match else None
+
+    def request(self, method, path, *, data=None, query=None, form=None, raw=False):
+        headers = {"Accept": "text/html" if raw else "application/json"}
+        if self.csrf:
+            headers["X-Frappe-CSRF-Token"] = self.csrf
+        body = None
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+            body = json.dumps(data).encode()
+        if form is not None:
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+            body = urlencode(form).encode()
+        url = self.url + path + ("?" + urlencode(query) if query else "")
+        # The perf nginx pool rejects concurrent general requests before
+        # forwarding them. Retry explicit 429 responses only.
+        for attempt in range(12):
+            try:
+                with self.session.open(Request(url, body, headers, method=method), timeout=15) as response:
+                    content = response.read().decode()
+                return content if raw else json.loads(content)
+            except HTTPError as error:
+                if error.code == 429 and attempt < 11:
+                    error.close()
+                    time.sleep(min(0.25 * (attempt + 1), 1.5))
+                    continue
+                # Report only the exception type. Responses can contain request data.
+                try:
+                    with error:
+                        reason = json.loads(error.read()).get("exc_type")
+                    if not isinstance(reason, str) or not re.fullmatch(r"[\w.]+", reason):
+                        reason = None
+                except (ValueError, AttributeError):
+                    reason = None
+                raise BenchError(method, path, error.code, reason) from None
+            except (TimeoutError, URLError) as error:
+                if method != "GET" or attempt >= 2:
+                    raise
+                if isinstance(error, URLError) and not isinstance(error.reason, TimeoutError):
+                    raise
+
+    @staticmethod
+    def resource(doctype, name=None):
+        root = "/api/resource/" + quote(doctype, safe="")
+        return root if name is None else root + "/" + quote(name, safe="")
+
+    def get(self, doctype, name):
+        return self.request("GET", self.resource(doctype, name))["data"]
+
+    def rows(self, doctype, filters, fields=("name",), limit=100):
+        return self.request("GET", self.resource(doctype), query={
+            "filters": json.dumps(filters),
+            "fields": json.dumps(fields),
+            "limit_page_length": limit,
+        })["data"]
+
+    def delete(self, doctype, name):
+        try:
+            self.request("DELETE", self.resource(doctype, name))
+        except (TimeoutError, URLError) as error:
+            if not isinstance(error, HTTPError):
+                try:
+                    self.get(doctype, name)
+                except BenchError as readback:
+                    if readback.status == 404:
+                        return
+            raise
+
+    def check(self, name, check):
+        kind = check["kind"]
+        if kind == "description":
+            return plain_text(self.get("Item", name).get("description"))
+        if kind == "tag":
+            tags = (self.get("Item", name).get("_user_tags") or "").split(",")
+            return check["tag"] in {tag.strip() for tag in tags}
+        if kind == "comment":
+            return any(plain_text(row["content"]) == check["text"]
+                       for row in self.comments(name, check["text"]))
+        if kind == "assignment":
+            return bool(self.assignments(name, ["allocated_to", "=", check["user"]], ["status", "=", "Open"]))
+        raise ValueError(f"Unknown server check {kind!r}")
+
+    def comments(self, name, text):
+        rows = self.rows("Comment", [
+            ["reference_doctype", "=", "Item"], ["reference_name", "=", name],
+            ["comment_type", "=", "Comment"],
+        ], ("name", "content"))
+        return [row for row in rows if plain_text(row["content"]) == text]
+
+    def assignments(self, name, *filters):
+        return self.rows("ToDo", [
+            ["reference_type", "=", "Item"], ["reference_name", "=", name], *filters,
+        ])
+
+    def remove_assignment(self, name):
+        for row in self.assignments(name, ["allocated_to", "=", "Administrator"]):
+            self.delete("ToDo", row["name"])
+
+    def cleanup(self, name, comment):
+        try:
+            item = self.get("Item", name)
+        except BenchError as error:
+            if error.status == 404:
+                return
+            raise
+        if not name.startswith("E2E-") or item["item_name"] != name:
+            raise RuntimeError(f"Item {name} does not match the disposable fixture")
+        for row in self.comments(name, comment):
+            self.delete("Comment", row["name"])
+        self.remove_assignment(name)
+        self.delete("Item", name)
+        try:
+            self.get("Item", name)
+        except BenchError as error:
+            if error.status == 404:
+                return
+            raise
+        raise RuntimeError(f"Disposable Item {name} still exists after deletion")
+
+    @contextmanager
+    def test_tag(self):
+        tag = "e2e-test"
+        existed = self.rows("Tag", [["name", "=", tag]], limit=1)
+        try:
+            yield
+        finally:
+            if not existed and self.rows("Tag", [["name", "=", tag]], limit=1):
+                if not self.rows("Tag Link", [["tag", "=", tag]], limit=1):
+                    self.delete("Tag", tag)
+
+    @contextmanager
+    def fixture(self, name, description, comment):
+        if not re.fullmatch(r"E2E-[a-f0-9]{12}", name):
+            raise ValueError("Expected a unique E2E Item code")
+        existing = self.rows("Item", [["name", "=", name]], limit=1)
+        if existing:
+            raise RuntimeError(f"Disposable Item {name} already exists")
+        if self.item_defaults is None:
+            groups = self.rows("Item Group", [["is_group", "=", 0]], limit=1)
+            uoms = self.rows("UOM", [], limit=1)
+            if not groups or not uoms:
+                raise RuntimeError("Bench needs a leaf Item Group and a UOM")
+            self.item_defaults = {"item_group": groups[0]["name"], "stock_uom": uoms[0]["name"]}
+        try:
+            item = self.request("POST", self.resource("Item"), data={
+                "item_code": name, "item_name": name, "description": description,
+                **self.item_defaults,
+                "is_stock_item": 0,
+            })["data"]
+            if item["name"] != name:
+                if item["item_name"] == name:
+                    self.delete("Item", item["name"])
+                raise RuntimeError("Bench must name Items by Item Code")
+            yield
+        finally:
+            self.cleanup(name, comment)

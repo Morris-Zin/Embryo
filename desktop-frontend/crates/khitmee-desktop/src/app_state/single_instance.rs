@@ -1,0 +1,361 @@
+use std::io;
+
+pub const INSTANCE_PIPE_NAME: &str = r"\\.\pipe\KhitmeeDesktop.SingleInstance";
+const MAX_MESSAGE: usize = 4096;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LaunchArgs {
+    pub route: Option<String>,
+}
+
+pub fn parse_launch_args(args: impl IntoIterator<Item = String>) -> Result<LaunchArgs, String> {
+    let mut route = None;
+    for arg in args {
+        if arg.starts_with('-') {
+            return Err(format!("unsupported launch option: {arg}"));
+        }
+        if route.is_some() {
+            return Err("only one route argument is supported".to_owned());
+        }
+        route = Some(parse_route_argument(&arg)?);
+    }
+    Ok(LaunchArgs { route })
+}
+
+pub fn parse_route_argument(raw: &str) -> Result<String, String> {
+    let route = raw.trim();
+    if route != "/app" && !route.starts_with("/app/") {
+        return Err("route must be a Frappe Desk path beginning with /app".to_owned());
+    }
+    if route.len() > MAX_MESSAGE
+        || route
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
+        || route.contains('#')
+    {
+        return Err("route contains unsupported whitespace or fragment syntax".to_owned());
+    }
+    Ok(route.to_owned())
+}
+
+pub enum InstanceAcquisition {
+    Primary(PrimaryInstance),
+    Secondary,
+}
+
+pub struct PrimaryInstance {
+    #[cfg(windows)]
+    first_pipe: windows_imp::OwnedHandle,
+    #[cfg(not(windows))]
+    _private: (),
+}
+
+pub fn acquire_single_instance(route: Option<&str>) -> io::Result<InstanceAcquisition> {
+    #[cfg(windows)]
+    {
+        let pipe_name = windows_imp::session_pipe_name()?;
+        match windows_imp::try_create_first_pipe(&pipe_name)? {
+            Some(first_pipe) => {
+                return Ok(InstanceAcquisition::Primary(PrimaryInstance { first_pipe }));
+            }
+            None => {
+                windows_imp::forward_to_existing(&pipe_name, route)?;
+                return Ok(InstanceAcquisition::Secondary);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = route;
+        Ok(InstanceAcquisition::Primary(PrimaryInstance {
+            _private: (),
+        }))
+    }
+}
+
+impl PrimaryInstance {
+    pub fn start_listener(self, on_route: impl Fn(Option<String>) + Send + 'static) {
+        #[cfg(windows)]
+        windows_imp::spawn_listener(self.first_pipe, on_route);
+        #[cfg(not(windows))]
+        let _ = on_route;
+    }
+}
+
+#[cfg(windows)]
+mod windows_imp {
+    use super::*;
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+    use std::thread;
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_NO_DATA, ERROR_PIPE_BUSY,
+        ERROR_PIPE_CONNECTED, GENERIC_READ, HANDLE, INVALID_HANDLE_VALUE,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FlushFileBuffers, ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE,
+        FILE_WRITE_DATA, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
+    };
+    use windows_sys::Win32::System::Pipes::{
+        ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId,
+        WaitNamedPipeW, PIPE_READMODE_MESSAGE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_MESSAGE,
+        PIPE_WAIT,
+    };
+    use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
+
+    pub(super) struct OwnedHandle(HANDLE);
+
+    // Ownership of the pipe handle is transferred to the listener thread and closed exactly once.
+    unsafe impl Send for OwnedHandle {}
+
+    impl OwnedHandle {
+        fn raw(&self) -> HANDLE {
+            self.0
+        }
+    }
+
+    impl Drop for OwnedHandle {
+        fn drop(&mut self) {
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+
+    fn wide(value: &str) -> Vec<u16> {
+        OsStr::new(value)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    }
+
+    fn last_error() -> io::Error {
+        io::Error::last_os_error()
+    }
+
+    pub fn session_pipe_name() -> io::Result<String> {
+        let mut session = 0;
+        if unsafe { ProcessIdToSessionId(std::process::id(), &mut session) } == 0 {
+            return Err(last_error());
+        }
+        Ok(format!("{INSTANCE_PIPE_NAME}.{session}"))
+    }
+
+    pub fn try_create_first_pipe(pipe_name: &str) -> io::Result<Option<OwnedHandle>> {
+        let handle = unsafe {
+            CreateNamedPipeW(
+                wide(pipe_name).as_ptr(),
+                PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                1,
+                1,
+                MAX_MESSAGE as u32,
+                3000,
+                ptr::null(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            let error = last_error();
+            if error.raw_os_error().is_some_and(|code| {
+                code == ERROR_ACCESS_DENIED as i32 || code == ERROR_PIPE_BUSY as i32
+            }) {
+                Ok(None)
+            } else {
+                Err(error)
+            }
+        } else {
+            Ok(Some(OwnedHandle(handle)))
+        }
+    }
+
+    pub fn forward_to_existing(pipe_name: &str, route: Option<&str>) -> io::Result<()> {
+        let pipe_name_wide = wide(pipe_name);
+        let open = || {
+            let handle = unsafe {
+                CreateFileW(
+                    pipe_name_wide.as_ptr(),
+                    GENERIC_READ | FILE_WRITE_DATA,
+                    0,
+                    ptr::null(),
+                    OPEN_EXISTING,
+                    0,
+                    ptr::null_mut(),
+                )
+            };
+            if handle == INVALID_HANDLE_VALUE {
+                Err(last_error())
+            } else {
+                Ok(OwnedHandle(handle))
+            }
+        };
+        let client = match open() {
+            Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
+                if unsafe { WaitNamedPipeW(pipe_name_wide.as_ptr(), 3000) } == 0 {
+                    return Err(last_error());
+                }
+                open()?
+            }
+            result => result?,
+        };
+        let bytes = route.unwrap_or("\n").as_bytes();
+        let mut primary_pid = 0;
+        let (ok, written) = unsafe {
+            if GetNamedPipeServerProcessId(client.raw(), &mut primary_pid) != 0 {
+                AllowSetForegroundWindow(primary_pid);
+            }
+            let mut written = 0u32;
+            let ok = WriteFile(
+                client.raw(),
+                bytes.as_ptr(),
+                bytes.len() as u32,
+                &mut written,
+                ptr::null_mut(),
+            );
+            (ok, written)
+        };
+        if ok == 0 {
+            Err(last_error())
+        } else if written as usize != bytes.len() {
+            Err(io::ErrorKind::WriteZero.into())
+        } else {
+            // Keep the connection open until the listener has consumed the message.
+            let mut ack = 0u8;
+            let mut read = 0;
+            if unsafe { ReadFile(client.raw(), &mut ack, 1, &mut read, ptr::null_mut()) } == 0 {
+                return Err(last_error());
+            }
+            if read != 1 || ack != 1 {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            Ok(())
+        }
+    }
+
+    fn read_message(server: &OwnedHandle) -> io::Result<Option<String>> {
+        let connected = unsafe { ConnectNamedPipe(server.raw(), ptr::null_mut()) };
+        if connected == 0 {
+            let error = unsafe { GetLastError() };
+            if error == ERROR_NO_DATA {
+                unsafe { DisconnectNamedPipe(server.raw()) };
+            }
+            if error != ERROR_PIPE_CONNECTED {
+                return Err(io::Error::from_raw_os_error(error as i32));
+            }
+        }
+        let mut buffer = [0u8; MAX_MESSAGE];
+        let mut read = 0u32;
+        let ok = unsafe {
+            ReadFile(
+                server.raw(),
+                buffer.as_mut_ptr(),
+                buffer.len() as u32,
+                &mut read,
+                ptr::null_mut(),
+            )
+        };
+        let message = if ok == 0 {
+            Err(last_error())
+        } else {
+            parse_message(&buffer[..read as usize])
+        };
+        let ack = u8::from(message.is_ok());
+        unsafe {
+            let mut written = 0;
+            if WriteFile(server.raw(), &ack, 1, &mut written, ptr::null_mut()) != 0 {
+                FlushFileBuffers(server.raw());
+            }
+            DisconnectNamedPipe(server.raw());
+        }
+        message
+    }
+
+    fn parse_message(bytes: &[u8]) -> io::Result<Option<String>> {
+        let payload = std::str::from_utf8(bytes).map_err(|_| io::ErrorKind::InvalidData)?;
+        if payload == "\n" {
+            return Ok(None);
+        }
+        parse_route_argument(payload)
+            .map(Some)
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
+    }
+
+    pub fn spawn_listener(
+        first_pipe: OwnedHandle,
+        on_route: impl Fn(Option<String>) + Send + 'static,
+    ) {
+        thread::spawn(move || loop {
+            if let Ok(route) = read_message(&first_pipe) {
+                on_route(route);
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_args_mean_no_forwarded_route() {
+        assert_eq!(
+            parse_launch_args(Vec::<String>::new()).unwrap(),
+            LaunchArgs::default()
+        );
+    }
+
+    #[test]
+    fn parses_desk_route_argument() {
+        let parsed =
+            parse_launch_args(vec!["/app/sales-invoice/ACC-SINV-0001".to_owned()]).unwrap();
+        assert_eq!(
+            parsed.route.as_deref(),
+            Some("/app/sales-invoice/ACC-SINV-0001")
+        );
+    }
+
+    #[test]
+    fn rejects_non_desk_routes() {
+        assert!(parse_launch_args(vec!["sales-invoice".to_owned()]).is_err());
+        assert!(parse_launch_args(vec!["https://example.test/app".to_owned()]).is_err());
+    }
+
+    #[test]
+    fn rejects_multiple_routes_and_options() {
+        assert!(parse_launch_args(vec!["/app".to_owned(), "/app/home".to_owned()]).is_err());
+        assert!(parse_launch_args(vec!["--inspect".to_owned()]).is_err());
+    }
+
+    #[test]
+    fn accepts_root_desk_route() {
+        assert_eq!(parse_route_argument("/app").unwrap(), "/app");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn one_windows_listener_receives_focus_and_route_requests() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let name = format!("{INSTANCE_PIPE_NAME}.test.{}", std::process::id());
+        let server = windows_imp::try_create_first_pipe(&name).unwrap().unwrap();
+        assert!(windows_imp::try_create_first_pipe(&name).unwrap().is_none());
+
+        let (send, receive) = mpsc::channel();
+        windows_imp::spawn_listener(server, move |route| {
+            let _ = send.send(route);
+        });
+        windows_imp::forward_to_existing(&name, None).unwrap();
+        assert_eq!(receive.recv_timeout(Duration::from_secs(3)).unwrap(), None);
+        let path = "/app/sales-invoice/ACC-SINV-0001";
+        windows_imp::forward_to_existing(&name, Some(path)).unwrap();
+        assert_eq!(
+            receive
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap()
+                .as_deref(),
+            Some(path)
+        );
+    }
+}

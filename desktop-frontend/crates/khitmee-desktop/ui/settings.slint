@@ -1,0 +1,47 @@
+import { Button, HorizontalBox, VerticalBox } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+component SettingsLabel inherits Text {
+    color: Theme.text;
+    font-size: Theme.font-size-14;
+    wrap: word-wrap;
+}
+
+export component SettingsDialog inherits Window {
+    title: "Khitmee Desktop Settings";
+    background: Theme.bg;
+    preferred-width: 480px;
+    preferred-height: 360px;
+    in property <string> server;
+    in property <string> user;
+    in property <string> app-version;
+    in property <string> server-versions;
+    in property <bool> dark;
+    in property <bool> signed-in;
+    in property <string> sign-out-error;
+    callback theme-changed(bool);
+    callback sign-out();
+
+    VerticalBox {
+        padding: Theme.spacing-6;
+        spacing: Theme.spacing-4;
+
+        SettingsLabel { text: "Server"; font-weight: 600; }
+        SettingsLabel { text: root.server; }
+        SettingsLabel { text: "User"; font-weight: 600; }
+        SettingsLabel { text: root.signed-in ? root.user : "Signed out"; }
+
+        HorizontalBox {
+            SettingsLabel { text: "Theme"; vertical-alignment: center; }
+            Button { text: "Light"; enabled: root.dark; clicked => { root.theme-changed(false); } }
+            Button { text: "Dark"; enabled: !root.dark; clicked => { root.theme-changed(true); } }
+        }
+
+        SettingsLabel { text: "About"; font-weight: 600; }
+        SettingsLabel { text: "Khitmee Desktop " + root.app-version; }
+        SettingsLabel { text: root.server-versions; }
+
+        if root.sign-out-error != "" : SettingsLabel { text: root.sign-out-error; color: Theme.danger; }
+        if root.signed-in : Button { text: "Sign out"; clicked => { root.sign-out(); } }
+    }
+}

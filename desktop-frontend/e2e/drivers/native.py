@@ -1,0 +1,420 @@
+"""Drive the native Desk through the Slint MCP server in our child process."""
+
+import base64
+import ctypes
+from ctypes import wintypes
+import json
+import os
+import re
+import socket
+import subprocess
+from urllib.error import URLError
+from urllib.parse import unquote, urlsplit
+from urllib.request import Request, urlopen
+
+from drivers import ActionError, SetupError, until
+
+
+class Mcp:
+    def __init__(self, port):
+        self.url = f"http://127.0.0.1:{port}/mcp"
+        self.sequence = 0
+        self.session = None
+
+    def rpc(self, method, params, notification=False):
+        self.sequence += 1
+        payload = {"jsonrpc": "2.0", "method": method, "params": params}
+        if not notification:
+            payload["id"] = self.sequence
+        headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+        if self.session:
+            headers["Mcp-Session-Id"] = self.session
+        with urlopen(Request(self.url, json.dumps(payload).encode(), headers), timeout=3) as response:
+            self.session = response.headers.get("Mcp-Session-Id", self.session)
+            body = response.read().decode()
+            if notification:
+                return None
+            if "text/event-stream" in response.headers.get("Content-Type", ""):
+                body = "\n".join(line[5:].strip() for line in body.splitlines() if line.startswith("data:"))
+        reply = json.loads(body)
+        if "error" in reply:
+            raise ActionError(f"Slint MCP {method}: {reply['error']['message']}")
+        return reply["result"]
+
+    def initialize(self):
+        self.rpc("initialize", {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "khitmee-desktop-e2e", "version": "1.0"},
+        })
+        self.rpc("notifications/initialized", {}, notification=True)
+        return True
+
+    def call(self, name, **arguments):
+        result = self.rpc("tools/call", {"name": name, "arguments": arguments})
+        if result.get("isError"):
+            message = next((entry["text"] for entry in result["content"] if entry["type"] == "text"), "")
+            raise ActionError(f"Slint MCP {name}: {message}")
+        return result
+
+    def data(self, tool, **arguments):
+        result = self.call(tool, **arguments)
+        if "structuredContent" in result:
+            return result["structuredContent"]
+        return json.loads(next(entry["text"] for entry in result["content"] if entry["type"] == "text"))
+
+
+KEYS = {
+    "Control": "\x11", "Alt": "\x12", "Shift": "\x10", "Enter": "\n",
+    "Escape": "\x1b", "Tab": "\t", "Backspace": "\x08",
+    "ArrowLeft": "\uf702", "ArrowRight": "\uf703",
+}
+
+
+def label(element):
+    return element.get("accessibleLabel") or ""
+
+
+def element_types(element):
+    return {
+        part for entry in element.get("typeNamesAndIds", [])
+        for part in ([entry] if isinstance(entry, str) else [entry.get("typeName"), entry.get("id")])
+        if part
+    }
+
+
+class NativeDriver:
+    def __init__(self, credentials, executable, context, viewport=(1366, 768)):
+        self.credentials = credentials
+        self.executable = executable
+        self.context = context
+        self.viewport = viewport
+        self.process = None
+
+    def close(self):
+        if self.process is not None and self.process.poll() is None:
+            self.process.terminate()
+            self.process.wait(timeout=8)
+        self.process = None
+
+    def open_route(self, route):
+        path = unquote(urlsplit(route).path)
+        if path == "/app/item":
+            screen, document = "5", ""
+        elif path.startswith("/app/item/"):
+            screen, document = "6", path.rsplit("/", 1)[1]
+            if document != self.context["document"]:
+                raise ActionError("Native form launch requires the disposable Item")
+        elif path == "/app":
+            screen, document = "9", ""
+        else:
+            raise ActionError(f"No startup screen mapped to {path}")
+        try:
+            self.launch(screen, document)
+            if not until(self.desk_ready, timeout=15):
+                raise SetupError("Native Desk did not become visible after sign-in")
+        except SetupError:
+            raise
+        except Exception as error:
+            raise SetupError(f"Native launch failed: {error}") from error
+
+    def launch(self, screen, document):
+        self.close()
+        if not self.executable.is_file():
+            raise SetupError(f"Native executable not found: {self.executable}")
+        with socket.socket() as reserved:
+            reserved.bind(("127.0.0.1", 0))
+            port = reserved.getsockname()[1]
+        env = {
+            **os.environ, "KHITMEE_ERP_URL": self.credentials.url,
+            "KHITMEE_ERP_USER": self.credentials.user, "KHITMEE_ERP_PASS": self.credentials.password,
+            "KHITMEE_INITIAL_SCREEN": screen, "KHITMEE_FRAPPE_DOCTYPE": "Item",
+            "KHITMEE_FRAPPE_DOCUMENT": document, "SLINT_MCP_PORT": str(port),
+            "SLINT_EMIT_DEBUG_INFO": "1", "SLINT_SCALE_FACTOR": "1",
+        }
+        self.process = subprocess.Popen(
+            [str(self.executable)], env=env, cwd=self.executable.parent,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        self.mcp = Mcp(port)
+
+        def connect():
+            if self.process.poll() is not None:
+                raise ActionError(f"Native process exited with code {self.process.returncode}")
+            try:
+                return self.mcp.initialize()
+            except (URLError, TimeoutError):
+                return False
+
+        if not until(connect, timeout=15):
+            raise ActionError("Native Slint MCP did not initialize")
+        windows = until(lambda: self.mcp.data("list_windows")["windowHandles"], timeout=12)
+        if not windows:
+            raise ActionError("Native app did not expose a window via Slint MCP")
+        self.window = windows[0]
+        self.resize()
+
+    def desk_ready(self):
+        tree = self.tree()
+        buttons = {label(element) for element in tree if element.get("accessibleRole") == "Button"}
+        if "Back" in buttons:
+            return True
+        if "Login" in buttons:
+            for element in tree:
+                failure = re.match(r"HTTP (\d{3})\b", label(element))
+                if failure:
+                    raise SetupError(f"Native Desk sign-in returned HTTP {failure[1]}")
+        return False
+
+    def window_properties(self):
+        return self.mcp.data("get_window_properties", windowHandle=self.window)
+
+    def resize(self):
+        if os.name != "nt":
+            raise ActionError("The Slint test executable requires Windows")
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        handles = []
+        mcp_size = self.window_properties()["size"]
+
+        @callback_type
+        def window_for_child(hwnd, _unused):
+            pid = wintypes.DWORD()
+            rect = wintypes.RECT()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if (pid.value == self.process.pid and user32.IsWindowVisible(hwnd)
+                    and user32.GetClientRect(hwnd, ctypes.byref(rect))
+                    and rect.right == mcp_size["width"] and rect.bottom == mcp_size["height"]):
+                handles.append(hwnd)
+            return True
+
+        user32.EnumWindows(window_for_child, 0)
+        if len(handles) != 1:
+            raise ActionError(f"Expected one test-process window matching Slint dimensions, found {len(handles)}")
+        hwnd = wintypes.HWND(handles[0])
+        outer, client = wintypes.RECT(), wintypes.RECT()
+        if not user32.GetWindowRect(hwnd, ctypes.byref(outer)) or not user32.GetClientRect(hwnd, ctypes.byref(client)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        width = self.viewport[0] + outer.right - outer.left - client.right
+        height = self.viewport[1] + outer.bottom - outer.top - client.bottom
+        if not user32.SetWindowPos(hwnd, None, 0, 0, width, height, 0x0016):
+            raise ctypes.WinError(ctypes.get_last_error())
+        actual = until(lambda: self.window_properties()["size"],
+                       lambda size: (size["width"], size["height"]) == self.viewport, timeout=4)
+        if (actual["width"], actual["height"]) != self.viewport:
+            raise ActionError(f"Native viewport is {actual}, expected {self.viewport}")
+
+    def tree(self):
+        properties = self.window_properties()
+        return self.mcp.data(
+            "get_element_tree", elementHandle=properties["rootElementHandle"], maxElements=3000,
+        )["elements"]
+
+    def find(self, pattern, role=None, timeout=7):
+        candidates = []
+
+        def matches():
+            candidates[:] = [element for element in self.tree() if re.fullmatch(pattern, label(element))]
+            return next((element for element in candidates
+                         if role is None or element.get("accessibleRole") == role), None)
+
+        element = until(matches, timeout=timeout)
+        if element is None:
+            roles = sorted({element.get("accessibleRole", "unlabelled role") for element in candidates})
+            raise ActionError(f"No {role or 'element'} matching {pattern!r} in native window"
+                              + (f" (matching labels exposed as {', '.join(roles)})" if roles else ""))
+        return element
+
+    def click(self, element):
+        self.mcp.call("click_element", elementHandle=element["handle"])
+
+    def click_sidebar(self, label):
+        self.click(self.find(re.escape(label), "Button"))
+
+    def click_breadcrumb(self, index):
+        breadcrumb = self.breadcrumb()
+        self.click(self.find(re.escape(breadcrumb[index]), "Link"))
+
+    def open_list_row(self, index, name=None):
+        if name is None:
+            rows = until(lambda: [element for element in self.tree()
+                                  if element.get("accessibleRole") == "ListItem"])
+            if index >= len(rows):
+                raise ActionError(f"Item list has {len(rows)} accessible rows")
+            name = label(rows[index])
+        if name != self.context["document"]:
+            raise ActionError("List interaction requires the disposable Item")
+        self.click(self.find(re.escape(name), "ListItem"))
+
+    def key(self, text, event_type="PressAndRelease"):
+        self.mcp.call("dispatch_key_event", windowHandle=self.window, text=text, eventType=event_type)
+
+    def press(self, keys):
+        *modifiers, last = keys.split("+")
+        pressed = []
+        try:
+            for modifier in modifiers:
+                text = KEYS[modifier]
+                self.key(text, "Press")
+                pressed.append(text)
+            self.key(KEYS.get(last, last))
+        finally:
+            for text in reversed(pressed):
+                self.key(text, "Release")
+
+    def form_input(self, pattern):
+        back = self.find("Back to list", "Button")
+        cursor = {"x": back["absolutePosition"]["x"] + 200, "y": self.viewport[1] // 2}
+        for _ in range(14):
+            try:
+                element = self.find(pattern, "TextInput", timeout=0)
+            except ActionError:
+                delta = -420
+            else:
+                center = element["absolutePosition"]["y"] + element["size"]["height"] / 2
+                if 145 <= center <= self.viewport[1] - 20:
+                    return element
+                delta = cursor["y"] - center
+            self.mcp.call("dispatch_pointer_scroll", windowHandle=self.window,
+                          position=cursor, deltaX=0, deltaY=delta)
+        raise ActionError(f"No visible native form input matching {pattern!r} after scrolling")
+
+    def input(self, pattern, value, *, body=False):
+        element = self.form_input(pattern) if body else self.find(pattern, "TextInput")
+        self.click(element)
+        # The accessibility value setter does not run custom Slint field edited
+        # callbacks on wrapper rectangles. Send the same keys as a Desk user.
+        self.press("Control+a")
+        self.key(value if value else KEYS["Backspace"])
+        actual = self.find(pattern, "TextInput").get("accessibleValue")
+        if actual != value:
+            raise ActionError(f"Native input {pattern!r} holds {actual!r}, expected {value!r}")
+
+    def set_field(self, field, value):
+        self.input(re.escape({"description": "Description"}[field]), value, body=True)
+
+    def click_action(self, action_name):
+        labels = {
+            "Save": "Save document", "Remove tag": "Remove tag",
+            "Delete comment": "Delete comment", "Remove assignment": "Remove Administrator",
+        }
+        self.click(self.find(labels[action_name], "Button"))
+
+    def add_tag(self, tag):
+        self.click(self.find("Add Tag|Tags", "Button"))
+        self.input("Add Tag|Tag", tag)
+        self.press("Enter")
+
+    def add_comment(self, text):
+        self.input("Add comment", text, body=True)
+        self.press("Enter")
+
+    def assign_to(self, user):
+        self.click(self.find("Assign|Assign To", "Button"))
+        self.input("Assign User|Assign To", user)
+        self.click(self.find("Assign|Add", "Button"))
+
+    def back(self):
+        self.click(self.find("Back", "Button"))
+
+    def forward(self):
+        self.click(self.find("Forward", "Button"))
+
+    def route(self):
+        tree = self.tree()
+        labels = {label(element) for element in tree}
+        if "Back to list" in labels:
+            codes = [element.get("accessibleValue") for element in tree if label(element) == "Item Code"]
+            code = next((code for code in codes if code), None)
+            if not code:
+                crumbs = self.shell_breadcrumb(tree)
+                code = crumbs[-1] if len(crumbs) >= 2 and crumbs[-2] == "Item" else self.form_title(tree)
+            return f"/app/item/{code}" if code else "Item form (title not visible)"
+        if "Refresh list" in labels and ("Add Item" in labels or "+ Add Item" in labels):
+            return "/app/item"
+        if any("FrappeWorkspaceView" in element_types(element) for element in tree):
+            crumbs = self.shell_breadcrumb(tree)
+            workspace = crumbs[-1] if crumbs else "Home"
+            return "/app" if workspace == "Home" else "/app/" + workspace.lower().replace(" ", "-")
+        return "unidentified native view"
+
+    def title(self):
+        tree = self.tree()
+        if any(label(element) == "Back to list" for element in tree):
+            return self.form_title(tree)
+        return " / ".join(self.shell_breadcrumb(tree))
+
+    @staticmethod
+    def form_title(tree):
+        back = next((element for element in tree if label(element) == "Back to list"), None)
+        if back is None:
+            return ""
+        origin = back["absolutePosition"]
+        header = next((element for element in tree
+                       if element.get("accessibleRole") == "Text"
+                       and element["absolutePosition"]["x"] == origin["x"] + 40
+                       and element["absolutePosition"]["y"] == origin["y"] - 4), None)
+        return label(header) if header else ""
+
+    @staticmethod
+    def shell_breadcrumb(tree):
+        back = next((element for element in tree if label(element) == "Back"
+                     and element.get("accessibleRole") == "Button"), None)
+        if back is None:
+            return []
+        start_x = back["absolutePosition"]["x"] + 72
+        parts = []
+        for element in tree:
+            position = element.get("absolutePosition", {})
+            text = label(element).strip().removesuffix(" /")
+            if (text and position.get("y", 0) == 0 and position.get("x", -1) >= start_x
+                    and element.get("size", {}).get("height", 0) >= 40
+                    and (element.get("accessibleRole") == "Text"
+                         or "WorkspaceBreadcrumb" in element_types(element))):
+                parts.append((position["x"], text))
+        return [crumb for _, text in sorted(parts) for crumb in text.split(" / ")]
+
+    def breadcrumb(self):
+        return self.shell_breadcrumb(self.tree())
+
+    def feedback(self, value):
+        labels = {label(element).strip() for element in self.tree()}
+        return value in labels
+
+    def screenshot(self, path):
+        result = self.mcp.call("take_screenshot", windowHandle=self.window, imageMimeType="image/png")
+        image = next(entry for entry in result["content"] if entry["type"] == "image")
+        path.write_bytes(base64.b64decode(image["data"]))
+
+    def header(self, path):
+        self.screenshot(path)
+        tree = self.tree()
+        back = next(element for element in tree if label(element) == "Back to list")
+        origin = back["absolutePosition"]
+        x, y = origin["x"] - 12, origin["y"] - 12
+        header = next((element for element in tree
+                       if element["absolutePosition"] == {"x": x, "y": y}
+                       and element["size"]["height"] == 56 and element["size"]["width"] >= 300), None)
+        if header is None:
+            raise ActionError("No visible native form header bounds")
+        return (x, y, x + header["size"]["width"], y + 56)
+
+    def header_geometry(self):
+        labels = {"Not Saved", "Previous document", "Next document"}
+        bounds = {}
+        for element in self.tree():
+            name = label(element)
+            if name in labels and name not in bounds:
+                point, size = element["absolutePosition"], element["size"]
+                bounds[name] = (point["x"], point["y"],
+                                point["x"] + size["width"], point["y"] + size["height"])
+        overlaps = []
+        badge = bounds.get("Not Saved")
+        if badge:
+            left, top, right, bottom = badge
+            for name in sorted(labels - {"Not Saved"}):
+                if name in bounds:
+                    x1, y1, x2, y2 = bounds[name]
+                    area = max(0, min(right, x2) - max(left, x1)) * max(0, min(bottom, y2) - max(top, y1))
+                    if area:
+                        overlaps.append({"control": name, "area": area})
+        return {"bounds": bounds, "notSavedOverlap": overlaps}
