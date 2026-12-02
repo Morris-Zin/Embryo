@@ -1058,7 +1058,7 @@ fn frappe_list_indicator_theme(text: &str) -> &'static str {
     frappe_indicator_theme(text)
 }
 
-fn sync_workspace_sidebar_active(app: &AppWindow, module: &str) {
+pub(crate) fn sync_workspace_sidebar_active(app: &AppWindow, module: &str) {
     if module.trim().is_empty() {
         return;
     }
@@ -1106,7 +1106,9 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
             .unwrap_or("Desk");
         let boot = frappe_boot_for(state, &client);
         let module = frappe_shell_for_doctype(boot.as_ref(), &doctype, metadata_module);
-        sync_workspace_sidebar_active(app, &module);
+        let workspace = frappe_workspace_for_doctype(boot.as_ref(), &module, &doctype);
+        state.frappe_active_workspace = workspace.clone();
+        sync_workspace_sidebar_active(app, &workspace);
         app.set_frappe_module_title(frappe_sidebar_title(boot.as_ref(), &module).into());
         app.set_frappe_doctype_title(doctype.clone().into());
         app.set_frappe_add_label(format!("Add {doctype}").into());
@@ -1529,7 +1531,9 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         .and_then(|value| value.as_str())
         .unwrap_or("Desk");
     let module = frappe_shell_for_doctype(boot.as_ref(), &doctype, metadata_module);
-    sync_workspace_sidebar_active(app, &module);
+    let workspace = frappe_workspace_for_doctype(boot.as_ref(), &module, &doctype);
+    state.frappe_active_workspace = workspace.clone();
+    sync_workspace_sidebar_active(app, &workspace);
     app.set_frappe_module_title(frappe_sidebar_title(boot.as_ref(), &module).into());
     app.set_frappe_doctype_title(doctype.clone().into());
     app.set_frappe_add_label(format!("Add {doctype}").into());

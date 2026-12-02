@@ -223,6 +223,7 @@ fn main() -> Result<(), slint::PlatformError> {
         frappe_active_doctype: 0,
         frappe_metadata: HashMap::new(),
         frappe_boot: None,
+        frappe_active_workspace: String::new(),
         frappe_icon_sprites: HashMap::new(),
         frappe_icon_cache: HashMap::new(),
         frappe_currency_symbols: HashMap::new(),

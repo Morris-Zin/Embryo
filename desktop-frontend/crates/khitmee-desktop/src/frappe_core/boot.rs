@@ -92,6 +92,89 @@ pub(crate) fn frappe_sidebar_title(boot: Option<&serde_json::Value>, shell: &str
         .to_owned()
 }
 
+fn frappe_workspace_words(value: &str) -> Vec<String> {
+    value
+        .split(|character: char| !character.is_ascii_alphanumeric())
+        .filter(|word| word.len() >= 3)
+        .map(str::to_owned)
+        .collect()
+}
+
+fn frappe_common_prefix_len(left: &str, right: &str) -> usize {
+    left.chars()
+        .zip(right.chars())
+        .take_while(|(left, right)| left == right)
+        .count()
+}
+
+fn frappe_workspace_score(workspace: &str, doctype: &str) -> usize {
+    let workspace_words = frappe_workspace_words(&workspace.to_lowercase());
+    let doctype_words = frappe_workspace_words(&doctype.to_lowercase());
+    let mut best = 0usize;
+    for doctype_word in &doctype_words {
+        for workspace_word in &workspace_words {
+            let prefix = frappe_common_prefix_len(doctype_word, workspace_word);
+            let score = if doctype_word == workspace_word {
+                100 + prefix
+            } else if prefix >= 5 {
+                prefix
+            } else {
+                0
+            };
+            best = best.max(score);
+        }
+    }
+    best
+}
+
+pub(crate) fn frappe_workspace_for_doctype(
+    boot: Option<&serde_json::Value>,
+    shell: &str,
+    doctype: &str,
+) -> String {
+    let candidates = boot
+        .and_then(|boot| boot.get("workspaces"))
+        .and_then(|workspaces| workspaces.get("pages"))
+        .and_then(|pages| pages.as_array())
+        .map(|pages| {
+            pages
+                .iter()
+                .filter(|page| {
+                    page.get("module")
+                        .and_then(|value| value.as_str())
+                        .is_some_and(|module| module.eq_ignore_ascii_case(shell))
+                })
+                .filter_map(|page| {
+                    page.get("name")
+                        .or_else(|| page.get("title"))
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned)
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if let Some((workspace, _)) = candidates
+        .iter()
+        .map(|workspace| (workspace, frappe_workspace_score(workspace, doctype)))
+        .max_by_key(|(_, score)| *score)
+        .filter(|(_, score)| *score > 0)
+    {
+        return workspace.clone();
+    }
+    if let Some(workspace) = boot
+        .and_then(|boot| boot.get("module_sidebars"))
+        .and_then(|sidebars| sidebars.get(shell))
+        .and_then(|sidebar| sidebar.get("workspaces"))
+        .and_then(|workspaces| workspaces.as_array())
+        .and_then(|workspaces| workspaces.first())
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+    {
+        return workspace.to_owned();
+    }
+    candidates.first().cloned().unwrap_or_else(|| shell.to_owned())
+}
+
 pub(crate) fn frappe_svg_attr<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
     let needle = format!("{key}=\"");
     let start = tag.find(&needle)? + needle.len();

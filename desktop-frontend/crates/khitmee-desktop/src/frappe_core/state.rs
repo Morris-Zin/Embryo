@@ -53,6 +53,7 @@ pub(crate) struct PilotState {
     pub(crate) frappe_active_doctype: usize,
     pub(crate) frappe_metadata: HashMap<String, serde_json::Value>,
     pub(crate) frappe_boot: Option<serde_json::Value>,
+    pub(crate) frappe_active_workspace: String,
     pub(crate) frappe_icon_sprites: HashMap<String, String>,
     pub(crate) frappe_icon_cache: HashMap<String, slint::Image>,
     pub(crate) frappe_currency_symbols: HashMap<String, String>,
