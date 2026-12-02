@@ -295,7 +295,34 @@ def run_matrix(store, names, scenarios, executable, out, workers, renderer, reco
               "counts": totals, "read_metrics": dict(read_metrics), "scenarios": results}
     atomic_write(out / "report.json", canonical_json(report) + b"\n")
     print(f"{len(names)} selected in {report['seconds']:.2f}s, {totals}", flush=True)
-    return 2 if totals.get("BLOCKED") else int(bool(totals.get("FAIL")))
+    return report
+
+
+def replay_exit_code(counts):
+    return 2 if counts.get("BLOCKED") else int(bool(counts.get("FAIL")))
+
+
+def run_repeated(run, out, repeat):
+    totals = Counter()
+    scenarios = {}
+    runs = []
+    for index in range(1, repeat + 1):
+        directory = f"run-{index:02d}"
+        print(f"Replay {index}/{repeat}", flush=True)
+        report = run(out=out / directory)
+        totals.update(report["counts"])
+        runs.append({"report": f"{directory}/report.json", "counts": report["counts"]})
+        for name, result in report["scenarios"].items():
+            scenarios.setdefault(name, Counter())[result["status"]] += 1
+
+    below_100 = {name: dict(counts) for name, counts in sorted(scenarios.items()) if counts["PASS"] != repeat}
+    for name, counts in below_100.items():
+        print(f"Below 100% pass: {name} ({counts.get('PASS', 0)}/{repeat} PASS, "
+              f"{counts.get('FAIL', 0)} FAIL, {counts.get('BLOCKED', 0)} BLOCKED)", flush=True)
+    summary = {"repeat": repeat, "runs": runs, "counts": dict(totals), "below_100_percent": below_100}
+    atomic_write(out / "repeat-summary.json", canonical_json(summary) + b"\n")
+    print(f"{len(below_100)} of {len(scenarios)} scenarios below 100% pass across {repeat} replays", flush=True)
+    return replay_exit_code(totals)
 
 
 def main():
@@ -306,6 +333,8 @@ def main():
     parser.add_argument("--native-exe", type=Path, default=PACKAGE / "khitmee-desktop.exe")
     parser.add_argument("--renderer", choices=("skia", "software"), default="skia")
     parser.add_argument("--workers", type=int, choices=range(1, 9), default=4)
+    parser.add_argument("--repeat", type=int, default=1, metavar="N",
+                        help="Run N independent replays and report every scenario below 100%% pass")
     selection_args = parser.add_mutually_exclusive_group()
     selection_args.add_argument("--scenario", action="append", choices=scenarios)
     selection_args.add_argument("--base", help="Select the impact against this exact Git base")
@@ -315,6 +344,10 @@ def main():
                         help="Absolute env file for recording read misses into a disposable corpus")
     parser.add_argument("--oracle-url", default="http://127.0.0.1:18087")
     args = parser.parse_args()
+    if args.repeat < 1:
+        parser.error("--repeat must be at least 1")
+    if args.repeat > 1 and args.record_on_miss:
+        parser.error("--repeat cannot be combined with --record-on-miss")
     if args.baseline_replay and not args.selection:
         parser.error("--baseline-replay requires --selection")
     if args.record_on_miss and not args.record_on_miss.is_absolute():
@@ -354,8 +387,12 @@ def main():
         except Exception as error:
             print(f"Native extra recorder setup failed ({type(error).__name__})", file=sys.stderr)
             return 2
-    return run_matrix(store, names, scenarios, args.native_exe.resolve(), args.out.resolve(),
-                      1 if recorder else args.workers, args.renderer, recorder)
+    run = partial(run_matrix, store, names, scenarios, args.native_exe.resolve(),
+                  workers=1 if recorder else args.workers, renderer=args.renderer, recorder=recorder)
+    out = args.out.resolve()
+    if args.repeat > 1:
+        return run_repeated(run, out, args.repeat)
+    return replay_exit_code(run(out=out)["counts"])
 
 
 if __name__ == "__main__":

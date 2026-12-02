@@ -536,9 +536,7 @@ class DriverTests(unittest.TestCase):
             self.assertTrue(native.desk_ready())
 
     def test_native_open_route_retries_rate_limited_sign_in_with_backoff(self):
-        native = NativeDriver.__new__(NativeDriver)
-        native.context = CONTEXT
-        native.process = None
+        native = NativeDriver(None, None, CONTEXT)
         ready = Mock(side_effect=[SetupError("Native Desk sign-in returned HTTP 429"), True])
         with patch.object(native, "launch") as launch, patch.object(native, "desk_ready", ready), patch(
             "drivers.native.time.sleep"
