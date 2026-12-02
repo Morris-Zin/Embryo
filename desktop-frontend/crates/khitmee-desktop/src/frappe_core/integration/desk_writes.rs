@@ -240,7 +240,7 @@ pub(super) fn process_grid_item(
     spawn_form_operation(app, desk, move || {
         khitmee_erp::views::retry_when_busy(|| client.process_transaction_item(&doc, &table, index + 1))
             .map_err(|error| friendly_message(error.as_ref()))
-    }, move |app, state, _, result| {
+    }, move |app, state, desk, result| {
         if state.frappe_current_document_payload.as_ref() != Some(&original) {
             return;
         }
@@ -248,6 +248,16 @@ pub(super) fn process_grid_item(
             Ok(Some(doc)) => {
                 let name = state.frappe_current_document.clone();
                 crate::frappe_core::form::refresh_frappe_form_with_document(app, state, &name, Some(doc));
+                let modal = &desk.write.state.child_row_modal;
+                if modal.open {
+                    let key = modal.table_fieldname.clone();
+                    let index = modal.row_index;
+                    let meta = grid_fields(state, &key).map(|(_, meta)| meta);
+                    if let Some(doc) = state.frappe_current_document_payload.as_ref() {
+                        desk.write.navigate_child_row_in_modal(doc, index, meta.as_ref());
+                        sync_write_dialogs_to_ui(app, desk);
+                    }
+                }
             }
             Ok(None) => {}
             Err(error) => show_alert(error, "red"),
@@ -348,11 +358,32 @@ pub(super) fn start_link_search(
             });
             desk.write.state.link_popup.set_results(options);
             app.set_link_popup_allow_create(!desk.write.state.quick_entry.open
+                && !desk.write.state.child_row_modal.open
                 && frappe_boot_user_can(state.borrow().frappe_boot.as_ref(), "can_create",
                     &desk.write.state.link_popup.target_doctype));
             sync_write_dialogs_to_ui(&app, &desk);
         },
     );
+}
+
+pub(super) fn choose_child_link(
+    app: &AppWindow,
+    state: &mut PilotState,
+    desk: &mut FullDeskControllers,
+    field: &str,
+    value: &str,
+) {
+    let Some(doc) = state.frappe_current_document_payload.as_mut() else { return };
+    if !desk.write.edit_child_row_field(doc, field, value) {
+        return;
+    }
+    state.frappe_form_dirty = true;
+    app.set_frappe_form_dirty(true);
+    app.set_frappe_primary_action_text("Save".into());
+    if field == "item_code" && !value.is_empty() {
+        let modal = &desk.write.state.child_row_modal;
+        process_grid_item(app, state, desk, modal.table_fieldname.clone(), modal.row_index);
+    }
 }
 
 pub(super) fn choose_form_link(
