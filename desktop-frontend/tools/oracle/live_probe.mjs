@@ -51,21 +51,23 @@ async function navigation(config, slint, page) {
   const steps = [];
   for (const input of config.actions) {
     const action = { ...input, document };
-    const operations = await Promise.allSettled([webAction(page, action), nativeAction(slint, action)]);
-    const errors = operations.flatMap((result, index) => result.status === 'rejected'
-      ? [`${index === 0 ? 'Edge' : 'native'} could not perform ${action.op}: ${result.reason.message.split('\n')[0]}`] : []);
-    if (errors.length) return { initial, steps, error: errors.join(', ') };
     const previous = steps.at(-1) || initial;
     const routesChange = action.op !== 'key';
-    try {
-      const [web, native] = await Promise.all([
-        read(readWeb, 'Edge', routesChange ? previous.web.route : undefined),
-        read(readNative, 'native', routesChange ? previous.native.route : undefined),
-      ]);
-      steps.push({ web, native });
-    } catch (error) {
-      return { initial, steps, error: `${action.op}: ${error.message.split('\n')[0]}` };
+    const next = {};
+    // The bench admits one Desk request at a time. Wait for each client's
+    // observed transition before asking the other client to fetch its page.
+    for (const [key, label, perform, observe] of [
+      ['native', 'native', () => nativeAction(slint, action), readNative],
+      ['web', 'Edge', () => webAction(page, action), readWeb],
+    ]) {
+      try {
+        await perform();
+        next[key] = await read(observe, label, routesChange ? previous[key].route : undefined);
+      } catch (error) {
+        return { initial, steps, error: `${label} ${action.op}: ${error.message.split('\n')[0]}` };
+      }
     }
+    steps.push(next);
   }
   return { initial, steps };
 }
