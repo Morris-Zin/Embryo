@@ -5,10 +5,6 @@ use crate::frappe_core::router::RouteTables;
 
 pub fn route_to_frappe_path(route: &Route) -> String {
     match route {
-        Route::Counter(1) => "/app/khitmee-stock-transfer".to_owned(),
-        Route::Counter(2) => "/app/khitmee-sales/invoices".to_owned(),
-        Route::Counter(3) => "/app/khitmee-sales/invoice-detail".to_owned(),
-        Route::Counter(_) => "/app/khitmee-sales".to_owned(),
         Route::Login => "/login".to_owned(),
         route => route.format(),
     }
@@ -18,10 +14,6 @@ pub fn route_from_frappe_path(path: &str, tables: &RouteTables) -> Option<Route>
     let path_without_query = path.split('?').next().unwrap_or_default();
     match path_without_query.trim_end_matches('/') {
         "/login" => Some(Route::Login),
-        "/app/khitmee-sales" => Some(Route::Counter(0)),
-        "/app/khitmee-stock-transfer" => Some(Route::Counter(1)),
-        "/app/khitmee-sales/invoices" => Some(Route::Counter(2)),
-        "/app/khitmee-sales/invoice-detail" => Some(Route::Counter(3)),
         _ => Route::parse_with_tables(path, tables).ok(),
     }
 }
