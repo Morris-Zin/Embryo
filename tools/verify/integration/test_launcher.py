@@ -478,9 +478,10 @@ class LauncherTests(unittest.TestCase):
 			verify = root / "tools" / "verify"
 			shutil.copytree(TOOLS_DIR / "verify", verify, ignore=shutil.ignore_patterns("__pycache__"))
 			subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)
+			subprocess.run(["git", "add", "tools/verify"], cwd=root, check=True)
 			subprocess.run(
 				["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
-				 "commit", "--allow-empty", "--quiet", "-m", "Test judge"],
+				 "commit", "--quiet", "-m", "Test judge"],
 				cwd=root,
 				check=True,
 			)
