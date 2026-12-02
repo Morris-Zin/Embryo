@@ -54,7 +54,7 @@ component WorkspaceBreadcrumb inherits Text {
     }
 }
 
-export component AppShell inherits Rectangle {
+export component AppShell inherits FocusScope {
     in property <[WorkspaceSidebarEntry]> sidebar-items;
     in property <string> user-initial: "A";
     in property <string> user-name: "Administrator";
@@ -79,7 +79,15 @@ export component AppShell inherits Rectangle {
     out property <length> content-x: root.sidebar-width;
     out property <length> content-y: 48px;
 
-    background: transparent;
+    focus-on-click: false;
+    focus-on-tab-navigation: false;
+    KeyBinding { keys: @keys(Control + G); activated => { root.open-awesomebar(); } }
+    KeyBinding { keys: @keys(Control + Shift + R); activated => { root.reload(); } }
+    KeyBinding {
+        keys: @keys(Escape);
+        enabled: root.user-menu-open;
+        activated => { root.user-menu-open = false; }
+    }
 
     if !root.sidebar-collapsed: Rectangle {
         x: 0px;
@@ -226,7 +234,12 @@ export component AppShell inherits Rectangle {
                 width: 198px;
                 height: 76px;
                 mouse-cursor: pointer;
-                clicked => { root.user-menu-open = !root.user-menu-open; }
+                clicked => {
+                    root.user-menu-open = !root.user-menu-open;
+                    if root.user-menu-open {
+                        root.focus();
+                    }
+                }
             }
             Text {
                 x: 210px; y: 16px; width: 30px; height: 30px;

@@ -2190,24 +2190,44 @@ pub fn bind_full_desk_callbacks(
     });
     app.on_workspace_refresh_clicked({
         let app = app.as_weak();
+        let state = state.clone();
         let desk = desk.clone();
         move || {
             let app = app.unwrap();
-            let target = {
-                let desk_ref = desk.borrow();
-                if desk_ref.workspace.workspace.active_workspace.is_empty() {
-                    desk_ref
-                        .workspace
-                        .workspace
-                        .sidebar_items
-                        .first()
-                        .map(|ws| ws.name.clone())
-                        .unwrap_or_else(|| "Home".to_owned())
-                } else {
-                    desk_ref.workspace.workspace.active_workspace.clone()
+            let route = desk.borrow().router.current().clone();
+            match &route {
+                Route::Home { workspace } => {
+                    let target = if workspace.is_empty() {
+                        let desk_ref = desk.borrow();
+                        landing_workspace(
+                            state.borrow().frappe_boot.as_ref(),
+                            &desk_ref.workspace.workspace.sidebar_items,
+                        )
+                    } else {
+                        workspace.clone()
+                    };
+                    if !target.is_empty() {
+                        let _ = start_workspace_page_async(&app, &desk, &target);
+                    }
                 }
-            };
-            let _ = start_workspace_page_async(&app, &desk, &target);
+                Route::Report { .. } | Route::ListReport { .. } => {
+                    let mut state_ref = state.borrow_mut();
+                    let mut desk_ref = desk.borrow_mut();
+                    if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                        let _ = desk_ref.report.run_active_report(&client, false);
+                        sync_report_to_ui(&app, &desk_ref);
+                    }
+                }
+                Route::NewForm { .. } => {
+                    refresh_frappe_form(&app, &mut state.borrow_mut(), "");
+                }
+                _ => {
+                    let mut state_ref = state.borrow_mut();
+                    let mut desk_ref = desk.borrow_mut();
+                    restore_route_context(&app, &mut state_ref, &mut desk_ref, &route);
+                    sync_route_sidebar(&app, &desk_ref);
+                }
+            }
         }
     });
     app.on_workspace_logout_clicked({
