@@ -109,6 +109,28 @@ because the newly written executable is cold to the OS/Defender/file-cache path;
 of the identical executable are the warm numbers above. Software rendering therefore remains the
 measured default: it is both the lowest-memory and fastest-starting backend in the same-build probe.
 
+
+## Async first-shell validation and final screen spot checks
+
+The initial Desk bootstrap previously called the blocking ERP login before the first Slint window
+was shown. That login and the initial route's data hydration are now asynchronous; the shell can
+paint first and the login completion restores the pending route. Final release-build spot checks
+used the software renderer, 8 seconds idle after a 4 second settle window:
+
+| Screen | First visible window | Private bytes end | Working set end | Idle CPU avg | Threads | Memory growth |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Home, first launch after link | 755.0 ms | 11.6 MiB | 33.7 MiB | 0.0 % | 13 | 0.0 MiB |
+| Home, warm repeat | 56.2 ms | 11.4 MiB | 33.5 MiB | 0.0 % | 13 | 0.0 MiB |
+| List | 59.2 ms | 21.3 MiB | 43.7 MiB | 0.0 % | 13 | 0.0 MiB |
+| Report | 59.3 ms | 8.9 MiB | 30.4 MiB | 0.0 % | 13 | 0.0 MiB |
+| Form | 56.8 ms | 8.7 MiB | 29.9 MiB | 0.0 % | 13 | 0.0 MiB |
+
+Versus the harness baseline of 177.4 MiB private bytes and 0.181 % idle CPU on Home, the final Home
+spot check uses 11.6 MiB private bytes (a 93.4 % reduction) and no measurable post-settle idle CPU.
+The first-launch-after-link number still exceeds the 400 ms cold-shell budget because it includes
+one-time OS executable/file-cache work on this host; the identical binary's repeat shell paint is
+56 ms. A true cold-boot measurement on controlled hardware remains verification evidence to collect.
+
 ## Initial observations
 
 - Memory jumps from about 14 MiB at process spawn to about 174 MiB by first paint, before any route

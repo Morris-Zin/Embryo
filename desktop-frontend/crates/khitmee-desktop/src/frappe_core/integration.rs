@@ -1505,7 +1505,10 @@ pub fn resolve_initial_screen_and_bootstrap(
         // desk session, not only Home: otherwise direct launches render "Guest" with no data.
         if Route::is_frappe_screen(screen) && screen != 8 {
             let mut state_ref = state.borrow_mut();
-            if let Some(client) = live_erp_client(&mut state_ref) {
+            // Do not perform the ERP login synchronously here: resolve_initial_screen runs before
+            // the first Slint window is shown, so a blocking login directly consumes the shell's
+            // cold-start budget. The async login completion restores pending_initial_route below.
+            if let Some(client) = state_ref.erp_client.clone() {
                 let server = desk_ref.workspace.login.server_url.clone();
                 let user = desk_ref.workspace.login.username.clone();
                 desk_ref.workspace.attach_authenticated_client(
@@ -1560,77 +1563,79 @@ pub fn resolve_initial_screen_and_bootstrap(
         desk_ref.active_doctype = chosen.clone();
         desk_ref.views.active_doctype = chosen;
     }
-    match screen {
-        6 => {
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let client = active_client(&mut state_ref, &desk_ref);
-            let docname = configured_document_override()
-                .or_else(|| {
-                    let current = state_ref.frappe_current_document.trim().to_owned();
-                    (!current.is_empty()).then_some(current)
-                })
-                .or_else(|| {
-                    client
-                        .as_ref()
-                        .and_then(|client| latest_document(client, &doctype))
-                })
-                .unwrap_or_default();
-            state_ref.frappe_current_document = docname.clone();
-            desk_ref.active_document = docname;
-        }
-        9 => {}
-        10 => {
-            let report_name = configured_report_name();
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                let _ = desk_ref.report.open_query_report(&client, &report_name);
-                sync_report_to_ui(app, &desk_ref);
+    if !auto_login_pending {
+        match screen {
+            6 => {
+                let doctype = active_frappe_doctype(&state_ref).to_owned();
+                let client = active_client(&mut state_ref, &desk_ref);
+                let docname = configured_document_override()
+                    .or_else(|| {
+                        let current = state_ref.frappe_current_document.trim().to_owned();
+                        (!current.is_empty()).then_some(current)
+                    })
+                    .or_else(|| {
+                        client
+                            .as_ref()
+                            .and_then(|client| latest_document(client, &doctype))
+                    })
+                    .unwrap_or_default();
+                state_ref.frappe_current_document = docname.clone();
+                desk_ref.active_document = docname;
             }
+            9 => {}
+            10 => {
+                let report_name = configured_report_name();
+                if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                    let _ = desk_ref.report.open_query_report(&client, &report_name);
+                    sync_report_to_ui(app, &desk_ref);
+                }
+            }
+            11 => {
+                let doctype = active_frappe_doctype(&state_ref).to_owned();
+                let client = active_client(&mut state_ref, &desk_ref);
+                let _ = desk_ref
+                    .views
+                    .switch_view(FrappeViewMode::Dashboard, &doctype, client.as_ref());
+                sync_views_to_ui(app, &desk_ref);
+            }
+            12 => {
+                let doctype = active_frappe_doctype(&state_ref).to_owned();
+                let client = active_client(&mut state_ref, &desk_ref);
+                let _ = desk_ref
+                    .views
+                    .switch_view(FrappeViewMode::Kanban, &doctype, client.as_ref());
+                sync_views_to_ui(app, &desk_ref);
+            }
+            13 => {
+                let doctype = active_frappe_doctype(&state_ref).to_owned();
+                let client = active_client(&mut state_ref, &desk_ref);
+                let _ = desk_ref
+                    .views
+                    .switch_view(FrappeViewMode::Calendar, &doctype, client.as_ref());
+                sync_views_to_ui(app, &desk_ref);
+            }
+            14 => {
+                let doctype = active_frappe_doctype(&state_ref).to_owned();
+                let client = active_client(&mut state_ref, &desk_ref);
+                let docname = configured_document_override()
+                    .or_else(|| {
+                        let current = state_ref.frappe_current_document.trim().to_owned();
+                        (!current.is_empty()).then_some(current)
+                    })
+                    .or_else(|| {
+                        client
+                            .as_ref()
+                            .and_then(|client| latest_submitted_document(client, &doctype))
+                    })
+                    .unwrap_or_default();
+                desk_ref.active_document = docname.clone();
+                let _ = desk_ref
+                    .views
+                    .open_print_preview(&doctype, &docname, client.as_ref());
+                sync_views_to_ui(app, &desk_ref);
+            }
+            _ => {}
         }
-        11 => {
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let client = active_client(&mut state_ref, &desk_ref);
-            let _ = desk_ref
-                .views
-                .switch_view(FrappeViewMode::Dashboard, &doctype, client.as_ref());
-            sync_views_to_ui(app, &desk_ref);
-        }
-        12 => {
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let client = active_client(&mut state_ref, &desk_ref);
-            let _ = desk_ref
-                .views
-                .switch_view(FrappeViewMode::Kanban, &doctype, client.as_ref());
-            sync_views_to_ui(app, &desk_ref);
-        }
-        13 => {
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let client = active_client(&mut state_ref, &desk_ref);
-            let _ = desk_ref
-                .views
-                .switch_view(FrappeViewMode::Calendar, &doctype, client.as_ref());
-            sync_views_to_ui(app, &desk_ref);
-        }
-        14 => {
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let client = active_client(&mut state_ref, &desk_ref);
-            let docname = configured_document_override()
-                .or_else(|| {
-                    let current = state_ref.frappe_current_document.trim().to_owned();
-                    (!current.is_empty()).then_some(current)
-                })
-                .or_else(|| {
-                    client
-                        .as_ref()
-                        .and_then(|client| latest_submitted_document(client, &doctype))
-                })
-                .unwrap_or_default();
-            desk_ref.active_document = docname.clone();
-            let _ = desk_ref
-                .views
-                .open_print_preview(&doctype, &docname, client.as_ref());
-            sync_views_to_ui(app, &desk_ref);
-        }
-        _ => {}
     }
 
     let initial_route = route_for_screen(screen, &state_ref, &desk_ref);
