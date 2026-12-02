@@ -1,3 +1,4 @@
+import cProfile
 import csv
 import hashlib
 import hmac
@@ -6,6 +7,7 @@ import os
 import threading
 import time
 import uuid
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from typing import Literal, TypedDict
@@ -1017,13 +1019,82 @@ def _row_values(row, fieldnames):
 MAX_EXPORT_INPUT_ROWS = 50_000
 
 
-def _write_invoice_csv(filters, path, invoice_ids, export_scope, heartbeat=None):
+class _InvoiceExportTiming:
+	def __init__(self, db):
+		# Unbuffered return reads fetch their rows after Database.sql returns.
+		self.sql_code = db.sql.__func__.__code__
+		self.stream_code = db._return_as_iterator.__func__.__code__
+		self.phases = {}
+		self.phase = "final"
+
+	def _phase(self, phase):
+		return self.phases.setdefault(phase, {
+			"sql_seconds": 0.0, "row_build_seconds": 0.0, "csv_write_seconds": 0.0,
+			"publish_seconds": 0.0, "sql_calls": 0, "batches": 0, "invoices": 0, "rows": 0,
+			"batch_splits": 0, "invoices_retried_after_split": 0,
+		})
+
+	@contextmanager
+	def measure(self, phase, stage, *, sql=False):
+		profile = cProfile.Profile() if sql else None
+		started = time.perf_counter()
+		try:
+			with profile if profile else nullcontext():
+				yield
+		finally:
+			elapsed = time.perf_counter() - started
+			stats = self._phase(phase)
+			if profile:
+				for entry in profile.getstats():
+					if entry.code is self.sql_code:
+						stats["sql_calls"] += entry.callcount
+					if entry.code is self.sql_code or entry.code is self.stream_code:
+						stats["sql_seconds"] += entry.totaltime
+						elapsed -= entry.totaltime
+			field = {"build": "row_build_seconds", "write": "csv_write_seconds", "publish": "publish_seconds"}[stage]
+			stats[field] += max(0.0, elapsed)
+
+	def record_batch(self, invoices, rows):
+		stats = self._phase(self.phase)
+		stats["batches"] += 1
+		stats["invoices"] += invoices
+		stats["rows"] += rows
+
+	def record_split(self, phase, invoices):
+		stats = self._phase(phase)
+		stats["batch_splits"] += 1
+		stats["invoices_retried_after_split"] += invoices
+
+
+@contextmanager
+def _invoice_export_execution(filters, export_uuid):
+	from khitmee_ops.khitmee_ops.report.fast_gross_profit.fast_gross_profit import invoice_export_preloads
+	from khitmee_ops.khitmee_ops.report.fast_gross_profit.invoice_batches import EXPORT_TIMING
+
+	if (filters.get("group_by") or "Invoice") != "Invoice":
+		yield None
+		return
+	config = getattr(frappe, "conf", {})
+	timing = _InvoiceExportTiming(frappe.db) if os.environ.get("KHITMEE_PROFIT_EXPORT_TIMING") == "1" else None
+	token = EXPORT_TIMING.set(timing)
+	try:
+		with invoice_export_preloads(reuse_rounding_method=config.get("khitmee_export_reuse_rounding_method") is True):
+			yield timing
+	finally:
+		EXPORT_TIMING.reset(token)
+		if timing:
+			print("PROFIT_EXPORT_TIMING", json.dumps({"export_uuid": export_uuid, "phases": timing.phases}), flush=True)
+
+
+def _write_invoice_csv(filters, path, invoice_ids, export_scope, heartbeat=None, ledger_snapshot=None):
 	from khitmee_ops.khitmee_ops.report.fast_gross_profit.fast_gross_profit import (
 		_copy_report_filters,
 		flag_restricted_adjustment,
 		invoice_total_row,
 	)
 	from khitmee_ops.khitmee_ops.report.fast_gross_profit.invoice_batches import (
+		EXPORT_INVOICE_BATCH_SIZE,
+		EXPORT_TIMING,
 		invoice_detail_columns,
 		iter_invoice_detail_batches,
 	)
@@ -1036,41 +1107,52 @@ def _write_invoice_csv(filters, path, invoice_ids, export_scope, heartbeat=None)
 		writer = csv.writer(csv_file)
 		fieldnames = None
 		options = {} if export_scope is None else {"export_scope": export_scope}
-		for columns, data in iter_invoice_detail_batches(filters, invoice_ids=invoice_ids, **options):
-			if heartbeat is not None:
-				heartbeat.raise_if_failed()
-			if fieldnames is None:
-				writer.writerow(_column_headers(columns))
-				fieldnames = _column_fieldnames(columns)
-			for row in data:
+		if ledger_snapshot is not None:
+			options["ledger_snapshot"] = ledger_snapshot
+		timing = EXPORT_TIMING.get()
+		for columns, data in iter_invoice_detail_batches(
+			filters, invoice_ids=invoice_ids, batch_size=EXPORT_INVOICE_BATCH_SIZE, **options
+		):
+			with timing.measure(timing.phase, "write") if timing else nullcontext():
 				if heartbeat is not None:
 					heartbeat.raise_if_failed()
-				if row.get("indent") == 1:
-					if row.get("restricted_adjustment"):
-						incomplete_total = True
-					else:
-						total_base_amount += row.get("selling_amount") or 0.0
-						total_buying_amount += row.get("buying_amount") or 0.0
-				writer.writerow(_row_values(row, fieldnames))
-				row_count += 1
+				if fieldnames is None:
+					writer.writerow(_column_headers(columns))
+					fieldnames = _column_fieldnames(columns)
+				for row in data:
+					if heartbeat is not None:
+						heartbeat.raise_if_failed()
+					if row.get("indent") == 1:
+						if row.get("restricted_adjustment"):
+							incomplete_total = True
+						else:
+							total_base_amount += row.get("selling_amount") or 0.0
+							total_buying_amount += row.get("buying_amount") or 0.0
+					writer.writerow(_row_values(row, fieldnames))
+					row_count += 1
+				csv_file.flush()
+		with timing.measure("final", "build", sql=True) if timing else nullcontext():
+			columns = invoice_detail_columns(filters) if fieldnames is None else None
+			if not filters.currency:
+				filters.currency = frappe.get_cached_value("Company", filters.company, "default_currency")
+			total = invoice_total_row(filters, total_base_amount, total_buying_amount)
+			if incomplete_total:
+				flag_restricted_adjustment(total)
+		with timing.measure("final", "write") if timing else nullcontext():
+			if columns is not None:
+				writer.writerow(_column_headers(columns))
+				fieldnames = _column_fieldnames(columns)
+			writer.writerow(_row_values(total, fieldnames))
 			csv_file.flush()
-		if fieldnames is None:
-			columns = invoice_detail_columns(filters)
-			writer.writerow(_column_headers(columns))
-			fieldnames = _column_fieldnames(columns)
-		if not filters.currency:
-			filters.currency = frappe.get_cached_value("Company", filters.company, "default_currency")
-		total = invoice_total_row(filters, total_base_amount, total_buying_amount)
-		if incomplete_total:
-			flag_restricted_adjustment(total)
-		writer.writerow(_row_values(total, fieldnames))
 	return row_count + 1
 
 
-def write_profit_csv(filters, path, *, invoice_ids=None, export_scope=None, heartbeat=None):
+def write_profit_csv(filters, path, *, invoice_ids=None, export_scope=None, heartbeat=None, ledger_snapshot=None):
 	group_by = (filters or {}).get("group_by") or "Invoice"
 	if group_by == "Invoice":
-		return _write_invoice_csv(filters or {}, path, invoice_ids, export_scope, heartbeat=heartbeat)
+		return _write_invoice_csv(
+			filters or {}, path, invoice_ids, export_scope, heartbeat=heartbeat, ledger_snapshot=ledger_snapshot
+		)
 
 	if invoice_ids is None:
 		from khitmee_ops.profit_summary.budget import preflight_detail_input_rows
@@ -1110,7 +1192,29 @@ def _remove_file_quietly(path):
 
 def _begin_repeatable_read_snapshot():
 	frappe.db.sql("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-	frappe.db.sql("START TRANSACTION WITH CONSISTENT SNAPSHOT")
+	frappe.db.sql("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+
+
+def _export_ledger_snapshot(filters, path, invoice_ids, heartbeat):
+	if invoice_ids is not None:
+		return None
+	config = getattr(frappe, "conf", {})
+	if config.get("khitmee_export_ledger_snapshot") is not True:
+		return None
+	if filters.get("group_by", "Invoice") != "Invoice" or not filters.get("company"):
+		return None
+	if filters.keys() - {"company", "group_by", "from_date", "to_date", "currency"}:
+		return None
+	first, last = (_datetime_value(filters.get(key)) for key in ("from_date", "to_date"))
+	# A full history scan is only a candidate for broad company exports.
+	if first is None or last is None or (last.date() - first.date()).days < 89:
+		return None
+	from khitmee_ops.khitmee_ops.report.fast_gross_profit.ledger_snapshot import ExportLedgerSnapshot
+
+	return ExportLedgerSnapshot(
+		frappe.db, filters["company"], f"{path}.ledger.sqlite", heartbeat,
+		certify_detail_row_limit=config.get("khitmee_export_ledger_detail_certificate") is True,
+	)
 
 
 def run_profit_csv_export(export_log_name):
@@ -1153,27 +1257,56 @@ def run_profit_csv_export(export_log_name):
 		export_uuid = _doc_get(doc, "export_uuid")
 		temporary_path, final_path = get_export_paths(export_uuid)
 		temporary_paths.append(temporary_path)
-		row_count = write_profit_csv(
-			filters, temporary_path, invoice_ids=invoice_ids, export_scope=export_scope, heartbeat=heartbeat
-		)
-		if export_scope is not None:
-			scope_tmp, scope_path = _export_scope_paths(export_uuid)
-			temporary_paths.append(scope_tmp)
-			_write_export_scope(
-				scope_tmp, doc, exported_invoice_sha256, export_scope.invoice_names,
-				hidden_invoice_names=export_scope.hidden_invoice_names,
-			)
-			os.replace(scope_tmp, scope_path)
-			renamed_paths.append(scope_path)
-		if heartbeat is not None:
-			heartbeat.raise_if_failed()
-		os.replace(temporary_path, final_path)
-		renamed_paths.append(final_path)
-		_commit_completed_export(
-			export_log_name,
-			exported_invoice_sha256,
-			row_count,
-		)
+		snapshot = _export_ledger_snapshot(filters, temporary_path, invoice_ids, heartbeat)
+		options = {} if snapshot is None else {"ledger_snapshot": snapshot}
+		with _invoice_export_execution(filters, export_uuid) as timing:
+			try:
+				row_count = write_profit_csv(
+					filters, temporary_path, invoice_ids=invoice_ids,
+					export_scope=export_scope, heartbeat=heartbeat, **options,
+				)
+			finally:
+				if snapshot is not None:
+					snapshot.close()
+					print(
+						f"Profit export ledger snapshot matched {snapshot.hits} keys, "
+						f"native lookup for {snapshot.native_keys} keys, job {export_log_name}, "
+						f"detail_certificate={snapshot.detail_certificate_status}, "
+						f"certified_detail_chunks={snapshot.certified_detail_chunks}, "
+						f"counted_detail_chunks={snapshot.counted_detail_chunks}, "
+						f"unmatched_ledger_chunks={snapshot.unmatched_ledger_chunks}",
+						flush=True,
+					)
+			with timing.measure("final", "publish") if timing else nullcontext():
+				if export_scope is not None:
+					scope_tmp, scope_path = _export_scope_paths(export_uuid)
+					temporary_paths.append(scope_tmp)
+					_write_export_scope(
+						scope_tmp, doc, exported_invoice_sha256, export_scope.invoice_names,
+						hidden_invoice_names=export_scope.hidden_invoice_names,
+					)
+				if heartbeat is not None:
+					heartbeat.raise_if_failed()
+				# The heartbeat may have updated this row after the report's read view
+				# opened. Publish the sealed files under a current row lock instead.
+				frappe.db.commit()
+				if _doc_get(_lock_export_state(export_log_name), "status") != "Running":
+					_surface_fenced_completion(export_log_name)
+					frappe.db.commit()
+					return
+				# Closing the read view or waiting for this lock can outlast liveness.
+				if heartbeat is not None:
+					heartbeat.raise_if_failed()
+				if export_scope is not None:
+					os.replace(scope_tmp, scope_path)
+					renamed_paths.append(scope_path)
+				os.replace(temporary_path, final_path)
+				renamed_paths.append(final_path)
+				_commit_completed_export(
+					export_log_name,
+					exported_invoice_sha256,
+					row_count,
+				)
 	except Exception as error:
 		frappe.db.rollback()
 		if _mark_export_failed(export_log_name, error, expected_status="Running"):
@@ -1208,7 +1341,8 @@ def cleanup_expired_exports():
 		if state["status"] == "Running" and state["modified"] + timedelta(seconds=EXPORT_TIMEOUT_SECONDS) > now:
 			continue  # A worker can start just before the original expiry.
 		export_uuid = _doc_get(doc, "export_uuid")
-		for path in (*get_export_paths(export_uuid), *_export_scope_paths(export_uuid)):
+		temporary_path, final_path = get_export_paths(export_uuid)
+		for path in (temporary_path, final_path, f"{temporary_path}.ledger.sqlite", *_export_scope_paths(export_uuid)):
 			_remove_file_quietly(path)
 		if state["status"] != "Expired":
 			_update_export_log(
