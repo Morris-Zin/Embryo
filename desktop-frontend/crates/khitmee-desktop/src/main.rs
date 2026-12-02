@@ -642,12 +642,15 @@ fn main() -> Result<(), slint::PlatformError> {
             refresh_invoice_detail(&app, &mut state_ref, &invoice_name);
         }
     }
-    if initial_screen == 5 || initial_screen == 7 {
+    // Async login restores its pending route with the authenticated client.
+    // Starting these legacy loaders here can block the first window on a second login.
+    let login_pending = desk.borrow().workspace.login.busy;
+    if !login_pending && matches!(initial_screen, 5 | 7) {
         let mut state_ref = state.borrow_mut();
         let mut desk_ref = desk.borrow_mut();
         navigate_frappe_browser(&app, &mut state_ref, &mut desk_ref);
     }
-    if initial_screen == 6 {
+    if !login_pending && initial_screen == 6 {
         let mut state_ref = state.borrow_mut();
         let document_name = configured_document_override().or_else(|| {
             let current = state_ref.frappe_current_document.trim().to_owned();
