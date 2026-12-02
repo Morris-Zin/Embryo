@@ -3,6 +3,7 @@ use reqwest::header::{COOKIE, SET_COOKIE};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
+use std::time::Duration;
 
 pub const SESSION_SECRET_SCHEMA_VERSION: u32 = 1;
 pub const KEYRING_SERVICE: &str = "Khitmee Desktop";
@@ -174,7 +175,13 @@ pub fn decide_startup_auth(
     if env_auth.has_complete_credentials() {
         return StartupAuthDecision::AutomationLogin;
     }
-    if let Some(session) = stored_session.filter(StoredSession::is_well_formed) {
+    if let Some(session) = stored_session.filter(|session| {
+        session.is_well_formed()
+            && env_auth.server_url.as_ref().is_none_or(|server| {
+                session.server_url == server.trim().trim_end_matches('/')
+            })
+            && env_auth.username.as_ref().is_none_or(|user| user.trim() == session.username)
+    }) {
         return StartupAuthDecision::ValidateStoredSession { session };
     }
     StartupAuthDecision::ShowLogin {
@@ -208,11 +215,11 @@ pub fn decide_after_validation(
     redirect_to: &str,
 ) -> PostValidationDecision {
     match validation {
-        SessionValidation::Valid { user } => PostValidationDecision::OpenRestoredRoute {
+        SessionValidation::Valid { user } if user == session.username => PostValidationDecision::OpenRestoredRoute {
             route: redirect_to.to_owned(),
             user,
         },
-        SessionValidation::Expired => PostValidationDecision::ShowLoginPrefilled {
+        SessionValidation::Valid { .. } | SessionValidation::Expired => PostValidationDecision::ShowLoginPrefilled {
             server_url: session.server_url.clone(),
             username: session.username.clone(),
             redirect_to: redirect_to.to_owned(),
@@ -233,6 +240,8 @@ pub enum SidValidationError {
 
 pub fn validate_sid(base_url: &str, sid: &str) -> Result<String, SidValidationError> {
     let client = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(10))
         .build()
         .map_err(|err| SidValidationError::Offline(err.to_string()))?;
     let response = client
@@ -247,24 +256,21 @@ pub fn validate_sid(base_url: &str, sid: &str) -> Result<String, SidValidationEr
     if status.as_u16() == 401 || status.as_u16() == 403 {
         return Err(SidValidationError::Expired);
     }
+    if !status.is_success() {
+        return Err(SidValidationError::Server(format!("ERP session check returned HTTP {status}")));
+    }
     let body = response
         .json::<Value>()
-        .unwrap_or_else(|_| serde_json::json!({"error": "non-json ERP response"}));
-    if !status.is_success() {
-        return Err(SidValidationError::Server(format!(
-            "HTTP {status}: {}",
-            body.get("error")
-                .and_then(Value::as_str)
-                .unwrap_or("ERP validation failed")
-        )));
-    }
+        .map_err(|_| SidValidationError::Server("Unexpected ERP session response".to_owned()))?;
     let user = body
         .get("message")
         .and_then(Value::as_str)
         .unwrap_or_default()
         .trim()
         .to_owned();
-    if user.is_empty() || user.eq_ignore_ascii_case("Guest") {
+    if user.is_empty() {
+        Err(SidValidationError::Server("Missing ERP session user".to_owned()))
+    } else if user.eq_ignore_ascii_case("Guest") {
         Err(SidValidationError::Expired)
     } else {
         Ok(user)
@@ -299,6 +305,8 @@ pub fn login_and_capture_session(
 ) -> Result<StoredSession, String> {
     let base_url = base_url.trim_end_matches('/');
     let client = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(10))
         .build()
         .map_err(|err| format!("create login client: {err}"))?;
     let response = client
@@ -328,7 +336,8 @@ pub fn login_and_capture_session(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(ToOwned::to_owned);
-    let user = validate_sid(base_url, &sid).unwrap_or_else(|_| username.trim().to_owned());
+    let user = validate_sid(base_url, &sid)
+        .map_err(|_| "ERP login did not establish an authenticated session".to_owned())?;
     Ok(StoredSession::new(base_url, user, sid, full_name))
 }
 
@@ -441,6 +450,28 @@ mod tests {
                 redirect_to: "/app/sales-invoice".to_owned(),
             }
         );
+    }
+
+    #[test]
+    fn ignores_saved_session_for_a_different_server() {
+        let env = EnvAuthConfig {
+            server_url: Some("http://other.example".to_owned()),
+            ..EnvAuthConfig::default()
+        };
+        assert!(matches!(
+            decide_startup_auth(&env, Some(stored_session()), "/app"),
+            StartupAuthDecision::ShowLogin { .. }
+        ));
+    }
+
+    #[test]
+    fn mismatched_session_user_requires_login() {
+        let result = decide_after_validation(
+            SessionValidation::Valid { user: "Other".to_owned() },
+            &stored_session(),
+            "/app",
+        );
+        assert!(matches!(result, PostValidationDecision::ShowLoginPrefilled { .. }));
     }
 
     #[test]
