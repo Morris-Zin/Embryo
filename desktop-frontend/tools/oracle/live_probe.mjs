@@ -55,7 +55,6 @@ async function navigation(config, slint, page) {
 
 async function idle(config, slint, page, nativeSample, edgeSample) {
   await waitForRoute(() => nativeObservation(slint), home, 'native idle');
-  await exec(config.python, [counterScript, '--resize', String(config.pid), '1366', '768'], { timeout: 8000 });
   const requests = [];
   const onRequest = (request) => requests.push(new URL(request.url()).pathname);
   const beforeImage = await slint.screenshot();
@@ -203,6 +202,7 @@ async function perf(slint, page, nativeSample, edgeSample) {
 async function main() {
   const config = JSON.parse(await fs.readFile(process.argv[2], 'utf8'));
   const slint = await connectSlint(config.port);
+  await exec(config.python, [counterScript, '--resize', String(config.pid), '1366', '768'], { timeout: 8000 });
   const edge = await chromium.launch({ channel: 'msedge', headless: true });
   try {
     const context = await edge.newContext({ viewport: { width: 1366, height: 768 } });

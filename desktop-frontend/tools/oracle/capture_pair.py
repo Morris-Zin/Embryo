@@ -41,8 +41,13 @@ def mcp_ready(port: int) -> bool:
 
 
 def executable() -> Path:
+	override = os.environ.get("KHITMEE_VERIFY_NATIVE_EXE")
+	if override:
+		path = Path(override)
+		if not path.is_absolute() or not path.is_file():
+			raise RuntimeError("KHITMEE_VERIFY_NATIVE_EXE must name an existing absolute executable path")
+		return path
 	candidates = (
-		Path(r"E:\Khitmee-ERPNext\desktop-frontend\dist\Khitmee-Desktop-win64\khitmee-desktop.exe"),
 		FRONTEND / "dist" / "Khitmee-Desktop-win64" / "khitmee-desktop.exe",
 		FRONTEND / "target" / "release" / "khitmee-desktop.exe",
 		FRONTEND / "target" / "debug" / "khitmee-desktop.exe",
@@ -51,6 +56,17 @@ def executable() -> Path:
 		if candidate.exists():
 			return candidate
 	raise RuntimeError("khitmee-desktop.exe is missing; build the native shell first")
+
+
+def native_environment() -> dict[str, str]:
+	env = os.environ.copy()
+	env.pop("KHITMEE_VERIFY_SID", None)
+	if env.get("ERPNEXT_USERNAME"):
+		env.setdefault("KHITMEE_ERP_USERNAME", env["ERPNEXT_USERNAME"])
+	password = env.get("ERPNEXT_PASSWORD") or env.get("ADMIN_PASSWORD")
+	if password:
+		env.setdefault("KHITMEE_ERP_PASSWORD", password)
+	return env
 
 
 def scrub_name(segment: str) -> str:
@@ -111,7 +127,7 @@ def capture_native(route: str, width: int, height: int, theme: str, work: Path) 
 	port = free_port()
 	screen_env = route_environment(route)
 	screen = screen_env["KHITMEE_INITIAL_SCREEN"]
-	env = os.environ.copy()
+	env = native_environment()
 	env.update(screen_env)
 	env.update({
 		"SLINT_MCP_PORT": str(port),
@@ -126,11 +142,6 @@ def capture_native(route: str, width: int, height: int, theme: str, work: Path) 
 		"server_url": env["KHITMEE_ERP_URL"], "last_username": "", "remember_server": False,
 		"dark_mode": theme == "dark",
 	}), encoding="utf-8")
-	if os.environ.get("ERPNEXT_USERNAME"):
-		env["KHITMEE_ERP_USERNAME"] = os.environ["ERPNEXT_USERNAME"]
-	password = os.environ.get("ERPNEXT_PASSWORD") or os.environ.get("ADMIN_PASSWORD")
-	if password:
-		env["KHITMEE_ERP_PASSWORD"] = password
 	native_dir = work / "native"
 	native_dir.mkdir(parents=True, exist_ok=True)
 	started = time.perf_counter()

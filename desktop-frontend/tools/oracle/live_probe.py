@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import os
 import re
 import subprocess
 import sys
@@ -11,7 +10,7 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 
-from capture_pair import ROOT, executable, free_port
+from capture_pair import ROOT, executable, free_port, native_environment
 from idle_gateway import observe_erp_requests
 
 
@@ -58,7 +57,7 @@ def run(args, native_url, frames):
 	args.out = args.out.resolve()
 	args.out.parent.mkdir(parents=True, exist_ok=True)
 	port = free_port()
-	env = os.environ | {
+	env = native_environment() | {
 		"SLINT_MCP_PORT": str(port),
 		"SLINT_EMIT_DEBUG_INFO": "1",
 		"KHITMEE_INITIAL_SCREEN": "9" if args.mode == "idle" else "5",
@@ -67,7 +66,6 @@ def run(args, native_url, frames):
 		"APPDATA": str(args.out.parent / "native-profile"),
 		"KHITMEE_NATIVE_DATA_DIR": str(args.out.parent / "native-data"),
 	}
-	env.pop("KHITMEE_VERIFY_SID", None)
 	idle = args.mode == "idle"
 	if idle:
 		env["SLINT_DEBUG_PERFORMANCE"] = "refresh_lazy,console"

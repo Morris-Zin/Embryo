@@ -22,3 +22,5 @@ check. The idle CPU sample includes the overhead of reporting render metrics.
 The pack reads `KHITMEE_VERIFY_ENV_FILE` or the usual packaged `khitmee.env`
 path. Credential values stay in the probe's process environment and HTTP
 session. Probe reports contain measurements and observed state.
+Set `KHITMEE_VERIFY_NATIVE_EXE` to an absolute path to verify a package outside
+the current checkout.

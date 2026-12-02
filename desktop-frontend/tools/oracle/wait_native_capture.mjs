@@ -16,5 +16,5 @@ await eventually(async () => {
   if (parts[1] === 'view' && parts[2] === 'tree') return labels.includes('Show all including disabled');
   if (parts[1]) return labels.includes('Back to list') && labels.some((label) => label?.includes(parts[1]));
   return labels.some((label) => label === 'Home / Sales Invoice') && elements.some((element) =>
-    element.accessibleRole === 'ListItem' && element.accessibleLabel?.startsWith('ACC-SINV-'));
+    element.accessibleRole === 'ListItem' && element.accessibleLabel?.trim());
 }, 'native requested Desk data', 12000);

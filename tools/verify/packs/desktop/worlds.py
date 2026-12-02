@@ -353,7 +353,7 @@ class LiveDesktopPairWorld:
 
 	def __init__(self) -> None:
 		self.web = WebDeskWorld()
-		self.native = DesktopWorld()
+		self.native = DesktopWorld(executable=os.environ.get("KHITMEE_VERIFY_NATIVE_EXE"))
 		self.out_dir = Path(tempfile.mkdtemp(prefix="desktop-live-oracle-"))
 
 	def reset(self) -> None:
