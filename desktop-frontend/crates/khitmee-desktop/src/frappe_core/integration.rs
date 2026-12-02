@@ -4089,6 +4089,115 @@ pub fn bind_full_desk_callbacks(
 mod tests {
     use super::*;
 
+    fn test_desk(route: Route) -> FullDeskControllers {
+        let mut desk = FullDeskControllers::new("http://127.0.0.1");
+        desk.router = Router::new(route);
+        desk.form_draft.open();
+        desk
+    }
+
+    #[test]
+    fn late_save_cannot_finish_another_new_draft_at_the_same_route() {
+        let mut desk = test_desk(Route::NewForm { doctype: "Item".into() });
+        let screen = desk.router.current().screen_id();
+        let first_draft = FormView::capture(&desk, screen);
+        assert!(desk.form_draft.begin_operation());
+
+        desk.router.navigate(Route::List { doctype: "Item".into() });
+        desk.view_generation.bump();
+        desk.router.navigate(first_draft.route.clone());
+        desk.view_generation.bump();
+        desk.form_draft.open();
+        let second_draft = FormView::capture(&desk, screen);
+        assert!(desk.form_draft.begin_operation());
+
+        // The two New Form routes are equal, but A's reply cannot finish B's save.
+        assert_eq!(desk.router.current(), &first_draft.route);
+        assert!(!first_draft.finish_operation(&desk, screen, || {}));
+        assert!(desk.form_draft.pending.get());
+        assert!(second_draft.finish_operation(&desk, screen, || {}));
+    }
+
+    #[test]
+    fn reopening_the_same_new_form_also_replaces_the_draft_identity() {
+        let mut desk = test_desk(Route::NewForm { doctype: "Item".into() });
+        let screen = desk.router.current().screen_id();
+        let first_draft = FormView::capture(&desk, screen);
+        assert!(desk.form_draft.begin_operation());
+
+        desk.form_draft.open();
+        assert!(desk.view_generation.is_current(first_draft.generation));
+        assert!(desk.form_draft.begin_operation());
+        assert!(!first_draft.finish_operation(&desk, screen, || {}));
+        assert!(desk.form_draft.pending.get());
+    }
+
+    #[test]
+    fn navigating_away_and_back_rejects_the_previous_form_completion() {
+        let mut desk = test_desk(Route::Form { doctype: "Item".into(), name: "ITEM-1".into() });
+        let screen = desk.router.current().screen_id();
+        let previous_view = FormView::capture(&desk, screen);
+        assert!(desk.form_draft.begin_operation());
+
+        desk.router.navigate(Route::List { doctype: "Item".into() });
+        desk.view_generation.bump();
+        desk.router.back();
+        desk.view_generation.bump();
+        // Even if the draft is retained, returning via history starts a new view.
+        assert_eq!(desk.router.current(), &previous_view.route);
+        assert_eq!(desk.form_draft.id, previous_view.draft);
+        assert!(!previous_view.finish_operation(&desk, screen, || {}));
+    }
+
+    #[test]
+    fn confirmed_save_after_leaving_expires_the_cached_document() {
+        let mut desk = test_desk(Route::Form { doctype: "Item".into(), name: "ITEM-1".into() });
+        let mut state = PilotState::default();
+        state.frappe_current_document_payload =
+            Some(serde_json::json!({"doctype": "Item", "name": "ITEM-1", "description": "Old"}));
+        state.desk_loads.form_loaded = Some(("Item".into(), "ITEM-1".into(), std::time::Instant::now()));
+        state.desk_loads.report_columns.push_back((desk.router.current().clone(), vec![]));
+        let read_revision = state.desk_loads.write_revision;
+        assert!(super::super::form::form_is_fresh(&state, "Item", "ITEM-1"));
+
+        let saved_view = FormView::capture(&desk, desk.router.current().screen_id());
+        assert!(desk.form_draft.begin_operation());
+        desk.router.navigate(Route::List { doctype: "Item".into() });
+        desk.view_generation.bump();
+        desk.form_draft.open();
+
+        let current_screen = desk.router.current().screen_id();
+        assert!(!saved_view.finish_operation(&desk, current_screen, || state.desk_loads.invalidate_write()));
+        assert!(matches!(desk.router.current(), Route::List { .. }));
+        assert!(state.desk_loads.report_columns.is_empty());
+        assert_ne!(read_revision, state.desk_loads.write_revision);
+        // The normal return path will fetch the saved document from ERP.
+        desk.router.back();
+        assert!(!super::super::form::form_is_fresh(&state, "Item", "ITEM-1"));
+    }
+
+    #[test]
+    fn duplicate_save_is_rejected_while_the_current_draft_is_pending() {
+        let desk = test_desk(Route::NewForm { doctype: "Item".into() });
+        let screen = desk.router.current().screen_id();
+        let saved_view = FormView::capture(&desk, screen);
+        assert!(desk.form_draft.begin_operation());
+        assert!(!desk.form_draft.begin_operation());
+        assert!(saved_view.finish_operation(&desk, screen, || {}));
+        assert!(desk.form_draft.begin_operation());
+    }
+
+    #[test]
+    fn write_from_an_ended_session_cannot_invalidate_the_active_cache() {
+        let desk = test_desk(Route::NewForm { doctype: "Item".into() });
+        let screen = desk.router.current().screen_id();
+        let previous_session = FormView::capture(&desk, screen);
+        desk.login_generation.bump();
+        assert!(!previous_session.finish_operation(&desk, screen, || {
+            panic!("an earlier login cannot invalidate this session's cache");
+        }));
+    }
+
     #[test]
     fn default_workspace_precedes_last_workspace() {
         let mut boot = serde_json::json!({
