@@ -17,6 +17,16 @@ pub(super) fn install_boot(app: &AppWindow, desk: &mut FullDeskControllers, boot
         record_recent_route(desk, desk.router.current().clone());
         sync_awesomebar_to_ui(app, desk);
     }
+}
+
+pub(super) fn start_notifications(
+    app: &AppWindow,
+    desk: &FullDeskControllers,
+    boot: Option<&Value>,
+) {
+    if notifications::is_active() {
+        return;
+    }
     if let (Some(client), Some(user)) = (
         desk.workspace.client().cloned(),
         desk.workspace.login.logged_user.clone(),

@@ -1045,8 +1045,10 @@ fn handle_workspace_async_message(
                         _ => String::new(),
                     }
                 };
-                if !target.is_empty() {
-                    let _ = start_workspace_page_async(app, desk, &target);
+                if target.is_empty() || start_workspace_page_async(app, desk, &target).is_err() {
+                    desk_services::start_notifications(
+                        app, &desk.borrow(), state.borrow().frappe_boot.as_ref(),
+                    );
                 }
             }
         }
@@ -1075,6 +1077,12 @@ fn handle_workspace_async_message(
             }
             if expired {
                 force_session_expired(app, state, desk);
+            } else {
+                // Home and Notification Log share the bench's request pool.
+                // Start maintenance after the first workspace load has settled.
+                desk_services::start_notifications(
+                    app, &desk.borrow(), state.borrow().frappe_boot.as_ref(),
+                );
             }
         }
     }
