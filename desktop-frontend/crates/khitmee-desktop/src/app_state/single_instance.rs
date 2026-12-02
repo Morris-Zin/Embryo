@@ -158,7 +158,9 @@ mod windows_imp {
         };
         if handle == INVALID_HANDLE_VALUE {
             let error = last_error();
-            if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) {
+            if error.raw_os_error().is_some_and(|code| {
+                code == ERROR_ACCESS_DENIED as i32 || code == ERROR_PIPE_BUSY as i32
+            }) {
                 Ok(None)
             } else {
                 Err(error)
