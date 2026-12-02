@@ -19,12 +19,16 @@ use chrono::Local;
 use khitmee_erp::report::ReportBuilderRequest;
 use khitmee_erp::workspace::{SessionInfo, WorkspacePage, WorkspaceSidebarItem};
 use khitmee_erp::{friendly_message, is_session_expired_error, ErpClient};
-use slint::{ComponentHandle, SharedString, Timer, TimerMode};
+use slint::{ComponentHandle, SharedString};
 use std::cell::RefCell;
 use std::env;
 use std::rc::Rc;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
+
+thread_local! {
+    static WORKSPACE_ASYNC_CONTEXT: RefCell<
+        Option<(Rc<RefCell<PilotState>>, Rc<RefCell<FullDeskControllers>>)>,
+    > = RefCell::new(None);
+}
 
 #[derive(Debug)]
 struct WorkspaceAsyncError {
@@ -531,9 +535,6 @@ pub struct FullDeskControllers {
     pub active_document: String,
     login_generation: RouteGeneration,
     workspace_generation: RouteGeneration,
-    workspace_async_tx: Sender<WorkspaceAsyncMessage>,
-    workspace_async_rx: RefCell<Option<Receiver<WorkspaceAsyncMessage>>>,
-    workspace_async_timer: Option<Timer>,
     pub router: Router,
     /// Route requested at startup (KHITMEE_INITIAL_SCREEN) while auto-login is in flight;
     /// restored (with its data load) once the async login succeeds.
@@ -543,7 +544,6 @@ pub struct FullDeskControllers {
 impl FullDeskControllers {
     pub fn new(default_server_url: &str) -> Self {
         let today = Local::now().date_naive();
-        let (workspace_async_tx, workspace_async_rx) = mpsc::channel();
         Self {
             workspace: WorkspaceController::new(default_server_url),
             report: ReportController::new("MMK"),
@@ -553,9 +553,6 @@ impl FullDeskControllers {
             active_document: String::new(),
             login_generation: RouteGeneration::default(),
             workspace_generation: RouteGeneration::default(),
-            workspace_async_tx,
-            workspace_async_rx: RefCell::new(Some(workspace_async_rx)),
-            workspace_async_timer: None,
             router: Router::default(),
             pending_initial_route: None,
         }
@@ -574,7 +571,7 @@ fn active_client(state: &mut PilotState, desk: &FullDeskControllers) -> Option<E
 
 
 fn start_login_async(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>) -> Result<(), String> {
-    let (server_url, username, password, remember_server, generation, tx) = {
+    let (server_url, username, password, remember_server, generation) = {
         let mut desk_ref = desk.borrow_mut();
         let (server_url, username, password) = desk_ref.workspace.begin_login()?;
         let remember_server = desk_ref.workspace.login.remember_server;
@@ -585,7 +582,6 @@ fn start_login_async(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>) -
             password,
             remember_server,
             generation,
-            desk_ref.workspace_async_tx.clone(),
         )
     };
     let job_username = username.clone();
@@ -596,24 +592,27 @@ fn start_login_async(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>) -
             ErpClient::login_with_session(&server_url, &job_username, &password)
                 .map_err(|err| friendly_message(err.as_ref()))
         },
-        move |_app, result| {
-            let _ = tx.send(WorkspaceAsyncMessage::Login {
-                generation,
-                username,
-                remember_server,
-                result,
-            });
+        move |app, result| {
+            dispatch_workspace_async_message(
+                &app,
+                WorkspaceAsyncMessage::Login {
+                    generation,
+                    username,
+                    remember_server,
+                    result,
+                },
+            );
         },
     );
     Ok(())
 }
 
 fn start_sidebar_async(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>) -> Result<(), String> {
-    let (client, generation, tx) = {
+    let (client, generation) = {
         let mut desk_ref = desk.borrow_mut();
         let client = desk_ref.workspace.begin_load_sidebar()?;
         let generation = desk_ref.workspace_generation.bump();
-        (client, generation, desk_ref.workspace_async_tx.clone())
+        (client, generation)
     };
     sync_workspace_to_ui(app, &desk.borrow());
     spawn_erp(
@@ -624,8 +623,11 @@ fn start_sidebar_async(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>)
                 .workspace_sidebar_items()
                 .map_err(|err| workspace_async_error(err.as_ref()))
         },
-        move |_app, result| {
-            let _ = tx.send(WorkspaceAsyncMessage::Sidebar { generation, result });
+        move |app, result| {
+            dispatch_workspace_async_message(
+                &app,
+                WorkspaceAsyncMessage::Sidebar { generation, result },
+            );
         },
     );
     Ok(())
@@ -636,11 +638,11 @@ fn start_workspace_page_async(
     desk: &Rc<RefCell<FullDeskControllers>>,
     workspace_name: &str,
 ) -> Result<(), String> {
-    let (client, generation, tx) = {
+    let (client, generation) = {
         let mut desk_ref = desk.borrow_mut();
         let client = desk_ref.workspace.begin_select_workspace()?;
         let generation = desk_ref.workspace_generation.bump();
-        (client, generation, desk_ref.workspace_async_tx.clone())
+        (client, generation)
     };
     let workspace_name = workspace_name.to_owned();
     sync_workspace_to_ui(app, &desk.borrow());
@@ -656,8 +658,11 @@ fn start_workspace_page_async(
                 })
                 .map_err(|err| workspace_async_error(err.as_ref()))
         },
-        move |_app, result| {
-            let _ = tx.send(WorkspaceAsyncMessage::WorkspacePage { generation, result });
+        move |app, result| {
+            dispatch_workspace_async_message(
+                &app,
+                WorkspaceAsyncMessage::WorkspacePage { generation, result },
+            );
         },
     );
     Ok(())
@@ -801,38 +806,20 @@ fn handle_workspace_async_message(
     }
 }
 
-fn install_workspace_async_pump(
-    app: &AppWindow,
+fn dispatch_workspace_async_message(app: &AppWindow, message: WorkspaceAsyncMessage) {
+    let context = WORKSPACE_ASYNC_CONTEXT.with(|slot| slot.borrow().clone());
+    if let Some((state, desk)) = context {
+        handle_workspace_async_message(app, &state, &desk, message);
+    }
+}
+
+fn install_workspace_async_context(
     state: &Rc<RefCell<PilotState>>,
     desk: &Rc<RefCell<FullDeskControllers>>,
 ) {
-    let receiver = desk
-        .borrow_mut()
-        .workspace_async_rx
-        .borrow_mut()
-        .take();
-    let Some(receiver) = receiver else {
-        return;
-    };
-    let timer = Timer::default();
-    timer.start(
-        TimerMode::Repeated,
-        Duration::from_millis(30),
-        {
-            let app = app.as_weak();
-            let state = state.clone();
-            let desk = desk.clone();
-            move || {
-                while let Ok(message) = receiver.try_recv() {
-                    let Some(app) = app.upgrade() else {
-                        return;
-                    };
-                    handle_workspace_async_message(&app, &state, &desk, message);
-                }
-            }
-        },
-    );
-    desk.borrow_mut().workspace_async_timer = Some(timer);
+    WORKSPACE_ASYNC_CONTEXT.with(|slot| {
+        *slot.borrow_mut() = Some((state.clone(), desk.clone()));
+    });
 }
 
 pub fn sync_login_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
@@ -1459,7 +1446,7 @@ pub fn resolve_initial_screen_and_bootstrap(
     state: &Rc<RefCell<PilotState>>,
     desk: &Rc<RefCell<FullDeskControllers>>,
 ) -> i32 {
-    install_workspace_async_pump(app, state, desk);
+    install_workspace_async_context(state, desk);
     let explicit = env::var("KHITMEE_INITIAL_SCREEN").ok();
     let has_warehouse = env::var("KHITMEE_ERP_WAREHOUSE").is_ok();
     let env_url = env::var("KHITMEE_ERP_URL").ok().filter(|s| !s.trim().is_empty());
