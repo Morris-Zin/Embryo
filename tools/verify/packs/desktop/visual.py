@@ -55,6 +55,8 @@ class VisualCalibration:
 		if not isinstance(routes, dict):
 			raise ValueError("visual calibration routes must be an object")
 		self.routes = routes
+		method = payload.get("method", {})
+		self.latest_invoice = str(method.get("latestSalesInvoice", ""))
 
 	@classmethod
 	def load(cls, path: Path = CALIBRATION_PATH) -> VisualCalibration:

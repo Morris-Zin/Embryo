@@ -51,3 +51,28 @@ export async function setDeskTheme(page, theme) {
   // Frappe's theme controller applies data-theme independently of browser colorScheme.
   await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme);
 }
+
+export async function openCaptureRoute(page, baseUrl, route) {
+  const report = route.startsWith('/app/query-report/');
+  const reportRun = report ? page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith('/frappe.desk.query_report.run'), { timeout: 15000 }) : null;
+  const [run] = await Promise.all([reportRun, openDesk(page, baseUrl, route)]);
+  if (report) {
+    if (!run.ok()) throw new Error(`calibration report returned HTTP ${run.status()}`);
+    const query = new URL(route, baseUrl).searchParams;
+    const fields = ['company', 'from_date', 'to_date'];
+    const filters = Object.fromEntries(fields.map((field) => [field, query.get(field)]));
+    await page.waitForFunction((expected) => {
+      const actual = window.frappe?.query_report?.get_filter_values?.();
+      return actual && Object.entries(expected).every(([key, value]) => actual[key] === value);
+    }, filters, { timeout: 5000 });
+  } else if (route === '/app/sales-invoice') {
+    await page.locator('.list-row:visible').first().waitFor({ timeout: 10000 });
+  } else if (route.startsWith('/app/sales-invoice/')) {
+    await page.locator('.form-layout:visible').first().waitFor({ timeout: 10000 });
+  } else if (route === '/app/account/view/tree') {
+    await page.locator('.tree-node:visible').first().waitFor({ timeout: 10000 });
+  } else {
+    await page.locator('.workspace-sidebar-item:visible').first().waitFor({ timeout: 10000 });
+  }
+}

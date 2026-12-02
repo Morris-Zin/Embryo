@@ -1,0 +1,68 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
+export async function eventually(read, description, timeoutMs = 10000) {
+  const deadline = performance.now() + timeoutMs;
+  do {
+    const value = await read();
+    if (value) return value;
+    await delay(25);
+  } while (performance.now() < deadline);
+  throw new Error(`timed out waiting for ${description}`);
+}
+
+export async function connectSlint(port) {
+  let nextId = 1;
+  async function rpc(method, params) {
+    const response = await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: nextId++, method, params }),
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!response.ok) throw new Error(`Slint MCP ${method} returned HTTP ${response.status}`);
+    const body = await response.text();
+    const data = response.headers.get('content-type')?.includes('text/event-stream')
+      ? body.split('\n').filter((line) => line.startsWith('data:')).map((line) => line.slice(5)).join('\n') : body;
+    const payload = JSON.parse(data);
+    if (payload.error) throw new Error(`Slint MCP rejected ${method}`);
+    return payload.result;
+  }
+  async function call(name, args = {}) {
+    const result = await rpc('tools/call', { name, arguments: args });
+    if (result.isError) throw new Error(`Slint MCP could not ${name}`);
+    return result;
+  }
+  async function structured(name, args) {
+    const result = await call(name, args);
+    return result.structuredContent || JSON.parse(result.content.find((item) => item.type === 'text').text);
+  }
+  const windowHandle = await eventually(async () => {
+    try { return (await structured('list_windows')).windowHandles[0]; }
+    catch { return null; }
+  }, 'native MCP window', 18000);
+  const properties = await structured('get_window_properties', { windowHandle });
+  const root = properties.rootElementHandle;
+  if (!root) throw new Error('native oracle window has no root element');
+  return {
+    properties,
+    async elements() {
+      const result = await structured('get_element_tree', { elementHandle: root, maxElements: 1000 });
+      if (!Array.isArray(result.elements)) throw new Error('native oracle did not return an element tree');
+      return result.elements;
+    },
+    click: (element) => call('click_element', { elementHandle: element.handle }),
+    key: (text, eventType = 'PressAndRelease') => call('dispatch_key_event', { windowHandle, text, eventType }),
+    async screenshot() {
+      const result = await call('take_screenshot', { windowHandle, imageMimeType: 'image/png' });
+      const encoded = result.content.find((item) => item.type === 'image')?.data;
+      if (!encoded) throw new Error('native oracle produced no screenshot');
+      return Buffer.from(encoded, 'base64');
+    },
+  };
+}
+
+export function requireElement(elements, description, predicate) {
+  const match = elements.find((element) => element.handle && predicate(element));
+  if (!match) throw new Error(`native oracle could not find ${description}`);
+  return match;
+}

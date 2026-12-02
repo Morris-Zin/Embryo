@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from hypothesis import strategies as st
+
 from verify.kernel.context import LawContext
 from verify.kernel.model import LawKind, Tier
 from verify.kernel.registry import Registry
 from verify.packs.desktop import strategies
-from verify.packs.desktop.protocol import format_route
+from verify.packs.desktop.protocol import CaptureRequest, format_route, parse_route
 from verify.packs.desktop.visual import VisualCalibration, compare_images
 
 COVERAGE_CLASSES = {
@@ -19,7 +21,10 @@ COVERAGE_CLASSES = {
 	"report": "visual:report",
 	"print": "visual:report",
 }
-REQUIRED_CLASSES = frozenset({"visual:shell", "visual:list", "visual:form", "visual:report"})
+REQUIRED_CLASSES = frozenset({
+	"visual:shell", "visual:list", "visual:form", "visual:report", "visual:tree",
+	"size:1366x768", "size:1920x1080", "theme:light", "theme:dark",
+})
 
 
 def _threshold(ctx: LawContext, route: str, width: int, height: int, theme: str) -> float:
@@ -33,17 +38,34 @@ def _threshold(ctx: LawContext, route: str, width: int, height: int, theme: str)
 
 
 def visual_ssim(ctx: LawContext) -> None:
-	request = ctx.draw(strategies.capture_cases())
+	if callable(getattr(ctx.world, "visual_threshold", None)):
+		_check_capture(ctx, ctx.draw(strategies.capture_cases()))
+		return
+	ctx.draw(st.just("calibrated-desk-matrix"))
+	calibration = VisualCalibration.load()
+	latest = calibration.latest_invoice
+	ctx.check(bool(latest), "visual calibration has no measured Sales Invoice document")
+	routes = ("/app/home", "/app/sales-invoice", f"/app/sales-invoice/{latest}", "/app/query-report/General%20Ledger", "/app/account/view/tree")
+	for route in routes:
+		for width, height in strategies.SIZES:
+			for theme in strategies.THEMES:
+				request = CaptureRequest(parse_route(route, strategies.DEFAULT_UNIVERSE), width, height, theme)
+				_check_capture(ctx, request, calibration=calibration)
+
+
+def _check_capture(ctx: LawContext, request: CaptureRequest, *, calibration: VisualCalibration | None = None) -> None:
 	expected_route = format_route(request.route)
-	threshold = _threshold(ctx, expected_route, request.width, request.height, request.theme)
+	threshold = (calibration.threshold(expected_route, request.width, request.height, request.theme)
+		if calibration else _threshold(ctx, expected_route, request.width, request.height, request.theme))
 	pair = ctx.world.capture_pair(request)
 	ctx.check_equal(pair.web.route, expected_route, "web oracle did not capture the requested route")
 	ctx.check_equal(pair.native.route, expected_route, "native app did not capture the requested route")
 	ctx.cover(COVERAGE_CLASSES[request.route.kind])
+	if request.route.view == "tree":
+		ctx.cover("visual:tree")
 	ctx.cover(f"size:{request.width}x{request.height}")
 	ctx.cover(f"theme:{request.theme}")
 
-	calibration = VisualCalibration.load() if not callable(getattr(ctx.world, "visual_threshold", None)) else None
 	blur_sigma = calibration.blur_sigma if calibration is not None else 1.5
 	comparison = compare_images(
 		pair.web.screenshot_path,
@@ -55,6 +77,7 @@ def visual_ssim(ctx: LawContext) -> None:
 	detail = (
 		f"mean SSIM {comparison.mean_ssim:.6f} < calibrated threshold {threshold:.6f} "
 		f"for {expected_route} {request.width}x{request.height} {request.theme}; "
+		f"exact changed pixels={comparison.failed_pixel_ratio:.6f}; "
 		f"regions: {', '.join(comparison.failing_regions) or 'none reported'}"
 	)
 	ctx.check(comparison.mean_ssim >= threshold, detail)

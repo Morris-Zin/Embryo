@@ -55,13 +55,7 @@ def calibration_routes(base_url: str, sid: str) -> tuple[tuple[str, str], ...]:
 	company = first_name(base_url, sid, "Company")
 	report_path = "/app/query-report/" + urllib.parse.quote("General Ledger")
 	filter_date = date.today().isoformat()
-	filters = urllib.parse.quote(
-		json.dumps(
-			{"company": company, "from_date": filter_date, "to_date": filter_date},
-			separators=(",", ":"),
-		),
-		safe="",
-	)
+	filters = urllib.parse.urlencode({"company": company, "from_date": filter_date, "to_date": filter_date})
 	return (
 		("/app/home", "/app/home"),
 		("/app/sales-invoice", "/app/sales-invoice"),
@@ -69,7 +63,7 @@ def calibration_routes(base_url: str, sid: str) -> tuple[tuple[str, str], ...]:
 			f"/app/sales-invoice/{latest_invoice}",
 			f"/app/sales-invoice/{urllib.parse.quote(latest_invoice, safe='')}",
 		),
-		("/app/query-report/General Ledger", f"{report_path}?filters={filters}"),
+		(report_path, f"{report_path}?{filters}"),
 		("/app/account/view/tree", "/app/account/view/tree"),
 	)
 
@@ -122,7 +116,6 @@ def main() -> int:
 			"browser": args.browser,
 			"profileDir": str(work / "browser-profile"),
 			"out": str(manifest),
-			"settleMs": 700,
 			"cases": cases,
 		}
 		config_path = work / "batch-config.json"
@@ -161,12 +154,6 @@ def main() -> int:
 				"noiseFloor": round(noise_floor, 6),
 				"threshold": round(threshold, 6),
 				"captureSsim": [round(noise_floor, 6)],
-				"finalUrls": sorted(
-					{
-						str(result["captures"]["a"].get("finalUrl", "")),
-						str(result["captures"]["b"].get("finalUrl", "")),
-					}
-				),
 			}
 		missing = [
 			f"{route} {width}x{height} {theme}"
@@ -186,6 +173,7 @@ def main() -> int:
 				"browser": args.browser,
 				"capturePairsPerCell": 1,
 				"reportFilter": "company=<first Company>, from_date=<capture date>, to_date=<capture date>",
+				"reportQuery": urllib.parse.urlsplit(routes[3][1]).query,
 				"latestSalesInvoice": routes[2][0].rsplit("/", 1)[-1],
 			},
 			"routes": {key: route_entries[key] for key in sorted(route_entries)},

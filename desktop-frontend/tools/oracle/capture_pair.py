@@ -99,8 +99,14 @@ def route_environment(route: str) -> dict[str, str]:
 	env = {"KHITMEE_INITIAL_SCREEN": "workspace"}
 	if len(segments) < 2 or segments[0] != "app":
 		return env
+	if segments[1] == "home":
+		return env
 	if segments[1] == "query-report" and len(segments) >= 3:
-		return {"KHITMEE_INITIAL_SCREEN": "report"}
+		filters = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(route).query))
+		return {
+			"KHITMEE_INITIAL_SCREEN": "report", "KHITMEE_REPORT_NAME": segments[2],
+			"KHITMEE_REPORT_FILTERS": json.dumps(filters),
+		}
 	if segments[1] == "print" and len(segments) >= 4:
 		return {
 			"KHITMEE_INITIAL_SCREEN": "print",
@@ -146,7 +152,15 @@ def capture_native(route: str, width: int, height: int, theme: str, work: Path) 
 		"SLINT_MCP_PORT": str(port),
 		"SLINT_EMIT_DEBUG_INFO": "1",
 		"KHITMEE_ERP_URL": os.environ.get("KHITMEE_VERIFY_DESK_URL", "http://127.0.0.1:18086"),
+		"APPDATA": str(work / "native-profile"),
+		"KHITMEE_NATIVE_DATA_DIR": str(work / "native-data"),
 	})
+	config = Path(env["APPDATA"]) / "KhitmeeDesktop" / "server_config.json"
+	config.parent.mkdir(parents=True, exist_ok=True)
+	config.write_text(json.dumps({
+		"server_url": env["KHITMEE_ERP_URL"], "last_username": "", "remember_server": False,
+		"dark_mode": theme == "dark",
+	}), encoding="utf-8")
 	if os.environ.get("ERPNEXT_USERNAME"):
 		env["KHITMEE_ERP_USERNAME"] = os.environ["ERPNEXT_USERNAME"]
 	password = os.environ.get("ERPNEXT_PASSWORD") or os.environ.get("ADMIN_PASSWORD")
@@ -169,6 +183,16 @@ def capture_native(route: str, width: int, height: int, theme: str, work: Path) 
 			time.sleep(0.025)
 		if startup_ms is None:
 			raise RuntimeError("native process did not expose the Slint MCP server within 18 seconds")
+		subprocess.run(
+			[sys.executable, str(FRONTEND / "tools/perf/process_evidence.py"), "--resize", str(process.pid), str(width), str(height)],
+			check=True, timeout=8, capture_output=True,
+		)
+		ready = subprocess.run(
+			["node", str(Path(__file__).with_name("wait_native_capture.mjs")), str(port), route, str(width), str(height)],
+			capture_output=True, timeout=22, check=False,
+		)
+		if ready.returncode:
+			raise RuntimeError("native oracle did not expose the requested Desk data and viewport via MCP")
 		run_capture_native_mcp(port, screen, native_dir)
 		elapsed_ms = (time.perf_counter() - started) * 1000
 		cpu_ended = process_cpu_seconds(process.pid)
@@ -193,7 +217,7 @@ def capture_native(route: str, width: int, height: int, theme: str, work: Path) 
 			raise RuntimeError("native MCP capture did not write native.png")
 		unique = tuple(dict.fromkeys(labels))[:120]
 		return {
-			"route": route,
+		"route": urllib.parse.urlsplit(route).path,
 			"width": width,
 			"height": height,
 			"theme": theme,
@@ -206,7 +230,7 @@ def capture_native(route: str, width: int, height: int, theme: str, work: Path) 
 			"memory_bytes": memory,
 			"cpu_percent": cpu_percent,
 			"process_count": 1,
-			"content_region": [0, 0, 1180, 760],
+			"content_region": [0, 0, width, height],
 		}
 	finally:
 		if process.poll() is None:
@@ -249,8 +273,15 @@ def main() -> int:
 	work = out.parent / (out.stem + "-work")
 	work.mkdir(parents=True, exist_ok=True)
 	try:
-		web = capture_web(args.base_url, args.route, args.width, args.height, args.theme, work, args.browser)
-		native = capture_native(args.route, args.width, args.height, args.theme, work)
+		route = args.route
+		if route == "/app/query-report/General%20Ledger":
+			calibration = ROOT / "tools/verify/packs/desktop/calibration/visual_ssim.json"
+			query = json.loads(calibration.read_text(encoding="utf-8")).get("method", {}).get("reportQuery")
+			if not query:
+				raise RuntimeError("General Ledger is missing the calibrated one-day filters")
+			route += "?" + query
+		web = capture_web(args.base_url, route, args.width, args.height, args.theme, work, args.browser)
+		native = capture_native(route, args.width, args.height, args.theme, work)
 	except Exception as exc:
 		print(f"capture failed: {exc}", file=sys.stderr)
 		return 1

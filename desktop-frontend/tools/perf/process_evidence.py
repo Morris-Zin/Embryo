@@ -1,0 +1,64 @@
+"""Read Windows process counters or resize the client of an owned probe window."""
+
+import argparse
+import ctypes
+import json
+import time
+from ctypes import wintypes
+
+from measure import process_snapshot, process_tree
+
+
+def snapshot(pids):
+    counters = {pid: process_snapshot(pid) for pid in pids}
+    if not counters or any(value is None for value in counters.values()):
+        raise RuntimeError("a measured process could not be sampled")
+    return {"time": time.perf_counter(), "processes": counters}
+
+
+def resize_client(pid, width, height):
+    user32 = ctypes.windll.user32
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    windows = []
+
+    @callback_type
+    def add_window(hwnd, _):
+        window_pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(window_pid))
+        if window_pid.value == pid and user32.IsWindowVisible(hwnd):
+            windows.append(hwnd)
+        return True
+
+    user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    user32.EnumWindows(add_window, 0)
+    if len(windows) != 1:
+        raise RuntimeError(f"expected one visible window for probe process, found {len(windows)}")
+    hwnd = windows[0]
+    client = wintypes.RECT()
+    outer = wintypes.RECT()
+    if not (user32.GetClientRect(hwnd, ctypes.byref(client)) and user32.GetWindowRect(hwnd, ctypes.byref(outer))):
+        raise RuntimeError("could not read Windows client geometry")
+    if not user32.SetWindowPos(
+        hwnd, None, 0, 0,
+        width + (outer.right - outer.left) - client.right,
+        height + (outer.bottom - outer.top) - client.bottom,
+        0x0016,  # SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
+    ):
+        raise RuntimeError("could not resize Windows client")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--tree", type=int)
+    action.add_argument("--pids", type=int, nargs="+")
+    action.add_argument("--resize", type=int, nargs=3, metavar=("PID", "WIDTH", "HEIGHT"))
+    args = parser.parse_args()
+    if args.resize:
+        resize_client(*args.resize)
+    else:
+        print(json.dumps(snapshot(process_tree(args.tree) if args.tree else args.pids)))
+
+
+if __name__ == "__main__":
+    main()

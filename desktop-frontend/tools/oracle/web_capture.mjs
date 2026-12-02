@@ -2,7 +2,7 @@
 /* Web Desk oracle capture for the verification kernel. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { authenticate, chromium, openDesk, setDeskTheme } from './desk_session.mjs';
+import { authenticate, chromium, openCaptureRoute, setDeskTheme } from './desk_session.mjs';
 
 function arg(name, fallback = '') {
   const index = process.argv.indexOf(`--${name}`);
@@ -31,7 +31,7 @@ async function main() {
     });
     const page = await context.newPage();
     await authenticate(context, baseUrl);
-    await openDesk(page, baseUrl, route);
+    await openCaptureRoute(page, baseUrl, route);
     await setDeskTheme(page, theme);
     await page.screenshot({ path: screenshotPath, fullPage: false, animations: 'disabled' });
     const dom = await page.evaluate(() => {
