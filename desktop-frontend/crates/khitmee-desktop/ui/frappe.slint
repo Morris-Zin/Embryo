@@ -967,7 +967,7 @@ export component FrappeListView inherits Rectangle {
                 x: 2px; y: 3px; width: 14px; height: 14px; border-radius: 2px;
                 background: cell.checked ? FrappeTokens.checkbox-checked-bg : transparent;
                 border-width: cell.checked ? 0px : 1px; border-color: FrappeTokens.checkbox-border;
-                Text { x: 0px; y: -1px; width: 14px; height: 14px; text: cell.checked ? "x" : ""; color: white; font-family: "Inter"; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                Text { x: 0px; y: -1px; width: 14px; height: 14px; text: cell.checked ? "✓" : ""; color: white; font-family: "Inter"; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
             }
             pill-text := Text {
                 visible: !cell.check;
@@ -995,7 +995,7 @@ export component FrappeListView inherits Rectangle {
             Text { x: 12px; y: 11px; width: 44px; height: 18px; text: row.modified-text; color: FrappeTokens.text; font-family: "Inter"; font-size: 12px; horizontal-alignment: right; overflow: elide; }
             Image { x: 66px; y: 12px; width: 16px; height: 16px; source: row.comment-icon; }
             Text { x: 88px; y: 9px; width: 18px; height: 21px; text: row.comment-count; color: FrappeTokens.text; font-family: "Inter"; font-size: 13px; vertical-alignment: center; }
-            Text { x: 109px; y: 9px; width: 8px; height: 21px; text: "-"; color: FrappeTokens.placeholder; font-family: "Inter"; font-size: 13px; vertical-alignment: center; }
+            Text { x: 109px; y: 9px; width: 8px; height: 21px; text: "·"; color: FrappeTokens.placeholder; font-family: "Inter"; font-size: 13px; vertical-alignment: center; }
             Image { x: 124px; y: 13px; width: 16px; height: 16px; source: row.like-icon; }
         }
     }
@@ -1251,7 +1251,7 @@ export component FrappeTreeView inherits Rectangle {
                 Text {
                     width: parent.width;
                     height: parent.height;
-                    text: node.expanded ? "v" : "+";
+                    text: node.expanded ? "⌄" : "›";
                     color: FrappeTokens.text;
                     font-size: 15px;
                     horizontal-alignment: center;
