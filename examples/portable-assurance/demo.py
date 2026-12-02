@@ -63,7 +63,9 @@ def run_demo(directory):
     law_file.write_text(original_law, encoding="utf-8")
     run("git", "commit", "--quiet", "-am", "Restore the baseline judge")
 
-    autoloop("init", "--run-id", _RUN, "--goal", "Preserve half-open interval semantics", "--base-branch", "delivery")
+    initial = json.loads(autoloop("init", "--run-id", _RUN, "--goal", "Preserve half-open interval semantics").stdout)
+    if initial["base_branch"] != "delivery":
+        raise RuntimeError(f"Autoloop did not load the repository's default branch: {initial}")
     autoloop("complete-grill", "--run-id", _RUN, "--summary", "One shell entrypoint", "--shard", "intervals=src/**")
     autoloop("lock", "--run-id", _RUN)
     run("git", "switch", "--quiet", "-c", "interval-candidate")
@@ -117,7 +119,7 @@ def run_demo(directory):
         raise RuntimeError(f"the archived witness did not replay: {checked}")
     follow_up = json.loads(autoloop(
         "init", "--run-id", "next-interval-check", "--goal", "Change the interval CLI",
-        "--base-branch", "delivery", "--paths", _SOURCE,
+        "--paths", _SOURCE,
     ).stdout)
     if not any(item["id"] == lesson and item["status"] == "guarded" for item in follow_up["lessons"]):
         raise RuntimeError("the portable lesson was absent from the next run brief")
