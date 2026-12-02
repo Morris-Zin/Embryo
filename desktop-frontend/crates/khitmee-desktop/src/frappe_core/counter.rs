@@ -271,7 +271,34 @@ pub(crate) fn fixture_invoices(rows: usize) -> Vec<InvoiceSeed> {
         .collect()
 }
 
+/// Site defaults once ERPNext has supplied them (login or counter boot).
+fn known_sysdefaults(defaults: SysDefaults) -> Option<SysDefaults> {
+    (crate::format::has_site_sysdefaults() || defaults != SysDefaults::default()).then_some(defaults)
+}
+
+/// Money in the site/company currency. Until ERPNext has named that currency
+/// (before boot, or in fixture mode) the amount is shown bare, as the web
+/// counter prints it, never with a guessed currency.
+pub(crate) fn money_text(value: f64, site: Option<&SysDefaults>) -> String {
+    match site {
+        Some(defaults) => crate::format::format_currency(value, None, defaults),
+        None => crate::format::format_number(value, 2, &SysDefaults::default()),
+    }
+}
+
+fn counter_money(value: f64) -> String {
+    money_text(value, known_sysdefaults(crate::format::site_sysdefaults()).as_ref())
+}
+
+/// Grouped quantity with at most three decimals, like the web counter.
+pub(crate) fn grouped_qty(value: f64, defaults: &SysDefaults) -> String {
+    let plain = qty(value);
+    let decimals = plain.split_once('.').map(|(_, fraction)| fraction.len()).unwrap_or(0);
+    crate::format::format_number(value, decimals, defaults)
+}
+
 pub(crate) fn search_model(index: &CatalogIndex, term: &str) -> ModelRc<CatalogChoice> {
+    let defaults = crate::format::site_sysdefaults();
     let rows = index
         .search(term, 10)
         .into_iter()
@@ -287,8 +314,8 @@ pub(crate) fn search_model(index: &CatalogIndex, term: &str) -> ModelRc<CatalogC
                 .clone()
                 .unwrap_or_else(|| "Nos".into())
                 .into(),
-            rate_text: crate::format::format_currency(item.rate, None, &crate::format::site_sysdefaults()).into(),
-            quantity_text: qty(item.actual_qty).into(),
+            rate_text: counter_money(item.rate).into(),
+            quantity_text: grouped_qty(item.actual_qty, &defaults).into(),
             barcode: item.barcode.clone().unwrap_or_default().into(),
         })
         .collect::<Vec<_>>();
@@ -296,7 +323,6 @@ pub(crate) fn search_model(index: &CatalogIndex, term: &str) -> ModelRc<CatalogC
 }
 
 pub(crate) fn voucher_model(lines: &[LineState], show_rates: bool) -> ModelRc<VoucherLine> {
-    let defaults = crate::format::site_sysdefaults();
     let rows = lines
         .iter()
         .map(|line| VoucherLine {
@@ -315,16 +341,16 @@ pub(crate) fn voucher_model(lines: &[LineState], show_rates: bool) -> ModelRc<Vo
                 .unwrap_or_else(|| "Nos".into())
                 .into(),
             rate_text: if show_rates {
-                crate::format::format_currency(line.item.rate, None, &defaults)
+                counter_money(line.item.rate)
             } else {
-                "-".into()
+                "—".into()
             }
             .into(),
             rate_value: money(line.item.rate).into(),
             amount_text: if show_rates {
-                crate::format::format_currency(line.item.rate * line.qty, None, &defaults)
+                counter_money(line.item.rate * line.qty)
             } else {
-                "-".into()
+                "—".into()
             }
             .into(),
         })
@@ -345,6 +371,7 @@ pub(crate) fn fixture_invoice_suffix(index: usize) -> String {
 
 pub(crate) fn invoice_model(rows: &[InvoiceSeed], filter: &str, defaults: &SysDefaults) -> ModelRc<InvoiceRow> {
     let folded = filter.trim().to_lowercase();
+    let site = known_sysdefaults(defaults.clone());
     let rows = rows
         .iter()
         .filter(|row| {
@@ -358,7 +385,7 @@ pub(crate) fn invoice_model(rows: &[InvoiceSeed], filter: &str, defaults: &SysDe
             customer: row.customer.clone().into(),
             posting_date: crate::format::format_date(&row.posting_date, defaults).into(),
             due_date: crate::format::format_date(&row.due_date, defaults).into(),
-            total_text: crate::format::format_currency(row.total, None, defaults).into(),
+            total_text: money_text(row.total, site.as_ref()).into(),
             status: row.status.clone().into(),
             customer_width: match row.customer.as_str() {
                 "Khit Customer 0006" => 134.125,
@@ -431,11 +458,12 @@ pub(crate) fn refresh_voucher(app: &AppWindow, state: &PilotState) {
         .iter()
         .map(|line| line.qty * line.item.rate)
         .sum();
-    let total_qty_text = qty(total_qty);
+    let defaults = crate::format::site_sysdefaults();
+    let total_qty_text = grouped_qty(total_qty, &defaults);
     let subtotal_text = if app.get_current_screen() == 1 {
-        qty(total_qty)
+        grouped_qty(total_qty, &defaults)
     } else {
-        crate::format::format_currency(subtotal, None, &crate::format::site_sysdefaults())
+        counter_money(subtotal)
     };
     app.set_total_qty_width(tabular_bold_width_px(&total_qty_text));
     app.set_subtotal_width(tabular_bold_width_px(&subtotal_text));
@@ -552,7 +580,7 @@ pub(crate) fn fixture_invoice_detail_doc(invoices: &[crate::frappe_core::state::
         "outstanding_amount": outstanding,
         "status": seed.status,
         "docstatus": if seed.status == "Draft" { 0 } else { 1 },
-        "currency": "MMK",
+        "currency": "",
         "items": [
             {
                 "item_code": "KM-00001",
@@ -688,9 +716,9 @@ pub(crate) fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, in
                     0,
                     true,
                 ),
-                ("Total (USD)", detail_money(&doc, "total", &state.sysdefaults), 2, 0, true),
+                ("Total ({currency})", detail_money(&doc, "total", &state.sysdefaults), 2, 0, true),
                 (
-                    "Grand Total (USD)",
+                    "Grand Total ({currency})",
                     detail_money(&doc, "grand_total", &state.sysdefaults),
                     0,
                     1,
@@ -698,28 +726,28 @@ pub(crate) fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, in
                 ),
                 ("In Words", detail_string(&doc, "in_words"), 1, 1, false),
                 (
-                    "Rounding Adjustment (USD)",
+                    "Rounding Adjustment ({currency})",
                     detail_money(&doc, "rounding_adjustment", &state.sysdefaults),
                     2,
                     1,
                     false,
                 ),
                 (
-                    "Rounded Total (USD)",
+                    "Rounded Total ({currency})",
                     detail_money(&doc, "rounded_total", &state.sysdefaults),
                     0,
                     2,
                     true,
                 ),
                 (
-                    "Total Advance (USD)",
+                    "Total Advance ({currency})",
                     detail_money(&doc, "total_advance", &state.sysdefaults),
                     1,
                     2,
                     false,
                 ),
                 (
-                    "Outstanding Amount (USD)",
+                    "Outstanding Amount ({currency})",
                     detail_money(&doc, "outstanding_amount", &state.sysdefaults),
                     2,
                     2,
@@ -728,7 +756,7 @@ pub(crate) fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, in
             ]
             .into_iter()
             .map(|(label, value, column, row, emphasized)| DetailField {
-                label: label.replace("USD", &detail_currency(&doc, &state.sysdefaults)).into(),
+                label: label.replace("{currency}", &detail_currency(&doc, &state.sysdefaults)).into(),
                 value: value.into(),
                 column,
                 row,
@@ -737,13 +765,13 @@ pub(crate) fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, in
                 } else if matches!(
                     label,
                     "Total Quantity"
-                        | "Total (USD)"
-                        | "Grand Total (USD)"
+                        | "Total ({currency})"
+                        | "Grand Total ({currency})"
                         | "In Words"
-                        | "Rounding Adjustment (USD)"
-                        | "Rounded Total (USD)"
-                        | "Total Advance (USD)"
-                        | "Outstanding Amount (USD)"
+                        | "Rounding Adjustment ({currency})"
+                        | "Rounded Total ({currency})"
+                        | "Total Advance ({currency})"
+                        | "Outstanding Amount ({currency})"
                 ) {
                     2
                 } else {
@@ -1532,8 +1560,19 @@ pub(crate) fn invoice_error_text(error: &dyn std::error::Error) -> String {
         || lower.contains("doctype access via role permission")
     {
         "Not Permitted\n\nYou are not permitted to access this page.".into()
+    } else if message.starts_with("HTTP 429") {
+        error_summary(&message)
     } else {
-        format!("Sales Invoice list failed: {message}")
+        format!("Sales Invoice request failed: {}", error_summary(&message))
+    }
+}
+
+/// One line for the status bar: the response body (raw JSON) is never shown.
+pub(crate) fn error_summary(message: &str) -> String {
+    if message.starts_with("HTTP 429") {
+        "The server is busy (too many requests). Try again in a moment.".into()
+    } else {
+        message.split(": {").next().unwrap_or(message).to_owned()
     }
 }
 
@@ -1675,13 +1714,6 @@ fn sync_live_catalog_with_client(
 }
 
 #[cfg(feature = "encrypted-catalog")]
-pub(crate) fn load_live_catalog(
-    config: &ErpRuntimeConfig,
-) -> Result<Vec<CatalogItem>, Box<dyn std::error::Error + Send + Sync>> {
-    load_live_catalog_scoped(config, &config.warehouse, None)
-}
-
-#[cfg(feature = "encrypted-catalog")]
 pub(crate) fn refresh_context_catalog(
     state: &mut PilotState,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -1708,22 +1740,13 @@ pub(crate) fn refresh_context_catalog(
     Ok(())
 }
 
-#[cfg(feature = "encrypted-catalog")]
 pub(crate) fn load_catalog(
     catalog_rows: usize,
 ) -> Result<Vec<CatalogItem>, Box<dyn std::error::Error + Send + Sync>> {
-    if let Some(config) = ErpRuntimeConfig::from_env() {
-        if !config.warehouse.trim().is_empty() {
-            return load_live_catalog(&config);
-        }
+    if ErpRuntimeConfig::from_env().is_some() {
+        // Counter boot syncs the configured or default warehouse in the background.
+        return Ok(Vec::new());
     }
-    load_fixture_catalog(catalog_rows)
-}
-
-#[cfg(not(feature = "encrypted-catalog"))]
-pub(crate) fn load_catalog(
-    catalog_rows: usize,
-) -> Result<Vec<CatalogItem>, Box<dyn std::error::Error + Send + Sync>> {
     load_fixture_catalog(catalog_rows)
 }
 
@@ -1804,12 +1827,11 @@ pub(crate) struct CounterBootData {
     pub(crate) warehouses: Vec<(String, String)>,
     pub(crate) customers: Vec<(String, String)>,
     pub(crate) payment_modes: Vec<(String, String)>,
-    pub(crate) print_formats: Vec<String>,
     pub(crate) default_warehouse: String,
     pub(crate) price_list: String,
     pub(crate) print_endpoint: String,
     pub(crate) print_token: String,
-    pub(crate) catalog_rows: Option<Vec<CatalogItem>>,
+    pub(crate) catalog: Result<Vec<CatalogItem>, String>,
 }
 
 pub(crate) fn disambiguate_customer_labels(mut customers: Vec<(String, String)>) -> Vec<(String, String)> {
@@ -1903,14 +1925,14 @@ pub(crate) fn fetch_counter_boot_data(
     let client = match session_client {
         Some(client) => client,
         None => ErpClient::login(&config.base_url, &config.username, &config.password)
-            .map_err(|error| error.to_string())?,
+            .map_err(|error| error_summary(&error.to_string()))?,
     };
     let context = client
         .post_method(
             "khitmee_ops.api.search.get_counter_context",
             &serde_json::json!({"mode":"sales"}),
         )
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error_summary(&error.to_string()))?;
     let pos_profile_payload = client
         .post_method(
             "frappe.client.get_list",
@@ -1929,43 +1951,17 @@ pub(crate) fn fetch_counter_boot_data(
         &parts.context_default_warehouse,
         &parts.warehouses,
     );
-    let print_formats = client
-        .list_print_formats("Sales Invoice")
-        .map(|formats| formats.into_iter().map(|format| format.name).collect())
-        .unwrap_or_else(|_| vec!["Standard".into()]);
     let sysdefaults = client.system_defaults();
 
     #[cfg(feature = "encrypted-catalog")]
-    let catalog_rows = if default_warehouse.trim().is_empty() {
-        None
+    let catalog = if default_warehouse.trim().is_empty() {
+        Err("no accessible warehouse".to_owned())
     } else {
-        let data_dir = env::var("KHITMEE_NATIVE_DATA_DIR")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|_| env::temp_dir().join("khitmee-native-pilot"));
-        let key_path = data_dir.join("catalog.key");
-        let db_path = data_dir.join("catalog-live.sqlite");
-        load_or_create_key(&key_path)
-            .and_then(|key| EncryptedStore::open(&db_path, &hex_key(&key)))
-            .ok()
-            .and_then(|store| {
-                let scope = format!(
-                    "erp:{}:{}:{}:{}:",
-                    config.base_url, config.username, default_warehouse, config.price_list
-                );
-                let prior_token = store.sync_token(&scope).unwrap_or_default();
-                sync_live_catalog_with_client(
-                    &client,
-                    config,
-                    &default_warehouse,
-                    None,
-                    &store,
-                    &prior_token,
-                )
-                .ok()
-            })
+        sync_boot_catalog(&client, config, &default_warehouse)
+            .map_err(|error| error_summary(&error.to_string()))
     };
     #[cfg(not(feature = "encrypted-catalog"))]
-    let catalog_rows = None;
+    let catalog = Err("this build has no live item catalog".to_owned());
 
     Ok(CounterBootData {
         client,
@@ -1973,23 +1969,43 @@ pub(crate) fn fetch_counter_boot_data(
         warehouses: parts.warehouses,
         customers: parts.customers,
         payment_modes: parts.payment_modes,
-        print_formats,
         default_warehouse,
         price_list: parts.price_list,
         print_endpoint: parts.print_endpoint,
         print_token: parts.print_token,
-        catalog_rows,
+        catalog,
     })
+}
+
+#[cfg(feature = "encrypted-catalog")]
+fn sync_boot_catalog(
+    client: &ErpClient,
+    config: &ErpRuntimeConfig,
+    warehouse: &str,
+) -> Result<Vec<CatalogItem>, Box<dyn std::error::Error + Send + Sync>> {
+    let data_dir = env::var("KHITMEE_NATIVE_DATA_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| env::temp_dir().join("khitmee-native-pilot"));
+    let key = load_or_create_key(&data_dir.join("catalog.key"))?;
+    let store = EncryptedStore::open(&data_dir.join("catalog-live.sqlite"), &hex_key(&key))?;
+    let scope = format!(
+        "erp:{}:{}:{}:{}:",
+        config.base_url, config.username, warehouse, config.price_list
+    );
+    let prior_token = store.sync_token(&scope)?;
+    sync_live_catalog_with_client(client, config, warehouse, None, &store, &prior_token)
 }
 
 pub(crate) fn filter_customer_rows(rows: &[(String, String)], filter: &str) -> Vec<(String, String)> {
     let folded = filter.trim().to_lowercase();
     rows.iter()
         .filter(|(label, value)| {
+            // The blank "Choose customer" row is not a match for typed text, so
+            // Enter picks the first matching customer.
             folded.is_empty()
-                || value.is_empty()
-                || label.to_lowercase().contains(&folded)
-                || value.to_lowercase().contains(&folded)
+                || (!value.is_empty()
+                    && (label.to_lowercase().contains(&folded)
+                        || value.to_lowercase().contains(&folded)))
         })
         .cloned()
         .collect()
@@ -1999,12 +2015,11 @@ pub(crate) fn sync_counter_choice_models(app: &AppWindow, state: &PilotState) {
     app.set_warehouse_options(label_model(&state.warehouses));
     app.set_customer_options(label_model(&state.customers));
     app.set_payment_options(label_model(&state.payment_modes));
-    let print_rows = if state.print_formats.is_empty() {
-        vec![("POS receipt".to_owned(), "voucher".to_owned()), ("A4".to_owned(), "a4".to_owned())]
-    } else {
-        state.print_formats.iter().cloned().map(|name| (name.clone(), name)).collect()
-    };
-    app.set_print_format_options(label_model(&print_rows));
+    // The web counter offers exactly these two printer types.
+    app.set_print_format_options(label_model(&[
+        ("Voucher 80mm".to_owned(), "voucher".to_owned()),
+        ("Canon A4".to_owned(), "a4".to_owned()),
+    ]));
     let mut target_rows = vec![("Choose target warehouse".to_owned(), String::new())];
     target_rows.extend(state.warehouses.iter().cloned());
     app.set_target_warehouse_options(label_model(&target_rows));
@@ -2017,7 +2032,6 @@ pub(crate) fn apply_counter_boot_data(app: &AppWindow, state: &mut PilotState, d
     state.warehouses = data.warehouses;
     state.customers = data.customers;
     state.payment_modes = data.payment_modes;
-    state.print_formats = data.print_formats;
     state.price_list = data.price_list;
     state.print_endpoint = data.print_endpoint;
     state.print_token = data.print_token;
@@ -2028,26 +2042,88 @@ pub(crate) fn apply_counter_boot_data(app: &AppWindow, state: &mut PilotState, d
             state.warehouses.insert(0, selected);
         }
     }
-    if let Some(rows) = data.catalog_rows {
-        state.by_code = rows
-            .iter()
-            .map(|row| (row.item_code.clone(), row.clone()))
-            .collect();
-        state.catalog_size = rows.len();
-        state.catalog = CatalogIndex::rebuild(rows);
-    }
+    let (rows, catalog_error) = match data.catalog {
+        Ok(rows) => (rows, None),
+        Err(error) => (Vec::new(), Some(error)),
+    };
+    state.by_code = rows
+        .iter()
+        .map(|row| (row.item_code.clone(), row.clone()))
+        .collect();
+    state.catalog_size = rows.len();
+    state.catalog = CatalogIndex::rebuild(rows);
+    // Later visits to the counter must not reload over the live catalog.
+    state.counter_data_loaded = true;
     sync_counter_choice_models(app, state);
-    if state.warehouse.is_empty() {
-        app.set_status_text("Counter data loaded, but no accessible warehouse was found.".into());
+    app.set_search_results(search_model(&state.catalog, ""));
+    // Totals drawn before boot had no site currency yet.
+    refresh_voucher(app, state);
+    let status = if state.warehouse.is_empty() {
+        "Counter data loaded, but no accessible warehouse was found.".to_owned()
+    } else if let Some(error) = catalog_error {
+        format!("Item catalog unavailable: {error}")
     } else {
-        app.set_status_text("Counter data loaded.".into());
-    }
+        "Ready. Scan a barcode or press F2 to search.".to_owned()
+    };
+    app.set_status_text(status.into());
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{fixture_invoice_detail_doc, fixture_invoices, parse_counter_context, pos_profile_warehouse};
+    use super::{
+        filter_customer_rows, fixture_invoice_detail_doc, fixture_invoices, grouped_qty,
+        invoice_error_text, money_text, parse_counter_context, pos_profile_warehouse,
+    };
+    use khitmee_erp::sysdefaults::SysDefaults;
     use serde_json::json;
+
+    #[test]
+    fn counter_money_uses_the_site_currency_and_symbol() {
+        let site = SysDefaults {
+            default_currency: "USD".into(),
+            currency_symbol: "$".into(),
+            ..SysDefaults::default()
+        };
+        assert_eq!(money_text(1_082.44, Some(&site)), "$ 1,082.44");
+    }
+
+    #[test]
+    fn counter_money_is_bare_until_the_site_currency_is_known() {
+        assert_eq!(money_text(1_082.44, None), "1,082.44");
+        assert_eq!(money_text(0.0, None), "0.00");
+    }
+
+    #[test]
+    fn counter_quantity_is_grouped_without_trailing_zeros() {
+        let site = SysDefaults::default();
+        assert_eq!(grouped_qty(17_702.0, &site), "17,702");
+        assert_eq!(grouped_qty(2.5, &site), "2.5");
+        assert_eq!(grouped_qty(0.125, &site), "0.125");
+    }
+
+    #[test]
+    fn invoice_errors_never_show_the_raw_response_body() {
+        let error = |text: &str| std::io::Error::other(text.to_owned());
+        assert_eq!(
+            invoice_error_text(&error(r#"HTTP 429 Too Many Requests: {"error":"x"}"#)),
+            "The server is busy (too many requests). Try again in a moment."
+        );
+        assert_eq!(
+            invoice_error_text(&error(r#"HTTP 500 Internal Server Error: {"error":"x"}"#)),
+            "Sales Invoice request failed: HTTP 500 Internal Server Error"
+        );
+    }
+
+    #[test]
+    fn customer_filter_drops_the_blank_row_once_text_is_typed() {
+        let rows = vec![
+            ("Choose customer".to_owned(), String::new()),
+            ("Khit Customer 0007".to_owned(), "KM-CUST-0007".to_owned()),
+        ];
+        assert_eq!(filter_customer_rows(&rows, "").len(), 2);
+        assert_eq!(filter_customer_rows(&rows, "0007"), vec![rows[1].clone()]);
+        assert!(filter_customer_rows(&rows, "choose").is_empty());
+    }
 
     #[test]
     fn counter_context_preserves_live_rows_and_defaults() {
