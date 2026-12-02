@@ -18,8 +18,11 @@ def current(store, oracle, scenarios):
     manifest = store.manifest()
     if manifest["oracle"] != oracle or manifest["failures"] or manifest["scenarios"].keys() != scenarios.keys():
         return False
-    return all(store.tape(manifest["scenarios"][name])["scenario_hash"] == digest(canonical_json(scenario))
-               for name, scenario in scenarios.items())
+    for name, scenario in scenarios.items():
+        tape = store.tape(manifest["scenarios"][name])
+        if "native_extra" not in tape or tape["scenario_hash"] != digest(canonical_json(scenario)):
+            return False
+    return True
 
 
 def differences(old, new):
@@ -38,6 +41,8 @@ def differences(old, new):
             aspects.append("definition")
         if left["bootstrap"] != right["bootstrap"]:
             aspects.append("bootstrap")
+        if left.get("native_extra") != right.get("native_extra"):
+            aspects.append("native_extra")
         for field in ("traffic", "outcome", "image"):
             if [step[field] for step in left["steps"]] != [step[field] for step in right["steps"]]:
                 aspects.append(field)

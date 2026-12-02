@@ -10,6 +10,7 @@ import sys
 import time
 from urllib.parse import urlencode
 
+from ratchet import FORMAT
 
 COMMITTED_CORPUS = Path("desktop-frontend/oracle/tapes/corpus")
 ORACLE_VARIABLES = {
@@ -91,6 +92,21 @@ def corpus(repo, out, branch):
     return False
 
 
+def baseline(repo, out, branch, head):
+    runs = workflow_runs(repo, "desktop-oracle-tapes.yml", branch=branch, head_sha=head,
+                         event="push", status="completed", per_page=12)
+    for run in runs:
+        if (run["head_sha"] != head or run["head_branch"] != branch or run["event"] != "push"
+                or run["head_repository"]["full_name"] != repo):
+            continue
+        if download(repo, run["id"], "oracle-tape-baseline", out):
+            result = json.loads((out / "baseline.json").read_bytes())
+            if (result["format"] == FORMAT and result["revision"] == head
+                    and result["oracle"] == expected_oracle(repo)[0]):
+                return True
+    return False
+
+
 def desktop(repo, out, head, base, pull_request, wait):
     if not Path(".github/workflows/desktop-build.yml").is_file():
         return False
@@ -117,7 +133,7 @@ def desktop(repo, out, head, base, pull_request, wait):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=("corpus", "desktop"))
+    parser.add_argument("kind", choices=("corpus", "desktop", "baseline"))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--default-branch")
     parser.add_argument("--head")
@@ -127,8 +143,12 @@ def main():
     args = parser.parse_args()
     repo = os.environ["GITHUB_REPOSITORY"]
     try:
-        found = (corpus(repo, args.out, args.default_branch) if args.kind == "corpus"
-                 else desktop(repo, args.out, args.head, args.base, args.pr, args.wait))
+        if args.kind == "corpus":
+            found = corpus(repo, args.out, args.default_branch)
+        elif args.kind == "baseline":
+            found = baseline(repo, args.out, args.default_branch, args.head)
+        else:
+            found = desktop(repo, args.out, args.head, args.base, args.pr, args.wait)
         if found and args.kind == "corpus" and not corpus_digest_current(repo, args.out):
             return 4
     except subprocess.CalledProcessError as error:

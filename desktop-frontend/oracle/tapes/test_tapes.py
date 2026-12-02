@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 
 from impact import APP, select_scenarios
 from record import LONG_ORACLE_REQUEST_MS, Traffic, optimized_png, retry_busy_request
+from ratchet import compare
 from replay import SCENARIO_DIRS, load_scenarios, request_diff, scenario_archetype
 from replay_server import Replay, serve
 from tape import Store, canonical_json, live_read, match_key, request_key, response_body
@@ -256,6 +257,29 @@ class ReplayTests(unittest.TestCase):
         replay.begin(2)
         self.assertEqual(replay.dispatch(read)[0], 200)
 
+    def test_comment_readback_comes_from_a_matched_web_write(self):
+        add = request_key("POST", "/api/method/frappe.desk.form.utils.add_comment")
+        read = request_key("GET", "/api/resource/Comment/generated")
+        comment = {"name": "generated", "content": "Replay evidence"}
+        replay = Replay(self.store, {"bootstrap": [], "steps": [
+            {"traffic": [{"request": add, "response": self.response(comment)}]},
+        ]})
+        replay.begin(0)
+        self.assertEqual(replay.dispatch(read)[0], 404)
+        self.assertEqual(replay.dispatch(add)[0], 200)
+        self.assertEqual(json.loads(replay.dispatch(read)[2]), {"data": comment})
+        self.assertEqual(replay.requests()[-1]["match"], "write_readback")
+
+    def test_savedocs_normalizes_the_wire_formats_without_masking_an_edit(self):
+        path = "/api/method/frappe.desk.form.save.savedocs"
+        web = {"description": '<div class="ql-editor read-mode"><p>Expected\t</p></div>',
+               "weight_per_unit": "0", "__onload": {"from_web": True}}
+        native = {"description": "Expected", "weight_per_unit": 0.0, "image": None}
+        def key(doc):
+            return match_key(request_key("POST", path, canonical_json({"doc": doc}), JSON))
+        self.assertEqual(key(web), key(native))
+        self.assertNotEqual(key(web), key({**native, "description": "Changed"}))
+
     def test_content_addressed_objects_reject_corruption(self):
         identifier = self.store.put("png", b"test fixture")
         self.assertEqual(self.store.put("png", b"test fixture"), identifier)
@@ -327,6 +351,23 @@ class CorpusArtifactTests(unittest.TestCase):
             with patch.dict("os.environ", env), redirect_stderr(errors):
                 self.assertFalse(ci_artifact.corpus_digest_current("example/repo", out))
             self.assertIn("re-record tapes", errors.getvalue())
+
+
+class RatchetTests(unittest.TestCase):
+    def test_only_regressions_and_new_write_occurrences_fail(self):
+        request = {"method": "POST", "path": "/api/method/save", "args": {"value": "x"}}
+        def result(status, *writes):
+            return {"status": status, "unmatched_writes": writes}
+
+        base = {"scenarios": {"fixed": result("FAIL"), "broken": result("PASS"),
+                              "known": result("FAIL", request), "old": result("FAIL", request)}}
+        head = {"scenarios": {"fixed": result("PASS"), "broken": result("BLOCKED"),
+                              "known": result("FAIL", request, request), "old": result("FAIL", request),
+                              "new": result("FAIL")}}
+        regressions, improvements = compare(base, head)
+        self.assertEqual(regressions, ["broken: PASS → BLOCKED",
+                                       "known: 1 new unmatched POST /api/method/save"])
+        self.assertEqual(improvements, ["fixed: FAIL → PASS"])
 
 
 class ImpactTests(unittest.TestCase):
