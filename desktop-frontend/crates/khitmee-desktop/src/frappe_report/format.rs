@@ -49,12 +49,21 @@ pub fn format_cell_value(value: &Value, column: &ReportColumn, default_currency:
                 Value::String(s) => matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"),
                 _ => false,
             };
-            if checked { "âœ“".to_owned() } else { String::new() }
+            if checked { "Ã¢Å“â€œ".to_owned() } else { String::new() }
         }
         _ => strip_html_tags(&value_to_text(value)),
     }
 }
 
+
+fn parenthesized_currency_code(label: &str) -> Option<String> {
+    let inner = label.trim().strip_suffix(')')?.rsplit_once('(')?.1.trim();
+    if (2..=5).contains(&inner.len()) && inner.chars().all(|ch| ch.is_ascii_uppercase()) {
+        Some(inner.to_owned())
+    } else {
+        None
+    }
+}
 
 fn static_currency_or_default(options: &str, default_currency: &str) -> String {
     let options = options.trim();
@@ -86,6 +95,11 @@ pub fn format_row_cell_value(
         if let Some(currency_idx) = columns.iter().position(|col| col.fieldname == options) {
             if let Some(row_currency) = row_values.get(currency_idx).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()) {
                 currency = row_currency.to_owned();
+            }
+        }
+        if currency == default_currency {
+            if let Some(label_currency) = parenthesized_currency_code(&column.label) {
+                currency = label_currency;
             }
         }
     }
@@ -229,6 +243,10 @@ mod tests {
         ];
         let row = vec![json!(200.0), json!("USD")];
         assert_eq!(format_row_cell_value(&row[0], &cols[0], &row, &cols, "MMK"), "USD 200.00");
+        let unresolvable = vec![json!(200.0)];
+        let mut labelled = cols[0].clone();
+        labelled.label = "Debit (USD)".to_owned();
+        assert_eq!(format_row_cell_value(&unresolvable[0], &labelled, &unresolvable, &cols[..1], "MMK"), "USD 200.00");
         assert_eq!(format_cell_value(&row[0], &cols[0], "MMK"), "MMK 200.00");
     }
 
