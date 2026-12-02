@@ -1,0 +1,55 @@
+[package]
+name = "html-render-spike"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[features]
+default = []
+blitz = [
+    "dep:blitz-dom",
+    "dep:blitz-html",
+    "dep:blitz-paint",
+    "dep:blitz-traits",
+    "dep:anyrender",
+    "dep:anyrender_vello_cpu",
+    "dep:parley",
+    "dep:peniko",
+    "dep:data-url",
+]
+litehtml = ["dep:litehtml", "dep:cosmic-text", "dep:tiny-skia", "dep:image", "dep:data-url", "dep:cc"]
+
+[dependencies]
+# Same Slint version and default features as desktop-frontend, so shared
+# dependencies are accounted for in the size delta.
+slint = "=1.19.1"
+png = "0.18"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
+data-url = { version = "0.3", optional = true }
+
+blitz-dom = { version = "=0.3.0-beta.4", optional = true, default-features = false, features = ["system-fonts", "svg", "woff", "floats", "text-transform-icu"] }
+blitz-html = { version = "=0.3.0-beta.4", optional = true, default-features = false }
+blitz-paint = { version = "=0.3.0-beta.4", optional = true, default-features = false, features = ["svg"] }
+blitz-traits = { version = "=0.3.0-beta.4", optional = true }
+anyrender = { version = "=0.14.0", optional = true }
+anyrender_vello_cpu = { version = "=0.18.0", optional = true }
+parley = { version = "0.12", optional = true }
+peniko = { version = "0.6", optional = true }
+
+litehtml = { version = "=0.2.6", optional = true, features = ["pixbuf"] }
+cosmic-text = { version = "0.14", optional = true }
+tiny-skia = { version = "0.11", optional = true }
+image = { version = "0.25", optional = true, default-features = false, features = ["png", "jpeg", "gif"] }
+
+[build-dependencies]
+cc = { version = "1", optional = true }
+
+# Mirrors desktop-frontend's release profile.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
