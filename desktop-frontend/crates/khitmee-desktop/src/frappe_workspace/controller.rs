@@ -145,6 +145,10 @@ impl WorkspaceController {
         self.dark_mode
     }
 
+    pub fn restore_dark_mode(&mut self, dark: bool) {
+        self.dark_mode = dark;
+    }
+
     pub fn toggle_dark_mode(&mut self) -> Result<bool, String> {
         let dark_mode = !self.dark_mode;
         let mut config = load_remembered_server(&self.config_path).unwrap_or(RememberedServerConfig {
