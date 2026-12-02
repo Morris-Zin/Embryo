@@ -224,10 +224,12 @@
     "lifecycle_route_fidelity": {
       "evidence": "PR #82 review threads",
       "finding_id": "lifecycle_route_fidelity",
+      "fix_summary": "PR #93: canonical DocType resolution for slugs (GL Entry), /new intent, counter/transfer/print routes forwarded, live-verified.",
       "opened_at": "2026-12-02T06:23:50Z",
+      "resolved_at": "2026-12-02T10:58:13Z",
       "severity": "P2",
       "source": "review",
-      "status": "open",
+      "status": "fixed_pending_review",
       "summary": "Review #82: forwarded/restored routes lose fidelity: slug title-casing breaks acronym DocTypes (GL Entry -> Gl Entry), /new intent lost (Form not NewForm), khitmee-sales/stock-transfer/print routes ignored by the running instance, print-format and Kanban board discarded; Settings theme change not synced with WorkspaceController::dark_mode."
     },
     "list_open_blank_form": {
@@ -242,10 +244,12 @@
     "session_not_persisted": {
       "evidence": "PR #82 review threads (codex-connector) on app_state/session.rs, desktop_ui.rs, main.rs",
       "finding_id": "session_not_persisted",
+      "fix_summary": "PR #93 (cde65690): login captures and stores SID; validated stored SID attaches client and opens restored route; expired SID -> prefilled sign-in -> same route. Live-verified on release exe.",
       "opened_at": "2026-12-02T06:23:50Z",
+      "resolved_at": "2026-12-02T10:58:13Z",
       "severity": "P1",
       "source": "review",
-      "status": "open",
+      "status": "fixed_pending_review",
       "summary": "Review #82: stay-signed-in does not work end to end: save_stored_session/login_and_capture_session have no production callers (start_login_async still uses login_with_session), and a validated stored SID still shows the password screen instead of attaching the client and opening the restored route; route also lost across interactive sign-in and through automatic login for named workspaces."
     },
     "sidebar_noswitch": {
@@ -771,6 +775,16 @@
         "warning_count": 0
       },
       "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T10:58:13Z",
+      "event": "resolve-finding",
+      "finding_id": "session_not_persisted"
+    },
+    {
+      "at": "2026-12-02T10:58:13Z",
+      "event": "resolve-finding",
+      "finding_id": "lifecycle_route_fidelity"
     }
   ],
   "issue_number": 64,
@@ -1168,7 +1182,7 @@
   },
   "status": "in_progress",
   "total_attempts": 0,
-  "updated_at": "2026-12-02T10:33:15Z",
+  "updated_at": "2026-12-02T10:58:13Z",
   "verification": {
     "shard:shard_codegen": {
       "decisions": {
