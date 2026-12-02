@@ -2,6 +2,9 @@
 #![allow(dead_code)]
 
 mod desk_services;
+mod desk_writes;
+
+pub(crate) use desk_writes::start_primary_action;
 
 use crate::frappe_core::{
     active_frappe_doctype, live_erp_client, refresh_frappe_form, refresh_frappe_tree,
@@ -799,15 +802,20 @@ fn force_session_expired(
     desk: &Rc<RefCell<FullDeskControllers>>,
 ) {
     crate::runtime::services::notifications::stop(app);
+    app.set_frappe_save_in_flight(false);
     {
         let mut desk_ref = desk.borrow_mut();
+        desk_ref.login_generation.bump();
         desk_ref.workspace_generation.bump();
+        desk_ref.write.state.quick_entry.close();
+        desk_ref.write.state.confirm_dialog.close();
         desk_ref
             .workspace
             .expire_local_session("Session expired, please sign in again");
         sync_login_to_ui(app, &desk_ref);
         sync_workspace_to_ui(app, &desk_ref);
         sync_awesomebar_to_ui(app, &desk_ref);
+        sync_write_dialogs_to_ui(app, &desk_ref);
     }
     let mut state_ref = state.borrow_mut();
     state_ref.erp_client = None;
@@ -1268,10 +1276,19 @@ pub fn sync_write_dialogs_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     ));
 
     app.set_confirm_dialog_open(ws.confirm_dialog.open);
-    app.set_confirm_dialog_title(ws.confirm_dialog.title.clone().into());
+    let cancel = ws.confirm_dialog.kind == Some(ConfirmActionKind::Cancel);
+    app.set_confirm_dialog_title(if cancel {
+        "Confirm".into()
+    } else {
+        ws.confirm_dialog.title.clone().into()
+    });
     app.set_confirm_dialog_message(ws.confirm_dialog.message.clone().into());
-    app.set_confirm_dialog_confirm_label(ws.confirm_dialog.confirm_label.clone().into());
-    app.set_confirm_dialog_cancel_label("Cancel".into());
+    app.set_confirm_dialog_confirm_label(if cancel {
+        "Yes".into()
+    } else {
+        ws.confirm_dialog.confirm_label.clone().into()
+    });
+    app.set_confirm_dialog_cancel_label(if cancel { "No" } else { "Cancel" }.into());
     app.set_confirm_dialog_action_kind(
         ws.confirm_dialog
             .kind
@@ -2249,11 +2266,16 @@ pub fn bind_full_desk_callbacks(
         move || {
             let app = app.unwrap();
             crate::runtime::services::notifications::stop(&app);
+            app.set_frappe_save_in_flight(false);
             let mut desk_ref = desk.borrow_mut();
+            desk_ref.login_generation.bump();
             desk_ref.workspace_generation.bump();
+            desk_ref.write.state.quick_entry.close();
+            desk_ref.write.state.confirm_dialog.close();
             let _ = desk_ref.workspace.logout();
             sync_login_to_ui(&app, &desk_ref);
             sync_awesomebar_to_ui(&app, &desk_ref);
+            sync_write_dialogs_to_ui(&app, &desk_ref);
             let mut state_ref = state.borrow_mut();
             state_ref.erp_client = None;
             state_ref.frappe_boot = None;
@@ -2453,7 +2475,8 @@ pub fn bind_full_desk_callbacks(
         move || {
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
-            let _ = desk_ref.report.export_current(ExportFormat::Csv, None);
+            let result = desk_ref.report.export_current(ExportFormat::Csv, None);
+            desk_writes::show_export_outcome(result);
             sync_report_to_ui(&app, &desk_ref);
         }
     });
@@ -2463,7 +2486,8 @@ pub fn bind_full_desk_callbacks(
         move || {
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
-            let _ = desk_ref.report.export_current(ExportFormat::ExcelTsv, None);
+            let result = desk_ref.report.export_current(ExportFormat::ExcelTsv, None);
+            desk_writes::show_export_outcome(result);
             sync_report_to_ui(&app, &desk_ref);
         }
     });
@@ -2591,6 +2615,9 @@ pub fn bind_full_desk_callbacks(
         move |key, val| {
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
+            if desk_ref.write.state.quick_entry.busy {
+                return;
+            }
             desk_ref.write.edit_quick_entry_field(key.as_str(), val.as_str());
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
@@ -2618,35 +2645,8 @@ pub fn bind_full_desk_callbacks(
     });
     app.on_quick_entry_save_clicked({
         let app = app.as_weak();
-        let state = state.clone();
         let desk = desk.clone();
-        move || {
-            let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                if let Ok(saved) = desk_ref.write.save_quick_entry(&client) {
-                    let name = saved
-                        .get("name")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or_default()
-                        .to_owned();
-                    sync_write_dialogs_to_ui(&app, &desk_ref);
-                    if !name.is_empty() {
-                        let doctype = active_frappe_doctype(&state_ref).to_owned();
-                        refresh_frappe_form(&app, &mut state_ref, &name);
-                        navigate_route(
-                            &app,
-                            &mut state_ref,
-                            &mut desk_ref,
-                            Route::Form { doctype, name },
-                        );
-                    }
-                } else {
-                    sync_write_dialogs_to_ui(&app, &desk_ref);
-                }
-            }
-        }
+        move || desk_writes::start_quick_entry(&app.unwrap(), &mut desk.borrow_mut())
     });
     app.on_quick_entry_edit_full_form_clicked({
         let app = app.as_weak();
@@ -2677,6 +2677,9 @@ pub fn bind_full_desk_callbacks(
         move || {
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
+            if desk_ref.write.state.quick_entry.busy {
+                return;
+            }
             desk_ref.write.state.quick_entry.close();
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
@@ -2824,6 +2827,9 @@ pub fn bind_full_desk_callbacks(
         move || {
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
+            if desk_ref.write.state.confirm_dialog.busy {
+                return;
+            }
             desk_ref.write.state.confirm_dialog.close();
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
@@ -2832,39 +2838,13 @@ pub fn bind_full_desk_callbacks(
         let app = app.as_weak();
         let state = state.clone();
         let desk = desk.clone();
-        move |kind_str| {
-            let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            if let Some(kind) = ConfirmActionKind::from_action_str(kind_str.as_str()) {
-                desk_ref.write.state.confirm_dialog.kind = Some(kind);
-            }
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let meta = state_ref.frappe_metadata.get(&doctype).cloned();
-            let current_doc = state_ref.frappe_current_document_payload.clone();
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                if let Ok(outcome) = desk_ref.write.execute_confirmed_action(
-                    &client,
-                    current_doc.as_ref(),
-                ) {
-                    sync_write_dialogs_to_ui(&app, &desk_ref);
-                    match outcome {
-                        ConfirmedActionOutcome::Deleted { .. } => {
-                            navigate_frappe_browser(&app, &mut state_ref, &mut desk_ref);
-                        }
-                        ConfirmedActionOutcome::Cancelled { name, .. } => {
-                            refresh_frappe_form(&app, &mut state_ref, &name);
-                        }
-                        ConfirmedActionOutcome::Amended { doc } => {
-                            state_ref.frappe_current_document_payload = Some(doc);
-                            state_ref.frappe_form_dirty = true;
-                            refresh_frappe_form(&app, &mut state_ref, "");
-                        }
-                    }
-                } else {
-                    sync_write_dialogs_to_ui(&app, &desk_ref);
-                }
-            }
+        move |kind| {
+            desk_writes::start_confirmed_action(
+                &app.unwrap(),
+                &state.borrow(),
+                &mut desk.borrow_mut(),
+                kind.as_str(),
+            );
         }
     });
     app.on_comment_panel_add_comment({
@@ -3317,31 +3297,13 @@ pub fn bind_full_desk_callbacks(
     });
     app.on_print_save_pdf_clicked({
         let app = app.as_weak();
-        let state = state.clone();
         let desk = desk.clone();
-        move || {
-            let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                let _ = desk_ref.views.save_current_print_pdf(&client, None);
-                sync_views_to_ui(&app, &desk_ref);
-            }
-        }
+        move || desk_writes::start_print(&app.unwrap(), &desk.borrow(), true)
     });
     app.on_print_to_printer_clicked({
         let app = app.as_weak();
-        let state = state.clone();
         let desk = desk.clone();
-        move || {
-            let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                let _ = desk_ref.views.print_current_document(&client, None);
-                sync_views_to_ui(&app, &desk_ref);
-            }
-        }
+        move || desk_writes::start_print(&app.unwrap(), &desk.borrow(), false)
     });
     app.on_print_refresh_clicked({
         let app = app.as_weak();

@@ -138,6 +138,7 @@ export component AppWindow inherits Window {
     in property <string> frappe-banner-text: "";
     in property <string> frappe-primary-action-text: "Save";
     in property <bool> frappe-show-primary-action: true;
+    in property <bool> frappe-save-in-flight: false;
     in property <bool> frappe-show-form-sidebar: true;
     in-out property <string> frappe-filter-text: "";
     in property <bool> frappe-show-load-more: false;
@@ -680,7 +681,7 @@ export component AppWindow inherits Window {
         show-submit-banner: root.frappe-show-submit-banner;
         banner-text: root.frappe-banner-text;
         primary-action-text: root.frappe-primary-action-text;
-        show-primary-action: root.frappe-show-primary-action;
+        show-primary-action: root.frappe-show-primary-action && !root.frappe-save-in-flight;
         show-sidebar: root.frappe-show-form-sidebar;
         shell-sidebar-collapsed: root.shell-sidebar-collapsed;
         nav-selected(index) => { root.frappe-nav-selected(index); }

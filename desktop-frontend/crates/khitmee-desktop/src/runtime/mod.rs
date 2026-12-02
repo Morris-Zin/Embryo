@@ -111,6 +111,10 @@ pub struct RouteGeneration {
 }
 
 impl RouteGeneration {
+    pub(crate) fn current(&self) -> u64 {
+        self.current.load(Ordering::SeqCst)
+    }
+
     /// Starts a new route/load generation and returns its token.
     pub fn bump(&self) -> u64 {
         self.current.fetch_add(1, Ordering::SeqCst).wrapping_add(1)
@@ -118,7 +122,7 @@ impl RouteGeneration {
 
     /// Returns true when `token` is still the latest generation.
     pub fn is_current(&self, token: u64) -> bool {
-        self.current.load(Ordering::SeqCst) == token
+        self.current() == token
     }
 }
 
