@@ -165,13 +165,8 @@ class WebDriver:
         control = self.form_field(field)
         editor = control.locator("input:visible").first
         editor.fill(query)
-        choices = self.page.locator(".awesomplete ul:visible li")
-        if choice is None:
-            choices.first.wait_for()
-        else:
-            choices.filter(has_text=re.compile(
-                "^" + re.escape(choice) + r"(?:\s|$)", re.I,
-            )).first.click()
+        if choice is not None:
+            self.page.get_by_text(choice, exact=True).last.click()
 
     def control_shown(self, label):
         text = self.page.get_by_text(label, exact=True).or_(
@@ -257,13 +252,15 @@ class WebDriver:
             if self.route() != f"/app/item/{self.fixture['document']}":
                 raise ActionError("Document actions require the disposable Item")
             if action_name == "Print":
-                icon = self.page.locator('.page-head:visible :is(button, a)[title="Print"]:visible').first
+                icon = self.page.locator(':is(button, a)[title="Print"]:visible, .form-sidebar .print-doc:visible').first
                 if icon.count():
                     icon.click()
                     return
+            if action_name == "Duplicate":
+                self.page.locator(".page-head:visible").get_by_role("button", name="Duplicate", exact=True).click()
+                return
             self.click_control("Document actions")
-            menu = self.page.locator(".page-head:visible .menu-btn-group .dropdown-menu:visible")
-            menu.get_by_text(re.compile("^" + re.escape(action_name) + r"(?:\s|$)")).last.click()
+            self.page.get_by_text(re.compile("^" + re.escape(action_name) + r"(?:\s|$)")).last.click()
         else:
             raise ActionError(f"No Desk action mapped to {action_name}")
 

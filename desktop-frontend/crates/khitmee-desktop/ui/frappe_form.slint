@@ -333,6 +333,7 @@ component FormHeaderAction inherits FocusScope {
 
 export component FrappeFormView inherits Rectangle {
     in property <[string]> actions;
+    in property <bool> can-duplicate;
     property <bool> email-open: false;
     in property <bool> embedded: false;
     in property <string> module-title;
@@ -504,6 +505,11 @@ export component FrappeFormView inherits Rectangle {
                 }
                 Rectangle { min-width: 0px; horizontal-stretch: 1; }
             }
+            if root.can-duplicate: FormHeaderAction {
+                label: "Duplicate";
+                width: 81px;
+                clicked => { root.action-selected("Duplicate"); }
+            }
             FormHeaderAction {
                 icon-only: true;
                 icon: @image-url("icons/chevron-left.svg");
@@ -544,12 +550,14 @@ export component FrappeFormView inherits Rectangle {
 
     if root.tabs.length > 0: Rectangle {
         x: 0px; y: root.header-height + root.banner-height; width: root.main-width; height: root.tabs-height; background: Theme.surface;
+        property <length> tab-width: min(116px, (root.main-width - root.layout-x - 12px) / max(1, root.tabs.length));
         Rectangle { x: 0px; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
         for tab[index] in root.tabs: Rectangle {
-            x: root.layout-x + index * 116px; y: 4px; width: 108px; height: 32px;
+            x: root.layout-x + index * parent.tab-width; y: 4px; width: max(0px, parent.tab-width - 4px); height: 32px;
             border-radius: Theme.radius-sm;
             background: tab.active ? Theme.primary-soft : (tab-touch.has-hover ? Theme.surface-hover : transparent);
             accessible-role: AccessibleRole.tab; accessible-label: tab.label;
+            accessible-action-default => { root.tab-selected(index); }
             tab-touch := TouchArea { width: parent.width; height: parent.height; mouse-cursor: pointer; clicked => { root.tab-selected(index); } }
             Text {
                 width: parent.width; height: parent.height; text: tab.label; color: tab.active ? Theme.primary : Theme.text-muted;

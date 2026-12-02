@@ -33,6 +33,7 @@ export component AppWindow inherits Window {
     callback frappe-dashboard-link(string, string, bool);
     callback frappe-dashboard-create(string, string);
     in property <[string]> frappe-form-actions: [];
+    in property <bool> frappe-can-duplicate: false;
     public function copy-form-to-clipboard(value: string) {
         clipboard-input.text = value;
         clipboard-input.select-all();
@@ -722,6 +723,7 @@ export component AppWindow inherits Window {
 
     if current-screen == 6: FrappeFormView {
         actions: root.frappe-form-actions;
+        can-duplicate: root.frappe-can-duplicate;
         x: root.shell-sidebar-collapsed ? 0px : 260px;
         y: 48px;
         width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px);

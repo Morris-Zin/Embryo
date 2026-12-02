@@ -156,6 +156,10 @@ def parse_step(raw: Any, index: int) -> dict[str, Any]:
         assertion = raw["assert"]
         if assertion not in ASSERTIONS:
             raise ScenarioError(f"{where}: unsupported assertion {assertion!r}")
+        if "timeout" in raw:
+            timeout = raw["timeout"]
+            if type(timeout) not in (int, float) or not 0 < timeout <= 60:
+                raise ScenarioError(f"{where}: timeout must be in (0, 60] seconds")
         if assertion not in {"server_state", "ssim_vs_web", "feedback_shown"} and "value" not in raw and assertion != "route_is":
             raise ScenarioError(f"{where}: assertion {assertion!r} missing value")
         if assertion == "route_is" and "route" not in raw and "value" not in raw:

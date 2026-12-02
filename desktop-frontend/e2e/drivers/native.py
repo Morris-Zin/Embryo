@@ -30,7 +30,9 @@ class Mcp:
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
         if self.session:
             headers["Mcp-Session-Id"] = self.session
-        with urlopen(Request(self.url, json.dumps(payload).encode(), headers), timeout=3) as response:
+        tool = params.get("name") if method == "tools/call" else None
+        timeout = 12 if tool in {"click_element", "dispatch_key_event"} else 3
+        with urlopen(Request(self.url, json.dumps(payload).encode(), headers), timeout=timeout) as response:
             self.session = response.headers.get("Mcp-Session-Id", self.session)
             body = response.read().decode()
             if notification:
@@ -364,6 +366,12 @@ class NativeDriver:
             self.click(self.find("Yes", "Button"))
             return
         if action_name in {"Duplicate", "Delete", "Print", "Reload", "Email", "Copy to Clipboard"}:
+            if action_name == "Print":
+                self.click(self.find("Print document", "Button"))
+                return
+            if action_name == "Duplicate" and self.control_shown("Duplicate"):
+                self.click(self.find("Duplicate", "Button"))
+                return
             self.click(self.find("Document actions", "Button"))
             self.click(self.find(re.escape(action_name)))
             return

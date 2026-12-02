@@ -7,7 +7,7 @@ use crate::runtime::services::alerts::show_alert;
 use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
 use khitmee_catalog::{CatalogIndex, CatalogItem};
 use khitmee_erp::{ErpClient, SaleItem};
-use slint::{ModelRc, SharedString, VecModel};
+use slint::{Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::env;
@@ -1583,6 +1583,44 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
     refresh_frappe_form_with_document(app, state, document_name, None);
 }
 
+fn load_dashboard_counts(
+    app: &AppWindow,
+    client: khitmee_erp::ErpClient,
+    doctype: String,
+    name: String,
+    links: &slint::ModelRc<FrappeDashboardLink>,
+) {
+    let queries: Vec<_> = links.iter()
+        .filter(|link| !link.report && !link.filter_field.is_empty())
+        .map(|link| (link.target.to_string(), link.filter_field.to_string()))
+        .collect();
+    if queries.is_empty() || name.is_empty() {
+        return;
+    }
+    let request_name = name.clone();
+    crate::runtime::spawn_erp(app.as_weak(), move || {
+        queries.into_iter().filter_map(|(target, field)| {
+            let filters = serde_json::json!([[target, field, "=", request_name]]);
+            let count = client.document_count_raw(&target, filters).ok()?;
+            (count > 0).then_some(((target, field), count))
+        }).collect::<std::collections::HashMap<_, _>>()
+    }, move |app, counts| {
+        if app.get_current_screen() != 6 || app.get_frappe_document_name().as_str() != name
+            || app.get_frappe_doctype_title().as_str() != doctype
+        {
+            return;
+        }
+        let links = app.get_frappe_dashboard_links();
+        for (index, mut link) in links.iter().enumerate() {
+            let key = (link.target.to_string(), link.filter_field.to_string());
+            if let Some(count) = counts.get(&key) {
+                link.text = format!("{} {count}", link.target).into();
+                links.set_row_data(index, link);
+            }
+        }
+    });
+}
+
 pub(crate) fn refresh_frappe_form_with_document(
     app: &AppWindow,
     state: &mut PilotState,
@@ -1705,9 +1743,7 @@ pub(crate) fn refresh_frappe_form_with_document(
         }
         actions.push("Reload".into());
     }
-    if can("can_create") {
-        actions.push("Duplicate".into());
-    }
+    app.set_frappe_can_duplicate(!is_unsaved_new && can("can_create"));
     actions.push("Copy to Clipboard".into());
     if !is_unsaved_new && docstatus != 1 && !frappe_boolish(meta.get("issingle")) && can("can_delete") {
         actions.push("Delete".into());
@@ -1993,7 +2029,6 @@ pub(crate) fn refresh_frappe_form_with_document(
             }
             let column_count = 3.0;
             let column_width = (content_width + 30.0) / column_count;
-            let document_name_value = document.get("name").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
             let mut row_groups: Vec<(String, Vec<(String, String)>, bool)> = Vec::new();
             if std::env::var("KHITMEE_DEBUG_DASHBOARD").is_ok() {
                 eprintln!("dashboard groups: {:?}", groups.iter().map(|(l,i,_)| (l.clone(), i.len())).collect::<Vec<_>>());
@@ -2015,10 +2050,7 @@ pub(crate) fn refresh_frappe_form_with_document(
                         let card_width = (column_width - 30.0).min(250.0);
                         let mut link_y = row_start_y + if label_empty { 8.0 } else { 31.0 };
                         for (target, fieldname) in items {
-                            let count = if transactional && !fieldname.is_empty() && !document_name_value.is_empty() {
-                                client.document_count_raw(&target, serde_json::json!([[target.clone(), fieldname, "=", document_name_value.clone()]])).unwrap_or(0)
-                            } else { 0 };
-                            let text = if count > 0 { format!("{target} {count}") } else { target.clone() };
+                            let text = target.clone();
                             let estimated_lines = ((text.chars().count() as f32 * 6.8) / (card_width - if transactional { 54.0 } else { 18.0 })).ceil().max(1.0);
                             let height = 20.0 + estimated_lines * 19.5;
                             dashboard_links.push(FrappeDashboardLink {
@@ -2054,10 +2086,7 @@ pub(crate) fn refresh_frappe_form_with_document(
                     let card_width = (column_width - 30.0).min(250.0);
                     let mut link_y = row_start_y + if label_empty { 8.0 } else { 31.0 };
                     for (target, fieldname) in items {
-                        let count = if transactional && !fieldname.is_empty() && !document_name_value.is_empty() {
-                            client.document_count_raw(&target, serde_json::json!([[target.clone(), fieldname, "=", document_name_value.clone()]])).unwrap_or(0)
-                        } else { 0 };
-                        let text = if count > 0 { format!("{target} {count}") } else { target.clone() };
+                        let text = target.clone();
                         let estimated_lines = ((text.chars().count() as f32 * 6.8) / (card_width - if transactional { 54.0 } else { 18.0 })).ceil().max(1.0);
                         let height = 20.0 + estimated_lines * 19.5;
                         dashboard_links.push(FrappeDashboardLink {
@@ -2490,7 +2519,9 @@ pub(crate) fn refresh_frappe_form_with_document(
     ));
     app.set_frappe_form_tabs(slint_model(tabs));
     app.set_frappe_dashboard_groups(slint_model(dashboard_groups));
-    app.set_frappe_dashboard_links(slint_model(dashboard_links));
+    let dashboard_links = slint_model(dashboard_links);
+    load_dashboard_counts(app, client, doctype.clone(), document_name.to_owned(), &dashboard_links);
+    app.set_frappe_dashboard_links(dashboard_links);
     app.set_frappe_heatmap_cells(slint_model(heatmap_cells));
     app.set_frappe_heatmap_months(slint_model(heatmap_months));
     app.set_frappe_heatmap_message(heatmap_message.into());
@@ -2535,6 +2566,7 @@ pub(crate) fn show_form_pick_document_empty_state(
     app.set_frappe_document_title(format!("Pick a {doctype}").into());
     app.set_frappe_document_name("".into());
     app.set_frappe_status_text("".into());
+    app.set_frappe_can_duplicate(false);
     app.set_frappe_form_actions(slint_model(Vec::<SharedString>::new()));
     app.set_frappe_banner_text("Open a document from the list, or create a new one.".into());
     app.set_frappe_show_submit_banner(false);

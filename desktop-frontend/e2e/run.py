@@ -113,7 +113,7 @@ def execute(driver, bench, scenario, context, target, directory, reference, time
                 )
                 row.update(status=status, expected=expected, actual=actual, **evidence)
             else:
-                passed, expected, actual = check_step(driver, bench, context, step, timeout)
+                passed, expected, actual = check_step(driver, bench, context, step, step.get("timeout", timeout))
                 row.update(status="PASS" if passed else "FAIL", expected=expected, actual=actual)
                 if not passed and verb == "route_is":
                     blocked = index
