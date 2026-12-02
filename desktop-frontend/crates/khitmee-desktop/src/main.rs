@@ -345,12 +345,19 @@ fn handle_forwarded_route(path: Option<String>) {
                 drop(desk);
                 app.invoke_shell_open_desk();
             }
-            Route::Print { ref doctype, ref name, ref format } => {
-                desk.views.print_preview.active_print_format.clone_from(format);
+            Route::Print { doctype, name, format } => {
                 let client = desk.workspace.client().cloned();
-                let _ = desk.views.open_print_preview(doctype, name, client.as_ref());
+                let _ = desk.views.open_print_preview(&doctype, &name, None);
+                let preview = &mut desk.views.print_preview;
+                if !format.is_empty() {
+                    preview.active_print_format = format;
+                }
+                if let Some(client) = client.as_ref() {
+                    let _ = preview.load_from_erp(client);
+                }
+                let format = preview.active_print_format.clone();
                 sync_views_to_ui(&app, &desk);
-                navigate_route(&app, &mut state, &mut desk, route);
+                navigate_route(&app, &mut state, &mut desk, Route::Print { doctype, name, format });
             }
             route => {
                 if let Some(target) = app_state::navigation_target_for_route(&route) {
