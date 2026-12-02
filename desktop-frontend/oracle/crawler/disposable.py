@@ -46,7 +46,7 @@ def permits_save(name, baseline, method, path, query, body):
     )
 
 
-def _valid_child_row(row, parent, baseline_columns):
+def _valid_child_row(row, parent, baseline_columns, baseline_row=None):
     if not isinstance(row, dict) or not set(row) <= CHILD_ROW_KEYS:
         return False
     fixed = {
@@ -64,7 +64,8 @@ def _valid_child_row(row, parent, baseline_columns):
     indicators = {"Blue", "Cyan", "Gray", "Green", "Light Blue", "Orange", "Pink", "Purple", "Red", "Yellow"}
     if row.get("indicator", "Gray") not in indicators:
         return False
-    if not re.fullmatch(r"[A-Za-z0-9_,.\[\]\" -]{0,200}", str(row.get("order", ""))):
+    baseline_order = baseline_row.get("order") if isinstance(baseline_row, dict) else None
+    if row.get("order") != baseline_order:
         return False
     allowed_columns = set(baseline_columns) | CONTROLLED_COLUMNS
     return row.get("column_name") in allowed_columns
@@ -87,13 +88,15 @@ def permits_kanban_save(name, baseline, method, path, query, body):
     }
     if any(doc.get(key) != value for key, value in fixed.items()):
         return False
-    baseline_columns = {row.get("column_name") for row in baseline.get("columns", [])
-                        if isinstance(row, dict)}
+    baseline_rows = {row.get("name"): row for row in baseline.get("columns", [])
+                     if isinstance(row, dict)}
+    baseline_columns = {row.get("column_name") for row in baseline_rows.values()}
     for key, value in doc.items():
         if key == "columns":
             if not isinstance(value, list) or len(value) > 6:
                 return False
-            if not all(_valid_child_row(row, name, baseline_columns) for row in value):
+            if not all(_valid_child_row(row, name, baseline_columns, baseline_rows.get(row.get("name")))
+                       for row in value):
                 return False
         elif key in fixed:
             continue
