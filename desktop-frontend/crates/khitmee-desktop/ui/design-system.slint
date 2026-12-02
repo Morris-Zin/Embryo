@@ -1,4 +1,7 @@
+import { DatePickerPopup, Date } from "std-widgets.slint";
 import { Design, Theme } from "theme.slint";
+
+export { Date }
 
 // Reusable ERPNext-native primitives. Styling belongs here or in theme.slint,
 // not in individual migration screens.
@@ -1209,3 +1212,216 @@ export component Table inherits Rectangle {
         vertical-alignment: center;
     }
 }
+
+component DSDateInput inherits Rectangle {
+    in-out property <string> text;
+    in-out property <Date> date;
+    in property <string> placeholder-text: "YYYY-MM-DD";
+    in property <string> accessible-name: "Date";
+    in property <bool> enabled: true;
+    out property <bool> has-focus: date-input.has-focus;
+    callback edited(string);
+    callback accepted(string);
+    callback date-selected(Date);
+
+    width: 180px;
+    height: Theme.control-height-md;
+    accessible-role: text-input;
+    accessible-label: root.accessible-name;
+    accessible-enabled: root.enabled;
+    accessible-value: root.text;
+
+    function format-date(value: Date) -> string {
+        "\{value.year}-\{value.month < 10 ? "0" : ""}\{value.month}-\{value.day < 10 ? "0" : ""}\{value.day}"
+    }
+
+    date-input := DSLineInput {
+        x: 0px;
+        y: 0px;
+        width: parent.width - Theme.control-height-md - Theme.spacing-1;
+        height: parent.height;
+        text <=> root.text;
+        placeholder-text: root.placeholder-text;
+        accessible-name: root.accessible-name;
+        enabled: root.enabled;
+        edited(value) => { root.edited(value); }
+        accepted(value) => { root.accepted(value); }
+    }
+    IconButton {
+        x: parent.width - Theme.control-height-md;
+        y: 0px;
+        icon: @image-url("icons/calendar.svg");
+        accessible-name: "Choose date";
+        enabled: root.enabled;
+        clicked => { picker.show(); }
+    }
+
+    picker := DatePickerPopup {
+        x: 0px;
+        y: root.height + Theme.spacing-1;
+        title: root.accessible-name;
+        date: root.date;
+        close-policy: close-on-click-outside;
+        accepted(value) => {
+            root.date = value;
+            root.text = root.format-date(value);
+            root.date-selected(value);
+            picker.close();
+        }
+        canceled => {
+            picker.close();
+        }
+    }
+}
+
+export { DSDateInput as DateInput }
+
+component DSLinkInput inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <[string]> options;
+    in property <string> placeholder-text: "Search";
+    in property <string> accessible-name: "Link";
+    in property <bool> enabled: true;
+    in-out property <int> active-index: 0;
+    in-out property <bool> open: false;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(string);
+    callback accepted(string);
+    callback selected(string);
+
+    width: 240px;
+    height: Theme.control-height-md;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.focus-ring : Theme.border;
+    background: root.enabled ? Theme.surface : Theme.surface-muted;
+    opacity: root.enabled ? 1.0 : 0.62;
+    forward-focus: input;
+    accessible-role: combobox;
+    accessible-label: root.accessible-name;
+    accessible-enabled: root.enabled;
+    accessible-value: root.text;
+    clip: false;
+
+    function choose(index: int) {
+        if (index >= 0 && index < root.options.length) {
+            input.text = root.options[index];
+            root.open = false;
+            root.selected(input.text);
+        }
+    }
+
+    input := TextInput {
+        x: Theme.spacing-3;
+        width: parent.width - Theme.spacing-3 * 2;
+        height: parent.height;
+        enabled: root.enabled;
+        color: root.enabled ? Theme.text : Theme.text-subtle;
+        selection-foreground-color: Theme.on-primary;
+        selection-background-color: Theme.primary;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-13;
+        vertical-alignment: center;
+        accessible-role: none;
+        edited => {
+            root.active-index = 0;
+            root.open = true;
+            root.edited(self.text);
+        }
+        accepted => {
+            if (root.open && root.options.length > 0) {
+                root.choose(root.active-index);
+            } else {
+                root.accepted(self.text);
+            }
+        }
+        key-pressed(event) => {
+            if (event.text == Key.DownArrow && root.options.length > 0) {
+                root.open = true;
+                root.active-index = root.active-index + 1 >= root.options.length ? 0 : root.active-index + 1;
+                accept
+            } else if (event.text == Key.UpArrow && root.options.length > 0) {
+                root.open = true;
+                root.active-index = root.active-index <= 0 ? root.options.length - 1 : root.active-index - 1;
+                accept
+            } else if (event.text == Key.Escape && root.open) {
+                root.open = false;
+                accept
+            } else {
+                reject
+            }
+        }
+    }
+    if root.text == "": Text {
+        x: Theme.spacing-3;
+        width: parent.width - Theme.spacing-3 * 2;
+        height: parent.height;
+        text: root.placeholder-text;
+        color: Theme.text-subtle;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-13;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+    Image {
+        x: parent.width - Theme.spacing-4 - 5px;
+        y: parent.height / 2 - 5px;
+        width: 12px;
+        height: 12px;
+        source: @image-url("icons/chevron-down.svg");
+        colorize: Theme.text-subtle;
+    }
+
+    if root.open && root.options.length > 0: Rectangle {
+        x: 0px;
+        y: parent.height + Theme.spacing-1;
+        width: parent.width;
+        height: (root.options.length < 5 ? root.options.length : 5) * 30px + Theme.spacing-2;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.surface;
+        clip: true;
+        z: 20;
+
+        Flickable {
+            width: parent.width;
+            height: parent.height;
+            content-height: root.options.length * 30px + Theme.spacing-2;
+            interactive: root.options.length > 5;
+
+            for item[index] in root.options: Rectangle {
+                x: Theme.spacing-1;
+                y: Theme.spacing-1 + index * 30px;
+                width: parent.width - Theme.spacing-2;
+                height: 28px;
+                border-radius: Theme.radius-sm;
+                background: index == root.active-index ? Theme.primary-soft : (option-touch.has-hover ? Theme.surface-hover : transparent);
+                accessible-role: list-item;
+                accessible-label: item;
+                accessible-item-selected: index == root.active-index;
+
+                option-touch := TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    mouse-cursor: pointer;
+                    clicked => { root.choose(index); }
+                }
+                Text {
+                    x: Theme.spacing-2;
+                    width: parent.width - Theme.spacing-4;
+                    height: parent.height;
+                    text: item;
+                    color: index == root.active-index ? Theme.primary : Theme.text;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-13;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}
+
+export { DSLinkInput as LinkInput }
