@@ -14,9 +14,11 @@ from tape import SAVEDOCS, Store, canonical_json, match_key, normalize_fixture_s
 
 
 ADD_COMMENT = "/api/method/frappe.desk.form.utils.add_comment"
+CANCEL = "/api/method/frappe.desk.form.save.cancel"
 DELETE_DOC = "/api/method/frappe.client.delete"
 
 LOGIN = "/api/method/login"
+GETDOC = "/api/method/frappe.desk.form.load.getdoc"
 REPLAY_PASSWORD = "oracle-tape-replay"
 SID = "oracle-tape-session"
 
@@ -41,7 +43,7 @@ class Replay:
         self.bootstrap_enabled = False
         self.active = {}
         self.reads = {}
-        self.saved_docs = {}
+        self.documents = {}
         self.comments = {}
         self.record_miss = record_miss
         self.extra = {
@@ -67,6 +69,8 @@ class Replay:
                 if "response" in row and not row.get("external"):
                     key = canonical_json(match_key(row["request"], self.fixture_id))
                     self.active[key].append(row["response"])
+                    if row["request"]["path"] == GETDOC and row["response"]["status"] == 200:
+                        self.remember_documents(self.store.read("http", row["response"]["body"]))
 
     def idle(self, seconds=0.18, timeout=2):
         deadline = time.monotonic() + timeout
@@ -96,12 +100,12 @@ class Replay:
                     self.reads[identity] = response
             elif is_read and identity in self.reads:
                 response, match = self.reads[identity], "repeated_read"
-            elif is_read and identity in self.extra:
-                response, match = self.extra[identity]["response"], "native_extra"
-            elif is_read and (document := self.saved_resource(key)) is not None:
+            elif is_read and (document := self.resource_document(key)) is not None:
                 result = 200, {"content-type": "application/json"}, canonical_json({"data": document})
                 self.log.append({"step": self.step, "request": key, "match": "write_readback"})
                 return result
+            elif is_read and identity in self.extra:
+                response, match = self.extra[identity]["response"], "native_extra"
             else:
                 match = "unmatched"
                 if is_read and self.record_miss is not None and wire is not None:
@@ -133,9 +137,8 @@ class Replay:
 
     def apply_write(self, key, body):
         path, args = key["path"], key["args"]
-        if path == SAVEDOCS:
-            for doc in json.loads(body).get("docs", []):
-                self.saved_docs[doc["doctype"], normalize_fixture_suffix(doc["name"], self.fixture_id)] = doc
+        if path in {SAVEDOCS, CANCEL}:
+            self.remember_documents(body)
         elif path == ADD_COMMENT:
             comment = json.loads(body).get("message")
             if isinstance(comment, dict):
@@ -143,10 +146,15 @@ class Replay:
         elif path == DELETE_DOC and args.get("doctype") == "Comment":
             self.comments[args["name"]] = None
 
+    def remember_documents(self, body):
+        # Web getdoc and form writes return the document in a docs envelope.
+        # Native fetches the same document through the resource endpoint.
+        for doc in json.loads(body).get("docs", []):
+            if doc.get("doctype") and doc.get("name") and not doc.get("__islocal"):
+                self.documents[doc["doctype"], normalize_fixture_suffix(doc["name"], self.fixture_id)] = doc
+
     def project_read(self, key, body):
         path, args = key["path"], key["args"]
-        if (document := self.saved_resource(key)) is not None:
-            return canonical_json({"data": document})
         if path == "/api/method/frappe.client.get_list" and args.get("doctype") == "Comment" and self.comments:
             filters = args.get("filters", {})
             if isinstance(filters, dict):
@@ -162,12 +170,12 @@ class Replay:
                 return canonical_json(items)
         return body
 
-    def saved_resource(self, key):
+    def resource_document(self, key):
         path = key["path"]
         if path.startswith("/api/resource/Comment/"):
             return self.comments.get(path.removeprefix("/api/resource/Comment/"))
         if path.startswith("/api/resource/"):
-            for (doctype, name), doc in self.saved_docs.items():
+            for (doctype, name), doc in self.documents.items():
                 if path == "/api/resource/" + quote(doctype, safe="") + "/" + name:
                     return doc
         return None

@@ -296,9 +296,9 @@ class ReplayTests(unittest.TestCase):
         scratch = self.enterContext(TemporaryDirectory())
         self.store = Store(Path(scratch))
 
-    def response(self, message):
+    def response(self, message=None, **payload):
         return {"status": 200, "headers": {"content-type": JSON},
-                "body": self.store.put("http", canonical_json({"message": message}))}
+                "body": self.store.put("http", canonical_json(payload or {"message": message}))}
 
     def test_native_client_reads_and_writes_sequence(self):
         read, write = "/api/resource/Item/X", "/api/method/frappe.desk.form.save.savedocs"
@@ -421,6 +421,23 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(replay.dispatch(add)[0], 200)
         self.assertEqual(json.loads(replay.dispatch(read)[2]), {"data": comment})
         self.assertEqual(replay.requests()[-1]["match"], "write_readback")
+
+    def test_form_resource_reads_follow_the_recorded_document_and_cancel(self):
+        read = request_key("GET", "/api/resource/Sales%20Order/ORDER-1")
+        getdoc = request_key("POST", "/api/method/frappe.desk.form.load.getdoc")
+        cancel = request_key("POST", "/api/method/frappe.desk.form.save.cancel")
+        submitted = {"doctype": "Sales Order", "name": "ORDER-1", "docstatus": 1}
+        cancelled = {**submitted, "docstatus": 2}
+        replay = Replay(self.store, {"bootstrap": [], "steps": [
+            {"traffic": [{"request": getdoc, "response": self.response(docs=[submitted])}]},
+            {"traffic": [{"request": cancel, "response": self.response(docs=[cancelled])}]},
+        ]})
+        replay.begin(0)
+        self.assertEqual(json.loads(replay.dispatch(read)[2]), {"data": submitted})
+        replay.begin(1)
+        self.assertEqual(json.loads(replay.dispatch(read)[2]), {"data": submitted})
+        self.assertEqual(replay.dispatch(cancel)[0], 200)
+        self.assertEqual(json.loads(replay.dispatch(read)[2]), {"data": cancelled})
 
     def test_savedocs_normalizes_the_wire_formats_without_masking_an_edit(self):
         path = "/api/method/frappe.desk.form.save.savedocs"

@@ -1,12 +1,13 @@
 """Record native-only reads using the disposable oracle session."""
 
+import json
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPCookieProcessor, HTTPRedirectHandler, Request, build_opener
 
 from bench import Bench, rate_limit_delay
-from tape import canonical_json, live_read, redact_text, response_body
+from tape import TRANSACTION_PREVIEW, canonical_json, live_read, redact_text, response_body
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -92,6 +93,15 @@ class NativeExtraRecorder:
         if fixture:
             target = substitute_fixture(target, fixture)
             body = substitute_fixture(body, fixture)
+        recorded_modified = None
+        if fixture and key["path"] == TRANSACTION_PREVIEW:
+            # Preview verifies the saved draft's revision. The disposable draft
+            # created for recording has the same inputs and a different revision.
+            payload = json.loads(body)
+            document = payload["document"]
+            recorded_modified = document.get("modified")
+            document["modified"] = self.bench.get(document["doctype"], document["name"])["modified"]
+            body = canonical_json(payload)
         request = Request(self.bench.url + target, body or None, headers, method=method)
         for attempt in range(6):
             try:
@@ -100,6 +110,10 @@ class NativeExtraRecorder:
                     contents = response.read()
                     if fixture:
                         contents = substitute_fixture(contents, fixture, reverse=True)
+                    if recorded_modified is not None:
+                        result = json.loads(contents)
+                        result["message"]["modified"] = recorded_modified
+                        contents = canonical_json(result)
                     return {
                         "status": response.status,
                         "headers": {"content-type": media},
