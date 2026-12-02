@@ -24,6 +24,12 @@ def capture_probe(oracle, target, corpus, control, action, element, perform, *, 
             page.wait_for_timeout(160)
         after = snapshot(page)
         calls = list(oracle.calls)
+    except Exception:
+        if oracle.calls:
+            print("  probe RPCs: " + ", ".join(
+                f"{call['path']} [{call['status']}]" for call in oracle.calls
+            ), flush=True)
+        raise
     finally:
         oracle.calls = None
         oracle.write_permission = None
