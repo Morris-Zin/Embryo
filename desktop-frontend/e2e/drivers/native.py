@@ -153,6 +153,7 @@ class NativeDriver:
         self.context = context
         self.viewport = viewport
         self.process = None
+        self.builder_heading = ""
 
     def close(self):
         if self.process is not None and self.process.poll() is None:
@@ -166,6 +167,9 @@ class NativeDriver:
         fixtures.add(self.context.get("document"))
         if launch["document"] and launch["document"] not in fixtures:
             raise ActionError("Native form launch requires a disposable fixture document")
+        self.builder_heading = (
+            f"Report: {launch['doctype']}" if launch["screen"] == "frappe-report" else ""
+        )
         for attempt in range(5):
             try:
                 self.launch(launch)
@@ -224,9 +228,18 @@ class NativeDriver:
         self.resize()
 
     def desk_ready(self):
-        tree = self.tree()
+        try:
+            tree = self.tree()
+        except TimeoutError:
+            return False
         buttons = {label(element) for element in tree if element.get("accessibleRole") == "Button"}
         if "Back" in buttons:
+            if self.builder_heading:
+                labels = {label(element) for element in tree}
+                error = next((text for text in labels if text.startswith("Failed to run report:")), None)
+                if error:
+                    raise ActionError(error)
+                return self.builder_heading in labels and "Running report..." not in labels
             return True
         if "Login" in buttons:
             for element in tree:
@@ -303,7 +316,7 @@ class NativeDriver:
     def click_breadcrumb(self, index):
         breadcrumb = self.breadcrumb()
         self.click(next(element for element in self.tree()
-                        if "WorkspaceBreadcrumb" in element_types(element)
+                        if element_types(element) & {"WorkspaceBreadcrumb", "AppShell::doctype-breadcrumb"}
                         and label(element) == breadcrumb[index]))
 
     def open_list_row(self, index=0, name=None):
@@ -438,7 +451,11 @@ class NativeDriver:
         if "Back to list" in labels:
             codes = [element.get("accessibleValue") for element in tree if label(element) == "Item Code"]
             code = next((code for code in codes if code), None)
-            if len(crumbs) >= 3:
+            doctype_crumb = next((element for element in tree
+                                  if "AppShell::doctype-breadcrumb" in element_types(element)), None)
+            if doctype_crumb is not None:
+                doctype, document = label(doctype_crumb), code or self.form_title(tree)
+            elif len(crumbs) >= 3:
                 doctype, document = crumbs[-2], crumbs[-1]
             elif crumbs:
                 doctype = crumbs[-1]
@@ -494,6 +511,13 @@ class NativeDriver:
 
     @staticmethod
     def shell_breadcrumb(tree):
+        identified = {
+            part: label(element) for element in tree
+            for part in element_types(element) & {"AppShell::doctype-breadcrumb", "AppShell::route-breadcrumb"}
+        }
+        if identified:
+            return [crumb for part in ("AppShell::doctype-breadcrumb", "AppShell::route-breadcrumb")
+                    for crumb in identified.get(part, "").split(" / ") if crumb]
         back = next((element for element in tree if label(element) == "Back"
                      and element.get("accessibleRole") == "Button"), None)
         if back is None:

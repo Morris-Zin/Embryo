@@ -430,6 +430,31 @@ class DriverTests(unittest.TestCase):
         ):
             self.assertEqual(native.route(), "/app/item/E2E-123")
 
+    def test_native_form_uses_identified_doctype_crumb_and_rendered_title(self):
+        native = NativeDriver(None, None, CONTEXT)
+        tree = [
+            {"accessibleLabel": "Back to list", "accessibleRole": "Button"},
+            {"accessibleLabel": "Item", "typeNamesAndIds": [{"id": "AppShell::doctype-breadcrumb"}]},
+            {"accessibleLabel": "E2E-123", "typeNamesAndIds": [{"id": "AppShell::route-breadcrumb"}]},
+            {"accessibleLabel": "E2E-123", "typeNamesAndIds": [{"id": "FrappeFormView::document-title"}]},
+        ]
+        with patch.object(native, "tree", return_value=tree):
+            self.assertEqual(native.route(), "/app/item/E2E-123")
+            self.assertEqual(native.title(), "E2E-123")
+            self.assertEqual(native.breadcrumb(), ["Item", "E2E-123"])
+
+    def test_native_report_builder_waits_for_loaded_report(self):
+        native = NativeDriver(None, None, CONTEXT)
+        native.builder_heading = "Report: Item"
+        tree = [
+            {"accessibleLabel": "Back", "accessibleRole": "Button"},
+            {"accessibleLabel": "Report: Item"},
+        ]
+        with patch.object(native, "tree", return_value=tree + [{"accessibleLabel": "Running report..."}]):
+            self.assertFalse(native.desk_ready())
+        with patch.object(native, "tree", return_value=tree):
+            self.assertTrue(native.desk_ready())
+
     def test_native_open_route_retries_rate_limited_sign_in_with_backoff(self):
         native = NativeDriver.__new__(NativeDriver)
         native.context = CONTEXT
