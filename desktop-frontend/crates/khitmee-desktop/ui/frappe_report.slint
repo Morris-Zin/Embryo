@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { Design } from "theme.slint";
 import { FrappeTokens, FrappeShell, FrappeNavItem, FrappeDockItem } from "frappe.slint";
 
@@ -304,61 +305,75 @@ export component FrappeReportPanel inherits Rectangle {
 
         // 1. Report Header Bar
         Rectangle {
-            height: 52px;
+            height: 60px;
             background: FrappeTokens.surface;
             border-width: 0px;
 
             HorizontalLayout {
                 padding-left: 16px;
                 padding-right: 16px;
-                padding-top: 10px;
-                padding-bottom: 10px;
+                padding-top: 8px;
+                padding-bottom: 8px;
                 spacing: 8px;
                 alignment: space-between;
 
-                HorizontalLayout {
-                    spacing: 10px;
+                VerticalLayout {
+                    spacing: 1px;
                     horizontal-stretch: 1;
-                    alignment: start;
 
                     Text {
-                        text: root.report-name;
-                        color: FrappeTokens.text-strong;
-                        font-family: Design.font-family;
-                        font-size: 16px;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-
-                    Rectangle {
-                        height: 22px;
-                        border-radius: 6px;
-                        background: FrappeTokens.control-bg;
-                        border-width: 1px;
-                        border-color: FrappeTokens.border;
-                        HorizontalLayout {
-                            padding-left: 8px;
-                            padding-right: 8px;
-                            Text {
-                                text: root.report-type;
-                                color: FrappeTokens.text;
-                                font-family: Design.font-family;
-                                font-size: 11px;
-                                font-weight: 500;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
-
-                    if root.meta-subtitle != "": Text {
-                        text: root.meta-subtitle;
+                        text: "Reports";
                         color: FrappeTokens.description-text;
                         font-family: Design.font-family;
-                        font-size: 12px;
-                        font-weight: 400;
-                        vertical-alignment: center;
+                        font-size: 10px;
+                        font-weight: 600;
                         overflow: elide;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        horizontal-stretch: 1;
+                        alignment: start;
+
+                        Text {
+                            text: root.report-name;
+                            color: FrappeTokens.text-strong;
+                            font-family: Design.font-family;
+                            font-size: 16px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        Rectangle {
+                            height: 22px;
+                            border-radius: 6px;
+                            background: FrappeTokens.control-bg;
+                            border-width: 1px;
+                            border-color: FrappeTokens.border;
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                Text {
+                                    text: root.report-type;
+                                    color: FrappeTokens.text;
+                                    font-family: Design.font-family;
+                                    font-size: 11px;
+                                    font-weight: 500;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        if root.meta-subtitle != "" && root.width > 980px: Text {
+                            text: root.meta-subtitle;
+                            color: FrappeTokens.description-text;
+                            font-family: Design.font-family;
+                            font-size: 12px;
+                            font-weight: 400;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
                     }
                 }
 
@@ -368,7 +383,7 @@ export component FrappeReportPanel inherits Rectangle {
                     alignment: end;
 
                     ReportActionButton {
-                        text: "Switch View";
+                        text: root.width > 1120px ? "Switch View" : "View";
                         clicked => { root.switch-view-clicked(); }
                     }
                     ReportActionButton {
@@ -763,31 +778,98 @@ export component FrappeReportPanel inherits Rectangle {
                     background: FrappeTokens.surface;
                     clip: true;
 
-                    if root.rows.length == 0 && !root.is-loading: Text {
-                        width: parent.width;
-                        height: parent.height;
-                        text: root.empty-message;
-                        color: FrappeTokens.description-text;
-                        font-family: Design.font-family;
-                        font-size: 14px;
-                        font-weight: 420;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                    if root.rows.length == 0 && !root.is-loading: Rectangle {
+                        x: max(16px, (parent.width - 380px) / 2);
+                        y: max(24px, (parent.height - 128px) / 2);
+                        width: min(380px, parent.width - 32px);
+                        height: 128px;
+                        border-radius: 12px;
+                        border-width: 1px;
+                        border-color: FrappeTokens.border;
+                        background: FrappeTokens.muted-bg;
+
+                        VerticalLayout {
+                            padding-left: 22px;
+                            padding-right: 22px;
+                            padding-top: 22px;
+                            padding-bottom: 20px;
+                            spacing: 7px;
+
+                            Text {
+                                text: root.empty-message;
+                                color: FrappeTokens.text-strong;
+                                font-family: Design.font-family;
+                                font-size: 14px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: "Adjust the report filters, then choose Run to refresh these results.";
+                                color: FrappeTokens.description-text;
+                                font-family: Design.font-family;
+                                font-size: 12px;
+                                font-weight: 420;
+                                horizontal-alignment: center;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: "Required filters are marked with *";
+                                color: FrappeTokens.placeholder;
+                                font-family: Design.font-family;
+                                font-size: 11px;
+                                font-weight: 400;
+                                horizontal-alignment: center;
+                                overflow: elide;
+                            }
+                        }
                     }
 
-                    if root.is-loading: Text {
-                        width: parent.width;
-                        height: parent.height;
-                        text: "Loading report data...";
-                        color: FrappeTokens.text;
-                        font-family: Design.font-family;
-                        font-size: 14px;
-                        font-weight: 500;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                    if root.is-loading: Rectangle {
+                        x: max(16px, (parent.width - 320px) / 2);
+                        y: max(24px, (parent.height - 92px) / 2);
+                        width: min(320px, parent.width - 32px);
+                        height: 92px;
+                        border-radius: 12px;
+                        border-width: 1px;
+                        border-color: FrappeTokens.border;
+                        background: FrappeTokens.surface;
+                        drop-shadow-blur: 12px;
+                        drop-shadow-color: #00000022;
+                        drop-shadow-offset-y: 3px;
+
+                        VerticalLayout {
+                            padding-left: 20px;
+                            padding-right: 20px;
+                            padding-top: 20px;
+                            padding-bottom: 18px;
+                            spacing: 7px;
+
+                            Text {
+                                text: "Running report...";
+                                color: FrappeTokens.text-strong;
+                                font-family: Design.font-family;
+                                font-size: 14px;
+                                font-weight: 650;
+                                horizontal-alignment: center;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: "Fetching rows and totals from ERPNext";
+                                color: FrappeTokens.description-text;
+                                font-family: Design.font-family;
+                                font-size: 12px;
+                                font-weight: 420;
+                                horizontal-alignment: center;
+                                overflow: elide;
+                            }
+                        }
                     }
 
-                    grid-scroll := Flickable {
+                    grid-scroll := ScrollView {
                         visible: root.rows.length > 0;
                         width: parent.width;
                         height: parent.height;
@@ -814,7 +896,7 @@ export component FrappeReportPanel inherits Rectangle {
                         }
 
                         // Aligned data cells with tree indentation & currency/number right-alignment.
-                        // First-column cells are rendered by the frozen overlay outside the Flickable.
+                        // First-column cells are rendered by the frozen overlay outside the ScrollView.
                         for cell in root.cells: Rectangle {
                             visible: cell.column-index != 0;
                             x: root.column-x(cell.column-index);
