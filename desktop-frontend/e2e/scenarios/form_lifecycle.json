@@ -12,12 +12,10 @@
     "control_shown Permanently Submit {order}?",
     "click_control Yes",
     {"assert": "server_state", "check": {"kind": "field", "doctype": "Sales Order", "document": "{order}", "field": "docstatus"}, "value": 1, "timeout": 60},
-    "open_route /app/sales-order/{order}",
     "click_action Cancel",
     "control_shown Permanently Cancel {order}?",
     "click_control Yes",
     {"assert": "server_state", "check": {"kind": "field", "doctype": "Sales Order", "document": "{order}", "field": "docstatus"}, "value": 2, "timeout": 60},
-    "open_route /app/sales-order/{order}",
     "click_action Amend",
     "feedback_shown Not Saved"
   ]

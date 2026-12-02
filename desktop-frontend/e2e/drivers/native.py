@@ -621,15 +621,17 @@ class NativeDriver:
             code = next((code for code in codes if code), None)
             doctype_crumb = next((element for element in tree
                                   if "AppShell::doctype-breadcrumb" in element_types(element)), None)
+            header = self.form_header(tree)
+            name = header.get("accessibleValue") if header else None
             if doctype_crumb is not None:
-                doctype, document = label(doctype_crumb), code or self.form_title(tree)
+                doctype, document = label(doctype_crumb), name or code or self.form_title(tree)
             elif len(crumbs) >= 3:
-                doctype, document = crumbs[-2], crumbs[-1]
+                doctype, document = crumbs[-2], name or crumbs[-1]
             elif crumbs:
                 doctype = crumbs[-1]
-                document = code or self.form_title(tree)
+                document = name or code or self.form_title(tree)
             else:
-                doctype, document = "Item", code or self.form_title(tree)
+                doctype, document = "Item", name or code or self.form_title(tree)
             document = document or code
             if document:
                 return f"/app/{desk_slug(doctype)}/{document}"
@@ -672,9 +674,13 @@ class NativeDriver:
         return " / ".join(self.shell_breadcrumb(tree))
 
     @staticmethod
-    def form_title(tree):
-        header = next((element for element in tree
-                       if "FrappeFormView::document-title" in element_types(element)), None)
+    def form_header(tree):
+        return next((element for element in tree
+                     if "FrappeFormView::document-title" in element_types(element)), None)
+
+    @classmethod
+    def form_title(cls, tree):
+        header = cls.form_header(tree)
         return label(header) if header else ""
 
     @staticmethod
