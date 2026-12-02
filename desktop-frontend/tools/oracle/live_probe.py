@@ -1,7 +1,9 @@
 """Launch an owned native process and run one authenticated Edge comparison."""
 
 import argparse
+import copy
 import json
+import os
 import re
 import subprocess
 import sys
@@ -17,7 +19,7 @@ from idle_gateway import observe_erp_requests
 
 def main() -> int:
 	parser = argparse.ArgumentParser()
-	parser.add_argument("mode", choices=("navigation", "perf", "idle"))
+	parser.add_argument("mode", choices=("navigation", "perf", "idle", "settings", "a11y"))
 	parser.add_argument("--out", required=True, type=Path)
 	parser.add_argument("--base-url", required=True)
 	parser.add_argument("--seconds", type=int, default=60)
@@ -51,6 +53,98 @@ def main() -> int:
 					output["native"].setdefault("network_error", "native uncached routes did not each make one successful document request")
 			args.out.write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
 		return status
+
+
+def _desk_cookie_header() -> str:
+	storage = os.environ.get("KHITMEE_VERIFY_EDGE_STORAGE")
+	if storage:
+		try:
+			cookies = json.loads(storage).get("cookies", [])
+		except json.JSONDecodeError:
+			cookies = []
+		for cookie in cookies:
+			if cookie.get("name") == "sid" and cookie.get("value") not in {"", "Guest"}:
+				return f"sid={cookie['value']}"
+	sid = os.environ.get("KHITMEE_VERIFY_SID")
+	if sid:
+		return f"sid={sid}"
+	raise RuntimeError("web oracle session cookie is missing for user settings probe")
+
+
+def _desk_json_request(base_url: str, method: str, data: dict | None = None):
+	import urllib.parse
+	import urllib.request
+
+	url = f"{base_url}/api/method/{method}"
+	headers = {"cookie": _desk_cookie_header()}
+	body = None
+	if data is not None:
+		body = urllib.parse.urlencode(data).encode("utf-8")
+		headers["content-type"] = "application/x-www-form-urlencoded"
+	request = urllib.request.Request(url, data=body, headers=headers)
+	with urllib.request.urlopen(request, timeout=15) as response:
+		payload = json.load(response)
+	if payload.get("exc"):
+		raise RuntimeError("user settings API returned an ERP exception")
+	return payload.get("message")
+
+
+def user_settings_get(base_url: str, doctype: str) -> dict:
+	import urllib.parse
+	import urllib.request
+
+	url = f"{base_url}/api/method/frappe.model.utils.user_settings.get?{urllib.parse.urlencode({'doctype': doctype})}"
+	request = urllib.request.Request(url, headers={"cookie": _desk_cookie_header()})
+	with urllib.request.urlopen(request, timeout=15) as response:
+		payload = json.load(response)
+	if payload.get("exc"):
+		raise RuntimeError("user settings get returned an ERP exception")
+	message = payload.get("message")
+	if isinstance(message, str):
+		try:
+			message = json.loads(message)
+		except json.JSONDecodeError:
+			message = {}
+	return copy.deepcopy(message) if isinstance(message, dict) else {}
+
+
+def user_settings_save(base_url: str, doctype: str, settings: dict) -> None:
+	_desk_json_request(
+		base_url,
+		"frappe.model.utils.user_settings.save",
+		{"doctype": doctype, "user_settings": json.dumps(settings, separators=(",", ":"))},
+	)
+
+
+def prepare_user_settings_probe(base_url: str) -> dict:
+	original = user_settings_get(base_url, "Sales Invoice")
+	seeded = copy.deepcopy(original)
+	list_settings = seeded.get("List") if isinstance(seeded.get("List"), dict) else {}
+	list_settings = copy.deepcopy(list_settings)
+	list_settings.update({
+		"sort_by": "posting_date",
+		"sort_order": "asc",
+		"filters": [],
+		"fields": list_settings.get("fields") or [
+			"`tabSales Invoice`.`name`",
+			"`tabSales Invoice`.`customer`",
+			"`tabSales Invoice`.`posting_date`",
+			"`tabSales Invoice`.`grand_total`",
+		],
+		"page_length": 20,
+	})
+	seeded["List"] = list_settings
+	user_settings_save(base_url, "Sales Invoice", seeded)
+	return {"original": original, "seeded": seeded}
+
+
+def restore_user_settings_probe(base_url: str, original: dict) -> dict:
+	try:
+		user_settings_save(base_url, "Sales Invoice", copy.deepcopy(original))
+		restored = user_settings_get(base_url, "Sales Invoice")
+		return {"restored_exactly": restored == original}
+	except Exception:
+		return {"restored_exactly": False}
 
 
 def collect_frames(stream, samples):
@@ -130,6 +224,9 @@ def run(args, native_url, frames):
 				"mode": args.mode, "port": port, "pid": process.pid, "output": str(args.out),
 				"python": sys.executable, "baseUrl": args.base_url, "seconds": args.seconds, "actions": actions,
 			}
+			settings_probe = prepare_user_settings_probe(args.base_url) if args.mode == "settings" else None
+			if settings_probe:
+				config["settingsSeeded"] = settings_probe["seeded"]
 			if args.mode == "perf":
 				sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "perf"))
 				from edge_job import EdgeJob
@@ -139,7 +236,12 @@ def run(args, native_url, frames):
 					with EdgeJob(profile, edge_port) as edge:
 						config.update(edgePort=edge_port, edgeJob=edge.name, nativeTrace=str(trace))
 						return run_driver(config, timeout=args.seconds + 180)
-			return run_driver(config, timeout=args.seconds + 180)
+			status = run_driver(config, timeout=args.seconds + 180)
+			if settings_probe and args.out.exists():
+				output = json.loads(args.out.read_text(encoding="utf-8"))
+				output["restore"] = restore_user_settings_probe(args.base_url, settings_probe["original"])
+				args.out.write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
+			return status
 		finally:
 			if process.poll() is None:
 				process.kill()
