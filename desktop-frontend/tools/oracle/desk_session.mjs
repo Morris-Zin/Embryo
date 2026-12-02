@@ -193,10 +193,13 @@ export async function openCaptureRoute(page, baseUrl, route) {
   } else {
     await page.locator('.standard-sidebar-item:visible').first().waitFor({ timeout: 10000 });
     if (route === '/app/home') {
-      await page.getByText('Sales Invoiced', { exact: true }).first().waitFor({ timeout: 15000 });
+      const displayedData = async () => {
+        await page.getByText('Sales Invoiced', { exact: true }).first().waitFor({ timeout: 15000 });
+        await page.getByText('Loading...', { exact: true }).first().waitFor({ state: 'hidden', timeout: 15000 });
+      };
       await Promise.race([
-        page.getByText('Loading...', { exact: true }).first().waitFor({ state: 'hidden', timeout: 15000 }),
-        page.locator('.modal.show:visible, .msgprint:visible').first().waitFor({ timeout: 15000 }),
+        displayedData(),
+        page.locator(deskDialogs).first().waitFor({ timeout: 30000 }),
       ]);
     }
   }
