@@ -177,10 +177,20 @@ def observe_grid_fixture(oracle, corpus, navigate):
             {"kind": "button", "control_type": "button", "role": "button", "label": "Add row"},
             lambda: page.locator(grid + " .grid-add-row:visible").first.click(),
         )
+        def fill_added_row():
+            editors = page.locator(grid + ' [data-fieldname="column_name"] input:visible')
+            try:
+                added = editors.nth(before_count)
+                added.fill("e2e-crawler-row", timeout=1500)
+                added.press("Tab")
+            except Exception:
+                page.keyboard.type("e2e-crawler-row")
+                page.keyboard.press("Tab")
+
         capture_probe(
             oracle, target, corpus, "Data", "edit",
             {"kind": "field", "control_type": "Data", "role": "input", "fieldname": "column_name"},
-            lambda: (page.keyboard.type("e2e-crawler-row"), page.keyboard.press("Tab")),
+            fill_added_row,
         )
         columns = grid_columns(page)
         if len(columns) != before_count + 1 or "e2e-crawler-row" not in columns:
