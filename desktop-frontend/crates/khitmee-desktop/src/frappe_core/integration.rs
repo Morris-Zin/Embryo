@@ -1,6 +1,8 @@
 // Khitmee Desktop native Frappe rendering engine.
 #![allow(dead_code)]
 
+mod desk_services;
+
 use crate::frappe_core::{
     active_frappe_doctype, live_erp_client, refresh_frappe_form, refresh_frappe_tree,
     prepare_frappe_browser, show_form_pick_document_empty_state, slint_model, PilotState,
@@ -414,6 +416,7 @@ pub(crate) fn navigate_route(
             desk.router.can_go_forward(),
         )
     };
+    desk_services::record_recent_route(desk, current.clone());
     apply_router_route(app, &current, can_go_back, can_go_forward);
     app.set_frappe_active_workspace(state.frappe_active_workspace.clone().into());
     sync_route_sidebar(app, desk);
@@ -609,6 +612,7 @@ pub(crate) fn navigate_router_history(
         desk.router.can_go_forward(),
     );
     restore_route_context(app, state, desk, &route);
+    desk_services::record_recent_route(desk, route);
     app.set_frappe_active_workspace(state.frappe_active_workspace.clone().into());
     sync_route_sidebar(app, desk);
     true
@@ -794,16 +798,20 @@ fn force_session_expired(
     state: &Rc<RefCell<PilotState>>,
     desk: &Rc<RefCell<FullDeskControllers>>,
 ) {
+    crate::runtime::services::notifications::stop(app);
     {
         let mut desk_ref = desk.borrow_mut();
+        desk_ref.workspace_generation.bump();
         desk_ref
             .workspace
             .expire_local_session("Session expired, please sign in again");
         sync_login_to_ui(app, &desk_ref);
         sync_workspace_to_ui(app, &desk_ref);
+        sync_awesomebar_to_ui(app, &desk_ref);
     }
     let mut state_ref = state.borrow_mut();
     state_ref.erp_client = None;
+    state_ref.frappe_boot = None;
     let mut desk_ref = desk.borrow_mut();
     navigate_route(app, &mut state_ref, &mut desk_ref, Route::Login);
 }
@@ -871,9 +879,8 @@ fn handle_workspace_async_message(
                 }
                 let result = match result {
                     Ok((items, boot)) => {
-                        if let Some(boot) = boot {
-                            state.borrow_mut().frappe_boot = Some(boot);
-                        }
+                        desk_services::install_boot(app, &mut desk_ref, boot.as_ref());
+                        state.borrow_mut().frappe_boot = boot;
                         Ok(items)
                     }
                     Err(err) => {
@@ -926,7 +933,10 @@ fn handle_workspace_async_message(
                     }
                 };
                 if !expired {
-                    let _ = desk_ref.workspace.finish_select_workspace(result);
+                    if desk_ref.workspace.finish_select_workspace(result).is_ok() {
+                        let workspace = desk_ref.workspace.workspace.active_workspace.clone();
+                        desk_services::record_recent_route(&mut desk_ref, Route::Home { workspace });
+                    }
                     sync_workspace_to_ui(app, &desk_ref);
                     sync_awesomebar_to_ui(app, &desk_ref);
                 }
@@ -1096,9 +1106,9 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
 }
 
 pub fn sync_awesomebar_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
-    app.set_awesomebar_open(desk.workspace.awesomebar.open);
     app.set_awesomebar_query(desk.workspace.awesomebar.query.clone().into());
     app.set_awesomebar_searching(desk.workspace.awesomebar.searching);
+    app.set_awesomebar_global_mode(desk.workspace.awesomebar.global_mode);
     app.set_awesomebar_selected_index(desk.workspace.awesomebar.selected_index as i32);
     app.set_awesomebar_items(slint_model(
         desk.workspace
@@ -1115,6 +1125,7 @@ pub fn sync_awesomebar_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
             })
             .collect(),
     ));
+    app.set_awesomebar_open(desk.workspace.awesomebar.open);
 }
 
 pub fn sync_report_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
@@ -1941,6 +1952,7 @@ pub fn bind_full_desk_callbacks(
     state: &Rc<RefCell<PilotState>>,
     desk: &Rc<RefCell<FullDeskControllers>>,
 ) {
+    desk_services::bind(app, state, desk);
     app.on_shell_navigate_back({
         let app = app.as_weak();
         let state = state.clone();
@@ -2236,11 +2248,15 @@ pub fn bind_full_desk_callbacks(
         let desk = desk.clone();
         move || {
             let app = app.unwrap();
+            crate::runtime::services::notifications::stop(&app);
             let mut desk_ref = desk.borrow_mut();
+            desk_ref.workspace_generation.bump();
             let _ = desk_ref.workspace.logout();
-            state.borrow_mut().erp_client = None;
             sync_login_to_ui(&app, &desk_ref);
+            sync_awesomebar_to_ui(&app, &desk_ref);
             let mut state_ref = state.borrow_mut();
+            state_ref.erp_client = None;
+            state_ref.frappe_boot = None;
             navigate_route(&app, &mut state_ref, &mut desk_ref, Route::Login);
         }
     });
@@ -2335,77 +2351,6 @@ pub fn bind_full_desk_callbacks(
             dispatch_navigation_target(&app, &mut state_ref, &mut desk_ref, target);
         }
     });
-    app.on_awesomebar_open_requested({
-        let app = app.as_weak();
-        let desk = desk.clone();
-        move || {
-            let app = app.unwrap();
-            let mut desk_ref = desk.borrow_mut();
-            desk_ref.workspace.open_awesomebar();
-            sync_awesomebar_to_ui(&app, &desk_ref);
-        }
-    });
-    app.on_awesomebar_close_requested({
-        let app = app.as_weak();
-        let desk = desk.clone();
-        move || {
-            let app = app.unwrap();
-            let mut desk_ref = desk.borrow_mut();
-            desk_ref.workspace.close_awesomebar();
-            sync_awesomebar_to_ui(&app, &desk_ref);
-        }
-    });
-    app.on_awesomebar_query_edited({
-        let app = app.as_weak();
-        let desk = desk.clone();
-        move |query| {
-            let app = app.unwrap();
-            let mut desk_ref = desk.borrow_mut();
-            let _ = desk_ref.workspace.query_awesomebar(query.as_str());
-            sync_awesomebar_to_ui(&app, &desk_ref);
-        }
-    });
-    app.on_awesomebar_move_selection({
-        let app = app.as_weak();
-        let desk = desk.clone();
-        move |delta| {
-            let app = app.unwrap();
-            let mut desk_ref = desk.borrow_mut();
-            desk_ref.workspace.move_awesomebar_selection(delta);
-            sync_awesomebar_to_ui(&app, &desk_ref);
-        }
-    });
-    app.on_awesomebar_activate_selected({
-        let app = app.as_weak();
-        let state = state.clone();
-        let desk = desk.clone();
-        move || {
-            let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            if let Some(target) = desk_ref.workspace.activate_awesomebar(None) {
-                sync_awesomebar_to_ui(&app, &desk_ref);
-                dispatch_navigation_target(&app, &mut state_ref, &mut desk_ref, target);
-            }
-        }
-    });
-    app.on_awesomebar_item_activated({
-        let app = app.as_weak();
-        let state = state.clone();
-        let desk = desk.clone();
-        move |idx| {
-            let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            if idx >= 0 {
-                if let Some(target) = desk_ref.workspace.activate_awesomebar(Some(idx as usize)) {
-                    sync_awesomebar_to_ui(&app, &desk_ref);
-                    dispatch_navigation_target(&app, &mut state_ref, &mut desk_ref, target);
-                }
-            }
-        }
-    });
-
     // --- Shard 2: Reports ---
     app.on_report_refresh_clicked({
         let app = app.as_weak();
