@@ -16,7 +16,7 @@ from impact import APP, select_scenarios
 from record import LONG_ORACLE_REQUEST_MS, Traffic, optimized_png, prepare_fixture, retry_busy_request
 from ratchet import compare
 from replay import SCENARIO_DIRS, load_scenarios, request_diff, scenario_archetype
-from native_extra import NativeExtraRecorder
+from native_extra import NativeExtraRecorder, substitute_fixture
 from replay_server import Replay, serve
 from tape import Store, canonical_json, live_read, match_key, read_request, request_key, response_body
 
@@ -381,6 +381,19 @@ class ReplayTests(unittest.TestCase):
                           canonical_json({"key": "Company"}), JSON)
         recorder = self.make_error_recorder(500, b'{"exc_type":"InternalError"}')
         self.assertIsNone(recorder.fetch(key, "POST", key["path"], canonical_json({"key": "Company"}), JSON, None))
+
+    def test_native_extra_substitutes_nested_fixture_names_longest_first(self):
+        fixture = (
+            ("E2E-aaaaaaaaaaaa", "E2E-bbbbbbbbbbbb"),
+            ("e2e-aaaaaaaaaaaa", "e2e-bbbbbbbbbbbb"),
+            ("e2e-aaaaaaaaaaaa-00001", "e2e-bbbbbbbbbbbb-00001"),
+        )
+        target = "/api/resource/Sales%20Order/e2e-aaaaaaaaaaaa-00001"
+        self.assertEqual(substitute_fixture(target, fixture),
+                         "/api/resource/Sales%20Order/e2e-bbbbbbbbbbbb-00001")
+        body = b'{"name":"e2e-bbbbbbbbbbbb-00001","customer":"e2e-bbbbbbbbbbbb"}'
+        self.assertEqual(substitute_fixture(body, fixture, reverse=True),
+                         b'{"name":"e2e-aaaaaaaaaaaa-00001","customer":"e2e-aaaaaaaaaaaa"}')
 
     def test_a_web_read_can_arrive_later_on_native_without_looking_ahead(self):
         read = request_key("POST", "/api/method/frappe.desk.form.load.getdoc")
