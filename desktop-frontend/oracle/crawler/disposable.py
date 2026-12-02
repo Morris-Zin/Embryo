@@ -64,8 +64,10 @@ def _valid_child_row(row, parent, baseline_columns, baseline_row=None):
     indicators = {"Blue", "Cyan", "Gray", "Green", "Light Blue", "Orange", "Pink", "Purple", "Red", "Yellow"}
     if row.get("indicator", "Gray") not in indicators:
         return False
-    baseline_order = baseline_row.get("order") if isinstance(baseline_row, dict) else None
-    if row.get("order") != baseline_order:
+    if isinstance(baseline_row, dict):
+        if row.get("order") != baseline_row.get("order"):
+            return False
+    elif row.get("order") not in (None, "", "[]"):
         return False
     allowed_columns = set(baseline_columns) | CONTROLLED_COLUMNS
     return row.get("column_name") in allowed_columns

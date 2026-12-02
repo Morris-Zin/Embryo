@@ -74,6 +74,9 @@ class SafetyTests(unittest.TestCase):
                           {**row, "name": "newrow1", "idx": 2, "column_name": "e2e-crawler-row"}]
         body = {"action": "Save", "doc": doc}
         self.assertTrue(permits_kanban_save(name, baseline, "POST", SAVE_RPC, {}, body))
+        new_row = {**row, "name": "newrow2", "idx": 2, "column_name": "e2e-crawler-row", "order": ""}
+        self.assertTrue(permits_kanban_save(name, baseline, "POST", SAVE_RPC, {},
+                                            {**body, "doc": {**doc, "columns": [row, new_row]}}))
         for column in ("", "status'); DROP TABLE", "Unexpected"):
             changed = {**doc, "columns": [{**row, "column_name": column}]}
             self.assertFalse(permits_kanban_save(name, baseline, "POST", SAVE_RPC, {},
