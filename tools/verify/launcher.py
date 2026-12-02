@@ -12,8 +12,12 @@ import sys
 import tempfile
 import time
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +48,8 @@ TOOLS_DIR = VERIFY_DIR.parent
 REPO_ROOT = TOOLS_DIR.parent
 FIXTURES_DIR = VERIFY_DIR / "fixtures"
 DEFAULT_TIMEOUT_S = 120.0
+_ALWAYS_OFFLINE_PACKS = frozenset({"verify.packs.toyledger", "verify.packs.kernelself"})
+_ISOLATE_WORKER_STORAGE = ContextVar("verify_isolate_worker_storage", default=False)
 
 
 @dataclass(frozen=True)
@@ -374,26 +380,33 @@ def _coerce_output(value: Any) -> str:
 
 def _run_worker_process(entrypoint: Path, arguments: list[str], timeout_s: float) -> _ProcessOutcome:
 	command = [sys.executable, str(entrypoint), *arguments]
-	try:
-		completed = subprocess.run(
-			command,
-			cwd=REPO_ROOT,
-			env=_subprocess_env(),
-			stdin=subprocess.DEVNULL,
-			capture_output=True,
-			text=True,
-			encoding="utf-8",
-			errors="replace",
-			timeout=timeout_s,
-			check=False,
-		)
-	except subprocess.TimeoutExpired as exc:
-		return _ProcessOutcome(
-			returncode=None,
-			timed_out=True,
-			stdout=_coerce_output(exc.stdout),
-			stderr=_coerce_output(exc.stderr),
-		)
+	env = _subprocess_env()
+	with ExitStack() as storage:
+		if _ISOLATE_WORKER_STORAGE.get():
+			# Hypothesis also writes its source constants with database=None.
+			directory = storage.enter_context(tempfile.TemporaryDirectory(prefix="verify-worker-storage-"))
+			env["HYPOTHESIS_STORAGE_DIRECTORY"] = directory
+			env["PYTHONDONTWRITEBYTECODE"] = "1"
+		try:
+			completed = subprocess.run(
+				command,
+				cwd=REPO_ROOT,
+				env=env,
+				stdin=subprocess.DEVNULL,
+				capture_output=True,
+				text=True,
+				encoding="utf-8",
+				errors="replace",
+				timeout=timeout_s,
+				check=False,
+			)
+		except subprocess.TimeoutExpired as exc:
+			return _ProcessOutcome(
+				returncode=None,
+				timed_out=True,
+				stdout=_coerce_output(exc.stdout),
+				stderr=_coerce_output(exc.stderr),
+			)
 	return _ProcessOutcome(completed.returncode, False, completed.stdout, completed.stderr)
 
 
@@ -750,6 +763,22 @@ def _manifest_digest_or_error(manifest_digest: str | None) -> tuple[str | None, 
 		return None, (str(exc),)
 
 
+def _isolated_offline_workers(
+	packs: tuple[str, ...],
+	tier: Tier,
+	*,
+	candidate_packs: tuple[str, ...],
+	budget_s: float | None,
+	timeout_s: float | None,
+) -> bool:
+	if candidate_packs or budget_s is not None or timeout_s is not None or not packs:
+		return False
+	erpnext_offline = tier is Tier.EDIT and not os.environ.get("KHITMEE_VERIFY_BENCH_SITE")
+	return all(
+		pack in _ALWAYS_OFFLINE_PACKS or (erpnext_offline and pack == "verify.packs.erpnext")
+		for pack in packs
+	)
+
 
 def run_verification(
 	*,
@@ -761,6 +790,7 @@ def run_verification(
 	seed: int = 0,
 	budget_s: float | None = None,
 	timeout_s: float | None = None,
+	serial: bool = False,
 	repository: str | None = None,
 	run_id: str | None = None,
 	pr: int | None = None,
@@ -772,7 +802,7 @@ def run_verification(
 	review_identity: str | None = None,
 	parent_pins: tuple[str, ...] = (),
 ) -> tuple[RunVerdict, float]:
-	"""Run the trusted launcher's subprocess workflow and return its verdict."""
+	"""Run the launcher subprocesses, with optional serial scheduling for offline packs."""
 	start = time.monotonic()
 	tier = Tier(tier)
 	label = candidate_label if candidate_label is not None else (f"pr{pr}" if pr is not None else "candidate")
@@ -785,7 +815,10 @@ def run_verification(
 	actual_manifest_digest, manifest_errors = _manifest_digest_or_error(manifest_digest)
 	kernel_errors.extend(manifest_errors)
 	if not kernel_errors:
-		with tempfile.TemporaryDirectory(prefix="verify-committed-fixtures-") as fixture_directory:
+		with (
+			tempfile.TemporaryDirectory(prefix="verify-committed-fixtures-") as fixture_directory,
+			ExitStack() as workers,
+		):
 			fixtures_dir = Path(fixture_directory)
 			try:
 				pinned_ids = _pinned_law_ids(packs, tier)
@@ -795,6 +828,16 @@ def run_verification(
 				kernel_errors.append(str(exc))
 
 			if not kernel_errors:
+				canary_errors = partial(_canary_errors, packs, tier, seed, budget_s=budget_s, timeout_s=timeout_s)
+				if _isolated_offline_workers(
+					packs, tier, candidate_packs=candidate_packs, budget_s=budget_s, timeout_s=timeout_s,
+				):
+					workers.callback(_ISOLATE_WORKER_STORAGE.reset, _ISOLATE_WORKER_STORAGE.set(True))
+					process_cpu_count = getattr(os, "process_cpu_count", os.cpu_count)
+					if not serial and (process_cpu_count() or 1) > 1:
+						# Each supervisor still waits for its own independent worker artifacts.
+						supervisor = workers.enter_context(ThreadPoolExecutor(max_workers=1))
+						canary_errors = supervisor.submit(copy_context().run, canary_errors).result
 				required_ids, base_law_ids, base_results = _run_base_judge(
 					packs,
 					tier,
@@ -825,7 +868,7 @@ def run_verification(
 				)
 				if duplicates:
 					kernel_errors.append(f"duplicate candidate result ids: {', '.join(duplicates)}")
-				kernel_errors.extend(_canary_errors(packs, tier, seed, budget_s=budget_s, timeout_s=timeout_s))
+				kernel_errors.extend(canary_errors())
 
 	binding = Binding(
 		repository=repository,
