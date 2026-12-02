@@ -185,8 +185,9 @@ def observe(oracle, target, state, corpus, stable_pages, limit, playwright_error
             if source and destination:
                 corpus.add_scenario(target, destination, element, source=source)
             return
-        else:
-            state = after
+        if target.desk[-1] == "@new" and not reached(target, after):
+            return
+        state = after
         if getattr(oracle, "cooldown", False):
             raise CrawlError("Server requested a longer cooldown during the crawl")
 
