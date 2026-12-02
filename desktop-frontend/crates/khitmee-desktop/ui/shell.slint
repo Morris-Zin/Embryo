@@ -133,7 +133,7 @@ export component AppShell inherits FocusScope {
                 for item[index] in root.sidebar-items: DeskSidebarItem {
                     x: 8px;
                     y: 4px + index * 30px;
-                    width: parent.width - 16px;
+                    width: root.sidebar-width - 16px;
                     height: 28px;
                     dark: Theme.dark;
                     visual-state: item.active ? "checked" : row-touch.has-hover ? "hover" : "default";
