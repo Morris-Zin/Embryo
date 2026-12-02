@@ -1139,7 +1139,7 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         return;
     }
     app.set_frappe_doctype_title(doctype.clone().into());
-    app.set_frappe_active_view("List".into());
+    app.set_frappe_active_view("list".into());
     if screen == 7 {
         app.set_frappe_tree_title(format!("{doctype} Tree").into());
     }
