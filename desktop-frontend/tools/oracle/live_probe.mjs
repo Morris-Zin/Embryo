@@ -9,6 +9,7 @@ import { authenticate, chromium, deskRoute, openCaptureRoute, openIdleHome, seri
 import { invoiceListLink, invoiceRowLink, matchingInvoices, nativeAction, nativeObservation, openNativeHome, webAction, webObservation } from './navigation.mjs';
 import { connectSlint, eventually, requireElement } from './slint_session.mjs';
 import { installWebRouteTiming, nativeRouteTiming, webRouteTiming } from '../perf/route_timing.mjs';
+import { a11yProbe, settingsProbe } from './settings_a11y_probe.mjs';
 
 const exec = promisify(execFile);
 const counterScript = fileURLToPath(new URL('../perf/process_evidence.py', import.meta.url));
@@ -387,6 +388,8 @@ async function main() {
     if (config.mode === 'idle') result = await idle(config, slint, page, nativeSample, edgeSample);
     else if (config.mode === 'navigation') result = await navigation(config, slint, page);
     else if (config.mode === 'perf') result = await perf(config, slint, page, edge, nativeSample, edgeSample);
+    else if (config.mode === 'settings') result = await settingsProbe(config, slint, page);
+    else if (config.mode === 'a11y') result = await a11yProbe(config, slint, page);
     else throw new Error('unknown live probe mode');
     if (config.mode === 'idle') Object.assign(result.web, idleReference);
     await fs.writeFile(config.output, JSON.stringify(result, null, 2) + '\n');

@@ -3,6 +3,8 @@
 from verify.kernel.registry import Registry
 from verify.packs.desktop import laws as _laws
 from verify.packs.desktop.worlds import (
+	FakeA11yUnlabeledWorld,
+	FakeA11yUnreachableWorld,
 	FakeCrawlerCoverageGapWorld,
 	FakeDataRegressionWorld,
 	FakeDesktopPairWorld,
@@ -12,6 +14,7 @@ from verify.packs.desktop.worlds import (
 	FakeNavUnsupportedWorld,
 	FakePerfRegressionWorld,
 	FakeRouteRegressionWorld,
+	FakeUserSettingsLostWorld,
 	FakeVisualRegressionWorld,
 	LiveDesktopPairWorld,
 )
@@ -28,5 +31,8 @@ def register(registry: Registry) -> None:
 	registry.register_world("desktop.fake.nav_unsupported", FakeNavUnsupportedWorld)
 	registry.register_world("desktop.fake.e2e_red_cell", FakeE2EMatrixRedCellWorld)
 	registry.register_world("desktop.fake.crawler_gap", FakeCrawlerCoverageGapWorld)
+	registry.register_world("desktop.fake.settings_lost", FakeUserSettingsLostWorld)
+	registry.register_world("desktop.fake.a11y_unlabeled", FakeA11yUnlabeledWorld)
+	registry.register_world("desktop.fake.a11y_unreachable", FakeA11yUnreachableWorld)
 	registry.register_world("desktop.live", LiveDesktopPairWorld)
 	_laws.register(registry)
