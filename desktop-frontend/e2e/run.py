@@ -14,7 +14,7 @@ from uuid import uuid4
 from bench import Bench, Credentials
 from drivers import SetupError, canonical_route, until
 from drivers.native import NativeDriver
-from drivers.web import WebDriver
+from drivers.web import WebSession, storage_state_from_bench
 from scenario import interpolate, load_scenarios
 from visual import capture_header, compare
 
@@ -298,24 +298,39 @@ def main(argv=None):
         print(f"Bench setup blocked: {error}\n{directory / 'report.md'}")
         return 2
 
+    web_session = None
+    if "web" in targets:
+        try:
+            web_session = WebSession(storage_state_from_bench(credentials, bench), args.headed)
+        except Exception as error:
+            reports = {name: {target: {"status": "BLOCKED", "setup_error": str(error), "steps": []}
+                              for target in targets} for name in names}
+            write_report(directory, reports, metadata)
+            print(f"Web setup blocked: {error}\n{directory / 'report.md'}")
+            return 2
+
     factories = {
-        "web": lambda context: WebDriver(credentials, context, VIEWPORT, args.headed),
+        "web": lambda context: web_session.driver(credentials, context, VIEWPORT),
         "native": lambda context: NativeDriver(credentials, args.native_exe.resolve(), context, VIEWPORT),
     }
-    for name in names:
-        nonce = uuid4().hex[:12]
-        context = {
-            "run": f"{run}-{nonce[:6]}", "document": f"E2E-{nonce}",
-            "original": "Disposable desktop E2E baseline", "comment": f"e2e-{run}-{nonce}",
-        }
-        reports[name] = {}
-        reference = {}
-        for target in targets:
-            outcome = run_target(factories[target], bench, scenarios[name], context, target,
-                                 directory / name / target, reference)
-            reports[name][target] = outcome
-            print(f"{name:22} {target:6} {outcome['status']}", flush=True)
-        write_report(directory, reports, metadata)
+    try:
+        for name in names:
+            nonce = uuid4().hex[:12]
+            context = {
+                "run": f"{run}-{nonce[:6]}", "document": f"E2E-{nonce}",
+                "original": "Disposable desktop E2E baseline", "comment": f"e2e-{run}-{nonce}",
+            }
+            reports[name] = {}
+            reference = {}
+            for target in targets:
+                outcome = run_target(factories[target], bench, scenarios[name], context, target,
+                                     directory / name / target, reference)
+                reports[name][target] = outcome
+                print(f"{name:22} {target:6} {outcome['status']}", flush=True)
+            write_report(directory, reports, metadata)
+    finally:
+        if web_session is not None:
+            web_session.close()
     print(directory / "report.md")
     statuses = {outcome["status"] for row in reports.values() for outcome in row.values()}
     return 2 if "BLOCKED" in statuses else int("FAIL" in statuses)

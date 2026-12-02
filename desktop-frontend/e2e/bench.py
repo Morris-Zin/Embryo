@@ -51,10 +51,23 @@ class BenchError(RuntimeError):
         super().__init__(f"{method} {path}: HTTP {status}" + (f" ({reason})" if reason else ""))
 
 
+def rate_limit_delay(error, attempt, *, login=False):
+    retry_after = error.headers.get("Retry-After") if error.headers else None
+    if retry_after:
+        try:
+            return min(float(retry_after), 20.0)
+        except ValueError:
+            pass
+    if login:
+        return min(2.0 ** attempt, 15.0)
+    return min(0.25 * (attempt + 1), 1.5)
+
+
 class Bench:
     def __init__(self, credentials: Credentials):
         self.url = credentials.url
-        self.session = build_opener(HTTPCookieProcessor(CookieJar()))
+        self.cookie_jar = CookieJar()
+        self.session = build_opener(HTTPCookieProcessor(self.cookie_jar))
         self.csrf = None
         self.item_defaults = None
         self.request(
@@ -79,15 +92,17 @@ class Bench:
         url = self.url + path + ("?" + urlencode(query) if query else "")
         # The perf nginx pool rejects concurrent general requests before
         # forwarding them. Retry explicit 429 responses only.
-        for attempt in range(12):
+        login = path == "/api/method/login"
+        attempts = 8 if login else 12
+        for attempt in range(attempts):
             try:
                 with self.session.open(Request(url, body, headers, method=method), timeout=15) as response:
                     content = response.read().decode()
                 return content if raw else json.loads(content)
             except HTTPError as error:
-                if error.code == 429 and attempt < 11:
+                if error.code == 429 and attempt + 1 < attempts:
                     error.close()
-                    time.sleep(min(0.25 * (attempt + 1), 1.5))
+                    time.sleep(rate_limit_delay(error, attempt, login=login))
                     continue
                 # Report only the exception type. Responses can contain request data.
                 try:

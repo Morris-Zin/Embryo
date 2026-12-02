@@ -1,16 +1,18 @@
 """Exercise the shared scenario runner without ERPNext, Edge or the desktop."""
 
 from contextlib import contextmanager
+from http.cookiejar import Cookie, CookieJar
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from bench import Credentials
+from bench import Credentials, rate_limit_delay
 from drivers import ActionError, SetupError
 from drivers import canonical_route
 from drivers.native import NativeDriver, launch_environment
-from drivers.web import WebDriver, desk_route
+from drivers.web import WebDriver, desk_route, storage_state_from_cookies
 from run import ROOT, SCENARIO_DIRS, check_step, execute, run_target
 from scenario import ScenarioError, interpolate, load_scenarios, parse_step
 
@@ -301,6 +303,69 @@ class RunnerTests(unittest.TestCase):
 
 
 class DriverTests(unittest.TestCase):
+    def test_login_backoff_honors_retry_after_and_uses_bounded_exponential_delays(self):
+        error = SimpleNamespace(headers={"Retry-After": "6"})
+        self.assertEqual(rate_limit_delay(error, 0, login=True), 6.0)
+        error = SimpleNamespace(headers={})
+        self.assertEqual([rate_limit_delay(error, attempt, login=True) for attempt in range(4)], [1.0, 2.0, 4.0, 8.0])
+        self.assertEqual(rate_limit_delay(error, 8, login=True), 15.0)
+
+    def test_bench_cookie_jar_converts_to_playwright_storage_state(self):
+        jar = CookieJar()
+        jar.set_cookie(Cookie(
+            0, "sid", "test-session", None, False, "127.0.0.1", False, False,
+            "/", True, False, None, True, None, None,
+            {"HttpOnly": True, "SameSite": "Lax"}, False,
+        ))
+        state = storage_state_from_cookies("http://127.0.0.1:18086", jar)
+        self.assertEqual(state["origins"], [])
+        self.assertEqual(len(state["cookies"]), 1)
+        cookie = state["cookies"][0]
+        self.assertEqual((cookie["name"], cookie["domain"], cookie["path"]), ("sid", "127.0.0.1", "/"))
+        self.assertTrue(cookie["httpOnly"])
+        self.assertEqual(cookie["sameSite"], "Lax")
+        self.assertEqual(cookie["expires"], -1)
+
+    def test_web_driver_reuses_storage_state_without_a_second_login(self):
+        class Page:
+            def set_default_timeout(self, timeout):
+                self.timeout = timeout
+
+            def on(self, event, handler):
+                pass
+
+            def route(self, pattern, handler):
+                pass
+
+            def is_closed(self):
+                return False
+
+            def unroute_all(self, behavior=None):
+                pass
+
+        class Context:
+            def __init__(self):
+                self.request = Mock()
+                self.page = Page()
+
+            def new_page(self):
+                return self.page
+
+            def close(self):
+                pass
+
+        context = Context()
+        browser = Mock()
+        browser.new_context.return_value = context
+        storage_state = {"cookies": [{"name": "sid", "value": "test-session"}], "origins": []}
+        driver = WebDriver(
+            Credentials("http://127.0.0.1:18086", "user", "password"), CONTEXT, (1366, 768),
+            browser=browser, storage_state=storage_state,
+        )
+        self.assertIs(browser.new_context.call_args.kwargs["storage_state"], storage_state)
+        context.request.post.assert_not_called()
+        driver.close()
+
     def test_native_rate_limited_login_blocks_setup(self):
         native = NativeDriver(None, None, CONTEXT)
         elements = [

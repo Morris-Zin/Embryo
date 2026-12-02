@@ -32,35 +32,85 @@ def values_shape(values):
     return {key: argument_shape(value) for key, value in values.items()}
 
 
+def storage_state_from_cookies(url, cookies):
+    host = urlsplit(url).hostname
+    secure = urlsplit(url).scheme == "https"
+    state_cookies = []
+    for cookie in cookies:
+        same_site = cookie.get_nonstandard_attr("SameSite") or cookie.get_nonstandard_attr("samesite") or "Lax"
+        if same_site not in {"Strict", "Lax", "None"}:
+            same_site = "Lax"
+        state_cookies.append({
+            "name": cookie.name,
+            "value": cookie.value,
+            "domain": (cookie.domain or host).lstrip("."),
+            "path": cookie.path or "/",
+            "expires": float(cookie.expires) if cookie.expires else -1,
+            "httpOnly": cookie.name == "sid" or bool(cookie.get_nonstandard_attr("HttpOnly")),
+            "secure": bool(cookie.secure or secure),
+            "sameSite": same_site,
+        })
+    return {"cookies": state_cookies, "origins": []}
+
+
+def storage_state_from_bench(credentials, bench):
+    state = storage_state_from_cookies(credentials.url, bench.cookie_jar)
+    if not any(cookie["name"] == "sid" and cookie["value"] for cookie in state["cookies"]):
+        raise ValueError("Bench login did not produce a reusable session cookie")
+    return state
+
+
+class WebSession:
+    def __init__(self, storage_state, headed=False):
+        from playwright.sync_api import sync_playwright
+
+        self.storage_state = storage_state
+        self.playwright = sync_playwright().start()
+        try:
+            self.browser = self.playwright.chromium.launch(channel="msedge", headless=not headed)
+        except BaseException:
+            self.playwright.stop()
+            raise
+
+    def driver(self, credentials, context, viewport):
+        return WebDriver(
+            credentials, context, viewport,
+            browser=self.browser, storage_state=self.storage_state,
+        )
+
+    def close(self):
+        try:
+            self.browser.close()
+        finally:
+            self.playwright.stop()
+
+
 class WebDriver:
-    def __init__(self, credentials, context, viewport, headed=False):
+    def __init__(self, credentials, context, viewport, headed=False, *, browser=None, storage_state=None):
         from playwright.sync_api import Error, TimeoutError, sync_playwright
 
         self.playwright_error = Error
         self.timeout_error = TimeoutError
         self.credentials = credentials
         self.fixture = context
-        self.playwright = sync_playwright().start()
+        self.playwright = None
+        self.owns_browser = browser is None
+        if self.owns_browser:
+            self.playwright = sync_playwright().start()
+            browser = self.playwright.chromium.launch(channel="msedge", headless=not headed)
+        self.browser = browser
         try:
-            self.browser = self.playwright.chromium.launch(channel="msedge", headless=not headed)
-            session = self.browser.new_context(
-                base_url=credentials.url,
-                viewport={"width": viewport[0], "height": viewport[1]},
-                device_scale_factor=1, color_scheme="light", reduced_motion="reduce",
-            )
-            for attempt in range(3):
-                try:
-                    response = session.request.post("/api/method/login", form={
-                        "usr": credentials.user, "pwd": credentials.password,
-                    }, timeout=15000)
-                except Exception as error:
-                    raise ActionError(f"Desk login request failed ({type(error).__name__})") from None
-                if response.status != 429:
-                    break
-                time.sleep(2 * (attempt + 1))
-            if not response.ok:
-                raise ActionError(f"Desk login returned HTTP {response.status}")
-            self.page = session.new_page()
+            options = {
+                "base_url": credentials.url,
+                "viewport": {"width": viewport[0], "height": viewport[1]},
+                "device_scale_factor": 1, "color_scheme": "light", "reduced_motion": "reduce",
+            }
+            if storage_state is not None:
+                options["storage_state"] = storage_state
+            self.session = self.browser.new_context(**options)
+            if storage_state is None:
+                self.login()
+            self.page = self.session.new_page()
             self.page.set_default_timeout(7000)
             self.rpc_log = []
             self.page.on("request", self.record_request)
@@ -69,16 +119,40 @@ class WebDriver:
             self.close()
             raise
 
+    def login(self):
+        response = None
+        for attempt in range(8):
+            try:
+                response = self.session.request.post("/api/method/login", form={
+                    "usr": self.credentials.user, "pwd": self.credentials.password,
+                }, timeout=15000)
+            except Exception as error:
+                raise ActionError(f"Desk login request failed ({type(error).__name__})") from None
+            if response.status != 429:
+                break
+            retry_after = response.headers.get("retry-after")
+            try:
+                delay = min(float(retry_after), 20) if retry_after else min(2.0 ** attempt, 15.0)
+            except ValueError:
+                delay = min(2.0 ** attempt, 15.0)
+            time.sleep(delay)
+        if response is None or not response.ok:
+            status = response.status if response is not None else "unavailable"
+            raise ActionError(f"Desk login returned HTTP {status}")
+
     def close(self):
         try:
             try:
                 if hasattr(self, "page") and not self.page.is_closed():
                     self.page.unroute_all(behavior="ignoreErrors")
             finally:
-                if hasattr(self, "browser"):
+                if hasattr(self, "session"):
+                    self.session.close()
+                if self.owns_browser and hasattr(self, "browser"):
                     self.browser.close()
         finally:
-            self.playwright.stop()
+            if self.playwright is not None:
+                self.playwright.stop()
 
     def retry_busy_request(self, route):
         # Retry the bench proxy's admission rejection. Keep the original

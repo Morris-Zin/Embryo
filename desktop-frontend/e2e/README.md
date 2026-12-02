@@ -13,7 +13,7 @@ python desktop-frontend/e2e/run.py --target both --scenario form_header_visual
 python -m unittest discover -s desktop-frontend/e2e -p "test_*.py"
 ```
 
-Edge must be installed. Use `--credentials`, `--url`, `--native-exe` and `--out` to override defaults. `--headed` makes the Edge window visible. `--target web` runs the oracle independently. `--target native` runs native interactions independently and reports the visual comparison as blocked when it has no web baseline.
+Edge must be installed. Use `--credentials`, `--url`, `--native-exe` and `--out` to override defaults. `--headed` makes the Edge window visible. `--target web` runs the oracle independently. `--target native` runs native interactions independently and reports the visual comparison as blocked when it has no web baseline. The runner signs in once through its REST session, converts those cookies to in-memory Playwright storage state, and reuses that state for every web scenario; explicit HTTP 429 responses use bounded backoff and honor `Retry-After`.
 
 Each attempt creates a fresh non-stock `E2E-*` Item. The collaboration scenarios exercise removal in the UI and the fixture teardown removes remaining test data even when a check fails. The bench data needs an Item Group and UOM. A failed setup or cleanup appears in the report. The runner normalizes the observed `/desk/stock/item` route to the shared `/app/item` vocabulary.
 
