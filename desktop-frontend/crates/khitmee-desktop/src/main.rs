@@ -924,7 +924,7 @@ fn main() -> Result<(), slint::PlatformError> {
     PILOT_STATE.with(|slot| *slot.borrow_mut() = Some(state.clone()));
     let (initial_screen, auto_login_pending) = resolve_initial_screen_and_bootstrap(&app, &state, &desk);
     let initial_route = desk.borrow().router.current().clone();
-    if matches!(initial_route, Route::Counter(_)) && auto_login_pending {
+    if auto_login_pending {
         apply_router_route(&app, &Route::Login, false, false);
     } else {
         apply_router_route(&app, &initial_route, false, false);

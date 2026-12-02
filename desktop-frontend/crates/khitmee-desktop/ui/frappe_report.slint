@@ -337,6 +337,8 @@ export component FrappeReportPanel inherits Rectangle {
 
                         Text {
                             text: root.report-name;
+                            accessible-role: text;
+                            accessible-label: root.report-name;
                             color: FrappeTokens.text-strong;
                             font-family: Design.font-family;
                             font-size: 16px;
@@ -564,6 +566,8 @@ export component FrappeReportPanel inherits Rectangle {
                 padding-right: 16px;
                 Text {
                     text: root.error-message;
+                    accessible-role: text;
+                    accessible-label: root.error-message;
                     color: Design.danger;
                     font-family: Design.font-family;
                     font-size: 13px;
@@ -849,6 +853,8 @@ export component FrappeReportPanel inherits Rectangle {
 
                             Text {
                                 text: "Running report...";
+                                accessible-role: text;
+                                accessible-label: self.text;
                                 color: FrappeTokens.text-strong;
                                 font-family: Design.font-family;
                                 font-size: 14px;
