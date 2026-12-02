@@ -95,6 +95,16 @@ class TailSortedSaleFingerprintWorld(RealSaleFingerprintWorld):
 		return super().fingerprint(**parts)
 
 
+class TwoLineSortedSaleFingerprintWorld(RealSaleFingerprintWorld):
+	"""Defect: sort the items only in two-line baskets."""
+
+	def fingerprint(self, **parts) -> str:
+		items = parts["items"]
+		if len(items) == 2:
+			parts["items"] = sorted(items, key=lambda item: (item["item_code"], Decimal(item["qty"]), item["uom"]))
+		return super().fingerprint(**parts)
+
+
 class OverrideRateOmissionFingerprintWorld(_StatelessWorld):
 	def fingerprint(self, **parts) -> str:
 		parts = dict(parts)

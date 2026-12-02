@@ -27,7 +27,10 @@ LINE_ORDER = "line_order"
 NONSEMANTIC_EQUIVALENCE = "nonsemantic_equivalence"
 TAIL_LINES = "tail_lines"
 TAIL_ORDER = "tail_order"
-_REQUIRED_CLASSES = frozenset({SEMANTIC_FIELD, LINE_ORDER, NONSEMANTIC_EQUIVALENCE, TAIL_LINES, TAIL_ORDER})
+_SMALL_WIDTH_COVERAGE = {1: "single_line", 2: "two_lines", 3: "three_lines"}
+_REQUIRED_CLASSES = frozenset({
+	SEMANTIC_FIELD, LINE_ORDER, NONSEMANTIC_EQUIVALENCE, TAIL_LINES, TAIL_ORDER, *_SMALL_WIDTH_COVERAGE.values(),
+})
 
 
 def _money_text(draw, maximum=200):
@@ -136,15 +139,15 @@ def _check_line_order(ctx, payload, fingerprint):
 		swapped["items"][index : index + 2] = swapped["items"][index : index + 2][::-1]
 		ctx.check(
 			ctx.world.fingerprint(**swapped) != fingerprint,
-			f"fingerprint must change when line order changes at positions {index + 1} and {index + 2}",
+			f"fingerprint must change when line order changes at positions {index + 1} and {index + 2} "
+			f"in a {len(payload['items'])}-line basket",
 		)
 		ctx.cover(LINE_ORDER)
 		if index >= 2:
 			ctx.cover(TAIL_ORDER)
 
 
-def idempotency_payload_completeness(ctx: LawContext) -> None:
-	payload = ctx.draw(sale_payloads())
+def _check_payload(ctx: LawContext, payload) -> None:
 	fingerprint = ctx.world.fingerprint(**deepcopy(payload))
 
 	for label, mutant in _semantic_variants(payload):
@@ -183,6 +186,18 @@ def idempotency_payload_completeness(ctx: LawContext) -> None:
 
 	ctx.cover(SEMANTIC_FIELD)
 	ctx.cover(NONSEMANTIC_EQUIVALENCE)
+	if len(items) in _SMALL_WIDTH_COVERAGE:
+		ctx.cover(_SMALL_WIDTH_COVERAGE[len(items)])
+
+
+def idempotency_payload_completeness(ctx: LawContext) -> None:
+	payload = ctx.draw(sale_payloads())
+	_check_payload(ctx, payload)
+	# Exercise small-width branches on complete baskets, not only on inputs
+	# produced by the line-removal check for a larger basket.
+	for width in _SMALL_WIDTH_COVERAGE:
+		if width < len(payload["items"]):
+			_check_payload(ctx, dict(payload, items=payload["items"][:width]))
 
 
 def register(registry: Registry) -> None:
@@ -191,6 +206,7 @@ def register(registry: Registry) -> None:
 	registry.register_world("erpnext.sale_fingerprint.sorts_rows_floats_qty", gap_defects.SortedRowFloatQtyFingerprintWorld)
 	registry.register_world("erpnext.sale_fingerprint.truncated_items", gap_defects.TruncatedSaleFingerprintWorld)
 	registry.register_world("erpnext.sale_fingerprint.sorts_tail", gap_defects.TailSortedSaleFingerprintWorld)
+	registry.register_world("erpnext.sale_fingerprint.sorts_two_lines", gap_defects.TwoLineSortedSaleFingerprintWorld)
 	registry.law(
 		"erpnext.idempotency_payload_completeness",
 		LawKind.METAMORPHIC,
