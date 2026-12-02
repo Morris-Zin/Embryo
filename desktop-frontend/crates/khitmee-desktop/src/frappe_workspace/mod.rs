@@ -9,8 +9,9 @@ pub use controller::{
 };
 pub use state::{
     awesomebar_result_to_target, default_config_path, load_remembered_server,
-    save_remembered_server, AwesomebarState, LoginFormState, RememberedServerConfig,
-    WorkspaceNavigationTarget, WorkspaceState, AWESOMEBAR_MAX_RESULTS, DEFAULT_SERVER_URL,
+    save_remembered_server, AwesomebarActivation, AwesomebarState, LoginFormState,
+    RememberedServerConfig, WorkspaceNavigationTarget, WorkspaceState, AWESOMEBAR_MAX_RESULTS,
+    DEFAULT_SERVER_URL,
 };
 
 #[cfg(test)]
@@ -271,6 +272,37 @@ mod tests {
                 doctype: "Sales Invoice".to_owned(),
                 name: "ACC-SINV-2026-0001".to_owned()
             }
+        );
+    }
+
+    #[test]
+    fn awesomebar_global_search_is_explicit_and_ignores_stale_results() {
+        let mut controller = WorkspaceController::new(DEFAULT_SERVER_URL);
+        controller.install_awesomebar_catalog(Default::default());
+        controller.open_awesomebar();
+        controller.query_awesomebar("KM-BUNDLE");
+        assert!(controller.begin_awesomebar_hook().is_none());
+        assert!(matches!(
+            controller.awesomebar.activate_action(None),
+            Some(AwesomebarActivation::GlobalSearch(query)) if query == "KM-BUNDLE"
+        ));
+        let stale = controller.awesomebar.revision;
+        controller.query_awesomebar("general ledger");
+        controller.finish_awesomebar_results(
+            stale,
+            vec![AwesomebarResult {
+                title: "Stale item".into(),
+                subtitle: String::new(),
+                kind: AwesomebarResultKind::Document,
+                route_type: "Form".into(),
+                doctype: "Item".into(),
+                target: "Stale item".into(),
+                score: 9_999,
+            }],
+        );
+        assert_eq!(
+            controller.awesomebar.visible_results[0].title,
+            "Search for general ledger"
         );
     }
 }

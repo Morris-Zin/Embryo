@@ -1,0 +1,268 @@
+import { ListView } from "std-widgets.slint";
+import { DeskNotificationRow, Theme } from "theme.slint";
+
+export component DeskNotificationBell inherits FocusScope {
+    width: 32px;
+    height: 32px;
+    accessible-role: button;
+    accessible-label: Theme.desk-notification-unread == 0 ? "Notifications"
+        : "Notifications, " + Theme.desk-notification-unread + " unread";
+    accessible-action-default => { root.toggle(); }
+
+    function toggle() {
+        Theme.desk-notifications-open = !Theme.desk-notifications-open;
+        if Theme.desk-notifications-open { Theme.refresh-desk-notifications(); }
+    }
+
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") {
+            root.toggle();
+            return accept;
+        }
+        return reject;
+    }
+
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: bell-hit.has-hover || Theme.desk-notifications-open ? Theme.surface-hover : transparent;
+        border-width: root.has-focus ? 1px : 0px;
+        border-color: Theme.focus-ring;
+        border-radius: Theme.radius-md;
+
+        Image {
+            width: 18px;
+            height: 18px;
+            x: 7px;
+            y: 7px;
+            source: @image-url("icons/bell.svg");
+            colorize: Theme.text;
+        }
+        if Theme.desk-notification-unread > 0: Rectangle {
+            width: Theme.desk-notification-unread > 9 ? 24px : 16px;
+            height: 16px;
+            x: parent.width - self.width + 3px;
+            y: -3px;
+            border-radius: Theme.radius-full;
+            background: Theme.danger;
+            Text {
+                text: Theme.desk-notification-unread > 99 ? "99+" : "" + Theme.desk-notification-unread;
+                color: Theme.on-danger;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-11;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        bell-hit := TouchArea { mouse-cursor: pointer; clicked => { root.toggle(); } }
+    }
+}
+
+component NotificationHeaderAction inherits FocusScope {
+    in property <image> icon;
+    in property <string> label;
+    callback chosen();
+    width: 28px;
+    height: 28px;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { root.chosen(); }
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") {
+            root.chosen();
+            return accept;
+        }
+        return reject;
+    }
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: hit.has-hover ? Theme.surface-hover : transparent;
+        border-radius: Theme.radius-md;
+        border-width: root.has-focus ? 1px : 0px;
+        border-color: Theme.focus-ring;
+        Image {
+            x: 6px; y: 6px;
+            width: 16px; height: 16px;
+            source: root.icon;
+            colorize: Theme.text-muted;
+        }
+        hit := TouchArea { mouse-cursor: pointer; clicked => { root.chosen(); } }
+    }
+}
+
+component NotificationListRow inherits FocusScope {
+    in property <DeskNotificationRow> entry;
+    height: 54px;
+    accessible-role: button;
+    accessible-label: (root.entry.unread ? "Unread, " : "") + root.entry.title;
+    accessible-action-default => { root.activate(); }
+    function activate() {
+        if root.entry.unread {
+            Theme.mark-desk-notification-read(root.entry.id);
+        }
+        Theme.desk-notifications-open = false;
+        Theme.navigate-desk-notification(root.entry.doctype, root.entry.docname, root.entry.link);
+    }
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") {
+            root.activate();
+            return accept;
+        }
+        return reject;
+    }
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: row-hit.has-hover ? Theme.surface-hover : root.entry.unread ? Theme.surface-muted : transparent;
+        border-width: root.has-focus ? 1px : 0px;
+        border-color: Theme.focus-ring;
+        border-radius: Theme.radius-md;
+        Rectangle {
+            x: 8px; y: 11px;
+            width: 30px; height: 30px;
+            border-radius: Theme.radius-full;
+            background: Theme.primary-soft;
+            Text {
+                text: root.entry.sender;
+                color: Theme.info;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-13;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            x: 46px; y: 8px;
+            width: parent.width - 58px;
+            height: 18px;
+            text: root.entry.title;
+            color: Theme.text;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size-13;
+            font-weight: root.entry.unread ? Theme.font-weight-semibold : Theme.font-weight-regular;
+            overflow: elide;
+        }
+        Text {
+            x: 46px; y: 30px;
+            text: root.entry.timestamp;
+            color: Theme.text-muted;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size-11;
+        }
+        row-hit := TouchArea { mouse-cursor: pointer; clicked => { root.activate(); } }
+    }
+}
+
+component NotificationLogLink inherits FocusScope {
+    height: 32px;
+    accessible-role: button;
+    accessible-label: "See all Activity";
+    accessible-action-default => { root.open-log(); }
+    function open-log() {
+        Theme.desk-notifications-open = false;
+        Theme.navigate-desk-notification("Notification Log", "", "");
+    }
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") {
+            root.open-log();
+            return accept;
+        }
+        return reject;
+    }
+    Text {
+        text: "See all Activity";
+        color: Theme.text-muted;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-12;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    TouchArea { mouse-cursor: pointer; clicked => { root.open-log(); } }
+}
+
+export component DeskNotificationsDropdown inherits Rectangle {
+    width: 360px;
+    height: 400px;
+    visible: Theme.desk-notifications-open;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-xl;
+    drop-shadow-color: Theme.shadow;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-blur: 18px;
+    accessible-role: groupbox;
+    accessible-label: "Notifications";
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 4px;
+
+        HorizontalLayout {
+            height: 32px;
+            alignment: stretch;
+            spacing: 4px;
+            Text {
+                text: "Notifications";
+                color: Theme.text;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-16;
+                font-weight: Theme.font-weight-semibold;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            NotificationHeaderAction {
+                icon: @image-url("icons/settings.svg");
+                label: "Notification Settings";
+                chosen => {
+                    Theme.desk-notifications-open = false;
+                    Theme.open-desk-notification-settings();
+                }
+            }
+            NotificationHeaderAction {
+                icon: @image-url("icons/check-check.svg");
+                label: "Mark all as read";
+                chosen => { Theme.mark-desk-notifications-read(); }
+            }
+            NotificationHeaderAction {
+                icon: @image-url("icons/x.svg");
+                label: "Close";
+                chosen => { Theme.desk-notifications-open = false; }
+            }
+        }
+        if Theme.desk-notification-rows.length == 0: VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: 6px;
+            Image {
+                width: 22px;
+                height: 22px;
+                source: @image-url("icons/bell.svg");
+                colorize: Theme.text-muted;
+            }
+            Text {
+                text: Theme.desk-notifications-loading ? "Loading…"
+                    : Theme.desk-notifications-error ? "Could not load notifications"
+                    : "No New Notifications";
+                color: Theme.text;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-13;
+                font-weight: Theme.font-weight-semibold;
+                horizontal-alignment: center;
+            }
+            if !Theme.desk-notifications-loading && !Theme.desk-notifications-error: Text {
+                text: "You have no new notifications";
+                color: Theme.text-muted;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-12;
+                horizontal-alignment: center;
+            }
+        }
+        if Theme.desk-notification-rows.length > 0: ListView {
+            vertical-stretch: 1;
+            for row in Theme.desk-notification-rows: NotificationListRow { entry: row; }
+        }
+        if Theme.desk-notification-rows.length > 0: NotificationLogLink {}
+    }
+}
