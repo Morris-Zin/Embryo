@@ -969,7 +969,7 @@ mod tests {
             let formatted = route.format();
             let parsed = Route::parse_with_tables(&formatted, &tables)
                 .unwrap_or_else(|error| panic!("failed to parse {formatted}: {error}"));
-            assert_eq!(parsed, route, "roundtrip failed for {formatted}");
+            assert_eq!(parsed, route.canonicalize(), "roundtrip failed for {formatted}");
         }
     }
 

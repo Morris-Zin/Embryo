@@ -423,9 +423,22 @@ impl AwesomebarState {
         } else if let Some(catalog) = &self.catalog {
             catalog.search(&self.query, &self.remote_results)
         } else {
+            let suggestions;
+            let local_catalog = if self.query.trim().is_empty() {
+                suggestions = self.local_catalog.iter()
+                    .filter(|item| {
+                        item.kind != AwesomebarResultKind::Page
+                            || !matches!(crate::Route::parse(&item.target), Ok(crate::Route::Counter(_)))
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                &suggestions
+            } else {
+                &self.local_catalog
+            };
             merge_awesomebar_results(
                 &self.query,
-                &self.local_catalog,
+                local_catalog,
                 &self.remote_results,
                 AWESOMEBAR_MAX_RESULTS,
             )
