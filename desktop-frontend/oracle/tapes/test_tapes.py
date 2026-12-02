@@ -1,14 +1,16 @@
+from io import BytesIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from impact import APP, select_scenarios
-from record import Traffic
+from record import LONG_ORACLE_REQUEST_MS, Traffic, optimized_png, retry_busy_request
 from replay import SCENARIO_DIRS, load_scenarios, request_diff, scenario_archetype
 from replay_server import Replay, serve
 from tape import Store, canonical_json, request_key, response_body
@@ -47,6 +49,78 @@ class NormalizationTests(unittest.TestCase):
         self.assertEqual(set(result["message"].values()), {"[redacted]"})
         self.assertEqual(response_body(b'frappe.csrf_token = "private";', "text/html"),
                          b'frappe.csrf_token = "[redacted]";')
+
+
+class RecordingSupportTests(unittest.TestCase):
+    def test_oracle_method_fetch_allows_long_tree_aggregation(self):
+        class Response:
+            status = 200
+            headers = {}
+
+            def dispose(self):
+                pass
+
+        class Route:
+            def __init__(self):
+                self.timeouts = []
+                self.fulfilled = False
+
+            def fetch(self, timeout, max_redirects):
+                self.timeouts.append(timeout)
+                return Response()
+
+            def fulfill(self, response):
+                self.fulfilled = True
+
+            def abort(self):
+                raise AssertionError("successful response should not abort")
+
+        driver = SimpleNamespace(playwright_error=Exception, page=SimpleNamespace(is_closed=lambda: False))
+        route = Route()
+        retry_busy_request(driver, route)
+        self.assertEqual(route.timeouts, [LONG_ORACLE_REQUEST_MS])
+        self.assertGreaterEqual(route.timeouts[0], 110000)
+        self.assertTrue(route.fulfilled)
+
+    def test_oracle_method_retry_honors_retry_after(self):
+        class Response:
+            def __init__(self, status):
+                self.status = status
+                self.headers = {"retry-after": "0.01"} if status == 429 else {}
+
+            def dispose(self):
+                pass
+
+        class Route:
+            def __init__(self):
+                self.responses = [Response(429), Response(200)]
+
+            def fetch(self, timeout, max_redirects):
+                return self.responses.pop(0)
+
+            def fulfill(self, response):
+                self.fulfilled = True
+
+            def abort(self):
+                raise AssertionError("successful retry should not abort")
+
+        driver = SimpleNamespace(playwright_error=Exception, page=SimpleNamespace(is_closed=lambda: False))
+        with patch("record.time.sleep") as sleep:
+            retry_busy_request(driver, Route())
+        sleep.assert_called_once_with(0.01)
+
+    def test_png_optimizer_is_lossless_and_never_expands(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow is not installed")
+        source = BytesIO()
+        Image.new("RGB", (128, 128), (240, 240, 240)).save(source, format="PNG", compress_level=1)
+        original = source.getvalue()
+        optimized = optimized_png(original)
+        self.assertLessEqual(len(optimized), len(original))
+        with Image.open(BytesIO(optimized)) as image:
+            self.assertEqual((image.size, image.getpixel((64, 64))), ((128, 128), (240, 240, 240)))
 
 
 class ReplayTests(unittest.TestCase):

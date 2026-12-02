@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import ExitStack
+from io import BytesIO
 import json
 from pathlib import Path
 import re
@@ -28,6 +29,49 @@ SESSION_USER = "/api/method/frappe.auth.get_logged_user"
 FEEDBACK = {"Not Saved", "Saved", "Assigned", "Comment added", "Tag added"}
 SAFE_HEADERS = {"content-type", "location", "content-language"}
 DESK_PAGES = {"/app/desktop", "/app/modules", "/app/user-profile"}
+LONG_ORACLE_REQUEST_MS = 115000
+NETWORK_SETTLE_TIMEOUT = 125
+
+
+def retry_busy_request(driver, route):
+    for attempt in range(8):
+        try:
+            response = route.fetch(timeout=LONG_ORACLE_REQUEST_MS, max_redirects=0)
+        except driver.playwright_error:
+            if not driver.page.is_closed():
+                route.abort()
+            return
+        if response.status != 429 or attempt == 7:
+            try:
+                route.fulfill(response=response)
+            except driver.playwright_error as error:
+                if "already handled" not in str(error) and not driver.page.is_closed():
+                    try:
+                        route.abort()
+                    except driver.playwright_error:
+                        pass
+            return
+        retry_after = response.headers.get("retry-after")
+        try:
+            delay = min(float(retry_after), 20.0) if retry_after else min(0.25 * (2 ** attempt), 4.0)
+        except ValueError:
+            delay = min(0.25 * (2 ** attempt), 4.0)
+        response.dispose()
+        time.sleep(delay)
+
+
+def optimized_png(data):
+    try:
+        from PIL import Image
+
+        with Image.open(BytesIO(data)) as image:
+            image.load()
+            output = BytesIO()
+            image.save(output, format="PNG", optimize=True, compress_level=9)
+    except Exception:
+        return data
+    compressed = output.getvalue()
+    return compressed if len(compressed) < len(data) else data
 
 
 class RecordingBench(Bench):
@@ -152,10 +196,10 @@ def capture(driver, step, store, directory, stem):
         floor = compare(reference, repeated, directory, f"{stem}-noise", 0)["meanSsim"]
         if floor < 0.95:
             raise RuntimeError("Repeated web crop SSIM fell below 0.95")
-        return {"png": store.put("png", Path(reference["crop"]).read_bytes()),
+        return {"png": store.put("png", optimized_png(Path(reference["crop"]).read_bytes())),
                 "region": step["region"], "threshold": floor - step["margin"]}
     # The Desk viewport excludes the browser chrome and any off-screen data.
-    return {"png": store.put("png", driver.page.screenshot(animations="disabled", timeout=6000)),
+    return {"png": store.put("png", optimized_png(driver.page.screenshot(animations="disabled", timeout=6000))),
             "region": "viewport"}
 
 
@@ -205,8 +249,10 @@ def record_scenario(web, bench, credentials, scenario, oracle, store, bootstrap,
 
         # The shared driver retries method calls. Extend the same admission
         # handling to document navigations and REST requests.
-        driver.page.route(re.compile(re.escape(credentials.url) + r"/(?:app|desk|api/resource)(?:/|\?|$)"),
-                          driver.retry_busy_request)
+        driver.page.route(
+            re.compile(re.escape(credentials.url) + r"/(?:app|desk|api/(?:resource|method))(?:/|\?|$)"),
+            lambda route: retry_busy_request(driver, route),
+        )
         rows = []
         state = {}
         for index, raw in enumerate(scenario["steps"], 1):
@@ -214,7 +260,7 @@ def record_scenario(web, bench, credentials, scenario, oracle, store, bootstrap,
             if "action" in step:
                 before = driver.dom_snapshot()
                 perform_action(driver, step)
-                traffic.settle()
+                traffic.settle(timeout=NETWORK_SETTLE_TIMEOUT)
                 state["dom_delta"] = dom_delta(before, driver.dom_snapshot())
             elif step["assert"] != "ssim_vs_web":
                 passed, _, _ = check_step(driver, bench, context, step, 7, state)
@@ -222,7 +268,7 @@ def record_scenario(web, bench, credentials, scenario, oracle, store, bootstrap,
                     raise RuntimeError(f"Web assertion failed at step {index} ({step['assert']})")
             outcome = snapshot(driver, feedback)
             image = capture(driver, step, store, Path(scratch), str(index))
-            traffic.settle()
+            traffic.settle(timeout=NETWORK_SETTLE_TIMEOUT)
             rows.append({"step": step, "outcome": redact(outcome, secrets), "image": image,
                          "traffic": traffic.drain()})
         return store.put("tape", canonical_json({
