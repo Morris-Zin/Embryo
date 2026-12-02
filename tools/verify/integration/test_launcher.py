@@ -10,13 +10,16 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from threading import Barrier, current_thread
+from unittest.mock import patch
 
 TOOLS_DIR = Path(__file__).resolve().parents[2]
 if str(TOOLS_DIR) not in sys.path:
 	sys.path.insert(0, str(TOOLS_DIR))
 
-from verify.kernel.model import ExitCode, Outcome
+from verify.kernel.model import ExitCode, Outcome, Tier
 from verify.kernel.verdict import from_json as verdict_from_json
 from verify.kernel.verdict import to_json as verdict_to_json
 
@@ -248,7 +251,7 @@ class LauncherTests(unittest.TestCase):
 			self.assertEqual(verdict_to_json(verdict), text)
 
 	def test_toyledger_edit_tier_passes(self):
-		result = self.run_cli(["run", "--pack", "verify.packs.toyledger", "--tier", "edit", "--timeout-s", "20"])
+		result = self.run_cli(["run", "--pack", "verify.packs.toyledger", "--tier", "edit", "--serial"])
 
 		self.assertEqual(result.returncode, 0, self.output(result))
 		self.assertIn("verify: 3 laws pass", result.stdout)
@@ -475,9 +478,10 @@ class LauncherTests(unittest.TestCase):
 			verify = root / "tools" / "verify"
 			shutil.copytree(TOOLS_DIR / "verify", verify, ignore=shutil.ignore_patterns("__pycache__"))
 			subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)
+			subprocess.run(["git", "add", "tools/verify"], cwd=root, check=True)
 			subprocess.run(
 				["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
-				 "commit", "--allow-empty", "--quiet", "-m", "Test judge"],
+				 "commit", "--quiet", "-m", "Test judge"],
 				cwd=root,
 				check=True,
 			)
@@ -502,6 +506,155 @@ class LauncherTests(unittest.TestCase):
 			self.assertEqual(after.returncode, 3, self.output(after))
 			self.assertIn("judge manifest digest mismatch", after.stderr)
 
+
+
+class OfflineSchedulingTests(unittest.TestCase):
+	toy = "verify.packs.toyledger"
+	erpnext = "verify.packs.erpnext"
+	kernel = "verify.packs.kernelself"
+
+	def worker_transport(self):
+		from verify import launcher
+		from verify.kernel.canaries import KillMatrix, corpus_from_pack
+		from verify.kernel.model import LawResult
+
+		run = subprocess.run
+		ids = ("toy.cancel_inverse", "toy.double_entry", "toy.no_float_money")
+		cells = {
+			(case.case_id, law_id): "killed"
+			for case in corpus_from_pack(self.toy).canaries()
+			for law_id in case.law_ids
+		}
+
+		def transport(command, **kwargs):
+			if command[0] != sys.executable:
+				return run(command, **kwargs)
+			phase = command[2]
+			path = Path(command[command.index("--out") + 1])
+			if phase == "_judge":
+				launcher._write_inventory(path, launcher._WorkerInventory(ids, ids))
+				rows = tuple(LawResult(law_id, Outcome.PASS, examples=1) for law_id in ids)
+				launcher._write_result_verdict(path, ids, rows, Tier.EDIT)
+			elif phase == "_discover_canaries":
+				launcher._write_text(path, json.dumps(sorted(cells)))
+			else:
+				self.assertEqual(phase, "_canaries")
+				launcher._write_text(path, KillMatrix(cells).to_json())
+			return subprocess.CompletedProcess(command, 0, "", "")
+
+		return transport
+
+	def test_eligible_worker_launches_overlap_and_preserve_evidence(self):
+		from verify import launcher
+
+		barrier = Barrier(2, timeout=5)
+		run_worker = launcher._run_worker_process
+		caller = current_thread()
+		dispatched = {}
+		serial_threads = []
+		worker_envs = []
+		transport = self.worker_transport()
+
+		def synchronized_worker(entrypoint, arguments, timeout_s):
+			command = arguments[0]
+			dispatched[command] = current_thread()
+			if command in {"_judge", "_canaries"}:
+				barrier.wait()
+			return run_worker(entrypoint, arguments, timeout_s)
+
+		def serial_worker(entrypoint, arguments, timeout_s):
+			serial_threads.append(current_thread())
+			return run_worker(entrypoint, arguments, timeout_s)
+
+		def inspect_child_environment(command, **kwargs):
+			if command[0] == sys.executable:
+				env = kwargs["env"]
+				storage = Path(env["HYPOTHESIS_STORAGE_DIRECTORY"])
+				self.assertTrue(storage.is_dir())
+				worker_envs.append((storage, env["PYTHONDONTWRITEBYTECODE"]))
+			return transport(command, **kwargs)
+
+		with (
+			patch.object(launcher.os, "process_cpu_count", return_value=2, create=True),
+			patch.object(launcher.subprocess, "run", inspect_child_environment),
+		):
+			with patch.object(launcher, "_run_worker_process", synchronized_worker):
+				overlapped, _ = launcher.run_verification(packs=(self.toy,), tier=Tier.EDIT)
+			with patch.object(launcher, "_run_worker_process", serial_worker):
+				serial, _ = launcher.run_verification(packs=(self.toy,), tier=Tier.EDIT, serial=True)
+				with patch.object(launcher.os, "process_cpu_count", return_value=1, create=True):
+					single_cpu, _ = launcher.run_verification(packs=(self.toy,), tier=Tier.EDIT)
+
+		self.assertEqual(overlapped.exit, ExitCode.PASS)
+		self.assertIs(dispatched["_judge"], caller)
+		self.assertIsNot(dispatched["_canaries"], caller)
+		self.assertTrue(serial_threads)
+		self.assertTrue(all(thread is caller for thread in serial_threads))
+		self.assertEqual({flag for _, flag in worker_envs}, {"1"})
+		self.assertGreaterEqual(len(worker_envs), 4)
+		self.assertEqual(len({path for path, _ in worker_envs}), len(worker_envs))
+		self.assertTrue(all(not path.exists() for path, _ in worker_envs))
+
+		def without_durations(verdict):
+			return replace(verdict, results=tuple(replace(row, duration_s=0) for row in verdict.results))
+
+		self.assertEqual(without_durations(overlapped), without_durations(serial))
+		self.assertEqual(without_durations(overlapped), without_durations(single_cpu))
+
+	def test_both_overlapped_worker_failures_reach_the_verdict(self):
+		from verify import launcher
+
+		run_worker = launcher._run_worker_process
+
+		def abnormal_worker(entrypoint, arguments, timeout_s):
+			outcome = run_worker(entrypoint, arguments, timeout_s)
+			if arguments[0] == "_judge":
+				return replace(outcome, returncode=None, timed_out=True)
+			if arguments[0] == "_canaries":
+				return replace(outcome, returncode=9)
+			return outcome
+
+		with (
+			patch.object(launcher.os, "process_cpu_count", return_value=2, create=True),
+			patch.object(launcher, "_run_worker_process", abnormal_worker),
+			patch.object(launcher.subprocess, "run", self.worker_transport()),
+		):
+			verdict, _ = launcher.run_verification(packs=(self.toy,), tier=Tier.EDIT)
+			serial_verdict, _ = launcher.run_verification(packs=(self.toy,), tier=Tier.EDIT, serial=True)
+		self.assertEqual(verdict.exit, ExitCode.KERNEL)
+		self.assertEqual(set(row.outcome for row in verdict.results), {Outcome.WORKER_DEATH})
+		self.assertEqual(len(verdict.results), 3)
+		self.assertIn("canary worker exited 9", verdict.kernel_errors[0])
+		self.assertEqual(verdict, serial_verdict)
+
+	def test_candidate_custom_live_and_limited_invocations_stay_serial(self):
+		from verify import launcher
+
+		def eligible(**options):
+			return launcher._isolated_offline_workers(**{
+				"packs": (self.toy,),
+				"tier": Tier.PR,
+				"candidate_packs": (),
+				"budget_s": None,
+				"timeout_s": None,
+				**options,
+			})
+
+		with patch.dict(os.environ, {"KHITMEE_VERIFY_BENCH_SITE": ""}):
+			self.assertTrue(eligible(packs=(self.toy, self.kernel)))
+			self.assertTrue(eligible(packs=(self.toy, self.erpnext), tier=Tier.EDIT))
+			for options in (
+				{"candidate_packs": ("candidate",)},
+				{"packs": (self.toy, "custom")},
+				{"packs": (self.toy, self.erpnext)},
+				{"packs": ()},
+				{"budget_s": 0},
+				{"timeout_s": 0},
+			):
+				with self.subTest(options=options):
+					self.assertFalse(eligible(**options))
+			with patch.dict(os.environ, {"KHITMEE_VERIFY_BENCH_SITE": "configured"}):
+				self.assertFalse(eligible(packs=(self.erpnext,), tier=Tier.EDIT))
 
 
 class WorkerDeathTests(unittest.TestCase):

@@ -1,0 +1,6 @@
+{
+  "case_id": "cnr-common-mode-doubled-selling",
+  "description": "The query and model oracle both double sales in their shared report formatter.",
+  "law_ids": ["erpnext.constant_cost_profit_reference"],
+  "world": "erpnext.model.doubles_selling"
+}

@@ -101,6 +101,9 @@ jobs:
       - name: Kernel self-check at the PR tier
         run: python -B tools/verify run --pack verify.packs.toyledger --pack verify.packs.kernelself --tier pr
 
+      - name: Check sale fingerprint against its independent bounded reference
+        run: PYTHONPATH=tools python -B -m verify.campaigns.sale_fingerprint
+
   tla-models:
     name: tla-models
     runs-on: ubuntu-latest
