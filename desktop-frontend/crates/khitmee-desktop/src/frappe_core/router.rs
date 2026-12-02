@@ -546,27 +546,11 @@ impl Route {
 
     pub fn breadcrumb(&self) -> String {
         match self {
-            Self::Home { workspace } if workspace.is_empty() => "Home".to_string(),
-            Self::Home { workspace } => format!("Home / {workspace}"),
-            Self::List { doctype } => format!("Home / {doctype}"),
-            Self::ListReport { doctype } => format!("Home / {doctype} / Report"),
-            Self::Form { doctype, name } if name.is_empty() => format!("Home / {doctype}"),
-            Self::Form { doctype, name } => format!("Home / {doctype} / {name}"),
-            Self::NewForm { doctype } => format!("Home / {doctype} / New"),
-            Self::Tree { doctype } => format!("Home / {doctype} / Tree"),
-            Self::Report { name } => format!("Home / Reports / {name}"),
-            Self::Dashboard { doctype } => format!("Home / {doctype} / Dashboard"),
-            Self::Kanban { doctype, board } if board.is_empty() => {
-                format!("Home / {doctype} / Kanban")
-            }
-            Self::Kanban { doctype, board } => format!("Home / {doctype} / Kanban / {board}"),
-            Self::Calendar { doctype } => format!("Home / {doctype} / Calendar"),
-            Self::Print { doctype, name, .. } if name.is_empty() => {
-                format!("Home / {doctype} / Print")
-            }
-            Self::Print { doctype, name, .. } => format!("Home / {doctype} / {name} / Print"),
-            Self::Page { page } => format!("Home / {page}"),
-            Self::Counter(_) | Self::Login => self.page_title(),
+            Self::List { doctype } => doctype.clone(),
+            Self::Form { name, doctype } if name.is_empty() => doctype.clone(),
+            Self::Form { name, .. } => name.clone(),
+            Self::Kanban { board, .. } if !board.is_empty() => board.clone(),
+            _ => self.page_title(),
         }
     }
 }
@@ -580,6 +564,7 @@ pub(crate) struct ListViewState {
     pub sort_ascending: bool,
     pub page_size: usize,
     pub limit: usize,
+    pub scroll_y: i32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

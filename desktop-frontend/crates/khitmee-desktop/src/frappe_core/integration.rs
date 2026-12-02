@@ -344,15 +344,17 @@ pub(crate) fn apply_router_route(
     app.set_current_screen(route.screen_id());
     app.set_shell_page_title(route.page_title().into());
     app.set_shell_window_title(route.window_title().into());
-    let breadcrumb = match route {
-        Route::Home { .. } => String::new(),
-        _ => route
-            .breadcrumb()
-            .strip_prefix("Home / ")
-            .unwrap_or(&route.page_title())
-            .to_owned(),
+    app.set_shell_breadcrumb(match route {
+        Route::Home { workspace } => workspace.clone(),
+        _ => route.breadcrumb(),
+    }.into());
+    let doctype_crumb = match route {
+        Route::Form { doctype, name } if !name.is_empty() => doctype.as_str(),
+        Route::NewForm { doctype } => doctype.as_str(),
+        _ => "",
     };
-    app.set_shell_breadcrumb(breadcrumb.into());
+    app.set_shell_doctype_crumb(doctype_crumb.into());
+    app.set_shell_form_crumb(matches!(route, Route::Form { name, .. } if !name.is_empty()));
     app.set_shell_can_go_back(can_go_back);
     app.set_shell_can_go_forward(can_go_forward);
 }
@@ -402,8 +404,9 @@ pub(crate) fn navigate_route(
 ) {
     let route = normalize_route(route, state, desk);
     if desk.router.current() != &route {
-        snapshot_active_view(state, desk);
+        snapshot_active_view(app, state, desk);
         clear_list_route_filters(state, desk);
+        app.set_frappe_list_scroll_y(0.0);
     }
     apply_route_context(state, desk, &route);
     let (current, can_go_back, can_go_forward) = {
@@ -541,7 +544,7 @@ fn restore_route_context(
     }
 }
 
-fn snapshot_active_view(state: &PilotState, desk: &mut FullDeskControllers) {
+fn snapshot_active_view(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers) {
     let snapshot = match desk.router.current() {
         Route::List { doctype } => RouteViewState::List(ListViewState {
             search: state.frappe_filter.clone(),
@@ -555,6 +558,7 @@ fn snapshot_active_view(state: &PilotState, desk: &mut FullDeskControllers) {
             sort_ascending: state.frappe_sort_ascending,
             page_size: state.frappe_page_size,
             limit: state.frappe_limit,
+            scroll_y: app.get_frappe_list_scroll_y().round() as i32,
         }),
         Route::Form { .. } | Route::NewForm { .. } => {
             RouteViewState::Form { tab: state.frappe_active_tab }
@@ -570,7 +574,7 @@ pub(crate) fn navigate_router_history(
     desk: &mut FullDeskControllers,
     forward: bool,
 ) -> bool {
-    snapshot_active_view(state, desk);
+    snapshot_active_view(app, state, desk);
     let route = if forward {
         desk.router.forward().cloned()
     } else {
@@ -580,6 +584,7 @@ pub(crate) fn navigate_router_history(
         return false;
     };
     clear_list_route_filters(state, desk);
+    let mut scroll_y = 0;
     match (&route, desk.router.current_view().clone()) {
         (Route::List { doctype }, RouteViewState::List(view)) => {
             state.frappe_filter = view.search;
@@ -588,6 +593,7 @@ pub(crate) fn navigate_router_history(
             state.frappe_sort_ascending = view.sort_ascending;
             state.frappe_page_size = view.page_size;
             state.frappe_limit = view.limit;
+            scroll_y = view.scroll_y;
             if let Some(filters) = view.route_filters {
                 apply_list_route_filters(state, desk, doctype, filters);
             }
@@ -609,6 +615,7 @@ pub(crate) fn navigate_router_history(
         desk.router.can_go_forward(),
     );
     restore_route_context(app, state, desk, &route);
+    app.set_frappe_list_scroll_y(scroll_y as f32);
     app.set_frappe_active_workspace(state.frappe_active_workspace.clone().into());
     sync_route_sidebar(app, desk);
     true
@@ -1950,6 +1957,20 @@ pub fn bind_full_desk_callbacks(
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             navigate_router_history(&app, &mut state_ref, &mut desk_ref, false);
+        }
+    });
+    app.on_shell_doctype_clicked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            let mut desk = desk.borrow_mut();
+            if let Some(doctype) = route_doctype(desk.router.current()).map(str::to_owned) {
+                dispatch_navigation_target(&app, &mut state, &mut desk,
+                    WorkspaceNavigationTarget::DocTypeList { doctype, view: None });
+            }
         }
     });
     app.on_shell_navigate_forward({

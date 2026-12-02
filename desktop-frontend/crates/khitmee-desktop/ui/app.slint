@@ -65,6 +65,9 @@ export component AppWindow inherits Window {
     in property <string> shell-page-title: "Home";
     in property <string> shell-window-title: "Khitmee ERPNext — Home";
     in property <string> shell-breadcrumb: "Home";
+    in property <string> shell-doctype-crumb;
+    in property <bool> shell-form-crumb;
+    in-out property <length> frappe-list-scroll-y: 0px;
     in property <bool> shell-can-go-back: false;
     in property <bool> shell-can-go-forward: false;
     in-out property <bool> shell-sidebar-collapsed: false;
@@ -443,21 +446,38 @@ export component AppWindow inherits Window {
     }
 
     // Shell router callbacks
+    callback shell-doctype-clicked();
     callback shell-navigate-back();
     callback shell-navigate-forward();
     callback shell-open-desk();
+
+    property <bool> desk-shortcuts: root.current-screen >= 5 && root.current-screen != 8;
+    property <bool> desk-modal-open: root.quick-entry-open || root.child-modal-open || root.confirm-dialog-open;
+    property <bool> desk-new-available: root.current-screen == 5 || root.current-screen == 6
+        || root.current-screen == 7 || root.current-screen == 12 || root.current-screen == 13;
 
     root-keys := FocusScope {
         width: parent.width;
         height: parent.height;
         KeyBinding { keys: @keys(Alt + LeftArrow); activated => { root.shell-navigate-back(); } }
         KeyBinding { keys: @keys(Alt + RightArrow); activated => { root.shell-navigate-forward(); } }
-        KeyBinding { keys: @keys(Control + K); activated => { root.awesomebar-open-requested(); } }
-        KeyBinding { keys: @keys(Control + B); activated => { root.shell-sidebar-collapsed = !root.shell-sidebar-collapsed; } }
+        KeyBinding { keys: @keys(Control + K); enabled: root.desk-shortcuts && !root.desk-modal-open; activated => {
+            if root.awesomebar-open { root.awesomebar-close-requested(); } else { root.awesomebar-open-requested(); }
+        } }
+        KeyBinding { keys: @keys(Control + G); enabled: root.desk-shortcuts && !root.desk-modal-open; activated => { root.awesomebar-open-requested(); } }
+        KeyBinding { keys: @keys(Control + Shift + R); enabled: root.desk-shortcuts && !root.desk-modal-open; activated => { root.workspace-refresh-clicked(); } }
+        KeyBinding { keys: @keys(Control + UpArrow); enabled: root.current-screen == 6 && !root.desk-modal-open && !root.awesomebar-open && !root.link-popup-open; activated => { root.frappe-previous-document(); } }
+        KeyBinding { keys: @keys(Control + DownArrow); enabled: root.current-screen == 6 && !root.desk-modal-open && !root.awesomebar-open && !root.link-popup-open; activated => { root.frappe-next-document(); } }
+        KeyBinding { keys: @keys(Escape); enabled: root.desk-shortcuts && (root.awesomebar-open || root.link-popup-open || root.comment-panel-open); activated => {
+            if root.awesomebar-open { root.awesomebar-close-requested(); }
+            else if root.link-popup-open { root.link-popup-dismissed(); }
+            else { root.comment-panel-open = false; }
+        } }
+        KeyBinding { keys: @keys(Control + B); enabled: root.desk-new-available && !root.desk-modal-open && !root.awesomebar-open; activated => { root.frappe-add-clicked(); } }
         KeyBinding { keys: @keys(F11); activated => { if root.counter-screen { root.counter-focus-mode = !root.counter-focus-mode; } } }
         KeyBinding { keys: @keys(F2); activated => { if root.counter-screen { root.counter-focus-request += 1; } } }
         KeyBinding { keys: @keys(F9); activated => { if root.current-screen == 0 || root.current-screen == 1 || root.current-screen == 4 { root.counter-submit-request += 1; } } }
-        KeyBinding { keys: @keys(Control + S); activated => { if root.current-screen == 6 { root.frappe-primary-action(); } } }
+        KeyBinding { keys: @keys(Control + S); enabled: root.current-screen == 6 && !root.desk-modal-open && !root.awesomebar-open; activated => { root.frappe-primary-action(); } }
 
     if current-screen == 0 || current-screen == 4: CounterScreen {
         x: root.content-left; y: root.content-top;
@@ -574,6 +594,7 @@ export component AppWindow inherits Window {
         sort-label: root.frappe-sort-label;
         sort-ascending: root.frappe-sort-ascending;
         page-size: root.frappe-page-size;
+        scroll-y <=> root.frappe-list-scroll-y;
         loading: root.frappe-list-loading;
         error-message: root.frappe-list-error-message;
         empty-title: root.frappe-list-empty-title;
@@ -912,7 +933,12 @@ export component AppWindow inherits Window {
         sidebar-items: root.workspace-sidebar-items;
         user-name: root.workspace-user-display;
         server-url: root.workspace-server-display;
-        breadcrumb: root.counter-screen ? root.counter-breadcrumb : root.shell-breadcrumb;
+        breadcrumb: root.counter-screen ? root.counter-breadcrumb :
+            (root.shell-form-crumb && root.frappe-document-title != "" ? root.frappe-document-title :
+            (root.current-screen == 9 && root.shell-breadcrumb == "" ? root.workspace-title :
+            (root.current-screen == 12 && root.kanban-active-board != "" ? root.kanban-active-board : root.shell-breadcrumb)));
+        doctype-crumb: root.counter-screen ? "" : root.shell-doctype-crumb;
+        doctype-clicked => { root.shell-doctype-clicked(); }
         can-go-back: root.shell-can-go-back;
         can-go-forward: root.shell-can-go-forward;
         busy: root.shell-busy;

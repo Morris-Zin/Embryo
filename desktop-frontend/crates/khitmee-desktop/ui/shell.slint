@@ -44,8 +44,9 @@ component WorkspaceBreadcrumb inherits Text {
     vertical-alignment: center;
     overflow: elide;
     horizontal-stretch: 0;
-    accessible-role: button;
+    accessible-role: link;
     accessible-enabled: root.navigable;
+    accessible-action-default => { if root.navigable { root.activated(); } }
     accessible-label: root.text;
     crumb-touch := TouchArea {
         enabled: root.navigable;
@@ -60,6 +61,8 @@ export component AppShell inherits FocusScope {
     in property <string> user-name: "Administrator";
     in property <string> server-url: "";
     in property <string> breadcrumb: "";
+    in property <string> doctype-crumb;
+    callback doctype-clicked();
     in property <bool> can-go-back: false;
     in property <bool> can-go-forward: false;
     in property <bool> busy: false;
@@ -81,8 +84,6 @@ export component AppShell inherits FocusScope {
 
     focus-on-click: false;
     focus-on-tab-navigation: false;
-    KeyBinding { keys: @keys(Control + G); activated => { root.open-awesomebar(); } }
-    KeyBinding { keys: @keys(Control + Shift + R); activated => { root.reload(); } }
     KeyBinding {
         keys: @keys(Escape);
         enabled: root.user-menu-open;
@@ -324,17 +325,6 @@ export component AppShell inherits FocusScope {
         width: root.width - root.sidebar-width;
         height: 48px;
         background: Theme.surface;
-        TouchArea {
-            pointer-event(event) => {
-                if event.kind == PointerEventKind.down {
-                    if event.button == PointerEventButton.back {
-                        root.navigate-back();
-                    } else if event.button == PointerEventButton.forward {
-                        root.navigate-forward();
-                    }
-                }
-            }
-        }
         Rectangle { x: 0px; y: 47px; width: parent.width; height: 1px; background: Theme.border; }
 
         ShellBarButton {
@@ -357,15 +347,22 @@ export component AppShell inherits FocusScope {
             width: max(120px, parent.width - 80px - 260px);
             height: 48px;
             spacing: 8px;
-            for item[index] in root.sidebar-items: WorkspaceBreadcrumb {
-                visible: item.active;
-                text: item.label + (root.breadcrumb != "" ? " /" : "");
-                navigable: root.breadcrumb != "";
-                activated => { root.sidebar-selected(index); }
+            if root.doctype-crumb != "": WorkspaceBreadcrumb {
+                text: root.doctype-crumb;
+                navigable: true;
+                activated => { root.doctype-clicked(); }
+            }
+            if root.doctype-crumb != "": Text {
+                text: "/";
+                color: Theme.text-secondary;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
             }
             Text {
                 visible: root.breadcrumb != "";
                 text: root.breadcrumb;
+                accessible-role: text;
+                accessible-label: root.breadcrumb;
                 color: Theme.text;
                 font-family: Theme.font-family;
                 font-size: Theme.font-size-14;

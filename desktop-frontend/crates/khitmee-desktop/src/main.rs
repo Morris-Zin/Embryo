@@ -570,6 +570,25 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     let app = AppWindow::new()?;
+    {
+        use slint::winit_030::{winit::event::{ElementState, MouseButton, WindowEvent}, EventResult, WinitWindowAccessor};
+
+        let app_handle = app.as_weak();
+        app.window().on_winit_window_event(move |_, event| {
+            let WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } = event else {
+                return EventResult::Propagate;
+            };
+            let Some(app) = app_handle.upgrade().filter(|app| app.get_shell_visible()) else {
+                return EventResult::Propagate;
+            };
+            match button {
+                MouseButton::Back => app.invoke_shell_navigate_back(),
+                MouseButton::Forward => app.invoke_shell_navigate_forward(),
+                _ => return EventResult::Propagate,
+            }
+            EventResult::PreventDefault
+        });
+    }
     app.set_shell_sidebar_collapsed(desktop_state.sidebar_collapsed);
     app.window().set_size(PhysicalSize::new(
         desktop_state.window.width,
