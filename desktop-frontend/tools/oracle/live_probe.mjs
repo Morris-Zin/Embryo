@@ -360,12 +360,13 @@ async function main() {
     ? await eventually(() => connectEdge(config.edgePort).catch(() => null), 'dedicated Edge CDP endpoint', 10000)
     : await connectEdge(undefined, process.env.KHITMEE_VERIFY_WEB_BROWSER);
   let context;
+  let page;
   try {
     context = await edge.newContext({ viewport: { width: 1366, height: 768 }, storageState: verifiedStorage(config.baseUrl) });
     await authenticate(context, config.baseUrl);
     await serializeDeskReads(context, config.baseUrl);
     if (config.mode === 'perf') await context.addInitScript(installWebRouteTiming);
-    const page = await context.newPage();
+    page = await context.newPage();
     const route = config.mode === 'idle' ? home : list;
     const idleReference = config.mode === 'idle' ? await openHomeShell(page, config.baseUrl) : {};
     if (config.mode !== 'idle') await openCaptureRoute(page, config.baseUrl, route);
@@ -390,6 +391,9 @@ async function main() {
     else throw new Error('unknown live probe mode');
     if (config.mode === 'idle') Object.assign(result.web, idleReference);
     await fs.writeFile(config.output, JSON.stringify(result, null, 2) + '\n');
+  } catch (error) {
+    await page?.screenshot({ path: config.output.replace(/\.json$/, '.error.png'), timeout: 3000 }).catch(() => {});
+    throw error;
   } finally {
     try { await context?.close(); } finally { await edge.close(); }
   }

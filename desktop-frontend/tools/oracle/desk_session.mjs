@@ -168,13 +168,16 @@ export async function openHomeShell(page, baseUrl) {
     return {};
   } catch (error) {
     const modal = page.locator('.modal.show:visible').filter({ hasText: homeError });
-    if (!error.message.includes('Invalid expression set in filter account') || await modal.count() !== 1) throw error;
+    const home = await deskRoute(page).catch(() => null);
+    if (home !== '/app/home' || await modal.count() !== 1) throw error;
     // This is the same stock Desk dialog dismissal the close control dispatches.
     await page.evaluate(() => {
       if (typeof window.frappe?.hide_msgprint !== 'function') throw new Error('Edge cannot dismiss this Desk message');
       window.frappe.hide_msgprint();
     });
     await modal.waitFor({ state: 'hidden', timeout: 5000 });
+    await assertDeskRendered(page);
+    await page.locator('.standard-sidebar-item:visible').first().waitFor({ timeout: 10000 });
     await assertDeskRendered(page);
     return { home_widget_error: 'Invalid expression set in filter account' };
   }

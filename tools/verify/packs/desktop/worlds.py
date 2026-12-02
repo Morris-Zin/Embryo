@@ -767,7 +767,7 @@ class LiveDesktopPairWorld:
 		if data_parity:
 			command.append("--data-parity")
 		phase = "data-parity" if data_parity else "visual-capture"
-		timeout = 165 if request.route.kind in {"form", "report"} else 115
+		timeout = 185 if data_parity else 165 if request.route.kind in {"form", "report"} else 115
 		completed = self._run_oracle(command, output, phase, timeout, scheduled_launch=not data_parity)
 		if completed.returncode != 0:
 			detail = (completed.stderr or completed.stdout).strip().splitlines()

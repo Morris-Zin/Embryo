@@ -133,12 +133,16 @@ def route_environment(route: str) -> dict[str, str]:
 	return env
 
 
-def run_capture_native_mcp(port: int, screen: str, out_dir: Path) -> None:
+def run_capture_native_mcp(port: int, screen: str, out_dir: Path, *, actions=()) -> None:
 	command = [
 		"node", str(FRONTEND / "tools" / "capture_native_mcp.mjs"),
 		"--port", str(port), "--screen", screen, "--out", str(out_dir), "--state", "oracle",
 	]
-	completed = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=35, check=False)
+	if actions:
+		command.extend(("--actions", json.dumps(actions)))
+	completed = subprocess.run(
+		command, cwd=ROOT, capture_output=True, text=True, timeout=8 if actions else 35, check=False,
+	)
 	(out_dir / "capture-stdout.txt").write_text(completed.stdout, encoding="utf-8")
 	(out_dir / "capture-stderr.txt").write_text(completed.stderr, encoding="utf-8")
 	if completed.returncode != 0:
@@ -187,6 +191,33 @@ def _native_invoice_page_values(elements: list[dict]) -> list[str]:
 		json.dumps([row["accessibleLabel"], *(value for _, value in sorted(row_cells))], ensure_ascii=False, separators=(",", ":"))
 		for row, row_cells in zip(rows, cells, strict=True)
 	]
+
+
+def _extend_invoice_page(collected: list[str], visible: list[str]) -> list[str]:
+	"""Require overlapping rendered rows before appending a scrolled viewport."""
+	for overlap in range(min(len(collected), len(visible)), 0, -1):
+		if collected[-overlap:] == visible[:overlap]:
+			return collected + visible[overlap:]
+	raise RuntimeError("scrolled Sales Invoice rows did not overlap the preceding viewport")
+
+
+def _capture_native_invoice_page(port, screen, native_dir, elements, width, height):
+	values = _native_invoice_page_values(elements)
+	scroll = {"type": "scroll", "x": width // 2, "y": height // 2, "deltaY": -(height * 4 // 10)}
+	for index in range(3):
+		if len(values) >= 20:
+			break
+		output = native_dir / f"scroll-{index}"
+		output.mkdir(exist_ok=True)
+		run_capture_native_mcp(port, screen, output, actions=[scroll])
+		tree = json.loads((output / "element-tree.json").read_text(encoding="utf-8"))
+		next_values = _extend_invoice_page(values, _native_invoice_page_values(tree["elements"]))
+		if next_values == values:
+			break
+		values = next_values
+	if len(values) > 20 or len({json.loads(row)[0] for row in values}) != len(values):
+		raise RuntimeError("native Sales Invoice page exposed extra or repeated invoice rows")
+	return values
 
 
 def _capture_native(route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page):
@@ -267,6 +298,7 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 		if not screenshot.exists():
 			raise RuntimeError("native MCP capture did not write native.png")
 		unique = tuple(dict.fromkeys(labels))[:120]
+		values = _capture_native_invoice_page(port, screen, native_dir, elements, width, height) if fixed_invoice_page else unique
 		return {
 			"route": urllib.parse.urlsplit(route).path,
 			"width": width,
@@ -276,7 +308,7 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 			"title": unique[0] if unique else "",
 			"breadcrumb": [],
 			"visible_text": unique,
-			"values": _native_invoice_page_values(elements) if fixed_invoice_page else unique,
+			"values": values,
 			"timings": timings,
 			"content_region": [0, 0, width, height],
 		}

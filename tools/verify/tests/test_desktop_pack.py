@@ -187,6 +187,13 @@ class DesktopNativeTelemetryTests(unittest.TestCase):
 		self.assertEqual(probe.frame_evidence([*missing, (31.1, 2)], 0.5, 60.5)["repaints"], 2)
 		self.assertIsNone(probe.frame_evidence([], 0.5, 60.5)["repaints"])
 
+	def test_virtualized_invoice_viewports_require_stable_overlap(self):
+		extend = sys.modules["capture_pair"]._extend_invoice_page
+		self.assertEqual(extend(["one", "two", "three"], ["two", "three", "four"]), ["one", "two", "three", "four"])
+		self.assertEqual(extend(["one", "two", "three"], ["two", "three"]), ["one", "two", "three"])
+		with self.assertRaisesRegex(RuntimeError, "did not overlap"):
+			extend(["one", "two"], ["three", "four"])
+
 	def test_settings_fixture_is_restored_if_native_launch_fails(self):
 		with tempfile.TemporaryDirectory() as directory:
 			args = mock.Mock(mode="settings", base_url="http://127.0.0.1:18087", out=Path(directory) / "probe.json")
