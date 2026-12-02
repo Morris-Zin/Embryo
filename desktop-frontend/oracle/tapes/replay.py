@@ -23,7 +23,7 @@ from tape import CLIENT_BOOKKEEPING, Store, atomic_write, canonical_json, digest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "e2e"))
 
-from drivers import SetupError, until
+from drivers import SetupError, canonical_route, until
 from drivers.native import Mcp, NativeDriver, launch_environment, wait_for_tcp_port
 from run import Credentials, PACKAGE, SCENARIO_DIRS, check_step, dom_delta, scenario_archetype, scenario_needs_fixture
 from native_extra import NativeExtraRecorder
@@ -66,15 +66,14 @@ class HeadlessDriver(NativeDriver):
             "schema_version": 1, "last_route": "/app", "sidebar_collapsed": False, "theme": "light",
             "window": {"width": width, "height": height, "x": None, "y": None, "maximized": False},
         }))
-        if self.renderer == "windowed":
-            del env["SLINT_BACKEND"]
         if route.startswith("/desk/"):
             route = "/app/" + route.removeprefix("/desk/")
         if not route.startswith(("/app/", "/app?")) and route != "/app":
             raise SetupError("Only local Desk routes may be replayed")
         launch = launch_environment(route)
         self.builder_heading = f"Report: {launch['doctype']}" if launch["screen"] == "frappe-report" else ""
-        if not self.crawler:
+        standalone = canonical_route(route) in {"/app/desktop", "/app/modules", "/app/user-profile"}
+        if not self.crawler or (launch["screen"] != "workspace" and not standalone):
             env.update({
                 "KHITMEE_INITIAL_SCREEN": launch["screen"], "KHITMEE_FRAPPE_DOCTYPE": launch["doctype"],
                 "KHITMEE_FRAPPE_DOCUMENT": launch["document"], "KHITMEE_REPORT_NAME": launch["report"],
@@ -93,8 +92,6 @@ class HeadlessDriver(NativeDriver):
             raise SetupError("Headless Slint MCP did not expose an authenticated Desk window")
         if not until(self.desk_ready, timeout=3):
             raise SetupError("Headless Desk did not become ready")
-        if self.renderer == "windowed":
-            self.resize()
         self.actual_viewport = self.window_properties()["size"]
 
     def tree(self):
@@ -227,6 +224,8 @@ def replay_scenario(store, tape, executable, directory, renderer, record_miss=No
 def replay_job(store, tape, scenario, executable, out, renderer, recorder):
     with ExitStack() as cleanup:
         record_miss = recorder
+        if recorder is not None and not recorder.matches_session(tape):
+            raise SetupError("Native read recording requires the web tape's oracle user")
         if recorder is not None and scenario_needs_fixture(scenario):
             context = tape["context"]
             live_name = f"E2E-{uuid4().hex[:12]}"
@@ -274,8 +273,10 @@ def run_matrix(store, names, scenarios, executable, out, workers, renderer, reco
                 results[name] = {"status": "BLOCKED", "error": f"{type(error).__name__}: {error}"}
             print(f"{name}: {results[name]['status']} ({results[name].get('seconds', 0):.2f}s)", flush=True)
     totals = dict(Counter(result["status"] for result in results.values()))
+    read_metrics = Counter(row["match"] for result in results.values() for row in result.get("traffic", [])
+                           if read_request(row["request"]))
     report = {"oracle": manifest["oracle"], "workers": workers, "renderer": renderer, "seconds": round(time.monotonic() - start, 3),
-              "counts": totals, "scenarios": results}
+              "counts": totals, "read_metrics": dict(read_metrics), "scenarios": results}
     atomic_write(out / "report.json", canonical_json(report) + b"\n")
     print(f"{len(names)} selected in {report['seconds']:.2f}s, {totals}", flush=True)
     return 2 if totals.get("BLOCKED") else int(bool(totals.get("FAIL")))
@@ -287,7 +288,7 @@ def main():
     parser.add_argument("--corpus", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--native-exe", type=Path, default=PACKAGE / "khitmee-desktop.exe")
-    parser.add_argument("--renderer", choices=("skia", "software", "windowed"), default="skia")
+    parser.add_argument("--renderer", choices=("skia", "software"), default="skia")
     parser.add_argument("--workers", type=int, choices=range(1, 9), default=4)
     parser.add_argument("--scenario", action="append", choices=scenarios)
     parser.add_argument("--base", help="Select the impact of the Git merge-base diff")
@@ -314,6 +315,11 @@ def main():
     if args.record_on_miss:
         try:
             recorder = NativeExtraRecorder(store, Credentials.load(args.record_on_miss, args.oracle_url))
+            manifest = store.manifest()
+            recorder.preload(
+                tape for identifier in manifest["scenarios"].values()
+                if (tape := store.tape(identifier))["oracle_key"] == manifest["oracle_key"]
+            )
         except Exception as error:
             print(f"Native extra recorder setup failed ({type(error).__name__})", file=sys.stderr)
             return 2

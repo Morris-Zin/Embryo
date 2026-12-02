@@ -1,6 +1,8 @@
 """Shared Oracle Tape request keys, redaction, and content-addressed storage."""
 
 import hashlib
+from decimal import Decimal
+from html import unescape
 import json
 from pathlib import Path
 import re
@@ -66,6 +68,8 @@ CLIENT_BOOKKEEPING = {
     "/api/method/frappe.desk.doctype.route_history.route_history.deferred_insert",
 }
 FIXTURE_SUFFIX = re.compile(r"(?i)\be2e-(?:tape-)?[0-9a-f]{12}\b")
+QUILL_PLAIN = re.compile(r'<div class="ql-editor read-mode"><p>([^<>]*)</p></div>')
+SAVEDOCS = "/api/method/frappe.desk.form.save.savedocs"
 RANDOM_ARGUMENTS = {
     "clientid", "clientvoucherid", "idempotencykey", "idempotentkey", "nonce", "requestid",
     "transactionid", "uuid",
@@ -202,7 +206,27 @@ def match_key(key):
             del args["with_parent"]
     if path == "/api/method/frappe.desk.query_report.run":
         key = {**key, "method": "READ"}
+    if path == SAVEDOCS and isinstance(args.get("doc"), dict):
+        args["doc"] = normalize_saved_doc(args["doc"])
     return {**key, "path": normalize_fixture_suffix(path), "args": normalize_fixture_suffix(args)}
+
+
+def normalize_saved_doc(doc):
+    fields = {key: value for key, value in doc.items()
+              if value is not None and key not in {"__onload", "__last_sync_on"}}
+    if FIXTURE_SUFFIX.fullmatch(str(fields.get("parent", ""))) and fields.get("parentfield"):
+        if re.fullmatch(r"[a-z0-9]{10}", str(fields.get("name", ""))):
+            fields["name"] = "[child-row]"
+    description = fields.get("description")
+    if isinstance(description, str) and (match := QUILL_PLAIN.fullmatch(description)):
+        fields["description"] = unescape(match[1]).rstrip()
+    for key, value in fields.items():
+        if isinstance(value, list) and all(isinstance(item, dict) for item in value):
+            fields[key] = [normalize_saved_doc(item) for item in value]
+        elif type(value) in {int, float}:
+            # Frappe's web form serializes document numbers as strings.
+            fields[key] = format(Decimal(str(value)).normalize(), "f")
+    return fields
 
 
 def normalize_fixture_suffix(value):

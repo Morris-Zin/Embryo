@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPCookieProcessor, HTTPRedirectHandler, Request, build_opener
 
 from bench import Bench, rate_limit_delay
-from tape import live_read, redact_text, response_body
+from tape import canonical_json, live_read, redact_text, response_body
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -17,13 +17,50 @@ class NoRedirect(HTTPRedirectHandler):
 class NativeExtraRecorder:
     def __init__(self, store, credentials):
         self.store = store
+        self.user = credentials.user
         self.bench = Bench(credentials)
         self.session = build_opener(HTTPCookieProcessor(self.bench.cookie_jar), NoRedirect())
+        self.shared = {}
         self.secrets = tuple(filter(None, (credentials.password, self.bench.csrf, *(
             cookie.value for cookie in self.bench.cookie_jar if cookie.name in {"sid", "csrf_token"}
         ))))
 
+    @staticmethod
+    def shared_read(key):
+        path, args = key["path"], key["args"]
+        return (
+            path in {"/app", "/desk", "/desktop", "/api/resource/System%20Settings/System%20Settings"}
+            or path.startswith(("/assets/frappe/icons/", "/assets/erpnext/icons/"))
+            or path == "/api/method/frappe.desk.form.load.getdoctype"
+            or (
+                path in {"/api/method/frappe.client.get_value", "/api/method/frappe.client.get_list"}
+                and args.get("doctype") in {"System Settings", "Currency", "Company", "Workspace"}
+            )
+        )
+
+    def preload(self, tapes):
+        for tape in tapes:
+            if not self.matches_session(tape):
+                continue
+            for row in tape.get("native_extra", []):
+                if self.shared_read(row["request"]):
+                    self.shared.setdefault(canonical_json(row["request"]), row["response"])
+
+    def matches_session(self, tape):
+        return any(row["request"]["path"] == "/api/method/login"
+                   and row["request"]["args"].get("usr") == self.user for row in tape["bootstrap"])
+
     def __call__(self, key, method, target, body, content_type, *, fixture=None):
+        if not self.shared_read(key):
+            return self.fetch(key, method, target, body, content_type, fixture)
+        identity = canonical_json(key)
+        if identity not in self.shared:
+            response = self.fetch(key, method, target, body, content_type, fixture)
+            if response is not None:
+                self.shared[identity] = response
+        return self.shared.get(identity)
+
+    def fetch(self, key, method, target, body, content_type, fixture):
         parsed = urlsplit(target)
         if (not target.startswith("/") or target.startswith("//") or parsed.netloc
                 or not live_read(method, key)):

@@ -8,9 +8,13 @@ import json
 from pathlib import Path
 from threading import Lock, Thread
 import time
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
-from tape import Store, canonical_json, match_key, read_request, request_key
+from tape import SAVEDOCS, Store, canonical_json, match_key, normalize_fixture_suffix, read_request, request_key
+
+
+ADD_COMMENT = "/api/method/frappe.desk.form.utils.add_comment"
+DELETE_DOC = "/api/method/frappe.client.delete"
 
 LOGIN = "/api/method/login"
 REPLAY_PASSWORD = "oracle-tape-replay"
@@ -36,6 +40,8 @@ class Replay:
         self.bootstrap_enabled = False
         self.active = {}
         self.reads = {}
+        self.saved_docs = {}
+        self.comments = {}
         self.record_miss = record_miss
         self.extra = {
             canonical_json(match_key(row["request"])): row
@@ -91,6 +97,10 @@ class Replay:
                 response, match = self.reads[identity], "repeated_read"
             elif is_read and identity in self.extra:
                 response, match = self.extra[identity]["response"], "native_extra"
+            elif is_read and (document := self.saved_resource(key)) is not None:
+                result = 200, {"content-type": "application/json"}, canonical_json({"data": document})
+                self.log.append({"step": self.step, "request": key, "match": "write_readback"})
+                return result
             else:
                 match = "unmatched"
                 if is_read and self.record_miss is not None and wire is not None:
@@ -100,6 +110,12 @@ class Replay:
                         match = "native_extra"
             self.log.append({"step": self.step, "request": key, "match": match})
             self.last_request = time.monotonic()
+            if response is not None:
+                body = self.store.read("http", response["body"])
+                if match == "step" and not is_read and 200 <= response["status"] < 300:
+                    self.apply_write(key, body)
+                if match == "native_extra":
+                    body = self.project_read(key, body)
         if response is None:
             return 404, {"Content-Type": "application/json"}, canonical_json({
                 "exc_type": "OracleTapeMiss", "message": "No recorded response for this request",
@@ -112,7 +128,48 @@ class Replay:
             # Recorded redirects must never send the native app to a live server.
             headers["location"] = "/" + parsed.path.lstrip("/") + (
                 "?" + parsed.query if parsed.query else "")
-        return response["status"], headers, self.store.read("http", response["body"])
+        return response["status"], headers, body
+
+    def apply_write(self, key, body):
+        path, args = key["path"], key["args"]
+        if path == SAVEDOCS:
+            for doc in json.loads(body).get("docs", []):
+                self.saved_docs[doc["doctype"], normalize_fixture_suffix(doc["name"])] = doc
+        elif path == ADD_COMMENT:
+            comment = json.loads(body).get("message")
+            if isinstance(comment, dict):
+                self.comments[comment["name"]] = comment
+        elif path == DELETE_DOC and args.get("doctype") == "Comment":
+            self.comments[args["name"]] = None
+
+    def project_read(self, key, body):
+        path, args = key["path"], key["args"]
+        if (document := self.saved_resource(key)) is not None:
+            return canonical_json({"data": document})
+        if path == "/api/method/frappe.client.get_list" and args.get("doctype") == "Comment" and self.comments:
+            filters = args.get("filters", {})
+            if isinstance(filters, dict):
+                items = json.loads(body)
+                if not isinstance(items.get("message"), list):
+                    return body
+                added = [comment for comment in reversed(self.comments.values()) if comment
+                         and all(normalize_fixture_suffix(comment.get(field)) == value
+                                 for field, value in filters.items())]
+                existing = [comment for comment in items["message"] if comment["name"] not in self.comments]
+                limit = int(args.get("limit_page_length", len(added) + len(existing)))
+                items["message"] = (added + existing)[:limit or None]
+                return canonical_json(items)
+        return body
+
+    def saved_resource(self, key):
+        path = key["path"]
+        if path.startswith("/api/resource/Comment/"):
+            return self.comments.get(path.removeprefix("/api/resource/Comment/"))
+        if path.startswith("/api/resource/"):
+            for (doctype, name), doc in self.saved_docs.items():
+                if path == "/api/resource/" + quote(doctype, safe="") + "/" + name:
+                    return doc
+        return None
 
 
 class ReplayHandler(BaseHTTPRequestHandler):
