@@ -25,6 +25,16 @@
       "status": "proven",
       "type": "process_guard",
       "why_not": ""
+    },
+    {
+      "proof": {
+        "detail": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests.test_ci_workflow_only_attests_an_unchanged_checked_checkout passes (OK)",
+        "tree": "fcca70a49da003723b3b68df6dafc583467d1824"
+      },
+      "ref": "tools/autoloop/integration_tests/test_integration.py::IntegrationTests.test_ci_workflow_only_attests_an_unchanged_checked_checkout",
+      "status": "proven",
+      "type": "process_guard",
+      "why_not": ""
     }
   ],
   "id": "L-0b609a3b5416",
