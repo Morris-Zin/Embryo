@@ -22,7 +22,10 @@ from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from .lessons import iter_lessons
+from .consolidation_writes import read_consolidation
+from .guard import GuardError, assert_safe_local_path, contract_sha256
+from .leases import atomic_write_json
+from .lessons import iter_lessons, normalize_lesson
 
 GUARD_TYPES = (
     "static_rule",
@@ -78,13 +81,10 @@ SAFEGUARD_LAYER_GUARD = {
 }
 
 
-class GuardError(Exception):
-    """A guard request is invalid or a lesson cannot be found."""
-
-
 def _lesson_files(repo: Path) -> list[tuple[Path, dict[str, Any]]]:
     # Published lessons only: guards are committed evidence, drafts are local.
-    return iter_lessons(repo, drafts=False)
+    with read_consolidation(repo):
+        return iter_lessons(repo, drafts=False)
 
 
 def find_lesson(repo: Path, wanted: str) -> tuple[Path, dict[str, Any]]:
@@ -135,12 +135,11 @@ def _verify_static_rule(repo: Path, ref: str) -> dict[str, str]:
     artifact, _, rule_id = ref.partition("::")
     if not artifact or not rule_id:
         raise GuardError("static_rule ref must be '<rule module>::<rule id>'")
-    from .guard import GuardError as AutoloopGuardError
     from .static_rules import verify_rule_fixture
 
     try:
         verify_rule_fixture(repo, "HEAD", artifact, rule_id)
-    except AutoloopGuardError as exc:
+    except GuardError as exc:
         return {"status": "active", "detail": str(exc)}
     return {"status": "proven", "detail": f"{rule_id} passes HEAD and flags its bad-example fixture"}
 
@@ -284,10 +283,19 @@ def lesson_status(lesson: dict[str, Any]) -> str:
     return "active"
 
 
-def _write_lesson(path: Path, lesson: dict[str, Any]) -> None:
-    from .leases import atomic_write_json
-
-    atomic_write_json(path, lesson)
+def _finish_guard_check(repo: Path, path: Path, observed_digest: str, update: dict[str, Any] | None) -> None:
+    """Accept a proof only if its source lesson still matches the snapshot."""
+    message = f"lesson changed while checking its guard: {path.relative_to(repo)}; re-run the guard command"
+    with read_consolidation(repo):
+        current_path = assert_safe_local_path(repo, path)
+        try:
+            data = json.loads(current_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise GuardError(message) from exc
+        if not isinstance(data, dict) or contract_sha256(normalize_lesson(data)) != observed_digest:
+            raise GuardError(message)
+        if update is not None:
+            atomic_write_json(current_path, update)
 
 
 def attach_guard(
@@ -300,6 +308,7 @@ def attach_guard(
     if guard_type != "none" and not ref.strip():
         raise GuardError("--ref is required")
     path, lesson = find_lesson(repo, wanted)
+    observed_digest = contract_sha256(lesson)
     guard: dict[str, Any] = {"type": guard_type, "ref": ref.strip(), "status": "proposed", "why_not": why_not.strip()}
     identity = (guard_type, guard["ref"])
     old = next((g for g in lesson["guards"] if (g.get("type"), g.get("ref")) == identity), {})
@@ -320,7 +329,7 @@ def attach_guard(
     lesson["guards"] = guards
     lesson["schema"] = 2
     lesson["status"] = lesson_status(lesson)
-    _write_lesson(path, lesson)
+    _finish_guard_check(repo, path, observed_digest, lesson)
     return {"lesson": lesson["id"], "file": path.relative_to(repo).as_posix(), "guard": guard, "status": lesson["status"]}
 
 
@@ -335,6 +344,7 @@ def verify_lessons(
     for path, lesson in selected:
         if not lesson["guards"]:
             continue
+        observed_digest = contract_sha256(lesson)
         changed = False
         for guard in lesson["guards"]:
             before = guard.get("status")
@@ -362,10 +372,12 @@ def verify_lessons(
                 probe_failures.append({"lesson": lesson["id"], "guard": guard["ref"], "seed": probe_seed})
             results.append({"lesson": lesson["id"], "type": guard.get("type"), "ref": guard.get("ref"), **outcome})
         status = lesson_status(lesson)
+        update = None
         if changed or status != lesson.get("status") or lesson.get("schema") != 2:
             lesson["status"] = status
             lesson["schema"] = 2
-            _write_lesson(path, lesson)
+            update = lesson
+        _finish_guard_check(repo, path, observed_digest, update)
     return {"results": results, "regressions": regressions, "probe_failures": probe_failures}
 
 
