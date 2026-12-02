@@ -111,21 +111,16 @@ def data_capture_cases(draw: Any) -> CaptureRequest:
 
 @st.composite
 def nav_sequences(draw: Any) -> tuple[dict[str, str], ...]:
-	"""Draw a short navigation sequence over sidebar, row, breadcrumb and history actions."""
-
-	length = draw(st.integers(2, 5))
-	actions = []
-	for _ in range(length):
-		op = draw(st.sampled_from(("sidebar", "row", "breadcrumb", "back", "forward", "key")))
-		if op == "sidebar":
-			target = draw(st.sampled_from(("/app/selling", "/app/stock", "/app")))
-			actions.append({"op": op, "target": target, "title": target.rsplit("/", 1)[-1] or "Home"})
-		elif op == "row":
-			actions.append({"op": op, "target": "/app/sales-invoice/ACC-SINV-2026-0001", "title": "Sales Invoice"})
-		elif op == "breadcrumb":
-			actions.append({"op": op, "target": "/app/sales-invoice", "title": "Sales Invoice"})
-		elif op == "key":
-			actions.append({"op": op, "key": draw(st.sampled_from(("ctrl+b", "ctrl+s", "escape"))), "target": ""})
-		else:
-			actions.append({"op": op, "target": "", "title": ""})
-	return tuple(actions)
+	"""Exercise each action from a page where its control should exist."""
+	workspace = draw(st.sampled_from(("Selling", "Stock")))
+	key = draw(st.sampled_from(("ctrl+b", "escape")))
+	return (
+		{"op": "row", "target": "/app/sales-invoice/seed-invoice", "title": "Sales Invoice"},
+		{"op": "breadcrumb", "target": "/app/sales-invoice", "title": "Sales Invoice"},
+		{"op": "row", "target": "/app/sales-invoice/seed-invoice", "title": "Sales Invoice"},
+		{"op": "back"},
+		{"op": "forward"},
+		{"op": "key", "key": key},
+		{"op": "sidebar", "target": f"/app/{workspace.lower()}", "title": workspace},
+		{"op": "link", "target": "/app/sales-invoice", "title": "Sales Invoice"},
+	)

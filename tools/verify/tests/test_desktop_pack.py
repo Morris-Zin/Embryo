@@ -179,6 +179,18 @@ class DesktopRouteAndDataLawTests(unittest.TestCase):
 
 
 class DesktopPerfLawTests(unittest.TestCase):
+	def test_idle_rejects_missing_request_telemetry(self):
+		class UnobservedIdleWorld(FakeDesktopPairWorld):
+			def idle_probe(self, seconds=60):
+				probe = super().idle_probe(seconds)
+				del probe["native"]["network_requests"]
+				return probe
+
+		registry = Registry()
+		register(registry)
+		result = run_law(registry.get("desktop.idle_quiet"), UnobservedIdleWorld, tier=Tier.PR, max_examples=1)
+		self.assertEqual(result.outcome, Outcome.FAIL)
+
 	def test_perf_laws_accept_deterministic_fake_pair(self):
 		world = FakeDesktopPairWorld()
 		request = CaptureRequest(DeskRoute("list", doctype="Sales Invoice"), 1366, 768, "light")
@@ -210,7 +222,7 @@ class DesktopPerfLawTests(unittest.TestCase):
 
 
 class DesktopNavigationLawTests(unittest.TestCase):
-	def test_nav_law_passes_fake_pair_and_is_vacuous_when_automation_is_missing(self):
+	def test_nav_law_passes_fake_pair_and_fails_when_automation_is_missing(self):
 		registry = Registry()
 		register(registry)
 		spec = registry.get("desktop.nav_differential")
@@ -224,8 +236,7 @@ class DesktopNavigationLawTests(unittest.TestCase):
 			seed=0,
 			phases=(Phase.generate,),
 		)
-		self.assertEqual(unsupported.outcome, Outcome.VACUOUS)
-		self.assertIn("nav:sidebar", unsupported.missing_classes)
+		self.assertEqual(unsupported.outcome, Outcome.FAIL)
 
 	def test_nav_mismatch_canary_fails(self):
 		registry = Registry()
