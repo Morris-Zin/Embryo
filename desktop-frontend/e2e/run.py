@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import argparse
 from contextlib import ExitStack
+import os
 from datetime import datetime, timezone
 from functools import partial
 import json
 from pathlib import Path
+import sys
 import time
 from uuid import uuid4
 
 from bench import Bench, Credentials
-from drivers import SetupError, canonical_route, until
+from drivers import SetupError, canonical_route, route_parts, until
 from drivers.native import NativeDriver
 from drivers.web import WebSession, storage_state_from_bench
 from scenario import interpolate, load_scenarios
@@ -24,6 +26,7 @@ CRAWLER_SCENARIOS = ROOT.parent / "oracle" / "crawler" / "scenarios"
 SCENARIO_DIRS = (ROOT / "scenarios", CRAWLER_SCENARIOS)
 PACKAGE = Path("E:/Khitmee-ERPNext/desktop-frontend/dist/Khitmee-Desktop-win64")
 VIEWPORT = (1366, 768)
+MATRIX_DIR = ROOT / "matrix"
 
 
 def screenshot(driver, directory, stem, row):
@@ -270,21 +273,25 @@ def write_report(directory, reports, metadata):
     (directory / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def main(argv=None):
-    scenarios = load_scenarios(SCENARIO_DIRS)
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", choices=("web", "native", "both"), default="both")
-    parser.add_argument("--scenario", choices=[*scenarios, "all"], default="all")
+def add_common_arguments(parser):
     parser.add_argument("--credentials", type=Path, default=PACKAGE / "khitmee.env")
     parser.add_argument("--native-exe", type=Path, default=PACKAGE / "khitmee-desktop.exe")
     parser.add_argument("--url", default="http://127.0.0.1:18086")
     parser.add_argument("--out", type=Path, help="Fresh artifact directory")
     parser.add_argument("--headed", action="store_true")
-    args = parser.parse_args(argv)
-    targets = ("web", "native") if args.target == "both" else (args.target,)
-    names = list(scenarios) if args.scenario == "all" else [args.scenario]
-    run = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
-    directory = (args.out or ROOT / "test-results" / f"{run}-{uuid4().hex[:6]}").resolve()
+
+
+def blocked_reports(names, targets, error):
+    return {
+        name: {
+            target: {"status": "BLOCKED", "setup_error": str(error), "steps": []}
+            for target in targets
+        }
+        for name in names
+    }
+
+
+def run_batch(args, scenarios, names, targets, run, directory):
     directory.mkdir(parents=True, exist_ok=False)
     metadata = {"schema": 1, "run": run, "targets": targets, "viewport": VIEWPORT}
     reports = {}
@@ -292,22 +299,20 @@ def main(argv=None):
         credentials = Credentials.load(args.credentials, args.url)
         bench = Bench(credentials)
     except Exception as error:
-        reports = {name: {target: {"status": "BLOCKED", "setup_error": str(error), "steps": []}
-                          for target in targets} for name in names}
+        reports = blocked_reports(names, targets, error)
         write_report(directory, reports, metadata)
         print(f"Bench setup blocked: {error}\n{directory / 'report.md'}")
-        return 2
+        return reports, metadata, 2
 
     web_session = None
     if "web" in targets:
         try:
             web_session = WebSession(storage_state_from_bench(credentials, bench), args.headed)
         except Exception as error:
-            reports = {name: {target: {"status": "BLOCKED", "setup_error": str(error), "steps": []}
-                              for target in targets} for name in names}
+            reports = blocked_reports(names, targets, error)
             write_report(directory, reports, metadata)
             print(f"Web setup blocked: {error}\n{directory / 'report.md'}")
-            return 2
+            return reports, metadata, 2
 
     factories = {
         "web": lambda context: web_session.driver(credentials, context, VIEWPORT),
@@ -333,7 +338,177 @@ def main(argv=None):
             web_session.close()
     print(directory / "report.md")
     statuses = {outcome["status"] for row in reports.values() for outcome in row.values()}
-    return 2 if "BLOCKED" in statuses else int("FAIL" in statuses)
+    return reports, metadata, 2 if "BLOCKED" in statuses else int("FAIL" in statuses)
+
+
+def scenario_archetype(name, scenario):
+    if name.startswith("form_"):
+        return "form"
+    if name.startswith("list_"):
+        return "list"
+    steps = scenario.get("steps", [])
+    opener = next((step for step in steps if step.get("action") == "open_route"), {})
+    parts = route_parts(canonical_route(opener.get("route", "/app")))
+    if not parts:
+        return "workspace"
+    if parts[0] == "query-report":
+        return "query-report"
+    if len(parts) >= 3 and parts[1] == "view":
+        return parts[2]
+    if len(parts) >= 2:
+        return "form"
+    if parts[0] in {"desktop", "modules", "user-profile"}:
+        return "page"
+    if parts[0] in {
+        "accounting", "accounts", "buying", "crm", "home", "hr", "manufacturing",
+        "payroll", "projects", "quality-management", "selling", "setup", "stock", "support",
+    }:
+        return "workspace"
+    return "list"
+
+
+def scenario_control_action(name, scenario):
+    owner = {
+        "form_assign": ("assignment", "add_remove"),
+        "form_comment": ("comment", "add_delete"),
+        "form_header_visual": ("form-header", "ssim_vs_web"),
+        "form_save": ("save", "shortcut_and_button"),
+        "form_tag": ("tag", "add_remove"),
+        "list_open_back": ("list-row", "open_row"),
+        "sidebar_switch": ("sidebar", "navigate"),
+    }
+    if name in owner:
+        return owner[name]
+    for step in scenario.get("steps", []):
+        action = step.get("action")
+        if action == "click_sidebar":
+            return "sidebar", "navigate"
+        if action and action != "open_route":
+            return action.replace("_", "-"), action
+    return "route", "open_route"
+
+
+def screenshot_path(row):
+    return row.get("screenshot") or row.get("crop") or ""
+
+
+def failure_details(outcome):
+    reason = outcome.get("setup_error") or outcome.get("cleanup_error") or ""
+    row = {}
+    if not reason:
+        row = next((step for step in outcome.get("steps", []) if step["status"] in {"FAIL", "BLOCKED"}), {})
+        if row:
+            verb = row["step"].get("action") or row["step"].get("assert")
+            reason = f"step {row['index']} {verb}: {row.get('actual', row['status'])}"
+    if not screenshot_path(row):
+        row = next((step for step in outcome.get("steps", []) if screenshot_path(step)), row)
+    return reason, screenshot_path(row)
+
+
+def matrix_relative(path, matrix_directory):
+    if not path:
+        return ""
+    return Path(os.path.relpath(path, matrix_directory)).as_posix()
+
+
+def table_cell(value):
+    return str(value).replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+
+def write_matrix(reports, metadata, matrix_directory=MATRIX_DIR):
+    matrix_directory.mkdir(parents=True, exist_ok=True)
+    rows = []
+    counts = {}
+    for name, report in reports.items():
+        scenario = report.get("scenario_data", {})
+        archetype = scenario_archetype(name, scenario)
+        control, action = scenario_control_action(name, scenario)
+        row = {"scenario": name, "archetype": archetype, "control_action": f"{control}/{action}"}
+        bucket = counts.setdefault(archetype, {"total": 0, "web_pass": 0, "native_pass": 0, "both_pass": 0})
+        bucket["total"] += 1
+        for target in metadata["targets"]:
+            outcome = report[target]
+            reason, shot = failure_details(outcome)
+            row[target] = {
+                "status": outcome["status"],
+                "failure_reason": reason,
+                "screenshot": matrix_relative(shot, matrix_directory),
+            }
+            if outcome["status"] == "PASS":
+                bucket[f"{target}_pass"] += 1
+        if all(report[target]["status"] == "PASS" for target in metadata["targets"]):
+            bucket["both_pass"] += 1
+        rows.append(row)
+    summary = {
+        "total": len(rows),
+        "web_pass": sum(row["web"]["status"] == "PASS" for row in rows) if "web" in metadata["targets"] else 0,
+        "native_pass": sum(row["native"]["status"] == "PASS" for row in rows) if "native" in metadata["targets"] else 0,
+        "both_pass": sum(all(row[target]["status"] == "PASS" for target in metadata["targets"]) for row in rows),
+        "archetypes": counts,
+    }
+    payload = {"schema": 1, "run": metadata["run"], "summary": summary, "rows": rows}
+    (matrix_directory / "latest.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    lines = [
+        "# Desktop/web parity matrix", "",
+        f"Run `{metadata['run']}`: {summary['both_pass']}/{summary['total']} scenarios pass on both targets; "
+        f"web {summary['web_pass']}/{summary['total']}, native {summary['native_pass']}/{summary['total']}.", "",
+        "| Archetype | Control/action | Scenario | Web | Native | Web failure | Native failure | Native screenshot |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for row in rows:
+        lines.append(
+            f"| {row['archetype']} | {row['control_action']} | {row['scenario']} | "
+            f"{row['web']['status']} | {row['native']['status']} | "
+            f"{table_cell(row['web']['failure_reason'])} | {table_cell(row['native']['failure_reason'])} | "
+            f"{table_cell(row['native']['screenshot'])} |"
+        )
+    lines.extend(["", "## Archetype counts", "", "| Archetype | Total | Web pass | Native pass | Both pass |", "| --- | ---: | ---: | ---: | ---: |"])
+    for archetype, count in sorted(counts.items()):
+        lines.append(
+            f"| {archetype} | {count['total']} | {count['web_pass']} | {count['native_pass']} | {count['both_pass']} |"
+        )
+    (matrix_directory / "latest.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return payload
+
+
+def run_main(argv):
+    scenarios = load_scenarios(SCENARIO_DIRS)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--target", choices=("web", "native", "both"), default="both")
+    parser.add_argument("--scenario", choices=[*scenarios, "all"], default="all")
+    add_common_arguments(parser)
+    args = parser.parse_args(argv)
+    targets = ("web", "native") if args.target == "both" else (args.target,)
+    names = list(scenarios) if args.scenario == "all" else [args.scenario]
+    run = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    directory = (args.out or ROOT / "test-results" / f"{run}-{uuid4().hex[:6]}").resolve()
+    _reports, _metadata, status = run_batch(args, scenarios, names, targets, run, directory)
+    return status
+
+
+def matrix_main(argv):
+    scenarios = load_scenarios(SCENARIO_DIRS)
+    parser = argparse.ArgumentParser(description="Run every scenario on web and native and write matrix/latest.")
+    add_common_arguments(parser)
+    args = parser.parse_args(argv)
+    targets = ("web", "native")
+    names = list(scenarios)
+    run = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    directory = (args.out or ROOT / "test-results" / f"{run}-matrix-{uuid4().hex[:6]}").resolve()
+    reports, metadata, status = run_batch(args, scenarios, names, targets, run, directory)
+    for name in names:
+        if name in reports:
+            reports[name]["scenario_data"] = scenarios[name]
+    write_matrix(reports, metadata)
+    print(MATRIX_DIR / "latest.md")
+    return status
+
+
+def main(argv=None):
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments and arguments[0] == "matrix":
+        return matrix_main(arguments[1:])
+    return run_main(arguments)
 
 
 if __name__ == "__main__":

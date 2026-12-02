@@ -5,6 +5,7 @@ from http.cookiejar import Cookie, CookieJar
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+import json
 import unittest
 from unittest.mock import Mock, patch
 
@@ -13,7 +14,7 @@ from drivers import ActionError, SetupError
 from drivers import canonical_route
 from drivers.native import NativeDriver, launch_environment
 from drivers.web import WebDriver, desk_route, storage_state_from_cookies
-from run import ROOT, SCENARIO_DIRS, check_step, execute, run_target
+from run import ROOT, SCENARIO_DIRS, check_step, execute, run_target, scenario_archetype, write_matrix
 from scenario import ScenarioError, interpolate, load_scenarios, parse_step
 
 
@@ -300,6 +301,47 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(native["status"], "FAIL")
         self.assertAlmostEqual(compare.call_args.args[-1], 0.968)
         self.assertEqual(native["steps"][0]["actual"], 0.81)
+
+
+class MatrixTests(unittest.TestCase):
+    def test_archetype_comes_from_canonical_open_route(self):
+        scenario = {"steps": [{"action": "open_route", "route": "/desk/selling/account/view/dashboard"}]}
+        self.assertEqual(scenario_archetype("oracle_case", scenario), "dashboard")
+        query = {"steps": [{"action": "open_route", "route": "/app/query-report/Stock Balance"}]}
+        self.assertEqual(scenario_archetype("oracle_query", query), "query-report")
+        workspace = {"steps": [{"action": "open_route", "route": "/app/selling"}]}
+        self.assertEqual(scenario_archetype("oracle_workspace", workspace), "workspace")
+
+    def test_write_matrix_records_status_reason_screenshot_and_archetype_counts(self):
+        scenario = {"steps": [{"action": "open_route", "route": "/app/item"}]}
+        reports = {
+            "matrix_case": {
+                "scenario_data": scenario,
+                "web": {"status": "PASS", "steps": []},
+                "native": {
+                    "status": "FAIL",
+                    "steps": [{
+                        "index": 1, "status": "FAIL", "step": {"assert": "route_is", "route": "/app/item"},
+                        "actual": "/app/home", "screenshot": "C:/artifacts/native.png",
+                    }],
+                },
+            }
+        }
+        metadata = {"run": "offline", "targets": ("web", "native")}
+        with TemporaryDirectory() as temporary:
+            matrix_directory = Path(temporary) / "matrix"
+            payload = write_matrix(reports, metadata, matrix_directory)
+            written = json.loads((matrix_directory / "latest.json").read_text(encoding="utf-8"))
+            markdown = (matrix_directory / "latest.md").read_text(encoding="utf-8")
+        row = payload["rows"][0]
+        self.assertEqual((row["archetype"], row["control_action"]), ("list", "route/open_route"))
+        self.assertEqual((row["web"]["status"], row["native"]["status"]), ("PASS", "FAIL"))
+        self.assertIn("step 1 route_is", row["native"]["failure_reason"])
+        self.assertTrue(row["native"]["screenshot"].endswith("native.png"))
+        self.assertEqual(payload["summary"]["total"], 1)
+        self.assertEqual(payload["summary"]["archetypes"]["list"]["native_pass"], 0)
+        self.assertEqual(written, payload)
+        self.assertIn("| list | route/open_route | matrix_case | PASS | FAIL |", markdown)
 
 
 class DriverTests(unittest.TestCase):

@@ -97,7 +97,11 @@ class WebDriver:
         self.owns_browser = browser is None
         if self.owns_browser:
             self.playwright = sync_playwright().start()
-            browser = self.playwright.chromium.launch(channel="msedge", headless=not headed)
+            try:
+                browser = self.playwright.chromium.launch(channel="msedge", headless=not headed)
+            except BaseException:
+                self.playwright.stop()
+                raise
         self.browser = browser
         try:
             options = {

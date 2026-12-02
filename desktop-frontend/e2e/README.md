@@ -10,6 +10,7 @@ Use a seeded test bench at `http://127.0.0.1:18086` and acquire the `khitmee-per
 python -m pip install playwright pillow numpy scipy
 python desktop-frontend/e2e/run.py --target both --scenario all
 python desktop-frontend/e2e/run.py --target both --scenario form_header_visual
+python desktop-frontend/e2e/run.py matrix
 python -m unittest discover -s desktop-frontend/e2e -p "test_*.py"
 ```
 
@@ -22,3 +23,5 @@ Each attempt creates a fresh non-stock `E2E-*` Item. The collaboration scenarios
 Each run uses a 1366 × 768 content viewport and writes `report.json`, `report.md`, full screenshots for failed steps, and screenshots of passing scenarios under the ignored `test-results/` directory. These captures are local evidence. The visual scenario crops the rendered dirty form header on each client, resizes the crops to 900 × 56, and compares them using the existing desktop screenshot verifier with a Gaussian blur of 0.8 px. It uses two web captures from the same state to establish the threshold and subtracts a 0.03 SSIM margin. It records the crops, calibration, scores, and pixel differences.
 
 The exit code is 0 for pass, 1 for a behavioral or visual failure, and 2 when setup, cleanup, or required oracle evidence is blocked. Scenario files are under `scenarios/`; the runner also loads the read-only crawler-generated scenarios from `../oracle/crawler/scenarios/`. Desk module-qualified routes such as `/desk/selling/account/view/dashboard` are compared in the canonical shared `/app/account/view/dashboard` vocabulary, while the web driver still opens the crawler's recorded route. A new `open_route` step begins an independent sequence so a shortcut failure can coexist with a Save button result.
+
+The `matrix` subcommand runs every loaded scenario on both targets, then writes committed `matrix/latest.md` and `matrix/latest.json` summaries with archetype, control/action, per-target status, failure reason, and relative screenshot paths. Screenshot files themselves stay in ignored `test-results/` artifacts and are never committed.
