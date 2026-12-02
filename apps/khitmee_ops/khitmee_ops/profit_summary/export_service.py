@@ -1191,7 +1191,7 @@ def _remove_file_quietly(path):
 
 def _begin_repeatable_read_snapshot():
 	frappe.db.sql("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-	frappe.db.sql("START TRANSACTION WITH CONSISTENT SNAPSHOT")
+	frappe.db.sql("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
 
 
 def _export_ledger_snapshot(filters, path, invoice_ids, heartbeat):
@@ -1284,10 +1284,18 @@ def run_profit_csv_export(export_log_name):
 						scope_tmp, doc, exported_invoice_sha256, export_scope.invoice_names,
 						hidden_invoice_names=export_scope.hidden_invoice_names,
 					)
-					os.replace(scope_tmp, scope_path)
-					renamed_paths.append(scope_path)
 				if heartbeat is not None:
 					heartbeat.raise_if_failed()
+				# The heartbeat may have updated this row after the report's read view
+				# opened. Publish the sealed files under a current row lock instead.
+				frappe.db.commit()
+				if _doc_get(_lock_export_state(export_log_name), "status") != "Running":
+					_surface_fenced_completion(export_log_name)
+					frappe.db.commit()
+					return
+				if export_scope is not None:
+					os.replace(scope_tmp, scope_path)
+					renamed_paths.append(scope_path)
 				os.replace(temporary_path, final_path)
 				renamed_paths.append(final_path)
 				_commit_completed_export(
