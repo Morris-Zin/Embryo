@@ -58,11 +58,13 @@ export async function openNativeHome(slint) {
     return elements.some((element) => ['Your Shortcuts', 'Key Metrics', 'Charts', 'Reports & Masters']
       .includes(element.accessibleLabel)) && !elements.some(labelIs('Guest'));
   };
-  if (await ready()) return;
-  await eventually(async () => (await slint.elements()).find((element) =>
-    element.accessibleRole === 'Button' && element.accessibleLabel === 'Home' &&
-    (element.absolutePosition?.y ?? 0) >= 48), 'native Home sidebar item', 15000);
-  await nativeAction(slint, { op: 'sidebar', title: 'Home' });
+  const active = await eventually(async () => nativeObservation(slint).catch(() => null), 'authenticated native workspace', 18000);
+  if (active.route !== '/app/home') {
+    await eventually(async () => (await slint.elements()).find((element) =>
+      element.accessibleRole === 'Button' && element.accessibleLabel === 'Home' &&
+      (element.absolutePosition?.y ?? 0) >= 48), 'native Home sidebar item', 8000);
+    await nativeAction(slint, { op: 'sidebar', title: 'Home' });
+  }
   await eventually(ready, 'native Home workspace data', 18000);
 }
 

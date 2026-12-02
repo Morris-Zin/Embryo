@@ -18,7 +18,7 @@ INVOICE_LIST = "/api/method/frappe.desk.reportview.get"
 
 
 @contextmanager
-def observe_erp_requests(base_url, *, report_filters=None, time_documents=False, fixed_invoice_page=False):
+def observe_erp_requests(base_url, *, report_filters=None, time_documents=False, fixed_invoice_page=False, invoice_name=None):
 	upstream = urlsplit(base_url)
 	if upstream.scheme != "http" or upstream.hostname not in {"127.0.0.1", "localhost"} or upstream.path:
 		raise ValueError("native idle observer requires a local HTTP Desk endpoint")
@@ -46,11 +46,12 @@ def observe_erp_requests(base_url, *, report_filters=None, time_documents=False,
 				body = self.rfile.read(length) if length else None
 				headers = {key: value for key, value in self.headers.items() if key.lower() not in HOP_HEADERS}
 				fixed_list_request = False
-				if fixed_invoice_page and path == INVOICE_LIST and self.command == "POST":
+				if (fixed_invoice_page or invoice_name) and path == INVOICE_LIST and self.command == "POST":
 					payload = json.loads(body or b"{}")
 					if payload.get("doctype") == "Sales Invoice":
 						# Fixture inputs only. Preserve the response and the app's rendering/order.
-						payload.update(order_by="`tabSales Invoice`.`name` desc", filters=[], start=0, page_length=20)
+						filters = [["Sales Invoice", "name", "=", invoice_name]] if invoice_name else []
+						payload.update(order_by="`tabSales Invoice`.`name` desc", filters=filters, start=0, page_length=20)
 						body = json.dumps(payload).encode()
 						fixed_list_request = True
 				if fixed_list_request or (report_filters and path == RUN_REPORT):
@@ -114,7 +115,7 @@ def observe_erp_requests(base_url, *, report_filters=None, time_documents=False,
 		worker = threading.Thread(target=gateway.serve_forever, daemon=True)
 		worker.start()
 		try:
-			yield f"http://127.0.0.1:{gateway.server_port}", report_ran.wait if report_filters else list_ran.wait if fixed_invoice_page else timings if time_documents else observed
+			yield f"http://127.0.0.1:{gateway.server_port}", report_ran.wait if report_filters else list_ran.wait if fixed_invoice_page or invoice_name else timings if time_documents else observed
 		finally:
 			gateway.shutdown()
 			worker.join()

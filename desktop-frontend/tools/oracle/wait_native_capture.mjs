@@ -3,7 +3,7 @@ import { connectSlint, eventually, requireElement } from './slint_session.mjs';
 import { nativeAction, nativeObservation, openNativeHome } from './navigation.mjs';
 
 const [port, route, width, height] = process.argv.slice(2);
-const slint = await connectSlint(Number(port));
+const slint = await connectSlint(Number(port), { timeout: route.startsWith('/app/query-report/') ? 50000 : 18000 });
 if (slint.properties.size.width !== Number(width) || slint.properties.size.height !== Number(height)) {
   throw new Error('native client did not reach the requested viewport');
 }

@@ -47,7 +47,7 @@ def main() -> int:
 					latencies = sorted(elapsed for _, elapsed in matched)
 					output["native"]["server_ms"] = latencies[(95 * len(latencies) + 99) // 100 - 1]
 				else:
-					output["native"]["network_error"] = "native uncached routes did not each make one successful document request"
+					output["native"].setdefault("network_error", "native uncached routes did not each make one successful document request")
 			args.out.write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
 		return status
 

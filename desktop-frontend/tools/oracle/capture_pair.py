@@ -148,9 +148,15 @@ def run_capture_native_mcp(port: int, screen: str, out_dir: Path) -> None:
 def capture_native(route: str, width: int, height: int, theme: str, work: Path, base_url: str, *, fixed_invoice_page: bool = False) -> dict:
 	query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(route).query))
 	filters = {key: query[key] for key in ("company", "from_date", "to_date")} if query else {}
+	initial = route_environment(route)
+	invoice = initial.get("KHITMEE_FRAPPE_DOCUMENT") if (
+		initial.get("KHITMEE_INITIAL_SCREEN") == "frappe-form" and route.startswith("/app/sales-invoice/")
+	) else None
 	gateway = (
-		observe_erp_requests(base_url, report_filters=filters, fixed_invoice_page=fixed_invoice_page)
-		if filters or fixed_invoice_page else nullcontext((base_url, None))
+		observe_erp_requests(
+			base_url, report_filters=filters, fixed_invoice_page=fixed_invoice_page, invoice_name=invoice,
+		)
+		if filters or fixed_invoice_page or invoice else nullcontext((base_url, None))
 	)
 	with gateway as (native_url, wait_for_data):
 		return _capture_native(route, width, height, theme, work, native_url, wait_for_data)
@@ -168,6 +174,7 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 		# Open the named row through the authenticated router. The legacy form
 		# startup screen can lose its document while async login restores the route.
 		env["KHITMEE_INITIAL_SCREEN"] = "frappe-list"
+		env.pop("KHITMEE_FRAPPE_DOCUMENT", None)
 	env.update({
 		"SLINT_MCP_PORT": str(port),
 		"SLINT_EMIT_DEBUG_INFO": "1",

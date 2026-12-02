@@ -137,7 +137,7 @@ export async function setDeskTheme(page, theme) {
   await page.locator(`html[data-theme-mode="${theme}"][data-theme="${theme}"]`).waitFor();
 }
 
-const homeError = /Invalid expression set in filter account/i;
+const homeError = /Invalid expression set in filter[\s:`'"“‘]*account\b/i;
 const deskDialogs = '.modal.show:visible, .msgprint:visible';
 
 export async function assertDeskRendered(page) {
@@ -145,7 +145,10 @@ export async function assertDeskRendered(page) {
   if (await dialogs.count()) {
     const knownHomeError = await deskRoute(page) === '/app/home' && await dialogs.filter({ hasText: homeError }).count();
     const detail = knownHomeError ? ': Invalid expression set in filter account' : '';
-    throw new Error(`Edge displayed a Desk dialog over the reference surface${detail}`);
+    const heading = ((await dialogs.first().locator('xpath=ancestor-or-self::*[contains(@class, "modal")][1]')
+      .locator('.modal-title').first().textContent({ timeout: 400 }).catch(() => '')) || '').trim();
+    const kind = ['Error', 'Server Error', 'Message', 'Validation Error'].includes(heading) ? ` (${heading})` : '';
+    throw new Error(`Edge displayed a Desk dialog over the reference surface${kind}${detail}`);
   }
 }
 

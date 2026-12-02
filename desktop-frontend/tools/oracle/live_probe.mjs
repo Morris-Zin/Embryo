@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { authenticate, chromium, openCaptureRoute, openIdleHome, serializeDeskReads, verifiedStorage } from './desk_session.mjs';
+import { authenticate, chromium, deskRoute, openCaptureRoute, openIdleHome, serializeDeskReads, verifiedStorage } from './desk_session.mjs';
 import { invoiceListLink, invoiceRowLink, matchingInvoices, nativeAction, nativeObservation, openNativeHome, waitForRoute, webAction, webObservation } from './navigation.mjs';
 import { connectSlint, eventually, requireElement } from './slint_session.mjs';
 
@@ -73,7 +73,6 @@ async function navigation(config, slint, page) {
 }
 
 async function idle(config, slint, page, nativeSample, edgeSample) {
-  await openNativeHome(slint);
   const requests = [];
   const onRequest = (request) => requests.push(new URL(request.url()).pathname);
   const beforeImage = await slint.screenshot();
@@ -118,6 +117,7 @@ async function journey(probe, routeA, routeB, document) {
 async function performanceProbe(probe, document) {
   const metrics = {};
   try {
+    await probe.prepareList();
     Object.assign(metrics, await measureJourneys(probe, document));
   } catch (error) {
     metrics.journey_error = error.message.split('\n')[0];
@@ -154,7 +154,8 @@ async function measureJourneys(probe, document) {
 async function nativeInput(slint) {
   const field = (element) => element.accessibleRole === 'TextInput' && element.accessibleLabel === 'Awesomebar search';
   await slint.click(requireElement(await slint.elements(), 'shell search', (element) => element.accessibleLabel === 'Search or jump to'));
-  await eventually(async () => (await slint.elements()).find(field), 'native Awesomebar search input');
+  const input = await eventually(async () => (await slint.elements()).find(field), 'native Awesomebar search input');
+  await slint.click(input);
   const values = [];
   try {
     for (const character of 'INV2026') {
@@ -219,7 +220,7 @@ async function coldNative(config, result) {
   // Retain cleanup ownership even if starting the child fails.
   exited.catch(() => {});
   try {
-    const slint = await connectSlint(config.startupPort);
+    const slint = await connectSlint(config.startupPort, { minimumWidth: 1024 });
     await eventually(async () => (await slint.elements()).some((element) =>
       element.accessibleLabel === 'Search or jump to'), 'native cold Desk shell', 18000);
     await slint.screenshot();
@@ -275,11 +276,17 @@ async function perf(config, slint, page, edge, nativeSample, edgeSample) {
     name: 'native', sample: nativeSample,
     observe: () => nativeObservation(slint), paint: () => slint.screenshot(),
     click: (element) => slint.click(element), openUncached: (element) => slint.click(element), input: () => nativeInput(slint),
-    async target(opening) {
-      const elements = await slint.elements();
-      return requireElement(elements, opening ? 'matching invoice row' : 'Back to list', (element) =>
-        opening ? element.accessibleRole === 'ListItem' && element.accessibleLabel === document
-          : element.accessibleLabel === 'Back to list');
+    async prepareList() {
+      if ((await nativeObservation(slint).catch(() => null))?.selected) {
+        await nativeAction(slint, { op: 'breadcrumb' });
+      }
+      await waitForRoute(native.observe, list, native.name);
+    },
+    target(opening, name = document) {
+      return eventually(async () => (await slint.elements()).find((element) =>
+        opening ? element.accessibleRole === 'ListItem' && element.accessibleLabel === name
+          : element.accessibleLabel === 'Back to list'),
+      opening ? 'native matching invoice row' : 'native Back to list', 8000);
     },
   };
   const web = {
@@ -290,16 +297,20 @@ async function perf(config, slint, page, edge, nativeSample, edgeSample) {
       const [response] = await Promise.all([
         page.waitForResponse((response) => {
           const request = response.request();
-          return new URL(response.url()).pathname.endsWith('/frappe.desk.form.load.getdoc') &&
-            (new URLSearchParams(request.postData() || new URL(response.url()).search).get('name') === document);
+          const url = new URL(response.url());
+          return url.pathname.endsWith('/frappe.desk.form.load.getdoc') &&
+            (new URLSearchParams(request.postData() || url.search).get('name') === document);
         }, { timeout: 15000 }),
         element.click({ timeout: 8000 }),
       ]);
       if (!response.ok() || (await response.json()).exc) throw new Error('Edge uncached document request failed');
     },
     input: () => webInput(page),
-    async target(opening) {
-      const target = opening ? invoiceRowLink(page, document) : invoiceListLink(page)
+    async prepareList() {
+      if (await deskRoute(page).catch(() => null) !== list) await openCaptureRoute(page, config.baseUrl, list);
+    },
+    async target(opening, name = document) {
+      const target = opening ? invoiceRowLink(page, name) : invoiceListLink(page)
         .or(page.getByRole('link', { name: 'Sales Invoice', exact: true })).first();
       await target.waitFor({ timeout: 8000 });
       return target;
@@ -330,7 +341,8 @@ async function main() {
   }
   const slint = await connectSlint(config.port);
   await exec(config.python, [counterScript, '--resize', String(config.pid), '1366', '768'], { timeout: 8000 });
-  if (config.mode !== 'idle') {
+  if (config.mode === 'idle') await openNativeHome(slint);
+  else {
     // Start the Edge reference once the owned native window has booted so the
     // native login and Edge's first request do not compete for the Desk pool.
     await eventually(async () => {
