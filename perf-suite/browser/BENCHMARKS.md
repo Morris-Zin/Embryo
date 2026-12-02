@@ -57,3 +57,73 @@ Profiling the first optimized implementation showed that Enter scans still rende
 The current first-scan network path is already thin: exact-scan responses are compressed, permission-filtered, and only contain public counter fields. Remaining first-time distinct-scan latency is dominated by the network round trip itself (about 410-470 ms in the 400 ms latency profile) rather than response size or autocomplete rendering. A further step would require a coordinated freshness design for local price/stock snapshots; that should not be improvised in the browser because financial correctness and permission filtering matter more than latency.
 
 Regression evidence: `bash tools/khitmee-dev.sh browser-perf-check` passed 10/10 Playwright assertions, and `bash tools/khitmee-dev.sh fast-check` passed Python, JavaScript, Bash, Compose, and knip gates.
+
+## Browser research workflow
+
+The browser lab runs the Sales Counter and Stock Transfer templates and assets from a checkout. The loopback fixture serves deterministic item and customer data and rejects voucher writes. Use it to isolate browser work and run the same client against large catalogues even when the live ERPNext bench is unavailable. Use an isolated seeded ERPNext site to measure real API, permission, stock, pricing, and database behavior.
+
+```bash
+cd perf-suite/browser
+pnpm install --frozen-lockfile --ignore-scripts
+
+# Set CHROME_PATH to the executable when Chrome is installed outside PATH.
+node run_benchmarks.mjs --fixture --fixture-items 10000 --fixture-customers 2000 \
+  --label catalog-baseline --profiles normal,cpu,network,throttled \
+  --scenarios page-load,search,scan,repeat-scan,inflight-scan,keyboard,customers \
+  --search-terms KM-09999,Mekong,Beverage --repeat 3 --trace off
+
+node run_benchmarks.mjs --fixture --label long-invoice --profiles normal,cpu \
+  --scenarios lines,sustained --line-counts 50,200 --sustained-cycles 20 --trace off
+
+BENCH_FIXTURE=1 pnpm exec playwright test
+```
+
+The first navigation in a fresh browser context measures cold startup. The next navigation measures warm startup from that context. Readiness is the timestamp when the counter displays Ready after loading its context. Search, scan, and edit timing starts from the dispatched input event and ends at a second animation frame after the expected DOM update. This includes frame scheduling and gives a consistent approximation of visible response. The 4× CPU and 400 ms/50 KiB/s link profiles also run independently so a slow response can be attributed to the browser or the connection. CDP CPU throttling approximates a slower CPU on the measured host. It cannot reproduce the memory bandwidth, GPU, or thermal behavior of a specific device.
+
+The sustained scenario reports scan latencies and the before-clear and after-clear JS heap samples per cycle. There is no forced collection between cycles. The final forced collection measures retained heap relative to the start. The largest sampled heap is a lower bound on peak JS heap. Run `--trace standard` separately to inspect JavaScript, layout, renderer tasks, and V8 collection events with `analyze_trace.py`. Use untraced runs for acceptance comparisons. Browser runs should be serialized on the same quiet host. Use sufficient repetitions to make changes distinguishable from run-to-run variation.
+
+For live runs, use the same workload without `--fixture`, with `BENCH_URL`, the isolated bench credentials, and `--dataset-id` identifying the exact seeded data. Set `--catalog-items` when using a live catalogue larger than the 512-item smoke seed. Use the same browser version, profiles, seed, workload, and trace mode on both sides.
+
+### Candidate checks
+
+Freeze the workload and acceptance tolerances before implementing a candidate. Give the runner the `apps/khitmee_ops/khitmee_ops` package in each worktree. It alternates baseline-first and candidate-first pairs, checks that the assets stay fixed during the runs, and retains each raw artifact under `perf-suite/results/browser/`.
+
+```bash
+node run_experiment.mjs --baseline-app-root "$BASE_APP" --candidate-app-root "$CANDIDATE_APP" \
+  --pairs 4 --label invoice-edit --gate /path/to/criteria.json -- \
+  --profiles normal,cpu --scenarios lines --line-counts 200
+```
+
+The example criteria below require a median improvement in early-row removal and allow a small scan-latency budget. Set tolerances from baseline variation and the expected user impact. A percentile across runs uses one value per run. `interactionP95Ms` is the run's within-workload scan or search p95.
+
+```json
+{
+  "minimumSamples": 4,
+  "checks": [
+    {"scenario": "cpu4x:lines-200", "metric": "removeFirstMs", "maxRelativeChangePct": -10},
+    {"scenario": "cpu4x:lines-200", "metric": "interactionP95Ms", "maxAbsoluteChange": 5}
+  ]
+}
+```
+
+The comparator returns 0 for a passing comparison, 1 for a failed performance criterion, and 2 for missing, incomplete, or incompatible evidence. Browser assertions and ERPNext oracle parity are separate gates. Run the Playwright suite against the candidate and run `python tools/perf_parity.py --require-db` against the seeded live environment before merging a financial-path improvement. The browser invoice replay intercepts posting and checks exact quantities, row order, amounts, and displayed terms against a reference computed in integer cents.
+
+### Verification kernel and Autoloop evidence
+
+Run the same fixture test on both sides with `BENCH_FIXTURE=1`, `BENCH_FIXTURE_APP_ROOT` set to the tested app package and `WEB_INVOICE_EVIDENCE` set to a fresh output path. Use `pnpm exec playwright test -g 'large invoice edits'`. The test writes a receipt only after its independent assertions pass.
+
+From the repository root, bind the receipts to the tested candidate tree and current base judge. The browser candidate pack adds a differential invoice law to the existing PR-tier checks.
+
+```bash
+receipt_sha=$(cat "$BASE_RECEIPT" "$CANDIDATE_RECEIPT" | sha256sum | cut -d' ' -f1)
+PYTHONPATH="$PWD/perf-suite/browser" \
+WEB_BASE_EVIDENCE="$BASE_RECEIPT" WEB_CANDIDATE_EVIDENCE="$CANDIDATE_RECEIPT" \
+  python -B tools/verify run --tier pr \
+  --pack verify.packs.toyledger --pack verify.packs.kernelself \
+  --candidate-pack browser_parity --candidate-label web-invoice \
+  --manifest-digest "$(python -B tools/verify manifest --rev "$BASE_REV")" \
+  --integration-tree "$(git rev-parse "$CANDIDATE_REV^{tree}")" \
+  --obligation "invoice-browser-replay:$receipt_sha" --json "$VERDICT"
+```
+
+Keep the comparison, receipts, and kernel verdict together. An existing Autoloop shard can invoke the same comparator with frozen criteria. For local experiments, use Autoloop's `record-attempt` command with an external log and an evidence digest to record the accepted or rejected disposition.
