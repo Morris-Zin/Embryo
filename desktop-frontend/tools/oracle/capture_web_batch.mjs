@@ -11,20 +11,31 @@ function arg(name, fallback = '') {
 }
 const configPath = path.resolve(arg('config'));
 
-async function capturePair(context, baseUrl, item, directory) {
+async function captureRoute(context, baseUrl, items) {
   for (let attempt = 0; ; attempt += 1) {
     const page = await context.newPage();
+    let item = items[0];
     try {
       await openCaptureRoute(page, baseUrl, item.captureUrl);
-      await setDeskTheme(page, item.theme);
-      const captures = {};
-      for (const label of ['a', 'b']) {
-        const screenshotPath = path.join(directory, `${label}.png`);
-        await page.screenshot({ path: screenshotPath, fullPage: false, animations: 'disabled' });
-        captures[label] = { screenshotPath };
-        if (label === 'a') await delay(500);
+      const results = [];
+      for (const next of items) {
+        item = next;
+        const { width, height, theme } = item;
+        await page.setViewportSize({ width, height });
+        await page.emulateMedia({ colorScheme: theme });
+        await setDeskTheme(page, theme);
+        const directory = path.resolve(item.outDir);
+        await fs.mkdir(directory, { recursive: true });
+        const captures = {};
+        for (const label of ['a', 'b']) {
+          const screenshotPath = path.join(directory, `${label}.png`);
+          await page.screenshot({ path: screenshotPath, fullPage: false, animations: 'disabled' });
+          captures[label] = { screenshotPath };
+          if (label === 'a') await delay(500);
+        }
+        results.push({ key: item.key, route: item.route, width, height, theme, captures });
       }
-      return captures;
+      return results;
     } catch (error) {
       const lines = error.message.split('\n');
       const transient = error.name === 'TimeoutError' || lines[0].includes('HTTP 429');
@@ -46,42 +57,24 @@ async function main() {
   const results = [];
   const groups = new Map();
   for (const item of config.cases) {
-    const key = `${item.width}x${item.height}:${item.theme || 'light'}`;
+    const key = item.captureUrl;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(item);
   }
   const browser = await chromium.launch({ headless: true, channel: browserChannel });
   try {
+    const context = await browser.newContext({
+      viewport: { width: 1366, height: 768 },
+      deviceScaleFactor: 1,
+      locale: 'en-US',
+      timezoneId: 'UTC',
+      reducedMotion: 'reduce',
+      colorScheme: 'light',
+    });
+    await authenticate(context, baseUrl);
+    await serializeDeskReads(context, baseUrl);
     for (const items of groups.values()) {
-      const first = items[0];
-      const context = await browser.newContext({
-        viewport: { width: Number(first.width), height: Number(first.height) },
-        deviceScaleFactor: 1,
-        locale: 'en-US',
-        timezoneId: 'UTC',
-        reducedMotion: 'reduce',
-        colorScheme: first.theme === 'dark' ? 'dark' : 'light',
-      });
-      try {
-        await authenticate(context, baseUrl);
-        await serializeDeskReads(context, baseUrl);
-        for (const item of items) {
-          const directory = path.resolve(item.outDir);
-          await fs.mkdir(directory, { recursive: true });
-          const captures = await capturePair(context, baseUrl, item, directory);
-          results.push({
-            key: item.key,
-            route: item.route,
-            captureUrl: item.captureUrl || item.route,
-            width: Number(item.width),
-            height: Number(item.height),
-            theme: item.theme || 'light',
-            captures,
-          });
-        }
-      } finally {
-        await context.close();
-      }
+      results.push(...await captureRoute(context, baseUrl, items));
     }
   } finally {
     await browser.close();
