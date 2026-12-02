@@ -32,7 +32,7 @@
     "filter-bar": ["list", ".page-form"],
     "sidebar-item": ["home", ".standard-sidebar-item"],
     "breadcrumb": ["list", ".page-head a.es-breadcrumbs__item, #navbar-breadcrumbs a, .navbar-breadcrumbs a"],
-    "indicator-pill": ["document", ".indicator-pill, .indicator"],
+    "indicator-pill": ["document", ".es-badge, .indicator-pill, .indicator"],
     "primary-button": ["list", ".page-actions .primary-action"],
     "secondary-button": ["list", ".page-actions .secondary-action, .page-actions .btn-secondary:not(.primary-action, .menu-btn-group *), .page-actions .actions-btn-group button"],
     "ghost-button": ["list", ".page-actions .menu-btn-group button"],
