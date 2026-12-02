@@ -76,14 +76,19 @@ main select the whole matrix and publish a revision-keyed baseline artifact.
 The PR gate fails when a base PASS becomes FAIL or BLOCKED, or when a scenario
 adds an unmatched write occurrence. It prints improvements. If the exact base
 artifact is unavailable, the job replays the base executable with the current
-harness and corpus. The offline gate first uses the committed corpus in
-`desktop-frontend/oracle/tapes/corpus/`; the scheduled freshness artifact is only a
-fallback. Before replay, CI compares the corpus oracle tuple with repository variables
-`KHITMEE_ORACLE_ERPNEXT_VERSION`, `KHITMEE_ORACLE_FRAPPE_VERSION`, and
-`KHITMEE_ORACLE_SITE_SHA256`. A mismatch or missing variable fails with a
-"re-record tapes" diagnostic rather than silently replaying stale evidence. Shared desktop code and unknown desktop paths
-select everything. The replay workflow reuses the Windows build for a matching
-revision when available and builds Cargo's dev profile on a cache miss.
+harness and corpus. The offline gate looks for a complete freshness artifact on
+the pull request's base branch (or the pushed branch). If none exists, it uses
+`desktop-frontend/oracle/tapes/corpus/`; for a pull request that corpus is
+exported from the exact base revision rather than relying on the PR branch to
+contain it. Manifest validation checks the schema and oracle digest before the
+corpus is trusted. The manifest's oracle tuple is the replay source of truth.
+Repository variables `KHITMEE_ORACLE_ERPNEXT_VERSION`,
+`KHITMEE_ORACLE_FRAPPE_VERSION`, and `KHITMEE_ORACLE_SITE_SHA256` are optional
+overrides. A mismatch, corrupt manifest, or invalid manifest digest fails with a
+"re-record tapes" diagnostic rather than silently replaying stale evidence;
+missing variables do not fail the offline gate. Shared desktop code and unknown
+desktop paths select everything. The replay workflow reuses the Windows build
+for a matching revision when available and builds Cargo's dev profile on a cache miss.
 
 On the default branch, a scheduled or manually dispatched freshness job uses
 the self-hosted Windows runner labeled `khitmee-desktop-oracle`. Set
@@ -99,7 +104,8 @@ change or a tape lacks the native read section. Account Tree recording waits for
 a visible tree node and tracks unfinished account balances and session wizard
 requests as background traffic. The job reports changed tape sections, republishes the complete synthetic
 baseline for offline CI, and runs the existing live web/native differential
-nightly. A missing baseline fails the offline job with a setup error.
+nightly. If neither a complete freshness artifact nor a committed corpus is
+available, the offline job fails with a setup error.
 
 ```powershell
 python -m unittest discover -s desktop-frontend/oracle/tapes -p "test_*.py"

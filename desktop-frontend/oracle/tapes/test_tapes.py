@@ -2,6 +2,7 @@ from contextlib import ExitStack, contextmanager, redirect_stderr
 from io import BytesIO, StringIO
 import json
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -14,11 +15,11 @@ from urllib.request import Request, urlopen
 
 from impact import APP, select_scenarios
 from record import LONG_ORACLE_REQUEST_MS, Traffic, optimized_png, prepare_fixture, retry_busy_request
-from ratchet import compare
+from ratchet import FORMAT, compare
 from replay import SCENARIO_DIRS, load_scenarios, request_diff, scenario_archetype
 from native_extra import NativeExtraRecorder, substitute_fixture
 from replay_server import Replay, serve
-from tape import Store, canonical_json, live_read, match_key, read_request, request_key, response_body
+from tape import Store, canonical_json, digest, live_read, match_key, read_request, request_key, response_body
 
 
 JSON = "application/json"
@@ -487,30 +488,147 @@ class ReplayTests(unittest.TestCase):
 
 
 class CorpusArtifactTests(unittest.TestCase):
-    def test_committed_corpus_is_preferred_and_digest_checked(self):
+    def test_committed_corpus_manifest_digest_needs_no_variables(self):
         with TemporaryDirectory() as scratch:
             root = Path(scratch)
             source = root / "committed"
             source.mkdir()
             oracle = {"erpnext": "16.60.0", "frappe": "16.60.2", "site": "a" * 64}
-            (source / "manifest.json").write_text(json.dumps({"oracle": oracle}), encoding="utf-8")
+            Store(source).write_manifest(oracle, {}, {})
             out = root / "out"
-            env = {
-                "KHITMEE_ORACLE_ERPNEXT_VERSION": "16.60.0",
-                "KHITMEE_ORACLE_FRAPPE_VERSION": "16.60.2",
-                "KHITMEE_ORACLE_SITE_SHA256": "a" * 64,
-            }
-            with patch.object(ci_artifact, "COMMITTED_CORPUS", source), patch.dict("os.environ", env):
+            with (patch.object(ci_artifact, "COMMITTED_CORPUS", source),
+                  patch.object(ci_artifact, "oracle_variable", return_value=None)):
                 self.assertTrue(ci_artifact.copy_committed_corpus(out))
                 self.assertTrue((out / "manifest.json").is_file())
                 self.assertTrue(ci_artifact.corpus_digest_current("example/repo", out))
 
+    def test_exported_corpus_comes_from_exact_base_revision(self):
+        with TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            repo = root / "repo"
+            repo.mkdir()
+
+            def git(*args):
+                return subprocess.run(
+                    ["git", *args], cwd=repo, check=True,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                ).stdout.strip()
+
+            git("init")
+            source = repo / ci_artifact.COMMITTED_CORPUS_PATH
+            (source / "tapes").mkdir(parents=True)
+            oracle = {"erpnext": "16.60.0", "frappe": "16.60.2", "site": "a" * 64}
+            Store(source).write_manifest(oracle, {}, {})
+            (source / "tapes" / ("b" * 64 + ".json")).write_text("{}", encoding="utf-8")
+            git("add", ".")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "base")
+            base = git("rev-parse", "HEAD")
+            Store(source).write_manifest({**oracle, "site": "c" * 64}, {}, {})
+            git("add", ".")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "head")
+
+            out = root / "out"
+            self.assertTrue(ci_artifact.export_committed_corpus(base, out, repo))
+            self.assertEqual(Store(out).manifest()["oracle"], oracle)
+            self.assertTrue((out / "tapes" / ("b" * 64 + ".json")).is_file())
+
+    def test_corpus_uses_base_branch_then_committed_base_fallback(self):
+        with TemporaryDirectory() as scratch:
+            out = Path(scratch) / "out"
+            with (patch.object(ci_artifact, "workflow_runs", return_value=[]) as runs,
+                  patch.object(ci_artifact, "export_committed_corpus", return_value=True) as export):
+                self.assertTrue(ci_artifact.corpus("example/repo", out, "feat/desktop-polish", "base-sha"))
+            runs.assert_called_once_with(
+                "example/repo", "desktop-oracle-tapes.yml", branch="feat/desktop-polish",
+                status="completed", per_page=30,
+            )
+            export.assert_called_once_with("base-sha", out)
+
+    def test_published_base_branch_corpus_is_preferred(self):
+        run = {"id": 7, "event": "schedule", "head_repository": {"full_name": "example/repo"}}
+        with TemporaryDirectory() as scratch:
+            out = Path(scratch) / "out"
+            with (patch.object(ci_artifact, "workflow_runs", return_value=[run]),
+                  patch.object(ci_artifact, "download", return_value=True),
+                  patch.object(ci_artifact, "export_committed_corpus") as export):
+                self.assertTrue(ci_artifact.corpus("example/repo", out, "feat/desktop-polish", "base-sha"))
+            export.assert_not_called()
+
+    def test_exact_baseline_must_match_the_corpus_oracle(self):
+        with TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            corpus = root / "corpus"
+            corpus.mkdir()
+            oracle = {"erpnext": "16.60.0", "frappe": "16.60.2", "site": "a" * 64}
+            Store(corpus).write_manifest(oracle, {}, {})
+            run = {
+                "id": 7, "head_sha": "base-sha", "head_branch": "feat/desktop-polish",
+                "event": "push", "head_repository": {"full_name": "example/repo"},
+            }
+
+            def check(site):
+                def write_baseline(repo, run_id, artifact, out):
+                    out.mkdir(parents=True, exist_ok=True)
+                    (out / "baseline.json").write_text(json.dumps({
+                        "format": FORMAT, "revision": "base-sha",
+                        "oracle": {**oracle, "site": site}, "scenarios": {},
+                    }), encoding="utf-8")
+                    return True
+
+                out = root / ("baseline-" + site[:1])
+                with (patch.object(ci_artifact, "workflow_runs", return_value=[run]),
+                      patch.object(ci_artifact, "download", side_effect=write_baseline)):
+                    return ci_artifact.baseline(
+                        "example/repo", out, "feat/desktop-polish", "base-sha", corpus,
+                    )
+
+            self.assertTrue(check("a" * 64))
+            self.assertFalse(check("b" * 64))
+
+    def test_corrupt_manifest_oracle_digest_is_rejected(self):
+        with TemporaryDirectory() as scratch:
+            out = Path(scratch)
+            oracle = {"erpnext": "16.60.0", "frappe": "16.60.2", "site": "a" * 64}
+            (out / "manifest.json").write_text(json.dumps({
+                "schema": 1, "oracle": oracle, "oracle_key": "0" * 64, "scenarios": {}, "failures": {},
+            }), encoding="utf-8")
+            errors = StringIO()
+            with patch.object(ci_artifact, "oracle_variable", return_value=None), redirect_stderr(errors):
+                self.assertFalse(ci_artifact.corpus_digest_current("example/repo", out))
+            self.assertIn("re-record tapes", errors.getvalue())
+
+    def test_manifest_missing_oracle_metadata_is_rejected(self):
+        with TemporaryDirectory() as scratch:
+            out = Path(scratch)
+            oracle = {"erpnext": "16.60.0"}
+            (out / "manifest.json").write_text(json.dumps({
+                "schema": 1, "oracle": oracle, "oracle_key": digest(canonical_json(oracle)),
+                "scenarios": {}, "failures": {},
+            }), encoding="utf-8")
+            errors = StringIO()
+            with patch.object(ci_artifact, "oracle_variable", return_value=None), redirect_stderr(errors):
+                self.assertFalse(ci_artifact.corpus_digest_current("example/repo", out))
+            self.assertIn("missing digest metadata", errors.getvalue())
+            self.assertIn("Re-record tapes", errors.getvalue())
+
+    def test_manifest_invalid_site_digest_is_rejected(self):
+        with TemporaryDirectory() as scratch:
+            out = Path(scratch)
+            oracle = {"erpnext": "16.60.0", "frappe": "16.60.2", "site": "not-a-sha256"}
+            (out / "manifest.json").write_text(json.dumps({
+                "schema": 1, "oracle": oracle, "oracle_key": digest(canonical_json(oracle)),
+                "scenarios": {}, "failures": {},
+            }), encoding="utf-8")
+            errors = StringIO()
+            with patch.object(ci_artifact, "oracle_variable", return_value=None), redirect_stderr(errors):
+                self.assertFalse(ci_artifact.corpus_digest_current("example/repo", out))
+            self.assertIn("invalid site digest", errors.getvalue())
+            self.assertIn("re-record tapes", errors.getvalue())
+
     def test_stale_digest_fails_with_re_record_message(self):
         with TemporaryDirectory() as scratch:
             out = Path(scratch)
-            (out / "manifest.json").write_text(json.dumps({"oracle": {
-                "erpnext": "16.60.0", "frappe": "16.60.2", "site": "b" * 64,
-            }}), encoding="utf-8")
+            Store(out).write_manifest({"erpnext": "16.60.0", "frappe": "16.60.2", "site": "b" * 64}, {}, {})
             env = {
                 "KHITMEE_ORACLE_ERPNEXT_VERSION": "16.60.0",
                 "KHITMEE_ORACLE_FRAPPE_VERSION": "16.60.2",
@@ -520,6 +638,25 @@ class CorpusArtifactTests(unittest.TestCase):
             with patch.dict("os.environ", env), redirect_stderr(errors):
                 self.assertFalse(ci_artifact.corpus_digest_current("example/repo", out))
             self.assertIn("re-record tapes", errors.getvalue())
+
+    def test_pull_request_desktop_artifact_accepts_exact_head_when_api_omits_prs(self):
+        run = {
+            "id": 7, "head_sha": "head-sha", "event": "pull_request",
+            "conclusion": "success", "status": "completed", "pull_requests": [],
+        }
+
+        def write_desktop(repo, run_id, artifact, out):
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "khitmee-desktop.exe").write_bytes(b"exe")
+            return True
+
+        with TemporaryDirectory() as scratch:
+            out = Path(scratch) / "desktop"
+            with (patch.object(ci_artifact, "workflow_runs", return_value=[run]),
+                  patch.object(ci_artifact, "download", side_effect=write_desktop)):
+                self.assertTrue(ci_artifact.desktop(
+                    "example/repo", out, "head-sha", "base-sha", "139", 0,
+                ))
 
 
 class RatchetTests(unittest.TestCase):

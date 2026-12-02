@@ -3,16 +3,21 @@
 import argparse
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import re
 import shutil
 import subprocess
 import sys
+import tarfile
+from tempfile import TemporaryDirectory
 import time
 from urllib.parse import urlencode
 
 from ratchet import FORMAT
+from tape import Store
 
 COMMITTED_CORPUS = Path("desktop-frontend/oracle/tapes/corpus")
+COMMITTED_CORPUS_PATH = COMMITTED_CORPUS.as_posix()
 ORACLE_VARIABLES = {
     "erpnext": "KHITMEE_ORACLE_ERPNEXT_VERSION",
     "frappe": "KHITMEE_ORACLE_FRAPPE_VERSION",
@@ -44,9 +49,50 @@ def copy_committed_corpus(out):
     return True
 
 
+def export_committed_corpus(revision, out, repo_root=None):
+    if not revision:
+        return copy_committed_corpus(out)
+    prefix = COMMITTED_CORPUS_PATH + "/"
+    with TemporaryDirectory() as scratch:
+        archive = Path(scratch) / "corpus.tar"
+        result = subprocess.run(
+            ["git", "archive", "--format=tar", f"--output={archive}", revision, "--", COMMITTED_CORPUS_PATH],
+            cwd=repo_root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        if result.returncode != 0 or not archive.is_file():
+            return False
+        stage = Path(scratch) / "stage"
+        found = False
+        try:
+            with tarfile.open(archive) as bundle:
+                for member in bundle:
+                    if not member.name.startswith(prefix):
+                        continue
+                    relative = PurePosixPath(member.name[len(prefix):])
+                    if not relative.parts or any(part in ("", ".", "..") for part in relative.parts):
+                        continue
+                    if member.isreg():
+                        target = stage.joinpath(*relative.parts)
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        source = bundle.extractfile(member)
+                        if source is None:
+                            return False
+                        with source, target.open("wb") as stream:
+                            shutil.copyfileobj(source, stream)
+                        found = True
+        except (OSError, tarfile.TarError, ValueError):
+            return False
+        if not found or not (stage / "manifest.json").is_file():
+            return False
+        shutil.copytree(stage, out, dirs_exist_ok=True)
+        return True
+
+
 def oracle_variable(repo, name):
     if os.environ.get(name):
         return os.environ[name]
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return None
     result = subprocess.run(
         ["gh", "api", f"repos/{repo}/actions/variables/{name}", "--jq", ".value"],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
@@ -54,23 +100,42 @@ def oracle_variable(repo, name):
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def expected_oracle(repo):
+def manifest_oracle(out):
+    try:
+        oracle = Store(out).manifest()["oracle"]
+    except (KeyError, OSError, ValueError) as error:
+        print(f"Oracle tape corpus manifest is unreadable or corrupt; re-record tapes ({error}).", file=sys.stderr)
+        return None
+    missing = [key for key in ORACLE_VARIABLES if not isinstance(oracle.get(key), str) or not oracle[key]]
+    if missing:
+        print("Oracle tape corpus manifest is missing digest metadata: " + ", ".join(missing), file=sys.stderr)
+        print("Re-record tapes so the manifest carries the trusted oracle versions and site digest.", file=sys.stderr)
+        return None
+    if not re.fullmatch(r"[0-9a-f]{64}", oracle["site"]):
+        print("Oracle tape corpus manifest has an invalid site digest; re-record tapes.", file=sys.stderr)
+        return None
+    return dict(oracle)
+
+
+def expected_oracle(repo, oracle):
+    expected = dict(oracle)
+    for key, name in ORACLE_VARIABLES.items():
+        override = oracle_variable(repo, name)
+        if override:
+            expected[key] = override
+    return expected
+
+
+def variable_oracle(repo):
     values = {key: oracle_variable(repo, name) for key, name in ORACLE_VARIABLES.items()}
-    return values, [name for key, name in ORACLE_VARIABLES.items() if not values[key]]
+    return values if all(values.values()) else None
 
 
 def corpus_digest_current(repo, out):
-    try:
-        oracle = json.loads((out / "manifest.json").read_bytes())["oracle"]
-    except (KeyError, OSError, ValueError) as error:
-        print(f"Oracle tape corpus manifest is unreadable; re-record tapes ({error}).", file=sys.stderr)
+    oracle = manifest_oracle(out)
+    if oracle is None:
         return False
-    expected, missing = expected_oracle(repo)
-    if missing:
-        print("Oracle tape digest variables are missing: " + ", ".join(missing), file=sys.stderr)
-        print("Configure them from the trusted oracle, or re-record tapes with a verified digest.", file=sys.stderr)
-        return False
-    if oracle != expected:
+    if oracle != expected_oracle(repo, oracle):
         print(
             "Oracle tape digest is stale: corpus has "
             f"erpnext={oracle.get('erpnext')} frappe={oracle.get('frappe')} site={oracle.get('site')}; "
@@ -81,18 +146,19 @@ def corpus_digest_current(repo, out):
     return True
 
 
-def corpus(repo, out, branch):
-    if copy_committed_corpus(out):
-        return True
+def corpus(repo, out, branch, base_revision=None):
     runs = workflow_runs(repo, "desktop-oracle-tapes.yml", branch=branch, status="completed", per_page=30)
     for run in runs:
         if run["event"] in ("schedule", "workflow_dispatch") and run["head_repository"]["full_name"] == repo:
             if download(repo, run["id"], "synthetic-oracle-tapes", out):
                 return True
-    return False
+    return export_committed_corpus(base_revision, out)
 
 
-def baseline(repo, out, branch, head):
+def baseline(repo, out, branch, head, corpus=None):
+    oracle = variable_oracle(repo) if corpus is None else manifest_oracle(corpus)
+    if corpus is not None and oracle is None:
+        return False
     runs = workflow_runs(repo, "desktop-oracle-tapes.yml", branch=branch, head_sha=head,
                          event="push", status="completed", per_page=12)
     for run in runs:
@@ -102,7 +168,7 @@ def baseline(repo, out, branch, head):
         if download(repo, run["id"], "oracle-tape-baseline", out):
             result = json.loads((out / "baseline.json").read_bytes())
             if (result["format"] == FORMAT and result["revision"] == head
-                    and result["oracle"] == expected_oracle(repo)[0]):
+                    and (oracle is None or result["oracle"] == oracle)):
                 return True
     return False
 
@@ -115,7 +181,7 @@ def desktop(repo, out, head, base, pull_request, wait):
     while True:
         runs = workflow_runs(repo, "desktop-build.yml", head_sha=head, event=event, per_page=12)
         for run in runs:
-            if pull_request and not any(
+            if pull_request and run["pull_requests"] and not any(
                 str(pr["number"]) == pull_request and pr["base"]["sha"] == base
                 for pr in run["pull_requests"]
             ):
@@ -135,18 +201,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("kind", choices=("corpus", "desktop", "baseline"))
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--branch")
     parser.add_argument("--default-branch")
+    parser.add_argument("--base-revision")
+    parser.add_argument("--corpus", type=Path)
     parser.add_argument("--head")
     parser.add_argument("--base")
     parser.add_argument("--pr")
     parser.add_argument("--wait", type=int, default=0)
     args = parser.parse_args()
     repo = os.environ["GITHUB_REPOSITORY"]
+    branch = args.branch or args.default_branch
     try:
         if args.kind == "corpus":
-            found = corpus(repo, args.out, args.default_branch)
+            found = corpus(repo, args.out, branch, args.base_revision)
         elif args.kind == "baseline":
-            found = baseline(repo, args.out, args.default_branch, args.head)
+            found = baseline(repo, args.out, branch, args.head, args.corpus)
         else:
             found = desktop(repo, args.out, args.head, args.base, args.pr, args.wait)
         if found and args.kind == "corpus" and not corpus_digest_current(repo, args.out):
