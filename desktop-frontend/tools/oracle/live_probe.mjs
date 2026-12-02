@@ -1,10 +1,12 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import path from 'node:path';
 import fs from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { authenticate, chromium, openCaptureRoute, serializeDeskReads, verifiedStorage } from './desk_session.mjs';
-import { invoiceListLink, invoiceRowLink, matchingInvoice, nativeAction, nativeObservation, waitForRoute, webAction, webObservation } from './navigation.mjs';
+import { authenticate, chromium, openCaptureRoute, openIdleHome, serializeDeskReads, verifiedStorage } from './desk_session.mjs';
+import { invoiceListLink, invoiceRowLink, matchingInvoice, nativeAction, nativeObservation, openNativeHome, waitForRoute, webAction, webObservation } from './navigation.mjs';
 import { connectSlint, eventually, requireElement } from './slint_session.mjs';
 
 const exec = promisify(execFile);
@@ -54,7 +56,7 @@ async function navigation(config, slint, page) {
 }
 
 async function idle(config, slint, page, nativeSample, edgeSample) {
-  await waitForRoute(() => nativeObservation(slint), home, 'native idle');
+  await openNativeHome(slint);
   const requests = [];
   const onRequest = (request) => requests.push(new URL(request.url()).pathname);
   const beforeImage = await slint.screenshot();
@@ -173,12 +175,89 @@ async function webInput(page) {
   return values;
 }
 
-async function perf(slint, page, nativeSample, edgeSample) {
+async function collectMetrics(result, label, measure) {
+  try {
+    Object.assign(result, await measure());
+  } catch (error) {
+    result[`${label}_error`] = error.message.split('\n')[0];
+  }
+}
+
+async function coldNative(config, result) {
+  const profile = path.join(path.dirname(config.output), 'cold-profile');
+  const env = {
+    ...process.env,
+    SLINT_MCP_PORT: String(config.startupPort),
+    SLINT_EMIT_DEBUG_INFO: '1',
+    KHITMEE_INITIAL_SCREEN: 'workspace',
+    KHITMEE_ERP_URL: config.baseUrl,
+    APPDATA: profile,
+    KHITMEE_NATIVE_DATA_DIR: path.join(profile, 'data'),
+  };
+  delete env.KHITMEE_VERIFY_EDGE_STORAGE;
+  delete env.KHITMEE_VERIFY_SID;
+  const started = performance.now();
+  const child = spawn(config.nativeExe, { env, stdio: 'ignore', cwd: fileURLToPath(new URL('../../', import.meta.url)) });
+  const exited = once(child, 'exit');
+  // Retain cleanup ownership even if starting the child fails.
+  exited.catch(() => {});
+  try {
+    const slint = await connectSlint(config.startupPort);
+    await eventually(async () => (await slint.elements()).some((element) =>
+      element.accessibleLabel === 'Search or jump to'), 'native cold Desk shell', 18000);
+    await slint.screenshot();
+    result.first_paint_ms = performance.now() - started;
+    await openNativeHome(slint);
+    await slint.screenshot();
+    return { data_visible_ms: performance.now() - started };
+  } finally {
+    if (child.exitCode == null && child.signalCode == null) child.kill();
+    await exited.catch(() => {});
+  }
+}
+
+async function coldWeb(edge, baseUrl, result) {
+  const context = await edge.newContext({
+    viewport: { width: 1366, height: 768 }, storageState: verifiedStorage(baseUrl),
+  });
+  try {
+    await authenticate(context, baseUrl);
+    const page = await context.newPage();
+    const started = performance.now();
+    try {
+      await openCaptureRoute(page, baseUrl, home);
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      return { data_visible_ms: performance.now() - started };
+    } finally {
+      result.first_paint_ms = await page.evaluate(() =>
+        performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? null).catch(() => null);
+    }
+  } finally {
+    await context.close();
+  }
+}
+
+async function uncachedJourneys(probe, documents) {
+  const timings = [];
+  for (const document of documents) {
+    const target = await probe.target(true, document);
+    const started = performance.now();
+    await probe.openUncached(target, document);
+    await waitForRoute(probe.observe, `${list}/${encodeURIComponent(document)}`, probe.name);
+    await probe.paint();
+    timings.push(performance.now() - started);
+    await probe.click(await probe.target(false));
+    await waitForRoute(probe.observe, list, probe.name);
+  }
+  return { network_data_visible_ms: p95(timings), uncached_samples: timings };
+}
+
+async function perf(config, slint, page, edge, nativeSample, edgeSample) {
   const document = await matchingInvoice(page);
   const native = {
     name: 'native', sample: nativeSample,
     observe: () => nativeObservation(slint), paint: () => slint.screenshot(),
-    click: (element) => slint.click(element), input: () => nativeInput(slint),
+    click: (element) => slint.click(element), openUncached: (element) => slint.click(element), input: () => nativeInput(slint),
     async target(opening) {
       const elements = await slint.elements();
       return requireElement(elements, opening ? 'matching invoice row' : 'Back to list', (element) =>
@@ -189,7 +268,19 @@ async function perf(slint, page, nativeSample, edgeSample) {
   const web = {
     name: 'Edge', sample: edgeSample,
     observe: () => webObservation(page), paint: () => page.screenshot({ timeout: 8000 }),
-    click: (element) => element.click({ timeout: 8000 }), input: () => webInput(page),
+    click: (element) => element.click({ timeout: 8000 }),
+    async openUncached(element, document) {
+      const [response] = await Promise.all([
+        page.waitForResponse((response) => {
+          const request = response.request();
+          return new URL(response.url()).pathname.endsWith('/frappe.desk.form.load.getdoc') &&
+            (new URLSearchParams(request.postData() || new URL(response.url()).search).get('name') === document);
+        }, { timeout: 15000 }),
+        element.click({ timeout: 8000 }),
+      ]);
+      if (!response.ok() || (await response.json()).exc) throw new Error('Edge uncached document request failed');
+    },
+    input: () => webInput(page),
     async target(opening) {
       const target = opening ? invoiceRowLink(page, document) : invoiceListLink(page)
         .or(page.getByRole('link', { name: 'Sales Invoice', exact: true })).first();
@@ -197,7 +288,24 @@ async function perf(slint, page, nativeSample, edgeSample) {
       return target;
     },
   };
-  return { native: await performanceProbe(native, document), web: await performanceProbe(web, document) };
+  const result = { native: {}, web: {} };
+  await collectMetrics(result.native, 'startup', () => coldNative(config, result.native));
+  await collectMetrics(result.web, 'startup', () => coldWeb(edge, config.baseUrl, result.web));
+  const webNames = await page.locator('.list-row a[data-doctype="Sales Invoice"]:visible').evaluateAll((links) =>
+    links.map((link) => decodeURIComponent(new URL(link.href).pathname.split('/').at(-1))));
+  const nativeNames = new Set((await slint.elements()).filter((el) => el.accessibleRole === 'ListItem')
+    .map((el) => el.accessibleLabel));
+  const documents = [...new Set(webNames)].filter((name) => name !== document && nativeNames.has(name)).slice(0, 5);
+  if (documents.length !== 5) {
+    result.native.network_error = result.web.network_error = 'five distinct invoices must appear in both lists';
+  } else {
+    await collectMetrics(result.native, 'network', () => uncachedJourneys(native, documents));
+    await collectMetrics(result.web, 'network', () => uncachedJourneys(web, documents));
+  }
+  result.native_uncached_documents = result.native.uncached_samples ? documents : [];
+  Object.assign(result.native, await performanceProbe(native, document));
+  Object.assign(result.web, await performanceProbe(web, document));
+  return result;
 }
 
 async function main() {
@@ -221,7 +329,8 @@ async function main() {
     await serializeDeskReads(context, config.baseUrl);
     const page = await context.newPage();
     const route = config.mode === 'idle' ? home : list;
-    await openCaptureRoute(page, config.baseUrl, route);
+    const idleReference = config.mode === 'idle' ? await openIdleHome(page, config.baseUrl) : {};
+    if (config.mode !== 'idle') await openCaptureRoute(page, config.baseUrl, route);
     if (config.mode === 'perf' || config.mode === 'idle') {
       // The untimed setup respects the bench's Desk pool admission limit.
       // Observe and time the application with its own request behavior.
@@ -236,8 +345,9 @@ async function main() {
     let result;
     if (config.mode === 'idle') result = await idle(config, slint, page, nativeSample, edgeSample);
     else if (config.mode === 'navigation') result = await navigation(config, slint, page);
-    else if (config.mode === 'perf') result = await perf(slint, page, nativeSample, edgeSample);
+    else if (config.mode === 'perf') result = await perf(config, slint, page, edge, nativeSample, edgeSample);
     else throw new Error('unknown live probe mode');
+    if (config.mode === 'idle') Object.assign(result.web, idleReference);
     await fs.writeFile(config.output, JSON.stringify(result, null, 2) + '\n');
   } finally {
     await edge.close();

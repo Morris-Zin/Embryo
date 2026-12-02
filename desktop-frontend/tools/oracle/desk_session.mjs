@@ -86,7 +86,6 @@ export async function openDesk(page, baseUrl, route) {
       !(expectedPath === '/app' && observed === '/app/home'))) {
     throw new Error(`web oracle reached ${actual.pathname} instead of ${expected.pathname}`);
   }
-  if (await page.locator('.msgprint:visible').count()) throw new Error('web oracle rendered a Desk error dialog');
 }
 
 export function deskRoute(page) {
@@ -117,9 +116,31 @@ export async function setDeskTheme(page, theme) {
   await page.locator(`html[data-theme-mode="${theme}"][data-theme="${theme}"]`).waitFor();
 }
 
+const homeError = /Invalid expression set in filter account/i;
+const deskDialogs = '.modal.show:visible, .msgprint:visible';
+
 export async function assertDeskRendered(page) {
-  if (await page.locator('.modal.show:visible, .msgprint:visible').count()) {
-    throw new Error('Edge displayed a Desk dialog over the reference surface');
+  const dialogs = page.locator(deskDialogs);
+  if (await dialogs.count()) {
+    const knownHomeError = await deskRoute(page) === '/app/home' && await dialogs.filter({ hasText: homeError }).count();
+    const detail = knownHomeError ? ': Invalid expression set in filter account' : '';
+    throw new Error(`Edge displayed a Desk dialog over the reference surface${detail}`);
+  }
+}
+
+// Idle samples the quiescent Home shell after acknowledging the known upstream
+// widget error. Visual calibration and cold Home data still require intact Home.
+export async function openIdleHome(page, baseUrl) {
+  try {
+    await openCaptureRoute(page, baseUrl, '/app/home');
+    return {};
+  } catch (error) {
+    const modal = page.locator('.modal.show:visible').filter({ hasText: homeError });
+    if (!error.message.includes('Invalid expression set in filter account') || await modal.count() !== 1) throw error;
+    await modal.locator('.btn-modal-close, .modal-header .close').first().click({ timeout: 3000 });
+    await modal.waitFor({ state: 'hidden', timeout: 5000 });
+    await assertDeskRendered(page);
+    return { home_widget_error: 'Invalid expression set in filter account' };
   }
 }
 

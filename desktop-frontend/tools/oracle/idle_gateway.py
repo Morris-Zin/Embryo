@@ -6,7 +6,7 @@ import threading
 import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 HOP_HEADERS = frozenset({
 	"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
@@ -17,11 +17,12 @@ RUN_REPORT = "/api/method/frappe.desk.query_report.run"
 
 
 @contextmanager
-def observe_erp_requests(base_url, *, report_filters=None):
+def observe_erp_requests(base_url, *, report_filters=None, time_documents=False):
 	upstream = urlsplit(base_url)
 	if upstream.scheme != "http" or upstream.hostname not in {"127.0.0.1", "localhost"} or upstream.path:
 		raise ValueError("native idle observer requires a local HTTP Desk endpoint")
 	requests = []
+	documents = []
 	report_ran = threading.Event()
 	lock = threading.Lock()
 
@@ -42,13 +43,22 @@ def observe_erp_requests(base_url, *, report_filters=None):
 				length = int(self.headers.get("Content-Length", 0))
 				body = self.rfile.read(length) if length else None
 				headers = {key: value for key, value in self.headers.items() if key.lower() not in HOP_HEADERS}
+				upstream_started = time.perf_counter()
 				connection.request(self.command, self.path, body=body, headers=headers)
 				result = connection.getresponse()
+				upstream_ms = (time.perf_counter() - upstream_started) * 1000
 				data = result.read()
+				invoice = "/api/resource/Sales%20Invoice/"
+				if time_documents and self.command == "GET" and path.startswith(invoice) and result.status == 200:
+					with lock:
+						documents.append((unquote(path.removeprefix(invoice)), upstream_ms))
 				if report_filters and path == RUN_REPORT and 200 <= result.status < 300:
 					try:
 						payload = json.loads(body or b"{}")
 						filters = payload["filters"]
+						result_payload = json.loads(data)
+						if result_payload.get("exc") or not result_payload.get("message", {}).get("result"):
+							raise ValueError("report returned no data")
 						if payload["report_name"] == "General Ledger" and all(
 							filters.get(key) == value for key, value in report_filters.items()
 						):
@@ -78,11 +88,15 @@ def observe_erp_requests(base_url, *, report_filters=None):
 				for t, path in requests if start <= t <= end
 			})
 
+	def timings():
+		with lock:
+			return list(documents)
+
 	with ThreadingHTTPServer(("127.0.0.1", 0), Gateway) as gateway:
 		worker = threading.Thread(target=gateway.serve_forever, daemon=True)
 		worker.start()
 		try:
-			yield f"http://127.0.0.1:{gateway.server_port}", report_ran.wait if report_filters else observed
+			yield f"http://127.0.0.1:{gateway.server_port}", report_ran.wait if report_filters else timings if time_documents else observed
 		finally:
 			gateway.shutdown()
 			worker.join()

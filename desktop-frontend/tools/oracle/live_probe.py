@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -22,35 +23,51 @@ def main() -> int:
 	parser.add_argument("--seconds", type=int, default=60)
 	parser.add_argument("--action-file", type=Path)
 	args = parser.parse_args()
-	observer = observe_erp_requests(args.base_url) if args.mode == "idle" else nullcontext((args.base_url, None))
+	if args.mode in {"idle", "perf"}:
+		observer = observe_erp_requests(args.base_url, time_documents=args.mode == "perf")
+	else:
+		observer = nullcontext((args.base_url, None))
 	with observer as (native_url, observed):
 		frames = []
 		status = run(args, native_url, frames)
 		if status == 0 and observed:
 			output = json.loads(args.out.read_text(encoding="utf-8"))
-			start, end = output.pop("native_sample_window")
-			output["native"]["network_requests"] = observed(start, end)
-			output["native"].update(frame_evidence(frames, start, end))
+			if args.mode == "idle":
+				start, end = output.pop("native_sample_window")
+				output["native"]["network_requests"] = observed(start, end)
+				output["native"].update(frame_evidence(frames, start, end))
+			else:
+				requested = output.pop("native_uncached_documents", [])
+				timings = observed()
+				matched = [(name, elapsed) for name, elapsed in timings if name in requested]
+				if requested and sorted(name for name, _ in matched) == sorted(requested):
+					latencies = sorted(elapsed for _, elapsed in matched)
+					output["native"]["server_ms"] = latencies[(95 * len(latencies) + 99) // 100 - 1]
+				else:
+					output["native"]["network_error"] = "native uncached routes did not each make one successful document request"
 			args.out.write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
 		return status
 
 
 def collect_frames(stream, samples):
 	for line in stream:
-		match = re.match(rb"average frames per second: (\d+)\b", line)
+		match = re.search(rb"average frames per second: (\d+)\b", line)
 		if match:
 			samples.append((time.perf_counter(), int(match[1])))
 
 
 def frame_evidence(samples, start, end):
-	# The renderer reports the preceding second. Ignore startup and the final screenshot.
-	window = [(stamp, count) for stamp, count in samples if start + 1.0 <= stamp <= end + 1.1]
-	peak = max((count for _, count in window), default=0)
+	# Each Slint frame report counts renders over a trailing one-second window.
+	# Repaints between uncovered windows cannot be ruled out.
+	window = [(stamp, count) for stamp, count in samples if start + 1 <= stamp <= end]
+	count = sum(value for _, value in window)
+	covering = [(stamp, value) for stamp, value in samples if start <= stamp <= end + 1]
 	complete = (
-		len(window) >= 60 and window[0][0] <= start + 2.1 and window[-1][0] >= end
-		and all(right[0] - left[0] <= 1.1 for left, right in zip(window, window[1:]))
+		len(covering) >= 2 and covering[0][0] - 1 <= start and covering[-1][0] >= end
+		and all(right[0] - left[0] <= 1 for left, right in zip(covering, covering[1:]))
+		and not any(value for _, value in covering)
 	)
-	return {"repaints": peak if peak or complete else None, "frame_samples": len(window)}
+	return {"repaints": count if count else 0 if complete else None, "frame_samples": len(covering)}
 
 
 def run(args, native_url, frames):
@@ -83,12 +100,15 @@ def run(args, native_url, frames):
 		try:
 			config = {
 				"mode": args.mode, "port": port, "pid": process.pid, "output": str(args.out),
+				"nativeExe": str(executable()), "nativeUrl": native_url,
+				"startupPort": free_port(),
 				"python": sys.executable, "baseUrl": args.base_url, "seconds": args.seconds, "actions": actions,
 			}
 			config_path.write_text(json.dumps(config), encoding="utf-8")
 			return subprocess.run(
 				["node", str(Path(__file__).with_suffix(".mjs")), str(config_path)],
 				cwd=ROOT, stdin=subprocess.DEVNULL, timeout=args.seconds + 180,
+				env=os.environ | {key: value for key, value in env.items() if key in {"KHITMEE_ERP_USER", "KHITMEE_ERP_USERNAME", "KHITMEE_ERP_PASS", "KHITMEE_ERP_PASSWORD"}},
 			).returncode
 		finally:
 			if process.poll() is None:
