@@ -7,6 +7,10 @@ class ActionError(RuntimeError):
     """A requested interaction could not be completed through the UI."""
 
 
+class SetupError(ActionError):
+    """The target could not start the requested journey."""
+
+
 def until(probe, predicate=bool, timeout=7):
     deadline = time.monotonic() + timeout
     while True:

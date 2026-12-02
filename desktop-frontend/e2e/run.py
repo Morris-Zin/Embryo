@@ -12,7 +12,7 @@ import time
 from uuid import uuid4
 
 from bench import Bench, Credentials
-from drivers import until
+from drivers import SetupError, until
 from drivers.native import NativeDriver
 from drivers.web import WebDriver
 from scenario import interpolate, load_scenarios
@@ -114,6 +114,9 @@ def execute(driver, bench, scenario, context, target, directory, reference, time
                 row.update(status="PASS" if passed else "FAIL", expected=expected, actual=actual)
                 if not passed and verb == "route_is":
                     blocked = index
+        except SetupError as error:
+            row.update(status="BLOCKED", actual=str(error), error_type=type(error).__name__)
+            blocked = index
         except Exception as error:
             row.update(status="FAIL", actual=str(error), error_type=type(error).__name__)
             if "action" in step or verb == "route_is":
@@ -122,10 +125,10 @@ def execute(driver, bench, scenario, context, target, directory, reference, time
             screenshot(driver, directory, stem, row)
         row["seconds"] = round(time.monotonic() - now, 3)
 
-    if any(row["status"] == "FAIL" for row in results):
-        status = "FAIL"
-    elif any(row["status"] == "BLOCKED" for row in results):
+    if any(row["status"] == "BLOCKED" for row in results):
         status = "BLOCKED"
+    elif any(row["status"] == "FAIL" for row in results):
+        status = "FAIL"
     else:
         status = "PASS"
     report = {"status": status, "steps": results}

@@ -12,7 +12,7 @@ from urllib.error import URLError
 from urllib.parse import unquote, urlsplit
 from urllib.request import Request, urlopen
 
-from drivers import ActionError, until
+from drivers import ActionError, SetupError, until
 
 
 class Mcp:
@@ -71,7 +71,7 @@ KEYS = {
 
 
 def label(element):
-    return element.get("accessibleLabel", "")
+    return element.get("accessibleLabel") or ""
 
 
 def element_types(element):
@@ -108,7 +108,19 @@ class NativeDriver:
             screen, document = "9", ""
         else:
             raise ActionError(f"No startup screen mapped to {path}")
+        try:
+            self.launch(screen, document)
+            if not until(self.desk_ready, timeout=15):
+                raise SetupError("Native Desk did not become visible after sign-in")
+        except SetupError:
+            raise
+        except Exception as error:
+            raise SetupError(f"Native launch failed: {error}") from error
+
+    def launch(self, screen, document):
         self.close()
+        if not self.executable.is_file():
+            raise SetupError(f"Native executable not found: {self.executable}")
         with socket.socket() as reserved:
             reserved.bind(("127.0.0.1", 0))
             port = reserved.getsockname()[1]
@@ -140,6 +152,18 @@ class NativeDriver:
             raise ActionError("Native app did not expose a window via Slint MCP")
         self.window = windows[0]
         self.resize()
+
+    def desk_ready(self):
+        tree = self.tree()
+        buttons = {label(element) for element in tree if element.get("accessibleRole") == "Button"}
+        if "Back" in buttons:
+            return True
+        if "Login" in buttons:
+            for element in tree:
+                failure = re.match(r"HTTP (\d{3})\b", label(element))
+                if failure:
+                    raise SetupError(f"Native Desk sign-in returned HTTP {failure[1]}")
+        return False
 
     def window_properties(self):
         return self.mcp.data("get_window_properties", windowHandle=self.window)

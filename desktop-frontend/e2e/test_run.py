@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from drivers import ActionError
+from drivers import ActionError, SetupError
 from drivers.native import NativeDriver
 from drivers.web import WebDriver, desk_route
 from run import ROOT, check_step, execute, run_target
@@ -135,6 +135,14 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual([row["status"] for row in result["steps"]],
                          ["PASS", "FAIL", "SKIP", "PASS", "PASS"])
 
+    def test_missing_native_executable_blocks_the_journey(self):
+        native = NativeDriver(None, self.directory / "missing.exe", CONTEXT)
+        result = execute(native, None, self.scenarios["sidebar_switch"], CONTEXT,
+                         "native", self.directory, {}, timeout=0)
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("Native executable not found", result["steps"][0]["actual"])
+        self.assertEqual(result["steps"][1]["status"], "SKIP")
+
     def test_server_assertion_uses_readback_and_cleanup_runs_on_failure(self):
         bench, desk = FakeBench(), FakeDesk()
         scenario = {"name": "save", "steps": [{
@@ -179,6 +187,16 @@ class RunnerTests(unittest.TestCase):
 
 
 class DriverTests(unittest.TestCase):
+    def test_native_rate_limited_login_blocks_setup(self):
+        native = NativeDriver(None, None, CONTEXT)
+        elements = [
+            {"accessibleRole": "Button", "accessibleLabel": "Login"},
+            {"accessibleRole": "Text", "accessibleLabel": "HTTP 429 Too Many Requests"},
+        ]
+        with patch.object(native, "tree", return_value=elements):
+            with self.assertRaisesRegex(SetupError, "sign-in returned HTTP 429"):
+                native.desk_ready()
+
     def test_native_breadcrumb_reads_combined_and_split_workspace_labels(self):
         def element(label, role, x, y=0, height=48, types=()):
             position = {"x": x} if y == 0 else {"x": x, "y": y}
