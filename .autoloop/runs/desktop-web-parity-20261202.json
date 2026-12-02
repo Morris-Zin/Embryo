@@ -929,6 +929,15 @@
       "shard": null,
       "signature": "verify-untampered::UNKNOWN::perf-suite/lab/offload-followup/manager/evidence/pr6-seasonal-minute-offloaded/freshness-verdict.json",
       "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T18:44:55Z",
+      "check_name": "verify-untampered",
+      "event": "check-failed",
+      "head_sha": "a1c4a88107640d02136f85b030bdb50d57675916",
+      "shard": null,
+      "signature": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
+      "status": "in_progress"
     }
   ],
   "issue_number": 64,
@@ -1206,7 +1215,7 @@
   },
   "status": "in_progress",
   "total_attempts": 0,
-  "updated_at": "2026-12-02T18:44:21Z",
+  "updated_at": "2026-12-02T18:44:55Z",
   "verification": {
     "integrated": {
       "decisions": {

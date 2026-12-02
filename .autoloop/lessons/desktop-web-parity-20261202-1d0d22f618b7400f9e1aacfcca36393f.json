@@ -1,0 +1,24 @@
+{
+  "applies_to": [
+    ".autoloop/**"
+  ],
+  "created_at": "2026-12-02T18:45:16Z",
+  "draft": false,
+  "evidence": "desktop-web-parity-20261202 check --all-shards refusal 2026-12-03",
+  "guards": [],
+  "id": "L-1b4da0d0485d",
+  "invariant": "Every change merged into a run's integration branch is covered by some shard's allowed_paths or an approved coordinator integration scope.",
+  "kind": "process",
+  "occurrences": [
+    {
+      "created_at": "2026-12-02T18:45:16Z",
+      "evidence": "desktop-web-parity-20261202 check --all-shards refusal 2026-12-03",
+      "run_id": "desktop-web-parity-20261202"
+    }
+  ],
+  "run_id": "desktop-web-parity-20261202",
+  "schema": 2,
+  "status": "active",
+  "summary": "The frozen-shard contract (disjoint allowed_paths) fit the first wave but not the factory phase: cross-cutting wiring, CI, learning guards, tapes and oracle-stack infra were landed as coordinator integration PRs outside shard paths, so check --all-shards rejects the integration tree. Future runs need an explicit coordinator 'integration' scope (or contract amendments per integration PR) from the start, with the replay ratchet as the per-PR gate.",
+  "theme": "autoloop-integration-scope"
+}
