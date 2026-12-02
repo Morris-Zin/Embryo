@@ -112,6 +112,15 @@ def argument_pairs(pairs):
     return values
 
 
+def read_method(method, path):
+    # Frappe exposes read-only whitelisted methods through either transport;
+    # Desk and the native client have historically chosen different ones.
+    if method not in {"GET", "POST"} or not path.startswith("/api/method/"):
+        return method
+    leaf = path.rsplit(".", 1)[-1]
+    return "READ" if leaf.startswith(("get", "list", "search")) else method
+
+
 def request_key(method, url, body=b"", content_type="", secrets=()):
     parsed = urlsplit(url)
     path = "/".join(quote(unquote(segment), safe=":@!$&'()*+,;=-._~") for segment in parsed.path.split("/"))
