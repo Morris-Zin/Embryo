@@ -90,3 +90,96 @@ reported `memory.max=234881024` and `memory.swap.max=0`. Container
 `a746a3be5de0` kept its original start time
 `2026-12-02T00:42:24.978932577Z`, stayed running, and its OOM-kill
 counter remained at 67.
+
+## Switch desktop tooling
+
+In each local `khitmee.env` used for parity runs, set
+`KHITMEE_ERP_URL=http://127.0.0.1:18087`. This includes the packaged
+desktop and the crawler's copy at
+`E:/Khitmee-ERPNext/desktop-frontend/dist/Khitmee-Desktop-win64/khitmee.env`.
+Keep the ERPNext username and password from the source site. Start a fresh
+browser context when switching ports because cookies are scoped to the
+hostname.
+
+Pass `--url http://127.0.0.1:18087` to E2E and use
+`KHITMEE_VERIFY_DESK_URL=http://127.0.0.1:18087` for verifier runs that
+set a separate Desk origin. Desktop probes with a `--base-url` option
+can use the oracle immediately. For fixture setup, set
+`ERPNEXT_BASE_URL=http://127.0.0.1:18087` after the Bench subprocess
+location is switched as listed below. Codegen switches through its hard-coded
+`origin`.
+
+### Follow-up changes
+
+Inventory command from the repository root in WSL.
+
+```bash
+grep -rn --exclude-dir=stack --exclude-dir=__pycache__ 18086 \
+  desktop-frontend/e2e desktop-frontend/oracle tools/verify/packs/desktop desktop-frontend/tools
+```
+
+At the locations below, change `http://127.0.0.1:18086` to `http://127.0.0.1:18087`.
+The file and line numbers refer to the branch point `73cd8542`.
+
+| File | Lines |
+| --- | --- |
+| `desktop-frontend/e2e/README.md` | 7 |
+| `desktop-frontend/e2e/run.py` | 212 |
+| `desktop-frontend/oracle/codegen/bench.mjs` | 6 |
+| `desktop-frontend/tools/benchmark_invoice_detail.mjs` | 11 |
+| `desktop-frontend/tools/business_check.py` | 65 |
+| `desktop-frontend/tools/cache_correctness_check.py` | 39 |
+| `desktop-frontend/tools/capture_invoice_detail_visual.mjs` | 6 |
+| `desktop-frontend/tools/capture_reference.mjs` | 19 |
+| `desktop-frontend/tools/capture_web_devtools.sh` | 7 |
+| `desktop-frontend/tools/cf.mjs` | 6, 12 |
+| `desktop-frontend/tools/cm.mjs` | 7, 12 |
+| `desktop-frontend/tools/cm2.mjs` | 6, 11 |
+| `desktop-frontend/tools/colmeas.mjs` | 6, 11 |
+| `desktop-frontend/tools/differential_journey.mjs` | 11 |
+| `desktop-frontend/tools/dsm.mjs` | 6, 11 |
+| `desktop-frontend/tools/dsmf.mjs` | 6, 11 |
+| `desktop-frontend/tools/dsmf2.mjs` | 6, 11 |
+| `desktop-frontend/tools/dsmf3.mjs` | 6, 11 |
+| `desktop-frontend/tools/dsmf4.mjs` | 6, 11 |
+| `desktop-frontend/tools/dsmf5.mjs` | 6, 11 |
+| `desktop-frontend/tools/fvmeas.mjs` | 6, 11 |
+| `desktop-frontend/tools/idempotency_check.py` | 8 |
+| `desktop-frontend/tools/lsmeas.mjs` | 6, 11 |
+| `desktop-frontend/tools/lvs.mjs` | 7, 11 |
+| `desktop-frontend/tools/mdmeas.mjs` | 6, 11 |
+| `desktop-frontend/tools/oracle/capture_pair.py` | 329 |
+| `desktop-frontend/tools/oracle/capture_web_batch.mjs` | 57 |
+| `desktop-frontend/tools/oracle/desk_session.mjs` | 43 |
+| `desktop-frontend/tools/oracle/web_capture.mjs` | 11 |
+| `desktop-frontend/tools/perf/measure.py` | 503 |
+| `desktop-frontend/tools/pillmeas.mjs` | 6, 11 |
+| `desktop-frontend/tools/pillmeas2.mjs` | 6, 11 |
+| `desktop-frontend/tools/prove_frappe_generalization.py` | 1021 |
+| `desktop-frontend/tools/r2o.mjs` | 6, 11, 14 |
+| `desktop-frontend/tools/r2o2.mjs` | 6, 11 |
+| `desktop-frontend/tools/railmeas.mjs` | 6, 11 |
+| `desktop-frontend/tools/rndoracle.mjs` | 6, 11, 14 |
+| `desktop-frontend/tools/sep.mjs` | 6, 11 |
+| `desktop-frontend/tools/setup_invoice_detail_fixtures.py` | 10 |
+| `desktop-frontend/tools/setup_item_search_edge_fixtures.py` | 9 |
+| `desktop-frontend/tools/sjloracle.mjs` | 6, 11 |
+| `desktop-frontend/tools/subjmeas.mjs` | 6, 11 |
+| `desktop-frontend/tools/sweep_all_forms.py` | 84 |
+| `desktop-frontend/tools/sweep_all_screens.py` | 123 |
+| `desktop-frontend/tools/wf.mjs` | 6, 12 |
+| `desktop-frontend/tools/wf2.mjs` | 6, 12 |
+| `desktop-frontend/tools/wf3.mjs` | 6, 11 |
+| `desktop-frontend/tools/wt.mjs` | 6, 12 |
+| `desktop-frontend/tools/wttab.mjs` | 6, 11 |
+| `tools/verify/packs/desktop/worlds.py` | 263 |
+
+Update the `khitmee-perf` lease name to `khitmee-oracle` in
+`desktop-frontend/e2e/README.md:7`,
+`desktop-frontend/oracle/crawler/README.md:14,20` and
+`desktop-frontend/oracle/codegen/README.md:14,20`. Update the perf bench heading
+and lease error in `desktop-frontend/oracle/codegen/README.md:7,15` to say oracle.
+At `desktop-frontend/tools/setup_invoice_detail_fixtures.py:148`, change the
+Bench subprocess prefix from `["docker", "exec", "khitmee-perf-backend-1"]`
+to `["wsl", "-d", "KhitmeeERPNext", "--", "docker", "exec", "khitmee-oracle-backend-1"]`
+for Windows so fixture writes follow the HTTP endpoint.
