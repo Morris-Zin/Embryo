@@ -58,9 +58,11 @@ frappe.desk.reportview.get_list
 frappe.desk.search.get_link_title
 frappe.desk.search.search_link
 frappe.desk.treeview.get_children
+frappe.email.get_contact_list
 frappe.model.utils.user_settings.get
 frappe.printing.page.print.print.get_print_styles
 frappe.printing.page.print.print.get_print_settings_to_show
+frappe.utils.print_format.download_pdf
 frappe.www.printview.get_html_and_style
 erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule
 erpnext.accounts.utils.get_account_balances_coa
