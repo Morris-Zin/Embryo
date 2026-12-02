@@ -10,7 +10,10 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.request
 from contextlib import contextmanager, nullcontext
+from functools import cache
 from pathlib import Path
 
 from capture_pair import ROOT, executable, free_port, native_environment, pace_native_login
@@ -107,9 +110,37 @@ def _desk_cookie_header() -> str:
 	raise RuntimeError("web oracle session cookie is missing for user settings probe")
 
 
+def _settings_response(request, read=json.load):
+	deadline = time.monotonic() + 12
+	for backoff in (0.25, 0.5, 1, 2, 0):
+		try:
+			with urllib.request.urlopen(request, timeout=max(0.1, deadline - time.monotonic())) as response:
+				return read(response)
+		except urllib.error.HTTPError as error:
+			error.close()
+			if error.code != 429 or not backoff:
+				raise
+			retry_after = error.headers.get("Retry-After", "")
+			wait = max(backoff, int(retry_after)) if retry_after.isdecimal() else backoff
+			if time.monotonic() + wait >= deadline:
+				raise
+			time.sleep(wait)
+
+
+@cache
+def _desk_csrf_token(base_url: str) -> str:
+	request = urllib.request.Request(
+		f"{base_url}/app", headers={"cookie": _desk_cookie_header(), "accept": "text/html"},
+	)
+	html = _settings_response(request, lambda response: response.read())
+	match = re.search(rb"""(?:frappe|window)\.csrf_token\s*=\s*["']([^"']+)""", html)
+	if not match:
+		raise RuntimeError("authenticated Desk did not expose a settings CSRF token")
+	return match[1].decode("ascii")
+
+
 def _desk_json_request(base_url: str, method: str, data: dict | None = None):
 	import urllib.parse
-	import urllib.request
 
 	url = f"{base_url}/api/method/{method}"
 	headers = {"cookie": _desk_cookie_header()}
@@ -117,9 +148,9 @@ def _desk_json_request(base_url: str, method: str, data: dict | None = None):
 	if data is not None:
 		body = urllib.parse.urlencode(data).encode("utf-8")
 		headers["content-type"] = "application/x-www-form-urlencoded"
+		headers["X-Frappe-CSRF-Token"] = _desk_csrf_token(base_url)
 	request = urllib.request.Request(url, data=body, headers=headers)
-	with urllib.request.urlopen(request, timeout=15) as response:
-		payload = json.load(response)
+	payload = _settings_response(request)
 	if payload.get("exc"):
 		raise RuntimeError("user settings API returned an ERP exception")
 	return payload.get("message")
@@ -127,12 +158,10 @@ def _desk_json_request(base_url: str, method: str, data: dict | None = None):
 
 def user_settings_get(base_url: str, doctype: str) -> dict:
 	import urllib.parse
-	import urllib.request
 
 	url = f"{base_url}/api/method/frappe.model.utils.user_settings.get?{urllib.parse.urlencode({'doctype': doctype})}"
 	request = urllib.request.Request(url, headers={"cookie": _desk_cookie_header()})
-	with urllib.request.urlopen(request, timeout=15) as response:
-		payload = json.load(response)
+	payload = _settings_response(request)
 	if payload.get("exc"):
 		raise RuntimeError("user settings get returned an ERP exception")
 	message = payload.get("message")
@@ -185,6 +214,8 @@ def restore_user_settings_probe(base_url: str, original: dict) -> dict:
 			"extra_keys": sorted(restored.keys() - original.keys()),
 			"changed_keys": changed,
 		}
+	except urllib.error.HTTPError as error:
+		return {"restored_exactly": False, "http_status": error.code}
 	except Exception as error:
 		return {"restored_exactly": False, "error_type": type(error).__name__}
 

@@ -208,6 +208,21 @@ class DesktopNativeTelemetryTests(unittest.TestCase):
 				self.probe.run_probe(args)
 			restore.assert_called_once_with(args.base_url, original)
 
+	def test_settings_save_uses_the_authenticated_desk_csrf_token(self):
+		with (
+			mock.patch.object(self.probe, "_desk_cookie_header", return_value="sid=test-session"),
+			mock.patch.object(
+				self.probe, "_settings_response",
+				side_effect=[b'<script>frappe.csrf_token = "test-csrf"</script>', {"message": {}}],
+			) as request,
+		):
+			self.probe.user_settings_save("http://127.0.0.1:18087", "Sales Invoice", {})
+		boot, save = (call.args[0] for call in request.call_args_list)
+		self.assertEqual(boot.get_method(), "GET")
+		self.assertEqual(boot.get_header("Cookie"), "sid=test-session")
+		self.assertEqual(save.get_method(), "POST")
+		self.assertEqual(save.get_header("X-frappe-csrf-token"), "test-csrf")
+
 
 class DesktopVisualLawTests(unittest.TestCase):
 	def test_visual_law_accepts_deterministic_fake_pair(self):
