@@ -67,20 +67,12 @@
         const shortcutDetails = [];
         for (const entry of keyboard?.standard_shortcuts || []) {
             if (!entry?.shortcut) continue;
-            let enabled = true;
-            try {
-                enabled = entry.condition ? Boolean(entry.condition()) : true;
-            } catch (_error) {
-                enabled = false;
-            }
-            if (enabled) {
-                shortcuts.add(entry.shortcut);
-                shortcutDetails.push({
-                    keys: entry.shortcut,
-                    description: entry.description || "",
-                    scope: entry.page ? "page" : "global",
-                });
-            }
+            shortcuts.add(entry.shortcut);
+            shortcutDetails.push({
+                keys: entry.shortcut,
+                description: entry.description || "",
+                scope: entry.page ? "page" : "global",
+            });
         }
         const counts = Object.fromEntries(Object.entries({
             rows: ".list-row-container, .dt-row, .grid-row",
