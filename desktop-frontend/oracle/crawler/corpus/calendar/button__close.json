@@ -1,0 +1,38 @@
+{
+  "action": "close",
+  "archetype": "calendar",
+  "control_type": "button",
+  "example_doctypes": [
+    "Stock Ledger Entry"
+  ],
+  "example_routes": [
+    "/app/stock-ledger-entry/view/calendar"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "button",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "button",
+        "label": "Close",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": -1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/stock-ledger-entry/view/calendar",
+      "route_changed": false,
+      "source_route": "/app/stock-ledger-entry/view/calendar"
+    }
+  ],
+  "observed_count": 1,
+  "schema": 1
+}

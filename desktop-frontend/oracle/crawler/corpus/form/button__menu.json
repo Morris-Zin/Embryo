@@ -1,0 +1,97 @@
+{
+  "action": "menu",
+  "archetype": "form",
+  "control_type": "button",
+  "example_doctypes": [
+    "Customer",
+    "GL Entry",
+    "Item",
+    "Sales Invoice",
+    "Stock Entry",
+    "Supplier"
+  ],
+  "example_routes": [
+    "/app/customer/{latest}",
+    "/app/gl-entry/{latest}",
+    "/app/item/{latest}",
+    "/app/sales-invoice/{latest}",
+    "/app/stock-entry/{latest}",
+    "/app/supplier/{latest}"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "button",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "button",
+        "label": "Menu",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 11,
+          "menu_items": 11
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/gl-entry/{latest}",
+      "route_changed": false,
+      "source_route": "/app/gl-entry/{latest}"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "button",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "button",
+        "label": "Menu",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 12,
+          "menu_items": 12
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/sales-invoice/{latest}",
+      "route_changed": false,
+      "source_route": "/app/sales-invoice/{latest}"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "button",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "button",
+        "label": "Menu",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 14,
+          "menu_items": 14
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/supplier/{latest}",
+      "route_changed": false,
+      "source_route": "/app/supplier/{latest}"
+    }
+  ],
+  "observed_count": 6,
+  "schema": 1
+}

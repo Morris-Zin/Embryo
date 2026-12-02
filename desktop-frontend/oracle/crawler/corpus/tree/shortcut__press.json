@@ -1,0 +1,54 @@
+{
+  "action": "press",
+  "archetype": "tree",
+  "control_type": "shortcut",
+  "example_doctypes": [
+    "Account",
+    "Warehouse"
+  ],
+  "example_routes": [
+    "/app/account/view/tree",
+    "/app/warehouse/view/tree"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "keys": "Escape",
+        "kind": "shortcut"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": -2,
+          "menu_items": -2
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/warehouse/view/tree",
+      "route_changed": false,
+      "source_route": "/app/warehouse/view/tree"
+    },
+    {
+      "calls": [],
+      "element": {
+        "keys": "Control+g",
+        "kind": "shortcut"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/account/view/tree",
+      "route_changed": false,
+      "source_route": "/app/account/view/tree"
+    }
+  ],
+  "observed_count": 5,
+  "schema": 1
+}

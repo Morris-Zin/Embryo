@@ -1,0 +1,41 @@
+{
+  "action": "close",
+  "archetype": "dashboard",
+  "control_type": "button",
+  "example_doctypes": [
+    "GL Entry",
+    "Stock Ledger Entry"
+  ],
+  "example_routes": [
+    "/app/gl-entry/view/dashboard",
+    "/app/stock-ledger-entry/view/dashboard"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "button",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "button",
+        "label": "Close",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": -9,
+          "menu_items": -8
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/gl-entry/view/dashboard",
+      "route_changed": false,
+      "source_route": "/app/gl-entry/view/dashboard"
+    }
+  ],
+  "observed_count": 2,
+  "schema": 1
+}

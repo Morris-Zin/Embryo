@@ -1,0 +1,2018 @@
+{
+  "matrix": {
+    "calendar": {
+      "button__close": {
+        "example_doctypes": [
+          "Stock Ledger Entry"
+        ],
+        "example_routes": [
+          "/app/stock-ledger-entry/view/calendar"
+        ],
+        "observed_count": 1
+      },
+      "button__menu": {
+        "example_doctypes": [
+          "Account",
+          "Customer",
+          "GL Entry",
+          "Item",
+          "Journal Entry",
+          "Payment Entry",
+          "Stock Entry",
+          "Stock Ledger Entry",
+          "Warehouse"
+        ],
+        "example_routes": [
+          "/app/account/view/calendar",
+          "/app/customer/view/calendar",
+          "/app/gl-entry/view/calendar",
+          "/app/item/view/calendar",
+          "/app/journal-entry/view/calendar",
+          "/app/payment-entry/view/calendar",
+          "/app/stock-entry/view/calendar",
+          "/app/stock-ledger-entry/view/calendar"
+        ],
+        "observed_count": 9
+      },
+      "button__next": {
+        "example_doctypes": [
+          "Account",
+          "Customer",
+          "GL Entry",
+          "Item",
+          "Journal Entry",
+          "Payment Entry",
+          "Stock Entry",
+          "Stock Ledger Entry",
+          "Warehouse"
+        ],
+        "example_routes": [
+          "/app/account/view/calendar",
+          "/app/customer/view/calendar",
+          "/app/gl-entry/view/calendar",
+          "/app/item/view/calendar",
+          "/app/journal-entry/view/calendar",
+          "/app/payment-entry/view/calendar",
+          "/app/stock-entry/view/calendar",
+          "/app/stock-ledger-entry/view/calendar"
+        ],
+        "observed_count": 9
+      },
+      "button__previous": {
+        "example_doctypes": [
+          "Account",
+          "Customer",
+          "GL Entry",
+          "Item",
+          "Journal Entry",
+          "Payment Entry",
+          "Stock Entry",
+          "Stock Ledger Entry",
+          "Warehouse"
+        ],
+        "example_routes": [
+          "/app/account/view/calendar",
+          "/app/customer/view/calendar",
+          "/app/gl-entry/view/calendar",
+          "/app/item/view/calendar",
+          "/app/journal-entry/view/calendar",
+          "/app/payment-entry/view/calendar",
+          "/app/stock-entry/view/calendar",
+          "/app/stock-ledger-entry/view/calendar"
+        ],
+        "observed_count": 9
+      },
+      "filter__add_filter": {
+        "example_doctypes": [
+          "Journal Entry",
+          "Payment Entry",
+          "Stock Entry",
+          "Warehouse"
+        ],
+        "example_routes": [
+          "/app/journal-entry/view/calendar",
+          "/app/payment-entry/view/calendar",
+          "/app/stock-entry/view/calendar",
+          "/app/warehouse/view/calendar"
+        ],
+        "observed_count": 4
+      },
+      "filter__filter": {
+        "example_doctypes": [
+          "Journal Entry",
+          "Stock Entry",
+          "Warehouse"
+        ],
+        "example_routes": [
+          "/app/journal-entry/view/calendar",
+          "/app/stock-entry/view/calendar",
+          "/app/warehouse/view/calendar"
+        ],
+        "observed_count": 3
+      },
+      "shortcut__press": {
+        "example_doctypes": [
+          "Account",
+          "Customer",
+          "GL Entry",
+          "Item",
+          "Journal Entry",
+          "Payment Entry",
+          "Purchase Invoice",
+          "Stock Entry",
+          "Stock Ledger Entry",
+          "Warehouse"
+        ],
+        "example_routes": [
+          "/app/account/view/calendar",
+          "/app/customer/view/calendar",
+          "/app/gl-entry/view/calendar",
+          "/app/item/view/calendar",
+          "/app/journal-entry/view/calendar",
+          "/app/payment-entry/view/calendar",
+          "/app/purchase-invoice/view/calendar",
+          "/app/stock-entry/view/calendar"
+        ],
+        "observed_count": 10
+      },
+      "sort__toggle_sort": {
+        "example_doctypes": [
+          "Account",
+          "Customer",
+          "GL Entry",
+          "Item",
+          "Journal Entry",
+          "Payment Entry",
+          "Stock Entry",
+          "Stock Ledger Entry",
+          "Warehouse"
+        ],
+        "example_routes": [
+          "/app/account/view/calendar",
+          "/app/customer/view/calendar",
+          "/app/gl-entry/view/calendar",
+          "/app/item/view/calendar",
+          "/app/journal-entry/view/calendar",
+          "/app/payment-entry/view/calendar",
+          "/app/stock-entry/view/calendar",
+          "/app/stock-ledger-entry/view/calendar"
+        ],
+        "observed_count": 9
+      }
+    },
+    "dashboard": {
+      "button__close": {
+        "example_doctypes": [
+          "GL Entry",
+          "Stock Ledger Entry"
+        ],
+        "example_routes": [
+          "/app/gl-entry/view/dashboard",
+          "/app/stock-ledger-entry/view/dashboard"
+        ],
+        "observed_count": 2
+      },
+      "button__menu": {
+        "example_doctypes": [
+          "Account",
+          "Customer",
+          "GL Entry",
+          "Item",
+          "Journal Entry",
+          "Payment Entry",
+          "Sales Invoice",
+          "Stock Entry",
+          "Stock Ledger Entry",
+          "Supplier",
+          "Warehouse"
+        ],
+        "example_routes": [
+          "/app/account/view/dashboard",
+          "/app/customer/view/dashboard",
+          "/app/gl-entry/view/dashboard",
+          "/app/item/view/dashboard",
+          "/app/journal-entry/view/dashboard",
+          "/app/payment-entry/view/dashboard",
+          "/app/sales-invoice/view/dashboard",
+          "/app/stock-entry/view/dashboard"
+        ],
+        "observed_count": 11
+      },
+      "shortcut__press": {
+        "example_doctypes": [
+          "Account",
+          "Customer",
+          "GL Entry",
+          "Item",
+          "Journal Entry",
+          "Payment Entry",
+          "Purchase Invoice",
+          "Sales Invoice",
+          "Stock Entry",
+          "Stock Ledger Entry",
+          "Supplier",
+          "Warehouse"
+        ],
+        "example_routes": [
+          "/app/account/view/dashboard",
+          "/app/customer/view/dashboard",
+          "/app/gl-entry/view/dashboard",
+          "/app/item/view/dashboard",
+          "/app/journal-entry/view/dashboard",
+          "/app/payment-entry/view/dashboard",
+          "/app/purchase-invoice/view/dashboard",
+          "/app/sales-invoice/view/dashboard"
+        ],
+        "observed_count": 28
+      },
+      "sidebar__navigate": {
+        "example_doctypes": [
+          "Account",
+          "Customer",
+          "Item",
+          "Journal Entry",
+          "Payment Entry",
+          "Stock Entry",
+          "Supplier",
+          "Warehouse"
+        ],
+        "example_routes": [
+          "/app/account/view/dashboard",
+          "/app/customer/view/dashboard",
+          "/app/item/view/dashboard",
+          "/app/journal-entry/view/dashboard",
+          "/app/payment-entry/view/dashboard",
+          "/app/stock-entry/view/dashboard",
+          "/app/supplier/view/dashboard",
+          "/app/warehouse/view/dashboard"
+        ],
+        "observed_count": 8
+      }
+    },
+    "form": {
+      "breadcrumb__navigate": {
+        "example_doctypes": [
+          "GL Entry",
+          "Sales Invoice"
+        ],
+        "example_routes": [
+          "/app/gl-entry/{latest}",
+          "/app/sales-invoice/{latest}"
+        ],
+        "observed_count": 2
+      },
+      "button__actions": {
+        "example_doctypes": [
+          "Account",
+          "Supplier"
+        ],
+        "example_routes": [
+          "/app/account/{latest}",
+          "/app/supplier/{latest}"
+        ],
+        "observed_count": 2
+      },
+      "button__menu": {
+        "example_doctypes": [
+          "Customer",
+          "GL Entry",
+          "Item",
+          "Sales Invoice",
+          "Stock Entry",
+          "Supplier"
+        ],
+        "example_routes": [
+          "/app/customer/{latest}",
+          "/app/gl-entry/{latest}",
+          "/app/item/{latest}",
+          "/app/sales-invoice/{latest}",
+          "/app/stock-entry/{latest}",
+          "/app/supplier/{latest}"
+        ],
+        "observed_count": 6
+      },
+      "button__view": {
+        "example_doctypes": [
+          "Account",
+          "Sales Invoice",
+          "Stock Entry",
+          "Supplier"
+        ],
+        "example_routes": [
+          "/app/account/{latest}",
+          "/app/sales-invoice/{latest}",
+          "/app/stock-entry/{latest}",
+          "/app/supplier/{latest}"
+        ],
+        "observed_count": 4
+      },
+      "check__focus": {
+        "example_doctypes": [
+          "Account",
+          "Customer",
+          "Item",
+          "Journal Entry",
+          "Purchase Invoice",
+          "Sales Invoice",
+          "Stock Entry",
+          "Supplier",
+          "Warehouse"
+        ],
+        "example_routes": [
+          "/app/account/new",
+          "/app/customer/{latest}",
+          "/app/item/{latest}",
+          "/app/journal-entry/new",
+          "/app/purchase-invoice/new",
+          "/app/sales-invoice/new",
+          "/app/stock-entry/new",
+          "/app/supplier/{latest}"
+        ],
+        "observed_count": 9
+      },
+      "data__focus": {
+        "example_doctypes": [
+          "Account",
+          "Item",
+          "Journal Entry",
+          "Payment Entry",
+          "Purchase Invoice",
+          "Sales Invoice",
+          "Stock Entry",
+          "Stock Ledger Entry",
+          "Warehouse"
+        ],
+        "example_routes": [
+          "/app/account/new",
+          "/app/item/{latest}",
+          "/app/journal-entry/new",
+          "/app/payment-entry/new",
+          "/app/purchase-invoice/new",
+          "/app/sales-invoice/new",
+          "/app/stock-entry/new",
+          "/app/stock-ledger-entry/{latest}"
+        ],
+        "observed_count": 10
+      },
+      "date__focus": {
+        "example_doctypes": [
+          "Journal Entry",
+          "Payment Entry",
+          "Purchase Invoice",
+          "Sales Invoice"
+        ],
+        "example_routes": [
+          "/app/journal-entry/new",
+          "/app/payment-entry/new",
+          "/app/purchase-invoice/new",
+          "/app/sales-invoice/new"
+        ],
+        "observed_count": 5
+      },
+      "dynamic-link__focus": {
+        "example_doctypes": [
+          "Payment Entry",
+          "Stock Ledger Entry"
+        ],
+        "example_routes": [
+          "/app/payment-entry/new",
+          "/app/stock-ledger-entry/{latest}"
+        ],
+        "observed_count": 2
+      },
+      "float__focus": {
+        "example_doctypes": [
+          "Purchase Invoice"
+        ],
+        "example_routes": [
+          "/app/purchase-invoice/new"
+        ],
+        "observed_count": 1
+      },
+      "link__focus": {
+        "example_doctypes": [
+          "Account",
+          "Item",
+          "Journal Entry",
+          "Payment Entry",
+          "Sales Invoice",
+          "Stock Entry",
+          "Stock Ledger Entry",
+          "Warehouse"
+        ],
+        "example_routes": [
+          "/app/account/new",
+          "/app/account/{latest}",
+          "/app/item/{latest}",
+          "/app/journal-entry/new",
+          "/app/payment-entry/new",
+          "/app/sales-invoice/new",
+          "/app/stock-entry/new",
+          "/app/stock-ledger-entry/{latest}"
+        ],
+        "observed_count": 18
+      },
+      "section__toggle_section": {
+        "example_doctypes": [
+          "Customer",
+          "Item",
+          "Journal Entry",
+          "Stock Entry",
+          "Supplier",
+          "Warehouse"
+        ],
+        "example_routes": [
+          "/app/customer/{latest}",
+          "/app/item/{latest}",
+          "/app/journal-entry/new",
+          "/app/stock-entry/new",
+          "/app/stock-entry/{latest}",
+          "/app/supplier/{latest}",
+          "/app/warehouse/new"
+        ],
+        "observed_count": 10
+      },
+      "select__focus": {
+        "example_doctypes": [
+          "Account",
+          "Customer",
+          "Journal Entry",
+          "Payment Entry",
+          "Sales Invoice",
+          "Stock Entry"
+        ],
+        "example_routes": [
+          "/app/account/new",
+          "/app/account/{latest}",
+          "/app/customer/{latest}",
+          "/app/journal-entry/new",
+          "/app/payment-entry/new",
+          "/app/sales-invoice/new",
+          "/app/stock-entry/new"
+        ],
+        "observed_count": 10
+      },
+      "shortcut__press": {
+        "example_doctypes": [
+          "GL Entry",
+          "Sales Invoice",
+          "Stock Entry",
+          "Stock Ledger Entry"
+        ],
+        "example_routes": [
+          "/app/gl-entry/new",
+          "/app/gl-entry/{latest}",
+          "/app/sales-invoice/{latest}",
+          "/app/stock-entry/new",
+          "/app/stock-entry/{latest}",
+          "/app/stock-ledger-entry/new",
+          "/app/stock-ledger-entry/{latest}"
+        ],
+        "observed_count": 19
+      },
+      "sidebar__navigate": {
+        "example_doctypes": [
+          "GL Entry",
+          "Stock Entry",
+          "Stock Ledger Entry"
+        ],
+        "example_routes": [
+          "/app/gl-entry/new",
+          "/app/stock-entry/{latest}",
+          "/app/stock-ledger-entry/new"
+        ],
+        "observed_count": 3
+      },
+      "sort__toggle_sort": {
+        "example_doctypes": [
+          "Stock Ledger Entry"
+        ],
+        "example_routes": [
+          "/app/stock-ledger-entry/{latest}"
+        ],
+        "observed_count": 1
+      },
+      "table__focus": {
+        "example_doctypes": [
+          "Customer",
+          "Journal Entry",
+          "Payment Entry",
+          "Purchase Invoice",
+          "Sales Invoice",
+          "Stock Entry",
+          "Supplier"
+        ],
+        "example_routes": [
+          "/app/customer/{latest}",
+          "/app/journal-entry/new",
+          "/app/payment-entry/new",
+          "/app/purchase-invoice/new",
+          "/app/sales-invoice/new",
+          "/app/stock-entry/new",
+          "/app/supplier/{latest}"
+        ],
+        "observed_count": 9
+      },
+      "time__focus": {
+        "example_doctypes": [
+          "Stock Entry"
+        ],
+        "example_routes": [
+          "/app/stock-entry/new"
+        ],
+        "observed_count": 1
+      }
+    },
+    "list": {
+      "button__list_view": {
+        "example_doctypes": [
+          "Journal Entry"
+        ],
+        "example_routes": [
+          "/app/journal-entry"
+        ],
+        "observed_count": 1
+      },
+      "button__menu": {
+        "example_doctypes": [
+          "Journal Entry"
+        ],
+        "example_routes": [
+          "/app/journal-entry"
+        ],
+        "observed_count": 1
+      },
+      "data__focus": {
+        "example_doctypes": [
+          "Customer",
+          "GL Entry",
+          "Item",
+          "Journal Entry",
+          "Payment Entry",
+          "Purchase Invoice",
+          "Sales Invoice",
+          "Stock Entry",
+          "Stock Ledger Entry",
+          "Supplier"
+        ],
+        "example_routes": [
+          "/app/customer",
+          "/app/gl-entry",
+          "/app/item",
+          "/app/journal-entry",
+          "/app/payment-entry",
+          "/app/purchase-invoice",
+          "/app/sales-invoice",
+          "/app/stock-entry"
+        ],
+        "observed_count": 10
+      },
+      "date__focus": {
+        "example_doctypes": [
+          "Payment Entry",
+          "Purchase Invoice",
+          "Sales Invoice"
+        ],
+        "example_routes": [
+          "/app/payment-entry",
+          "/app/purchase-invoice",
+          "/app/sales-invoice"
+        ],
+        "observed_count": 3
+      },
+      "dynamic-link__focus": {
+        "example_doctypes": [
+          "GL Entry",
+          "Payment Entry",
+          "Stock Ledger Entry"
+        ],
+        "example_routes": [
+          "/app/gl-entry",
+          "/app/payment-entry",
+          "/app/stock-ledger-entry"
+        ],
+        "observed_count": 3
+      },
+      "filter__add_filter": {
+        "example_doctypes": [
+          "Journal Entry",
+          "Payment Entry",
+          "Stock Entry"
+        ],
+        "example_routes": [
+          "/app/journal-entry",
+          "/app/payment-entry",
+          "/app/stock-entry"
+        ],
+        "observed_count": 3
+      },
+      "filter__filter": {
+        "example_doctypes": [
+          "Journal Entry",
+          "Payment Entry",
+          "Stock Entry"
+        ],
+        "example_routes": [
+          "/app/journal-entry",
+          "/app/payment-entry",
+          "/app/stock-entry"
+        ],
+        "observed_count": 3
+      },
+      "link__focus": {
+        "example_doctypes": [
+          "Customer",
+          "GL Entry",
+          "Item",
+          "Journal Entry",
+          "Payment Entry",
+          "Purchase Invoice",
+          "Sales Invoice",
+          "Stock Entry",
+          "Stock Ledger Entry",
+          "Supplier"
+        ],
+        "example_routes": [
+          "/app/customer",
+          "/app/gl-entry",
+          "/app/item",
+          "/app/journal-entry",
+          "/app/payment-entry",
+          "/app/purchase-invoice",
+          "/app/sales-invoice",
+          "/app/stock-entry"
+        ],
+        "observed_count": 10
+      },
+      "paging__load_more": {
+        "example_doctypes": [
+          "Customer",
+          "GL Entry",
+          "Item",
+          "Sales Invoice",
+          "Stock Entry",
+          "Stock Ledger Entry",
+          "Supplier"
+        ],
+        "example_routes": [
+          "/app/customer",
+          "/app/gl-entry",
+          "/app/item",
+          "/app/sales-invoice",
+          "/app/stock-entry",
+          "/app/stock-ledger-entry",
+          "/app/supplier"
+        ],
+        "observed_count": 7
+      },
+      "paging__page_size": {
+        "example_doctypes": [
+          "Customer",
+          "GL Entry",
+          "Item",
+          "Sales Invoice",
+          "Stock Entry",
+          "Stock Ledger Entry",
+          "Supplier"
+        ],
+        "example_routes": [
+          "/app/customer",
+          "/app/gl-entry",
+          "/app/item",
+          "/app/sales-invoice",
+          "/app/stock-entry",
+          "/app/stock-ledger-entry",
+          "/app/supplier"
+        ],
+        "observed_count": 19
+      },
+      "select__focus": {
+        "example_doctypes": [
+          "Sales Invoice"
+        ],
+        "example_routes": [
+          "/app/sales-invoice"
+        ],
+        "observed_count": 1
+      },
+      "sort__toggle_sort": {
+        "example_doctypes": [
+          "Customer",
+          "GL Entry",
+          "Item",
+          "Journal Entry",
+          "Payment Entry",
+          "Sales Invoice",
+          "Stock Entry",
+          "Stock Ledger Entry",
+          "Supplier"
+        ],
+        "example_routes": [
+          "/app/customer",
+          "/app/gl-entry",
+          "/app/item",
+          "/app/journal-entry",
+          "/app/payment-entry",
+          "/app/sales-invoice",
+          "/app/stock-entry",
+          "/app/stock-ledger-entry"
+        ],
+        "observed_count": 9
+      }
+    },
+    "page": {
+      "shortcut__press": {
+        "example_doctypes": [],
+        "example_routes": [
+          "/app/desktop",
+          "/app/modules",
+          "/app/user-profile"
+        ],
+        "observed_count": 9
+      }
+    },
+    "query-report": {
+      "autocomplete__focus": {
+        "example_doctypes": [
+          "Purchase Invoice"
+        ],
+        "example_routes": [
+          "/app/query-report/Accounts%20Payable"
+        ],
+        "observed_count": 1
+      },
+      "data__focus": {
+        "example_doctypes": [
+          "Purchase Invoice"
+        ],
+        "example_routes": [
+          "/app/query-report/Accounts%20Payable"
+        ],
+        "observed_count": 1
+      },
+      "date__focus": {
+        "example_doctypes": [
+          "Purchase Invoice"
+        ],
+        "example_routes": [
+          "/app/query-report/Accounts%20Payable"
+        ],
+        "observed_count": 1
+      },
+      "link__focus": {
+        "example_doctypes": [
+          "Purchase Invoice"
+        ],
+        "example_routes": [
+          "/app/query-report/Accounts%20Payable"
+        ],
+        "observed_count": 1
+      },
+      "select__focus": {
+        "example_doctypes": [
+          "Purchase Invoice"
+        ],
+        "example_routes": [
+          "/app/query-report/Accounts%20Payable"
+        ],
+        "observed_count": 1
+      },
+      "shortcut__press": {
+        "example_doctypes": [
+          "Purchase Invoice"
+        ],
+        "example_routes": [
+          "/app/query-report/Accounts%20Payable"
+        ],
+        "observed_count": 3
+      }
+    },
+    "report": {
+      "button__list_view": {
+        "example_doctypes": [
+          "Journal Entry"
+        ],
+        "example_routes": [
+          "/app/journal-entry/view/report"
+        ],
+        "observed_count": 1
+      },
+      "button__menu": {
+        "example_doctypes": [
+          "Journal Entry",
+          "Payment Entry"
+        ],
+        "example_routes": [
+          "/app/journal-entry/view/report",
+          "/app/payment-entry/view/report"
+        ],
+        "observed_count": 2
+      },
+      "button__report_view": {
+        "example_doctypes": [
+          "Journal Entry",
+          "Warehouse"
+        ],
+        "example_routes": [
+          "/app/journal-entry/view/report",
+          "/app/warehouse/view/report"
+        ],
+        "observed_count": 2
+      },
+      "data__focus": {
+        "example_doctypes": [
+          "Account",
+          "GL Entry",
+          "Journal Entry",
+          "Payment Entry",
+          "Purchase Invoice",
+          "Sales Invoice",
+          "Stock Entry",
+          "Stock Ledger Entry",
+          "Supplier"
+        ],
+        "example_routes": [
+          "/app/account/view/report",
+          "/app/gl-entry/view/report",
+          "/app/journal-entry/view/report",
+          "/app/payment-entry/view/report",
+          "/app/purchase-invoice/view/report",
+          "/app/sales-invoice/view/report",
+          "/app/stock-entry/view/report",
+          "/app/stock-ledger-entry/view/report"
+        ],
+        "observed_count": 9
+      },
+      "date__focus": {
+        "example_doctypes": [
+          "Payment Entry",
+          "Purchase Invoice",
+          "Sales Invoice"
+        ],
+        "example_routes": [
+          "/app/payment-entry/view/report",
+          "/app/purchase-invoice/view/report",
+          "/app/sales-invoice/view/report"
+        ],
+        "observed_count": 3
+      },
+      "dynamic-link__focus": {
+        "example_doctypes": [
+          "GL Entry",
+          "Payment Entry",
+          "Stock Ledger Entry"
+        ],
+        "example_routes": [
+          "/app/gl-entry/view/report",
+          "/app/payment-entry/view/report",
+          "/app/stock-ledger-entry/view/report"
+        ],
+        "observed_count": 3
+      },
+      "link__focus": {
+        "example_doctypes": [
+          "Account",
+          "GL Entry",
+          "Item",
+          "Journal Entry",
+          "Payment Entry",
+          "Purchase Invoice",
+          "Sales Invoice",
+          "Stock Entry",
+          "Stock Ledger Entry",
+          "Supplier"
+        ],
+        "example_routes": [
+          "/app/account/view/report",
+          "/app/gl-entry/view/report",
+          "/app/item/view/report",
+          "/app/journal-entry/view/report",
+          "/app/payment-entry/view/report",
+          "/app/purchase-invoice/view/report",
+          "/app/sales-invoice/view/report",
+          "/app/stock-entry/view/report"
+        ],
+        "observed_count": 10
+      },
+      "paging__load_more": {
+        "example_doctypes": [
+          "Account",
+          "Customer",
+          "GL Entry",
+          "Item",
+          "Sales Invoice",
+          "Stock Entry",
+          "Stock Ledger Entry",
+          "Supplier"
+        ],
+        "example_routes": [
+          "/app/account/view/report",
+          "/app/customer/view/report",
+          "/app/gl-entry/view/report",
+          "/app/item/view/report",
+          "/app/sales-invoice/view/report",
+          "/app/stock-entry/view/report",
+          "/app/stock-ledger-entry/view/report",
+          "/app/supplier/view/report"
+        ],
+        "observed_count": 8
+      },
+      "paging__page_size": {
+        "example_doctypes": [
+          "Account",
+          "Customer",
+          "GL Entry",
+          "Item",
+          "Sales Invoice",
+          "Stock Entry",
+          "Stock Ledger Entry",
+          "Supplier",
+          "Warehouse"
+        ],
+        "example_routes": [
+          "/app/account/view/report",
+          "/app/customer/view/report",
+          "/app/gl-entry/view/report",
+          "/app/item/view/report",
+          "/app/sales-invoice/view/report",
+          "/app/stock-entry/view/report",
+          "/app/stock-ledger-entry/view/report",
+          "/app/supplier/view/report"
+        ],
+        "observed_count": 25
+      },
+      "select__focus": {
+        "example_doctypes": [
+          "Journal Entry",
+          "Payment Entry",
+          "Purchase Invoice",
+          "Sales Invoice"
+        ],
+        "example_routes": [
+          "/app/journal-entry/view/report",
+          "/app/payment-entry/view/report",
+          "/app/purchase-invoice/view/report",
+          "/app/sales-invoice/view/report"
+        ],
+        "observed_count": 4
+      },
+      "sort__toggle_sort": {
+        "example_doctypes": [
+          "Account",
+          "Customer",
+          "GL Entry",
+          "Item",
+          "Journal Entry",
+          "Payment Entry",
+          "Sales Invoice",
+          "Stock Entry",
+          "Stock Ledger Entry",
+          "Supplier",
+          "Warehouse"
+        ],
+        "example_routes": [
+          "/app/account/view/report",
+          "/app/customer/view/report",
+          "/app/gl-entry/view/report",
+          "/app/item/view/report",
+          "/app/journal-entry/view/report",
+          "/app/payment-entry/view/report",
+          "/app/sales-invoice/view/report",
+          "/app/stock-entry/view/report"
+        ],
+        "observed_count": 11
+      }
+    },
+    "tree": {
+      "button__menu": {
+        "example_doctypes": [
+          "Account",
+          "Warehouse"
+        ],
+        "example_routes": [
+          "/app/account/view/tree",
+          "/app/warehouse/view/tree"
+        ],
+        "observed_count": 2
+      },
+      "button__view": {
+        "example_doctypes": [
+          "Account"
+        ],
+        "example_routes": [
+          "/app/account/view/tree"
+        ],
+        "observed_count": 1
+      },
+      "check__focus": {
+        "example_doctypes": [
+          "Account",
+          "Warehouse"
+        ],
+        "example_routes": [
+          "/app/account/view/tree",
+          "/app/warehouse/view/tree"
+        ],
+        "observed_count": 2
+      },
+      "data__focus": {
+        "example_doctypes": [
+          "Account",
+          "Warehouse"
+        ],
+        "example_routes": [
+          "/app/account/view/tree",
+          "/app/warehouse/view/tree"
+        ],
+        "observed_count": 2
+      },
+      "select__focus": {
+        "example_doctypes": [
+          "Account",
+          "Warehouse"
+        ],
+        "example_routes": [
+          "/app/account/view/tree",
+          "/app/warehouse/view/tree"
+        ],
+        "observed_count": 2
+      },
+      "shortcut__press": {
+        "example_doctypes": [
+          "Account",
+          "Warehouse"
+        ],
+        "example_routes": [
+          "/app/account/view/tree",
+          "/app/warehouse/view/tree"
+        ],
+        "observed_count": 5
+      },
+      "tree-node__toggle_node": {
+        "example_doctypes": [
+          "Account",
+          "Warehouse"
+        ],
+        "example_routes": [
+          "/app/account/view/tree",
+          "/app/warehouse/view/tree"
+        ],
+        "observed_count": 2
+      }
+    },
+    "workspace": {
+      "shortcut__press": {
+        "example_doctypes": [],
+        "example_routes": [
+          "/app/accounting",
+          "/app/accounts",
+          "/app/buying",
+          "/app/selling",
+          "/app/stock"
+        ],
+        "observed_count": 15
+      }
+    }
+  },
+  "route_attempts": {
+    "calendar": {
+      "/app/account/view/calendar": "observed",
+      "/app/customer/view/calendar": "observed",
+      "/app/gl-entry/view/calendar": "observed",
+      "/app/item/view/calendar": "observed",
+      "/app/journal-entry/view/calendar": "observed",
+      "/app/payment-entry/view/calendar": "observed",
+      "/app/purchase-invoice/view/calendar": "observed",
+      "/app/sales-invoice/view/calendar": "unavailable",
+      "/app/stock-entry/view/calendar": "observed",
+      "/app/stock-ledger-entry/view/calendar": "observed",
+      "/app/supplier/view/calendar": "unavailable",
+      "/app/warehouse/view/calendar": "observed"
+    },
+    "dashboard": {
+      "/app/account/view/dashboard": "observed",
+      "/app/customer/view/dashboard": "observed",
+      "/app/gl-entry/view/dashboard": "observed",
+      "/app/item/view/dashboard": "observed",
+      "/app/journal-entry/view/dashboard": "observed",
+      "/app/payment-entry/view/dashboard": "observed",
+      "/app/purchase-invoice/view/dashboard": "observed",
+      "/app/sales-invoice/view/dashboard": "observed",
+      "/app/stock-entry/view/dashboard": "observed",
+      "/app/stock-ledger-entry/view/dashboard": "observed",
+      "/app/supplier/view/dashboard": "observed",
+      "/app/warehouse/view/dashboard": "observed"
+    },
+    "form": {
+      "/app/account/new": "observed",
+      "/app/account/{latest}": "observed",
+      "/app/customer/new": "unavailable",
+      "/app/customer/{latest}": "observed",
+      "/app/gl-entry/new": "observed",
+      "/app/gl-entry/{latest}": "observed",
+      "/app/item/new": "unavailable",
+      "/app/item/{latest}": "observed",
+      "/app/journal-entry/new": "observed",
+      "/app/payment-entry/new": "observed",
+      "/app/purchase-invoice/new": "observed",
+      "/app/sales-invoice/new": "observed",
+      "/app/sales-invoice/{latest}": "observed",
+      "/app/stock-entry/new": "observed",
+      "/app/stock-entry/{latest}": "observed",
+      "/app/stock-ledger-entry/new": "observed",
+      "/app/stock-ledger-entry/{latest}": "observed",
+      "/app/supplier/new": "unavailable",
+      "/app/supplier/{latest}": "observed",
+      "/app/warehouse/new": "observed",
+      "/app/warehouse/{latest}": "unavailable"
+    },
+    "kanban": {
+      "/app/account/view/kanban": "unavailable",
+      "/app/customer/view/kanban": "unavailable",
+      "/app/gl-entry/view/kanban": "unavailable",
+      "/app/item/view/kanban": "unavailable",
+      "/app/journal-entry/view/kanban": "unavailable",
+      "/app/payment-entry/view/kanban": "unavailable",
+      "/app/purchase-invoice/view/kanban": "unavailable",
+      "/app/sales-invoice/view/kanban": "unavailable",
+      "/app/stock-entry/view/kanban": "unavailable",
+      "/app/stock-ledger-entry/view/kanban": "unavailable",
+      "/app/supplier/view/kanban": "unavailable",
+      "/app/warehouse/view/kanban": "unavailable"
+    },
+    "list": {
+      "/app/account": "unavailable",
+      "/app/customer": "observed",
+      "/app/gl-entry": "observed",
+      "/app/item": "observed",
+      "/app/journal-entry": "observed",
+      "/app/payment-entry": "observed",
+      "/app/purchase-invoice": "observed",
+      "/app/sales-invoice": "observed",
+      "/app/stock-entry": "observed",
+      "/app/stock-ledger-entry": "observed",
+      "/app/supplier": "observed",
+      "/app/warehouse": "unavailable"
+    },
+    "page": {
+      "/app/desktop": "observed",
+      "/app/modules": "observed",
+      "/app/user-profile": "observed"
+    },
+    "print": {
+      "/app/print/account/{latest}": "unavailable",
+      "/app/print/customer/{latest}": "unavailable",
+      "/app/print/gl-entry/{latest}": "unavailable",
+      "/app/print/item/{latest}": "unavailable",
+      "/app/print/sales-invoice/{latest}": "unavailable",
+      "/app/print/stock-entry/{latest}": "unavailable",
+      "/app/print/stock-ledger-entry/{latest}": "unavailable",
+      "/app/print/supplier/{latest}": "unavailable",
+      "/app/print/warehouse/{latest}": "unavailable"
+    },
+    "query-report": {
+      "/app/query-report/Accounts%20Payable": "observed",
+      "/app/query-report/Accounts%20Payable%20Summary": "unavailable",
+      "/app/query-report/Accounts%20Receivable": "unavailable",
+      "/app/query-report/Accounts%20Receivable%20Summary": "unavailable",
+      "/app/query-report/Available%20Batch%20Report": "unavailable",
+      "/app/query-report/Available%20Serial%20No": "unavailable",
+      "/app/query-report/BOM%20Variance%20Report": "unavailable",
+      "/app/query-report/Balance%20Sheet": "unavailable",
+      "/app/query-report/Bank%20Clearance%20Summary": "unavailable",
+      "/app/query-report/Bank%20Reconciliation%20Statement": "unavailable",
+      "/app/query-report/Cash%20Flow": "unavailable",
+      "/app/query-report/Cheques%20and%20Deposits%20Incorrectly%20cleared": "unavailable",
+      "/app/query-report/Consolidated%20Financial%20Statement": "unavailable",
+      "/app/query-report/Customer%20Acquisition%20and%20Loyalty": "unavailable",
+      "/app/query-report/Customer%20Credit%20Balance": "unavailable",
+      "/app/query-report/Financial%20Ratios": "unavailable",
+      "/app/query-report/IRS%201099": "unavailable",
+      "/app/query-report/Item%20Price%20Stock": "unavailable",
+      "/app/query-report/Item%20Variant%20Details": "unavailable",
+      "/app/query-report/Requested%20Items%20To%20Be%20Transferred": "unavailable"
+    },
+    "report": {
+      "/app/account/view/report": "observed",
+      "/app/customer/view/report": "observed",
+      "/app/gl-entry/view/report": "observed",
+      "/app/item/view/report": "observed",
+      "/app/journal-entry/view/report": "observed",
+      "/app/payment-entry/view/report": "observed",
+      "/app/purchase-invoice/view/report": "observed",
+      "/app/sales-invoice/view/report": "observed",
+      "/app/stock-entry/view/report": "observed",
+      "/app/stock-ledger-entry/view/report": "observed",
+      "/app/supplier/view/report": "observed",
+      "/app/warehouse/view/report": "observed"
+    },
+    "tree": {
+      "/app/account/view/tree": "observed",
+      "/app/customer/view/tree": "unavailable",
+      "/app/gl-entry/view/tree": "unavailable",
+      "/app/item/view/tree": "unavailable",
+      "/app/journal-entry/view/tree": "unavailable",
+      "/app/payment-entry/view/tree": "unavailable",
+      "/app/purchase-invoice/view/tree": "unavailable",
+      "/app/sales-invoice/view/tree": "unavailable",
+      "/app/stock-entry/view/tree": "unavailable",
+      "/app/stock-ledger-entry/view/tree": "unavailable",
+      "/app/supplier/view/tree": "unavailable",
+      "/app/warehouse/view/tree": "observed"
+    },
+    "workspace": {
+      "/app/accounting": "observed",
+      "/app/accounts": "observed",
+      "/app/buying": "observed",
+      "/app/selling": "observed",
+      "/app/stock": "observed"
+    }
+  },
+  "scenarios": 48,
+  "schema": 1,
+  "shortcut_registrations": {
+    "calendar": [
+      "a",
+      "alt+hover",
+      "b",
+      "c",
+      "ctrl+b",
+      "ctrl+down",
+      "ctrl+e",
+      "ctrl+g",
+      "ctrl+j",
+      "ctrl+k",
+      "ctrl+p",
+      "ctrl+s",
+      "ctrl+shift+down",
+      "ctrl+shift+up",
+      "ctrl+up",
+      "ctrl+y",
+      "ctrl+z",
+      "d",
+      "down",
+      "down arrow",
+      "e",
+      "enter",
+      "esc",
+      "escape",
+      "f",
+      "g",
+      "h",
+      "i",
+      "j",
+      "k",
+      "l",
+      "m",
+      "n",
+      "o",
+      "p",
+      "q",
+      "r",
+      "s",
+      "shift+a",
+      "shift+alt+down",
+      "shift+b",
+      "shift+c",
+      "shift+ctrl+d",
+      "shift+ctrl+e",
+      "shift+ctrl+g",
+      "shift+ctrl+p",
+      "shift+ctrl+r",
+      "shift+ctrl+z",
+      "shift+d",
+      "shift+down",
+      "shift+e",
+      "shift+f",
+      "shift+g",
+      "shift+h",
+      "shift+i",
+      "shift+j",
+      "shift+k",
+      "shift+l",
+      "shift+m",
+      "shift+n",
+      "shift+o",
+      "shift+p",
+      "shift+q",
+      "shift+r",
+      "shift+s",
+      "shift+t",
+      "shift+tab",
+      "shift+u",
+      "shift+up",
+      "shift+v",
+      "shift+w",
+      "shift+x",
+      "shift+y",
+      "shift+z",
+      "space",
+      "t",
+      "tab",
+      "u",
+      "up",
+      "up arrow",
+      "v",
+      "w",
+      "x",
+      "y",
+      "z"
+    ],
+    "dashboard": [
+      "a",
+      "alt+hover",
+      "b",
+      "c",
+      "ctrl+b",
+      "ctrl+down",
+      "ctrl+e",
+      "ctrl+g",
+      "ctrl+j",
+      "ctrl+k",
+      "ctrl+p",
+      "ctrl+s",
+      "ctrl+shift+down",
+      "ctrl+shift+up",
+      "ctrl+up",
+      "ctrl+y",
+      "ctrl+z",
+      "d",
+      "down",
+      "down arrow",
+      "e",
+      "enter",
+      "esc",
+      "escape",
+      "f",
+      "g",
+      "h",
+      "i",
+      "j",
+      "k",
+      "l",
+      "m",
+      "n",
+      "o",
+      "p",
+      "q",
+      "r",
+      "s",
+      "shift+a",
+      "shift+alt+down",
+      "shift+b",
+      "shift+c",
+      "shift+ctrl+d",
+      "shift+ctrl+e",
+      "shift+ctrl+g",
+      "shift+ctrl+p",
+      "shift+ctrl+r",
+      "shift+ctrl+z",
+      "shift+d",
+      "shift+down",
+      "shift+e",
+      "shift+f",
+      "shift+g",
+      "shift+h",
+      "shift+i",
+      "shift+j",
+      "shift+k",
+      "shift+l",
+      "shift+m",
+      "shift+n",
+      "shift+o",
+      "shift+p",
+      "shift+q",
+      "shift+r",
+      "shift+s",
+      "shift+t",
+      "shift+tab",
+      "shift+u",
+      "shift+up",
+      "shift+v",
+      "shift+w",
+      "shift+x",
+      "shift+y",
+      "shift+z",
+      "space",
+      "t",
+      "tab",
+      "u",
+      "up",
+      "up arrow",
+      "v",
+      "w",
+      "x",
+      "y",
+      "z"
+    ],
+    "form": [
+      "a",
+      "alt+hover",
+      "b",
+      "c",
+      "ctrl+b",
+      "ctrl+down",
+      "ctrl+e",
+      "ctrl+g",
+      "ctrl+j",
+      "ctrl+k",
+      "ctrl+p",
+      "ctrl+s",
+      "ctrl+shift+down",
+      "ctrl+shift+up",
+      "ctrl+up",
+      "ctrl+y",
+      "ctrl+z",
+      "d",
+      "down",
+      "down arrow",
+      "e",
+      "enter",
+      "esc",
+      "escape",
+      "f",
+      "g",
+      "h",
+      "i",
+      "j",
+      "k",
+      "l",
+      "m",
+      "n",
+      "o",
+      "p",
+      "q",
+      "r",
+      "s",
+      "shift+a",
+      "shift+alt+down",
+      "shift+b",
+      "shift+c",
+      "shift+ctrl+d",
+      "shift+ctrl+e",
+      "shift+ctrl+g",
+      "shift+ctrl+p",
+      "shift+ctrl+r",
+      "shift+ctrl+z",
+      "shift+d",
+      "shift+down",
+      "shift+e",
+      "shift+f",
+      "shift+g",
+      "shift+h",
+      "shift+i",
+      "shift+j",
+      "shift+k",
+      "shift+l",
+      "shift+m",
+      "shift+n",
+      "shift+o",
+      "shift+p",
+      "shift+q",
+      "shift+r",
+      "shift+s",
+      "shift+t",
+      "shift+tab",
+      "shift+u",
+      "shift+up",
+      "shift+v",
+      "shift+w",
+      "shift+x",
+      "shift+y",
+      "shift+z",
+      "space",
+      "t",
+      "tab",
+      "u",
+      "up",
+      "up arrow",
+      "v",
+      "w",
+      "x",
+      "y",
+      "z"
+    ],
+    "list": [
+      "a",
+      "alt+hover",
+      "b",
+      "c",
+      "ctrl+b",
+      "ctrl+down",
+      "ctrl+e",
+      "ctrl+g",
+      "ctrl+j",
+      "ctrl+k",
+      "ctrl+p",
+      "ctrl+s",
+      "ctrl+shift+down",
+      "ctrl+shift+up",
+      "ctrl+up",
+      "ctrl+y",
+      "ctrl+z",
+      "d",
+      "down",
+      "down arrow",
+      "e",
+      "enter",
+      "esc",
+      "escape",
+      "f",
+      "g",
+      "h",
+      "i",
+      "j",
+      "k",
+      "l",
+      "m",
+      "n",
+      "o",
+      "p",
+      "q",
+      "r",
+      "s",
+      "shift+a",
+      "shift+alt+down",
+      "shift+b",
+      "shift+c",
+      "shift+ctrl+d",
+      "shift+ctrl+e",
+      "shift+ctrl+g",
+      "shift+ctrl+p",
+      "shift+ctrl+r",
+      "shift+ctrl+z",
+      "shift+d",
+      "shift+down",
+      "shift+e",
+      "shift+f",
+      "shift+g",
+      "shift+h",
+      "shift+i",
+      "shift+j",
+      "shift+k",
+      "shift+l",
+      "shift+m",
+      "shift+n",
+      "shift+o",
+      "shift+p",
+      "shift+q",
+      "shift+r",
+      "shift+s",
+      "shift+t",
+      "shift+tab",
+      "shift+u",
+      "shift+up",
+      "shift+v",
+      "shift+w",
+      "shift+x",
+      "shift+y",
+      "shift+z",
+      "space",
+      "t",
+      "tab",
+      "u",
+      "up",
+      "up arrow",
+      "v",
+      "w",
+      "x",
+      "y",
+      "z"
+    ],
+    "page": [
+      "a",
+      "alt+hover",
+      "b",
+      "c",
+      "ctrl+b",
+      "ctrl+down",
+      "ctrl+e",
+      "ctrl+g",
+      "ctrl+j",
+      "ctrl+k",
+      "ctrl+p",
+      "ctrl+s",
+      "ctrl+shift+down",
+      "ctrl+shift+up",
+      "ctrl+up",
+      "ctrl+y",
+      "ctrl+z",
+      "d",
+      "down",
+      "down arrow",
+      "e",
+      "enter",
+      "esc",
+      "escape",
+      "f",
+      "g",
+      "h",
+      "i",
+      "j",
+      "k",
+      "l",
+      "m",
+      "n",
+      "o",
+      "p",
+      "q",
+      "r",
+      "s",
+      "shift+a",
+      "shift+alt+down",
+      "shift+b",
+      "shift+c",
+      "shift+ctrl+d",
+      "shift+ctrl+e",
+      "shift+ctrl+g",
+      "shift+ctrl+p",
+      "shift+ctrl+r",
+      "shift+ctrl+z",
+      "shift+d",
+      "shift+down",
+      "shift+e",
+      "shift+f",
+      "shift+g",
+      "shift+h",
+      "shift+i",
+      "shift+j",
+      "shift+k",
+      "shift+l",
+      "shift+m",
+      "shift+n",
+      "shift+o",
+      "shift+p",
+      "shift+q",
+      "shift+r",
+      "shift+s",
+      "shift+t",
+      "shift+tab",
+      "shift+u",
+      "shift+up",
+      "shift+v",
+      "shift+w",
+      "shift+x",
+      "shift+y",
+      "shift+z",
+      "space",
+      "t",
+      "tab",
+      "u",
+      "up",
+      "up arrow",
+      "v",
+      "w",
+      "x",
+      "y",
+      "z"
+    ],
+    "query-report": [
+      "a",
+      "alt+hover",
+      "b",
+      "c",
+      "ctrl+b",
+      "ctrl+down",
+      "ctrl+e",
+      "ctrl+g",
+      "ctrl+j",
+      "ctrl+k",
+      "ctrl+p",
+      "ctrl+s",
+      "ctrl+shift+down",
+      "ctrl+shift+up",
+      "ctrl+up",
+      "ctrl+y",
+      "ctrl+z",
+      "d",
+      "down",
+      "down arrow",
+      "e",
+      "enter",
+      "esc",
+      "escape",
+      "f",
+      "g",
+      "h",
+      "i",
+      "j",
+      "k",
+      "l",
+      "m",
+      "n",
+      "o",
+      "p",
+      "q",
+      "r",
+      "s",
+      "shift+a",
+      "shift+alt+down",
+      "shift+b",
+      "shift+c",
+      "shift+ctrl+d",
+      "shift+ctrl+e",
+      "shift+ctrl+g",
+      "shift+ctrl+p",
+      "shift+ctrl+r",
+      "shift+ctrl+z",
+      "shift+d",
+      "shift+down",
+      "shift+e",
+      "shift+f",
+      "shift+g",
+      "shift+h",
+      "shift+i",
+      "shift+j",
+      "shift+k",
+      "shift+l",
+      "shift+m",
+      "shift+n",
+      "shift+o",
+      "shift+p",
+      "shift+q",
+      "shift+r",
+      "shift+s",
+      "shift+t",
+      "shift+tab",
+      "shift+u",
+      "shift+up",
+      "shift+v",
+      "shift+w",
+      "shift+x",
+      "shift+y",
+      "shift+z",
+      "space",
+      "t",
+      "tab",
+      "u",
+      "up",
+      "up arrow",
+      "v",
+      "w",
+      "x",
+      "y",
+      "z"
+    ],
+    "report": [
+      "a",
+      "alt+hover",
+      "b",
+      "c",
+      "ctrl+b",
+      "ctrl+down",
+      "ctrl+e",
+      "ctrl+g",
+      "ctrl+j",
+      "ctrl+k",
+      "ctrl+p",
+      "ctrl+s",
+      "ctrl+shift+down",
+      "ctrl+shift+up",
+      "ctrl+up",
+      "ctrl+y",
+      "ctrl+z",
+      "d",
+      "down",
+      "down arrow",
+      "e",
+      "enter",
+      "esc",
+      "escape",
+      "f",
+      "g",
+      "h",
+      "i",
+      "j",
+      "k",
+      "l",
+      "m",
+      "n",
+      "o",
+      "p",
+      "q",
+      "r",
+      "s",
+      "shift+a",
+      "shift+alt+down",
+      "shift+b",
+      "shift+c",
+      "shift+ctrl+d",
+      "shift+ctrl+e",
+      "shift+ctrl+g",
+      "shift+ctrl+p",
+      "shift+ctrl+r",
+      "shift+ctrl+z",
+      "shift+d",
+      "shift+down",
+      "shift+e",
+      "shift+f",
+      "shift+g",
+      "shift+h",
+      "shift+i",
+      "shift+j",
+      "shift+k",
+      "shift+l",
+      "shift+m",
+      "shift+n",
+      "shift+o",
+      "shift+p",
+      "shift+q",
+      "shift+r",
+      "shift+s",
+      "shift+t",
+      "shift+tab",
+      "shift+u",
+      "shift+up",
+      "shift+v",
+      "shift+w",
+      "shift+x",
+      "shift+y",
+      "shift+z",
+      "space",
+      "t",
+      "tab",
+      "u",
+      "up",
+      "up arrow",
+      "v",
+      "w",
+      "x",
+      "y",
+      "z"
+    ],
+    "tree": [
+      "a",
+      "alt+hover",
+      "b",
+      "c",
+      "ctrl+b",
+      "ctrl+down",
+      "ctrl+e",
+      "ctrl+g",
+      "ctrl+j",
+      "ctrl+k",
+      "ctrl+p",
+      "ctrl+s",
+      "ctrl+shift+down",
+      "ctrl+shift+up",
+      "ctrl+up",
+      "ctrl+y",
+      "ctrl+z",
+      "d",
+      "down",
+      "down arrow",
+      "e",
+      "enter",
+      "esc",
+      "escape",
+      "f",
+      "g",
+      "h",
+      "i",
+      "j",
+      "k",
+      "l",
+      "m",
+      "n",
+      "o",
+      "p",
+      "q",
+      "r",
+      "s",
+      "shift+a",
+      "shift+alt+down",
+      "shift+b",
+      "shift+c",
+      "shift+ctrl+d",
+      "shift+ctrl+e",
+      "shift+ctrl+g",
+      "shift+ctrl+p",
+      "shift+ctrl+r",
+      "shift+ctrl+z",
+      "shift+d",
+      "shift+down",
+      "shift+e",
+      "shift+f",
+      "shift+g",
+      "shift+h",
+      "shift+i",
+      "shift+j",
+      "shift+k",
+      "shift+l",
+      "shift+m",
+      "shift+n",
+      "shift+o",
+      "shift+p",
+      "shift+q",
+      "shift+r",
+      "shift+s",
+      "shift+t",
+      "shift+tab",
+      "shift+u",
+      "shift+up",
+      "shift+v",
+      "shift+w",
+      "shift+x",
+      "shift+y",
+      "shift+z",
+      "space",
+      "t",
+      "tab",
+      "u",
+      "up",
+      "up arrow",
+      "v",
+      "w",
+      "x",
+      "y",
+      "z"
+    ],
+    "workspace": [
+      "a",
+      "alt+hover",
+      "b",
+      "c",
+      "ctrl+b",
+      "ctrl+down",
+      "ctrl+e",
+      "ctrl+g",
+      "ctrl+j",
+      "ctrl+k",
+      "ctrl+p",
+      "ctrl+s",
+      "ctrl+shift+down",
+      "ctrl+shift+up",
+      "ctrl+up",
+      "ctrl+y",
+      "ctrl+z",
+      "d",
+      "down",
+      "down arrow",
+      "e",
+      "enter",
+      "esc",
+      "escape",
+      "f",
+      "g",
+      "h",
+      "i",
+      "j",
+      "k",
+      "l",
+      "m",
+      "n",
+      "o",
+      "p",
+      "q",
+      "r",
+      "s",
+      "shift+a",
+      "shift+alt+down",
+      "shift+b",
+      "shift+c",
+      "shift+ctrl+d",
+      "shift+ctrl+e",
+      "shift+ctrl+g",
+      "shift+ctrl+p",
+      "shift+ctrl+r",
+      "shift+ctrl+z",
+      "shift+d",
+      "shift+down",
+      "shift+e",
+      "shift+f",
+      "shift+g",
+      "shift+h",
+      "shift+i",
+      "shift+j",
+      "shift+k",
+      "shift+l",
+      "shift+m",
+      "shift+n",
+      "shift+o",
+      "shift+p",
+      "shift+q",
+      "shift+r",
+      "shift+s",
+      "shift+t",
+      "shift+tab",
+      "shift+u",
+      "shift+up",
+      "shift+v",
+      "shift+w",
+      "shift+x",
+      "shift+y",
+      "shift+z",
+      "space",
+      "t",
+      "tab",
+      "u",
+      "up",
+      "up arrow",
+      "v",
+      "w",
+      "x",
+      "y",
+      "z"
+    ]
+  }
+}

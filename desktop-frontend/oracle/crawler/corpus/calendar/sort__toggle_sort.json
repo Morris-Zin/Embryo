@@ -1,0 +1,327 @@
+{
+  "action": "toggle_sort",
+  "archetype": "calendar",
+  "control_type": "sort",
+  "example_doctypes": [
+    "Account",
+    "Customer",
+    "GL Entry",
+    "Item",
+    "Journal Entry",
+    "Payment Entry",
+    "Stock Entry",
+    "Stock Ledger Entry",
+    "Warehouse"
+  ],
+  "example_routes": [
+    "/app/account/view/calendar",
+    "/app/customer/view/calendar",
+    "/app/gl-entry/view/calendar",
+    "/app/item/view/calendar",
+    "/app/journal-entry/view/calendar",
+    "/app/payment-entry/view/calendar",
+    "/app/stock-entry/view/calendar",
+    "/app/stock-ledger-entry/view/calendar"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {
+            "doctype": "string",
+            "fields": "array",
+            "filters": "array",
+            "group_by": "string",
+            "order_by": "string",
+            "page_length": "integer",
+            "start": "integer",
+            "view": "string",
+            "with_comment_count": "integer"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.desk.reportview.get",
+          "query": {},
+          "status": 200
+        },
+        {
+          "form": {
+            "doctype": "string",
+            "user_settings": "object"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "doctype": "string",
+            "user_settings": "object"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "doctype": "string",
+            "user_settings": "object"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/{unclassified}",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "end": "string",
+            "field_map": "object",
+            "filters": "array",
+            "order_by": "string",
+            "start": "string"
+          },
+          "status": "blocked"
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.reportview.get_count",
+          "query": {
+            "distinct": "boolean",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "array",
+            "limit": "integer"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "sort",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "sort",
+        "label": null,
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [
+          "{message}"
+        ],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/gl-entry/view/calendar",
+      "route_changed": false,
+      "source_route": "/app/gl-entry/view/calendar"
+    },
+    {
+      "calls": [
+        {
+          "form": {
+            "doctype": "string",
+            "fields": "array",
+            "filters": "array",
+            "group_by": "string",
+            "order_by": "string",
+            "page_length": "integer",
+            "start": "integer",
+            "view": "string",
+            "with_comment_count": "integer"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.desk.reportview.get",
+          "query": {},
+          "status": 200
+        },
+        {
+          "form": {
+            "doctype": "string",
+            "user_settings": "object"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "doctype": "string",
+            "user_settings": "object"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "doctype": "string",
+            "user_settings": "object"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/{unclassified}",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "end": "string",
+            "field_map": "object",
+            "filters": "array",
+            "order_by": "string",
+            "start": "string"
+          },
+          "status": "blocked"
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.reportview.get_count",
+          "query": {
+            "distinct": "boolean",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "array",
+            "limit": "integer"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "sort",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "sort",
+        "label": null,
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": -105
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/journal-entry/view/calendar",
+      "route_changed": false,
+      "source_route": "/app/journal-entry/view/calendar"
+    },
+    {
+      "calls": [
+        {
+          "form": {
+            "doctype": "string",
+            "fields": "array",
+            "filters": "array",
+            "group_by": "string",
+            "order_by": "string",
+            "page_length": "integer",
+            "start": "integer",
+            "view": "string",
+            "with_comment_count": "integer"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.desk.reportview.get",
+          "query": {},
+          "status": 200
+        },
+        {
+          "form": {
+            "doctype": "string",
+            "user_settings": "object"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "doctype": "string",
+            "user_settings": "object"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "doctype": "string",
+            "user_settings": "object"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/{unclassified}",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "end": "string",
+            "field_map": "object",
+            "filters": "array",
+            "order_by": "string",
+            "start": "string"
+          },
+          "status": "blocked"
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.reportview.get_count",
+          "query": {
+            "distinct": "boolean",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "array",
+            "limit": "integer"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "sort",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "sort",
+        "label": null,
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": -143
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/payment-entry/view/calendar",
+      "route_changed": false,
+      "source_route": "/app/payment-entry/view/calendar"
+    }
+  ],
+  "observed_count": 9,
+  "schema": 1
+}

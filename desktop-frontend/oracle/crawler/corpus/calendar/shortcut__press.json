@@ -1,0 +1,55 @@
+{
+  "action": "press",
+  "archetype": "calendar",
+  "control_type": "shortcut",
+  "example_doctypes": [
+    "Account",
+    "Customer",
+    "GL Entry",
+    "Item",
+    "Journal Entry",
+    "Payment Entry",
+    "Purchase Invoice",
+    "Stock Entry",
+    "Stock Ledger Entry",
+    "Warehouse"
+  ],
+  "example_routes": [
+    "/app/account/view/calendar",
+    "/app/customer/view/calendar",
+    "/app/gl-entry/view/calendar",
+    "/app/item/view/calendar",
+    "/app/journal-entry/view/calendar",
+    "/app/payment-entry/view/calendar",
+    "/app/purchase-invoice/view/calendar",
+    "/app/stock-entry/view/calendar"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "keys": "Control+k",
+        "kind": "shortcut"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [
+          {
+            "fields": [],
+            "title": "Search"
+          }
+        ],
+        "dom": {
+          "dialogs": 1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/account",
+      "route_changed": true,
+      "source_route": "/app/account/view/calendar"
+    }
+  ],
+  "observed_count": 10,
+  "schema": 1
+}

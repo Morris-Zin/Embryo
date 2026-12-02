@@ -1,0 +1,50 @@
+{
+  "action": "focus",
+  "archetype": "query-report",
+  "control_type": "Link",
+  "example_doctypes": [
+    "Purchase Invoice"
+  ],
+  "example_routes": [
+    "/app/query-report/Accounts%20Payable"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.search.search_link",
+          "query": {
+            "doctype": "string",
+            "link_fieldname": "string",
+            "page_length": "integer",
+            "reference_doctype": "string",
+            "txt": "string"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "Link",
+        "data_label": null,
+        "fieldname": "company",
+        "kind": "field",
+        "label": null,
+        "role": "control"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/query-report/Accounts%20Payable",
+      "route_changed": false,
+      "source_route": "/app/query-report/Accounts%20Payable"
+    }
+  ],
+  "observed_count": 1,
+  "schema": 1
+}

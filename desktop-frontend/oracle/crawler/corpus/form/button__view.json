@@ -1,0 +1,93 @@
+{
+  "action": "view",
+  "archetype": "form",
+  "control_type": "button",
+  "example_doctypes": [
+    "Account",
+    "Sales Invoice",
+    "Stock Entry",
+    "Supplier"
+  ],
+  "example_routes": [
+    "/app/account/{latest}",
+    "/app/sales-invoice/{latest}",
+    "/app/stock-entry/{latest}",
+    "/app/supplier/{latest}"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "button",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "button",
+        "label": "View",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": -1,
+          "menu_items": -1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/account/{latest}",
+      "route_changed": false,
+      "source_route": "/app/account/{latest}"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "button",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "button",
+        "label": "View",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 1,
+          "menu_items": 1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/supplier/{latest}",
+      "route_changed": false,
+      "source_route": "/app/supplier/{latest}"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "button",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "button",
+        "label": "View",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 2,
+          "menu_items": 2
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/sales-invoice/{latest}",
+      "route_changed": false,
+      "source_route": "/app/sales-invoice/{latest}"
+    }
+  ],
+  "observed_count": 4,
+  "schema": 1
+}

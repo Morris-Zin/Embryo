@@ -1,0 +1,63 @@
+{
+  "action": "focus",
+  "archetype": "list",
+  "control_type": "Dynamic Link",
+  "example_doctypes": [
+    "GL Entry",
+    "Payment Entry",
+    "Stock Ledger Entry"
+  ],
+  "example_routes": [
+    "/app/gl-entry",
+    "/app/payment-entry",
+    "/app/stock-ledger-entry"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Dynamic Link",
+        "data_label": null,
+        "fieldname": "party",
+        "kind": "field",
+        "label": null,
+        "role": "control"
+      },
+      "feedback": {
+        "alerts": [
+          "{message}"
+        ],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/gl-entry",
+      "route_changed": false,
+      "source_route": "/app/gl-entry"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Dynamic Link",
+        "data_label": null,
+        "fieldname": "party",
+        "kind": "field",
+        "label": null,
+        "role": "control"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/payment-entry",
+      "route_changed": false,
+      "source_route": "/app/payment-entry"
+    }
+  ],
+  "observed_count": 3,
+  "schema": 1
+}

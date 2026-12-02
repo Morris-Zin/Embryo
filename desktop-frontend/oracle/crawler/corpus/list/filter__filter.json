@@ -1,0 +1,150 @@
+{
+  "action": "filter",
+  "archetype": "list",
+  "control_type": "filter",
+  "example_doctypes": [
+    "Journal Entry",
+    "Payment Entry",
+    "Stock Entry"
+  ],
+  "example_routes": [
+    "/app/journal-entry",
+    "/app/payment-entry",
+    "/app/stock-entry"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {
+            "doctype": "string",
+            "fields": "array",
+            "filters": "array",
+            "group_by": "string",
+            "order_by": "string",
+            "page_length": "integer",
+            "start": "integer",
+            "view": "string",
+            "with_comment_count": "integer"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.desk.reportview.get",
+          "query": {},
+          "status": 200
+        },
+        {
+          "form": {
+            "doctype": "string",
+            "user_settings": "object"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "doctype": "string",
+            "user_settings": "object"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.reportview.get_count",
+          "query": {
+            "distinct": "boolean",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "array",
+            "limit": "integer"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "filter",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "filter",
+        "label": "Filter",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 142,
+          "rows": 20
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/stock-entry",
+      "route_changed": false,
+      "source_route": "/app/stock-entry"
+    },
+    {
+      "calls": [
+        {
+          "form": {
+            "routes": "array"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        }
+      ],
+      "element": {
+        "control_type": "filter",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "filter",
+        "label": "Filter",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 105
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/journal-entry",
+      "route_changed": false,
+      "source_route": "/app/journal-entry"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "filter",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "filter",
+        "label": "Filter",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 143
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/payment-entry",
+      "route_changed": false,
+      "source_route": "/app/payment-entry"
+    }
+  ],
+  "observed_count": 3,
+  "schema": 1
+}

@@ -1,0 +1,117 @@
+{
+  "action": "press",
+  "archetype": "query-report",
+  "control_type": "shortcut",
+  "example_doctypes": [
+    "Purchase Invoice"
+  ],
+  "example_routes": [
+    "/app/query-report/Accounts%20Payable"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {
+            "report_name": "string"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.desk.query_report.get_script",
+          "query": {},
+          "status": 200
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.reportview.get_list",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "object",
+            "limit": "integer"
+          },
+          "status": 200
+        },
+        {
+          "form": {},
+          "method": "POST",
+          "path": "/api/method/erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions",
+          "query": {},
+          "status": 200
+        }
+      ],
+      "element": {
+        "keys": "Control+k",
+        "kind": "shortcut"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [
+          {
+            "fields": [],
+            "title": "Search"
+          }
+        ],
+        "dom": {
+          "buttons": 3,
+          "controls": 20,
+          "dialogs": 1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/query-report/Accounts%20Payable",
+      "route_changed": false,
+      "source_route": "/app/query-report/Accounts%20Payable"
+    },
+    {
+      "calls": [
+        {
+          "form": {
+            "routes": "array"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        }
+      ],
+      "element": {
+        "keys": "Control+g",
+        "kind": "shortcut"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/query-report/Accounts%20Payable",
+      "route_changed": false,
+      "source_route": "/app/query-report/Accounts%20Payable"
+    },
+    {
+      "calls": [],
+      "element": {
+        "keys": "Escape",
+        "kind": "shortcut"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "dialogs": -1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/query-report/Accounts%20Payable",
+      "route_changed": false,
+      "source_route": "/app/query-report/Accounts%20Payable"
+    }
+  ],
+  "observed_count": 3,
+  "schema": 1
+}

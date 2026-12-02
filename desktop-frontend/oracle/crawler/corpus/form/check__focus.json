@@ -1,0 +1,136 @@
+{
+  "action": "focus",
+  "archetype": "form",
+  "control_type": "Check",
+  "example_doctypes": [
+    "Account",
+    "Customer",
+    "Item",
+    "Journal Entry",
+    "Purchase Invoice",
+    "Sales Invoice",
+    "Stock Entry",
+    "Supplier",
+    "Warehouse"
+  ],
+  "example_routes": [
+    "/app/account/new",
+    "/app/customer/{latest}",
+    "/app/item/{latest}",
+    "/app/journal-entry/new",
+    "/app/purchase-invoice/new",
+    "/app/sales-invoice/new",
+    "/app/stock-entry/new",
+    "/app/supplier/{latest}"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {
+            "item_code": "string"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "routes": "array"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        }
+      ],
+      "element": {
+        "control_type": "Check",
+        "data_label": null,
+        "fieldname": "disabled",
+        "kind": "field",
+        "label": null,
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/item/{latest}",
+      "route_changed": false,
+      "source_route": "/app/item/{latest}"
+    },
+    {
+      "calls": [
+        {
+          "form": {
+            "routes": "array"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        }
+      ],
+      "element": {
+        "control_type": "Check",
+        "data_label": null,
+        "fieldname": "is_rejected_warehouse",
+        "kind": "field",
+        "label": null,
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/warehouse/new",
+      "route_changed": false,
+      "source_route": "/app/warehouse/new"
+    },
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.form.load.getdoctype",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "with_parent": "integer"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "Check",
+        "data_label": null,
+        "fieldname": "set_posting_time",
+        "kind": "field",
+        "label": null,
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/sales-invoice/new",
+      "route_changed": false,
+      "source_route": "/app/sales-invoice/new"
+    }
+  ],
+  "observed_count": 9,
+  "schema": 1
+}

@@ -1,0 +1,98 @@
+{
+  "action": "add_filter",
+  "archetype": "calendar",
+  "control_type": "filter",
+  "example_doctypes": [
+    "Journal Entry",
+    "Payment Entry",
+    "Stock Entry",
+    "Warehouse"
+  ],
+  "example_routes": [
+    "/app/journal-entry/view/calendar",
+    "/app/payment-entry/view/calendar",
+    "/app/stock-entry/view/calendar",
+    "/app/warehouse/view/calendar"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {
+            "routes": "array"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        }
+      ],
+      "element": {
+        "control_type": "filter",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "filter",
+        "label": "Add filter",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/journal-entry/view/calendar",
+      "route_changed": false,
+      "source_route": "/app/journal-entry/view/calendar"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "filter",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "filter",
+        "label": "Add filter",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 133
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/stock-entry/view/calendar",
+      "route_changed": false,
+      "source_route": "/app/stock-entry/view/calendar"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "filter",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "filter",
+        "label": "Add filter",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 30
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/warehouse/view/calendar",
+      "route_changed": false,
+      "source_route": "/app/warehouse/view/calendar"
+    }
+  ],
+  "observed_count": 4,
+  "schema": 1
+}

@@ -1,0 +1,75 @@
+{
+  "action": "navigate",
+  "archetype": "dashboard",
+  "control_type": "sidebar",
+  "example_doctypes": [
+    "Account",
+    "Customer",
+    "Item",
+    "Journal Entry",
+    "Payment Entry",
+    "Stock Entry",
+    "Supplier",
+    "Warehouse"
+  ],
+  "example_routes": [
+    "/app/account/view/dashboard",
+    "/app/customer/view/dashboard",
+    "/app/item/view/dashboard",
+    "/app/journal-entry/view/dashboard",
+    "/app/payment-entry/view/dashboard",
+    "/app/stock-entry/view/dashboard",
+    "/app/supplier/view/dashboard",
+    "/app/warehouse/view/dashboard"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "sidebar",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "sidebar",
+        "label": "Selling",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": -1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/selling",
+      "route_changed": true,
+      "source_route": "/app/customer/view/dashboard"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "sidebar",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "sidebar",
+        "label": "Selling",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": -2
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/selling",
+      "route_changed": true,
+      "source_route": "/app/account/view/dashboard"
+    }
+  ],
+  "observed_count": 8,
+  "schema": 1
+}

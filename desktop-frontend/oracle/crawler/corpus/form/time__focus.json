@@ -1,0 +1,107 @@
+{
+  "action": "focus",
+  "archetype": "form",
+  "control_type": "Time",
+  "example_doctypes": [
+    "Stock Entry"
+  ],
+  "example_routes": [
+    "/app/stock-entry/new"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/{unclassified}",
+          "query": {
+            "docname": "string",
+            "doctype": "string",
+            "fields_to_fetch": "array",
+            "ignore_user_permissions": "integer",
+            "link_fieldname": "string",
+            "page_length": "integer",
+            "reference_doctype": "string",
+            "txt": "string"
+          },
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "company": "string",
+            "fieldname": "string"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "company": "string",
+            "fieldname": "string"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.client.get_value",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "fieldname": "string",
+            "filters": "string"
+          },
+          "status": 200
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.client.get_value",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "fieldname": "string",
+            "filters": "string"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "Time",
+        "data_label": null,
+        "fieldname": "posting_time",
+        "kind": "field",
+        "label": "Posting Time",
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 2,
+          "controls": -1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/stock-entry/new",
+      "route_changed": false,
+      "source_route": "/app/stock-entry/new"
+    }
+  ],
+  "observed_count": 1,
+  "schema": 1
+}

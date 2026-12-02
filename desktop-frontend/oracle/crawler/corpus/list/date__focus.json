@@ -1,0 +1,161 @@
+{
+  "action": "focus",
+  "archetype": "list",
+  "control_type": "Date",
+  "example_doctypes": [
+    "Payment Entry",
+    "Purchase Invoice",
+    "Sales Invoice"
+  ],
+  "example_routes": [
+    "/app/payment-entry",
+    "/app/purchase-invoice",
+    "/app/sales-invoice"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {
+            "doctype": "string",
+            "fields": "array",
+            "filters": "array",
+            "group_by": "string",
+            "order_by": "string",
+            "page_length": "integer",
+            "start": "integer",
+            "view": "string",
+            "with_comment_count": "integer"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.desk.reportview.get",
+          "query": {},
+          "status": 200
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.reportview.get_count",
+          "query": {
+            "distinct": "boolean",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "array",
+            "limit": "integer"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "Date",
+        "data_label": null,
+        "fieldname": "posting_date",
+        "kind": "field",
+        "label": null,
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 4,
+          "rows": 20
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/sales-invoice",
+      "route_changed": false,
+      "source_route": "/app/sales-invoice"
+    },
+    {
+      "calls": [
+        {
+          "form": {
+            "routes": "array"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.reportview.get_count",
+          "query": {
+            "distinct": "boolean",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "array",
+            "limit": "integer"
+          },
+          "status": 200
+        },
+        {
+          "form": {
+            "distinct": "boolean",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "object"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.desk.reportview.get_count",
+          "query": {},
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "Date",
+        "data_label": null,
+        "fieldname": "posting_date",
+        "kind": "field",
+        "label": null,
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/purchase-invoice",
+      "route_changed": false,
+      "source_route": "/app/purchase-invoice"
+    },
+    {
+      "calls": [
+        {
+          "form": {
+            "routes": "array"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        }
+      ],
+      "element": {
+        "control_type": "Date",
+        "data_label": null,
+        "fieldname": "posting_date",
+        "kind": "field",
+        "label": null,
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/payment-entry",
+      "route_changed": false,
+      "source_route": "/app/payment-entry"
+    }
+  ],
+  "observed_count": 3,
+  "schema": 1
+}
