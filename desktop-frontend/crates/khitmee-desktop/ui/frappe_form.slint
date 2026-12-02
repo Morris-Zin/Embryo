@@ -249,8 +249,8 @@ component FormHeaderAction inherits FocusScope {
         border-width: root.has-focus ? 1px : 0px;
         border-color: root.has-focus ? Theme.focus-ring : transparent;
         background: root.primary ? FrappeTokens.text-strong
-            : (pointer.has-hover || !root.breadcrumb ? FrappeTokens.control-bg : transparent);
-        pointer := TouchArea {
+            : (touch.has-hover || !root.breadcrumb ? FrappeTokens.control-bg : transparent);
+        touch := TouchArea {
             mouse-cursor: pointer;
             clicked => { root.clicked(); }
         }
