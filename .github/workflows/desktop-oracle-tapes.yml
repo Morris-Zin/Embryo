@@ -2,6 +2,7 @@ name: Desktop Oracle Tapes
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
     paths:
       - 'desktop-frontend/**'
       - 'tools/verify/packs/desktop/**'
