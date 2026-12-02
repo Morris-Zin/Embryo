@@ -154,6 +154,9 @@ pub(crate) fn frappe_should_hide_empty_read_only_fields(
 // END GENERIC FRAPPE RENDERER
 
 fn main() -> Result<(), slint::PlatformError> {
+    if env::var_os("SLINT_BACKEND").is_none() {
+        env::set_var("SLINT_BACKEND", "software");
+    }
     let catalog_rows = env::var("KHITMEE_CATALOG_ROWS")
         .ok()
         .and_then(|value| value.parse::<usize>().ok())

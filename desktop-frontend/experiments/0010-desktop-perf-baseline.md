@@ -55,6 +55,21 @@ set, and 17+ threads. The harness reproduced the same order of magnitude for pri
 the exact value; renderer/GPU state and the exact point in startup matter. For optimization decisions
 in this shard, same-machine same-harness before/after numbers are the comparator.
 
+## Renderer comparison (same release build, Home, 20 s idle after 8 s settle)
+
+| `SLINT_BACKEND` | First visible window | Private bytes end | Working set end | Idle CPU avg | Threads end |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `skia` | 1669.9 ms | 178.6 MiB | 201.7 MiB | 0.393 % | 16 |
+| `femtovg` | 1089.2 ms | 74.3 MiB | 142.1 MiB | 0.235 % | 15 |
+| `software` | 1099.0 ms | 28.1 MiB | 54.6 MiB | 0.551 % | 13 |
+
+Decision: make `software` the default renderer when `SLINT_BACKEND` is not explicitly set, and stop
+compiling the Skia renderer feature. Software rendering is within measurement noise of FemtoVG for
+first paint while cutting private memory by 62 % versus FemtoVG and by 84 % versus Skia. The idle
+CPU averages in this short run still include late workspace hydration and the 30 ms async poll; the
+next step removes that polling source before judging renderer CPU further. Operators can still set
+`SLINT_BACKEND=femtovg` explicitly for comparison or troubleshooting.
+
 ## Initial observations
 
 - Memory jumps from about 14 MiB at process spawn to about 174 MiB by first paint, before any route
