@@ -189,8 +189,12 @@ def matching_lessons(
     with ``guarded_by`` naming their proven guards. Superseded and retired lessons
     are omitted unless *include_all*.
     """
+    from .consolidation_writes import read_consolidation
+
+    with read_consolidation(repo):
+        recorded = iter_lessons(repo)
     lessons = []
-    for path, lesson in iter_lessons(repo):
+    for path, lesson in recorded:
         if not include_all and lesson["status"] in ("superseded", "retired"):
             continue
         if unguarded_only and lesson["status"] != "active":
