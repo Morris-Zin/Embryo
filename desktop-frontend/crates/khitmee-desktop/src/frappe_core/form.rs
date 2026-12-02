@@ -1499,34 +1499,46 @@ pub(crate) fn change_frappe_form_tag(
 
 pub(crate) fn delete_frappe_form_comment(
     app: &AppWindow,
-    state: &mut PilotState,
+    state: &PilotState,
+    desk: &FullDeskControllers,
     comment_name: &str,
-) -> bool {
+) {
     let action = "Delete comment";
     let doctype = active_frappe_doctype(state).to_owned();
     let name = state.frappe_current_document.clone();
-    let Some(client) = live_erp_client(state) else {
+    let Some(client) = state.erp_client.clone() else {
         show_frappe_form_error(app, action, "ERP login failed.");
-        return false;
+        return;
     };
-    let result = client.get_document("Comment", comment_name).and_then(|comment| {
-        if comment.get("reference_doctype").and_then(serde_json::Value::as_str) != Some(doctype.as_str())
-            || comment.get("reference_name").and_then(serde_json::Value::as_str) != Some(name.as_str())
-        {
-            return Err("The comment belongs to a different document.".into());
-        }
-        client.delete_comment(comment_name)
-    });
-    match result {
-        Ok(_) => {
-            refresh_frappe_form(app, state, &name);
-            true
-        }
-        Err(err) => {
-            show_frappe_form_error(app, action, &khitmee_erp::friendly_message(err.as_ref()));
-            false
-        }
+    if name.is_empty() {
+        show_frappe_form_error(app, action, "Open a saved document first.");
+        return;
     }
+    let comment_name = comment_name.to_owned();
+    crate::frappe_core::integration::spawn_form_operation(
+        app,
+        desk,
+        move || {
+            let comment = khitmee_erp::views::retry_when_busy(|| {
+                client.get_document("Comment", &comment_name)
+            }).map_err(|err| khitmee_erp::friendly_message(err.as_ref()))?;
+            if comment.get("reference_doctype").and_then(serde_json::Value::as_str) != Some(doctype.as_str())
+                || comment.get("reference_name").and_then(serde_json::Value::as_str) != Some(name.as_str())
+            {
+                return Err("The comment belongs to a different document.".to_owned());
+            }
+            khitmee_erp::views::retry_when_busy(|| client.delete_comment(&comment_name))
+                .map_err(|err| khitmee_erp::friendly_message(err.as_ref()))?;
+            Ok(name)
+        },
+        |app, state, _, result| match result {
+            Ok(name) => {
+                refresh_frappe_form(app, state, &name);
+                app.set_frappe_banner_text("Comment deleted".into());
+            }
+            Err(message) => show_frappe_form_error(app, action, &message),
+        },
+    );
 }
 
 pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &str) {

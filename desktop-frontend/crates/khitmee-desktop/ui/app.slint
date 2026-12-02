@@ -964,7 +964,7 @@ export component AppWindow inherits Window {
             attach-path-draft <=> root.comment-panel-attach-path;
             attach-is-private <=> root.comment-panel-attach-private;
             status-message: root.comment-panel-status;
-            busy: root.comment-panel-busy;
+            busy: root.comment-panel-busy || root.frappe-form-busy;
             add-comment(t) => { root.comment-panel-add-comment(t); }
             add-assignment(u, d) => { root.comment-panel-add-assignment(u, d); }
             remove-assignment(u) => { root.comment-panel-remove-assignment(u); }
