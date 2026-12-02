@@ -127,6 +127,7 @@ class NormalizationTests(unittest.TestCase):
             "erpnext.controllers.accounts_controller.get_default_taxes_and_charges",
             "erpnext.setup.doctype.company.company.get_default_company_address",
             "erpnext.stock.get_item_details.get_item_tax_template",
+            "khitmee_ops.api.transaction_preview.recalculate",
         ):
             key = request_key("POST", "/api/method/" + rpc)
             self.assertTrue(read_request(key), rpc)

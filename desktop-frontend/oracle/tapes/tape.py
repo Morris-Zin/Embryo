@@ -81,6 +81,7 @@ erpnext.stock.doctype.stock_settings.stock_settings.get_enable_stock_uom_editing
 erpnext.stock.doctype.warehouse.warehouse.get_children
 erpnext.stock.get_item_details.apply_price_list
 erpnext.stock.get_item_details.get_item_tax_template
+khitmee_ops.api.transaction_preview.recalculate
 """.split())
 CLIENT_BOOKKEEPING = {
     "/api/method/frappe.model.utils.user_settings.save",
