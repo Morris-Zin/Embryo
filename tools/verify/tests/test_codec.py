@@ -31,6 +31,12 @@ class CodecSample:
 	pair: tuple[int, str]
 
 
+@register_dataclass
+@dataclass(frozen=True)
+class CodecMapping:
+	by_key: dict[str, tuple[int, str]]
+
+
 _HASHABLE = st.one_of(
 	st.none(),
 	st.booleans(),
@@ -64,6 +70,23 @@ _NESTED_VALUES = st.recursive(_SCALARS, _containers, max_leaves=8)
 
 
 class CodecTests(unittest.TestCase):
+	@given(st.permutations(("warehouse", "company", "__t")))
+	@settings(max_examples=10, deadline=None, database=None, derandomize=True)
+	def test_mapping_order_survives_json_and_nested_dataclass(self, keys):
+		mapping = dict.fromkeys(keys, (1, "x"))
+		plain = {key: value for key, value in mapping.items() if key != "__t"}
+		value = {"input": (CodecMapping(mapping), [plain])}
+		restored = decode(json.loads(json.dumps(encode(value), sort_keys=True)))
+		record, (restored_plain,) = restored["input"]
+		self.assertIsInstance(record, CodecMapping)
+		self.assertEqual(tuple(record.by_key.items()), tuple(mapping.items()))
+		self.assertEqual(tuple(restored_plain.items()), tuple(plain.items()))
+
+	def test_legacy_ordinary_json_maps_are_interpreted_in_canonical_key_order(self):
+		legacy = {"warehouse": "A", "company": "B"}
+		self.assertEqual(tuple(decode(legacy)), ("company", "warehouse"))
+		self.assertEqual(encode(decode(legacy)), legacy)
+
 	@given(_NESTED_VALUES)
 	@settings(max_examples=20, deadline=None, database=None, derandomize=True)
 	@example(Decimal("0.005"))
