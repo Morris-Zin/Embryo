@@ -181,8 +181,9 @@ class RunnerTests(unittest.TestCase):
 class DriverTests(unittest.TestCase):
     def test_native_breadcrumb_reads_combined_and_split_workspace_labels(self):
         def element(label, role, x, y=0, height=48, types=()):
+            position = {"x": x} if y == 0 else {"x": x, "y": y}
             return {"accessibleLabel": label, "accessibleRole": role,
-                    "absolutePosition": {"x": x, "y": y}, "size": {"height": height},
+                    "absolutePosition": position, "size": {"height": height},
                     "typeNamesAndIds": types}
 
         back = element("Back", "Button", 268, y=9, height=30)
