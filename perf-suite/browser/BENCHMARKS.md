@@ -82,6 +82,8 @@ The first navigation in a fresh browser context measures cold startup. The next 
 
 The sustained scenario reports scan latencies and the before-clear and after-clear JS heap samples per cycle. There is no forced collection between cycles. The final forced collection measures retained heap relative to the start. The largest sampled heap is a lower bound on peak JS heap. Run `--trace standard` separately to inspect JavaScript, layout, renderer tasks, and V8 collection events with `analyze_trace.py`. Use untraced runs for acceptance comparisons. Browser runs should be serialized on the same quiet host. Use sufficient repetitions to make changes distinguishable from run-to-run variation.
 
+For a separate Linux resource diagnostic, pass `--process-resources` with the sustained scenario. The same flag can follow the separator in `run_experiment.mjs`. It uses Python 3 and the existing process accounting helper to measure CPU across Chromium's process tree. Proportional set size apportions shared mappings among the processes that use them. Samples include the start, each full and cleared invoice, and the post-GC state. The largest sample is a lower bound on peak proportional memory. The CPU window ends before the final forced collection. These captures add work between actions, so measure latency acceptance in separate runs without process captures.
+
 For live runs, use the same workload without `--fixture`, with `BENCH_URL`, the isolated bench credentials, and `--dataset-id` identifying the exact seeded data. Set `--catalog-items` when using a live catalogue larger than the 512-item smoke seed. Use the same browser version, profiles, seed, workload, and trace mode on both sides.
 
 ### Search and scan response phases
