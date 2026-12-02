@@ -171,7 +171,7 @@ def main() -> int:
 			"blurSigma": BLUR_SIGMA,
 			"margin": MARGIN,
 			"method": {
-				"description": "two sequential authenticated Microsoft Edge web Desk captures per route, viewport and theme; mean blurred SSIM (7x7 window, sigma 1.5) is the noise floor; threshold is noise floor minus the fixed margin",
+				"description": "two authenticated Microsoft Edge captures of each rendered route, viewport and theme, 500 ms apart; mean blurred SSIM (7x7 window, sigma 1.5) is the noise floor; threshold is noise floor minus the fixed margin",
 				"browser": args.browser,
 				"capturePairsPerCell": 1,
 				"reportFilter": "company and posting date of the latest uncancelled GL Entry (one day)",
