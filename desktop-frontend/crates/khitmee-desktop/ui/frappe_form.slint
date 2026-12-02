@@ -422,6 +422,8 @@ export component FrappeFormView inherits Rectangle {
     callback grid-open(string, int);
     callback grid-edit(string, int, string, string);
     callback grid-move(string, int, int);
+    callback grid-select(string, int, bool);
+    callback grid-delete-selected(string);
     callback link-search(string, string, string, string, length, length);
     callback dashboard-link(string, string, bool);
     callback dashboard-create(string, string);
@@ -680,6 +682,14 @@ export component FrappeFormView inherits Rectangle {
                     enabled: !root.busy;
                     clicked => { root.grid-add(table.key); }
                 }
+                if table.selected-count > 0: Button {
+                    x: table.show-add-row ? 87px : 0px; y: parent.height + 6px; width: 104px; height: 25px;
+                    text: "Delete";
+                    accessible-name: "Delete selected " + table.label + " rows";
+                    variant: "danger";
+                    enabled: !root.busy;
+                    clicked => { root.grid-delete-selected(table.key); }
+                }
             }
             for column in root.child-columns: Text {
                 x: column.x + Theme.spacing-2; y: column.y - root.content-top + 8px; width: column.width - Theme.spacing-4; height: 18px;
@@ -689,8 +699,15 @@ export component FrappeFormView inherits Rectangle {
             for row in root.child-rows: Rectangle {
                 x: row.x; y: row.y - root.content-top; width: row.width; height: 44px;
                 Rectangle { x: 0px; y: 43px; width: parent.width; height: 1px; background: Theme.border; }
+                if row.selectable: Checkbox {
+                    x: 7px; y: 5px; width: 24px; height: 34px;
+                    accessible-name: "Select " + row.table-title + " row " + (row.row-index + 1);
+                    checked: row.selected;
+                    enabled: !root.busy;
+                    toggled(value) => { root.grid-select(row.table-key, row.row-index, value); }
+                }
                 if row.reorderable: TouchArea {
-                    x: 4px; width: 26px; height: parent.height;
+                    x: 32px; width: 36px; height: parent.height;
                     enabled: !root.busy;
                     mouse-cursor: grab;
                     pointer-event(event) => {
@@ -698,10 +715,6 @@ export component FrappeFormView inherits Rectangle {
                             let offset = round((self.mouse-y - self.pressed-y) / 44px);
                             if offset != 0 { root.grid-move(row.table-key, row.row-index, offset); }
                         }
-                    }
-                    Text {
-                        text: "⠿"; color: Theme.text-subtle;
-                        horizontal-alignment: center; vertical-alignment: center;
                     }
                 }
             }

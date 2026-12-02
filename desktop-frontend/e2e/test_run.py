@@ -73,7 +73,7 @@ class ScenarioTests(unittest.TestCase):
             "sidebar_switch", "form_save", "form_tag", "form_comment",
             "form_assign", "list_open_back", "form_header_visual",
             "form_connections", "form_grid", "form_header_actions",
-            "form_quick_entry", "form_select_link",
+            "form_quick_entry", "form_select_link", "form_lifecycle",
         })
         self.assertEqual(interpolate(scenarios["sidebar_switch"]["steps"][0], CONTEXT), {
             "action": "open_route", "route": "/app/item/E2E-000000000001",

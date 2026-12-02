@@ -154,10 +154,14 @@ def run_target(factory, bench, scenario, context, target, directory, reference):
                 cleanup.enter_context(bench.fixture(context["document"], context["original"], context["comment"]))
             if scenario["name"] == "form_quick_entry":
                 context["stock_uom"] = bench.item_defaults["stock_uom"]
-            if scenario["name"] == "form_connections":
+            if scenario["name"] in {"form_connections", "form_lifecycle"}:
                 context["customer"] = cleanup.enter_context(
                     bench.customer_fixture(context["document"].lower()),
                 )
+            if scenario["name"] == "form_lifecycle":
+                context["order"] = cleanup.enter_context(bench.sales_order_fixture(
+                    context["document"].lower(), context["document"], context["customer"],
+                ))
             started_fixture = True
             driver = factory(context)
             try:

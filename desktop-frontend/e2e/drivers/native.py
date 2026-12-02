@@ -107,6 +107,8 @@ class NativeDriver:
                 doctype = "Customer"
         elif path == f"/app/customer/{self.context.get('customer')}":
             screen, document, doctype = "6", self.context["customer"], "Customer"
+        elif path == f"/app/sales-order/{self.context.get('order')}":
+            screen, document, doctype = "6", self.context["order"], "Sales Order"
         elif path.startswith("/app/item/"):
             screen, document = "6", path.rsplit("/", 1)[1]
             if document != self.context["document"]:
@@ -335,7 +337,7 @@ class NativeDriver:
         if operation == "add":
             self.click(self.form_control(re.escape(label) + " Add Row", "Button"))
         elif operation == "inline":
-            field_label = {"conversion_factor": "Conversion Factor", "barcode": "Barcode"}[field]
+            field_label = {"conversion_factor": "Conversion Factor", "barcode": "Barcode", "qty": "Quantity"}[field]
             name = re.escape(f"{field_label} row {row}")
             self.click(self.form_control("Edit " + name, "Button"))
             self.input(name, value, body=True)
@@ -361,6 +363,12 @@ class NativeDriver:
         if action_name in {"Duplicate", "Delete", "Print", "Reload", "Email", "Copy to Clipboard"}:
             self.click(self.find("Document actions", "Button"))
             self.click(self.find(re.escape(action_name)))
+            return
+        if action_name in {"Submit", "Cancel", "Amend"}:
+            order = self.context.get("order", "")
+            if not order.startswith("e2e-") or self.route() != f"/app/sales-order/{order}":
+                raise ActionError("Lifecycle actions require the disposable Sales Order")
+            self.click(self.find(action_name + " document", "Button"))
             return
         labels = {
             "Save": "Save document", "Remove tag": "Remove tag e2e-test",
@@ -395,6 +403,8 @@ class NativeDriver:
             crumbs = self.shell_breadcrumb(tree)
             if self.context.get("customer") and "Customer" in crumbs:
                 return f"/app/customer/{crumbs[-1]}"
+            if self.context.get("order") and "Sales Order" in crumbs:
+                return f"/app/sales-order/{crumbs[-1]}"
             codes = [element.get("accessibleValue") for element in tree if label(element) == "Item Code"]
             code = next((code for code in codes if code), None)
             if not code:

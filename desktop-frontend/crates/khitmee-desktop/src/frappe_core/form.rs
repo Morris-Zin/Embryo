@@ -1064,6 +1064,8 @@ pub(crate) fn append_frappe_child_table(
                     y,
                     width: child_width,
                     reorderable: !table_read_only && items.len() > 1,
+                    selectable: !table_read_only && !frappe_boolish(table.get("cannot_delete_rows")),
+                    selected: false,
                 });
                 child_cells.push(FrappeChildCell {
                     row_index: row_index as i32,
@@ -1123,6 +1125,7 @@ pub(crate) fn append_frappe_child_table(
         width: child_width,
         height,
         empty: row_count == 0,
+        selected_count: 0,
     });
     table_y + height + 35.0
 }
@@ -1649,7 +1652,24 @@ pub(crate) fn refresh_frappe_form_with_document(
     let form_js_hidden_fields = frappe_form_js_hidden_fields(&meta, boot.as_ref(), &document);
     let form_js_read_only_fields = frappe_form_js_read_only_fields(&meta, boot.as_ref(), &document);
     let form_js_disabled = frappe_form_js_disables_form(&meta, boot.as_ref(), &document);
-    let form_can_write = frappe_boot_user_can(boot.as_ref(), "can_write", &doctype);
+    let can = |permission| frappe_boot_user_can(boot.as_ref(), permission, &doctype);
+    let has_form_permission = |permission: &str| boot.as_ref().is_some_and(|boot| {
+        let user = &boot["user"];
+        user["name"].as_str() == Some("Administrator")
+            || meta["permissions"].as_array().is_some_and(|permissions| {
+                permissions.iter().any(|perm| {
+                    frappe_boolish(perm.get(permission))
+                        && perm["permlevel"].as_i64().unwrap_or(0) == 0
+                        && (!frappe_boolish(perm.get("if_owner")) || document["owner"] == user["name"])
+                        && user["roles"].as_array().is_some_and(|roles| roles.contains(&perm["role"]))
+                })
+            })
+    });
+    let form_can_write = if is_unsaved_new {
+        can("can_create") || has_form_permission("create")
+    } else {
+        can("can_write") || has_form_permission("write")
+    };
     let form_read_only = !form_can_write
         || form_js_disabled
         || frappe_form_js_global_read_only(&meta, &document)
@@ -1675,11 +1695,12 @@ pub(crate) fn refresh_frappe_form_with_document(
     let show_cancel_action = frappe_boolish(meta.get("is_submittable"))
         && document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) == 1;
     let docstatus = document["docstatus"].as_i64().unwrap_or(0);
-    let can = |permission| frappe_boot_user_can(boot.as_ref(), permission, &doctype);
     let mut actions: Vec<SharedString> = Vec::new();
     if !is_unsaved_new {
-        actions.push("Print".into());
-        if can("can_email") {
+        if can("can_print") {
+            actions.push("Print".into());
+        }
+        if docstatus < 2 && can("can_email") {
             actions.push("Email".into());
         }
         actions.push("Reload".into());
@@ -1688,7 +1709,7 @@ pub(crate) fn refresh_frappe_form_with_document(
         actions.push("Duplicate".into());
     }
     actions.push("Copy to Clipboard".into());
-    if !is_unsaved_new && docstatus != 1 && can("can_delete") {
+    if !is_unsaved_new && docstatus != 1 && !frappe_boolish(meta.get("issingle")) && can("can_delete") {
         actions.push("Delete".into());
     }
     app.set_frappe_form_actions(slint_model(actions));
@@ -1708,7 +1729,7 @@ pub(crate) fn refresh_frappe_form_with_document(
     );
     let form_js_save_disabled = frappe_form_js_save_disabled(&meta, &document);
     app.set_frappe_show_primary_action(match docstatus {
-        2 => can("can_amend"),
+        2 => has_form_permission("amend"),
         1 => show_cancel_action && can("can_cancel"),
         _ => form_can_write && !form_js_disabled && !form_js_save_disabled,
     });
@@ -1935,7 +1956,9 @@ pub(crate) fn refresh_frappe_form_with_document(
                     let mut items = Vec::new();
                     for item in group.get("items").and_then(|value| value.as_array()).cloned().unwrap_or_default() {
                         let Some(target) = item.as_str() else { continue };
-                        if !frappe_boot_user_can(boot.as_ref(), "can_read", target) {
+                        if !["can_read", "can_write", "can_create"].into_iter()
+                            .any(|permission| frappe_boot_user_can(boot.as_ref(), permission, target))
+                        {
                             if std::env::var("KHITMEE_DEBUG_DASHBOARD").is_ok() {
                                 eprintln!("dashboard skip {}: no can_read (boot present: {})", target, boot.is_some());
                             }

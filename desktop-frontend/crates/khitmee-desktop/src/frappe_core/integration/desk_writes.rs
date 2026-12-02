@@ -1,9 +1,12 @@
 use super::*;
 use crate::frappe_report::export::ExportOutcome;
-use crate::frappe_write::child_table::{add_child_row, child_row_count, reorder_child_row, update_child_row_field};
+use crate::frappe_write::child_table::{
+    add_child_row, child_row_count, delete_child_row, reorder_child_row, update_child_row_field,
+};
 use crate::runtime::services::alerts::show_alert;
 use khitmee_erp::write_path::{extract_doctype_meta, value_is_truthy};
 use serde_json::Value;
+use slint::Model;
 
 pub(super) fn bind_dashboard(
     app: &AppWindow,
@@ -78,6 +81,54 @@ pub(super) fn bind_grid(
     state: &Rc<RefCell<PilotState>>,
     desk: &Rc<RefCell<FullDeskControllers>>,
 ) {
+    app.on_frappe_grid_select({
+        let app = app.as_weak();
+        move |key, index, selected| {
+            let app = app.unwrap();
+            if app.get_frappe_form_busy() {
+                return;
+            }
+            let rows = app.get_frappe_child_rows();
+            let Some((position, mut row)) = rows.iter().enumerate()
+                .find(|(_, row)| row.table_key == key && row.row_index == index && row.selectable)
+            else { return };
+            row.selected = selected;
+            rows.set_row_data(position, row);
+            let tables = app.get_frappe_child_tables();
+            if let Some((position, mut table)) = tables.iter().enumerate()
+                .find(|(_, table)| table.key == key)
+            {
+                table.selected_count = rows.iter()
+                    .filter(|row| row.table_key == key && row.selected).count() as i32;
+                tables.set_row_data(position, table);
+            }
+        }
+    });
+    app.on_frappe_grid_delete_selected({
+        let app = app.as_weak();
+        let state = state.clone();
+        move |key| {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            let Some((table, _)) = grid_fields(&state, key.as_str()) else { return };
+            let Some(doc) = state.frappe_current_document_payload.as_mut() else { return };
+            if grid_read_only(&app, doc, &table) || value_is_truthy(table.get("cannot_delete_rows")) {
+                return;
+            }
+            let mut selected: Vec<_> = app.get_frappe_child_rows().iter()
+                .filter(|row| row.table_key == key && row.selected)
+                .filter_map(|row| usize::try_from(row.row_index).ok())
+                .collect();
+            selected.sort_unstable_by(|left, right| right.cmp(left));
+            let mut changed = false;
+            for index in selected {
+                changed |= delete_child_row(doc, key.as_str(), index);
+            }
+            if changed {
+                refresh_grid(&app, &mut state);
+            }
+        }
+    });
     app.on_frappe_grid_move({
         let app = app.as_weak();
         let state = state.clone();
@@ -241,7 +292,9 @@ pub(crate) fn amend_form(app: &AppWindow, state: &PilotState, desk: &FullDeskCon
                 "frappe.client.is_document_amended",
                 &serde_json::json!({"doctype": doctype, "docname": name}),
             )).map_err(|err| friendly_message(err.as_ref()))?;
-            if value_is_truthy(result.get("message")) {
+            if value_is_truthy(result.get("message"))
+                || result["message"].as_str().is_some_and(|name| !name.is_empty())
+            {
                 return Err("This document is already amended, you cannot ammend it again".to_owned());
             }
             Ok((doctype, khitmee_erp::write_path::build_amended_doc(&document)))

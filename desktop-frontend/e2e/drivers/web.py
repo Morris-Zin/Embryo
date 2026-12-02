@@ -87,6 +87,8 @@ class WebDriver:
             route = "/desk/stock" + route.removeprefix("/app")
         elif route == "/app/customer" or route.startswith("/app/customer/"):
             route = "/desk/selling" + route.removeprefix("/app")
+        elif route.startswith("/app/sales-order/"):
+            route = "/desk/selling" + route.removeprefix("/app")
         for attempt in range(5):
             try:
                 response = self.page.goto(route, wait_until="commit", timeout=20000)
@@ -178,8 +180,9 @@ class WebDriver:
         return any(node.is_visible() for node in text.all())
 
     def grid_action(self, table, label, operation, row=1, field=None, value=None):
-        if self.route() != f"/app/item/{self.fixture['document']}":
-            raise ActionError("Grid edits require the disposable Item")
+        if self.route() not in {f"/app/item/{self.fixture['document']}",
+                                f"/app/sales-order/{self.fixture.get('order')}"}:
+            raise ActionError("Grid edits require a disposable fixture")
         grid = self.form_field(table)
         if operation == "add":
             grid.locator(".grid-add-row:visible").first.click()
@@ -225,6 +228,11 @@ class WebDriver:
     def click_action(self, action_name):
         if action_name == "Save":
             self.page.locator(".page-head:visible").get_by_role("button", name="Save", exact=True).click()
+        elif action_name in {"Submit", "Cancel", "Amend"}:
+            order = self.fixture.get("order", "")
+            if not order.startswith("e2e-") or self.route() != f"/app/sales-order/{order}":
+                raise ActionError("Lifecycle actions require the disposable Sales Order")
+            self.page.locator(".page-head:visible").get_by_role("button", name=action_name, exact=True).click()
         elif action_name == "Remove tag":
             row = self.page.locator(".form-tags:visible .form-tag-row").filter(
                 has=self.page.get_by_text("e2e-test", exact=True)

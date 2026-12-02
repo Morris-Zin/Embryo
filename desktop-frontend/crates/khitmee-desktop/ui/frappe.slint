@@ -170,6 +170,7 @@ export struct FrappeChildTable {
     width: length,
     height: length,
     empty: bool,
+    selected-count: int,
 }
 
 export struct FrappeChildColumn {
@@ -189,6 +190,8 @@ export struct FrappeChildRow {
     y: length,
     width: length,
     reorderable: bool,
+    selectable: bool,
+    selected: bool,
 }
 
 export struct FrappeChildCell {
