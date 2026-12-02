@@ -313,10 +313,15 @@ class NativeDriver:
         self.click(self.find(re.escape(label)))
 
     def select_field(self, field, label, value):
-        element = self.form_control(re.escape(label), "ComboBox")
-        self.click(element)
-        selection = self.find(re.escape(value))
-        self.click(selection)
+        pattern = re.escape(label)
+        self.click(self.form_control(pattern, "ComboBox"))
+        if field != "valuation_method":
+            raise ActionError(f"No keyboard sequence mapped for {field}")
+        self.press("ArrowUp")
+        self.press("Enter")
+        actual = self.find(pattern, "ComboBox").get("accessibleValue")
+        if actual != value:
+            raise ActionError(f"{label} holds {actual!r}, expected {value!r}")
 
     def choose_link(self, field, label, target, query, choice):
         control = self.form_control(re.escape(label), "TextInput")

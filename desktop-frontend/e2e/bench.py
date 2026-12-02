@@ -216,6 +216,7 @@ class Bench:
                 "item_code": name, "item_name": name, "description": description,
                 **self.item_defaults,
                 "is_stock_item": int(stock),
+                **({"valuation_method": "Moving Average"} if stock else {}),
             })["data"]
             if item["name"] != name:
                 if item["item_name"] == name:

@@ -4,7 +4,7 @@ import re
 import time
 from urllib.parse import unquote, urlsplit
 
-from drivers import ActionError
+from drivers import ActionError, SetupError
 
 
 def desk_route(url):
@@ -90,8 +90,10 @@ class WebDriver:
         for attempt in range(5):
             try:
                 response = self.page.goto(route, wait_until="commit", timeout=20000)
-                if response is not None and response.status == 429 and attempt < 4:
-                    time.sleep(min(2 ** attempt, 10))
+                if response is not None and response.status == 429:
+                    if attempt == 4:
+                        raise SetupError("Desk navigation remained rate-limited after five attempts")
+                    time.sleep(min(3 * (2 ** attempt), 15))
                     continue
                 if response is not None and not response.ok:
                     raise ActionError(f"Desk navigation returned HTTP {response.status}")

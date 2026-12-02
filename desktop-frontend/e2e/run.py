@@ -152,6 +152,8 @@ def run_target(factory, bench, scenario, context, target, directory, reference):
                 context["item_group"] = bench.item_defaults["item_group"]
             else:
                 cleanup.enter_context(bench.fixture(context["document"], context["original"], context["comment"]))
+            if scenario["name"] == "form_quick_entry":
+                context["stock_uom"] = bench.item_defaults["stock_uom"]
             if scenario["name"] == "form_connections":
                 context["customer"] = cleanup.enter_context(
                     bench.customer_fixture(context["document"].lower()),
