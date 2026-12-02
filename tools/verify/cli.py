@@ -52,6 +52,7 @@ def _cmd_run(args) -> int:
 		seed=args.seed,
 		budget_s=args.budget_s,
 		timeout_s=args.timeout_s,
+		serial=args.serial,
 		repository=args.repo,
 		run_id=args.run_id,
 		pr=args.pr,
@@ -281,6 +282,7 @@ def build_parser() -> argparse.ArgumentParser:
 	run.add_argument("--seed", type=int, default=0)
 	run.add_argument("--budget-s", type=float)
 	run.add_argument("--timeout-s", type=float)
+	run.add_argument("--serial", action="store_true", help="run law and canary workers sequentially")
 	run.add_argument("--propose-fixtures")
 	run.add_argument("--integration-tree")
 	run.add_argument("--tooling-digest")
