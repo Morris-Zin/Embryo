@@ -3,7 +3,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from '../../tools/oracle/desk_session.mjs';
 
-export const origin = 'http://127.0.0.1:18086';
+export const origin = 'http://127.0.0.1:18087';
 export const viewport = { width: 1366, height: 768 };
 const timeout = 20000;
 

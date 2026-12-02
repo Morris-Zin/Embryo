@@ -1,7 +1,7 @@
 # ERPNext Desk form writes
 
 Observed on 2026-12-02 with Playwright and Edge (`msedge`) against the
-isolated bench at `http://127.0.0.1:18086`. The browser session was established
+isolated bench at `http://127.0.0.1:18087`. The browser session was established
 with `POST /api/method/login`. The bench redirects `/app/item/…` to
 `/desk/item/…` and Desk resolves the Item to the Stock workspace.
 `KM-BUNDLE-0097` was opened read-only to inspect the header. All writes used

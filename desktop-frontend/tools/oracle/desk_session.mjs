@@ -40,7 +40,7 @@ export async function serializeDeskReads(context, baseUrl, { fixedInvoicePage = 
 const verifiedContexts = new Map();
 
 function checkSessionOrigin(baseUrl) {
-  const configured = process.env.KHITMEE_VERIFY_DESK_URL || process.env.KHITMEE_ERP_URL || 'http://127.0.0.1:18086';
+  const configured = process.env.KHITMEE_VERIFY_DESK_URL || process.env.KHITMEE_ERP_URL || 'http://127.0.0.1:18087';
   if (new URL(configured).origin !== new URL(baseUrl).origin) {
     throw new Error('web oracle session origin does not match the capture origin');
   }

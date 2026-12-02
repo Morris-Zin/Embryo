@@ -4,11 +4,11 @@ const { chromium } = require('@playwright/test');
 const pw = process.env.ADMIN_PASSWORD;
 const browser = await chromium.launch();
 const page = await browser.newPage();
-await page.goto('http://127.0.0.1:18086/login');
+await page.goto('http://127.0.0.1:18087/login');
 await page.fill('#login_email', 'Administrator');
 await page.fill('#login_password', pw);
 await page.click('.btn-login, button[type="submit"]');
-await page.goto('http://127.0.0.1:18086/app/stock-ledger-entry');
+await page.goto('http://127.0.0.1:18087/app/stock-ledger-entry');
 await page.waitForTimeout(5000);
 const out = await page.evaluate(async () => {
   const r = await fetch('/api/resource/List View Settings?filters=[["doctype","=","Stock Ledger Entry"]]&fields=["*"]', {headers:{'X-Frappe-CSRF-Token': frappe.csrf_token}});

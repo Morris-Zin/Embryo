@@ -260,7 +260,7 @@ def _env_file_candidates() -> tuple[Path, ...]:
 	)
 
 
-_DEFAULT_DESK_URL = "http://127.0.0.1:18086"
+_DEFAULT_DESK_URL = "http://127.0.0.1:18087"
 _SESSION_CACHE: dict[tuple[str, str], str | RuntimeError] = {}
 _LOGIN_SCHEDULE: tempfile.TemporaryDirectory[str] | None = None
 _FIXED_PROBE_CACHE: dict[tuple[str, str, int], dict[str, Any]] = {}

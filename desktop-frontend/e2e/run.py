@@ -282,7 +282,7 @@ def write_report(directory, reports, metadata):
 def add_common_arguments(parser):
     parser.add_argument("--credentials", type=Path, default=PACKAGE / "khitmee.env")
     parser.add_argument("--native-exe", type=Path, default=PACKAGE / "khitmee-desktop.exe")
-    parser.add_argument("--url", default="http://127.0.0.1:18086")
+    parser.add_argument("--url", default="http://127.0.0.1:18087")
     parser.add_argument("--out", type=Path, help="Fresh artifact directory")
     parser.add_argument("--headed", action="store_true")
 
