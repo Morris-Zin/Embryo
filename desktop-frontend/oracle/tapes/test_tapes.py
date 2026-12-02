@@ -594,6 +594,20 @@ class CorpusArtifactTests(unittest.TestCase):
             self.assertIn("missing digest metadata", errors.getvalue())
             self.assertIn("Re-record tapes", errors.getvalue())
 
+    def test_manifest_invalid_site_digest_is_rejected(self):
+        with TemporaryDirectory() as scratch:
+            out = Path(scratch)
+            oracle = {"erpnext": "16.60.0", "frappe": "16.60.2", "site": "not-a-sha256"}
+            (out / "manifest.json").write_text(json.dumps({
+                "schema": 1, "oracle": oracle, "oracle_key": digest(canonical_json(oracle)),
+                "scenarios": {}, "failures": {},
+            }), encoding="utf-8")
+            errors = StringIO()
+            with patch.object(ci_artifact, "oracle_variable", return_value=None), redirect_stderr(errors):
+                self.assertFalse(ci_artifact.corpus_digest_current("example/repo", out))
+            self.assertIn("invalid site digest", errors.getvalue())
+            self.assertIn("re-record tapes", errors.getvalue())
+
     def test_stale_digest_fails_with_re_record_message(self):
         with TemporaryDirectory() as scratch:
             out = Path(scratch)
