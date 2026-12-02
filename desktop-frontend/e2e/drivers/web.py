@@ -137,9 +137,9 @@ class WebDriver:
         control.wait_for(state="attached")
         if not control.is_visible():
             pane = control.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' tab-pane ')][1]")
-            if pane.count():
+            if pane.count() and not pane.is_visible():
                 tab = pane.get_attribute("id")
-                self.page.locator(f'a[href="#{tab}"]:visible, button[data-bs-target="#{tab}"]:visible').first.click(timeout=4000)
+                self.page.locator(f'[href="#{tab}"]:visible, [data-bs-target="#{tab}"]:visible, [aria-controls="{tab}"]:visible').first.click(timeout=4000)
         if not control.is_visible():
             section = control.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' form-section ')][1]")
             section.locator(".section-head.collapsed:visible").click()
@@ -166,7 +166,7 @@ class WebDriver:
         editor = control.locator("input:visible").first
         editor.fill(query)
         if choice is not None:
-            self.page.get_by_text(choice, exact=True).last.click()
+            self.page.get_by_text(choice, exact=True).filter(visible=True).last.click()
 
     def control_shown(self, label):
         text = self.page.get_by_text(label, exact=True).or_(

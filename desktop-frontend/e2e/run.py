@@ -147,7 +147,7 @@ def run_target(factory, bench, scenario, context, target, directory, reference):
         with ExitStack() as cleanup:
             if scenario["name"] == "form_tag":
                 cleanup.enter_context(bench.test_tag())
-            if scenario["name"] == "form_select_link":
+            if scenario["name"] in {"form_select_link", "form_grid"}:
                 cleanup.enter_context(bench.fixture(context["document"], context["original"], context["comment"], stock=True))
                 context["item_group"] = bench.item_defaults["item_group"]
             else:

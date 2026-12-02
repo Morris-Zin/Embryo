@@ -1828,7 +1828,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut state = state.borrow_mut();
             state.frappe_active_tab = index as usize;
             let document = state.frappe_current_document.clone();
-            if !document.is_empty() {
+            if state.frappe_current_document_payload.is_some() {
                 refresh_frappe_form(&app, &mut state, &document);
             }
         }

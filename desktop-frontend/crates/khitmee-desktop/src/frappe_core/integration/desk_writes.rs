@@ -302,8 +302,8 @@ pub(crate) fn amend_form(app: &AppWindow, state: &PilotState, desk: &FullDeskCon
                 "frappe.client.is_document_amended",
                 &serde_json::json!({"doctype": doctype, "docname": name}),
             )).map_err(|err| friendly_message(err.as_ref()))?;
-            if value_is_truthy(result.get("message"))
-                || result["message"].as_str().is_some_and(|name| !name.is_empty())
+            if value_is_truthy(Some(&result))
+                || result.as_str().is_some_and(|name| !name.is_empty())
             {
                 return Err("This document is already amended, you cannot ammend it again".to_owned());
             }

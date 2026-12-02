@@ -231,7 +231,7 @@ class NativeDriver:
         def matches():
             candidates[:] = [element for element in self.tree() if re.fullmatch(pattern, label(element))]
             return next((element for element in candidates
-                         if role is None or element.get("accessibleRole") == role), None)
+                         if role is None or (element.get("accessibleRole") or "").casefold() == role.casefold()), None)
 
         element = until(matches, timeout=timeout)
         if element is None:
@@ -282,11 +282,11 @@ class NativeDriver:
     def form_control(self, pattern, role):
         back = self.find("Back to list", "Button")
         cursor = {"x": back["absolutePosition"]["x"] + 200, "y": self.viewport[1] // 2}
-        for _ in range(14):
+        for attempt in range(14):
             try:
                 element = self.find(pattern, role, timeout=0)
             except ActionError:
-                delta = -420
+                delta = 10000 if attempt == 0 else -420
             else:
                 center = element["absolutePosition"]["y"] + element["size"]["height"] / 2
                 if 145 <= center <= self.viewport[1] - 20:
@@ -311,7 +311,10 @@ class NativeDriver:
         self.input(re.escape({"description": "Description"}[field]), value, body=True)
 
     def control_shown(self, label):
-        return any(element.get("accessibleLabel") == label for element in self.tree())
+        expected = {label}
+        if label in {"Submit", "Cancel", "Amend"}:
+            expected.add(label + " document")
+        return any(element.get("accessibleLabel") in expected for element in self.tree())
 
     def click_control(self, label, scope=None):
         if scope == "connection":

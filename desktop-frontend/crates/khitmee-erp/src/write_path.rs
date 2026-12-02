@@ -632,13 +632,13 @@ impl ErpClient {
         reference: &str,
         fields: &[&str],
     ) -> WriteResult<Value> {
-        let payload = self.post_method("frappe.client.validate_link_and_fetch", &json!({
-            "doctype": doctype,
-            "docname": name,
-            "reference_doctype": reference,
-            "fields_to_fetch": fields,
-        }))?;
-        Ok(payload.get("message").cloned().unwrap_or_default())
+        let fields = serde_json::to_string(fields)?;
+        self.post_form_method("frappe.client.validate_link_and_fetch", &[
+            ("doctype", doctype),
+            ("docname", name),
+            ("reference_doctype", reference),
+            ("fields_to_fetch", &fields),
+        ])
     }
 
     pub fn process_transaction_item(
@@ -934,6 +934,19 @@ mod tests {
             assert_eq!(Value::Object(args), json!({"doc":doc.to_string(),"action":action}));
             assert_eq!(response, saved);
         }
+    }
+
+    #[test]
+    fn validates_link_and_returns_the_unwrapped_fields() {
+        let expected = json!({"name":"Baby Care","description":"Catalog group"});
+        let (args, validated) = capture_form_post(
+            "frappe.client.validate_link_and_fetch",
+            json!({"message":expected}),
+            |client| client.validate_link_and_fetch("Item Group", "Baby Care", "Item", &["description"]),
+        );
+        assert_eq!(args["fields_to_fetch"], "[\"description\"]");
+        assert_eq!(args["reference_doctype"], "Item");
+        assert_eq!(validated, expected);
     }
 
     #[test]

@@ -4,6 +4,7 @@
   "steps": [
     "open_route /app/item/{document}",
     "route_is /app/item/{document}",
+    "click_control Inventory",
     {"action": "grid_action", "table": "barcodes", "label": "Barcodes", "operation": "add"},
     "feedback_shown Not Saved",
     {"action": "grid_action", "table": "barcodes", "label": "Barcodes", "operation": "open", "row": 1},
