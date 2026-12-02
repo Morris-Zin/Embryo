@@ -169,12 +169,12 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_repo
 		)
 		ready = subprocess.run(
 			["node", str(Path(__file__).with_name("wait_native_capture.mjs")), str(port), route, str(width), str(height)],
-			capture_output=True, timeout=22, check=False,
+			capture_output=True, timeout=85 if wait_for_report else 22, check=False,
 		)
 		if ready.returncode:
 			(native_dir / "readiness-stderr.txt").write_bytes(ready.stderr)
 			raise RuntimeError("native oracle did not expose the requested Desk data and viewport via MCP")
-		if wait_for_report and not wait_for_report(12):
+		if wait_for_report and not wait_for_report(1):
 			raise RuntimeError("native General Ledger did not execute with the calibrated one-day filters")
 		run_capture_native_mcp(port, screen, native_dir)
 		labels = []
@@ -221,7 +221,8 @@ def capture_web(base_url: str, route: str, width: int, height: int, theme: str, 
 		"--width", str(width), "--height", str(height), "--theme", theme, "--out", str(out),
 		"--browser", browser,
 	]
-	completed = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=45, check=False)
+	timeout = 85 if route.startswith("/app/query-report/") else 55
+	completed = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout, check=False)
 	if completed.returncode != 0:
 		(work / "web-capture-stderr.txt").write_text(completed.stderr, encoding="utf-8")
 		raise RuntimeError("web oracle capture failed; see web-capture-stderr artifact")

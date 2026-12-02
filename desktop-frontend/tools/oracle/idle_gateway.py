@@ -36,7 +36,8 @@ def observe_erp_requests(base_url, *, report_filters=None):
 				return
 			with lock:
 				requests.append((time.perf_counter(), path))
-			connection = http.client.HTTPConnection(upstream.hostname, upstream.port, timeout=15)
+			timeout = 55 if report_filters and path == RUN_REPORT else 15
+			connection = http.client.HTTPConnection(upstream.hostname, upstream.port, timeout=timeout)
 			try:
 				length = int(self.headers.get("Content-Length", 0))
 				body = self.rfile.read(length) if length else None

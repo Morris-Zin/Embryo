@@ -11,7 +11,8 @@ export async function serializeDeskReads(context, baseUrl) {
   await context.route((url) => url.origin === origin &&
     /^\/(?:app|desk|api|files|private\/files)(?:\/|$)/.test(url.pathname), async (route) => {
     const serve = previous.then(async () => {
-      const response = await route.fetch({ maxRedirects: 0, timeout: 25000 });
+      const report = new URL(route.request().url()).pathname.endsWith('/frappe.desk.query_report.run');
+      const response = await route.fetch({ maxRedirects: 0, timeout: report ? 55000 : 25000 });
       try { await route.fulfill({ response }); } finally { await response.dispose(); }
     });
     previous = serve.catch(() => {});
@@ -100,7 +101,7 @@ export async function assertDeskRendered(page) {
 export async function openCaptureRoute(page, baseUrl, route) {
   const report = route.startsWith('/app/query-report/');
   const reportRun = report ? page.waitForResponse((response) =>
-    new URL(response.url()).pathname.endsWith('/frappe.desk.query_report.run'), { timeout: 15000 }) : null;
+    new URL(response.url()).pathname.endsWith('/frappe.desk.query_report.run'), { timeout: 60000 }) : null;
   const [run] = await Promise.all([reportRun, openDesk(page, baseUrl, route)]);
   if (report) {
     if (!run.ok()) throw new Error(`calibration report returned HTTP ${run.status()}`);

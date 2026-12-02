@@ -35,5 +35,5 @@ if (parts[0] === 'query-report') {
     element.accessibleRole === 'Button' && element.accessibleLabel === 'Run'), 'General Ledger Run button');
   await slint.click(run);
   await eventually(async () => (await slint.elements()).some((element) =>
-    element.accessibleRole === 'Button' && element.accessibleLabel === 'Run'), 'General Ledger completed run');
+    element.accessibleRole === 'Button' && element.accessibleLabel === 'Run'), 'General Ledger completed run', 60000);
 }

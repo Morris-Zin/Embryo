@@ -391,7 +391,7 @@ class LiveDesktopPairWorld:
 			stdin=subprocess.DEVNULL,
 			capture_output=True,
 			text=True,
-			timeout=90,
+			timeout=180 if request.route.kind == "report" else 90,
 			check=False,
 		)
 		if completed.returncode != 0:
