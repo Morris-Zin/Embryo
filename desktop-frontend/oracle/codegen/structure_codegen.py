@@ -589,7 +589,12 @@ def component_name(kind: str) -> str:
 
 
 def structural_kinds(inventory_fields, inventory_chrome) -> tuple[str, ...]:
-    return tuple(dict.fromkeys((*inventory_chrome, *inventory_fields)))
+    # Buttons and checkboxes rely on dynamic labels and browser pseudo-element
+    # chrome. Their pass-3 interactive renderers are already structurally
+    # faithful, so keep those implementations instead of freezing a captured
+    # label or losing native checkbox tick geometry.
+    simple = {"primary-button", "secondary-button", "ghost-button", "field-button", "check"}
+    return tuple(kind for kind in dict.fromkeys((*inventory_chrome, *inventory_fields)) if kind not in simple)
 
 
 def structure_components(specs: dict, inventory_fields, inventory_chrome) -> tuple[str, dict[str, str], tuple[str, ...]]:
