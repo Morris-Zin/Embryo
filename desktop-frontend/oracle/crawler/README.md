@@ -27,6 +27,8 @@ Use `--retry-unavailable form print` to fill coverage gaps for selected archetyp
 
 The default crawl is read-only. A UI deny-list and same-origin request allowlist constrain clicks and their RPCs. Desk assets load normally, while app and API requests are paced and explicit HTTP 429 responses trigger bounded retries. `--exercise-write` adds a Save probe on one disabled UOM with a unique `e2e-crawler-` name. It checks the outgoing Save payload, verifies the edit by REST readback, and verifies deletion during cleanup. Unknown RPCs remain blocked.
 
+Automatic query-report runs require a date span of at most 31 days. The crawler can still inspect the report controls when a default report query is blocked.
+
 - `corpus/` has one file per archetype, control type, and action. Each entry keeps aggregate counts and up to three distinct examples. Request bodies and query parameters retain argument types. Document identifiers, arbitrary UI text, and input values are omitted or replaced with placeholders.
 - `coverage.json` records attempted routes as well as counts for observed actions. A route marked unavailable did not render its expected view during the probe. It may require permissions, configuration, or a read RPC outside the allowlist.
 - `scenarios/` contains schema-1 tests for stable public routes and replayable sidebar transitions. The existing runner schema validates these files. Its CLI loads its own scenario directory, so replay from this directory requires a runner option for an input directory. Actions that require real record names or unmapped controls stay in the corpus.

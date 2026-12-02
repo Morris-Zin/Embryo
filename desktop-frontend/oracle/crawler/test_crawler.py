@@ -106,6 +106,16 @@ class SafetyTests(unittest.TestCase):
         self.assertEqual(route_example(["Form", "Item", "private name"], set()), "/app/item/{document}")
         self.assertEqual(route_example(["print", "Item", "private name"], set()), "/app/print/item/{document}")
 
+    def test_query_reports_need_a_bounded_range_on_the_shared_bench(self):
+        report = "/api/method/frappe.desk.query_report.run"
+        self.assertFalse(request_allowed("GET", report, {"filters": {}}, {}, "xhr"))
+        self.assertFalse(request_allowed("GET", report, {"filters": {
+            "from_date": "2026-01-01", "to_date": "2026-12-01",
+        }}, {}, "xhr"))
+        self.assertTrue(request_allowed("GET", report, {"filters": {
+            "from_date": "2026-12-01", "to_date": "2026-12-02",
+        }}, {}, "xhr"))
+
     def test_rate_limit_retries_with_backoff(self):
         class Response:
             def __init__(self, status, retry=""):

@@ -1,7 +1,7 @@
 """One Desk session, paced requests, and a fail-closed browser request policy."""
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
 import json
 from pathlib import Path
@@ -134,6 +134,8 @@ def request_allowed(method, path, query, body, resource_type):
         rpc = path.removeprefix(prefix)
         if rpc not in READ_METHODS:
             return False
+        if rpc == "frappe.desk.query_report.run" and not bounded_report({**query, **body}.get("filters")):
+            return False
         return all("cmd" not in args or args["cmd"] == rpc for args in (query, body))
     if "cmd" in query or "cmd" in body or method == "POST":
         return False
@@ -142,6 +144,18 @@ def request_allowed(method, path, query, body, resource_type):
     if resource_type == "document":
         return path in {"/app", "/desk", "/printview"} or path.startswith(("/app/", "/desk/"))
     return path.startswith("/assets/") and resource_type in {"script", "stylesheet", "image", "font", "media", "fetch", "xhr"}
+
+
+def bounded_report(filters):
+    # A single unbounded report can monopolize the shared backend despite pacing.
+    if not isinstance(filters, dict):
+        return False
+    try:
+        start = date.fromisoformat(filters["from_date"])
+        end = date.fromisoformat(filters["to_date"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return 0 <= (end - start).days <= 31
 
 
 def argument_types(values):
