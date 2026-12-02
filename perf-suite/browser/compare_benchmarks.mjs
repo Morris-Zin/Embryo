@@ -4,8 +4,9 @@ import { parseArgs } from "node:util";
 
 const comparableFields = [
   "schemaVersion", "target", "dataset", "catalogItems", "browserVersion", "host", "headless",
-  "trace", "repeat", "profiles", "scenarios", "lineCounts", "searchTerms", "sustainedCycles",
+  "trace", "repeat", "profiles", "scenarios", "lineCounts", "searchTerms", "sustainedCycles", "processResources",
 ];
+const browserProcessMetrics = new Set(["browserCpuSeconds", "maxSampledBrowserPssKiB", "postGcBrowserPssKiB"]);
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -28,8 +29,12 @@ function readBenchmark(file) {
 }
 
 function validateCoverage(data, file) {
-  const { profiles, scenarios, lineCounts, repeat } = data.meta;
+  const { profiles, scenarios, lineCounts, repeat, processResources } = data.meta;
   assert(Number.isSafeInteger(repeat) && repeat > 0, `Invalid repeat count: ${file}`);
+  if (processResources !== undefined) {
+    assert(scenarios.includes("sustained") && /^[a-f0-9]{64}$/.test(processResources?.accountingSha256 ?? ""),
+      `Invalid Chromium process resource metadata: ${file}`);
+  }
   const scenarioNames = scenarios.flatMap((scenario) => {
     if (scenario === "page-load") return ["page-load-cold", "page-load-warm"];
     if (scenario === "lines") return lineCounts.map((count) => `lines-${count}`);
@@ -47,6 +52,13 @@ function validateCoverage(data, file) {
   for (const result of data.results) {
     const id = JSON.stringify([result.profile, result.scenario, result.iteration]);
     assert(expected.delete(id), `Unexpected or duplicate sample ${id}: ${file}`);
+    if (processResources && result.scenario === "sustained") {
+      const { cpuSeconds, maxSampledPssKiB, postGcPssKiB } = result.data?.browserProcess ?? {};
+      const complete = Number.isFinite(cpuSeconds) && cpuSeconds >= 0 &&
+        Number.isFinite(postGcPssKiB) && postGcPssKiB > 0 &&
+        Number.isFinite(maxSampledPssKiB) && maxSampledPssKiB >= postGcPssKiB;
+      assert(complete, `Incomplete Chromium process resources for ${id}: ${file}`);
+    }
   }
   assert(expected.size === 0, `Missing samples: ${file}`);
 }
@@ -80,6 +92,9 @@ function project(result) {
     longestTaskMs: probe.longestTaskMs,
     heapGrowthBytes: data.postGcGrowthBytes ?? data.heapGrowthBytes,
     maxSampledHeapBytes: data.maxSampledHeapBytes,
+    browserCpuSeconds: data.browserProcess?.cpuSeconds,
+    maxSampledBrowserPssKiB: data.browserProcess?.maxSampledPssKiB,
+    postGcBrowserPssKiB: data.browserProcess?.postGcPssKiB,
   };
 }
 
@@ -143,7 +158,12 @@ try {
   if (values.gate) {
     assert(before.meta.schemaVersion === 2 && before.meta.trace === "off", "Gate requires complete timing runs with --trace off");
     assert(before.meta.dataset != null, "Gate requires a fixture dataset or explicit live --dataset-id");
-    checks = judge(rows, JSON.parse(fs.readFileSync(values.gate, "utf8")));
+    const criteria = JSON.parse(fs.readFileSync(values.gate, "utf8"));
+    if (before.meta.processResources) {
+      assert(criteria.checks?.every(({ metric }) => browserProcessMetrics.has(metric)),
+        "Use uninstrumented runs for timing and other resource gates");
+    }
+    checks = judge(rows, criteria);
   }
   console.log(JSON.stringify({ before: beforePath, after: afterPath, rows, checks }, null, 2));
   if (checks?.some((check) => !check.pass)) process.exitCode = 1;
