@@ -59,6 +59,7 @@ class PackagingTests(unittest.TestCase):
         rc_text = RC_PATH.read_text(encoding="utf-8")
         self.assertIn('1 ICON "khitmee.ico"', rc_text)
         self.assertIn('1 24 "khitmee-desktop.manifest"', rc_text)
+        self.assertNotIn("VERSIONINFO", rc_text, "VERSIONINFO must be generated dynamically by build.rs")
         self.assertNotIn("#include", rc_text, "RC script must be self-contained without SDK headers")
 
         rc_exe = shutil.which("rc.exe")
@@ -97,6 +98,23 @@ class PackagingTests(unittest.TestCase):
         # Ensure no third-party build-dependencies are referenced
         for forbidden in ("winres::", "embed_resource::", "winresource::"):
             self.assertNotIn(forbidden, text)
+
+    def test_build_rs_generates_windows_version_resource_from_cargo_and_git(self) -> None:
+        text = BUILD_RS.read_text(encoding="utf-8")
+        for token in (
+            "render_version_resource",
+            "khitmee-version.rc",
+            "CARGO_PKG_VERSION",
+            "KHITMEE_GIT_SHA",
+            "rev-parse",
+            "symbolic-full-name",
+            "version_parts",
+            'VALUE "ProductName", "Khitmee Desktop"',
+            'VALUE "GitCommit", "{git_sha}"',
+            'VALUE "BuildMetadata", "git-commit={git_sha}"',
+        ):
+            self.assertIn(token, text)
+        self.assertNotIn("FILEVERSION 0,1,0,0", text, "version must not be hard-coded")
 
     def test_launcher_is_credential_free_and_env_is_optional_automation_only(self) -> None:
         self.assertTrue(LAUNCHER_PATH.is_file(), f"Missing launcher template: {LAUNCHER_PATH}")
