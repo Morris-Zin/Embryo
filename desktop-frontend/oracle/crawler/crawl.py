@@ -276,13 +276,14 @@ def main():
             page.add_init_script(path=ROOT / "inspect.js")
             page.goto("/app", wait_until="domcontentloaded", timeout=25000)
             page.wait_for_function("Boolean(window.frappe?.set_route && window.frappe?.get_route?.())", timeout=25000)
-            corpus = Corpus.read(ROOT) if args.retry_unavailable else Corpus()
+            corpus = Corpus.read(ROOT) if args.retry_unavailable or args.fixtures_only else Corpus()
             if args.fixtures_only:
                 sample, targets = [], []
             else:
                 sample, targets = plan(
                     oracle, args.sample_size, args.related_per_doctype,
-                    sample=corpus.sample if args.retry_unavailable and corpus.sample else None,
+                    sample=(corpus.sample if args.retry_unavailable and len(corpus.sample) >= args.sample_size
+                            else None),
                 )
                 corpus.sample = list(sample)
                 print("Sample: " + ", ".join(sample), flush=True)
