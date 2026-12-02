@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "e2e"))
 from run import (Bench, Credentials, PACKAGE, SCENARIO_DIRS, VIEWPORT, WebSession,
                  check_step, dom_delta, scenario_archetype, scenario_needs_fixture,
                  storage_state_from_bench)
+from drivers import canonical_route
 from scenario import interpolate, load_scenarios
 from visual import capture_header, compare
 
@@ -26,6 +27,7 @@ LOGIN = "/api/method/login"
 SESSION_USER = "/api/method/frappe.auth.get_logged_user"
 FEEDBACK = {"Not Saved", "Saved", "Assigned", "Comment added", "Tag added"}
 SAFE_HEADERS = {"content-type", "location", "content-language"}
+DESK_PAGES = {"/app/desktop", "/app/modules", "/app/user-profile"}
 
 
 class RecordingBench(Bench):
@@ -104,7 +106,7 @@ class Traffic:
             row["failure"] = "browser request failed"
             self.last_change = time.monotonic()
 
-    def settle(self, timeout=12):
+    def settle(self, timeout=25):
         deadline = time.monotonic() + timeout
         while any(not urlsplit(request.url).path.startswith("/socket.io/") for request in self.pending) or (
             time.monotonic() - self.last_change < 0.18
@@ -170,6 +172,20 @@ def bootstrap_rows(bench, store, secrets):
     return rows
 
 
+def perform_action(driver, step):
+    action = step["action"]
+    route = step.get("route", "")
+    if action == "open_route" and canonical_route(route) in DESK_PAGES:
+        # Standalone Desk pages render without the toolbar used by the E2E
+        # driver's general route readiness check.
+        response = driver.page.goto(route, wait_until="domcontentloaded", timeout=20000)
+        if response is not None and not response.ok:
+            raise RuntimeError(f"Desk page navigation returned HTTP {response.status}")
+        driver.page.wait_for_function("Boolean(window.frappe?.get_route?.()?.length)", timeout=10000)
+    else:
+        getattr(driver, action)(**{key: value for key, value in step.items() if key != "action"})
+
+
 def record_scenario(web, bench, credentials, scenario, oracle, store, bootstrap, secrets):
     # Stable fixture strings make tapes comparable across refreshes. Bench.fixture
     # checks that the item is absent before taking ownership.
@@ -197,7 +213,7 @@ def record_scenario(web, bench, credentials, scenario, oracle, store, bootstrap,
             step = interpolate(raw, context)
             if "action" in step:
                 before = driver.dom_snapshot()
-                getattr(driver, step["action"])(**{key: value for key, value in step.items() if key != "action"})
+                perform_action(driver, step)
                 traffic.settle()
                 state["dom_delta"] = dom_delta(before, driver.dom_snapshot())
             elif step["assert"] != "ssim_vs_web":
