@@ -1,7 +1,7 @@
 // Khitmee Desktop native Frappe rendering engine.
 #![allow(dead_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::{Display, Formatter};
 
 /// Canonical route mapping for `AppWindow.current-screen`.
@@ -572,21 +572,60 @@ impl Route {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ListViewState {
+    pub search: String,
+    pub filters: HashMap<String, String>,
+    pub route_filters: Option<Vec<serde_json::Value>>,
+    pub sort_field: String,
+    pub sort_ascending: bool,
+    pub page_size: usize,
+    pub limit: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum RouteViewState {
+    #[default]
+    None,
+    List(ListViewState),
+    Form { tab: usize },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct HistoryEntry {
+    route: Route,
+    view: RouteViewState,
+}
+
+impl HistoryEntry {
+    fn new(route: Route) -> Self {
+        Self { route, view: RouteViewState::None }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Router {
-    history: Vec<Route>,
+    history: Vec<HistoryEntry>,
     cursor: usize,
 }
 
 impl Router {
     pub fn new(initial: Route) -> Self {
         Self {
-            history: vec![initial],
+            history: vec![HistoryEntry::new(initial)],
             cursor: 0,
         }
     }
 
     pub fn current(&self) -> &Route {
-        &self.history[self.cursor]
+        &self.history[self.cursor].route
+    }
+
+    pub(crate) fn current_view(&self) -> &RouteViewState {
+        &self.history[self.cursor].view
+    }
+
+    pub(crate) fn snapshot_current(&mut self, view: RouteViewState) {
+        self.history[self.cursor].view = view;
     }
 
     pub fn navigate(&mut self, route: Route) -> &Route {
@@ -594,7 +633,7 @@ impl Router {
             return self.current();
         }
         self.history.truncate(self.cursor + 1);
-        self.history.push(route);
+        self.history.push(HistoryEntry::new(route));
         self.cursor += 1;
         self.current()
     }
@@ -625,8 +664,8 @@ impl Router {
         self.cursor + 1 < self.history.len()
     }
 
-    pub fn history(&self) -> &[Route] {
-        &self.history
+    pub fn history(&self) -> impl ExactSizeIterator<Item = &Route> {
+        self.history.iter().map(|entry| &entry.route)
     }
 
     pub fn alt_arrow(&mut self, alt: bool, right: bool) -> Option<&Route> {
@@ -970,6 +1009,34 @@ mod tests {
             })
         );
         assert_eq!(router.alt_arrow(true, true), Some(&list("Sales Invoice")));
+    }
+
+    #[test]
+    fn history_snapshots_are_per_visit_and_drop_with_forward_entries() {
+        let list_route = list("Sales Invoice");
+        let form = Route::Form { doctype: "Sales Invoice".into(), name: "SIN-1".into() };
+        let list_view = RouteViewState::List(ListViewState {
+            search: "SIN".into(),
+            filters: HashMap::from([("customer".into(), "Example".into())]),
+            route_filters: Some(vec![serde_json::json!(["Sales Invoice", "docstatus", "=", 1])]),
+            sort_field: "posting_date".into(),
+            sort_ascending: true,
+            page_size: 100,
+            limit: 200,
+        });
+        let mut router = Router::new(list_route.clone());
+        router.snapshot_current(list_view.clone());
+        router.navigate(form.clone());
+        router.snapshot_current(RouteViewState::Form { tab: 2 });
+        router.navigate(list_route.clone());
+        assert_eq!(router.current_view(), &RouteViewState::None);
+        assert_eq!(router.back(), Some(&form));
+        assert_eq!(router.current_view(), &RouteViewState::Form { tab: 2 });
+        assert_eq!(router.back(), Some(&list_route));
+        assert_eq!(router.current_view(), &list_view);
+        router.navigate(list("Item"));
+        assert_eq!(router.current_view(), &RouteViewState::None);
+        assert_eq!(router.forward(), None);
     }
 
     #[test]

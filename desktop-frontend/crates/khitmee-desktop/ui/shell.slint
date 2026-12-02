@@ -44,7 +44,8 @@ component WorkspaceBreadcrumb inherits Text {
     vertical-alignment: center;
     overflow: elide;
     horizontal-stretch: 0;
-    accessible-role: root.navigable ? AccessibleRole.button : AccessibleRole.text;
+    accessible-role: button;
+    accessible-enabled: root.navigable;
     accessible-label: root.text;
     crumb-touch := TouchArea {
         enabled: root.navigable;
@@ -310,6 +311,17 @@ export component AppShell inherits Rectangle {
         width: root.width - root.sidebar-width;
         height: 48px;
         background: Theme.surface;
+        TouchArea {
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    if event.button == PointerEventButton.back {
+                        root.navigate-back();
+                    } else if event.button == PointerEventButton.forward {
+                        root.navigate-forward();
+                    }
+                }
+            }
+        }
         Rectangle { x: 0px; y: 47px; width: parent.width; height: 1px; background: Theme.border; }
 
         ShellBarButton {
