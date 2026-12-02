@@ -436,13 +436,21 @@ impl ReportController {
         client: &ErpClient,
         request: ReportBuilderRequest,
     ) -> Result<(), String> {
+        self.configure_report_builder(request);
+        self.run_active_report(client, false)
+    }
+
+    pub fn configure_report_builder(&mut self, request: ReportBuilderRequest) {
         self.state.report_name = format!("{} Report", request.doctype);
         self.state.report_type = "Report Builder".to_owned();
         self.state.ref_doctype = request.doctype.clone();
         self.state.mode = ReportMode::ReportBuilder(request);
+        self.state.filters.clear();
+        self.state.result = None;
         self.state.sort_column = None;
         self.state.sort_ascending = true;
-        self.run_active_report(client, false)
+        self.state.error_message = None;
+        self.state.status_message = None;
     }
 
     /// Updates a text/date/link/select filter value by `fieldname`.

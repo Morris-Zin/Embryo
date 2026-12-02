@@ -565,7 +565,7 @@ impl Route {
 
     pub fn breadcrumb(&self) -> String {
         match self {
-            Self::List { doctype } => doctype.clone(),
+            Self::List { doctype } | Self::ListReport { doctype } => doctype.clone(),
             Self::Form { name, doctype } if name.is_empty() => doctype.clone(),
             Self::Form { name, .. } => name.clone(),
             Self::Kanban { board, .. } if !board.is_empty() => board.clone(),
