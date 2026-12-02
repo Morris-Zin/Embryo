@@ -36,7 +36,7 @@ def rate_for(payload, item_code='KM-00001'):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--base-url', default='http://127.0.0.1:18086')
+    parser.add_argument('--base-url', default='http://127.0.0.1:18087')
     parser.add_argument('--username', default='Administrator')
     parser.add_argument('--password', required=True)
     parser.add_argument('--output', required=True)

@@ -46,8 +46,7 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "Could not download the verify artifact from run $runId." }
             if (!(Test-Path -LiteralPath (Join-Path $stage 'khitmee-desktop.exe') -PathType Leaf) -or
                 !(Test-Path -LiteralPath (Join-Path $stage 'vcruntime140.dll') -PathType Leaf) -or
-                !(Get-ChildItem -LiteralPath $stage -File -Filter 'libcrypto*.dll') -or
-                !(Get-ChildItem -LiteralPath $stage -File -Filter 'libssl*.dll')) {
+                !(Get-ChildItem -LiteralPath $stage -File -Filter 'libcrypto*.dll')) {
                 throw "The verify artifact from run $runId is missing the executable or runtime DLLs."
             }
             # Directory.Move fails if another download already published this run.

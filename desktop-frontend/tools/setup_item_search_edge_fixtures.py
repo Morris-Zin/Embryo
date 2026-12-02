@@ -6,7 +6,7 @@ import os
 import urllib.parse
 import urllib.request
 
-base = os.environ.get("ERPNEXT_BASE_URL", "http://127.0.0.1:18086").rstrip("/")
+base = os.environ.get("ERPNEXT_BASE_URL", "http://127.0.0.1:18087").rstrip("/")
 password = os.environ.get("ERPNEXT_PASSWORD") or os.environ.get("ADMIN_PASSWORD")
 if not password:
     raise SystemExit("ERPNEXT_PASSWORD is required")

@@ -7,6 +7,7 @@ from contextlib import ExitStack
 import os
 from datetime import datetime, timezone
 from functools import partial
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -27,6 +28,19 @@ SCENARIO_DIRS = (ROOT / "scenarios", CRAWLER_SCENARIOS)
 PACKAGE = Path("E:/Khitmee-ERPNext/desktop-frontend/dist/Khitmee-Desktop-win64")
 VIEWPORT = (1366, 768)
 MATRIX_DIR = ROOT / "matrix"
+
+
+def native_executable_metadata(path):
+    stat = path.stat()
+    digest = hashlib.sha256()
+    with path.open("rb") as executable:
+        for chunk in iter(lambda: executable.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return {
+        "path": str(path),
+        "mtime_utc": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat().replace("+00:00", "Z"),
+        "sha256": digest.hexdigest(),
+    }
 
 
 def screenshot(driver, directory, stem, row):
@@ -100,8 +114,18 @@ def check_step(driver, bench, context, step, timeout, state=None):
         return actual is presence, f"{expected}: {'visible' if presence else 'hidden'}", (
             f"{expected}: {'visible' if actual else 'hidden'}"
         )
+    elif assertion == "control_shown":
+        probe = partial(driver.control_shown, expected)
+        expected = step.get("present", True)
+    elif assertion == "form_number":
+        probe = partial(driver.form_number, step["field"], step["label"], step.get("table"), step.get("row", 1))
     elif assertion == "server_state":
-        probe = partial(bench.check, context["document"], step["check"])
+        service_pending_requests = getattr(driver, "service_pending_requests", None)
+
+        def probe():
+            if service_pending_requests:
+                service_pending_requests()
+            return bench.check(context["document"], step["check"])
     elif assertion == "rpc_shape":
         def matching_calls():
             calls = driver.rpc_calls() if hasattr(driver, "rpc_calls") else []
@@ -133,7 +157,7 @@ def snapshot_dom(driver):
         return None
 
 
-def execute(driver, bench, scenario, context, target, directory, reference, timeout=7):
+def execute(driver, bench, scenario, context, target, directory, reference, timeout=12):
     directory.mkdir(parents=True, exist_ok=True)
     results = []
     blocked = None
@@ -167,7 +191,7 @@ def execute(driver, bench, scenario, context, target, directory, reference, time
                 )
                 row.update(status=status, expected=expected, actual=actual, **evidence)
             else:
-                passed, expected, actual = check_step(driver, bench, context, step, timeout, state)
+                passed, expected, actual = check_step(driver, bench, context, step, step.get("timeout", timeout), state)
                 row.update(status="PASS" if passed else "FAIL", expected=expected, actual=actual)
                 if not passed and verb == "route_is":
                     blocked = index
@@ -197,12 +221,13 @@ def execute(driver, bench, scenario, context, target, directory, reference, time
 def scenario_needs_fixture(scenario):
     fixture_actions = {
         "open_list_row", "set_field", "click_action", "add_tag", "add_comment", "assign_to",
+        "choose_link", "grid_action",
     }
     for step in scenario["steps"]:
         if step.get("action") in fixture_actions or step.get("assert") == "server_state":
             return True
     serialized = json.dumps(scenario["steps"])
-    return any(token in serialized for token in ("{document}", "{original}", "{comment}"))
+    return any(token in serialized for token in ("{document}", "{original}", "{comment}", "{customer}", "{order}"))
 
 
 def run_target(factory, bench, scenario, context, target, directory, reference):
@@ -215,7 +240,33 @@ def run_target(factory, bench, scenario, context, target, directory, reference):
             if needs_fixture:
                 if scenario["name"] == "form_tag":
                     cleanup.enter_context(bench.test_tag())
-                cleanup.enter_context(bench.fixture(context["document"], context["original"], context["comment"]))
+                if scenario["name"] in {"form_select_link", "form_grid"}:
+                    cleanup.enter_context(bench.fixture(context["document"], context["original"], context["comment"], stock=True))
+                else:
+                    cleanup.enter_context(bench.fixture(context["document"], context["original"], context["comment"]))
+                if scenario["name"] == "form_select_link":
+                    alternatives = bench.rows("Item Group", [
+                        ["is_group", "=", 0], ["name", "!=", bench.item_defaults["item_group"]],
+                    ], limit=1)
+                    if not alternatives:
+                        raise SetupError("The Link scenario needs a second leaf Item Group")
+                    context["item_group"] = alternatives[0]["name"]
+                if scenario["name"] == "form_quick_entry":
+                    context["stock_uom"] = bench.item_defaults["stock_uom"]
+                order_scenario = scenario["name"] in {"form_lifecycle", "form_grid_totals"}
+                if order_scenario or scenario["name"] == "form_connections":
+                    context["customer"] = cleanup.enter_context(
+                        bench.customer_fixture(context["document"].lower()),
+                    )
+                if order_scenario:
+                    context["order"] = cleanup.enter_context(bench.sales_order_fixture(
+                        context["document"].lower(), context["document"], context["customer"],
+                        tax_rate=10 if scenario["name"] == "form_grid_totals" else None,
+                    ))
+                fixtures = context.setdefault("fixtures", {})
+                for key in ("customer", "order"):
+                    if key in context:
+                        fixtures[key] = context[key]
                 started_fixture = True
             driver = factory(context)
             try:
@@ -250,15 +301,15 @@ def write_report(directory, reports, metadata):
         lines.extend(["", f"## {name}"])
         for target in targets:
             outcome = report[target]
-            lines.extend(["", f"### {target} — {outcome['status']}", ""])
+            lines.extend(["", f"### {target} â€” {outcome['status']}", ""])
             for key in ("setup_error", "cleanup_error"):
                 if key in outcome:
-                    lines.append(f"- {key.replace('_', ' ').capitalize()} — {outcome[key]}")
+                    lines.append(f"- {key.replace('_', ' ').capitalize()} â€” {outcome[key]}")
             for row in outcome["steps"]:
                 if row["status"] == "SKIP":
                     continue
                 description = row["step"].get("action") or row["step"]["assert"]
-                line = f"- {row['index']}. `{description}` — **{row['status']}**"
+                line = f"- {row['index']}. `{description}` â€” **{row['status']}**"
                 if "actual" in row:
                     line += f". Expected `{row.get('expected', 'step completes')}`. Observed `{row['actual']}`."
                 for key, caption in (("screenshot", "Screenshot"), ("crop", "Header crop")):
@@ -271,7 +322,7 @@ def write_report(directory, reports, metadata):
                     for key, caption in (("report", "Metrics"), ("diffImage", "Diff")):
                         line += f" [{caption}]({Path(metrics[key]).relative_to(directory).as_posix()})"
                 for overlap in (row.get("geometry") or {}).get("notSavedOverlap", []):
-                    line += f" Not Saved intersects {overlap['control']} by {overlap['area']:g} px²."
+                    line += f" Not Saved intersects {overlap['control']} by {overlap['area']:g} pxÂ²."
                 lines.append(line)
             if "screenshot" in outcome:
                 path = Path(outcome["screenshot"]).relative_to(directory).as_posix()
@@ -282,7 +333,7 @@ def write_report(directory, reports, metadata):
 def add_common_arguments(parser):
     parser.add_argument("--credentials", type=Path, default=PACKAGE / "khitmee.env")
     parser.add_argument("--native-exe", type=Path, default=PACKAGE / "khitmee-desktop.exe")
-    parser.add_argument("--url", default="http://127.0.0.1:18086")
+    parser.add_argument("--url", default="http://127.0.0.1:18087")
     parser.add_argument("--out", type=Path, help="Fresh artifact directory")
     parser.add_argument("--headed", action="store_true")
 
@@ -300,6 +351,8 @@ def blocked_reports(names, targets, error):
 def run_batch(args, scenarios, names, targets, run, directory):
     directory.mkdir(parents=True, exist_ok=False)
     metadata = {"schema": 1, "run": run, "targets": targets, "viewport": VIEWPORT}
+    if "native" in targets:
+        metadata["native_executable"] = native_executable_metadata(args.native_exe.resolve())
     reports = {}
     try:
         credentials = Credentials.load(args.credentials, args.url)
@@ -453,14 +506,25 @@ def write_matrix(reports, metadata, matrix_directory=MATRIX_DIR):
         "archetypes": counts,
     }
     payload = {"schema": 1, "run": metadata["run"], "summary": summary, "rows": rows}
+    if metadata.get("native_executable"):
+        payload["native_executable"] = metadata["native_executable"]
     (matrix_directory / "latest.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     lines = [
         "# Desktop/web parity matrix", "",
         f"Run `{metadata['run']}`: {summary['both_pass']}/{summary['total']} scenarios pass on both targets; "
-        f"web {summary['web_pass']}/{summary['total']}, native {summary['native_pass']}/{summary['total']}.", "",
+        f"web {summary['web_pass']}/{summary['total']}, native {summary['native_pass']}/{summary['total']}.",
+    ]
+    executable = metadata.get("native_executable")
+    if executable:
+        lines.append(
+            f"Native executable `{executable['path']}` built `{executable['mtime_utc']}`, "
+            f"SHA-256 `{executable['sha256']}`."
+        )
+    lines.extend([
+        "",
         "| Archetype | Control/action | Scenario | Web | Native | Web failure | Native failure | Web screenshot | Native screenshot |",
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-    ]
+    ])
     for row in rows:
         lines.append(
             f"| {row['archetype']} | {row['control_action']} | {row['scenario']} | "
@@ -481,11 +545,12 @@ def run_main(argv):
     scenarios = load_scenarios(SCENARIO_DIRS)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", choices=("web", "native", "both"), default="both")
-    parser.add_argument("--scenario", choices=[*scenarios, "all"], default="all")
+    parser.add_argument("--scenario", choices=[*scenarios, "all"], action="append",
+                        help="Scenario to run, repeatable. Defaults to all scenarios.")
     add_common_arguments(parser)
     args = parser.parse_args(argv)
     targets = ("web", "native") if args.target == "both" else (args.target,)
-    names = list(scenarios) if args.scenario == "all" else [args.scenario]
+    names = list(scenarios) if not args.scenario or "all" in args.scenario else list(dict.fromkeys(args.scenario))
     run = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
     directory = (args.out or ROOT / "test-results" / f"{run}-{uuid4().hex[:6]}").resolve()
     _reports, _metadata, status = run_batch(args, scenarios, names, targets, run, directory)

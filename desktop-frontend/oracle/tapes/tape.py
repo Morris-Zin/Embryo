@@ -1,0 +1,180 @@
+"""Shared Oracle Tape request keys, redaction, and content-addressed storage."""
+
+import hashlib
+import json
+from pathlib import Path
+import re
+from tempfile import NamedTemporaryFile
+from urllib.parse import parse_qsl, quote, unquote, urlsplit
+import zlib
+
+SCHEMA = 1
+REDACTED = "[redacted]"
+SECRET_NAMES = {
+    "authorization", "proxyauthorization", "cookie", "cookies", "setcookie",
+    "sid", "sessionid", "sessiontoken", "csrftoken", "xfrappecsrftoken", "xcsrftoken",
+    "pwd", "password", "newpassword", "oldpassword", "apikey", "apisecret",
+    "accesstoken", "refreshtoken", "clientsecret", "secretkey", "encryptionkey",
+}
+SECRET_FIELD = re.compile(
+    r"""(?i)((?:["']?(?:csrf[_-]?token|session[_-]?(?:id|token)|sid|pwd|password|api[_-]?(?:key|secret)|"""
+    r"""(?:access|refresh)[_-]?token|client[_-]?secret|encryption[_-]?key)["']?)\s*[:=]\s*)(["'])(.*?)(\2)"""
+)
+
+
+def canonical_json(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def is_secret(key):
+    return re.sub(r"[^a-z0-9]", "", key.lower()) in SECRET_NAMES
+
+
+def redact_text(value, secrets=()):
+    for secret in secrets:
+        if secret and secret in value:
+            value = value.replace(secret, REDACTED)
+    return SECRET_FIELD.sub(lambda match: match[1] + match[2] + REDACTED + match[4], value)
+
+
+def redact(value, secrets=()):
+    if isinstance(value, dict):
+        return {key: REDACTED if is_secret(key) else redact(item, secrets) for key, item in value.items()}
+    if isinstance(value, list):
+        return [redact(item, secrets) for item in value]
+    if isinstance(value, str):
+        return redact_text(value, secrets)
+    return value
+
+
+def normalize_argument(value):
+    if isinstance(value, str) and value[:1] in ("{", "["):
+        try:
+            return json.loads(value)
+        except ValueError:
+            pass
+    # Form fields, query parameters, and JSON scalar arguments share wire values.
+    if value is None or isinstance(value, (bool, int, float)):
+        return canonical_json(value).decode()
+    return value
+
+
+def argument_pairs(pairs):
+    values = {}
+    repeated = set()
+    for key, value in pairs:
+        if key in repeated:
+            values[key].append(value)
+        elif key in values:
+            repeated.add(key)
+            values[key] = [values[key], value]
+        else:
+            values[key] = value
+    return values
+
+
+def request_key(method, url, body=b"", content_type="", secrets=()):
+    parsed = urlsplit(url)
+    path = "/".join(quote(unquote(segment), safe=":@!$&'()*+,;=-._~") for segment in parsed.path.split("/"))
+    query = argument_pairs(parse_qsl(parsed.query, keep_blank_values=True))
+    cache_buster = query.get("_")
+    if isinstance(cache_buster, str) and cache_buster.isdigit():
+        query.pop("_")
+    args = {}
+    if body:
+        if "json" in content_type:
+            try:
+                data = json.loads(body)
+                args = data if isinstance(data, dict) else {"$body": data}
+            except ValueError:
+                args = {"$raw": digest(body)}
+        elif "application/x-www-form-urlencoded" in content_type:
+            args = argument_pairs(parse_qsl(body.decode("utf-8", "replace"), keep_blank_values=True))
+        else:
+            args = {"$raw": digest(body)}
+    query = {key: normalize_argument(value) for key, value in query.items()}
+    args = {key: normalize_argument(value) for key, value in args.items()}
+    # Preserve conflicting inputs instead of choosing which value Frappe would use.
+    conflict = {key: {"$query": query[key], "$body": args[key]}
+                for key in query.keys() & args.keys() if query[key] != args[key]}
+    normalized = {**query, **args, **conflict}
+    if parsed.path.startswith("/api/method/") and normalized.get("cmd") == unquote(parsed.path[12:]):
+        del normalized["cmd"]
+    return redact({
+        "method": method.upper(), "path": path or "/", "args": normalized,
+    }, secrets)
+
+
+def response_body(body, content_type, secrets=()):
+    if "json" in content_type:
+        try:
+            return canonical_json(redact(json.loads(body), secrets))
+        except ValueError:
+            pass
+    if content_type.startswith("text/") or any(kind in content_type for kind in ("javascript", "json", "xml")):
+        return redact_text(body.decode("utf-8", "replace"), secrets).encode()
+    # Remove literal session material even in unknown content types.
+    for secret in secrets:
+        if secret:
+            body = body.replace(secret.encode(), REDACTED.encode())
+    return body
+
+
+def atomic_write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        stream.write(data)
+    try:
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+class Store:
+    def __init__(self, root):
+        self.root = Path(root)
+
+    def put(self, kind, data):
+        identifier = digest(data)
+        path = self.path(kind, identifier)
+        if not path.exists():
+            atomic_write(path, zlib.compress(data) if kind == "http" else data)
+        return identifier
+
+    def path(self, kind, identifier):
+        if not re.fullmatch(r"[0-9a-f]{64}", identifier):
+            raise ValueError("Invalid tape content digest")
+        directory, extension = {"http": ("http", "z"), "png": ("images", "png"),
+                                "tape": ("tapes", "json")}[kind]
+        return self.root / directory / f"{identifier}.{extension}"
+
+    def read(self, kind, identifier):
+        data = self.path(kind, identifier).read_bytes()
+        if kind == "http":
+            data = zlib.decompress(data)
+        if digest(data) != identifier:
+            raise ValueError(f"Corrupt tape {kind} object {identifier}")
+        return data
+
+    def write_manifest(self, oracle, scenarios, failures):
+        manifest = {"schema": SCHEMA, "oracle": oracle, "oracle_key": digest(canonical_json(oracle)),
+                    "scenarios": scenarios, "failures": failures}
+        atomic_write(self.root / "manifest.json", canonical_json(manifest) + b"\n")
+        return manifest
+
+    def manifest(self):
+        manifest = json.loads((self.root / "manifest.json").read_bytes())
+        if manifest["schema"] != SCHEMA or manifest["oracle_key"] != digest(canonical_json(manifest["oracle"])):
+            raise ValueError("Unsupported or corrupt Oracle Tape manifest")
+        return manifest
+
+    def tape(self, identifier):
+        tape = json.loads(self.read("tape", identifier))
+        if tape["schema"] != SCHEMA:
+            raise ValueError("Unsupported Oracle Tape schema")
+        return tape

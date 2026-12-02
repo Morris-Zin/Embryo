@@ -16,6 +16,7 @@ pub enum WriteMode {
 pub enum ConfirmActionKind {
     Delete,
     Cancel,
+    Submit,
     Amend,
 }
 
@@ -24,6 +25,7 @@ impl ConfirmActionKind {
         match self {
             Self::Delete => "delete",
             Self::Cancel => "cancel",
+            Self::Submit => "submit",
             Self::Amend => "amend",
         }
     }
@@ -32,6 +34,7 @@ impl ConfirmActionKind {
         match raw.trim().to_ascii_lowercase().as_str() {
             "delete" => Some(Self::Delete),
             "cancel" => Some(Self::Cancel),
+            "submit" => Some(Self::Submit),
             "amend" => Some(Self::Amend),
             _ => None,
         }
@@ -40,16 +43,22 @@ impl ConfirmActionKind {
     pub fn dialog_copy(self, doctype: &str, docname: &str) -> (String, String, String, bool) {
         match self {
             Self::Delete => (
-                format!("Delete {doctype}"),
-                format!("Permanently delete {doctype} {docname}? This action cannot be undone."),
+                "Confirm".to_owned(),
+                format!("Permanently delete {docname}?"),
                 "Delete".to_owned(),
                 true,
             ),
             Self::Cancel => (
-                format!("Cancel {doctype}"),
-                format!("Permanently cancel {doctype} {docname}?"),
-                "Cancel Doc".to_owned(),
+                "Confirm".to_owned(),
+                format!("Permanently Cancel {docname}?"),
+                "Yes".to_owned(),
                 true,
+            ),
+            Self::Submit => (
+                "Confirm".to_owned(),
+                format!("Permanently Submit {docname}?"),
+                "Yes".to_owned(),
+                false,
             ),
             Self::Amend => (
                 format!("Amend {doctype}"),
@@ -122,6 +131,7 @@ pub struct LinkAutocompleteState {
     pub options: Vec<LinkSearchOption>,
     pub selected_index: usize,
     pub loading: bool,
+    pub generation: u64,
 }
 
 impl LinkAutocompleteState {
@@ -132,12 +142,14 @@ impl LinkAutocompleteState {
         target_doctype: &str,
         initial_query: &str,
     ) {
+        self.generation = self.generation.wrapping_add(1);
         self.open = true;
         self.field_key = field_key.to_owned();
         self.field_label = field_label.to_owned();
         self.target_doctype = target_doctype.to_owned();
         self.query = initial_query.to_owned();
         self.selected_index = 0;
+        self.options.clear();
         self.loading = true;
     }
 
@@ -183,6 +195,7 @@ pub struct QuickEntryState {
     pub draft_doc: Value,
     pub error_message: String,
     pub busy: bool,
+    pub link_source: Option<String>,
 }
 
 impl QuickEntryState {
@@ -270,6 +283,7 @@ impl QuickEntryState {
             return false;
         }
         self.open = true;
+        self.link_source = None;
         self.doctype = doctype.to_owned();
         self.fields = fields;
         self.draft_doc = draft;
@@ -322,6 +336,7 @@ impl QuickEntryState {
 
     pub fn close(&mut self) {
         self.open = false;
+        self.link_source = None;
         self.busy = false;
         self.error_message.clear();
     }

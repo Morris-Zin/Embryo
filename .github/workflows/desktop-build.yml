@@ -76,17 +76,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Desktop build failed.' }
           ./packaging/build-portable-zip.ps1 -SkipBuild -Profile $env:DESKTOP_PROFILE
 
-      - name: Stage the Visual C++ runtime
-        run: |
-          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if ($LASTEXITCODE -ne 0 -or !$vs) { throw 'Could not locate Visual Studio.' }
-          $runtime = Get-ChildItem -Path (Join-Path $vs 'VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT\vcruntime140.dll') -File |
-            Sort-Object { [version]$_.Directory.Parent.Parent.Name } -Descending | Select-Object -First 1
-          if (!$runtime) { throw 'The Visual C++ redistributable DLLs are missing.' }
-          Get-ChildItem -LiteralPath $runtime.Directory.FullName -Filter '*.dll' -File |
-            Copy-Item -Destination 'dist/Khitmee-Desktop-win64/'
-
       - name: Upload desktop executable and runtime DLLs
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

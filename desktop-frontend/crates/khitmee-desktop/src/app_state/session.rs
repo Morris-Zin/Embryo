@@ -358,7 +358,7 @@ mod tests {
 
     fn stored_session() -> StoredSession {
         StoredSession::new(
-            "http://127.0.0.1:18086/",
+            "http://127.0.0.1:18087/",
             "Administrator",
             "test-sid",
             Some("Administrator".to_owned()),
@@ -392,7 +392,7 @@ mod tests {
     #[test]
     fn automation_credentials_win_over_stored_session() {
         let env = EnvAuthConfig {
-            server_url: Some("http://127.0.0.1:18086".to_owned()),
+            server_url: Some("http://127.0.0.1:18087".to_owned()),
             username: Some("Administrator".to_owned()),
             has_password: true,
         };
@@ -416,14 +416,14 @@ mod tests {
     #[test]
     fn login_is_shown_when_neither_env_nor_session_exists() {
         let env = EnvAuthConfig {
-            server_url: Some("http://127.0.0.1:18086".to_owned()),
+            server_url: Some("http://127.0.0.1:18087".to_owned()),
             username: Some("Administrator".to_owned()),
             has_password: false,
         };
         assert_eq!(
             decide_startup_auth(&env, None, "/app/sales-invoice"),
             StartupAuthDecision::ShowLogin {
-                server_url: "http://127.0.0.1:18086".to_owned(),
+                server_url: "http://127.0.0.1:18087".to_owned(),
                 username: "Administrator".to_owned(),
                 redirect_to: "/app/sales-invoice".to_owned(),
             }
@@ -466,7 +466,7 @@ mod tests {
                 "/app/sales-invoice/ACC-SINV-1"
             ),
             PostValidationDecision::ShowLoginPrefilled {
-                server_url: "http://127.0.0.1:18086".to_owned(),
+                server_url: "http://127.0.0.1:18087".to_owned(),
                 username: "Administrator".to_owned(),
                 redirect_to: "/app/sales-invoice/ACC-SINV-1".to_owned(),
             }
@@ -501,7 +501,7 @@ mod tests {
                 "/app"
             ),
             PostValidationDecision::ShowOfflineRetry {
-                server_url: "http://127.0.0.1:18086".to_owned(),
+                server_url: "http://127.0.0.1:18087".to_owned(),
                 message: "connection refused".to_owned(),
             }
         );

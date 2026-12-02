@@ -86,6 +86,8 @@ export struct FrappeField {
     value: string,
     fieldtype: string,
     link-doctype: string,
+    select-options: [string],
+    select-index: int,
     x: length,
     y: length,
     width: length,
@@ -144,6 +146,9 @@ export struct FrappeHeatmapMonth {
 
 export struct FrappeDashboardLink {
     text: string,
+    target: string,
+    filter-field: string,
+    report: bool,
     x: length,
     y: length,
     width: length,
@@ -152,6 +157,8 @@ export struct FrappeDashboardLink {
 }
 
 export struct FrappeChildTable {
+    key: string,
+    label: string,
     title: string,
     description: string,
     desc-height: length,
@@ -163,6 +170,7 @@ export struct FrappeChildTable {
     width: length,
     height: length,
     empty: bool,
+    selected-count: int,
 }
 
 export struct FrappeChildColumn {
@@ -175,11 +183,23 @@ export struct FrappeChildColumn {
 }
 
 export struct FrappeChildRow {
+    table-key: string,
+    table-title: string,
     row-index: int,
+    x: length,
     y: length,
+    width: length,
+    reorderable: bool,
+    selectable: bool,
+    selected: bool,
 }
 
 export struct FrappeChildCell {
+    table-key: string,
+    field-key: string,
+    label: string,
+    value: string,
+    editable: bool,
     row-index: int,
     x: length,
     y: length,

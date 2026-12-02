@@ -3,7 +3,7 @@
 
 mod desk_print;
 mod desk_services;
-mod desk_writes;
+pub(crate) mod desk_writes;
 
 use crate::frappe_core::{
     active_frappe_doctype, live_erp_client, refresh_frappe_form, refresh_frappe_tree,
@@ -449,6 +449,10 @@ pub(crate) fn navigate_route(
     if changed {
         app.set_shell_busy(false);
         desk.view_generation.bump();
+        desk.write.state.link_popup.dismiss();
+        desk.write.state.child_row_modal.close();
+        app.set_link_popup_open(false);
+        app.set_child_modal_open(false);
         snapshot_active_view(app, state, desk);
         clear_list_route_filters(state, desk);
         app.set_frappe_list_scroll_y(0.0);
@@ -1836,12 +1840,21 @@ pub fn sync_report_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
 }
 
 fn dialog_field_to_slint(spec: &DialogFieldSpec) -> FrappeDialogField {
+    let options: Vec<SharedString> = if spec.fieldtype == "Select" {
+        spec.options.split('\n').map(|option| option.trim().into()).collect()
+    } else {
+        Vec::new()
+    };
+    let select_index = options.iter().position(|option| option.as_str() == spec.value)
+        .map_or(-1, |index| index as i32);
     FrappeDialogField {
         key: spec.key.clone().into(),
         label: spec.label.clone().into(),
         value: spec.value.clone().into(),
         fieldtype: spec.fieldtype.clone().into(),
         options: spec.options.clone().into(),
+        select_options: slint_model(options),
+        select_index,
         required: spec.required,
         checked: spec.checked,
         read_only: spec.read_only,
@@ -2461,6 +2474,7 @@ pub fn bind_full_desk_callbacks(
     desk: &Rc<RefCell<FullDeskControllers>>,
 ) {
     desk_services::bind(app, state, desk);
+    desk_writes::bind_dashboard(app, state, desk);
     app.on_shell_navigate_back({
         let app = app.as_weak();
         let state = state.clone();
@@ -2635,24 +2649,41 @@ pub fn bind_full_desk_callbacks(
             let doctype = active_frappe_doctype(&state_ref).to_owned();
             let docname = state_ref.frappe_current_document.clone();
             match action.as_str() {
-                "Delete" => desk_ref.write.request_confirm(ConfirmActionKind::Delete, &doctype, &docname),
+                "Delete" => {
+                    desk_ref.write.request_confirm(ConfirmActionKind::Delete, &doctype, &docname);
+                    let title = state_ref.frappe_metadata.get(&doctype)
+                        .and_then(|payload| frappe_root_meta(payload, &doctype))
+                        .and_then(|meta| {
+                            let field = meta["title_field"].as_str()?;
+                            state_ref.frappe_current_document_payload.as_ref()?[field]
+                                .as_str().filter(|title| !title.is_empty())
+                        });
+                    if let Some(title) = title {
+                        desk_ref.write.state.confirm_dialog.message =
+                            format!("Permanently delete {title} ({docname})?");
+                    }
+                }
                 "Cancel" => desk_ref.write.request_confirm(ConfirmActionKind::Cancel, &doctype, &docname),
-                "Amend" => desk_ref.write.request_confirm(ConfirmActionKind::Amend, &doctype, &docname),
+                "Amend" => desk_writes::amend_form(&app, &state_ref, &desk_ref),
                 "Duplicate" => {
                     if let Some(document) = state_ref.frappe_current_document_payload.clone() {
-                        let meta = state_ref.frappe_metadata.get(&doctype).cloned();
+                        let meta = state_ref.frappe_metadata.get(&doctype)
+                            .and_then(|payload| frappe_root_meta(payload, &doctype));
                         let duplicate = desk_ref.write.prepare_duplicate_doc(&document, meta.as_ref());
-                        state_ref.frappe_current_document_payload = Some(duplicate);
-                        state_ref.frappe_current_document.clear();
-                        state_ref.frappe_form_dirty = true;
-                        refresh_frappe_form(&app, &mut state_ref, "");
-                        navigate_route(&app, &mut state_ref, &mut desk_ref, Route::NewForm { doctype });
+                        desk_writes::open_new_form(&app, &mut state_ref, &mut desk_ref, doctype, Some(duplicate));
                     }
                 }
                 "Print" => {
                     if !docname.is_empty() {
                         navigate_view_route(&app, &mut state_ref, &mut desk_ref,
                             Route::Print { doctype, name: docname, format: String::new() });
+                    }
+                }
+                "Reload" => desk_writes::reload_form(&app, &state_ref, &desk_ref),
+                "Copy to Clipboard" => {
+                    if let Some(document) = &state_ref.frappe_current_document_payload {
+                        app.invoke_copy_form_to_clipboard(document.to_string().into());
+                        show_alert("Copied to clipboard", "green");
                     }
                 }
                 _ => {}
@@ -3064,6 +3095,21 @@ pub fn bind_full_desk_callbacks(
     });
 
     // --- Shard 3: Write Path Dialogs & Collaboration ---
+    desk_writes::bind_grid(app, state, desk);
+    app.on_frappe_link_search({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |key, label, target, query| {
+            let mut state = state.borrow_mut();
+            let mut desk = desk.borrow_mut();
+            let reference = active_frappe_doctype(&state).to_owned();
+            if let Some(client) = active_client(&mut state, &desk) {
+                desk_writes::start_link_search(&app.unwrap(), &mut desk, client,
+                    key.as_str(), label.as_str(), target.as_str(), query.as_str(), reference);
+            }
+        }
+    });
     app.on_link_popup_query_edited({
         let app = app.as_weak();
         let state = state.clone();
@@ -3076,15 +3122,17 @@ pub fn bind_full_desk_callbacks(
                 let field_key = desk_ref.write.state.link_popup.field_key.clone();
                 let field_label = desk_ref.write.state.link_popup.field_label.clone();
                 let target_dt = desk_ref.write.state.link_popup.target_doctype.clone();
-                let _ = desk_ref.write.trigger_link_search(
-                    &client,
+                let reference = if desk_ref.write.state.quick_entry.open {
+                    desk_ref.write.state.quick_entry.doctype.clone()
+                } else { active_frappe_doctype(&state_ref).to_owned() };
+                desk_writes::start_link_search(
+                    &app, &mut desk_ref, client,
                     &field_key,
                     &field_label,
                     &target_dt,
                     query.as_str(),
-                    None,
+                    reference,
                 );
-                sync_write_dialogs_to_ui(&app, &desk_ref);
             }
         }
     });
@@ -3095,19 +3143,13 @@ pub fn bind_full_desk_callbacks(
         move |value| {
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
+            let target = desk_ref.write.state.link_popup.target_doctype.clone();
             if let Some((key, chosen)) = desk_ref.write.select_link_option(value.as_str()) {
-                if desk_ref.write.state.quick_entry.open {
-                    desk_ref.write.edit_quick_entry_field(&key, &chosen);
-                } else {
-                    let mut state_ref = state.borrow_mut();
-                    if let Some(document) = state_ref.frappe_current_document_payload.as_mut() {
-                        if let Some(object) = document.as_object_mut() {
-                            object.insert(key, serde_json::Value::String(chosen));
-                            state_ref.frappe_form_dirty = true;
-                            let document_name = state_ref.frappe_current_document.clone();
-                            refresh_frappe_form(&app, &mut state_ref, &document_name);
-                        }
-                    }
+                if desk_ref.write.state.child_row_modal.open {
+                    let mut state = state.borrow_mut();
+                    desk_writes::choose_child_link(&app, &mut state, &mut desk_ref, &key, &chosen);
+                } else if !desk_ref.write.state.quick_entry.open {
+                    desk_writes::choose_form_link(&app, &state.borrow(), &desk_ref, key, target, chosen);
                 }
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
@@ -3121,6 +3163,28 @@ pub fn bind_full_desk_callbacks(
             let mut desk_ref = desk.borrow_mut();
             desk_ref.write.dismiss_link_popup();
             sync_write_dialogs_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_link_popup_create_requested({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            let mut desk = desk.borrow_mut();
+            let popup = &desk.write.state.link_popup;
+            if !popup.open || desk.write.state.quick_entry.open
+                || desk.write.state.child_row_modal.open
+                || !frappe_boot_user_can(state.frappe_boot.as_ref(), "can_create", &popup.target_doctype)
+            {
+                return;
+            }
+            let doctype = popup.target_doctype.clone();
+            let field = popup.field_key.clone();
+            desk.write.dismiss_link_popup();
+            sync_write_dialogs_to_ui(&app, &desk);
+            desk_writes::open_entry(&app, &mut state, &mut desk, doctype, Some(field));
         }
     });
     app.on_quick_entry_field_edited({
@@ -3145,15 +3209,15 @@ pub fn bind_full_desk_callbacks(
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                let _ = desk_ref.write.trigger_link_search(
-                    &client,
+                let reference = desk_ref.write.state.quick_entry.doctype.clone();
+                desk_writes::start_link_search(
+                    &app, &mut desk_ref, client,
                     key.as_str(),
                     key.as_str(),
                     target_dt.as_str(),
                     "",
-                    None,
+                    reference,
                 );
-                sync_write_dialogs_to_ui(&app, &desk_ref);
             }
         }
     });
@@ -3171,17 +3235,9 @@ pub fn bind_full_desk_callbacks(
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             if let Some(draft) = desk_ref.write.promote_quick_entry_to_full_form() {
-                state_ref.frappe_current_document_payload = Some(draft);
-                state_ref.frappe_form_dirty = true;
+                let doctype = draft["doctype"].as_str().unwrap_or_default().to_owned();
                 sync_write_dialogs_to_ui(&app, &desk_ref);
-                let doctype = active_frappe_doctype(&state_ref).to_owned();
-                refresh_frappe_form(&app, &mut state_ref, "");
-                navigate_route(
-                    &app,
-                    &mut state_ref,
-                    &mut desk_ref,
-                    Route::NewForm { doctype },
-                );
+                desk_writes::open_new_form(&app, &mut state_ref, &mut desk_ref, doctype, Some(draft));
             }
         }
     });
@@ -3200,11 +3256,17 @@ pub fn bind_full_desk_callbacks(
     });
     app.on_child_modal_closed({
         let app = app.as_weak();
+        let state = state.clone();
         let desk = desk.clone();
         move || {
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
             desk_ref.write.state.child_row_modal.close();
+            let mut state = state.borrow_mut();
+            if state.frappe_form_dirty {
+                let name = state.frappe_current_document.clone();
+                refresh_frappe_form(&app, &mut state, &name);
+            }
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
     });
@@ -3223,6 +3285,27 @@ pub fn bind_full_desk_callbacks(
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
     });
+    app.on_child_modal_link_search_requested({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |key, target| {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            let mut desk = desk.borrow_mut();
+            let modal = &desk.write.state.child_row_modal;
+            if !modal.open || modal.read_only || app.get_frappe_form_busy() {
+                return;
+            }
+            let Some(field) = modal.fields.iter().find(|field| field.key == key.as_str()) else { return };
+            let (label, query) = (field.label.clone(), field.value.clone());
+            let reference = active_frappe_doctype(&state).to_owned();
+            if let Some(client) = active_client(&mut state, &desk) {
+                desk_writes::start_link_search(&app, &mut desk, client, key.as_str(),
+                    &label, target.as_str(), &query, reference);
+            }
+        }
+    });
     app.on_child_modal_add_row_clicked({
         let app = app.as_weak();
         let state = state.clone();
@@ -3231,11 +3314,11 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let meta = state_ref.frappe_metadata.get(&doctype).cloned();
+            let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
+                .map(|(_, meta)| meta);
             if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
                 desk_ref.write.add_child_row_in_modal(doc, meta.as_ref());
-                state_ref.frappe_form_dirty = true;
+                desk_writes::refresh_grid(&app, &mut state_ref);
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
@@ -3248,13 +3331,13 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let meta = state_ref.frappe_metadata.get(&doctype).cloned();
+            let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
+                .map(|(_, meta)| meta);
             if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
                 desk_ref
                     .write
                     .duplicate_child_row_in_modal(doc, meta.as_ref());
-                state_ref.frappe_form_dirty = true;
+                desk_writes::refresh_grid(&app, &mut state_ref);
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
@@ -3267,11 +3350,11 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let meta = state_ref.frappe_metadata.get(&doctype).cloned();
+            let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
+                .map(|(_, meta)| meta);
             if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
                 desk_ref.write.delete_child_row_in_modal(doc, meta.as_ref());
-                state_ref.frappe_form_dirty = true;
+                desk_writes::refresh_grid(&app, &mut state_ref);
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
@@ -3284,13 +3367,13 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let meta = state_ref.frappe_metadata.get(&doctype).cloned();
+            let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
+                .map(|(_, meta)| meta);
             if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
                 desk_ref
                     .write
                     .move_child_row_in_modal(doc, -1, meta.as_ref());
-                state_ref.frappe_form_dirty = true;
+                desk_writes::refresh_grid(&app, &mut state_ref);
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
@@ -3303,13 +3386,13 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let meta = state_ref.frappe_metadata.get(&doctype).cloned();
+            let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
+                .map(|(_, meta)| meta);
             if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
                 desk_ref
                     .write
                     .move_child_row_in_modal(doc, 1, meta.as_ref());
-                state_ref.frappe_form_dirty = true;
+                desk_writes::refresh_grid(&app, &mut state_ref);
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
@@ -3322,14 +3405,14 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let state_ref = state.borrow();
             let mut desk_ref = desk.borrow_mut();
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let meta = state_ref.frappe_metadata.get(&doctype);
+            let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
+                .map(|(_, meta)| meta);
             if let Some(doc) = state_ref.frappe_current_document_payload.as_ref() {
                 let current = desk_ref.write.state.child_row_modal.row_index as i32;
                 let total = desk_ref.write.state.child_row_modal.total_rows as i32;
                 if total > 0 {
                     let target = (current + delta).clamp(0, total - 1) as usize;
-                    desk_ref.write.navigate_child_row_in_modal(doc, target, meta);
+                    desk_ref.write.navigate_child_row_in_modal(doc, target, meta.as_ref());
                 }
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
@@ -3368,6 +3451,7 @@ pub fn bind_full_desk_callbacks(
             let action = match kind {
                 ConfirmActionKind::Delete => "Delete",
                 ConfirmActionKind::Cancel => "Cancel",
+                ConfirmActionKind::Submit => "Submit",
                 ConfirmActionKind::Amend => "Amend",
             };
             let Some((client, doctype, _)) = saved_form_session(&app, &state, action) else {
@@ -3388,6 +3472,12 @@ pub fn bind_full_desk_callbacks(
                     desk.write.state.confirm_dialog.close();
                     sync_write_dialogs_to_ui(app, desk);
                     match result {
+                        Ok(ConfirmedActionOutcome::Submitted { doc }) => {
+                            state.frappe_form_dirty = false;
+                            let name = state.frappe_current_document.clone();
+                            crate::frappe_core::form::refresh_frappe_form_with_document(app, state, &name, Some(doc));
+                            show_alert("Submitted", "green");
+                        }
                         Ok(ConfirmedActionOutcome::Deleted { .. }) => {
                             navigate_frappe_browser(app, state, desk);
                             show_alert("Deleted", "green");

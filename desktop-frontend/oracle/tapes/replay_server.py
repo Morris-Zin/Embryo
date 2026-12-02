@@ -1,0 +1,177 @@
+"""Local, step-scoped HTTP replay of recorded Frappe responses."""
+
+import argparse
+from collections import defaultdict, deque
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+from threading import Lock, Thread
+import time
+from urllib.parse import urlsplit
+
+from tape import Store, canonical_json, request_key
+
+LOGIN = "/api/method/login"
+REPLAY_PASSWORD = "oracle-tape-replay"
+SID = "oracle-tape-session"
+
+
+def request_rows(rows):
+    return [row["request"] for row in rows if not row.get("external")]
+
+
+def business_request(key):
+    return key["path"].startswith("/api/")
+
+
+class Replay:
+    def __init__(self, store, tape):
+        self.store = store
+        self.tape = tape
+        self.lock = Lock()
+        self.log = []
+        self.last_request = 0.0
+        self.step = None
+        self.bootstrap_enabled = False
+        self.active = {}
+        self.reads = {}
+        self.bootstrap = {canonical_json(row["request"]): row["response"]
+                          for row in tape["bootstrap"]}
+
+    def begin(self, index, bootstrap=False):
+        with self.lock:
+            self.step = index
+            self.bootstrap_enabled = bootstrap
+            self.last_request = time.monotonic()
+            self.active = defaultdict(deque)
+            for row in self.tape["steps"][index]["traffic"]:
+                if "response" in row and not row.get("external"):
+                    key = canonical_json(row["request"])
+                    self.active[key].append(row["response"])
+
+    def idle(self, seconds=0.18, timeout=2):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            with self.lock:
+                if time.monotonic() - self.last_request >= seconds:
+                    return True
+            time.sleep(0.04)
+        return False
+
+    def requests(self, index=None):
+        with self.lock:
+            return [dict(row) for row in self.log if index is None or row["step"] == index]
+
+    def dispatch(self, key):
+        identity = canonical_json(key)
+        with self.lock:
+            self.last_request = time.monotonic()
+            response = None
+            if self.bootstrap_enabled and identity in self.bootstrap:
+                response, match = self.bootstrap[identity], "bootstrap"
+            elif self.active.get(identity):
+                response, match = self.active[identity].popleft(), "step"
+                if key["method"] in {"GET", "HEAD"}:
+                    self.reads[identity] = response
+            elif key["method"] in {"GET", "HEAD"} and identity in self.reads:
+                response, match = self.reads[identity], "repeated_read"
+            else:
+                match = "unmatched"
+            self.log.append({"step": self.step, "request": key, "match": match})
+        if response is None:
+            return 404, {"Content-Type": "application/json"}, canonical_json({
+                "exc_type": "OracleTapeMiss", "message": "No recorded response for this request",
+            })
+        headers = dict(response["headers"])
+        if key["path"] == LOGIN and match == "bootstrap":
+            headers["Set-Cookie"] = f"sid={SID}; Path=/; HttpOnly; SameSite=Lax"
+        if "location" in headers:
+            parsed = urlsplit(headers["location"])
+            # Recorded redirects must never send the native app to a live server.
+            headers["location"] = "/" + parsed.path.lstrip("/") + (
+                "?" + parsed.query if parsed.query else "")
+        return response["status"], headers, self.store.read("http", response["body"])
+
+
+class ReplayHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *_):
+        pass
+
+    def handle(self):
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionError):
+            pass
+
+    def handle_request(self):
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            self.send_error(400)
+            return
+        if not 0 <= length <= 32 * 1024 * 1024 or self.headers.get("Transfer-Encoding"):
+            self.send_error(413)
+            return
+        key = request_key(self.command, self.path, self.rfile.read(length),
+                          self.headers.get("Content-Type", ""), (REPLAY_PASSWORD, SID))
+        status, headers, body = self.server.replay.dispatch(key)
+        self.send_response(status)
+        for name, value in headers.items():
+            if name.lower() in {"location", "content-type", "content-language", "set-cookie"}:
+                self.send_header(name, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if body and self.command != "HEAD":
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionError):
+                pass
+
+    do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = handle_request
+
+
+class ReplayHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+
+@contextmanager
+def serve(replay, port=0):
+    with ReplayHTTPServer(("127.0.0.1", port), ReplayHandler) as server:
+        server.replay = replay
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_address[1]}"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--corpus", type=Path, required=True)
+    parser.add_argument("--scenario", required=True)
+    parser.add_argument("--step", type=int, default=1, help="One-based tape step to serve")
+    parser.add_argument("--port", type=int, default=18088)
+    args = parser.parse_args()
+    store = Store(args.corpus)
+    tape = store.tape(store.manifest()["scenarios"][args.scenario])
+    if not 1 <= args.step <= len(tape["steps"]):
+        parser.error("--step is outside the tape")
+    replay = Replay(store, tape)
+    replay.begin(args.step - 1, bootstrap=True)
+    try:
+        with serve(replay, args.port) as url:
+            print(url, flush=True)
+            while True:
+                time.sleep(1)
+    except KeyboardInterrupt:
+        for row in replay.requests():
+            print(json.dumps(row, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
