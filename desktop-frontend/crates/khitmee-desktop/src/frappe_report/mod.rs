@@ -6,8 +6,10 @@ use self::format::{
     format_cell_value, format_currency, format_grouped_decimal, format_grouped_int,
     format_summary_value, normalize_indicator, strip_html_tags, value_as_f64, value_to_text, currency_symbol,
 };
+use chrono::{Datelike, Local, NaiveDate};
 use khitmee_erp::report::{
-    ReportBuilderRequest, ReportColumn, ReportFilterDef, ReportMetadata, ReportResult, ReportRow,
+    FiscalYearRange, ReportBuilderRequest, ReportColumn, ReportFilterDef, ReportMetadata,
+    ReportResult, ReportRow,
 };
 use khitmee_erp::ErpClient;
 use serde_json::{json, Map, Value};
@@ -60,6 +62,69 @@ impl FilterState {
             checked,
             select_options,
         }
+    }
+}
+
+fn required_filter_needs_value(filter: &FilterState) -> bool {
+    filter.def.mandatory && filter.def.fieldtype != "Check" && filter.value.trim().is_empty()
+}
+
+fn is_company_filter(def: &ReportFilterDef) -> bool {
+    def.fieldname.eq_ignore_ascii_case("company")
+        || (def.fieldtype == "Link" && def.options == "Company")
+}
+
+fn date_filter_role(def: &ReportFilterDef) -> Option<bool> {
+    if def.fieldtype != "Date" {
+        return None;
+    }
+    let fieldname = def.fieldname.to_ascii_lowercase();
+    if matches!(
+        fieldname.as_str(),
+        "from_date" | "start_date" | "period_start_date"
+    ) || fieldname.ends_with("_from_date")
+    {
+        Some(true)
+    } else if matches!(
+        fieldname.as_str(),
+        "to_date" | "end_date" | "period_end_date"
+    ) || fieldname.ends_with("_to_date")
+    {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn apply_required_filter_prefill(
+    filters: &mut [FilterState],
+    company: Option<&str>,
+    fiscal_year: Option<(&str, &str)>,
+) {
+    for filter in filters.iter_mut() {
+        if !required_filter_needs_value(filter) {
+            continue;
+        }
+        if is_company_filter(&filter.def) {
+            if let Some(company) = company.filter(|value| !value.trim().is_empty()) {
+                filter.value = company.trim().to_owned();
+            }
+            continue;
+        }
+        if let (Some(is_start), Some((start_date, end_date))) =
+            (date_filter_role(&filter.def), fiscal_year)
+        {
+            filter.value = if is_start { start_date } else { end_date }.to_owned();
+        }
+    }
+}
+
+fn fallback_fiscal_year(today: NaiveDate) -> FiscalYearRange {
+    let year = today.year();
+    FiscalYearRange {
+        name: year.to_string(),
+        start_date: format!("{year:04}-01-01"),
+        end_date: format!("{year:04}-12-31"),
     }
 }
 
@@ -241,6 +306,43 @@ impl ReportController {
         self.state.status_message = None;
     }
 
+    /// Best-effort prefill of mandatory Company and date-range filters before deciding whether auto-run is possible.
+    fn prefill_required_filters(&mut self, client: &ErpClient) {
+        let needs_company = self
+            .state
+            .filters
+            .iter()
+            .any(|filter| required_filter_needs_value(filter) && is_company_filter(&filter.def));
+        let needs_dates = self
+            .state
+            .filters
+            .iter()
+            .any(|filter| required_filter_needs_value(filter) && date_filter_role(&filter.def).is_some());
+        if !needs_company && !needs_dates {
+            return;
+        }
+
+        let company = client.report_default_company();
+        let fiscal_year = if needs_dates {
+            let today = Local::now().date_naive();
+            let today_iso = today.format("%Y-%m-%d").to_string();
+            client
+                .current_fiscal_year_range(&today_iso, company.as_deref())
+                .unwrap_or_else(|| fallback_fiscal_year(today))
+        } else {
+            fallback_fiscal_year(Local::now().date_naive())
+        };
+        apply_required_filter_prefill(
+            &mut self.state.filters,
+            company.as_deref(),
+            if needs_dates {
+                Some((&fiscal_year.start_date, &fiscal_year.end_date))
+            } else {
+                None
+            },
+        );
+    }
+
     /// Loads report metadata + filters from Frappe and immediately runs the report if mandatory filters are present.
     pub fn open_query_report(
         &mut self,
@@ -263,6 +365,8 @@ impl ReportController {
                 self.state.status_message = Some(format!("Metadata fallback: {err}"));
             }
         }
+
+        self.prefill_required_filters(client);
 
         let missing = self.missing_mandatory_filters();
         if !missing.is_empty() {
@@ -765,6 +869,47 @@ mod tests {
                 },
             ],
         }
+    }
+
+    #[test]
+    fn prefill_required_filters_uses_company_and_fiscal_year_without_overwriting_literals() {
+        let filter = |fieldname: &str, fieldtype: &str, options: &str, default: &str, mandatory: bool| {
+            FilterState::from_def(ReportFilterDef {
+                fieldname: fieldname.to_owned(),
+                label: fieldname.to_owned(),
+                fieldtype: fieldtype.to_owned(),
+                options: options.to_owned(),
+                default_value: default.to_owned(),
+                mandatory,
+                wildcard_filter: false,
+            })
+        };
+        let mut filters = vec![
+            filter("company", "Link", "Company", "", true),
+            filter("from_date", "Date", "", "", true),
+            filter("to_date", "Date", "", "", true),
+            filter("period_start_date", "Date", "", "2026-02-01", true),
+            filter("optional_company", "Link", "Company", "", false),
+        ];
+
+        apply_required_filter_prefill(
+            &mut filters,
+            Some("Khitmee Co"),
+            Some(("2026-01-01", "2026-12-31")),
+        );
+
+        assert_eq!(filters[0].value, "Khitmee Co");
+        assert_eq!(filters[1].value, "2026-01-01");
+        assert_eq!(filters[2].value, "2026-12-31");
+        assert_eq!(filters[3].value, "2026-02-01");
+        assert_eq!(filters[4].value, "");
+    }
+
+    #[test]
+    fn fallback_fiscal_year_is_calendar_year_for_manual_or_failed_lookup() {
+        let fallback = fallback_fiscal_year(NaiveDate::from_ymd_opt(2026, 5, 17).unwrap());
+        assert_eq!(fallback.start_date, "2026-01-01");
+        assert_eq!(fallback.end_date, "2026-12-31");
     }
 
     #[test]
