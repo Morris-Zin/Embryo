@@ -184,6 +184,7 @@
 				els.customer.value = selected;
 			}
 			if (els.customerMore) els.customerMore.hidden = !state.customersHaveMore;
+			if (els.customer.value !== selected) refreshItemSearch();
 		}
 
 		async function loadCustomers(query, start, append) {
@@ -310,15 +311,21 @@
 			}
 		}
 
-		async function searchItems(options) {
+		function currentItemLookup() {
 			const term = els.search.value.trim();
-			if (!term || !searchWarehouse()) {
+			const warehouse = searchWarehouse();
+			const customer = els.customer?.value || "";
+			const priceList = els.priceList?.value || state.context?.default_price_list;
+			const key = JSON.stringify([term, warehouse, priceList, customer, config.showRates]);
+			return { term, warehouse, customer, priceList, key };
+		}
+
+		async function searchItems(options) {
+			const { term, warehouse, customer, priceList, key: searchKey } = currentItemLookup();
+			if (!term || !warehouse) {
 				hideResults();
 				return;
 			}
-			const customer = els.customer && els.customer.value ? els.customer.value : "";
-			const priceList = els.priceList && els.priceList.value ? els.priceList.value : state.context.default_price_list;
-			const searchKey = [term, searchWarehouse(), priceList, customer, config.showRates ? "rates" : "no-rates"].join("\u001f");
 			const selectedItemCode =
 				state.searchKey === searchKey && state.searchItems[state.activeIndex]
 					? state.searchItems[state.activeIndex].item_code
@@ -350,7 +357,7 @@
 				const controller = new AbortController();
 				const promise = apiGet("khitmee_ops.api.search.search_items", {
 					q: term,
-					warehouse: searchWarehouse(),
+					warehouse: warehouse,
 					price_list: priceList,
 					customer: customer || null,
 					limit: 10,
@@ -358,7 +365,6 @@
 				}, controller.signal);
 				flight = {
 					key: searchKey,
-					term: term,
 					requestId: requestId,
 					promise: promise,
 					render: shouldRender,
@@ -368,7 +374,7 @@
 			}
 			try {
 				const result = await flight.promise;
-				if (flight.requestId !== state.searchRequestId || els.search.value.trim() !== term) return;
+				if (flight.requestId !== state.searchRequestId || currentItemLookup().key !== searchKey) return;
 				const now = Date.now();
 				state.searchKey = searchKey;
 				state.searchAt = now;
@@ -396,10 +402,28 @@
 				}
 				if (shouldRender && flight.render) renderResults();
 			} catch (error) {
-				if (!flight.controller.signal.aborted) setStatus(error.message, "error");
+				if (!flight.controller.signal.aborted && currentItemLookup().key === searchKey) {
+					setStatus(error.message, "error");
+				}
 			} finally {
 				if (state.inflightSearch === flight) state.inflightSearch = null;
 			}
+		}
+
+		function refreshItemSearch() {
+			const query = currentItemLookup();
+			const flight = state.inflightSearch;
+			if (flight && flight.key !== query.key) {
+				// Release the obsolete request during the existing debounce.
+				state.searchRequestId += 1;
+				state.inflightSearch = null;
+				flight.controller.abort();
+			}
+			state.searchKey = "";
+			state.searchAt = 0;
+			hideResults();
+			if (query.term) searchDebouncer.schedule();
+			else searchDebouncer.cancel();
 		}
 
 		const searchDebouncer = createDebouncer(searchItems, 100);
@@ -723,31 +747,18 @@
 		els.results.addEventListener("click", function (event) {
 			const button = event.target.closest(".search-option-button");
 			if (!button || !els.results.contains(button)) return;
+			if (state.searchKey !== currentItemLookup().key) return;
 			const li = button.closest(".search-option");
 			const item = state.searchItems[Number(li.dataset.index)];
 			if (item) addItem(item);
 		});
-		els.search.addEventListener("input", function () {
-			const flight = state.inflightSearch;
-			if (flight && flight.term !== els.search.value.trim()) {
-				// Cancel as soon as the text changes so connection-limited proxies
-				// can release the old request during the existing debounce.
-				state.searchRequestId += 1;
-				state.inflightSearch = null;
-				flight.controller.abort();
-			}
-			// Any typed change invalidates the currently displayed results immediately;
-			// a fresh debounced search repopulates them.
-			state.searchKey = "";
-			state.searchAt = 0;
-			state.searchItems = [];
-			state.activeIndex = -1;
-			hideResults();
-			searchDebouncer.schedule();
-		});
+		els.search.addEventListener("input", refreshItemSearch);
+		els.warehouse.addEventListener("change", refreshItemSearch);
+		if (els.customer) els.customer.addEventListener("change", refreshItemSearch);
+		if (els.priceList) els.priceList.addEventListener("change", refreshItemSearch);
 		els.search.addEventListener("keydown", function (event) {
 			if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-				if (!state.searchItems.length) return;
+				if (!state.searchItems.length || state.searchKey !== currentItemLookup().key) return;
 				event.preventDefault();
 				const delta = event.key === "ArrowDown" ? 1 : -1;
 				state.activeIndex = (state.activeIndex + delta + state.searchItems.length) % state.searchItems.length;
@@ -758,11 +769,11 @@
 				// Hardware scanners type and hit Enter faster than the debounce; cancel
 				// any pending search and resolve the current input, reusing only a bounded fresh scan cache entry.
 				searchDebouncer.cancel();
-				const term = els.search.value.trim();
+				const searchKey = currentItemLookup().key;
 				const lookup = searchItems({ cache: true, render: false });
 				const requestId = state.searchRequestId;
 				lookup.then(function () {
-					if (requestId !== state.searchRequestId || els.search.value.trim() !== term) return;
+					if (requestId !== state.searchRequestId || currentItemLookup().key !== searchKey) return;
 					const item = state.activeIndex >= 0 ? state.searchItems[state.activeIndex] : null;
 					if (item) addItem(item);
 				});
