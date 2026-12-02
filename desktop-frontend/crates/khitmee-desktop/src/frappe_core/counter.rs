@@ -1632,6 +1632,7 @@ pub(crate) fn load_fixture_catalog(
 
 #[cfg(feature = "encrypted-catalog")]
 pub(crate) fn load_live_catalog_scoped(
+    client: &ErpClient,
     config: &ErpRuntimeConfig,
     warehouse: &str,
     customer: Option<&str>,
@@ -1649,8 +1650,7 @@ pub(crate) fn load_live_catalog_scoped(
         config.base_url, config.username, warehouse, config.price_list, customer_key
     );
     let prior_token = store.sync_token(&scope)?;
-    let client = ErpClient::login(&config.base_url, &config.username, &config.password)?;
-    sync_live_catalog_with_client(&client, config, warehouse, customer, &store, &prior_token)
+    sync_live_catalog_with_client(client, config, warehouse, customer, &store, &prior_token)
 }
 
 #[cfg(feature = "encrypted-catalog")]
@@ -1698,18 +1698,7 @@ fn sync_live_catalog_with_client(
 }
 
 #[cfg(feature = "encrypted-catalog")]
-pub(crate) fn refresh_context_catalog(
-    state: &mut PilotState,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let Some(config) = state.runtime_config.clone() else {
-        return Ok(());
-    };
-    let customer = if state.customer.is_empty() {
-        None
-    } else {
-        Some(state.customer.as_str())
-    };
-    let rows = load_live_catalog_scoped(&config, &state.warehouse, customer)?;
+pub(crate) fn apply_context_catalog(state: &mut PilotState, rows: Vec<CatalogItem>) {
     state.by_code = rows
         .iter()
         .map(|row| (row.item_code.clone(), row.clone()))
@@ -1721,7 +1710,6 @@ pub(crate) fn refresh_context_catalog(
             line.item = current.clone();
         }
     }
-    Ok(())
 }
 
 pub(crate) fn load_catalog(
@@ -1930,7 +1918,8 @@ pub(crate) fn fetch_counter_boot_data(
         &parts.context_default_warehouse,
         &parts.warehouses,
     );
-    let sysdefaults = client.system_defaults();
+    let sysdefaults = client.try_system_defaults()
+        .map_err(|error| error_summary(&error.to_string()))?;
 
     #[cfg(feature = "encrypted-catalog")]
     let catalog = if default_warehouse.trim().is_empty() {
@@ -1962,17 +1951,7 @@ fn sync_boot_catalog(
     config: &ErpRuntimeConfig,
     warehouse: &str,
 ) -> Result<Vec<CatalogItem>, Box<dyn std::error::Error + Send + Sync>> {
-    let data_dir = env::var("KHITMEE_NATIVE_DATA_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| env::temp_dir().join("khitmee-native-pilot"));
-    let key = load_or_create_key(&data_dir.join("catalog.key"))?;
-    let store = EncryptedStore::open(&data_dir.join("catalog-live.sqlite"), &hex_key(&key))?;
-    let scope = format!(
-        "erp:{}:{}:{}:{}:",
-        config.base_url, config.username, warehouse, config.price_list
-    );
-    let prior_token = store.sync_token(&scope)?;
-    sync_live_catalog_with_client(client, config, warehouse, None, &store, &prior_token)
+    load_live_catalog_scoped(client, config, warehouse, None)
 }
 
 pub(crate) fn filter_customer_rows(rows: &[(String, String)], filter: &str) -> Vec<(String, String)> {

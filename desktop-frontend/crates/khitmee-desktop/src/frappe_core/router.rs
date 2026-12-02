@@ -1124,7 +1124,7 @@ mod tests {
 
     #[test]
     fn counter_paths_roundtrip_and_accept_website_aliases() {
-        for (screen, page) in COUNTER_PAGE_PATHS.iter().enumerate() {
+        for (screen, page) in super::COUNTER_PAGE_PATHS.iter().enumerate() {
             let canonical = Route::Counter(screen as i32);
             let path = canonical.desk_path().unwrap();
             assert_eq!(Route::parse(&path), Ok(canonical.clone()));

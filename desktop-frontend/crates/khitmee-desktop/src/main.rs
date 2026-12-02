@@ -201,10 +201,58 @@ thread_local! {
     static PILOT_STATE: RefCell<Option<Rc<RefCell<PilotState>>>> = RefCell::new(None);
 }
 
+#[derive(Clone)]
+struct PendingCounterPrint {
+    voucher_no: String,
+    endpoint: String,
+    token: String,
+    payload: serde_json::Value,
+}
+
+fn print_counter_receipt(app: &AppWindow, receipt: PendingCounterPrint, generation: u64) {
+    app.set_status_text(format!("Printing {}…", receipt.voucher_no).into());
+    crate::runtime::spawn_erp(
+        app.as_weak(),
+        move || ErpClient::print_receipt(&receipt.endpoint, &receipt.token, &receipt.payload),
+        move |app, result| {
+            PILOT_STATE.with(|slot| {
+                let slot = slot.borrow();
+                let Some(state) = slot.as_ref() else { return };
+                let mut state = state.borrow_mut();
+                if !state.counter_submit_generation.is_current(generation) {
+                    return;
+                }
+                app.set_counter_submit_busy(false);
+                let Some(receipt) = state.pending_counter_print.as_ref() else { return };
+                let message = match result {
+                    Ok(response) => {
+                        let note = if response["dry_run"].as_bool().unwrap_or(false) {
+                            "print companion dry-run (nothing printed)"
+                        } else {
+                            "sent to printer"
+                        };
+                        let message = format!("Submitted {} — {note}.", receipt.voucher_no);
+                        state.pending_counter_print = None;
+                        app.set_counter_print_retry(false);
+                        message
+                    }
+                    Err(error) => format!(
+                        "Submitted {} — print failed: {}",
+                        receipt.voucher_no,
+                        khitmee_erp::friendly_message(error.as_ref())
+                    ),
+                };
+                app.set_status_text(message.into());
+            });
+        },
+    );
+}
+
 fn reset_counter_draft(app: &AppWindow, state: &mut PilotState) {
     state.lines.clear();
     state.client_voucher_id = new_client_voucher_id();
     state.customer_search_generation.bump();
+    state.catalog_generation.bump();
     let default_warehouse = state.warehouses.first()
         .map(|(_, value)| value.clone())
         .unwrap_or_default();
@@ -236,6 +284,10 @@ fn reset_counter_draft(app: &AppWindow, state: &mut PilotState) {
 fn clear_counter_session(app: &AppWindow, state: &mut PilotState) {
     state.counter_boot_generation.bump();
     state.invoice_generation.bump();
+    state.counter_submit_generation.bump();
+    state.pending_counter_print = None;
+    app.set_counter_submit_busy(false);
+    app.set_counter_print_retry(false);
     state.counter_boot_pending = false;
     state.counter_boot_ready = false;
     state.warehouses.clear();
@@ -247,6 +299,39 @@ fn clear_counter_session(app: &AppWindow, state: &mut PilotState) {
     state.sysdefaults = Default::default();
     reset_counter_draft(app, state);
     sync_counter_choice_models(app, state);
+}
+
+#[cfg(feature = "encrypted-catalog")]
+fn refresh_context_catalog_async(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers) {
+    let Some(client) = desk.workspace.client().cloned() else { return };
+    let config = ErpRuntimeConfig::for_session(&client, &desk.workspace.login.username);
+    let warehouse = state.warehouse.clone();
+    let customer = state.customer.clone();
+    let generation = state.catalog_generation.bump();
+    crate::runtime::spawn_erp(
+        app.as_weak(),
+        move || load_live_catalog_scoped(
+            &client, &config, &warehouse, (!customer.is_empty()).then_some(customer.as_str()),
+        ),
+        move |app, result| {
+            PILOT_STATE.with(|slot| {
+                let slot = slot.borrow();
+                let Some(state) = slot.as_ref() else { return };
+                let mut state = state.borrow_mut();
+                if !state.catalog_generation.is_current(generation) {
+                    return;
+                }
+                match result {
+                    Ok(rows) => {
+                        apply_context_catalog(&mut state, rows);
+                        app.set_search_open(false);
+                        refresh_voucher(&app, &state);
+                    }
+                    Err(error) => app.set_status_text(format!("Catalog refresh failed: {}", khitmee_erp::friendly_message(error.as_ref())).into()),
+                }
+            });
+        },
+    );
 }
 
 fn load_counter_route(
@@ -605,7 +690,9 @@ fn main() -> Result<(), slint::PlatformError> {
         .unwrap_or(10_000);
 
     let initial_screen = env::var("KHITMEE_INITIAL_SCREEN").ok();
-    let preload_counter_data = should_preload_counter_data(
+    let preload_counter_data = env_auth.server_url.is_none()
+        && !matches!(startup_auth_decision, crate::app_state::StartupAuthDecision::ValidateStoredSession { .. })
+        && should_preload_counter_data(
         initial_screen.as_deref(),
         env::var("KHITMEE_ERP_WAREHOUSE").is_ok(),
     );
@@ -648,6 +735,9 @@ fn main() -> Result<(), slint::PlatformError> {
         counter_boot_ready: false,
         counter_boot_generation: Default::default(),
         invoice_generation: Default::default(),
+        catalog_generation: Default::default(),
+        counter_submit_generation: Default::default(),
+        pending_counter_print: None,
         invoice_filter: String::new(),
         invoice_limit: 20,
         invoice_sort_ascending: false,
@@ -885,6 +975,7 @@ fn main() -> Result<(), slint::PlatformError> {
     app.on_warehouse_selected({
         let app = app.as_weak();
         let state = state.clone();
+        let desk = desk.clone();
         move |label| {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
@@ -896,9 +987,7 @@ fn main() -> Result<(), slint::PlatformError> {
             {
                 state.warehouse = value;
                 #[cfg(feature = "encrypted-catalog")]
-                if let Err(error) = refresh_context_catalog(&mut state) {
-                    app.set_status_text(format!("Catalog refresh failed: {error}").into());
-                }
+                refresh_context_catalog_async(&app, &state, &desk.borrow());
             }
         }
     });
@@ -906,6 +995,7 @@ fn main() -> Result<(), slint::PlatformError> {
     app.on_customer_selected({
         let app = app.as_weak();
         let state = state.clone();
+        let desk = desk.clone();
         move |label| {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
@@ -917,14 +1007,11 @@ fn main() -> Result<(), slint::PlatformError> {
             {
                 state.customer = value;
                 #[cfg(feature = "encrypted-catalog")]
-                if let Err(error) = refresh_context_catalog(&mut state) {
-                    app.set_status_text(format!("Catalog refresh failed: {error}").into());
-                }
+                refresh_context_catalog_async(&app, &state, &desk.borrow());
             }
         }
     });
 
-    PILOT_STATE.with(|slot| *slot.borrow_mut() = Some(state.clone()));
     app.on_customer_filter_edited({
         let app = app.as_weak();
         let state = state.clone();
@@ -939,21 +1026,12 @@ fn main() -> Result<(), slint::PlatformError> {
             if query.is_empty() {
                 return;
             }
-            let (client, config) = {
-                let state_ref = state.borrow();
-                (state_ref.erp_client.clone(), state_ref.runtime_config.clone())
-            };
-            let Some(config) = config else {
+            let Some(client) = state.borrow().erp_client.clone() else {
                 return;
             };
             crate::runtime::spawn_erp(
                 app.as_weak(),
                 move || {
-                    let client = match client {
-                        Some(client) => client,
-                        None => ErpClient::login(&config.base_url, &config.username, &config.password)
-                            .map_err(|error| error.to_string())?,
-                    };
                     client
                         .search_link("Customer", &query, None, None, 20)
                         .map_err(|error| error.to_string())
@@ -1217,17 +1295,23 @@ fn main() -> Result<(), slint::PlatformError> {
         let state = state.clone();
         move || {
             let app = app.unwrap();
+            if app.get_counter_submit_busy() {
+                return;
+            }
+            if let Some(receipt) = state.borrow().pending_counter_print.clone() {
+                let generation = state.borrow().counter_submit_generation.bump();
+                app.set_counter_submit_busy(true);
+                print_counter_receipt(&app, receipt, generation);
+                return;
+            }
+            let Some(client) = state.borrow().erp_client.clone() else {
+                app.set_status_text("Sign in to submit a voucher.".into());
+                return;
+            };
             if state.borrow().lines.is_empty() {
                 app.set_status_text("Add at least one item before submitting.".into());
                 return;
             }
-            let Some(config) = ErpRuntimeConfig::from_env() else {
-                app.set_status_text(
-                    "BLOCKED: authoritative ERPNext submission is not configured; no voucher was fabricated"
-                        .into(),
-                );
-                return;
-            };
             let sales_mode = app.get_current_screen() != 1;
             let (items, client_voucher_id, warehouse, customer, target_warehouse, transfer_mode, outgoing_stock_entry, price_list, payment_mode, print_format) = {
                 let state = state.borrow();
@@ -1277,43 +1361,67 @@ fn main() -> Result<(), slint::PlatformError> {
                     state.print_format.clone(),
                 )
             };
+            let generation = state.borrow().counter_submit_generation.bump();
+            let (endpoint, token) = {
+                let state = state.borrow();
+                (state.print_endpoint.clone(), state.print_token.clone())
+            };
+            app.set_counter_submit_busy(true);
             app.set_status_text("Submitting voucher…".into());
-            let result = ErpClient::login(&config.base_url, &config.username, &config.password)
-                .and_then(|client| {
-                    if sales_mode {
-                        client.submit_sale(&client_voucher_id, &warehouse, &customer, &price_list, &items, (!payment_mode.is_empty()).then_some(payment_mode.as_str()), &print_format)
+            crate::runtime::spawn_erp(
+                app.as_weak(),
+                move || {
+                    let result = if sales_mode {
+                        client.submit_sale(
+                            &client_voucher_id, &warehouse, &customer, &price_list, &items,
+                            (!payment_mode.is_empty()).then_some(payment_mode.as_str()), &print_format,
+                        )
                     } else {
-                        client.submit_transfer(&client_voucher_id, &warehouse, &target_warehouse, &transfer_mode, (!outgoing_stock_entry.trim().is_empty()).then_some(outgoing_stock_entry.trim()), &items, &print_format)
-                    }
-                });
-            match result {
-                Ok(response) => {
-                    if let Some(path) = &config.outcome_path {
-                        write_native_outcome(path, &client_voucher_id, &response);
-                    }
-                    let voucher_no = response.get("voucher_no").and_then(|value| value.as_str()).unwrap_or("voucher");
-                    let print_note = {
-                        let state = state.borrow();
-                        if let Some(payload) = response.get("receipt_payload") {
-                            match ErpClient::print_receipt(&state.print_endpoint, &state.print_token, payload) {
-                                Ok(body) if body.get("dry_run").and_then(|value| value.as_bool()).unwrap_or(false) => {
-                                    " — print companion dry-run (nothing printed).".to_owned()
-                                }
-                                Ok(_) => " and sent to printer.".to_owned(),
-                                Err(error) => format!(" — print companion failed: {error}"),
-                            }
-                        } else {
-                            " — print status unclear; receipt payload missing.".to_owned()
-                        }
+                        client.submit_transfer(
+                            &client_voucher_id, &warehouse, &target_warehouse, &transfer_mode,
+                            (!outgoing_stock_entry.trim().is_empty()).then_some(outgoing_stock_entry.trim()),
+                            &items, &print_format,
+                        )
                     };
-                    app.set_status_text(format!("Submitted {voucher_no}{print_note}").into());
-                    let mut state = state.borrow_mut();
-                    state.lines.clear();
-                    state.client_voucher_id = new_client_voucher_id();
-                    refresh_voucher(&app, &state);
-                }
-                Err(error) => app.set_status_text(error.to_string().into()),
-            }
+                    if let (Ok(response), Ok(path)) = (&result, env::var("KHITMEE_NATIVE_OUTCOME")) {
+                        write_native_outcome(&path, &client_voucher_id, response);
+                    }
+                    (client_voucher_id, result)
+                },
+                move |app, (client_voucher_id, result)| {
+                    PILOT_STATE.with(|slot| {
+                        let slot = slot.borrow();
+                        let Some(state) = slot.as_ref() else { return };
+                        let mut state = state.borrow_mut();
+                        if !state.counter_submit_generation.is_current(generation) {
+                            return;
+                        }
+                        let response = match result {
+                            Ok(response) => response,
+                            Err(error) => {
+                                app.set_counter_submit_busy(false);
+                                app.set_status_text(khitmee_erp::friendly_message(error.as_ref()).into());
+                                return;
+                            }
+                        };
+                        if state.client_voucher_id == client_voucher_id {
+                            state.lines.clear();
+                            state.client_voucher_id = new_client_voucher_id();
+                            refresh_voucher(&app, &state);
+                        }
+                        let voucher_no = response["voucher_no"].as_str().unwrap_or("voucher").to_owned();
+                        if let Some(payload) = response.get("receipt_payload") {
+                            let receipt = PendingCounterPrint { voucher_no, endpoint, token, payload: payload.clone() };
+                            state.pending_counter_print = Some(receipt.clone());
+                            print_counter_receipt(&app, receipt, generation);
+                            app.set_counter_print_retry(true);
+                        } else {
+                            app.set_counter_submit_busy(false);
+                            app.set_status_text(format!("Submitted {voucher_no} — receipt payload missing.").into());
+                        }
+                    });
+                },
+            );
         }
     });
 

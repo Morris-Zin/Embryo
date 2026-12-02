@@ -1835,7 +1835,7 @@ pub fn resolve_initial_screen_and_bootstrap(
         }
 
         if Route::from_screen_id(screen).is_some_and(|route| route.uses_shell()) {
-            let mut state_ref = state.borrow_mut();
+            let state_ref = state.borrow();
             // Do not perform the ERP login synchronously here: resolve_initial_screen runs before
             // the first Slint window is shown, so a blocking login directly consumes the shell's
             // cold-start budget. The async login completion restores pending_initial_route below.

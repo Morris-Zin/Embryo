@@ -79,6 +79,8 @@ export component AppWindow inherits Window {
     in-out property <bool> search-open: false;
     in-out property <int> active-search-index: 0;
     in-out property <string> print-format: "voucher";
+    in property <bool> counter-submit-busy: false;
+    in property <bool> counter-print-retry: false;
     in property <string> frappe-module-title: "";
     in property <string> frappe-active-workspace: "";
     in property <string> frappe-doctype-title: "";
@@ -454,6 +456,8 @@ export component AppWindow inherits Window {
         payment-selected(value) => { root.payment-selected(value); }
         print-format-selected(value) => { root.print-format-selected(value); }
         submit-request: root.counter-submit-request;
+        submit-busy: root.counter-submit-busy;
+        print-retry: root.counter-print-retry;
         focus-search-request: root.counter-focus-request;
         search-results: root.search-results;
         voucher-lines: root.voucher-lines;
@@ -487,6 +491,8 @@ export component AppWindow inherits Window {
         transfer-mode-index <=> root.counter-mode-index;
         outgoing-stock-entry <=> root.counter-outgoing-entry;
         submit-request: root.counter-submit-request;
+        submit-busy: root.counter-submit-busy;
+        print-retry: root.counter-print-retry;
         print-format <=> root.print-format;
         print-format-selected(value) => { root.print-format-selected(value); }
         target-warehouse-selected(value) => { root.target-warehouse-selected(value); }
