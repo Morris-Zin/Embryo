@@ -1,0 +1,257 @@
+{
+  "action": "focus",
+  "archetype": "form",
+  "control_type": "Select",
+  "example_doctypes": [
+    "Account",
+    "Customer",
+    "Journal Entry",
+    "Payment Entry",
+    "Sales Invoice",
+    "Stock Entry",
+    "Supplier"
+  ],
+  "example_routes": [
+    "/app/account/new",
+    "/app/account/{latest}",
+    "/app/customer/new",
+    "/app/customer/{latest}",
+    "/app/journal-entry/new",
+    "/app/payment-entry/new",
+    "/app/sales-invoice/new",
+    "/app/stock-entry/new"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {
+            "customer": "string"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        }
+      ],
+      "element": {
+        "control_type": "Select",
+        "data_label": null,
+        "fieldname": "customer_type",
+        "kind": "field",
+        "label": "Customer Type",
+        "role": "select"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 11,
+          "rows": -41
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/customer/new",
+      "route_changed": false,
+      "source_route": "/app/customer/new"
+    },
+    {
+      "calls": [
+        {
+          "form": {
+            "routes": "array"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "chart_name": "string",
+            "filters": "array",
+            "from_date": "string",
+            "heatmap_year": "string",
+            "refresh": "integer",
+            "time_interval": "string",
+            "timespan": "string",
+            "to_date": "string"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get",
+          "query": {},
+          "status": 200
+        },
+        {
+          "form": {},
+          "method": "POST",
+          "path": "/api/method/erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions",
+          "query": {},
+          "status": 200
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.client.get",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "name": "string"
+          },
+          "status": 200
+        },
+        {
+          "form": {
+            "args": "string",
+            "from_currency": "string",
+            "to_currency": "string",
+            "transaction_date": "string"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "ctx": "object",
+            "doc": "object"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "docname": "string",
+            "doctype": "string",
+            "fields_to_fetch": "array",
+            "ignore_user_permissions": "integer",
+            "link_fieldname": "string",
+            "page_length": "integer",
+            "reference_doctype": "string",
+            "txt": "string"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "existing_address": "string",
+            "name": "string"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/{unclassified}",
+          "query": {
+            "docname": "string",
+            "doctype": "string",
+            "fields_to_fetch": "array",
+            "ignore_user_permissions": "integer",
+            "link_fieldname": "string",
+            "page_length": "integer",
+            "reference_doctype": "string",
+            "txt": "string"
+          },
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "args": "string",
+            "from_currency": "string",
+            "to_currency": "string",
+            "transaction_date": "string"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "company": "string",
+            "master_doctype": "string",
+            "tax_template": "string"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "with_cost_center_and_project": "boolean"
+          },
+          "method": "POST",
+          "path": "/api/method/erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions",
+          "query": {},
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "Select",
+        "data_label": null,
+        "fieldname": "naming_series",
+        "kind": "field",
+        "label": null,
+        "role": "select"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 1,
+          "controls": -1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/sales-invoice/new",
+      "route_changed": false,
+      "source_route": "/app/sales-invoice/new"
+    },
+    {
+      "calls": [
+        {
+          "form": {
+            "routes": "array"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        }
+      ],
+      "element": {
+        "control_type": "Select",
+        "data_label": null,
+        "fieldname": "account_type",
+        "kind": "field",
+        "label": "Account Type",
+        "role": "select"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/account/new",
+      "route_changed": false,
+      "source_route": "/app/account/new"
+    }
+  ],
+  "observed_count": 12,
+  "schema": 1
+}

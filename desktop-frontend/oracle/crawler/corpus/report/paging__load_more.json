@@ -1,0 +1,136 @@
+{
+  "action": "load_more",
+  "archetype": "report",
+  "control_type": "paging",
+  "example_doctypes": [
+    "Account",
+    "Customer",
+    "GL Entry",
+    "Item",
+    "Sales Invoice",
+    "Stock Entry",
+    "Stock Ledger Entry",
+    "Supplier"
+  ],
+  "example_routes": [
+    "/app/account/view/report",
+    "/app/customer/view/report",
+    "/app/gl-entry/view/report",
+    "/app/item/view/report",
+    "/app/sales-invoice/view/report",
+    "/app/stock-entry/view/report",
+    "/app/stock-ledger-entry/view/report",
+    "/app/supplier/view/report"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {
+            "doctype": "string",
+            "fields": "array",
+            "filters": "array",
+            "order_by": "string",
+            "page_length": "integer",
+            "start": "integer",
+            "view": "string",
+            "with_comment_count": "integer",
+            "with_link_titles": "integer"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.desk.reportview.get",
+          "query": {},
+          "status": 200
+        },
+        {
+          "form": {
+            "doctype": "string",
+            "user_settings": "object"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "doctype": "string",
+            "user_settings": "object"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "doctype": "string",
+            "user_settings": "object"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "doctype": "string",
+            "user_settings": "object"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.reportview.get_count",
+          "query": {
+            "distinct": "boolean",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "array",
+            "limit": "integer"
+          },
+          "status": 200
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.reportview.get_count",
+          "query": {
+            "distinct": "boolean",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "array",
+            "limit": "integer"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "paging",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "paging",
+        "label": "Load More",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "rows": 20
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/account/view/report",
+      "route_changed": false,
+      "source_route": "/app/account/view/report"
+    }
+  ],
+  "observed_count": 8,
+  "schema": 1
+}

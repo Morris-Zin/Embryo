@@ -1,0 +1,192 @@
+{
+  "action": "focus",
+  "archetype": "print",
+  "control_type": "Select",
+  "example_doctypes": [
+    "Account",
+    "Customer",
+    "GL Entry",
+    "Item",
+    "Sales Invoice",
+    "Stock Entry",
+    "Stock Ledger Entry",
+    "Supplier",
+    "Warehouse"
+  ],
+  "example_routes": [
+    "/app/print/account/{latest}",
+    "/app/print/customer/{latest}",
+    "/app/print/gl-entry/{latest}",
+    "/app/print/item/{latest}",
+    "/app/print/sales-invoice/{latest}",
+    "/app/print/stock-entry/{latest}",
+    "/app/print/stock-ledger-entry/{latest}",
+    "/app/print/supplier/{latest}"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {
+            "docname": "string",
+            "doctype": "string"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.printing.page.print.print.get_print_settings_to_show",
+          "query": {},
+          "status": 200
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.client.get_value",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "fieldname": "string",
+            "filters": "object"
+          },
+          "status": 200
+        },
+        {
+          "form": {
+            "_lang": "string",
+            "doc": "object",
+            "letterhead": "string",
+            "no_letterhead": "integer",
+            "print_format": "string",
+            "settings": "object",
+            "style": "string"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.www.printview.get_html_and_style",
+          "query": {},
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "Select",
+        "data_label": null,
+        "fieldname": "pdf_page_size",
+        "kind": "field",
+        "label": null,
+        "role": "select"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 5,
+          "controls": -2
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/print/item/{latest}",
+      "route_changed": false,
+      "source_route": "/app/print/item/{latest}"
+    },
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.client.get_value",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "fieldname": "string",
+            "filters": "object"
+          },
+          "status": 200
+        },
+        {
+          "form": {
+            "_lang": "string",
+            "doc": "object",
+            "letterhead": "string",
+            "no_letterhead": "integer",
+            "print_format": "string",
+            "settings": "object",
+            "style": "string"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.www.printview.get_html_and_style",
+          "query": {},
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "Select",
+        "data_label": null,
+        "fieldname": "print_font",
+        "kind": "field",
+        "label": null,
+        "role": "select"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "controls": 2
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/print/stock-entry/{latest}",
+      "route_changed": false,
+      "source_route": "/app/print/stock-entry/{latest}"
+    },
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.client.get_value",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "fieldname": "string",
+            "filters": "object"
+          },
+          "status": 200
+        },
+        {
+          "form": {
+            "_lang": "string",
+            "doc": "object",
+            "letterhead": "string",
+            "no_letterhead": "integer",
+            "print_format": "string",
+            "settings": "object",
+            "style": "string"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.www.printview.get_html_and_style",
+          "query": {},
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "Select",
+        "data_label": null,
+        "fieldname": "print_font",
+        "kind": "field",
+        "label": null,
+        "role": "select"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/print/warehouse/{latest}",
+      "route_changed": false,
+      "source_route": "/app/print/warehouse/{latest}"
+    }
+  ],
+  "observed_count": 9,
+  "schema": 1
+}

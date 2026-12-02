@@ -1,0 +1,285 @@
+"""Render and tune generated Slint components against live Edge element crops."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import io
+import json
+import math
+import subprocess
+import sys
+from pathlib import Path
+from statistics import mean
+
+from generate import ADJUSTMENTS, CHROME, FIELDS, palette
+from spec import FRONTEND, HERE, STATES, THEMES, normalize_sample, read_json, write_json
+
+THRESHOLD = 0.98
+BLUR = 1.5
+
+
+def composite_surface(colors: list[str], fallback: str) -> list[int]:
+    base = [int(fallback[index:index + 2], 16) for index in (1, 3, 5)]
+    for paint in reversed(colors):
+        alpha = int(paint[7:9], 16) / 255 if len(paint) == 9 else 1
+        base = [round(int(paint[index:index + 2], 16) * alpha + previous * (1 - alpha))
+                for index, previous in zip((1, 3, 5), base, strict=True)]
+    return base
+
+
+def score_key(result: dict) -> tuple:
+    return (result["meanSsim"], -result["meanAbsoluteChannelDelta"])
+
+
+def coordinate_search(render_and_score, initial: dict, max_passes: int) -> tuple[dict, dict]:
+    """Search whole-pixel deltas, retaining the best render at every coordinate."""
+    best = initial.copy()
+    best_result = render_and_score(best)
+    for _ in range(max_passes):
+        start = best.copy()
+        for name, bound in ADJUSTMENTS.items():
+            for direction in (-1, 1):
+                value = best[name] + direction
+                if abs(value) > bound:
+                    continue
+                candidate = {**best, name: value}
+                result = render_and_score(candidate)
+                if score_key(result) > score_key(best_result):
+                    best, best_result = candidate, result
+        if start == best:
+            break
+    return best, best_result
+
+
+def compare(reference: Path, native: Path, report: Path) -> dict:
+    # The repository's fast comparator owns SSIM, diff bounds and regional
+    # error. Reuse its CLI in-process to avoid importing SciPy per candidate.
+    sys.path.insert(0, str(FRONTEND / "tools" / "oracle"))
+    try:
+        import ssim_compare
+    finally:
+        sys.path.pop(0)
+    old = sys.argv
+    try:
+        sys.argv = ["ssim_compare", str(reference), str(native), "--report", str(report), "--blur-sigma", str(BLUR)]
+        with contextlib.redirect_stdout(io.StringIO()):
+            if ssim_compare.main():
+                raise RuntimeError("repository comparator failed for " + reference.name)
+    finally:
+        sys.argv = old
+    result = read_json(report)
+    if not result.get("dimensionsMatch") or not math.isfinite(result["meanSsim"]):
+        raise RuntimeError("invalid comparison result for " + reference.name)
+    return result
+
+
+def quick_comparator(reference: Path):
+    # Use the same luma, blur and SSIM window as ssim_compare.py. Cache the
+    # reference moments during the search and emit full region diffs once.
+    import numpy as np
+    from PIL import Image
+    from scipy.ndimage import gaussian_filter, uniform_filter
+
+    def images(file):
+        with Image.open(file) as image:
+            return (
+                gaussian_filter(np.asarray(image.convert("L"), dtype=np.float64), BLUR),
+                gaussian_filter(np.asarray(image.convert("RGB"), dtype=np.float32), (BLUR, BLUR, 0)),
+            )
+
+    def moments(gray):
+        mean = uniform_filter(gray, 7)
+        return mean, uniform_filter(gray * gray, 7) - mean * mean
+
+    left, left_rgb = images(reference)
+    mean_left, var_left = moments(left)
+    c1, c2 = (0.01 * 255) ** 2, (0.03 * 255) ** 2
+
+    def compare_candidate(file):
+        right, right_rgb = images(file)
+        mean_right, var_right = moments(right)
+        covariance = uniform_filter(left * right, 7) - mean_left * mean_right
+        ssim = ((2 * mean_left * mean_right + c1) * (2 * covariance + c2)) / (
+            (mean_left * mean_left + mean_right * mean_right + c1) * (var_left + var_right + c2)
+        )
+        return {"meanSsim": float(ssim.mean()), "meanAbsoluteChannelDelta": float(np.abs(left_rgb - right_rgb).mean())}
+
+    return compare_candidate
+
+
+def render(process: subprocess.Popen, request: dict) -> None:
+    process.stdin.write(json.dumps(request) + "\n")
+    process.stdin.flush()
+    if process.stdout.readline() != "rendered\n":
+        raise RuntimeError("Slint preview failed while rendering " + request["kind"])
+
+
+def application_notes(name: str) -> str:
+    if name == "check":
+        return "Boolean checked state."
+    if name in ("section-break", "column-break", "html", "read-only", "table-grid"):
+        return "Structural or display-only sample."
+    if name in FIELDS:
+        return "Checked state is inapplicable."
+    return "Required and checked states are inapplicable."
+
+
+def applicable(name: str) -> set[str]:
+    if name == "check":
+        return set(STATES)
+    if name in ("section-break", "column-break", "html", "table-grid"):
+        return {"default"}
+    if name == "read-only":
+        return {"default", "disabled"}
+    if name == "tab-break":
+        return {"default", "hover", "focus"}
+    if name.endswith("-button"):
+        return {"default", "hover", "focus", "disabled"}
+    if name in FIELDS:
+        return set(STATES) - {"checked"}
+    if name in ("sidebar-item", "breadcrumb"):
+        return {"default", "hover", "focus"}
+    return {"default", "hover"}
+
+
+def report_markdown(results: dict, executable: Path, passes: int) -> str:
+    lines = [
+        "# Desk component SSIM", "",
+        "Microsoft Edge at 1366 × 768 and scale 1 compared with Slint 1.19.1 headless snapshots.",
+        (f"The fixed diagnostic threshold is **{THRESHOLD:.2f}** in both themes. "
+         f"The repository comparator uses a 7 × 7 luminance window and blur sigma {BLUR:g}."),
+        (f"Coordinate search used up to {passes} passes with bounded whole-pixel changes to text padding, "
+         "vertical position, font size and corner radius. SSIM ranks candidates first, followed by "
+         "mean channel delta. Each local side-by-side image shows Edge on the left and Slint on the right."),
+        "",
+        (f"Compiled all registered components using the Slint 1.19.1 compiler through `slint-build` "
+         f"in the scratch `{executable.stem}` crate."),
+        "",
+        ("Cells show tuned SSIM and outcome. **Missing** means capture produced no matching reference crop. "
+         "**n/a** means the state is outside the component's interaction surface. "
+         "Composite chrome is scored with its preview content and may require the adopting screen's native children."),
+    ]
+    for theme in THEMES:
+        rows = results[theme]
+        measured = [item for entries in rows.values() for item in entries.values()]
+        passed = sum(item["ssim"] >= THRESHOLD for item in measured)
+        improved = sum(item["ssim"] > item["baseline"] + 0.000001 for item in measured)
+        available = sum(bool(entries) for entries in rows.values())
+        averages = (f" Mean SSIM rose from {mean(item['baseline'] for item in measured):.4f} "
+                    f"to {mean(item['ssim'] for item in measured):.4f}." if measured else "")
+        lines += [
+            "", f"## {theme.capitalize()}", "",
+            (f"{available}/{len(FIELDS) + len(CHROME)} components captured. "
+             f"{passed}/{len(measured)} scored states passed. {improved} improved after tuning." + averages), "",
+            "| Component | " + " | ".join(STATES) + " | State notes |",
+            "|---|" + "---:|" * len(STATES) + "---|",
+        ]
+        for name in (*FIELDS, *CHROME):
+            cells = []
+            for state in STATES:
+                item = rows[name].get(state)
+                if item:
+                    status = "pass" if item["ssim"] >= THRESHOLD else "fail"
+                    cells.append(f'{item["ssim"]:.4f} {status}')
+                else:
+                    cells.append("missing" if state in applicable(name) else "n/a")
+            lines.append("| " + " | ".join([name, *cells, application_notes(name)]) + " |")
+    return "\n".join([*lines, ""])
+
+
+def pair_preview(reference: Path, native: Path, output: Path) -> None:
+    from PIL import Image
+
+    with Image.open(reference) as left, Image.open(native) as right:
+        gap = 8
+        result = Image.new("RGBA", (left.width + gap + right.width, left.height), "#808080")
+        result.paste(left, (0, 0))
+        result.paste(right, (left.width + gap, 0))
+        result.save(output / "side-by-side.png")
+
+
+def score_case(process, request, reference, output, passes):
+    compare_candidate = quick_comparator(reference)
+    cache = {}
+
+    def measure(values):
+        adjustment = tuple(values[key] for key in ADJUSTMENTS)
+        if adjustment not in cache:
+            native = output / "candidate.png"
+            render(process, {**request, "adjustment": adjustment, "out": str(native)})
+            cache[adjustment] = compare_candidate(native)
+        return cache[adjustment]
+
+    zero = dict.fromkeys(ADJUSTMENTS, 0)
+    baseline = measure(zero)["meanSsim"]
+    best, optimum = coordinate_search(measure, zero, passes)
+    native = output / "best.png"
+    render(process, {**request, "adjustment": [best[key] for key in ADJUSTMENTS], "out": str(native)})
+    result = compare(reference, native, output / "best.json")
+    if not math.isclose(result["meanSsim"], optimum["meanSsim"], abs_tol=1e-9):
+        raise RuntimeError("search and repository comparator disagree for " + reference.name)
+    pair_preview(reference, native, output)
+    return {
+        "baseline": baseline, "ssim": result["meanSsim"],
+        "referenceSha256": result["referenceSha256"], "nativeSha256": result["nativeSha256"],
+    }, best if best != zero else None
+
+
+def run(executable: Path, evidence: Path, specs: Path, report: Path, passes: int) -> None:
+    from PIL import Image
+
+    results = {}
+    tuning = {}
+    with subprocess.Popen([str(executable)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          text=True, encoding="utf-8") as process:
+        try:
+            for theme in THEMES:
+                spec = read_json(specs / f"{theme}.json")
+                tokens = palette(spec)
+                observed = read_json(evidence / f"{theme}-samples.json")
+                scores = results[theme] = {}
+                adjustments = tuning[theme] = {}
+                for name, states in spec["components"].items():
+                    scores[name] = {}
+                    for state, sample in states.items():
+                        raw = observed[name][state]
+                        if normalize_sample(raw) != sample:
+                            raise ValueError(f"evidence does not match spec for {theme}/{name}/{state}")
+                        reference = evidence / raw["screenshot"]
+                        output = evidence / "native" / reference.stem
+                        output.mkdir(parents=True, exist_ok=True)
+                        with Image.open(reference) as image:
+                            width, height = image.size
+                        preview = raw["preview"]
+                        request = {
+                            "kind": name, "state": state, "dark": theme == "dark",
+                            "width": width, "height": height,
+                            "surface": composite_surface(sample["surfaces"], tokens["background"]),
+                            "text": (preview["label"] or preview["text"]) if name == "check" else preview["text"],
+                            "label": preview["label"], "placeholder": preview["placeholder"],
+                            "checked": preview["checked"],
+                            "read_only": state == "disabled" or preview.get("readOnly", sample["input"] is None),
+                        }
+                        scores[name][state], best = score_case(process, request, reference, output, passes)
+                        if best is not None:
+                            adjustments[name + "/" + state] = best
+                print(f"Scored {theme}: {sum(map(len, scores.values()))} crops", flush=True)
+        finally:
+            process.stdin.close()
+            if process.wait() != 0:
+                raise RuntimeError("headless Slint preview exited unsuccessfully")
+    write_json(report.with_name("tuning.json"), tuning)
+    report.write_text(report_markdown(results, executable, passes), encoding="utf-8", newline="\n")
+    write_json(evidence / "scores.json", results)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--preview", type=Path, required=True)
+    parser.add_argument("--evidence", type=Path, required=True)
+    parser.add_argument("--specs", type=Path, default=HERE / "specs")
+    parser.add_argument("--report", type=Path, default=HERE / "report.md")
+    parser.add_argument("--passes", type=int, choices=range(4), default=2)
+    args = parser.parse_args()
+    run(args.preview.resolve(), args.evidence.resolve(), args.specs, args.report, args.passes)

@@ -4,6 +4,75 @@
   "base_branch": "feat/desktop-polish",
   "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
   "check_timings": {
+    "shard:shard_codegen": [
+      {
+        "at": "2026-12-02T07:25:58Z",
+        "head_sha": "1b1854f230008d267557d9f68b3e058f27ba695f",
+        "passed": true,
+        "steps": {
+          "shard_codegen #1: python -m unittest discover -s desktop-frontend/oracle/codegen -p \"test_*.py\"": 0.272
+        }
+      },
+      {
+        "at": "2026-12-02T07:29:47Z",
+        "head_sha": "b801586536c25dea877ad9eeb8a7dfaaed74c78e",
+        "passed": true,
+        "steps": {
+          "shard_codegen #1: python -m unittest discover -s desktop-frontend/oracle/codegen -p \"test_*.py\"": 0.252
+        }
+      },
+      {
+        "at": "2026-12-02T10:17:30Z",
+        "head_sha": "b801586536c25dea877ad9eeb8a7dfaaed74c78e",
+        "passed": true,
+        "steps": {
+          "shard_codegen #1: python -m unittest discover -s desktop-frontend/oracle/codegen -p \"test_*.py\"": 0.228
+        }
+      }
+    ],
+    "shard:shard_crawler": [
+      {
+        "at": "2026-12-02T07:45:14Z",
+        "head_sha": "e0c9b11d9c3879c87d07639b7ff2e67e9216e4ad",
+        "passed": false,
+        "steps": {
+          "fast_check.py": 55.466,
+          "fast_check.py/autoloop_lint": 55.231,
+          "fast_check.py/bash": 8.244,
+          "fast_check.py/compose": 1.377,
+          "fast_check.py/guardrails": 8.313,
+          "fast_check.py/javascript": 0.328,
+          "fast_check.py/knip": 34.081,
+          "fast_check.py/python": 52.149,
+          "fast_check.py/ruff_and_dev_deps": 0.38,
+          "fast_check.py/zizmor_workflows": 1.706
+        }
+      },
+      {
+        "at": "2026-12-02T07:46:57Z",
+        "head_sha": "e0c9b11d9c3879c87d07639b7ff2e67e9216e4ad",
+        "passed": true,
+        "steps": {
+          "shard_crawler #1: python -m unittest discover -s desktop-frontend/oracle/crawler -p \"test_*.py\"": 0.17
+        }
+      },
+      {
+        "at": "2026-12-02T07:49:13Z",
+        "head_sha": "1d62e491b57a2a7db4766ffaabc89eab6cee2bfd",
+        "passed": true,
+        "steps": {
+          "shard_crawler #1: python -m unittest discover -s desktop-frontend/oracle/crawler -p \"test_*.py\"": 0.187
+        }
+      },
+      {
+        "at": "2026-12-02T10:17:14Z",
+        "head_sha": "1d62e491b57a2a7db4766ffaabc89eab6cee2bfd",
+        "passed": true,
+        "steps": {
+          "shard_crawler #1: python -m unittest discover -s desktop-frontend/oracle/crawler -p \"test_*.py\"": 0.206
+        }
+      }
+    ],
     "shard:shard_e2e": [
       {
         "at": "2026-12-02T06:13:24Z",
@@ -78,11 +147,29 @@
         "steps": {
           "shard_verify #1: python -m unittest_parallel -s tools/verify -t tools -p \"test_*.py\" --level test -j 4 -q && python -m ruff check --config apps/khitmee_ops/pyproject.toml tools/verify": 25.287
         }
+      },
+      {
+        "at": "2026-12-02T10:18:01Z",
+        "head_sha": "488778bb9fdea89c35228f2dd833afa0c9074959",
+        "passed": true,
+        "steps": {
+          "shard_verify #1: python -m unittest_parallel -s tools/verify -t tools -p \"test_*.py\" --level test -j 4 -q && python -m ruff check --config apps/khitmee_ops/pyproject.toml tools/verify": 18.978
+        }
+      }
+    ],
+    "shard:shard_views": [
+      {
+        "at": "2026-12-02T07:20:20Z",
+        "head_sha": "72221a5036518d3db9d01331fb8659e149e3653f",
+        "passed": true,
+        "steps": {
+          "shard_views #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 55.686
+        }
       }
     ]
   },
-  "contract_revision": 4,
-  "contract_sha256": "ff7a79f1b2232dea8b7f41f87847d16ba0f97a50446588111eebed67bac264cd",
+  "contract_revision": 6,
+  "contract_sha256": "3ae634e2b4af2d5915bfba9f570f53a71d32a49aec6d6f678cbaadd4ccaaa5ab",
   "created_at": "2026-12-02T04:30:48Z",
   "dead_ends": [],
   "findings": {
@@ -456,6 +543,175 @@
         "warning_count": 0
       },
       "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T06:51:19Z",
+      "event": "request-contract-change",
+      "id": "amend-1",
+      "shard": "shard_crawler"
+    },
+    {
+      "at": "2026-12-02T06:51:30Z",
+      "contract_revision": 5,
+      "decision": "approve",
+      "event": "resolve-contract-change",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T06:51:30Z",
+      "event": "request-contract-change",
+      "id": "amend-1",
+      "shard": "shard_codegen"
+    },
+    {
+      "at": "2026-12-02T06:51:30Z",
+      "contract_revision": 6,
+      "decision": "approve",
+      "event": "resolve-contract-change",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T06:53:32Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_codegen",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T07:10:52Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_crawler",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T07:19:08Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_views",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T07:20:21Z",
+      "code_tree_sha256": "343e56b227bf43c1c9bc70de62cebb886233a02125389c1878742738eb1f719e",
+      "event": "shard-passed",
+      "shard": "shard_views",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T07:25:58Z",
+      "code_tree_sha256": "5d67fd4cac6a344efc925a9c411253c8ea15738bb647ee17434bdd9e5498f20a",
+      "event": "shard-passed",
+      "shard": "shard_codegen",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T07:29:47Z",
+      "code_tree_sha256": "83d8812f1b9ca7b7cc182d4af6e2d7d5bfd284b70655eb0dab7a9f38d04f5a8b",
+      "event": "shard-passed",
+      "shard": "shard_codegen",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T07:45:14Z",
+      "check_name": "fast_check.py",
+      "event": "check-failed",
+      "head_sha": "e0c9b11d9c3879c87d07639b7ff2e67e9216e4ad",
+      "shard": "shard_crawler",
+      "signature": "fast_check.py::EXIT_1::fast_check.py",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T07:46:57Z",
+      "code_tree_sha256": "8c1b062b00db190f7e5c07f8ebf37eb9bde813a7d3920c425019d9bee090583d",
+      "event": "shard-passed",
+      "shard": "shard_crawler",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T07:49:14Z",
+      "code_tree_sha256": "a9fccb5a1defc12a2bc7811e0d8bd127725e338e4f062b493cdcde5ab15d8e71",
+      "event": "shard-passed",
+      "shard": "shard_crawler",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T10:17:09Z",
+      "check_name": "verify-untampered",
+      "event": "check-failed",
+      "head_sha": "4c37dbf58e7c27bf6ae10ed4054a78a23eaa8f17",
+      "shard": "shard_codegen",
+      "signature": "verify-untampered::UNKNOWN::perf-suite/lab/offload-followup/manager/evidence/pr6-seasonal-minute-offloaded/freshness-verdict.json",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T10:17:14Z",
+      "code_tree_sha256": "a9fccb5a1defc12a2bc7811e0d8bd127725e338e4f062b493cdcde5ab15d8e71",
+      "event": "shard-passed",
+      "shard": "shard_crawler",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T10:17:30Z",
+      "code_tree_sha256": "83d8812f1b9ca7b7cc182d4af6e2d7d5bfd284b70655eb0dab7a9f38d04f5a8b",
+      "event": "shard-passed",
+      "shard": "shard_codegen",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T10:18:01Z",
+      "code_tree_sha256": "0ed60d7e27a3f32944871d81f19be8a0edcb5becefd98d7d4266ba9d769f0b87",
+      "event": "shard-passed",
+      "shard": "shard_verify",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
     }
   ],
   "issue_number": 64,
@@ -483,6 +739,37 @@
   "safeguards": [],
   "schema_version": 1,
   "shards": {
+    "shard_codegen": {
+      "allowed_paths": [
+        "desktop-frontend/oracle/codegen/**",
+        "desktop-frontend/crates/khitmee-desktop/ui/generated/**"
+      ],
+      "attempts": 0,
+      "checks": [
+        "python -m unittest discover -s desktop-frontend/oracle/codegen -p \"test_*.py\""
+      ],
+      "goal": "",
+      "has_passed_individually": true,
+      "last_green_sha": "b801586536c25dea877ad9eeb8a7dfaaed74c78e",
+      "passed_code_tree_sha256": "83d8812f1b9ca7b7cc182d4af6e2d7d5bfd284b70655eb0dab7a9f38d04f5a8b",
+      "passed_tooling": {
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "fast_check_ran": false,
+        "policy_shas": {},
+        "sha256": "9282aed938d3d24a5dd76fbd9e3a908004e3f410827bac9634fa9491a124fcff",
+        "static_lint": {
+          "base_counts": {},
+          "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+          "head_counts": {},
+          "warning_count": 0
+        }
+      },
+      "pending_dead_end_sig": null,
+      "retry_scope": null,
+      "status": "passed",
+      "worker_strikes": 0,
+      "worktree_path": "E:\\Khitmee-ERPNext"
+    },
     "shard_counter": {
       "allowed_paths": [
         "desktop-frontend/crates/khitmee-desktop/ui/app.slint",
@@ -505,6 +792,36 @@
       "status": "locked",
       "worker_strikes": 0,
       "worktree_path": null
+    },
+    "shard_crawler": {
+      "allowed_paths": [
+        "desktop-frontend/oracle/crawler/**"
+      ],
+      "attempts": 0,
+      "checks": [
+        "python -m unittest discover -s desktop-frontend/oracle/crawler -p \"test_*.py\""
+      ],
+      "goal": "",
+      "has_passed_individually": true,
+      "last_green_sha": "1d62e491b57a2a7db4766ffaabc89eab6cee2bfd",
+      "passed_code_tree_sha256": "a9fccb5a1defc12a2bc7811e0d8bd127725e338e4f062b493cdcde5ab15d8e71",
+      "passed_tooling": {
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "fast_check_ran": false,
+        "policy_shas": {},
+        "sha256": "9282aed938d3d24a5dd76fbd9e3a908004e3f410827bac9634fa9491a124fcff",
+        "static_lint": {
+          "base_counts": {},
+          "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+          "head_counts": {},
+          "warning_count": 0
+        }
+      },
+      "pending_dead_end_sig": null,
+      "retry_scope": null,
+      "status": "passed",
+      "worker_strikes": 0,
+      "worktree_path": "C:/Users/User/.t3/worktrees/Khitmee-ERPNext/t3-6dc4f908-8aab511cfa0121d6"
     },
     "shard_e2e": {
       "allowed_paths": [
@@ -724,8 +1041,8 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "45c580688c33bbf0a31e24611d7bf6d7f63179f6",
-      "passed_code_tree_sha256": "b2a06426ee6bc8ef64bd77b9931bcf4f02bcaa88de19c77a4915c2103daaed16",
+      "last_green_sha": "488778bb9fdea89c35228f2dd833afa0c9074959",
+      "passed_code_tree_sha256": "0ed60d7e27a3f32944871d81f19be8a0edcb5becefd98d7d4266ba9d769f0b87",
       "passed_tooling": {
         "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
         "fast_check_ran": false,
@@ -755,20 +1072,106 @@
         "python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked"
       ],
       "goal": "",
-      "has_passed_individually": false,
-      "last_green_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-      "passed_code_tree_sha256": null,
+      "has_passed_individually": true,
+      "last_green_sha": "72221a5036518d3db9d01331fb8659e149e3653f",
+      "passed_code_tree_sha256": "343e56b227bf43c1c9bc70de62cebb886233a02125389c1878742738eb1f719e",
+      "passed_tooling": {
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "fast_check_ran": false,
+        "policy_shas": {},
+        "sha256": "9282aed938d3d24a5dd76fbd9e3a908004e3f410827bac9634fa9491a124fcff",
+        "static_lint": {
+          "base_counts": {},
+          "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+          "head_counts": {},
+          "warning_count": 0
+        }
+      },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "locked",
+      "status": "passed",
       "worker_strikes": 0,
-      "worktree_path": null
+      "worktree_path": "C:/Users/User/.t3/worktrees/Khitmee-ERPNext/t3-7ee3bd14-61348da3f31e8897"
     }
   },
   "status": "in_progress",
   "total_attempts": 0,
-  "updated_at": "2026-12-02T06:47:57Z",
+  "updated_at": "2026-12-02T10:18:01Z",
   "verification": {
+    "shard:shard_codegen": {
+      "decisions": {
+        "shard_codegen": {
+          "failures": [
+            {
+              "detail": "snapshot lacks the trusted tooling digest",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-tooling-digest"
+            },
+            {
+              "detail": "no shard completion evidence is present for 'shard_codegen'",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-evidence"
+            },
+            {
+              "detail": "required check 'shard_codegen:0:7dc5e5c72951a08e4f65aa257f046d7a96b847c9320369c6e33e12e343b0e28b' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            },
+            {
+              "detail": "required check 'shard_codegen:1:60b5e3c67d214552ef0a6c8cfbb1226513dff727d6939710fe901198cbc53d73' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        }
+      },
+      "digest": "afcc32112de5db6b7868856bdaf5dbd954d11e8a8eced0c7671724da2844710c",
+      "obligation": "shard",
+      "ok": false
+    },
+    "shard:shard_crawler": {
+      "decisions": {
+        "shard_crawler": {
+          "failures": [
+            {
+              "detail": "snapshot lacks the trusted tooling digest",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-tooling-digest"
+            },
+            {
+              "detail": "no shard completion evidence is present for 'shard_crawler'",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-evidence"
+            },
+            {
+              "detail": "required check 'shard_crawler:0:7dc5e5c72951a08e4f65aa257f046d7a96b847c9320369c6e33e12e343b0e28b' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            },
+            {
+              "detail": "required check 'shard_crawler:1:57358fc3e6e0dedb13e928fb5f99b497a1fff4fe47b1d21ffc2e498743244165' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        }
+      },
+      "digest": "ce78acf091ea3770d511f241dbfdc0fcbb480afe48eb26645ea08cffedae2a4c",
+      "obligation": "shard",
+      "ok": false
+    },
     "shard:shard_e2e": {
       "decisions": {
         "shard_e2e": {
@@ -988,6 +1391,43 @@
         }
       },
       "digest": "e12264ba2990508a0eb5a731036aea9453a084594695f5fbba61e17578cf9781",
+      "obligation": "shard",
+      "ok": false
+    },
+    "shard:shard_views": {
+      "decisions": {
+        "shard_views": {
+          "failures": [
+            {
+              "detail": "snapshot lacks the trusted tooling digest",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-tooling-digest"
+            },
+            {
+              "detail": "no shard completion evidence is present for 'shard_views'",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-evidence"
+            },
+            {
+              "detail": "required check 'shard_views:0:7dc5e5c72951a08e4f65aa257f046d7a96b847c9320369c6e33e12e343b0e28b' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            },
+            {
+              "detail": "required check 'shard_views:1:eb24890b2d6ca87d81fc8eba75a32b863cdf6066fa52d6917faa9f228372f686' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        }
+      },
+      "digest": "86032250d0d4b463a88a31a83d58bd63ee774c43d5d3e0148a81c0a0a8e949c6",
       "obligation": "shard",
       "ok": false
     }

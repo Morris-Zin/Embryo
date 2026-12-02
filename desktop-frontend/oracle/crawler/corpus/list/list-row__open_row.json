@@ -1,0 +1,36 @@
+{
+  "action": "open_row",
+  "archetype": "list",
+  "control_type": "list-row",
+  "example_doctypes": [
+    "Customer"
+  ],
+  "example_routes": [
+    "/app/customer"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "list-row",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "list-row",
+        "label": null,
+        "role": "link"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/customer/{document}",
+      "route_changed": true,
+      "source_route": "/app/customer"
+    }
+  ],
+  "observed_count": 1,
+  "schema": 1
+}

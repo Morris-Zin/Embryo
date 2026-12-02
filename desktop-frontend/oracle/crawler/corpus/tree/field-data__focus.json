@@ -1,0 +1,38 @@
+{
+  "action": "focus",
+  "archetype": "tree",
+  "control_type": "Data",
+  "example_doctypes": [
+    "Account",
+    "Warehouse"
+  ],
+  "example_routes": [
+    "/app/account/view/tree",
+    "/app/warehouse/view/tree"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Data",
+        "data_label": null,
+        "fieldname": "tree_search",
+        "kind": "field",
+        "label": null,
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/account/view/tree",
+      "route_changed": false,
+      "source_route": "/app/account/view/tree"
+    }
+  ],
+  "observed_count": 2,
+  "schema": 1
+}

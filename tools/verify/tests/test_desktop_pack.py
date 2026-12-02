@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import importlib.util
 import os
+import urllib.error
 import sys
 import tempfile
 import unittest
@@ -40,6 +42,8 @@ from verify.packs.desktop.worlds import (
 	FakePerfRegressionWorld,
 	FakeVisualRegressionWorld,
 	LiveDesktopPairWorld,
+	ORACLE_DIR,
+	_desk_json,
 	_oracle_env,
 )
 
@@ -67,6 +71,42 @@ class DesktopPackSkeletonTests(unittest.TestCase):
 		self.assertEqual(env["KHITMEE_ERP_USER"], "oracle-user")
 		self.assertEqual(env["KHITMEE_ERP_PASS"], "oracle-secret")
 		self.assertEqual(env["KHITMEE_ERP_URL"], "http://127.0.0.1:18086")
+
+	def test_edge_storage_is_reused_for_all_contexts_in_a_worker(self):
+		env = {
+			"KHITMEE_VERIFY_ENV_FILE": str(Path(tempfile.gettempdir()) / "unused-oracle-env"),
+			"KHITMEE_ERP_URL": "http://localhost:18099",
+			"ERPNEXT_USERNAME": "oracle-user",
+			"ADMIN_PASSWORD": "test-only-credential",
+		}
+		module = "verify.packs.desktop.worlds"
+		with (
+			mock.patch.dict(os.environ, env, clear=True),
+			mock.patch(f"{module}._SESSION_CACHE", {}),
+			mock.patch(f"{module}._login_storage", return_value='{"cookies": [], "origins": []}') as login,
+		):
+			self.assertEqual(LiveDesktopPairWorld().web.base_url, env["KHITMEE_ERP_URL"])
+			first = _oracle_env(include_session=True)
+			self.assertEqual(first, _oracle_env(include_session=True))
+			self.assertIn("KHITMEE_VERIFY_EDGE_STORAGE", first)
+			login.assert_called_once_with(env["KHITMEE_ERP_URL"], env["ERPNEXT_USERNAME"], env["ADMIN_PASSWORD"])
+
+	def test_authentication_backoff_honors_retry_after(self):
+		url = "http://localhost:18099/api/method/login"
+		limited = urllib.error.HTTPError(url, 429, "", {"Retry-After": "4"}, None)
+		opener = mock.Mock()
+		opener.open.side_effect = [limited, mock.mock_open(read_data='{"message":"Logged In"}')()]
+		with mock.patch("verify.packs.desktop.worlds.time.sleep") as sleep:
+			self.assertEqual(_desk_json(opener, url), {"message": "Logged In"})
+		sleep.assert_called_once_with(4)
+
+	def test_identity_read_retries_a_transport_timeout(self):
+		url = "http://localhost:18099/api/method/frappe.auth.get_logged_user"
+		opener = mock.Mock()
+		opener.open.side_effect = [TimeoutError(), mock.mock_open(read_data='{"message":"oracle-user"}')()]
+		with mock.patch("verify.packs.desktop.worlds.time.sleep") as sleep:
+			self.assertEqual(_desk_json(opener, url, retry_transport=True), {"message": "oracle-user"})
+		sleep.assert_called_once_with(1)
 
 	def test_register_worlds_and_visual_law(self):
 		registry = Registry()
@@ -116,6 +156,20 @@ class DesktopPackSkeletonTests(unittest.TestCase):
 		self.assertTrue(Path(first.native.screenshot_path).exists())
 		self.assertIsNotNone(first.web.memory_bytes)
 		self.assertIsNotNone(first.native.cpu_percent)
+
+
+class DesktopNativeTelemetryTests(unittest.TestCase):
+	def test_repaint_evidence_rejects_gaps_and_keeps_positive_counts(self):
+		loader = importlib.util.spec_from_file_location("desktop_live_probe", ORACLE_DIR / "live_probe.py")
+		probe = importlib.util.module_from_spec(loader)
+		with mock.patch.object(sys, "path", [str(ORACLE_DIR), *sys.path]):
+			loader.loader.exec_module(probe)
+		complete = [(float(second), 0) for second in range(1, 62)]
+		self.assertEqual(probe.frame_evidence(complete, 0.5, 60.5)["repaints"], 0)
+		missing = complete[:29] + complete[30:]
+		self.assertIsNone(probe.frame_evidence(missing, 0.5, 60.5)["repaints"])
+		self.assertEqual(probe.frame_evidence([*missing, (31.1, 2)], 0.5, 60.5)["repaints"], 2)
+		self.assertIsNone(probe.frame_evidence([], 0.5, 60.5)["repaints"])
 
 
 class DesktopVisualLawTests(unittest.TestCase):

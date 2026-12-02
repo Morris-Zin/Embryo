@@ -1,0 +1,158 @@
+{
+  "action": "focus",
+  "archetype": "form",
+  "control_type": "Data",
+  "example_doctypes": [
+    "Account",
+    "Customer",
+    "Item",
+    "Journal Entry",
+    "Payment Entry",
+    "Purchase Invoice",
+    "Sales Invoice",
+    "Stock Entry",
+    "Stock Ledger Entry",
+    "Supplier",
+    "Warehouse"
+  ],
+  "example_routes": [
+    "/app/account/new",
+    "/app/customer/new",
+    "/app/item/new",
+    "/app/item/{latest}",
+    "/app/journal-entry/new",
+    "/app/payment-entry/new",
+    "/app/purchase-invoice/new",
+    "/app/sales-invoice/new"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {
+            "routes": "array"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        }
+      ],
+      "element": {
+        "control_type": "Data",
+        "data_label": null,
+        "fieldname": "scan_barcode",
+        "kind": "field",
+        "label": "Scan Barcode",
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/stock-entry/new",
+      "route_changed": false,
+      "source_route": "/app/stock-entry/new"
+    },
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.reportview.get_list",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "object",
+            "limit": "integer",
+            "or_filters": "array",
+            "order_by": "string"
+          },
+          "status": 200
+        },
+        {
+          "form": {
+            "doctype": "string",
+            "fields": "array",
+            "filters": "array",
+            "group_by": "string",
+            "order_by": "string",
+            "page_length": "integer",
+            "start": "integer",
+            "view": "string",
+            "with_comment_count": "integer"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.desk.reportview.get",
+          "query": {},
+          "status": 200
+        },
+        {
+          "form": {
+            "doctype": "string",
+            "user_settings": "object"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "doctype": "string",
+            "user_settings": "object"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        }
+      ],
+      "element": {
+        "control_type": "Data",
+        "data_label": null,
+        "fieldname": "name",
+        "kind": "field",
+        "label": null,
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/stock-ledger-entry/{latest}",
+      "route_changed": false,
+      "source_route": "/app/stock-ledger-entry/{latest}"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Data",
+        "data_label": null,
+        "fieldname": "account_name",
+        "kind": "field",
+        "label": "Account Name",
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/account/new",
+      "route_changed": false,
+      "source_route": "/app/account/new"
+    }
+  ],
+  "observed_count": 18,
+  "schema": 1
+}

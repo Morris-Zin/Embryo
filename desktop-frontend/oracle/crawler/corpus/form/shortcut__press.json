@@ -1,0 +1,83 @@
+{
+  "action": "press",
+  "archetype": "form",
+  "control_type": "shortcut",
+  "example_doctypes": [
+    "GL Entry",
+    "Sales Invoice",
+    "Stock Entry",
+    "Stock Ledger Entry"
+  ],
+  "example_routes": [
+    "/app/gl-entry/new",
+    "/app/gl-entry/{latest}",
+    "/app/sales-invoice/{latest}",
+    "/app/stock-entry/new",
+    "/app/stock-entry/{latest}",
+    "/app/stock-ledger-entry/new",
+    "/app/stock-ledger-entry/{latest}"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "keys": "Escape",
+        "kind": "shortcut"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": -11,
+          "menu_items": -11
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/gl-entry/{latest}",
+      "route_changed": false,
+      "source_route": "/app/gl-entry/{latest}"
+    },
+    {
+      "calls": [],
+      "element": {
+        "keys": "Escape",
+        "kind": "shortcut"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": -14,
+          "menu_items": -14
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/sales-invoice/{latest}",
+      "route_changed": false,
+      "source_route": "/app/sales-invoice/{latest}"
+    },
+    {
+      "calls": [],
+      "element": {
+        "keys": "Escape",
+        "kind": "shortcut"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "dialogs": -1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/gl-entry/new",
+      "route_changed": false,
+      "source_route": "/app/gl-entry/new"
+    }
+  ],
+  "observed_count": 19,
+  "schema": 1
+}

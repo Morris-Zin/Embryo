@@ -1,0 +1,87 @@
+{
+  "action": "press",
+  "archetype": "page",
+  "control_type": "shortcut",
+  "example_doctypes": [],
+  "example_routes": [
+    "/app/desktop",
+    "/app/modules",
+    "/app/user-profile"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs",
+          "query": {
+            "_": "integer",
+            "limit": "integer"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "keys": "Control+k",
+        "kind": "shortcut"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [
+          {
+            "fields": [],
+            "title": "Search"
+          }
+        ],
+        "dom": {
+          "buttons": -19,
+          "dialogs": 1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/desktop",
+      "route_changed": false,
+      "source_route": "/app/desktop"
+    },
+    {
+      "calls": [],
+      "element": {
+        "keys": "Escape",
+        "kind": "shortcut"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "dialogs": -1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/desktop",
+      "route_changed": false,
+      "source_route": "/app/desktop"
+    },
+    {
+      "calls": [],
+      "element": {
+        "keys": "Control+g",
+        "kind": "shortcut"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/desktop",
+      "route_changed": false,
+      "source_route": "/app/desktop"
+    }
+  ],
+  "observed_count": 9,
+  "schema": 1
+}

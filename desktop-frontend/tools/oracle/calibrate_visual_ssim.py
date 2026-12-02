@@ -24,7 +24,7 @@ if str(TOOLS) not in sys.path:
 	sys.path.insert(0, str(TOOLS))
 
 from verify.packs.desktop.visual import CALIBRATION_PATH, compare_images
-from verify.packs.desktop.worlds import _oracle_env
+from verify.packs.desktop.worlds import _desk_url, _oracle_env
 
 MARGIN = 0.02
 BLUR_SIGMA = 1.5
@@ -52,7 +52,7 @@ def first_row(base_url: str, sid: str, doctype: str, fields: list[str], *, order
 
 
 def calibration_routes(base_url: str, sid: str) -> tuple[tuple[str, str], ...]:
-	latest_invoice = first_row(base_url, sid, "Sales Invoice", ["name"], order_by="creation desc")["name"]
+	latest_invoice = first_row(base_url, sid, "Sales Invoice", ["name"], order_by="creation desc, name desc")["name"]
 	invoice_path = f"/app/sales-invoice/{urllib.parse.quote(latest_invoice, safe='')}"
 	entry = first_row(
 		base_url, sid, "GL Entry", ["company", "posting_date"], order_by="posting_date desc, name desc",
@@ -81,10 +81,13 @@ def main() -> int:
 	args = parser.parse_args()
 
 	env = _oracle_env(include_session=True)
-	sid = env.get("KHITMEE_VERIFY_SID", "")
+	storage = json.loads(env.get("KHITMEE_VERIFY_EDGE_STORAGE", "{}"))
+	sid = env.get("KHITMEE_VERIFY_SID") or next(
+		(cookie["value"] for cookie in storage.get("cookies", ()) if cookie["name"] == "sid"), ""
+	)
 	if not sid:
 		raise RuntimeError("calibration requires an authenticated oracle session")
-	base_url = (env.get("KHITMEE_VERIFY_DESK_URL") or env.get("KHITMEE_ERP_URL") or "http://127.0.0.1:18086").rstrip("/")
+	base_url = _desk_url(env)
 	routes = calibration_routes(base_url, sid)
 	themes = tuple(theme.strip() for theme in args.themes.split(",") if theme.strip())
 	if not themes or any(theme not in {"light", "dark"} for theme in themes):

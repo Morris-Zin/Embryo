@@ -10,7 +10,7 @@ export async function eventually(read, description, timeoutMs = 10000) {
   throw new Error(`timed out waiting for ${description}`);
 }
 
-export async function connectSlint(port) {
+export async function connectSlint(port, { minimumWidth = 0, timeout = 18000 } = {}) {
   let nextId = 1;
   async function rpc(method, params) {
     const response = await fetch(`http://127.0.0.1:${port}/mcp`, {
@@ -36,11 +36,15 @@ export async function connectSlint(port) {
     const result = await call(name, args);
     return result.structuredContent || JSON.parse(result.content.find((item) => item.type === 'text').text);
   }
-  const windowHandle = await eventually(async () => {
-    try { return (await structured('list_windows')).windowHandles[0]; }
-    catch { return null; }
-  }, 'native MCP window', 18000);
-  const properties = await structured('get_window_properties', { windowHandle });
+  const { windowHandle, properties } = await eventually(async () => {
+    try {
+      for (const windowHandle of (await structured('list_windows')).windowHandles) {
+        const properties = await structured('get_window_properties', { windowHandle });
+        if ((properties.size?.width ?? 0) >= minimumWidth) return { windowHandle, properties };
+      }
+    } catch { return null; }
+    return null;
+  }, 'native MCP window', timeout);
   const root = properties.rootElementHandle;
   if (!root) throw new Error('native oracle window has no root element');
   return {

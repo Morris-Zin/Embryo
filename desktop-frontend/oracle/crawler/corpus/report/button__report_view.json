@@ -1,0 +1,65 @@
+{
+  "action": "report_view",
+  "archetype": "report",
+  "control_type": "button",
+  "example_doctypes": [
+    "Journal Entry",
+    "Warehouse"
+  ],
+  "example_routes": [
+    "/app/journal-entry/view/report",
+    "/app/warehouse/view/report"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "button",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "button",
+        "label": "Report View",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": -5,
+          "menu_items": -5
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/journal-entry/view/report",
+      "route_changed": false,
+      "source_route": "/app/journal-entry/view/report"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "button",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "button",
+        "label": "Report View",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 5,
+          "menu_items": 5
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/warehouse/view/report",
+      "route_changed": false,
+      "source_route": "/app/warehouse/view/report"
+    }
+  ],
+  "observed_count": 2,
+  "schema": 1
+}

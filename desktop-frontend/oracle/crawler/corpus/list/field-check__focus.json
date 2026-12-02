@@ -1,0 +1,70 @@
+{
+  "action": "focus",
+  "archetype": "list",
+  "control_type": "Check",
+  "example_doctypes": [
+    "Item"
+  ],
+  "example_routes": [
+    "/app/item"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {
+            "doctype": "string",
+            "fields": "array",
+            "filters": "array",
+            "group_by": "string",
+            "order_by": "string",
+            "page_length": "integer",
+            "start": "integer",
+            "view": "string",
+            "with_comment_count": "integer"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.desk.reportview.get",
+          "query": {},
+          "status": 200
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.reportview.get_count",
+          "query": {
+            "distinct": "boolean",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "array",
+            "limit": "integer"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "Check",
+        "data_label": null,
+        "fieldname": "has_variants",
+        "kind": "field",
+        "label": null,
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 5,
+          "rows": 19
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/item",
+      "route_changed": false,
+      "source_route": "/app/item"
+    }
+  ],
+  "observed_count": 1,
+  "schema": 1
+}

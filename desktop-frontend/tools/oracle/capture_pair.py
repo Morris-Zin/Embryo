@@ -14,6 +14,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+from bisect import bisect_right
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -51,9 +52,9 @@ def executable() -> Path:
 			raise RuntimeError("KHITMEE_VERIFY_NATIVE_EXE must name an existing absolute executable path")
 		return path
 	candidates = (
-		FRONTEND / "dist" / "Khitmee-Desktop-win64" / "khitmee-desktop.exe",
 		FRONTEND / "target" / "release" / "khitmee-desktop.exe",
 		FRONTEND / "target" / "debug" / "khitmee-desktop.exe",
+		FRONTEND / "dist" / "Khitmee-Desktop-win64" / "khitmee-desktop.exe",
 	)
 	for candidate in candidates:
 		if candidate.exists():
@@ -61,14 +62,51 @@ def executable() -> Path:
 	raise RuntimeError("khitmee-desktop.exe is missing; build the native shell first")
 
 
+def require_native_slot() -> None:
+	if os.name != "nt":
+		return
+	# The Windows app forwards launches to an instance in the same session.
+	# Check the pipe without connecting to it or activating someone else's window.
+	import ctypes
+	from ctypes import wintypes
+
+	kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+	kernel.ProcessIdToSessionId.argtypes = (wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+	kernel.WaitNamedPipeW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD)
+	session = wintypes.DWORD()
+	if not kernel.ProcessIdToSessionId(os.getpid(), ctypes.byref(session)):
+		raise RuntimeError("could not identify the Windows session for native verification")
+	pipe = fr"\\.\pipe\KhitmeeDesktop.SingleInstance.{session.value}"
+	if kernel.WaitNamedPipeW(pipe, 1) or ctypes.get_last_error() != 2:  # ERROR_FILE_NOT_FOUND
+		raise RuntimeError("native verification requires the current Windows session's Khitmee instance slot")
+
+
+def pace_native_login() -> None:
+	# The local bench admits 12 logins per minute per IP with a six-request burst.
+	# Pace sequential cold profiles before starting the measured process.
+	clock = os.environ.get("KHITMEE_VERIFY_NATIVE_LOGIN_CLOCK")
+	if not clock:
+		return
+	marker = Path(clock)
+	if marker.exists():
+		last_start = float(marker.read_text(encoding="ascii"))
+		time.sleep(max(0, 5.1 - (time.monotonic() - last_start)))
+	marker.write_text(str(time.monotonic()), encoding="ascii")
+
+
 def native_environment() -> dict[str, str]:
 	env = os.environ.copy()
-	env.pop("KHITMEE_VERIFY_SID", None)
-	if env.get("ERPNEXT_USERNAME"):
-		env.setdefault("KHITMEE_ERP_USERNAME", env["ERPNEXT_USERNAME"])
-	password = env.get("ERPNEXT_PASSWORD") or env.get("ADMIN_PASSWORD")
+	for secret in ("KHITMEE_VERIFY_SID", "KHITMEE_VERIFY_EDGE_STORAGE"):
+		env.pop(secret, None)
+	username = env.get("KHITMEE_ERP_USER") or env.get("KHITMEE_ERP_USERNAME") or env.get("ERPNEXT_USERNAME")
+	password = (
+		env.get("KHITMEE_ERP_PASS") or env.get("KHITMEE_ERP_PASSWORD")
+		or env.get("ERPNEXT_PASSWORD") or env.get("ADMIN_PASSWORD")
+	)
+	if username:
+		env["KHITMEE_ERP_USER"] = env["KHITMEE_ERP_USERNAME"] = username
 	if password:
-		env.setdefault("KHITMEE_ERP_PASSWORD", password)
+		env["KHITMEE_ERP_PASS"] = env["KHITMEE_ERP_PASSWORD"] = password
 	return env
 
 
@@ -121,21 +159,63 @@ def run_capture_native_mcp(port: int, screen: str, out_dir: Path) -> None:
 		raise RuntimeError("native MCP capture failed; see capture stderr artifact")
 
 
-def capture_native(route: str, width: int, height: int, theme: str, work: Path, base_url: str) -> dict:
+def capture_native(route: str, width: int, height: int, theme: str, work: Path, base_url: str, *, fixed_invoice_page: bool = False) -> dict:
 	query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(route).query))
 	filters = {key: query[key] for key in ("company", "from_date", "to_date")} if query else {}
-	gateway = observe_erp_requests(base_url, report_filters=filters) if filters else nullcontext((base_url, None))
-	with gateway as (native_url, wait_for_report):
-		return _capture_native(route, width, height, theme, work, native_url, wait_for_report)
+	initial = route_environment(route)
+	invoice = initial.get("KHITMEE_FRAPPE_DOCUMENT") if (
+		initial.get("KHITMEE_INITIAL_SCREEN") == "frappe-form" and route.startswith("/app/sales-invoice/")
+	) else None
+	gateway = (
+		observe_erp_requests(
+			base_url, report_filters=filters, fixed_invoice_page=fixed_invoice_page, invoice_name=invoice,
+		)
+		if filters or fixed_invoice_page or invoice else nullcontext((base_url, None))
+	)
+	with gateway as (native_url, wait_for_data):
+		return _capture_native(route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page)
 
 
-def _capture_native(route, width, height, theme, work, native_url, wait_for_report):
+def _native_invoice_page_values(elements: list[dict]) -> list[str]:
+	"""Read ordered table cells, including repeats, without sampling shell labels."""
+	def position(item):
+		point = item.get("absolutePosition", {})
+		return point.get("y", 0), point.get("x", 0)
+
+	rows = sorted(
+		(item for item in elements if item.get("accessibleRole") == "ListItem" and item.get("accessibleLabel")),
+		key=position,
+	)
+	tops = [position(item)[0] for item in rows]
+	cells = [[] for _ in rows]
+	for item in elements:
+		if not any(entry.get("id") == "FrappeListView::pill-text" for entry in item.get("typeNamesAndIds", ())):
+			continue
+		y, x = position(item)
+		index = bisect_right(tops, y) - 1
+		if index >= 0 and y < tops[index] + rows[index].get("size", {}).get("height", 0):
+			cells[index].append((x, item.get("accessibleLabel", "")))
+	if not 0 < len(rows) <= 20 or any(not row for row in cells):
+		raise RuntimeError("native oracle did not expose the rendered Sales Invoice cells")
+	return [
+		json.dumps([row["accessibleLabel"], *(value for _, value in sorted(row_cells))], ensure_ascii=False, separators=(",", ":"))
+		for row, row_cells in zip(rows, cells, strict=True)
+	]
+
+
+def _capture_native(route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page):
+	work = work.resolve()
 	exe = executable()
 	port = free_port()
 	screen_env = route_environment(route)
 	screen = screen_env["KHITMEE_INITIAL_SCREEN"]
 	env = native_environment()
 	env.update(screen_env)
+	if screen == "frappe-form" and route.startswith("/app/sales-invoice/") and screen_env.get("KHITMEE_FRAPPE_DOCUMENT"):
+		# Open the named row through the authenticated router. The legacy form
+		# startup screen can lose its document while async login restores the route.
+		env["KHITMEE_INITIAL_SCREEN"] = "frappe-list"
+		env.pop("KHITMEE_FRAPPE_DOCUMENT", None)
 	env.update({
 		"SLINT_MCP_PORT": str(port),
 		"SLINT_EMIT_DEBUG_INFO": "1",
@@ -151,6 +231,8 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_repo
 	}), encoding="utf-8")
 	native_dir = work / "native"
 	native_dir.mkdir(parents=True, exist_ok=True)
+	pace_native_login()
+	require_native_slot()
 	started = time.perf_counter()
 	process = subprocess.Popen([str(exe)], cwd=FRONTEND, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 	try:
@@ -169,20 +251,24 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_repo
 		)
 		ready = subprocess.run(
 			["node", str(Path(__file__).with_name("wait_native_capture.mjs")), str(port), route, str(width), str(height)],
-			capture_output=True, timeout=85 if wait_for_report else 22, check=False,
+			capture_output=True, timeout=85 if wait_for_data else 37, check=False,
 		)
 		if ready.returncode:
 			(native_dir / "readiness-stderr.txt").write_bytes(ready.stderr)
-			raise RuntimeError("native oracle did not expose the requested Desk data and viewport via MCP")
-		if wait_for_report and not wait_for_report(1):
-			raise RuntimeError("native General Ledger did not execute with the calibrated one-day filters")
+			detail = ready.stderr.decode("utf-8", errors="replace").splitlines()
+			reason = next((line.strip() for line in detail if line.startswith("Error: ")), "MCP readiness failed")
+			raise RuntimeError(f"native oracle did not reach the requested route and viewport: {reason}")
+		if wait_for_data and not wait_for_data(1):
+			raise RuntimeError("native data request did not complete with the configured fixture inputs")
 		run_capture_native_mcp(port, screen, native_dir)
 		labels = []
+		elements = []
 		tree_path = native_dir / "element-tree.json"
 		if tree_path.exists():
 			try:
 				tree = json.loads(tree_path.read_text(encoding="utf-8"))
-				for element in tree.get("elements", []):
+				elements = tree.get("elements", [])
+				for element in elements:
 					value = str(element.get("accessibleValue") or element.get("accessibleLabel") or "").strip()
 					if value:
 						labels.append(value)
@@ -201,7 +287,7 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_repo
 			"title": unique[0] if unique else "",
 			"breadcrumb": [],
 			"visible_text": unique,
-			"values": unique,
+			"values": _native_invoice_page_values(elements) if fixed_invoice_page else unique,
 			"content_region": [0, 0, width, height],
 		}
 	finally:
@@ -213,7 +299,7 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_repo
 			pass
 
 
-def capture_web(base_url: str, route: str, width: int, height: int, theme: str, work: Path, browser: str) -> dict:
+def capture_web(base_url: str, route: str, width: int, height: int, theme: str, work: Path, browser: str, *, fixed_invoice_page: bool = False) -> dict:
 	out = work / "web.json"
 	command = [
 		"node", str(Path(__file__).with_name("web_capture.mjs")),
@@ -221,6 +307,8 @@ def capture_web(base_url: str, route: str, width: int, height: int, theme: str, 
 		"--width", str(width), "--height", str(height), "--theme", theme, "--out", str(out),
 		"--browser", browser,
 	]
+	if fixed_invoice_page:
+		command.append("--fixed-invoice-page")
 	timeout = 85 if route.startswith("/app/query-report/") else 55
 	completed = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout, check=False)
 	if completed.returncode != 0:
@@ -241,9 +329,10 @@ def main() -> int:
 		default=os.environ.get("KHITMEE_VERIFY_DESK_URL") or os.environ.get("KHITMEE_ERP_URL") or "http://127.0.0.1:18086",
 	)
 	parser.add_argument("--browser", default=os.environ.get("KHITMEE_VERIFY_WEB_BROWSER", "msedge"))
+	parser.add_argument("--data-parity", action="store_true")
 	args = parser.parse_args()
 	out = Path(args.out)
-	work = out.parent / (out.stem + "-work")
+	work = (out.parent / (out.stem + "-work")).resolve()
 	work.mkdir(parents=True, exist_ok=True)
 	try:
 		route = args.route
@@ -253,8 +342,13 @@ def main() -> int:
 			if not query:
 				raise RuntimeError("General Ledger is missing the calibrated one-day filters")
 			route += "?" + query
-		web = capture_web(args.base_url, route, args.width, args.height, args.theme, work, args.browser)
-		native = capture_native(route, args.width, args.height, args.theme, work, args.base_url)
+		fixed_page = args.data_parity and route == "/app/sales-invoice"
+		web = capture_web(
+			args.base_url, route, args.width, args.height, args.theme, work, args.browser, fixed_invoice_page=fixed_page,
+		)
+		native = capture_native(
+			route, args.width, args.height, args.theme, work, args.base_url, fixed_invoice_page=fixed_page,
+		)
 	except Exception as exc:
 		print(f"capture failed: {exc}", file=sys.stderr)
 		return 1

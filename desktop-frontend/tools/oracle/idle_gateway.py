@@ -6,7 +6,7 @@ import threading
 import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 HOP_HEADERS = frozenset({
 	"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
@@ -14,15 +14,18 @@ HOP_HEADERS = frozenset({
 })
 NOTIFICATIONS = "/api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs"
 RUN_REPORT = "/api/method/frappe.desk.query_report.run"
+INVOICE_LIST = "/api/method/frappe.desk.reportview.get"
 
 
 @contextmanager
-def observe_erp_requests(base_url, *, report_filters=None):
+def observe_erp_requests(base_url, *, report_filters=None, time_documents=False, fixed_invoice_page=False, invoice_name=None):
 	upstream = urlsplit(base_url)
 	if upstream.scheme != "http" or upstream.hostname not in {"127.0.0.1", "localhost"} or upstream.path:
 		raise ValueError("native idle observer requires a local HTTP Desk endpoint")
 	requests = []
+	documents = []
 	report_ran = threading.Event()
+	list_ran = threading.Event()
 	lock = threading.Lock()
 
 	class Gateway(BaseHTTPRequestHandler):
@@ -42,13 +45,39 @@ def observe_erp_requests(base_url, *, report_filters=None):
 				length = int(self.headers.get("Content-Length", 0))
 				body = self.rfile.read(length) if length else None
 				headers = {key: value for key, value in self.headers.items() if key.lower() not in HOP_HEADERS}
+				fixed_list_request = False
+				if (fixed_invoice_page or invoice_name) and path == INVOICE_LIST and self.command == "POST":
+					payload = json.loads(body or b"{}")
+					if payload.get("doctype") == "Sales Invoice":
+						# Fixture inputs only. Preserve the response and the app's rendering/order.
+						filters = [["Sales Invoice", "name", "=", invoice_name]] if invoice_name else []
+						payload.update(order_by="`tabSales Invoice`.`name` desc", filters=filters, start=0, page_length=20)
+						body = json.dumps(payload).encode()
+						fixed_list_request = True
+				if fixed_list_request or (report_filters and path == RUN_REPORT):
+					headers = {key: value for key, value in headers.items() if key.lower() != "accept-encoding"}
+					headers["Accept-Encoding"] = "identity"
+				upstream_started = time.perf_counter()
 				connection.request(self.command, self.path, body=body, headers=headers)
 				result = connection.getresponse()
+				upstream_ms = (time.perf_counter() - upstream_started) * 1000
 				data = result.read()
+				if fixed_list_request and result.status == 200:
+					payload = json.loads(data)
+					if not payload.get("exc") and payload.get("message", {}).get("values"):
+						list_ran.set()
+				invoice = "/api/resource/Sales%20Invoice/"
+				if time_documents and self.command == "GET" and path.startswith(invoice) and result.status == 200:
+					with lock:
+						documents.append((unquote(path.removeprefix(invoice)), upstream_ms))
 				if report_filters and path == RUN_REPORT and 200 <= result.status < 300:
 					try:
 						payload = json.loads(body or b"{}")
 						filters = payload["filters"]
+						result_payload = json.loads(data)
+						result_message = result_payload.get("message", {})
+						if result_payload.get("exc") or not result_message.get("result") or result_message.get("prepared_report"):
+							raise ValueError("report returned no synchronous data")
 						if payload["report_name"] == "General Ledger" and all(
 							filters.get(key) == value for key, value in report_filters.items()
 						):
@@ -62,7 +91,7 @@ def observe_erp_requests(base_url, *, report_filters=None):
 				self.send_header("Content-Length", str(len(data)))
 				self.end_headers()
 				self.wfile.write(data)
-			except (OSError, http.client.HTTPException):
+			except (OSError, http.client.HTTPException, ValueError):
 				self.close_connection = True
 			finally:
 				connection.close()
@@ -78,11 +107,15 @@ def observe_erp_requests(base_url, *, report_filters=None):
 				for t, path in requests if start <= t <= end
 			})
 
+	def timings():
+		with lock:
+			return list(documents)
+
 	with ThreadingHTTPServer(("127.0.0.1", 0), Gateway) as gateway:
 		worker = threading.Thread(target=gateway.serve_forever, daemon=True)
 		worker.start()
 		try:
-			yield f"http://127.0.0.1:{gateway.server_port}", report_ran.wait if report_filters else observed
+			yield f"http://127.0.0.1:{gateway.server_port}", report_ran.wait if report_filters else list_ran.wait if fixed_invoice_page or invoice_name else timings if time_documents else observed
 		finally:
 			gateway.shutdown()
 			worker.join()

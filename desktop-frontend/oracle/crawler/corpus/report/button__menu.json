@@ -1,0 +1,41 @@
+{
+  "action": "menu",
+  "archetype": "report",
+  "control_type": "button",
+  "example_doctypes": [
+    "Journal Entry",
+    "Payment Entry"
+  ],
+  "example_routes": [
+    "/app/journal-entry/view/report",
+    "/app/payment-entry/view/report"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "button",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "button",
+        "label": "Menu",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 9,
+          "menu_items": 9
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/journal-entry/view/report",
+      "route_changed": false,
+      "source_route": "/app/journal-entry/view/report"
+    }
+  ],
+  "observed_count": 2,
+  "schema": 1
+}

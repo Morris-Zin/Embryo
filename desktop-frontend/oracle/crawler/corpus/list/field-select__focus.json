@@ -1,0 +1,36 @@
+{
+  "action": "focus",
+  "archetype": "list",
+  "control_type": "Select",
+  "example_doctypes": [
+    "Sales Invoice"
+  ],
+  "example_routes": [
+    "/app/sales-invoice"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Select",
+        "data_label": null,
+        "fieldname": "status",
+        "kind": "field",
+        "label": null,
+        "role": "select"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/sales-invoice",
+      "route_changed": false,
+      "source_route": "/app/sales-invoice"
+    }
+  ],
+  "observed_count": 1,
+  "schema": 1
+}

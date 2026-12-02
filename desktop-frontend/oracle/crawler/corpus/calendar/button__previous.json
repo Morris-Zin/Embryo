@@ -1,0 +1,152 @@
+{
+  "action": "previous",
+  "archetype": "calendar",
+  "control_type": "button",
+  "example_doctypes": [
+    "Account",
+    "Customer",
+    "GL Entry",
+    "Item",
+    "Journal Entry",
+    "Payment Entry",
+    "Stock Entry",
+    "Stock Ledger Entry",
+    "Warehouse"
+  ],
+  "example_routes": [
+    "/app/account/view/calendar",
+    "/app/customer/view/calendar",
+    "/app/gl-entry/view/calendar",
+    "/app/item/view/calendar",
+    "/app/journal-entry/view/calendar",
+    "/app/payment-entry/view/calendar",
+    "/app/stock-entry/view/calendar",
+    "/app/stock-ledger-entry/view/calendar"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/{unclassified}",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "end": "string",
+            "field_map": "object",
+            "filters": "array",
+            "order_by": "string",
+            "start": "string"
+          },
+          "status": "blocked"
+        }
+      ],
+      "element": {
+        "control_type": "button",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "button",
+        "label": "Previous",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [
+          "{message}"
+        ],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": -12,
+          "menu_items": -12
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/gl-entry/view/calendar",
+      "route_changed": false,
+      "source_route": "/app/gl-entry/view/calendar"
+    },
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/{unclassified}",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "end": "string",
+            "field_map": "object",
+            "filters": "array",
+            "order_by": "string",
+            "start": "string"
+          },
+          "status": "blocked"
+        }
+      ],
+      "element": {
+        "control_type": "button",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "button",
+        "label": "Previous",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": -12,
+          "menu_items": -12
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/stock-ledger-entry/view/calendar",
+      "route_changed": false,
+      "source_route": "/app/stock-ledger-entry/view/calendar"
+    },
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/{unclassified}",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "end": "string",
+            "field_map": "object",
+            "filters": "array",
+            "order_by": "string",
+            "start": "string"
+          },
+          "status": "blocked"
+        }
+      ],
+      "element": {
+        "control_type": "button",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "button",
+        "label": "Previous",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": -13,
+          "menu_items": -13
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/account/view/calendar",
+      "route_changed": false,
+      "source_route": "/app/account/view/calendar"
+    }
+  ],
+  "observed_count": 9,
+  "schema": 1
+}

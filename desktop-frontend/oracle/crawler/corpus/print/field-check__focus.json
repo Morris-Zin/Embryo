@@ -1,0 +1,59 @@
+{
+  "action": "focus",
+  "archetype": "print",
+  "control_type": "Check",
+  "example_doctypes": [
+    "Sales Invoice",
+    "Stock Entry"
+  ],
+  "example_routes": [
+    "/app/print/sales-invoice/{latest}",
+    "/app/print/stock-entry/{latest}"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Check",
+        "data_label": null,
+        "fieldname": "compact_item_print",
+        "kind": "field",
+        "label": null,
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/print/sales-invoice/{latest}",
+      "route_changed": false,
+      "source_route": "/app/print/sales-invoice/{latest}"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Check",
+        "data_label": null,
+        "fieldname": "compact_item_print",
+        "kind": "field",
+        "label": null,
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/print/stock-entry/{latest}",
+      "route_changed": false,
+      "source_route": "/app/print/stock-entry/{latest}"
+    }
+  ],
+  "observed_count": 2,
+  "schema": 1
+}

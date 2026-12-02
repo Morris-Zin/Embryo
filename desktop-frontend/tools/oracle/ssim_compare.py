@@ -135,7 +135,7 @@ def main() -> int:
 				comparisonMode="cross-renderer-perceptual-fast",
 			)
 			diff_path = report_path.with_suffix(".diff.png")
-			Image.fromarray(diff_array, mode="RGBA").save(diff_path)
+			Image.fromarray(diff_array[:, :, :3]).save(diff_path)
 			report["diffImage"] = str(diff_path)
 			if failed:
 				ys, xs = np.nonzero(changed)
