@@ -9,6 +9,7 @@ use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
 fn metadata_path(client: &ErpClient, doctype: &str) -> Option<PathBuf> {
+    if client.username().is_empty() { return None; }
     let local = std::env::var_os("LOCALAPPDATA")?;
     let mut key = DefaultHasher::new();
     (client.base_url(), client.username(), doctype).hash(&mut key);

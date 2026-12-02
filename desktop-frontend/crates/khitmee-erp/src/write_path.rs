@@ -879,6 +879,7 @@ mod tests {
             client: reqwest::blocking::Client::builder().no_proxy()
                 .timeout(Duration::from_secs(5)).build().unwrap(),
             csrf_token: Arc::new(RwLock::new(Some("test-csrf".to_owned()))),
+            session_cookies: None,
             sysdefaults_cache: Arc::new(RwLock::new(None)),
         };
         let result = send(&client);
