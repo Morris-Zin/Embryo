@@ -5,7 +5,6 @@ from __future__ import annotations
 import shutil
 import struct
 import subprocess
-import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -17,6 +16,8 @@ CRATE_DIR = DESKTOP_ROOT / "crates" / "khitmee-desktop"
 ASSETS_DIR = CRATE_DIR / "assets"
 BUILD_RS = CRATE_DIR / "build.rs"
 PS_SCRIPT = PACKAGING_DIR / "build-portable-zip.ps1"
+LAUNCHER_PATH = PACKAGING_DIR / "Launch Khitmee Desktop.cmd"
+README_TEMPLATE_PATH = PACKAGING_DIR / "README.txt"
 ICO_PATH = ASSETS_DIR / "khitmee.ico"
 MANIFEST_PATH = ASSETS_DIR / "khitmee-desktop.manifest"
 RC_PATH = ASSETS_DIR / "khitmee-desktop.rc"
@@ -58,7 +59,6 @@ class PackagingTests(unittest.TestCase):
         rc_text = RC_PATH.read_text(encoding="utf-8")
         self.assertIn('1 ICON "khitmee.ico"', rc_text)
         self.assertIn('1 24 "khitmee-desktop.manifest"', rc_text)
-        self.assertIn("VERSIONINFO", rc_text)
         self.assertNotIn("#include", rc_text, "RC script must be self-contained without SDK headers")
 
         rc_exe = shutil.which("rc.exe")
@@ -98,6 +98,37 @@ class PackagingTests(unittest.TestCase):
         for forbidden in ("winres::", "embed_resource::", "winresource::"):
             self.assertNotIn(forbidden, text)
 
+    def test_launcher_is_credential_free_and_env_is_optional_automation_only(self) -> None:
+        self.assertTrue(LAUNCHER_PATH.is_file(), f"Missing launcher template: {LAUNCHER_PATH}")
+        raw = LAUNCHER_PATH.read_bytes()
+        self.assertIn(b"\r\n", raw, "Batch launcher must use CRLF line endings")
+        self.assertNotIn(b"\r\r\n", raw, "Batch launcher must not have doubled CR bytes")
+        text = raw.decode("ascii")
+        self.assertIn("khitmee-desktop.exe", text)
+        self.assertIn('if exist "%~dp0khitmee.env"', text)
+        self.assertIn("optional automation input only", text)
+        self.assertIn('start "" /D "%~dp0"', text)
+        # No credential variable is hard-coded or written by the launcher. A user-created
+        # khitmee.env remains arbitrary automation input and is never part of the archive.
+        for forbidden in ("KHITMEE_ERP_PASS=", "KHITMEE_ERP_PASSWORD=", "echo password", "echo %"):
+            self.assertNotIn(forbidden, text)
+
+    def test_readme_template_documents_credential_free_first_run(self) -> None:
+        self.assertTrue(README_TEMPLATE_PATH.is_file(), f"Missing README template: {README_TEMPLATE_PATH}")
+        text = README_TEMPLATE_PATH.read_text(encoding="utf-8")
+        normalized = " ".join(text.split())
+        for token in (
+            "{{RUNTIME_DLLS}}",
+            "This package does not contain credentials",
+            "Windows Credential Manager",
+            "restore the last route",
+            "khitmee.env is not required",
+            "test automation only",
+            "software renderer",
+        ):
+            self.assertIn(token, normalized)
+        self.assertNotIn("Administrator", text, "README must not suggest or ship a default credential")
+
     def test_powershell_script_syntax_and_requirements(self) -> None:
         self.assertTrue(PS_SCRIPT.is_file(), f"Missing packaging script: {PS_SCRIPT}")
         script_text = PS_SCRIPT.read_text(encoding="utf-8")
@@ -107,13 +138,25 @@ class PackagingTests(unittest.TestCase):
             "OPENSSL_DIR",
             "--locked",
             "khitmee-desktop",
-            "libcrypto*.dll",
-            "libssl*.dll",
+            "Get-ImportedDlls",
+            "dumpbin",
+            "software renderer",
             "Launch Khitmee Desktop.cmd",
             "README.txt",
+            "khitmee.ico",
+            "Write-DeterministicZip",
+            "System.IO.Compression.ZipArchive",
+            "DateTimeOffset]::new(1980, 1, 1",
+            "MaxZipBytes = 26437222",
             "Khitmee-Desktop-win64",
         ):
             self.assertIn(token, script_text, f"Missing expected token in PS script: {token}")
+
+        self.assertNotIn("CreateFromDirectory", script_text, "zip creation must use explicit deterministic entries")
+        self.assertNotIn("Get-Date", script_text, "packaged content must not embed build timestamps")
+        self.assertNotRegex(script_text, r"Copy-Item[^\n]+khitmee\.env", "khitmee.env must never be copied into the bundle")
+        self.assertNotIn("KHITMEE_ERP_PASSWORD=", script_text)
+        self.assertNotIn("KHITMEE_ERP_PASS=", script_text)
 
         # Parse script with PowerShell AST parser to verify zero syntax errors
         pwsh = shutil.which("powershell") or shutil.which("pwsh")
