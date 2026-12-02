@@ -159,7 +159,7 @@ def record_scenario(web, bench, credentials, scenario, oracle, store, bootstrap,
     # Stable fixture strings make tapes comparable across refreshes. Bench.fixture
     # checks that the item is absent before taking ownership.
     fixture = digest(scenario["name"].encode())[:12]
-    context = {"run": fixture, "document": f"E2ETAPE-{fixture}",
+    context = {"run": fixture, "document": f"E2E-{fixture}",
                "original": "Disposable desktop E2E baseline", "comment": f"e2e-tape-{fixture}"}
     feedback = feedback_names(scenario, context)
     with TemporaryDirectory(prefix="oracle-record-") as scratch, ExitStack() as cleanup:
