@@ -122,16 +122,54 @@ pub struct PrintHtmlAndStyle {
 
 impl ErpClient {
     pub fn dashboard_charts_for_doctype(&self, doctype: &str) -> ErpResult<Vec<DashboardChartMeta>> {
-        let payload = self.post_method(
-            "frappe.client.get_list",
+        Ok(parse_dashboard_chart_metas(&Value::Array(
+            self.dashboard_chart_docs(doctype)?,
+        )))
+    }
+
+    /// The Dashboard Chart documents the web Desk shows on a DocType dashboard.
+    pub fn dashboard_chart_docs(&self, doctype: &str) -> ErpResult<Vec<Value>> {
+        self.desk_list(
+            "Dashboard Chart",
             &json!({
-                "doctype": "Dashboard Chart",
-                "fields": ["name", "chart_name", "type", "document_type", "color"],
-                "filters": [["Dashboard Chart", "document_type", "=", doctype]],
-                "limit_page_length": 20,
+                "chart_type": ["in", ["Count", "Sum", "Group By"]],
+                "document_type": doctype,
+                "is_public": 1,
+            }),
+        )
+    }
+
+    fn desk_list(&self, doctype: &str, filters: &Value) -> ErpResult<Vec<Value>> {
+        let filters = filters.to_string();
+        let payload = self.get_method(
+            "frappe.desk.reportview.get_list",
+            &[
+                ("doctype", doctype),
+                ("filters", filters.as_str()),
+                ("fields", r#"["*"]"#),
+                ("limit", "20"),
+            ],
+        )?;
+        Ok(payload.as_array().cloned().unwrap_or_default())
+    }
+
+    /// Percentage change shown under a number card; `None` when the server
+    /// has no comparison (the web then hides the line).
+    pub fn number_card_percentage_difference(
+        &self,
+        doc: &Value,
+        filters: &Value,
+        result: f64,
+    ) -> ErpResult<Option<f64>> {
+        let payload = self.post_method(
+            "frappe.desk.doctype.number_card.number_card.get_percentage_difference",
+            &json!({
+                "doc": doc.to_string(),
+                "filters": filters.to_string(),
+                "result": result,
             }),
         )?;
-        Ok(parse_dashboard_chart_metas(&payload))
+        Ok(payload.as_f64())
     }
 
     pub fn dashboard_chart_get_raw(
@@ -192,28 +230,11 @@ impl ErpClient {
     }
 
     pub fn number_cards_for_doctype(&self, doctype: &str) -> ErpResult<Vec<NumberCardMeta>> {
-        let payload = self.post_method(
-            "frappe.client.get_list",
-            &json!({
-                "doctype": "Number Card",
-                "fields": [
-                    "name",
-                    "label",
-                    "document_type",
-                    "function",
-                    "aggregate_function_based_on",
-                    "filters_json",
-                    "dynamic_filters_json",
-                    "color",
-                    "type",
-                    "stats_time_interval",
-                    "show_percentage_stats"
-                ],
-                "filters": [["Number Card", "document_type", "=", doctype]],
-                "limit_page_length": 20,
-            }),
+        let cards = self.desk_list(
+            "Number Card",
+            &json!({ "document_type": doctype, "is_public": 1 }),
         )?;
-        Ok(parse_number_card_metas(&payload))
+        Ok(parse_number_card_metas(&Value::Array(cards)))
     }
 
     pub fn number_card_get_result(
@@ -818,6 +839,14 @@ pub fn parse_print_html_and_style(payload: &Value) -> PrintHtmlAndStyle {
         .unwrap_or_default()
         .to_owned();
     PrintHtmlAndStyle { html, style }
+}
+
+fn string_field(value: &Value, key: &str) -> String {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
 }
 
 fn value_to_f64(value: &Value) -> f64 {

@@ -108,7 +108,14 @@ impl FrappeViewsController {
         if let Some(client) = client {
             match view {
                 FrappeViewMode::Dashboard => {
-                    self.dashboard = DashboardViewState::load_from_erp(client, doctype)?;
+                    // Callers ignore the error, so it must also reach the view.
+                    match DashboardViewState::load_from_erp(client, doctype) {
+                        Ok(dashboard) => self.dashboard = dashboard,
+                        Err(message) => {
+                            self.dashboard = DashboardViewState::failed(doctype, &message);
+                            return Err(message);
+                        }
+                    }
                 }
                 FrappeViewMode::Kanban => {
                     let preferred = if self.kanban.doctype == doctype

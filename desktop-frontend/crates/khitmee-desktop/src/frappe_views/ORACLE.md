@@ -16,7 +16,9 @@ and intercepting the write call; nothing was written to the site.
   company currency (`$`). Print output comes from the server and shows `$` on both.
 * The user has **no default company**, so the web's dynamic number-card filter
   `frappe.defaults.get_user_default("Company")` evaluates to `""` and the card reads `0.00`.
-  `frappe.defaults.get_user_default` is not whitelisted over HTTP.
+  `frappe.defaults.get_user_default` is not whitelisted over HTTP, and Global Defaults *does* name a
+  company, so native reads `user.defaults` and `current_fiscal_year` from the boot payload exactly
+  as the web does.
 
 ## 1. Dashboard (`/desk/sales-invoice/view/dashboard`)
 
