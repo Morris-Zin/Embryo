@@ -110,10 +110,11 @@ async function sampleDisabledAttribute(page, element, theme, id, source) {
 
 async function captureField(page, element, id, candidate, source, structural) {
   const interactive = !structural && !['html', 'table-grid', 'read-only'].includes(id);
+  const measuredAsField = !structural && (interactive || id === 'read-only');
   const defaultStates = interactive || id === 'tab-break' ? ['default', 'hover', 'focus'] : ['default'];
   for (const theme of themes) {
     await setDeskTheme(page, theme);
-    await runStates(page, element, theme, id, source, defaultStates, !structural);
+    await runStates(page, element, theme, id, source, defaultStates, measuredAsField);
     if (id === 'read-only') {
       await runStates(page, element, theme, id, { ...source, interaction: 'read-only DocField' }, ['disabled'], true);
     }

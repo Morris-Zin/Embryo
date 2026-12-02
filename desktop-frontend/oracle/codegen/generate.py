@@ -17,18 +17,30 @@ CHROME = tuple(INVENTORY["chrome"])
 BUTTONS = ("primary-button", "secondary-button", "ghost-button", "field-button")
 MULTILINE = ("small-text", "text", "text-editor", "code")
 PANELS = ("section-break", "column-break", "tab-break", "table-grid", "html")
-ADJUSTMENTS = {"left": 2, "top": 2, "font-size": 1, "radius": 2}
+ADJUSTMENTS = {
+    "left": 2, "top": 2, "font-size": 1, "radius": 2,
+    "right": 2, "bottom": 2, "letter-spacing": 0.4, "line-height": 0.2,
+    "stroke-width": 1, "input-x": 2, "input-y": 2,
+    "label-x": 2, "label-y": 2, "label-size": 1, "label-gap": 3,
+    "icon-size": 2, "icon-x": 2, "icon-y": 2,
+}
+ADJUSTMENT_STEPS = {
+    "font-size": 0.5, "letter-spacing": 0.1, "line-height": 0.05,
+    "stroke-width": 0.5, "label-size": 0.5,
+}
+ADJUSTMENT_TYPES = {"line-height": "float"}
 
 STYLE_TYPES = {
     **dict.fromkeys((
         "outer-width", "outer-height", "inner-width", "inner-height", "input-x", "input-y",
         "left", "top", "right", "bottom", "radius-tl", "radius-tr", "radius-br", "radius-bl",
         "stroke-width", "shadow-x", "shadow-y", "shadow-blur", "shadow-spread", "font-size", "letter-spacing",
-        "label-x", "label-y", "label-height", "label-size", "icon-size",
+        "label-x", "label-y", "label-width", "label-height", "label-size", "label-gap", "icon-size", "icon-x", "icon-y",
     ), "length"),
     **dict.fromkeys(("fill", "stroke", "ink", "shadow", "label-color"), "color"),
     **dict.fromkeys(("font", "label-font", "align"), "string"),
-    "font-weight": "int", "label-weight": "int", "opacity": "float",
+    "font-weight": "int", "label-weight": "int", "opacity": "float", "line-height": "float",
+    "icon-count": "int", "required": "bool",
 }
 
 
@@ -37,6 +49,8 @@ def literal(value, kind: str) -> str:
         # Slint uses \u{...} syntax. Only use printable strings and the
         # quote/backslash escapes shared with JSON in generated source.
         return json.dumps("".join(char for char in value if char.isprintable()), ensure_ascii=False)
+    if kind == "bool":
+        return "true" if value else "false"
     if kind == "length":
         return f"{value:g}px"
     if kind == "float":
@@ -89,13 +103,27 @@ def shadow(css: str) -> tuple[str, float, float, float, float]:
     return "#00000000", 0, 0, 0, 0
 
 
-def style(sample: dict | None, tokens: dict, name: str) -> dict:
+def line_height_factor(box: dict) -> float:
+    measured = box.get("lineHeight")
+    if not measured:
+        return 1
+    font_size = box.get("fontSize") or 14
+    return round(max(0.5, min(2, measured / (font_size * 1.2))), 3)
+
+
+def sample_weight(sample: dict | None) -> int:
+    if not sample:
+        return 0
+    return (sample.get("input") or sample.get("box") or {}).get("fontWeight", 0)
+
+
+def style(sample: dict | None, tokens: dict, name: str, required: bool = False) -> dict:
     fallback = {
         "rect": [0, 0, 160, 30], "padding": [0, 8, 0, 8],
         "border": [[0, "none", tokens["border"]]] * 4, "radius": [[4, 4]] * 4,
         "foreground": tokens["foreground"], "background": tokens["control"] if name in FIELDS else "#00000000",
         "font": [tokens["font"]], "fontSize": tokens["font-size"], "fontWeight": 400,
-        "letterSpacing": 0, "align": "left", "opacity": 1, "shadow": "none",
+        "letterSpacing": 0, "lineHeight": None, "align": "left", "opacity": 1, "shadow": "none",
     }
     sample = sample or {}
     outer = sample.get("box", fallback)
@@ -107,11 +135,13 @@ def style(sample: dict | None, tokens: dict, name: str) -> dict:
     radii = [min(corner) for corner in box["radius"]]
     shadow_color, shadow_x, shadow_y, shadow_blur, shadow_spread = shadow(box["shadow"])
     label_x, label_y = sample.get("labelOffset") or (label["rect"][:2] if label else [0, 0])
+    input_x, input_y = sample.get("inputOffset") or [0, 0]
+    icons = sample.get("icons") or []
+    icon = icons[0] if icons else [0, 0, 0, 0]
     return {
         "outer-width": outer["rect"][2], "outer-height": outer["rect"][3],
         "inner-width": box["rect"][2], "inner-height": box["rect"][3],
-        "input-x": (sample.get("inputOffset") or [0, 0])[0],
-        "input-y": (sample.get("inputOffset") or [0, 0])[1],
+        "input-x": input_x, "input-y": input_y,
         "left": left + border_width, "right": right + border_width,
         "top": top + border_width, "bottom": bottom + border_width,
         "radius-tl": radii[0], "radius-tr": radii[1], "radius-br": radii[2], "radius-bl": radii[3],
@@ -121,12 +151,22 @@ def style(sample: dict | None, tokens: dict, name: str) -> dict:
         "shadow-spread": shadow_spread,
         "font": native_font(box["font"][0]), "font-size": box["fontSize"] or tokens["font-size"],
         "font-weight": box["fontWeight"], "letter-spacing": box["letterSpacing"] or 0,
+        "line-height": line_height_factor(box),
         "align": box["align"], "label-x": label_x,
-        "label-y": label_y, "label-height": label["rect"][3] if label else 0,
+        "label-y": label_y, "label-width": label["rect"][2] if label else 0,
+        "label-height": label["rect"][3] if label else 0,
         "label-font": native_font(label_style["font"][0]), "label-size": label_style["fontSize"] or tokens["font-size"],
         "label-color": label_style["foreground"], "label-weight": label_style["fontWeight"],
-        "icon-size": min(20, sample["icons"][0][2]) if sample.get("icons") else 0,
+        "label-gap": sample.get("labelGap") or 0,
+        "icon-size": min(20, icon[2]) if icons else 0,
+        "icon-x": icon[0] - input_x if icons else 0,
+        "icon-y": icon[1] - input_y if icons else 0,
+        "icon-count": len(icons), "required": required,
     }
+
+
+def adjustment_types() -> dict:
+    return {key: ADJUSTMENT_TYPES.get(key, "length") for key in ADJUSTMENTS}
 
 
 def theme_values(spec: dict, tuning: dict) -> str:
@@ -137,11 +177,17 @@ def theme_values(spec: dict, tuning: dict) -> str:
     sections = []
     for name in (*FIELDS, *CHROME):
         samples = spec.get("components", {}).get(name, {})
-        default = style(samples.get("default"), tokens, name)
+        weights = [sample_weight(sample) for state, sample in samples.items() if state != "disabled"]
+        inherent_required = bool(weights) and all(weight >= 600 for weight in weights)
+
+        def required(state: str, sample: dict | None) -> bool:
+            return sample_weight(sample) >= 600 or (state == "disabled" and inherent_required)
+
+        default = style(samples.get("default"), tokens, name, required("default", samples.get("default")))
         sections.append(f'        if (kind == "{name}") {{')
         for state in STATES:
             if state != "default" and state in samples:
-                value = style(samples[state], tokens, name)
+                value = style(samples[state], tokens, name, required(state, samples[state]))
                 if value != default:
                     sections.append(f'            if (state == "{state}") {{ return {value_of(value, STYLE_TYPES)}; }}')
         sections.extend([f"            return {value_of(default, STYLE_TYPES)};", "        }"])
@@ -168,14 +214,14 @@ def theme_values(spec: dict, tuning: dict) -> str:
             parts.append(f'        if (kind == "{name}") {{')
             for state, values in states:
                 parts.append(f'            if (state == "{state}") {{ return '
-                             f'{value_of(values, dict.fromkeys(ADJUSTMENTS, "length"))}; }}')
+                             f'{value_of(values, adjustment_types())}; }}')
             parts.extend(("            return {};", "        }"))
         parts.extend(("        return {};", "    }"))
     return "\n".join(parts)
 
 
 def token_source(specs: dict, tuning: dict) -> str:
-    body = [struct("DeskStyle", STYLE_TYPES), struct("DeskAdjustment", dict.fromkeys(ADJUSTMENTS, "length"))]
+    body = [struct("DeskStyle", STYLE_TYPES), struct("DeskAdjustment", adjustment_types())]
     body += ["export global DeskTokens {", *(theme_values(specs[theme], tuning) for theme in THEMES)]
     for key, kind in (("background", "color"), ("muted", "color"), ("font", "string"), ("style", "DeskStyle"),
                       ("adjust", "DeskAdjustment")):

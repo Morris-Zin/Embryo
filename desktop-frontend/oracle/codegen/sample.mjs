@@ -31,7 +31,10 @@ export async function sample(page, element, evidence, id, state, provenance, fie
   await page.mouse.move(0, 0);
   await page.evaluate(() => document.activeElement?.blur?.());
   await element.scrollIntoViewIfNeeded();
-  const target = field ? element.locator(inputSelector).filter({ visible: true }).first() : element;
+  const fieldType = provenance?.fieldType;
+  const targetSelector = fieldType === 'Text Editor' ? '.ql-editor, [contenteditable=true]' :
+    fieldType === 'Code' ? '.ace_editor' : inputSelector;
+  const target = field ? element.locator(targetSelector).filter({ visible: true }).first() : element;
   const hasTarget = Boolean(await target.count());
   if (state === 'hover') {
     await (hasTarget ? target : element).hover({ timeout: 2500, force: true });
@@ -78,6 +81,10 @@ export async function sample(page, element, evidence, id, state, provenance, fie
     }
     const icons = [...node.querySelectorAll('svg, img, .icon')].filter(visible).slice(0, 16);
     const text = (item) => (item?.innerText || '').trim().slice(0, 350);
+    const help = [...node.querySelectorAll('.help-box, .help, small.text-muted')]
+      .filter(visible).map(text).filter(Boolean).join('\n').slice(0, 350);
+    const required = Boolean([...node.querySelectorAll('.reqd, .required')].find(visible));
+    const checkbox = input?.matches?.('input[type=checkbox]');
     return {
       kind: node.tagName.toLowerCase(),
       box: box(node), input: input ? box(input) : null, label: label ? box(label) : null,
@@ -89,12 +96,14 @@ export async function sample(page, element, evidence, id, state, provenance, fie
       })),
       surface,
       preview: {
-        text: input ? (input.selectedOptions?.[0]?.textContent ?? input.value ?? text(input)) : text(node),
-        label: text(label), placeholder: input?.placeholder ?? '', checked: input?.checked ?? false,
+        text: input && !checkbox ? (input.selectedOptions?.[0]?.textContent ?? input.value ?? text(input)) : text(node),
+        label: text(label), placeholder: input?.placeholder ?? input?.getAttribute?.('data-placeholder') ?? '',
+        checked: input?.checked ?? false,
         readOnly: Boolean(input?.matches(':disabled, [readonly], .control-value, .like-disabled-input')),
+        help, required,
       },
     };
-  }, { inputSelector, field });
+  }, { inputSelector: targetSelector, field });
   const rect = await element.boundingBox();
   if (!rect || rect.width < 1 || rect.height < 1) return null;
   const filename = id + '--' + state + '.png';
