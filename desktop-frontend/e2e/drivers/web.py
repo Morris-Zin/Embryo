@@ -203,8 +203,10 @@ class WebDriver:
             else:
                 raise ActionError(f"Unknown grid operation {operation}")
 
-    def click_control(self, label):
-        if label == "Document actions":
+    def click_control(self, label, scope=None):
+        if scope == "connection":
+            self.page.locator(f'.document-link-badge[data-doctype="{label}"]:visible .badge-link').click()
+        elif label == "Document actions":
             self.page.locator(".page-head:visible .menu-btn-group button").first.click()
         elif label == "Close Quick Entry":
             self.page.locator(".modal:visible .modal-header .btn-modal-close").first.click()
@@ -252,7 +254,7 @@ class WebDriver:
             if self.route() != f"/app/item/{self.fixture['document']}":
                 raise ActionError("Document actions require the disposable Item")
             if action_name == "Print":
-                icon = self.page.locator(':is(button, a)[title="Print"]:visible, .form-sidebar .print-doc:visible').first
+                icon = self.page.locator('.form-print :is(button, a):visible').first
                 if icon.count():
                     icon.click()
                     return

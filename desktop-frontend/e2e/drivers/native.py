@@ -313,7 +313,10 @@ class NativeDriver:
     def control_shown(self, label):
         return any(element.get("accessibleLabel") == label for element in self.tree())
 
-    def click_control(self, label):
+    def click_control(self, label, scope=None):
+        if scope == "connection":
+            self.click(self.form_control(re.escape(label), "Button"))
+            return
         if label == "Close Email":
             self.click(self.find("Close", "Button"))
             return

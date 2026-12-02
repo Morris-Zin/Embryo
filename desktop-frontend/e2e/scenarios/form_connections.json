@@ -4,7 +4,7 @@
   "steps": [
     "open_route /app/customer/{customer}",
     "click_control Connections",
-    "click_control Sales Order",
+    {"action": "click_control", "label": "Sales Order", "scope": "connection"},
     "route_is /app/sales-order"
   ]
 }
