@@ -64,6 +64,60 @@
         }
       }
     },
+    "/app/query-report/General%20Ledger": {
+      "1366x768": {
+        "dark": {
+          "captureSha256": [
+            "6f884944fef660dab3d2ff4ac0728fc06df15061cc58d977059f2b06345e2551",
+            "6f884944fef660dab3d2ff4ac0728fc06df15061cc58d977059f2b06345e2551"
+          ],
+          "captureSsim": [
+            1.0
+          ],
+          "measured": true,
+          "noiseFloor": 1.0,
+          "threshold": 0.98
+        },
+        "light": {
+          "captureSha256": [
+            "2aa06f2afb51e6d8ccad186b2899133359d811a82d34d2498b661cb8ee472bfa",
+            "2aa06f2afb51e6d8ccad186b2899133359d811a82d34d2498b661cb8ee472bfa"
+          ],
+          "captureSsim": [
+            1.0
+          ],
+          "measured": true,
+          "noiseFloor": 1.0,
+          "threshold": 0.98
+        }
+      },
+      "1920x1080": {
+        "dark": {
+          "captureSha256": [
+            "5f9023d543bfe7950e39aa8d60c2533ec790f118ecb93517e30d3d127ad0d6e7",
+            "5f9023d543bfe7950e39aa8d60c2533ec790f118ecb93517e30d3d127ad0d6e7"
+          ],
+          "captureSsim": [
+            1.0
+          ],
+          "measured": true,
+          "noiseFloor": 1.0,
+          "threshold": 0.98
+        },
+        "light": {
+          "captureSha256": [
+            "1b327cea102348effe593c80a14392aa4833be34be150cab6f116d6942c2476c",
+            "1b327cea102348effe593c80a14392aa4833be34be150cab6f116d6942c2476c"
+          ],
+          "captureSsim": [
+            1.0
+          ],
+          "measured": true,
+          "noiseFloor": 1.0,
+          "threshold": 0.98
+        }
+      }
+    },
     "/app/sales-invoice": {
       "1366x768": {
         "dark": {
@@ -175,7 +229,6 @@
   },
   "schemaVersion": 1,
   "unavailableRoutes": {
-    "/app/home": "/app/home 1366x768 light: Edge displayed a Desk dialog over the reference surface",
-    "/app/query-report/General%20Ledger": "/app/query-report/General%20Ledger 1366x768 light: page.waitForResponse: Timeout 15000ms exceeded while waiting for event \"response\""
+    "/app/home": "/app/home 1366x768 light: Edge displayed a Desk dialog over the reference surface"
   }
 }
