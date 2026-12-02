@@ -1,0 +1,18 @@
+{
+  "name": "oracle_app_stock_entry_view_dashboard_sidebar_selling",
+  "schema": 1,
+  "steps": [
+    {
+      "action": "open_route",
+      "route": "/desk/selling/stock-entry/view/dashboard"
+    },
+    {
+      "action": "click_sidebar",
+      "label": "Selling"
+    },
+    {
+      "assert": "route_is",
+      "route": "/app/selling"
+    }
+  ]
+}

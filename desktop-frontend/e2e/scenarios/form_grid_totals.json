@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "name": "form_grid_totals",
+  "steps": [
+    "open_route /app/sales-order/{order}",
+    "route_is /app/sales-order/{order}",
+    {"action": "grid_action", "table": "items", "label": "Items", "operation": "inline", "row": 1, "field": "qty", "value": "3"},
+    {"assert": "form_number", "table": "items", "field": "amount", "label": "Amount", "value": 3},
+    {"assert": "form_number", "field": "total_qty", "label": "Total Quantity", "value": 3},
+    {"assert": "form_number", "field": "total_taxes_and_charges", "label": "Total Taxes and Charges", "value": 0.3},
+    {"assert": "form_number", "field": "grand_total", "label": "Grand Total", "value": 3.3},
+    {"action": "grid_action", "table": "items", "label": "Items", "operation": "inline", "row": 1, "field": "rate", "value": "7"},
+    {"assert": "form_number", "table": "items", "field": "amount", "label": "Amount", "value": 21},
+    {"assert": "form_number", "field": "total_taxes_and_charges", "label": "Total Taxes and Charges", "value": 2.1},
+    {"assert": "form_number", "field": "grand_total", "label": "Grand Total", "value": 23.1},
+    {"assert": "server_state", "check": {"kind": "field", "doctype": "Sales Order", "document": "{order}", "field": "grand_total"}, "value": 1.1}
+  ]
+}

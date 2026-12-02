@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 import math
 import re
@@ -212,7 +213,10 @@ def scheduled_test_starts(segment, regular_count, contention_count):
 
 def completions_for(starts):
     return [
-        complete_event(event["client_voucher_id"], "V-" + str(index), event["type"], event["line_count"], event["phase"])
+        dict(
+            complete_event(event["client_voucher_id"], "V-" + str(index), event["type"], event["line_count"], event["phase"]),
+            segment=event["segment"],
+        )
         for index, event in enumerate(starts)
     ]
 
@@ -504,6 +508,42 @@ class SeasonalEvaluatorTests(unittest.TestCase):
         self.assertEqual(gate.status, "FAIL")
         self.assertIn("unaccounted", gate.detail + gate.observed)
 
+    def test_offered_accounting_binds_each_terminal_to_its_scheduled_start(self):
+        segments = [schedule_test_segment(), schedule_test_segment("overload_1", scale_num=2)]
+        starts = scheduled_test_starts(segments[0], 88, 1) + scheduled_test_starts(segments[1], 176, 2)
+        outcomes = completions_for(starts)
+        config = {"run_prefix": "K6S-test-", "phases": segments}
+        core, second = outcomes[:2]
+        overload = next(event for event in outcomes if event["phase"] == "overload")
+        overload_rejection = dict(overload, event="voucher_reject", status=429)
+        outcomes[outcomes.index(overload)] = overload_rejection
+
+        def accounting(raw_events):
+            decision = evaluate_seasonal.evaluate_events(
+                [{"event": "config", "config": config}, *raw_events], {"metrics": {}},
+            )
+            return next(gate for gate in decision["gates"] if gate["name"].startswith("Offered/started"))
+
+        self.assertEqual(accounting(starts + outcomes)["status"], "PASS")
+        for changed_starts, changed_outcomes, expected_detail in (
+            (starts, outcomes + [core], "2 terminal outcomes"),
+            (starts, [dict(core, client_voucher_id="orphan"), *outcomes[1:]], "has no voucher_start"),
+            (starts, [dict(second, event="voucher_reject"), *outcomes[1:]], "2 terminal outcomes"),
+            (starts, [dict(core, event="voucher_unknown", phase="overload"), *outcomes[1:]], "disagrees"),
+            (
+                [dict(starts[0], phase="overload"), *starts[1:]],
+                [dict(core, event="voucher_unknown", phase="overload"), *outcomes[1:]],
+                "invalid phase",
+            ),
+            (starts, [dict(core, segment="overload_1"), *outcomes[1:]], "segment"),
+            (starts, [dict(core, type="transfer"), *outcomes[1:]], "type"),
+            (starts, [dict(core, line_count=50), *outcomes[1:]], "line_count"),
+        ):
+            with self.subTest(expected_detail=expected_detail):
+                gate = accounting(changed_starts + changed_outcomes)
+                self.assertEqual(gate["status"], "FAIL", gate)
+                self.assertIn(expected_detail, gate["detail"])
+
     def test_endpoint_boundary_iteration_counts_match_integer_schedule_candidates(self):
         segment = schedule_test_segment()
         config = {"run_prefix": "K6S-test-", "phases": [segment]}
@@ -532,6 +572,7 @@ class SeasonalEvaluatorTests(unittest.TestCase):
         outcomes[0] = unknown_event(
             first["client_voucher_id"], first["type"], first["line_count"], first["phase"], "permission-aware lookup missing"
         )
+        outcomes[0]["segment"] = first["segment"]
         events = events_bundle(starts + outcomes, {"run_prefix": "K6S-test-", "phases": [segment]})
         gate, _rows = evaluate_seasonal.offered_counts_gate(events, {"metrics": {}})
         self.assertEqual(gate.status, "PASS", gate)
@@ -539,6 +580,37 @@ class SeasonalEvaluatorTests(unittest.TestCase):
         completion = evaluate_seasonal.workflow_completion_gate(events)
         self.assertEqual(completion.status, "FAIL")
         self.assertIn("unknown", completion.detail)
+
+    def test_database_pass_must_describe_the_same_workload_without_resolving_http_unknowns(self):
+        config = {"event": "config", "config": {"run_id": "run-1", "run_prefix": "K6S-run-1-"}}
+        log = "".join(
+            verify_run.EVENT_PREFIX + json.dumps(event) + "\n"
+            for event in (config, start_event("cid"), unknown_event("cid"))
+        ).encode("utf-8")
+        verification = {
+            "passed": True, "run_id": "run-1", "run_prefix": "K6S-run-1-",
+            "k6_log_sha256": hashlib.sha256(log).hexdigest(),
+            "started": 1, "completed": 0, "rejected": 0, "unknown": 1,
+        }
+        with tempfile.TemporaryDirectory() as td:
+            logfile = Path(td) / "k6.log"
+            logfile.write_bytes(log)
+            events = verify_run.parse_events(logfile)
+            logfile.write_bytes(log.replace(b'"cid"', b'"other-cid"'))
+            different_log = verify_run.parse_events(logfile)
+            logfile.write_bytes(log.splitlines(keepends=True)[0])
+            empty_run = verify_run.parse_events(logfile)
+        self.assertEqual(evaluate_seasonal.correctness_gate(verification, events).status, "PASS")
+        self.assertEqual(evaluate_seasonal.workflow_completion_gate(events).status, "FAIL")
+        self.assertEqual(evaluate_seasonal.correctness_gate(verification, different_log).status, "FAIL")
+        empty_receipt = {**verification, **verify_run.workload_identity(empty_run)}
+        self.assertEqual(evaluate_seasonal.correctness_gate(empty_receipt, empty_run).status, "FAIL")
+        no_digest = {key: value for key, value in verification.items() if key != "k6_log_sha256"}
+        self.assertEqual(evaluate_seasonal.correctness_gate(no_digest, events).status, "FAIL")
+        for changes in ({"run_id": "other-run"}, {"run_prefix": "other-prefix"}, {"unknown": 0}, {"started": True}):
+            with self.subTest(changes=changes):
+                gate = evaluate_seasonal.correctness_gate({**verification, **changes}, events)
+                self.assertEqual(gate.status, "FAIL", gate)
 
     def retry_witness_events(self, voucher_type, mix_key, *, purchase_recovery):
         client_id = f"K6S-test-baseline-{mix_key}-m0-s0"

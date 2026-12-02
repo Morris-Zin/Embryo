@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import json
 import unittest
@@ -298,8 +299,9 @@ class QualifyEntryPointTests(unittest.TestCase):
             (root / "gunicorn.log").write_text("r1|search|GET|api/method/search|q=x|200|100000|<42>" + chr(10))
             nginx = module.parse_nginx_log(root / "nginx.log")
             gunicorn = module.parse_gunicorn_log(root / "gunicorn.log")
-            joined, missing = module.join_rows(nginx, gunicorn)
+            joined, missing, problems = module.join_rows(nginx, gunicorn)
             self.assertEqual(missing, 0)
+            self.assertEqual(problems, {})
             self.assertEqual(gunicorn["r1"]["pid"], 42)
             self.assertEqual(joined[0]["gunicorn_service_ms"], 100.0)
             self.assertEqual(joined[0]["estimated_dispatch_to_entry_ms"], 80.0)
@@ -392,7 +394,7 @@ class QualifyEntryPointTests(unittest.TestCase):
                 {"event": "measured_window_end", "at": "2026-01-01T10:10:00Z"},
             ]
             log.write_text("".join("noise KHITMEE_SEASONAL_EVENT " + json.dumps(event) + chr(10) for event in events))
-            start, end = module.measured_window_from_log(log)
+            start, end = module.measured_window(module.verify_run.parse_events(log)["events"])
             self.assertIsNotNone(start)
             self.assertIsNotNone(end)
             window_rows = [
@@ -443,6 +445,10 @@ class QualifyEntryPointTests(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         fixtures = ROOT / "fixtures" / "real"
+        native_nginx = (fixtures / "nginx-attribution.log").read_text(encoding="utf-8").splitlines()
+        native_gunicorn = (fixtures / "gunicorn.log").read_text(encoding="utf-8").splitlines()
+        nginx_lines = native_nginx
+        gunicorn_lines = native_gunicorn
         lock_rows = chr(10).join([
             "Innodb_row_lock_current_waits" + chr(9) + "0",
             "Innodb_row_lock_time" + chr(9) + "0",
@@ -464,9 +470,9 @@ class QualifyEntryPointTests(unittest.TestCase):
         def fake_run(cmd, timeout=20):
             text = " ".join(str(part) for part in cmd)
             if "seasonal-attribution.log" in text:
-                return {"ok": True, "rc": 0, "stdout": (fixtures / "nginx-attribution.log").read_text(encoding="utf-8"), "stderr": ""}
-            if "logs" in text:
-                return {"ok": True, "rc": 0, "stdout": (fixtures / "gunicorn.log").read_text(encoding="utf-8"), "stderr": ""}
+                return {"ok": True, "rc": 0, "stdout": "\n".join(nginx_lines) + "\n", "stderr": ""}
+            if "logs" in text and "backend-1" in text:
+                return {"ok": True, "rc": 0, "stdout": "\n".join(gunicorn_lines) + "\n", "stderr": ""}
             return {"ok": True, "rc": 0, "stdout": "", "stderr": ""}
 
         old_snapshot, old_run = module.snapshot, module.run
@@ -482,6 +488,78 @@ class QualifyEntryPointTests(unittest.TestCase):
                 result = module.cmd_finish(args)
                 csv_text = (artifact / "request-attribution.csv").read_text(encoding="utf-8")
                 summary = json.loads((artifact / "attribution-summary.json").read_text(encoding="utf-8"))
+                cashier_nginx = json.loads(native_nginx[0])
+                cashier_gunicorn = native_gunicorn[0]
+                nginx_429 = json.dumps(dict(cashier_nginx, status="429"))
+                gunicorn_429 = cashier_gunicorn.replace("|200|", "|429|")
+                for nginx_lines, gunicorn_lines, problem in (
+                    ([*native_nginx, native_nginx[0]], native_gunicorn, "duplicate nginx"),
+                    (native_nginx, [*native_gunicorn, cashier_gunicorn], "duplicate Gunicorn"),
+                    ([nginx_429, *native_nginx[1:]], native_gunicorn, "nginx 429 contradicts"),
+                    (native_nginx, [gunicorn_429, *native_gunicorn[1:]], "nginx 200 contradicts"),
+                    (
+                        [json.dumps(dict(cashier_nginx, status="429", upstream_addr="-")), *native_nginx[1:]],
+                        [gunicorn_429, *native_gunicorn[1:]], "no nginx upstream address",
+                    ),
+                    (
+                        [json.dumps(dict(cashier_nginx, upstream_addr="-")), *native_nginx[1:]],
+                        native_gunicorn, "no nginx upstream address",
+                    ),
+                    (
+                        [
+                            json.dumps({key: value for key, value in json.loads(nginx_429).items() if key != "upstream_addr"}),
+                            *native_nginx[1:],
+                        ],
+                        [gunicorn_429, *native_gunicorn[1:]], "no nginx upstream address",
+                    ),
+                    (
+                        [json.dumps(dict(cashier_nginx, method="POST")), *native_nginx[1:]],
+                        native_gunicorn, "method or endpoint class",
+                    ),
+                    (
+                        [json.dumps(dict(cashier_nginx, uri="/another-request")), *native_nginx[1:]],
+                        native_gunicorn, "disagree on the request path",
+                    ),
+                    (
+                        [
+                            json.dumps(dict(cashier_nginx, uri="/api/resource/Purchase%20Receipt/NAME%7CITEM?fields=x")),
+                            *native_nginx[1:],
+                        ],
+                        [
+                            cashier_gunicorn.replace("|/|", "|/api/resource/Purchase Receipt/NAME|ITEM|", 1),
+                            *native_gunicorn[1:],
+                        ],
+                        None,
+                    ),
+                    ([nginx_429, *native_nginx[1:]], [gunicorn_429, *native_gunicorn[1:]], None),
+                    ([json.dumps(dict(cashier_nginx, status="499")), *native_nginx[1:]], native_gunicorn, None),
+                ):
+                    with self.subTest(problem=problem):
+                        code = module.cmd_finish(args)
+                        observed = json.loads((artifact / "attribution-summary.json").read_text(encoding="utf-8"))
+                        self.assertEqual(code, 1 if problem else 0)
+                        self.assertEqual(observed["collection_passed"], problem is None)
+                        if problem:
+                            self.assertIn(problem, " ".join(observed["collection_problems"]))
+                            self.assertEqual(observed["endpoint_coverage"]["cashier_submit"]["joined_rows"], 0)
+                            self.assertIn("inconsistent", (artifact / "request-attribution.csv").read_text(encoding="utf-8"))
+                nginx_lines = [json.dumps(dict(cashier_nginx, status="429", upstream_addr="-")), *native_nginx[1:]]
+                gunicorn_lines = native_gunicorn[1:]
+                self.assertEqual(module.cmd_finish(args), 1)
+                unmatched = json.loads((artifact / "attribution-summary.json").read_text(encoding="utf-8"))
+                self.assertNotIn("no nginx upstream address", " ".join(unmatched["collection_problems"]))
+                self.assertIn("nginx_only", (artifact / "request-attribution.csv").read_text(encoding="utf-8"))
+
+                nginx_lines, gunicorn_lines = native_nginx, native_gunicorn
+                conflicting_log = artifact / "conflicting-k6.log"
+                conflicting_log.write_bytes(
+                    (fixtures / "k6-console.log").read_bytes()
+                    + b'\nKHITMEE_SEASONAL_EVENT {"event":"config","config":{"run_id":"different-run"}}\n'
+                )
+                args.k6_log = str(conflicting_log)
+                self.assertEqual(module.cmd_finish(args), 1)
+                conflict = json.loads((artifact / "attribution-summary.json").read_text(encoding="utf-8"))
+                self.assertIn("disagrees with the attribution run_id", " ".join(conflict["collection_problems"]))
         finally:
             module.snapshot, module.run = old_snapshot, old_run
         self.assertEqual(result, 0)
@@ -493,6 +571,8 @@ class QualifyEntryPointTests(unittest.TestCase):
         self.assertTrue(summary["window_coverage"]["passed"], summary["window_coverage"]["problems"])
         self.assertEqual(summary["collection_problems"], [])
         self.assertTrue(summary["collection_passed"])
+        self.assertEqual(summary["k6_log_sha256"], hashlib.sha256((fixtures / "k6-console.log").read_bytes()).hexdigest())
+        self.assertEqual(summary["k6_summary_sha256"], hashlib.sha256((fixtures / "k6-summary.json").read_bytes()).hexdigest())
 
     def test_real_gunicorn_spaced_resource_path_is_joined(self):
         spec = importlib.util.spec_from_file_location("attribution", ROOT / "attribution.py")
@@ -546,7 +626,7 @@ class QualifyEntryPointTests(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         fixture = ROOT / "fixtures" / "real" / "k6-console.log"
-        start, end = module.measured_window_from_log(fixture)
+        start, end = module.measured_window(module.verify_run.parse_events(fixture)["events"])
         self.assertIsNotNone(start)
         self.assertIsNotNone(end)
         self.assertGreater(end, start)
@@ -602,6 +682,19 @@ class QualifyEntryPointTests(unittest.TestCase):
 
     def write_decision_artifact(self, root, *, profile="acceptance", restart_after=0, oom_after=False, oracle=True):
         artifact = Path(root)
+        config = {
+            "run_id": "run-1", "run_prefix": "K6S-run-1-", "profile": profile, "managers_enabled": True,
+            "phases": [{"name": "baseline", "phase": "baseline", "duration_seconds": 3600}],
+        }
+        start = {
+            "event": "voucher_start", "client_voucher_id": "K6S-run-1-sale-a", "type": "sale",
+            "line_count": 10, "phase": "baseline", "segment": "baseline",
+        }
+        events = [{"event": "config", "config": config}, start, dict(start, event="voucher_complete", voucher_no="SI-001")]
+        log = "".join("noise KHITMEE_SEASONAL_EVENT " + json.dumps(event) + "\n" for event in events).encode("utf-8")
+        (artifact / "k6.log").write_bytes(log)
+        summary = b'{"metrics":{}}\n'
+        (artifact / "k6-summary.json").write_bytes(summary)
         def proof(restart=0, oom=False):
             return {
                 "measurement_passed": True,
@@ -644,7 +737,11 @@ class QualifyEntryPointTests(unittest.TestCase):
             },
             "guest-attestation-before.json": {"passed": True, "cpuset_cpus_effective": "2-3", "cpu_max": "200000 100000", "memory_max_bytes": 2147483648, "memory_swap_max": "0", "online_cpu_count": 2, "nproc_count": 2, "guest_mem_total_bytes": 2000 * 1024**2, "guest_swap_total_bytes": 0},
             "guest-attestation-after.json": {"passed": True, "cpuset_cpus_effective": "2-3", "cpu_max": "200000 100000", "memory_max_bytes": 2147483648, "memory_swap_max": "0", "online_cpu_count": 2, "nproc_count": 2, "guest_mem_total_bytes": 2000 * 1024**2, "guest_swap_total_bytes": 0},
-            "seasonal-verification.json": {"by_type": {}},
+            "seasonal-verification.json": {
+                "passed": True, "run_id": "run-1", "run_prefix": "K6S-run-1-",
+                "k6_log_sha256": hashlib.sha256(log).hexdigest(),
+                "started": 1, "completed": 1, "rejected": 0, "unknown": 0, "by_type": {},
+            },
             "load-generator-attestation.json": {
                 "schema_version": "seasonal-load-generator-attestation-v1",
                 "passed": True,
@@ -675,12 +772,14 @@ class QualifyEntryPointTests(unittest.TestCase):
             (artifact / "oracle-evidence.json").write_text(json.dumps({
                 "schema_version": "seasonal-stock-oracle-v1", "run_id": "run-1", "passed": True, "checks": checks,
             }))
-        config = {"profile": profile, "managers_enabled": True, "phases": [{"name": "baseline", "phase": "baseline", "duration_seconds": 3600}]}
-        (artifact / "k6.log").write_text("noise KHITMEE_SEASONAL_EVENT " + json.dumps({"event": "config", "config": config}) + chr(10))
         attribution_dir = artifact / "attribution"
         attribution_dir.mkdir(exist_ok=True)
         (attribution_dir / "attribution-summary.json").write_text(json.dumps({
             "schema_version": "seasonal-request-attribution-v2",
+            "run_id": "run-1",
+            "request_id_prefix": "run-1-vu",
+            "k6_log_sha256": hashlib.sha256(log).hexdigest(),
+            "k6_summary_sha256": hashlib.sha256(summary).hexdigest(),
             "collection_passed": True,
             "collection_problems": [],
             "nginx_rows": 20,
@@ -1014,6 +1113,65 @@ class QualifyEntryPointTests(unittest.TestCase):
             result = module.decide(td, 0, "run-1", "acceptance")
             self.assertFalse(result["attribution_collection_ok"])
             self.assertEqual(result["qualified"], "NO-GO")
+
+    def test_qualification_rejects_conflicting_database_and_ingress_receipts(self):
+        module = self.decision_module()
+        for path, changes, reported_gate in (
+            ("seasonal-verification.json", {"passed": False}, "independent_database_correctness_ok"),
+            ("seasonal-verification.json", {"run_id": "old-run"}, "independent_database_correctness_ok"),
+            ("seasonal-verification.json", {"unknown": 27}, "independent_database_correctness_ok"),
+            ("attribution/attribution-summary.json", {"run_id": "old-run"}, "attribution_collection_ok"),
+            ("attribution/attribution-summary.json", {"request_id_prefix": "old-run-vu"}, "attribution_collection_ok"),
+        ):
+            with self.subTest(changes=changes), tempfile.TemporaryDirectory() as td:
+                self.write_decision_artifact(td)
+                self.assertEqual(module.decide(td, 0, "run-1", "acceptance")["qualified"], "GO")
+                receipt = Path(td) / path
+                data = json.loads(receipt.read_text())
+                receipt.write_text(json.dumps({**data, **changes}))
+                result = module.decide(td, 0, "run-1", "acceptance")
+                self.assertFalse(result[reported_gate], result)
+                self.assertEqual(result["qualified"], "NO-GO")
+
+    def test_qualification_binds_k6_log_to_expected_run(self):
+        module = self.decision_module()
+        with tempfile.TemporaryDirectory() as td:
+            self.write_decision_artifact(td)
+            log = Path(td) / "k6.log"
+            log.write_text(log.read_text().replace('"run_id": "run-1"', '"run_id": "other-run"'))
+            result = module.decide(td, 0, "run-1", "acceptance")
+            self.assertEqual(result["qualified"], "NO-GO")
+            self.assertIn("k6 log run_id does not match", " ".join(result["qualification_evidence_problems"]))
+
+    def test_qualification_database_receipt_binds_exact_vouchers(self):
+        module = self.decision_module()
+        with tempfile.TemporaryDirectory() as td:
+            self.write_decision_artifact(td)
+            self.assertEqual(module.decide(td, 0, "run-1", "acceptance")["qualified"], "GO")
+            log = Path(td) / "k6.log"
+            log.write_bytes(log.read_bytes().replace(b'"SI-001"', b'"SI-002"'))
+            result = module.decide(td, 0, "run-1", "acceptance")
+            self.assertFalse(result["independent_database_correctness_ok"], result)
+            self.assertEqual(result["qualified"], "NO-GO")
+
+    def test_qualification_attribution_binds_exact_k6_log_and_summary(self):
+        module = self.decision_module()
+        for filename in ("k6.log", "k6-summary.json"):
+            with self.subTest(filename=filename), tempfile.TemporaryDirectory() as td:
+                self.write_decision_artifact(td)
+                self.assertEqual(module.decide(td, 0, "run-1", "acceptance")["qualified"], "GO")
+                artifact = Path(td)
+                changed = (artifact / filename).read_bytes() + b"\n"
+                (artifact / filename).write_bytes(changed)
+                if filename == "k6.log":
+                    verifier_path = artifact / "seasonal-verification.json"
+                    database_receipt = json.loads(verifier_path.read_bytes())
+                    database_receipt["k6_log_sha256"] = hashlib.sha256(changed).hexdigest()
+                    verifier_path.write_text(json.dumps(database_receipt))
+                result = module.decide(td, 0, "run-1", "acceptance")
+                self.assertTrue(result["independent_database_correctness_ok"], result)
+                self.assertFalse(result["attribution_collection_ok"], result)
+                self.assertEqual(result["qualified"], "NO-GO")
 
     def test_smoke_workload_pass_can_never_qualify_as_2gb(self):
         module = self.decision_module()
