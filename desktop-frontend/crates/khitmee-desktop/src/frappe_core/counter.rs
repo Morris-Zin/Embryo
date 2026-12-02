@@ -287,7 +287,7 @@ pub(crate) fn search_model(index: &CatalogIndex, term: &str) -> ModelRc<CatalogC
                 .clone()
                 .unwrap_or_else(|| "Nos".into())
                 .into(),
-            rate_text: money(item.rate).into(),
+            rate_text: crate::format::format_currency(item.rate, None, &crate::format::site_sysdefaults()).into(),
             quantity_text: qty(item.actual_qty).into(),
             barcode: item.barcode.clone().unwrap_or_default().into(),
         })
@@ -296,6 +296,7 @@ pub(crate) fn search_model(index: &CatalogIndex, term: &str) -> ModelRc<CatalogC
 }
 
 pub(crate) fn voucher_model(lines: &[LineState], show_rates: bool) -> ModelRc<VoucherLine> {
+    let defaults = crate::format::site_sysdefaults();
     let rows = lines
         .iter()
         .map(|line| VoucherLine {
@@ -314,13 +315,14 @@ pub(crate) fn voucher_model(lines: &[LineState], show_rates: bool) -> ModelRc<Vo
                 .unwrap_or_else(|| "Nos".into())
                 .into(),
             rate_text: if show_rates {
-                money(line.item.rate)
+                crate::format::format_currency(line.item.rate, None, &defaults)
             } else {
                 "-".into()
             }
             .into(),
+            rate_value: money(line.item.rate).into(),
             amount_text: if show_rates {
-                money(line.item.rate * line.qty)
+                crate::format::format_currency(line.item.rate * line.qty, None, &defaults)
             } else {
                 "-".into()
             }
@@ -433,7 +435,7 @@ pub(crate) fn refresh_voucher(app: &AppWindow, state: &PilotState) {
     let subtotal_text = if app.get_current_screen() == 1 {
         qty(total_qty)
     } else {
-        money(subtotal)
+        crate::format::format_currency(subtotal, None, &crate::format::site_sysdefaults())
     };
     app.set_total_qty_width(tabular_bold_width_px(&total_qty_text));
     app.set_subtotal_width(tabular_bold_width_px(&subtotal_text));
@@ -486,13 +488,18 @@ pub(crate) fn detail_number(doc: &serde_json::Value, key: &str) -> f64 {
     doc.get(key).and_then(|value| value.as_f64()).unwrap_or(0.0)
 }
 
+pub(crate) fn detail_currency(doc: &serde_json::Value, defaults: &SysDefaults) -> String {
+    let currency = detail_string(doc, "currency");
+    if currency.trim().is_empty() { defaults.default_currency.clone() } else { currency }
+}
+
 pub(crate) fn detail_money(doc: &serde_json::Value, key: &str, defaults: &SysDefaults) -> String {
     detail_amount_text(doc, detail_number(doc, key), defaults)
 }
 
 fn detail_amount_text(doc: &serde_json::Value, amount: f64, defaults: &SysDefaults) -> String {
-    let currency = doc.get("currency").and_then(|value| value.as_str());
-    crate::format::format_currency(amount, currency, defaults)
+    let currency = detail_currency(doc, defaults);
+    crate::format::format_currency(amount, Some(&currency), defaults)
 }
 
 pub(crate) fn detail_check(doc: &serde_json::Value, key: &str) -> String {
@@ -540,7 +547,7 @@ pub(crate) fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, in
                 ("Customer Name", customer_name, 0, 1, true),
                 (
                     "Posting Date",
-                    detail_string(&doc, "posting_date"),
+                    crate::format::format_date(&detail_string(&doc, "posting_date"), &state.sysdefaults),
                     1,
                     0,
                     true,
@@ -561,7 +568,7 @@ pub(crate) fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, in
                 ),
                 (
                     "Payment Due Date",
-                    detail_string(&doc, "due_date"),
+                    crate::format::format_date(&detail_string(&doc, "due_date"), &state.sysdefaults),
                     1,
                     3,
                     true,
@@ -656,7 +663,7 @@ pub(crate) fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, in
             ]
             .into_iter()
             .map(|(label, value, column, row, emphasized)| DetailField {
-                label: label.into(),
+                label: label.replace("USD", &detail_currency(&doc, &state.sysdefaults)).into(),
                 value: value.into(),
                 column,
                 row,
@@ -1907,6 +1914,19 @@ pub(crate) fn fetch_counter_boot_data(
         print_token: parts.print_token,
         catalog_rows,
     })
+}
+
+pub(crate) fn filter_customer_rows(rows: &[(String, String)], filter: &str) -> Vec<(String, String)> {
+    let folded = filter.trim().to_lowercase();
+    rows.iter()
+        .filter(|(label, value)| {
+            folded.is_empty()
+                || value.is_empty()
+                || label.to_lowercase().contains(&folded)
+                || value.to_lowercase().contains(&folded)
+        })
+        .cloned()
+        .collect()
 }
 
 pub(crate) fn sync_counter_choice_models(app: &AppWindow, state: &PilotState) {

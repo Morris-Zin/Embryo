@@ -410,8 +410,14 @@ export component InvoiceDetailScreen inherits Rectangle {
     property <length> field-width: (root.content-width - 90px) / 3;
     property <length> item-row-height: 42px;
     property <length> edit-extra: root.detail-editing-index >= 0 ? 40px : 0px;
-    property <length> totals-y: 330px + root.detail-items.length * root.item-row-height + root.edit-extra + 54px;
-    property <length> content-height: root.totals-y + 210px;
+    property <length> details-height: 350px;
+    property <length> stock-y: root.details-height + Theme.spacing-3;
+    property <length> stock-height: 176px;
+    property <length> items-y: root.stock-y + root.stock-height + Theme.spacing-3;
+    property <length> items-height: 136px + root.detail-items.length * root.item-row-height + root.edit-extra;
+    property <length> totals-y: root.items-y + root.items-height + Theme.spacing-3;
+    property <length> totals-height: 240px;
+    property <length> content-height: root.totals-y + root.totals-height + Theme.spacing-5;
 
     background: Theme.bg;
 
@@ -432,6 +438,7 @@ export component InvoiceDetailScreen inherits Rectangle {
         VerticalLayout {
             x: 54px;
             y: 9px;
+            width: parent.width - 500px;
             spacing: 1px;
             Text { text: root.detail-title + (root.detail-name == "" ? "" : " · " + root.detail-name); color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-20; font-weight: Theme.font-weight-semibold; }
             Text { text: root.detail-customer-title; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-12; overflow: elide; }
@@ -494,7 +501,7 @@ export component InvoiceDetailScreen inherits Rectangle {
             x: 0px;
             y: 0px;
             width: parent.width;
-            height: 236px;
+            height: root.details-height;
             title: "Details";
             content-padding: Theme.spacing-4;
             Tabs {
@@ -516,9 +523,9 @@ export component InvoiceDetailScreen inherits Rectangle {
 
         Card {
             x: 0px;
-            y: 248px;
+            y: root.stock-y;
             width: parent.width;
-            height: 92px;
+            height: root.stock-height;
             title: "Stock";
             content-padding: Theme.spacing-4;
             for field[index] in root.detail-fields: DetailFieldView {
@@ -533,9 +540,9 @@ export component InvoiceDetailScreen inherits Rectangle {
 
         Card {
             x: 0px;
-            y: 352px;
+            y: root.items-y;
             width: parent.width;
-            height: 92px + root.detail-items.length * root.item-row-height + root.edit-extra + 46px;
+            height: root.items-height;
             title: "Items";
             content-padding: Theme.spacing-3;
             Rectangle {
@@ -596,18 +603,18 @@ export component InvoiceDetailScreen inherits Rectangle {
         }
 
         Card {
-            x: parent.width - 430px;
-            y: 502px + root.detail-items.length * root.item-row-height + root.edit-extra;
-            width: 430px;
-            height: 194px;
+            x: 0px;
+            y: root.totals-y;
+            width: parent.width;
+            height: root.totals-height;
             title: "Totals";
             content-padding: Theme.spacing-4;
             for field[index] in root.detail-fields: DetailFieldView {
-                visible: field.section == 2 && field.emphasized;
-                x: 0px;
-                y: index * 31px;
-                width: parent.width;
-                height: 30px;
+                visible: field.section == 2;
+                x: field.column * parent.width * 0.345;
+                y: field.row * 62px;
+                width: parent.width * 0.31;
+                height: 58px;
                 field: field;
                 edited(label, value) => { root.detail-field-edited(label, value); }
             }

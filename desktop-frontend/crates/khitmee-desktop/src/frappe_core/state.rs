@@ -32,6 +32,7 @@ pub(crate) struct PilotState {
     pub(crate) customers: Vec<(String, String)>,
     pub(crate) payment_modes: Vec<(String, String)>,
     pub(crate) print_formats: Vec<String>,
+    pub(crate) customer_search_generation: crate::runtime::RouteGeneration,
     pub(crate) warehouse: String,
     pub(crate) target_warehouse: String,
     pub(crate) transfer_mode: String,

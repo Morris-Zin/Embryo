@@ -70,6 +70,7 @@ export component AppWindow inherits Window {
     in property <bool> shell-busy: false;
     in-out property <string> fixture-note: "Fixture catalog: deterministic qualification data";
     in-out property <string> invoice-filter-text: "";
+    in-out property <string> customer-filter-text: "";
     in-out property <string> invoice-count-text: "";
     in-out property <string> invoice-error-text: "";
     in property <string> invoice-sort-label: "descending";
@@ -273,6 +274,7 @@ export component AppWindow inherits Window {
     callback increase-line(string);
     callback decrease-line(string);
     callback line-quantity-edited(string, string);
+    callback line-rate-edited(string, string);
     callback clear-lines();
     callback submit-print();
     callback screen-navigated(int);
@@ -433,7 +435,7 @@ export component AppWindow inherits Window {
         navigate(screen) => { if screen != current-screen { current-screen = screen; root.screen-navigated(screen); } }
         warehouse-selected(value) => { root.warehouse-selected(value); }
         customer-selected(value) => { root.customer-selected(value); }
-        customer-filter-edited(text) => { root.customer-filter-edited(text); }
+        customer-filter-edited(text) => { root.customer-filter-text = text; root.customer-filter-edited(text); }
         payment-selected(value) => { root.payment-selected(value); }
         print-format-selected(value) => { root.print-format-selected(value); }
         search-edited(text) => { root.search-edited(text); }
@@ -443,6 +445,7 @@ export component AppWindow inherits Window {
         increase-line(code) => { root.increase-line(code); }
         decrease-line(code) => { root.decrease-line(code); }
         line-quantity-edited(code, value) => { root.line-quantity-edited(code, value); }
+        line-rate-edited(code, value) => { root.line-rate-edited(code, value); }
         clear-lines => { root.clear-lines(); }
         submit-print => { root.submit-print(); }
     }
@@ -468,7 +471,7 @@ export component AppWindow inherits Window {
         navigate(screen) => { if screen != current-screen { current-screen = screen; root.screen-navigated(screen); } }
         warehouse-selected(value) => { root.warehouse-selected(value); }
         customer-selected(value) => { root.customer-selected(value); }
-        customer-filter-edited(text) => { root.customer-filter-edited(text); }
+        customer-filter-edited(text) => { root.customer-filter-text = text; root.customer-filter-edited(text); }
         payment-selected(value) => { root.payment-selected(value); }
         target-warehouse-selected(value) => { root.target-warehouse-selected(value); }
         transfer-mode-selected(value) => { root.transfer-mode-selected(value); }
@@ -480,6 +483,7 @@ export component AppWindow inherits Window {
         increase-line(code) => { root.increase-line(code); }
         decrease-line(code) => { root.decrease-line(code); }
         line-quantity-edited(code, value) => { root.line-quantity-edited(code, value); }
+        line-rate-edited(code, value) => { root.line-rate-edited(code, value); }
         clear-lines => { root.clear-lines(); }
         submit-print => { root.submit-print(); }
     }

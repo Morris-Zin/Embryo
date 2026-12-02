@@ -330,6 +330,7 @@ component LineRow inherits Rectangle {
     in property <VoucherLine> line;
     callback remove-line(string);
     callback quantity-edited(string, string);
+    callback rate-edited(string, string);
     height: 44px;
     property <length> item-width: root.width - 315px;
 
@@ -372,16 +373,15 @@ component LineRow inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
-    Text {
+    rate-input := TextInput {
         x: root.item-width + 126px;
+        y: 7px;
         width: 74px;
-        height: parent.height;
-        text: root.line.rate-text;
-        color: Theme.text;
-        font-family: Theme.font-family;
-        font-size: Theme.font-size-12;
-        horizontal-alignment: right;
-        vertical-alignment: center;
+        height: parent.height - 14px;
+        text: root.line.rate-value;
+        accessible-name: "Rate for " + root.line.item-name;
+        edited(text) => { root.rate-edited(root.line.item-code, text); }
+        accepted(text) => { root.rate-edited(root.line.item-code, text); }
     }
     Text {
         x: root.item-width + 208px;
@@ -441,6 +441,7 @@ export component CounterScreen inherits FocusScope {
     callback increase-line(string);
     callback decrease-line(string);
     callback line-quantity-edited(string, string);
+    callback line-rate-edited(string, string);
     callback clear-lines();
     callback submit-print();
 
@@ -468,7 +469,7 @@ export component CounterScreen inherits FocusScope {
     }
 
     init => {
-        if (root.clear-scan-after-accept) { root.clear-scan-after-accept = true; }
+        item-search.focus-input();
     }
 
     key-pressed(event) => {
@@ -483,13 +484,6 @@ export component CounterScreen inherits FocusScope {
             accept
         } else if (root.search-open && event.text == Key.UpArrow) {
             root.active-search-index = root.active-search-index <= 0 ? root.search-results.length - 1 : root.active-search-index - 1;
-            accept
-        } else if (root.search-open && event.text == Key.Return) {
-            if (root.active-search-index >= 0 && root.active-search-index < root.search-results.length) {
-                root.choose-item(root.search-results[root.active-search-index].item-code);
-                root.search-open = false;
-                item-search.focus-input();
-            }
             accept
         } else if (root.search-open && event.text == Key.Escape) {
             root.search-open = false;
@@ -688,6 +682,7 @@ export component CounterScreen inherits FocusScope {
                 if (root.search-open && root.active-search-index >= 0 && root.active-search-index < root.search-results.length) {
                     root.choose-item(root.search-results[root.active-search-index].item-code);
                     root.search-open = false;
+                    if (root.clear-scan-after-accept) { item-search.text = ""; }
                 } else {
                     root.sales-scan-accepted(text);
                 }
@@ -757,16 +752,26 @@ export component CounterScreen inherits FocusScope {
         border-color: Theme.border;
         background: Theme.surface;
         clip: true;
-        for item[index] in root.search-results: ResultRow {
-            x: Theme.spacing-1;
-            y: Theme.spacing-1 + index * 54px;
-            width: parent.width - Theme.spacing-2;
-            item: item;
-            active: index == root.active-search-index;
-            choose(code) => {
-                root.choose-item(code);
-                root.search-open = false;
-                item-search.focus-input();
+        Flickable {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            content-height: root.search-results.length * 54px + Theme.spacing-2;
+            interactive: root.search-results.length > 5;
+            content-y: root.active-search-index > 3 ? (3 - root.active-search-index) * 54px : 0px;
+            for item[index] in root.search-results: ResultRow {
+                x: Theme.spacing-1;
+                y: Theme.spacing-1 + index * 54px;
+                width: parent.width - Theme.spacing-2;
+                item: item;
+                active: index == root.active-search-index;
+                choose(code) => {
+                    root.choose-item(code);
+                    root.search-open = false;
+                    if (root.clear-scan-after-accept) { item-search.text = ""; }
+                    item-search.focus-input();
+                }
             }
         }
     }
@@ -815,6 +820,7 @@ export component CounterScreen inherits FocusScope {
                 line: line;
                 remove-line(code) => { root.remove-line(code); }
                 quantity-edited(code, value) => { root.line-quantity-edited(code, value); }
+                rate-edited(code, value) => { root.line-rate-edited(code, value); }
             }
         }
     }

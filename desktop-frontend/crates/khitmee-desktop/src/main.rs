@@ -241,6 +241,7 @@ fn main() -> Result<(), slint::PlatformError> {
         customers,
         payment_modes,
         print_formats: Vec::new(),
+        customer_search_generation: crate::runtime::RouteGeneration::default(),
         warehouse,
         target_warehouse: String::new(),
         transfer_mode: "direct".into(),
@@ -426,25 +427,45 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    let (customer_search_tx, customer_search_rx) = std::sync::mpsc::channel();
     app.on_customer_filter_edited({
         let app = app.as_weak();
         let state = state.clone();
         move |filter| {
             let app = app.unwrap();
-            let state = state.borrow();
-            let folded = filter.trim().to_lowercase();
-            let rows = state
-                .customers
-                .iter()
-                .filter(|(label, value)| {
-                    folded.is_empty()
-                        || value.is_empty()
-                        || label.to_lowercase().contains(&folded)
-                        || value.to_lowercase().contains(&folded)
-                })
-                .cloned()
-                .collect::<Vec<_>>();
-            app.set_customer_options(label_model(&rows));
+            let query = filter.trim().to_owned();
+            let token = {
+                let state_ref = state.borrow();
+                app.set_customer_options(label_model(&filter_customer_rows(&state_ref.customers, &query)));
+                state_ref.customer_search_generation.bump()
+            };
+            if query.is_empty() {
+                return;
+            }
+            let (client, config) = {
+                let state_ref = state.borrow();
+                (state_ref.erp_client.clone(), state_ref.runtime_config.clone())
+            };
+            let Some(config) = config else {
+                return;
+            };
+            let customer_search_tx = customer_search_tx.clone();
+            crate::runtime::spawn_erp(
+                app.as_weak(),
+                move || {
+                    let client = match client {
+                        Some(client) => client,
+                        None => ErpClient::login(&config.base_url, &config.username, &config.password)
+                            .map_err(|error| error.to_string())?,
+                    };
+                    client
+                        .search_link("Customer", &query, None, None, 20)
+                        .map_err(|error| error.to_string())
+                },
+                move |_app, result| {
+                    let _ = customer_search_tx.send((token, result));
+                },
+            );
         }
     });
 
@@ -615,6 +636,30 @@ fn main() -> Result<(), slint::PlatformError> {
                 } else {
                     state.lines[position].qty = next;
                 }
+            }
+            refresh_voucher(&app, &state);
+        }
+    });
+
+    app.on_line_rate_edited({
+        let app = app.as_weak();
+        let state = state.clone();
+        move |code, value| {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let Ok(next) = trimmed.parse::<f64>() else {
+                return;
+            };
+            if let Some(line) = state
+                .lines
+                .iter_mut()
+                .find(|line| line.item.item_code == code.as_str())
+            {
+                line.item.rate = next.max(0.0);
             }
             refresh_voucher(&app, &state);
         }
@@ -1338,6 +1383,52 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    let customer_search_timer = Timer::default();
+    customer_search_timer.start(
+        TimerMode::Repeated,
+        std::time::Duration::from_millis(30),
+        {
+            let app = app.as_weak();
+            let state = state.clone();
+            move || {
+                while let Ok((token, result)) = customer_search_rx.try_recv() {
+                    let Some(app) = app.upgrade() else {
+                        return;
+                    };
+                    if !state.borrow().customer_search_generation.is_current(token) {
+                        continue;
+                    }
+                    let Ok(options) = result else {
+                        continue;
+                    };
+                    let mut state_ref = state.borrow_mut();
+                    for option in options {
+                        if option.value.trim().is_empty()
+                            || state_ref.customers.iter().any(|(_, value)| value == &option.value)
+                        {
+                            continue;
+                        }
+                        let mut label = if option.description.trim().is_empty() {
+                            option.value.clone()
+                        } else {
+                            option.description.clone()
+                        };
+                        if state_ref
+                            .customers
+                            .iter()
+                            .any(|(existing, value)| existing == &label && value != &option.value)
+                        {
+                            label = format!("{} ({})", label, option.value);
+                        }
+                        state_ref.customers.push((label, option.value));
+                    }
+                    let query = app.get_customer_filter_text().to_string();
+                    app.set_customer_options(label_model(&filter_customer_rows(&state_ref.customers, &query)));
+                }
+            }
+        },
+    );
+    let _customer_search_timer = customer_search_timer;
     let _counter_boot_timer = start_counter_boot_loader(&app, &state, &desk);
     app.run()
 }
