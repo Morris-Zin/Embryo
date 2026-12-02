@@ -1,14 +1,19 @@
+// Sales counter and stock transfer as one Desk page. The component draws only
+// page content (page head, panels, lines, totals bar); the surrounding top bar
+// and sidebar belong to the AppShell that mounts it. Layout and behaviour follow
+// the web pages /khitmee_sales and /khitmee_transfer
+// (src/frappe_core/COUNTER_ORACLE.md).
 import { Theme } from "theme.slint";
-import { Button, IconButton, SearchInput, TextInput, Select, Badge, Card, EmptyState, Tooltip } from "design-system.slint";
+import { Button, IconButton, SearchInput, TextInput, Select, Card, PrintRadio } from "design-system.slint";
 import { CatalogChoice, VoucherLine } from "counter_types.slint";
 
 component Keycap inherits Rectangle {
     in property <string> text;
     width: cap-label.preferred-width + 12px;
-    height: 20px;
+    height: 18px;
     border-radius: Theme.radius-sm;
     border-width: 1px;
-    border-color: Theme.border;
+    border-color: Theme.border-strong;
     background: Theme.surface-muted;
     cap-label := Text {
         width: parent.width;
@@ -23,128 +28,29 @@ component Keycap inherits Rectangle {
     }
 }
 
-component ShortcutHint inherits Rectangle {
-    in property <string> keys;
-    in property <string> label;
-    width: 220px;
-    height: 26px;
-    cap := Keycap {
-        x: 0px;
-        y: 3px;
-        text: root.keys;
-    }
-    Text {
-        x: cap.width + Theme.spacing-2;
-        width: parent.width - cap.width - Theme.spacing-2;
-        height: parent.height;
-        text: root.label;
-        color: Theme.text-muted;
-        font-family: Theme.font-family;
-        font-size: Theme.font-size-12;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-}
-
 component FieldLabel inherits Text {
     in property <string> label;
+    height: 18px;
     text: root.label;
     color: Theme.text-muted;
     font-family: Theme.font-family;
     font-size: Theme.font-size-12;
-    font-weight: Theme.font-weight-medium;
-    vertical-alignment: bottom;
+    font-weight: Theme.font-weight-semibold;
+    vertical-alignment: center;
+    overflow: elide;
 }
 
-component ModeTabs inherits FocusScope {
-    in property <bool> sales-mode;
-    callback navigate(int);
-    width: 190px;
-    height: Theme.control-height-md;
-    accessible-role: button;
-    accessible-label: root.sales-mode ? "Switch to stock transfer" : "Switch to sales counter";
-
-    key-pressed(event) => {
-        if (event.text == Key.LeftArrow || event.text == Key.RightArrow || event.text == Key.Return || event.text == " ") {
-            root.navigate(root.sales-mode ? 1 : 0);
-            accept
-        } else {
-            reject
-        }
-    }
-
-    Rectangle {
-        width: parent.width;
-        height: parent.height;
-        border-radius: Theme.radius-md;
-        border-width: root.has-focus ? 1px : 0px;
-        border-color: root.has-focus ? Theme.focus-ring : transparent;
-        background: Theme.surface-muted;
-    }
-
-    Rectangle {
-        x: 3px;
-        y: 3px;
-        width: (parent.width - 6px) / 2;
-        height: parent.height - 6px;
-        border-radius: Theme.radius-sm;
-        background: root.sales-mode ? Theme.primary-soft : transparent;
-        TouchArea {
-            width: parent.width;
-            height: parent.height;
-            mouse-cursor: pointer;
-            clicked => { root.navigate(0); }
-        }
-        Text {
-            width: parent.width;
-            height: parent.height;
-            text: "Sales";
-            color: root.sales-mode ? Theme.primary : Theme.text-muted;
-            font-family: Theme.font-family;
-            font-size: Theme.font-size-13;
-            font-weight: root.sales-mode ? Theme.font-weight-semibold : Theme.font-weight-medium;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-    }
-    Rectangle {
-        x: 3px + (parent.width - 6px) / 2;
-        y: 3px;
-        width: (parent.width - 6px) / 2;
-        height: parent.height - 6px;
-        border-radius: Theme.radius-sm;
-        background: !root.sales-mode ? Theme.primary-soft : transparent;
-        TouchArea {
-            width: parent.width;
-            height: parent.height;
-            mouse-cursor: pointer;
-            clicked => { root.navigate(1); }
-        }
-        Text {
-            width: parent.width;
-            height: parent.height;
-            text: "Transfer";
-            color: !root.sales-mode ? Theme.primary : Theme.text-muted;
-            font-family: Theme.font-family;
-            font-size: Theme.font-size-13;
-            font-weight: !root.sales-mode ? Theme.font-weight-semibold : Theme.font-weight-medium;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-    }
-}
-
-component ToggleSwitch inherits FocusScope {
-    in-out property <bool> checked: true;
-    accessible-role: checkbox;
-    accessible-label: "Clear scan after accept";
-    accessible-value: root.checked ? "on" : "off";
-    width: 40px;
-    height: 22px;
+component PageTab inherits FocusScope {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.active;
 
     key-pressed(event) => {
         if (event.text == Key.Return || event.text == " ") {
-            root.checked = !root.checked;
+            root.clicked();
             accept
         } else {
             reject
@@ -154,166 +60,28 @@ component ToggleSwitch inherits FocusScope {
     Rectangle {
         width: parent.width;
         height: parent.height;
-        border-radius: 11px;
-        border-width: root.has-focus ? 2px : 0px;
-        border-color: root.has-focus ? Theme.focus-ring : transparent;
-        background: root.checked ? Theme.primary : Theme.border-strong;
-        TouchArea {
+        border-radius: self.height / 2;
+        border-width: root.has-focus ? 1px : 0px;
+        border-color: Theme.focus-ring;
+        background: root.active ? Theme.surface : (touch.has-hover ? Theme.surface-hover : transparent);
+        drop-shadow-blur: root.active ? 3px : 0px;
+        drop-shadow-color: Theme.shadow;
+        touch := TouchArea {
             width: parent.width;
             height: parent.height;
             mouse-cursor: pointer;
-            clicked => { root.checked = !root.checked; }
+            clicked => { root.clicked(); }
         }
-        Rectangle {
-            x: root.checked ? parent.width - 20px : 2px;
-            y: 2px;
-            width: 18px;
-            height: 18px;
-            border-radius: 9px;
-            background: Theme.surface;
-        }
-    }
-}
-
-component CustomerPicker inherits FocusScope {
-    in property <[string]> model;
-    in-out property <string> query: "";
-    property <int> active-index: 0;
-    out property <bool> open: popup.is-open;
-    callback selected(string);
-    callback filter-edited(string);
-
-    width: 240px;
-    height: Theme.control-height-md;
-    accessible-role: combobox;
-    accessible-label: "Customer";
-
-    customer-input := SearchInput {
-        width: parent.width;
-        height: parent.height;
-        text <=> root.query;
-        placeholder-text: "Search customer…";
-        accessible-name: "Customer";
-        edited(text) => {
-            root.filter-edited(text);
-            root.active-index = 0;
-            if (!popup.is-open) { popup.show(); }
-        }
-        accepted(text) => {
-            if (root.active-index >= 0 && root.active-index < root.model.length) {
-                root.choose-index(root.active-index);
-            }
-        }
-        cleared => {
-            root.filter-edited("");
-        }
-    }
-    TouchArea {
-        x: 0px;
-        y: 0px;
-        width: parent.width;
-        height: parent.height;
-        enabled: false;
-    }
-
-    public function choose-index(index: int) {
-        if (index >= 0 && index < root.model.length) {
-            root.query = root.model[index];
-            root.selected(root.model[index]);
-            root.filter-edited("");
-            popup.close();
-        }
-    }
-
-    public function focus-input() {
-        customer-input.focus-input();
-    }
-
-    key-handler := FocusScope {
-        width: 0px;
-        height: 0px;
-        key-pressed(event) => { reject }
-    }
-
-    key-pressed(event) => {
-        if (!popup.is-open) {
-            if (event.text == Key.DownArrow || event.text == Key.UpArrow) {
-                popup.show();
-                accept
-            } else {
-                reject
-            }
-        } else if (event.text == Key.DownArrow) {
-            root.active-index = root.active-index + 1 >= root.model.length ? 0 : root.active-index + 1;
-            accept
-        } else if (event.text == Key.UpArrow) {
-            root.active-index = root.active-index <= 0 ? root.model.length - 1 : root.active-index - 1;
-            accept
-        } else if (event.text == Key.Return) {
-            root.choose-index(root.active-index);
-            accept
-        } else if (event.text == Key.Escape) {
-            popup.close();
-            accept
-        } else {
-            reject
-        }
-    }
-
-    popup := PopupWindow {
-        x: 0px;
-        y: root.height + Theme.spacing-1;
-        width: root.width;
-        height: root.model.length == 0 ? 40px : (root.model.length < 6 ? root.model.length : 6) * 34px + Theme.spacing-2;
-        close-policy: close-on-click-outside;
-        Rectangle {
+        Text {
             width: parent.width;
             height: parent.height;
-            border-radius: Theme.radius-md;
-            border-width: 1px;
-            border-color: Theme.border;
-            background: Theme.surface;
-            clip: true;
-            if root.model.length == 0: Text {
-                width: parent.width;
-                height: parent.height;
-                text: "No customers";
-                color: Theme.text-subtle;
-                font-family: Theme.font-family;
-                font-size: Theme.font-size-12;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-            Flickable {
-                width: parent.width;
-                height: parent.height;
-                content-height: root.model.length * 34px + Theme.spacing-2;
-                for item[index] in root.model: Rectangle {
-                    x: Theme.spacing-1;
-                    y: Theme.spacing-1 + index * 34px;
-                    width: parent.width - Theme.spacing-2;
-                    height: 32px;
-                    border-radius: Theme.radius-sm;
-                    background: index == root.active-index ? Theme.primary-soft : (touch.has-hover ? Theme.surface-hover : transparent);
-                    touch := TouchArea {
-                        width: parent.width;
-                        height: parent.height;
-                        mouse-cursor: pointer;
-                        clicked => { root.choose-index(index); }
-                    }
-                    Text {
-                        x: Theme.spacing-3;
-                        width: parent.width - Theme.spacing-4;
-                        height: parent.height;
-                        text: item;
-                        color: Theme.text;
-                        font-family: Theme.font-family;
-                        font-size: Theme.font-size-13;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                }
-            }
+            text: root.text;
+            color: root.active ? Theme.text : Theme.text-muted;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size-13;
+            font-weight: Theme.font-weight-semibold;
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
     }
 }
@@ -321,9 +89,14 @@ component CustomerPicker inherits FocusScope {
 component ResultRow inherits Rectangle {
     in property <CatalogChoice> item;
     in property <bool> active;
+    in property <bool> show-rate;
     callback choose(string);
-    height: 52px;
-    background: root.active ? Theme.primary-soft : (touch.has-hover ? Theme.surface-hover : transparent);
+    height: 48px;
+    border-radius: Theme.radius-md;
+    background: root.active ? Theme.success-soft : (touch.has-hover ? Theme.surface-hover : transparent);
+    accessible-role: list-item;
+    accessible-label: root.item.item-code + " " + root.item.item-name;
+    accessible-item-selected: root.active;
     touch := TouchArea {
         width: parent.width;
         height: parent.height;
@@ -332,71 +105,84 @@ component ResultRow inherits Rectangle {
     }
     Text {
         x: Theme.spacing-3;
-        y: 6px;
-        width: parent.width - 178px;
-        height: 20px;
-        text: root.item.item-name;
+        y: 5px;
+        width: parent.width - 168px;
+        height: 19px;
+        text: root.item.item-code;
         color: Theme.text;
         font-family: Theme.font-family;
         font-size: Theme.font-size-13;
-        font-weight: Theme.font-weight-medium;
-        overflow: elide;
+        font-weight: Theme.font-weight-semibold;
         vertical-alignment: center;
+        overflow: elide;
     }
     Text {
         x: Theme.spacing-3;
-        y: 28px;
-        width: parent.width - 178px;
-        height: 18px;
-        text: root.item.item-code + (root.item.barcode == "" ? "" : " · " + root.item.barcode);
+        y: 24px;
+        width: parent.width - 168px;
+        height: 19px;
+        text: root.item.item-name;
         color: Theme.text-muted;
         font-family: Theme.font-family;
-        font-size: Theme.font-size-11;
+        font-size: Theme.font-size-13;
+        vertical-alignment: center;
         overflow: elide;
+    }
+    Text {
+        x: parent.width - 152px;
+        y: 5px;
+        width: 140px;
+        height: 19px;
+        text: "Stock " + root.item.quantity-text;
+        color: Theme.text-muted;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-12;
+        horizontal-alignment: right;
         vertical-alignment: center;
     }
     Text {
-        x: parent.width - 166px;
-        y: 6px;
-        width: 86px;
-        height: 20px;
-        text: root.item.rate-text;
-        color: Theme.text;
+        x: parent.width - 152px;
+        y: 24px;
+        width: 140px;
+        height: 19px;
+        text: root.show-rate ? root.item.rate-text : "—";
+        color: Theme.success;
         font-family: Theme.font-family;
         font-size: Theme.font-size-13;
         font-weight: Theme.font-weight-semibold;
         horizontal-alignment: right;
         vertical-alignment: center;
     }
-    Text {
-        x: parent.width - 166px;
-        y: 28px;
-        width: 86px;
-        height: 18px;
-        text: root.item.quantity-text + " " + root.item.uom;
-        color: Theme.text-muted;
-        font-family: Theme.font-family;
-        font-size: Theme.font-size-11;
-        horizontal-alignment: right;
-        vertical-alignment: center;
-    }
-    Image {
-        x: parent.width - 48px;
-        y: parent.height / 2 - 8px;
-        width: 16px;
-        height: 16px;
-        source: @image-url("icons/plus.svg");
-        colorize: Theme.primary;
-    }
+}
+
+// Column grid shared by the lines header and rows (web: 27/29/7/12/16/9 %).
+component LineColumns {
+    in property <length> total;
+    out property <length> item-w: root.total * 0.34;
+    out property <length> qty-x: root.item-w;
+    out property <length> qty-w: root.total * 0.22;
+    out property <length> uom-x: root.qty-x + root.qty-w;
+    out property <length> uom-w: root.total * 0.08;
+    out property <length> rate-x: root.uom-x + root.uom-w;
+    out property <length> rate-w: root.total * 0.13;
+    out property <length> amount-x: root.rate-x + root.rate-w;
+    out property <length> amount-w: root.total * 0.16;
+    out property <length> action-x: root.amount-x + root.amount-w;
 }
 
 component LineRow inherits Rectangle {
     in property <VoucherLine> line;
     callback remove-line(string);
-    callback quantity-edited(string, string);
-    callback rate-edited(string, string);
-    height: 44px;
-    property <length> item-width: root.width - 315px;
+    callback increase-line(string);
+    callback decrease-line(string);
+    // The web applies a typed quantity on commit, not on every keystroke. The
+    // page holds the typed text so a submit can commit it first.
+    callback quantity-typed(string, string);
+    callback commit-quantity();
+    // A line action rebuilds the rows, so the page moves focus back to search.
+    callback release-focus();
+    height: 52px;
+    columns := LineColumns { total: root.width; }
 
     Rectangle {
         x: 0px;
@@ -406,67 +192,128 @@ component LineRow inherits Rectangle {
         background: Theme.border;
     }
     Text {
-        x: Theme.spacing-2;
-        width: root.item-width;
-        height: parent.height;
-        text: root.line.item-name;
+        x: Theme.spacing-3;
+        y: 7px;
+        width: columns.item-w - Theme.spacing-4;
+        height: 19px;
+        text: root.line.item-code;
         color: Theme.text;
         font-family: Theme.font-family;
         font-size: Theme.font-size-13;
+        font-weight: Theme.font-weight-semibold;
         vertical-alignment: center;
         overflow: elide;
     }
-    qty-input := TextInput {
-        x: root.item-width + 12px;
-        y: 5px;
-        width: 62px;
-        height: parent.height - 10px;
-        text: root.line.qty-text;
-        accessible-name: "Quantity for " + root.line.item-name;
-        edited(text) => { root.quantity-edited(root.line.item-code, text); }
-        accepted(text) => { root.quantity-edited(root.line.item-code, text); }
-    }
     Text {
-        x: root.item-width + 80px;
-        width: 42px;
-        height: parent.height;
-        text: root.line.uom;
+        x: Theme.spacing-3;
+        y: 26px;
+        width: columns.item-w - Theme.spacing-4;
+        height: 19px;
+        text: root.line.item-name;
         color: Theme.text-muted;
         font-family: Theme.font-family;
         font-size: Theme.font-size-12;
         vertical-alignment: center;
         overflow: elide;
     }
-    rate-input := TextInput {
-        x: root.item-width + 126px;
-        y: 7px;
-        width: 74px;
-        height: parent.height - 14px;
-        text: root.line.rate-value;
-        accessible-name: "Rate for " + root.line.item-name;
-        edited(text) => { root.rate-edited(root.line.item-code, text); }
-        accepted(text) => { root.rate-edited(root.line.item-code, text); }
+    Button {
+        x: columns.qty-x;
+        y: 10px;
+        width: 32px;
+        height: 32px;
+        text: "−";
+        variant: "secondary";
+        accessible-name: "Decrease quantity of " + root.line.item-code;
+        clicked => {
+            root.release-focus();
+            root.decrease-line(root.line.item-code);
+        }
+    }
+    qty-input := TextInput {
+        x: columns.qty-x + 36px;
+        y: 10px;
+        width: 72px;
+        height: 32px;
+        text: root.line.qty-text;
+        accessible-name: "Quantity of " + root.line.item-code;
+        edited(text) => { root.quantity-typed(root.line.item-code, text); }
+        accepted(text) => {
+            root.release-focus();
+            root.commit-quantity();
+        }
+        changed has-focus => {
+            if (!self.has-focus) { root.commit-quantity(); }
+        }
+    }
+    Button {
+        x: columns.qty-x + 112px;
+        y: 10px;
+        width: 32px;
+        height: 32px;
+        text: "+";
+        variant: "secondary";
+        accessible-name: "Increase quantity of " + root.line.item-code;
+        clicked => {
+            root.release-focus();
+            root.increase-line(root.line.item-code);
+        }
     }
     Text {
-        x: root.item-width + 208px;
-        width: 76px;
+        x: columns.uom-x;
+        width: columns.uom-w;
+        height: parent.height;
+        text: root.line.uom;
+        color: Theme.text;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-13;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: columns.rate-x;
+        width: columns.rate-w - Theme.spacing-2;
+        height: parent.height;
+        text: root.line.rate-text;
+        color: Theme.text;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-13;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: columns.amount-x;
+        width: columns.amount-w - Theme.spacing-2;
         height: parent.height;
         text: root.line.amount-text;
         color: Theme.text;
         font-family: Theme.font-family;
-        font-size: Theme.font-size-12;
-        font-weight: Theme.font-weight-semibold;
+        font-size: Theme.font-size-13;
         horizontal-alignment: right;
         vertical-alignment: center;
+        overflow: elide;
     }
     IconButton {
-        x: parent.width - 32px;
-        y: parent.height / 2 - 14px;
-        size: "sm";
-        icon: @image-url("icons/trash-2.svg");
-        accessible-name: "Remove " + root.line.item-name;
-        clicked => { root.remove-line(root.line.item-code); }
+        x: columns.action-x + Theme.spacing-2;
+        y: 10px;
+        icon: @image-url("icons/x.svg");
+        variant: "secondary";
+        accessible-name: "Remove line " + root.line.item-code;
+        clicked => {
+            root.release-focus();
+            root.remove-line(root.line.item-code);
+        }
     }
+}
+
+component ColumnTitle inherits Text {
+    height: 32px;
+    color: Theme.text-muted;
+    font-family: Theme.font-family;
+    font-size: Theme.font-size-11;
+    font-weight: Theme.font-weight-semibold;
+    vertical-alignment: center;
+    overflow: elide;
 }
 
 export component CounterScreen inherits FocusScope {
@@ -476,19 +323,26 @@ export component CounterScreen inherits FocusScope {
     in property <[string]> payment-options;
     in property <[string]> target-warehouse-options;
     in property <[string]> transfer-mode-options;
-    in-out property <string> print-format: "PDF";
-    in property <[string]> print-format-options: [];
-    in property <length> initial-scroll-offset: 0px;
     in property <[CatalogChoice]> search-results;
     in property <[VoucherLine]> voucher-lines;
-    in-out property <bool> search-open: false;
-    in-out property <int> active-search-index: 0;
     in property <string> status-text;
     in property <string> total-qty-text;
     in property <string> subtotal-text;
-    in property <length> total-qty-width;
-    in property <length> subtotal-width;
-    in-out property <bool> clear-scan-after-accept: true;
+    // Bump to move keyboard focus to the item search (F2 from the shell).
+    in property <int> focus-search-request;
+    // Selections are owned by the window so they survive leaving the page.
+    in-out property <int> warehouse-index: 0;
+    in-out property <int> payment-index: 0;
+    in-out property <int> target-warehouse-index: 0;
+    in-out property <int> transfer-mode-index: 0;
+    in-out property <string> customer-query: "";
+    in-out property <string> outgoing-stock-entry: "";
+    in-out property <string> print-format: "voucher";
+    // False while submission ignores the choice for this mode.
+    in property <bool> a4-available: true;
+    in-out property <bool> search-open: false;
+    in-out property <int> active-search-index: 0;
+
     callback navigate(int);
     callback warehouse-selected(string);
     callback customer-selected(string);
@@ -505,48 +359,123 @@ export component CounterScreen inherits FocusScope {
     callback increase-line(string);
     callback decrease-line(string);
     callback line-quantity-edited(string, string);
-    callback line-rate-edited(string, string);
     callback clear-lines();
     callback submit-print();
 
-    property <length> side-width: root.width >= 1500px ? 430px : (root.width - 48px) * 0.34;
-    property <length> content-x: root.side-width + Theme.spacing-4;
-    property <length> content-width: root.width - root.content-x - Theme.spacing-4;
-    property <length> body-top: 72px;
-    property <length> top-card-height: root.sales-mode ? 382px : 318px;
-    property <length> lines-top: root.body-top + root.top-card-height + Theme.spacing-3;
-    property <length> footer-height: 64px;
-    property <length> lines-height: root.height - root.lines-top - root.footer-height - Theme.spacing-2;
-    property <length> result-width: root.content-width - Theme.spacing-4;
-    property <length> result-x: root.content-x + Theme.spacing-2;
-    property <length> result-y: root.body-top + 72px;
-    property <bool> print-open: false;
+    // Bump to submit from outside the page (F9 while the shell has focus).
+    in property <int> submit-request;
+    // A quantity typed into a line but not yet applied.
+    property <string> pending-quantity-code: "";
+    property <string> pending-quantity: "";
 
-    width: 100%;
-    height: 100%;
-    accessible-role: none;
+    // The customer list is drawn on the page, not in a popup window, so the
+    // input keeps keyboard focus while the user types.
+    property <bool> customer-open: false;
+    property <bool> customer-list-hovered: false;
+    property <int> customer-active: 0;
 
-    Rectangle {
-        width: parent.width;
-        height: parent.height;
-        background: Theme.bg;
+    out property <string> page-title: root.sales-mode ? "Sales Counter" : "Stock Transfer";
+
+    property <length> pad: Theme.spacing-4;
+    property <length> head-height: 64px;
+    property <length> footer-height: 60px;
+    property <length> body-height: root.height - root.head-height - root.footer-height;
+    property <bool> two-panels: root.width >= 832px;
+    property <length> details-width: root.two-panels ? max(430px, (root.width - root.pad * 3) * 0.42) : root.width - root.pad * 2;
+    property <length> details-inner: root.details-width - root.pad * 2;
+    property <bool> two-fields: root.details-inner >= 280px;
+    property <length> field-width: root.two-fields ? (root.details-inner - Theme.spacing-3) / 2 : root.details-inner;
+    property <length> field-step: 62px;
+    // Print format sits in the fourth slot on sales and on its own row for transfers.
+    property <length> print-x: root.sales-mode ? root.field-x(3) : 0px;
+    property <length> print-y: root.sales-mode ? root.field-y(3) : (root.two-fields ? 2 : 4) * root.field-step;
+    property <bool> print-stacked: root.sales-mode && root.field-width < 250px;
+    property <length> details-height: root.pad * 2 + Theme.spacing-5 + root.print-y + 20px + (root.print-stacked ? 72px : 34px) + Theme.spacing-1;
+    property <length> scan-x: root.two-panels ? root.pad * 2 + root.details-width : root.pad;
+    property <length> scan-y: root.two-panels ? root.pad : root.pad * 2 + root.details-height;
+    property <length> scan-width: root.width - root.scan-x - root.pad;
+    property <length> scan-height: root.two-panels ? root.details-height : 124px;
+    property <length> lines-y: root.scan-y + root.scan-height + root.pad;
+    property <length> lines-height: max(220px, root.body-height - root.lines-y - root.pad);
+
+    function field-x(slot: int) -> length {
+        return root.two-fields && mod(slot, 2) == 1 ? root.field-width + Theme.spacing-3 : 0px;
+    }
+    function field-y(slot: int) -> length {
+        return (root.two-fields ? floor(slot / 2) : slot) * root.field-step;
+    }
+    function accept-item(code: string) {
+        root.choose-item(code);
+        root.search-open = false;
+        item-search.text = "";
+        item-search.focus-input();
+    }
+
+    function choose-customer(index: int) {
+        if (index >= 0 && index < root.customer-options.length) {
+            root.customer-query = root.customer-options[index];
+            root.customer-selected(root.customer-query);
+            root.customer-filter-edited("");
+        }
+        root.customer-open = false;
+        root.customer-list-hovered = false;
+    }
+
+    // Applies the typed quantity. False when it was not a positive number, which
+    // removes the line or restores it: the cashier must see that before posting.
+    function flush-quantity() -> bool {
+        if (root.pending-quantity-code == "") {
+            return true;
+        }
+        if (!root.pending-quantity.is-float() || root.pending-quantity.to-float() <= 0) {
+            root.apply-pending-quantity();
+            return false;
+        }
+        root.apply-pending-quantity();
+        return true;
+    }
+    function apply-pending-quantity() {
+        if (root.pending-quantity-code != "") {
+            root.line-quantity-edited(root.pending-quantity-code, root.pending-quantity);
+            root.pending-quantity-code = "";
+        }
+    }
+    function submit-voucher() {
+        if (root.flush-quantity()) {
+            root.submit-print();
+        }
     }
 
     init => {
         item-search.focus-input();
     }
+    changed submit-request => {
+        root.submit-voucher();
+    }
+    changed focus-search-request => {
+        item-search.focus-input();
+    }
 
-    key-pressed(event) => {
-        if (event.text == Key.F2) {
+    capture-key-pressed(event) => {
+        if (root.customer-open && event.text == Key.DownArrow) {
+            root.customer-active = root.customer-active + 1 >= root.customer-options.length ? 0 : root.customer-active + 1;
+            accept
+        } else if (root.customer-open && event.text == Key.UpArrow) {
+            root.customer-active = root.customer-active <= 0 ? root.customer-options.length - 1 : root.customer-active - 1;
+            accept
+        } else if (root.customer-open && event.text == Key.Escape) {
+            root.customer-open = false;
+            accept
+        } else if (event.text == Key.F2) {
             item-search.focus-input();
             accept
         } else if (event.text == Key.F9) {
-            root.submit-print();
+            root.submit-voucher();
             accept
-        } else if (root.search-open && event.text == Key.DownArrow) {
+        } else if (root.search-open && root.search-results.length > 0 && event.text == Key.DownArrow) {
             root.active-search-index = root.active-search-index + 1 >= root.search-results.length ? 0 : root.active-search-index + 1;
             accept
-        } else if (root.search-open && event.text == Key.UpArrow) {
+        } else if (root.search-open && root.search-results.length > 0 && event.text == Key.UpArrow) {
             root.active-search-index = root.active-search-index <= 0 ? root.search-results.length - 1 : root.active-search-index - 1;
             accept
         } else if (root.search-open && event.text == Key.Escape) {
@@ -558,399 +487,464 @@ export component CounterScreen inherits FocusScope {
     }
 
     Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: Theme.bg;
+    }
+
+    // Page head: title with the web page's Sales / Transfer tabs.
+    Rectangle {
         x: 0px;
         y: 0px;
         width: parent.width;
-        height: 64px;
+        height: root.head-height;
         background: Theme.surface;
+        Rectangle { x: 0px; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+        Text {
+            x: root.pad;
+            y: 10px;
+            width: parent.width - 240px;
+            height: 15px;
+            text: "KHITMEE OPS";
+            color: Theme.success;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size-11;
+            font-weight: Theme.font-weight-semibold;
+            vertical-alignment: center;
+        }
+        Text {
+            x: root.pad;
+            y: 27px;
+            width: parent.width - 240px;
+            height: 27px;
+            text: root.page-title;
+            color: Theme.text;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size-20;
+            font-weight: Theme.font-weight-semibold;
+            vertical-alignment: center;
+            overflow: elide;
+        }
         Rectangle {
-            x: 0px;
-            y: parent.height - 1px;
-            width: parent.width;
-            height: 1px;
-            background: Theme.border;
-        }
-        VerticalLayout {
-            x: Theme.spacing-4;
-            y: 9px;
-            spacing: 1px;
-            Text {
-                text: root.sales-mode ? "Sales Counter" : "Stock Transfer";
-                color: Theme.text;
-                font-family: Theme.font-family;
-                font-size: Theme.font-size-20;
-                font-weight: Theme.font-weight-semibold;
-            }
-            Text {
-                text: root.sales-mode ? "Scan, review and submit a POS invoice" : "Move stock between warehouses";
-                color: Theme.text-muted;
-                font-family: Theme.font-family;
-                font-size: Theme.font-size-12;
-            }
-        }
-        Tooltip {
-            x: parent.width - 294px;
-            y: 14px;
-            width: 190px;
-            height: Theme.control-height-md;
-            text: @markdown("Switch counter mode (←/→)");
-            ModeTabs {
-                width: parent.width;
-                height: parent.height;
-                sales-mode: root.sales-mode;
-                navigate(screen) => { root.navigate(screen); }
-            }
-        }
-    }
-
-    Card {
-        x: Theme.spacing-4;
-        y: root.body-top;
-        width: root.side-width - Theme.spacing-4;
-        height: root.top-card-height;
-        title: root.sales-mode ? "Invoice details" : "Transfer details";
-        content-padding: Theme.spacing-4;
-
-        FieldLabel { x: 0px; y: 0px; width: parent.width; height: 18px; label: root.sales-mode ? "Shop warehouse" : "Source warehouse"; }
-        Select {
-            x: 0px;
-            y: 20px;
-            width: parent.width;
-            model: root.warehouse-options;
-            placeholder-text: root.sales-mode ? "Choose warehouse" : "Choose source warehouse";
-            accessible-name: root.sales-mode ? "Shop warehouse" : "Source warehouse";
-            selected-index: root.warehouse-options.length > 0 ? 0 : -1;
-            selected(value) => { root.warehouse-selected(value); }
-        }
-
-        if root.sales-mode: FieldLabel { x: 0px; y: 70px; width: parent.width; height: 18px; label: "Customer"; }
-        if root.sales-mode: CustomerPicker {
-            x: 0px;
-            y: 90px;
-            width: parent.width;
-            model: root.customer-options;
-            selected(value) => { root.customer-selected(value); }
-            filter-edited(text) => { root.customer-filter-edited(text); }
-        }
-        if root.sales-mode: FieldLabel { x: 0px; y: 140px; width: parent.width; height: 18px; label: "Payment mode"; }
-        if root.sales-mode: Select {
-            x: 0px;
-            y: 160px;
-            width: parent.width;
-            model: root.payment-options;
-            placeholder-text: "No payment / credit";
-            accessible-name: "Payment mode";
-            selected-index: root.payment-options.length > 0 ? 0 : -1;
-            selected(value) => { root.payment-selected(value); }
-        }
-        if root.sales-mode: FieldLabel { x: 0px; y: 210px; width: parent.width; height: 18px; label: "Print format"; }
-        if root.sales-mode: Select {
-            x: 0px;
-            y: 230px;
-            width: parent.width;
-            model: root.print-format-options;
-            placeholder-text: root.print-format;
-            accessible-name: "Print format";
-            selected-index: 0;
-            selected(value) => {
-                root.print-format = value;
-                root.print-format-selected(value);
-            }
-        }
-        if root.sales-mode: Rectangle {
-            x: 0px;
-            y: 314px;
-            width: parent.width;
-            height: Theme.control-height-md;
-            border-radius: Theme.radius-md;
+            x: parent.width - self.width - root.pad;
+            y: 13px;
+            width: 192px;
+            height: 38px;
+            border-radius: 19px;
             background: Theme.surface-muted;
-            Text {
-                x: Theme.spacing-3;
-                width: parent.width - 92px;
-                height: parent.height;
-                text: "Clear scan after accept";
-                color: Theme.text-muted;
-                font-family: Theme.font-family;
-                font-size: Theme.font-size-12;
-                vertical-alignment: center;
+            accessible-role: tab-list;
+            accessible-label: "Counter mode";
+            PageTab {
+                x: 3px;
+                y: 3px;
+                width: 90px;
+                height: 32px;
+                text: "Sales";
+                active: root.sales-mode;
+                clicked => { root.navigate(0); }
             }
-            ToggleSwitch {
-                x: parent.width - 54px;
-                y: parent.height / 2 - 11px;
-                checked <=> root.clear-scan-after-accept;
+            PageTab {
+                x: 99px;
+                y: 3px;
+                width: 90px;
+                height: 32px;
+                text: "Transfer";
+                active: !root.sales-mode;
+                clicked => { root.navigate(1); }
             }
-        }
-
-        if !root.sales-mode: FieldLabel { x: 0px; y: 70px; width: parent.width; height: 18px; label: "Target warehouse"; }
-        if !root.sales-mode: Select {
-            x: 0px;
-            y: 90px;
-            width: parent.width;
-            model: root.target-warehouse-options;
-            placeholder-text: "Choose target warehouse";
-            accessible-name: "Target warehouse";
-            selected-index: root.target-warehouse-options.length > 0 ? 0 : -1;
-            selected(value) => { root.target-warehouse-selected(value); }
-        }
-        if !root.sales-mode: FieldLabel { x: 0px; y: 140px; width: parent.width; height: 18px; label: "Transfer mode"; }
-        if !root.sales-mode: Select {
-            x: 0px;
-            y: 160px;
-            width: parent.width;
-            model: root.transfer-mode-options;
-            placeholder-text: "Choose transfer mode";
-            accessible-name: "Transfer mode";
-            selected-index: 0;
-            selected(value) => { root.transfer-mode-selected(value); }
-        }
-        if !root.sales-mode: FieldLabel { x: 0px; y: 210px; width: parent.width; height: 18px; label: "Outgoing Stock Entry"; }
-        if !root.sales-mode: TextInput {
-            x: 0px;
-            y: 230px;
-            width: parent.width;
-            placeholder-text: "Optional reference";
-            accessible-name: "Outgoing Stock Entry";
-            edited(text) => { root.outgoing-stock-entry-edited(text); }
         }
     }
 
-    Card {
-        x: root.content-x;
-        y: root.body-top;
-        width: root.content-width;
-        height: root.top-card-height;
-        title: "Find items";
-        content-padding: Theme.spacing-4;
+    body := Flickable {
+        x: 0px;
+        y: root.head-height;
+        width: parent.width;
+        height: root.body-height;
+        content-width: self.width;
+        content-height: root.lines-y + root.lines-height + root.pad;
 
-        item-search := SearchInput {
-            x: 0px;
-            y: 0px;
-            width: parent.width;
-            placeholder-text: root.sales-mode ? "Scan barcode or type item name…" : "Scan or search items to transfer…";
-            accessible-name: root.sales-mode ? "Scan barcode or search item" : "Search transfer item";
-            edited(text) => {
-                root.search-edited(text);
-                root.search-open = text != "";
+        Card {
+            x: root.pad;
+            y: root.pad;
+            width: root.details-width;
+            height: root.details-height;
+            title: root.sales-mode ? "Sale details" : "Transfer details";
+            content-padding: root.pad;
+
+            FieldLabel { x: root.field-x(0); y: root.field-y(0); width: root.field-width; label: root.sales-mode ? "Shop warehouse" : "Source warehouse"; }
+            Select {
+                x: root.field-x(0);
+                y: root.field-y(0) + 20px;
+                width: root.field-width;
+                model: root.warehouse-options;
+                placeholder-text: "Loading warehouses…";
+                accessible-name: root.sales-mode ? "Shop warehouse" : "Source warehouse";
+                selected-index <=> root.warehouse-index;
+                selected(value) => { root.warehouse-selected(value); }
             }
-            accepted(text) => {
-                if (root.search-open && root.active-search-index >= 0 && root.active-search-index < root.search-results.length) {
-                    root.choose-item(root.search-results[root.active-search-index].item-code);
+
+            if root.sales-mode: FieldLabel { x: root.field-x(1); y: root.field-y(1); width: root.field-width; label: "Customer"; }
+            if root.sales-mode: SearchInput {
+                x: root.field-x(1);
+                y: root.field-y(1) + 20px;
+                width: root.field-width;
+                text <=> root.customer-query;
+                placeholder-text: "Choose customer";
+                accessible-name: "Customer";
+                edited(text) => {
                     root.search-open = false;
-                    if (root.clear-scan-after-accept) { item-search.text = ""; }
-                } else {
-                    root.sales-scan-accepted(text);
+                    root.customer-active = 0;
+                    root.customer-open = true;
+                    root.customer-filter-edited(text);
+                }
+                accepted(text) => {
+                    if (root.customer-open) {
+                        root.choose-customer(root.customer-active);
+                    } else {
+                        root.customer-open = true;
+                    }
+                }
+                cleared => {
+                    root.customer-open = false;
+                    root.customer-filter-edited("");
+                    root.customer-selected("Choose customer");
+                }
+                changed has-focus => {
+                    if (!self.has-focus && !root.customer-list-hovered) { root.customer-open = false; }
                 }
             }
-            cleared => {
-                root.search-edited("");
-                root.search-open = false;
+            if root.sales-mode: FieldLabel { x: root.field-x(2); y: root.field-y(2); width: root.field-width; label: "Payment mode"; }
+            if root.sales-mode: Select {
+                x: root.field-x(2);
+                y: root.field-y(2) + 20px;
+                width: root.field-width;
+                model: root.payment-options;
+                placeholder-text: "No payment / credit";
+                accessible-name: "Payment mode";
+                selected-index <=> root.payment-index;
+                selected(value) => { root.payment-selected(value); }
             }
-        }
-        if item-search.text == "": Tooltip {
-            x: item-search.x + item-search.width - 44px;
-            y: item-search.y + item-search.height / 2 - 10px;
-            width: 30px;
-            height: 20px;
-            text: @markdown("Focus item search (F2)");
-            Keycap {
-                x: 0px;
-                y: 0px;
-                text: "F2";
+
+            if !root.sales-mode: FieldLabel { x: root.field-x(1); y: root.field-y(1); width: root.field-width; label: "Target warehouse"; }
+            if !root.sales-mode: Select {
+                x: root.field-x(1);
+                y: root.field-y(1) + 20px;
+                width: root.field-width;
+                model: root.target-warehouse-options;
+                placeholder-text: "Choose target warehouse";
+                accessible-name: "Target warehouse";
+                selected-index <=> root.target-warehouse-index;
+                selected(value) => { root.target-warehouse-selected(value); }
+            }
+            if !root.sales-mode: FieldLabel { x: root.field-x(2); y: root.field-y(2); width: root.field-width; label: "Transfer mode"; }
+            if !root.sales-mode: Select {
+                x: root.field-x(2);
+                y: root.field-y(2) + 20px;
+                width: root.field-width;
+                model: root.transfer-mode-options;
+                placeholder-text: "Direct transfer";
+                accessible-name: "Transfer mode";
+                selected-index <=> root.transfer-mode-index;
+                selected(value) => { root.transfer-mode-selected(value); }
+            }
+            if !root.sales-mode: FieldLabel { x: root.field-x(3); y: root.field-y(3); width: root.field-width; label: "Outgoing stock entry"; }
+            if !root.sales-mode: TextInput {
+                x: root.field-x(3);
+                y: root.field-y(3) + 20px;
+                width: root.field-width;
+                // Index 2 is "Receive from transit", the only mode that takes a reference.
+                enabled: root.transfer-mode-index == 2;
+                text <=> root.outgoing-stock-entry;
+                placeholder-text: "Required in receive mode";
+                accessible-name: "Outgoing stock entry";
+                edited(text) => { root.outgoing-stock-entry-edited(text); }
+            }
+
+            FieldLabel { x: root.print-x; y: root.print-y; width: root.field-width; label: "Print format"; }
+            PrintRadio {
+                x: root.print-x;
+                y: root.print-y + 20px;
+                width: 138px;
+                height: 34px;
+                text: "Voucher 80mm";
+                value: "voucher";
+                checked: root.print-format != "a4";
+                clicked => {
+                    root.print-format = "voucher";
+                    root.print-format-selected("voucher");
+                }
+            }
+            if root.a4-available: PrintRadio {
+                x: root.print-x + (root.print-stacked ? 0px : 144px);
+                y: root.print-y + 20px + (root.print-stacked ? 38px : 0px);
+                width: 104px;
+                height: 34px;
+                text: "Canon A4";
+                value: "a4";
+                checked: root.print-format == "a4";
+                clicked => {
+                    root.print-format = "a4";
+                    root.print-format-selected("a4");
+                }
             }
         }
 
-        Rectangle {
-            x: 0px;
-            y: 58px;
-            width: parent.width;
-            height: parent.height - 58px;
-            border-radius: Theme.radius-md;
-            background: Theme.surface-muted;
-            Text {
-                x: Theme.spacing-4;
-                y: Theme.spacing-4;
-                width: parent.width - Theme.spacing-6;
-                text: "Keyboard-first workflow";
-                color: Theme.text;
-                font-family: Theme.font-family;
-                font-size: Theme.font-size-14;
-                font-weight: Theme.font-weight-semibold;
+        Card {
+            x: root.scan-x;
+            y: root.scan-y;
+            width: root.scan-width;
+            height: root.scan-height;
+            title: "Scan or search";
+            content-padding: root.pad;
+
+            scan-label := FieldLabel { x: 0px; y: 0px; width: self.preferred-width; label: "Barcode / item search"; }
+            Keycap { x: scan-label.width + Theme.spacing-2; y: 0px; text: "F2"; }
+            item-search := SearchInput {
+                x: 0px;
+                y: 24px;
+                width: root.scan-width - root.pad * 2;
+                height: Theme.control-height-lg;
+                placeholder-text: "Scan barcode or type item name…";
+                accessible-name: "Barcode / item search";
+                edited(text) => {
+                    root.customer-open = false;
+                    root.search-edited(text);
+                    root.search-open = text != "";
+                }
+                accepted(text) => {
+                    if (root.search-open && root.active-search-index >= 0 && root.active-search-index < root.search-results.length) {
+                        root.accept-item(root.search-results[root.active-search-index].item-code);
+                    } else if (text != "") {
+                        root.sales-scan-accepted(text);
+                    }
+                }
+                cleared => {
+                    root.search-edited("");
+                    root.search-open = false;
+                }
             }
-            ShortcutHint { x: Theme.spacing-4; y: 48px; width: parent.width - Theme.spacing-6; keys: "F2"; label: "Focus the scan and item search field"; }
-            ShortcutHint { x: Theme.spacing-4; y: 78px; width: parent.width - Theme.spacing-6; keys: "↑ ↓"; label: "Move through the anchored search results"; }
-            ShortcutHint { x: Theme.spacing-4; y: 108px; width: parent.width - Theme.spacing-6; keys: "Enter"; label: "Accept the highlighted item or scanned barcode"; }
-            ShortcutHint { x: Theme.spacing-4; y: 138px; width: parent.width - Theme.spacing-6; keys: "Esc"; label: "Close the search results"; }
-            ShortcutHint { x: Theme.spacing-4; y: 168px; width: parent.width - Theme.spacing-6; keys: "F9"; label: root.sales-mode ? "Submit and print the invoice" : "Submit the stock transfer"; }
-            ShortcutHint { x: Theme.spacing-4; y: 198px; width: parent.width - Theme.spacing-6; keys: "← →"; label: "Switch between Sales and Transfer"; }
-            Text {
-                x: Theme.spacing-4;
-                y: 238px;
-                width: parent.width - Theme.spacing-6;
-                height: 44px;
-                text: "Search results show item code, price and available stock directly below the input.";
+        }
+
+        Card {
+            x: root.pad;
+            y: root.lines-y;
+            width: root.width - root.pad * 2;
+            height: root.lines-height;
+            content-padding: 0px;
+            accessible-label: "Lines";
+            Rectangle {
+                width: root.width - root.pad * 2;
+                height: root.lines-height;
+                Text {
+                    x: root.pad;
+                    y: 0px;
+                    width: 160px;
+                    height: 48px;
+                    text: "Lines";
+                    color: Theme.text;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-14;
+                    font-weight: Theme.font-weight-semibold;
+                    vertical-alignment: center;
+                }
+                Button {
+                    x: parent.width - self.width - Theme.spacing-3;
+                    y: 8px;
+                    width: 72px;
+                    text: "Clear";
+                    variant: "secondary";
+                    clicked => {
+                        root.pending-quantity-code = "";
+                        root.clear-lines();
+                        item-search.focus-input();
+                    }
+                }
+                header := Rectangle {
+                    x: 1px;
+                    y: 48px;
+                    width: parent.width - 2px;
+                    height: 32px;
+                    background: Theme.surface-muted;
+                    columns := LineColumns { total: parent.width; }
+                    ColumnTitle { x: Theme.spacing-3; width: columns.item-w - Theme.spacing-3; text: "ITEM"; }
+                    ColumnTitle { x: columns.qty-x; width: columns.qty-w; text: "QTY"; }
+                    ColumnTitle { x: columns.uom-x; width: columns.uom-w; text: "UOM"; }
+                    ColumnTitle { x: columns.rate-x; width: columns.rate-w - Theme.spacing-2; text: "RATE"; horizontal-alignment: right; }
+                    ColumnTitle { x: columns.amount-x; width: columns.amount-w - Theme.spacing-2; text: "AMOUNT"; horizontal-alignment: right; }
+                }
+                Flickable {
+                    x: 1px;
+                    y: 80px;
+                    width: parent.width - 2px;
+                    height: parent.height - 81px;
+                    content-height: root.voucher-lines.length * 52px;
+                    for line[index] in root.voucher-lines: LineRow {
+                        x: 0px;
+                        y: index * 52px;
+                        width: parent.width;
+                        line: line;
+                        remove-line(code) => {
+                            root.apply-pending-quantity();
+                            root.remove-line(code);
+                        }
+                        increase-line(code) => {
+                            root.apply-pending-quantity();
+                            root.increase-line(code);
+                        }
+                        decrease-line(code) => {
+                            root.apply-pending-quantity();
+                            root.decrease-line(code);
+                        }
+                        quantity-typed(code, value) => {
+                            root.pending-quantity-code = code;
+                            root.pending-quantity = value;
+                        }
+                        commit-quantity => { root.apply-pending-quantity(); }
+                        release-focus => { item-search.focus-input(); }
+                    }
+                }
+            }
+        }
+
+        if root.customer-open && root.sales-mode: Rectangle {
+            x: root.pad * 2 + root.field-x(1);
+            y: root.pad + 40px + root.field-y(1) + 56px;
+            width: max(root.field-width, 220px);
+            height: root.customer-options.length == 0 ? 40px : min(root.customer-options.length, 6) * 32px + Theme.spacing-2;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            background: Theme.surface;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: Theme.shadow;
+            accessible-role: list;
+            accessible-label: "Customers";
+            if root.customer-options.length == 0: Text {
+                width: parent.width;
+                height: parent.height;
+                text: "No customers";
                 color: Theme.text-subtle;
                 font-family: Theme.font-family;
                 font-size: Theme.font-size-12;
-                wrap: word-wrap;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            Flickable {
+                x: 0px;
+                y: Theme.spacing-1;
+                width: parent.width;
+                height: parent.height - Theme.spacing-2;
+                content-height: root.customer-options.length * 32px;
+                content-y: root.customer-active > 5 ? (5 - root.customer-active) * 32px : 0px;
+                for option[index] in root.customer-options: Rectangle {
+                    x: Theme.spacing-1;
+                    y: index * 32px + 1px;
+                    width: parent.width - Theme.spacing-2;
+                    height: 30px;
+                    border-radius: Theme.radius-sm;
+                    background: index == root.customer-active ? Theme.primary-soft : (customer-touch.has-hover ? Theme.surface-hover : transparent);
+                    accessible-role: list-item;
+                    accessible-label: option;
+                    customer-touch := TouchArea {
+                        width: parent.width;
+                        height: parent.height;
+                        mouse-cursor: pointer;
+                        changed has-hover => { root.customer-list-hovered = self.has-hover; }
+                        clicked => { root.choose-customer(index); }
+                    }
+                    Text {
+                        x: Theme.spacing-2;
+                        width: parent.width - Theme.spacing-4;
+                        height: parent.height;
+                        text: option;
+                        color: Theme.text;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-size-13;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
             }
         }
-    }
 
-    if root.search-open && root.search-results.length > 0: Rectangle {
-        x: root.result-x;
-        y: root.result-y;
-        width: root.result-width;
-        height: (root.search-results.length < 5 ? root.search-results.length : 5) * 54px + Theme.spacing-2;
-        z: 100;
-        border-radius: Theme.radius-md;
-        border-width: 1px;
-        border-color: Theme.border;
-        background: Theme.surface;
-        clip: true;
-        Flickable {
-            x: 0px;
-            y: 0px;
-            width: parent.width;
-            height: parent.height;
-            content-height: root.search-results.length * 54px + Theme.spacing-2;
-            interactive: root.search-results.length > 5;
-            content-y: root.active-search-index > 3 ? (3 - root.active-search-index) * 54px : 0px;
-            for item[index] in root.search-results: ResultRow {
-                x: Theme.spacing-1;
-                y: Theme.spacing-1 + index * 54px;
-                width: parent.width - Theme.spacing-2;
-                item: item;
-                active: index == root.active-search-index;
-                choose(code) => {
-                    root.choose-item(code);
-                    root.search-open = false;
-                    if (root.clear-scan-after-accept) { item-search.text = ""; }
-                    item-search.focus-input();
+        // Search results hang directly below the input, above the lines panel.
+        if root.search-open && root.search-results.length > 0: Rectangle {
+            x: root.scan-x + root.pad;
+            y: root.scan-y + 108px;
+            width: root.scan-width - root.pad * 2;
+            height: min(root.search-results.length, 6) * 50px + Theme.spacing-2;
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            background: Theme.surface;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: Theme.shadow;
+            accessible-role: list;
+            accessible-label: "Item search results";
+            Flickable {
+                x: 0px;
+                y: Theme.spacing-1;
+                width: parent.width;
+                height: parent.height - Theme.spacing-2;
+                content-height: root.search-results.length * 50px;
+                content-y: root.active-search-index > 5 ? (5 - root.active-search-index) * 50px : 0px;
+                for item[index] in root.search-results: ResultRow {
+                    x: Theme.spacing-1;
+                    y: index * 50px + 1px;
+                    width: parent.width - Theme.spacing-2;
+                    item: item;
+                    active: index == root.active-search-index;
+                    show-rate: root.sales-mode;
+                    choose(code) => { root.accept-item(code); }
                 }
             }
         }
     }
 
-    Card {
-        x: Theme.spacing-4;
-        y: root.lines-top;
-        width: root.width - Theme.spacing-6;
-        height: root.lines-height;
-        content-padding: Theme.spacing-3;
-        title: root.sales-mode ? "Invoice lines" : "Transfer lines";
-
-        Rectangle {
-            x: 0px;
-            y: 0px;
-            width: parent.width;
-            height: 36px;
-            border-radius: Theme.radius-sm;
-            background: Theme.surface-muted;
-            Text { x: Theme.spacing-2; width: parent.width - 315px; height: parent.height; text: "Item"; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-12; font-weight: Theme.font-weight-semibold; vertical-alignment: center; }
-            Text { x: parent.width - 303px; width: 62px; height: parent.height; text: "Qty"; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-12; font-weight: Theme.font-weight-semibold; horizontal-alignment: right; vertical-alignment: center; }
-            Text { x: parent.width - 235px; width: 42px; height: parent.height; text: "UOM"; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-12; font-weight: Theme.font-weight-semibold; vertical-alignment: center; }
-            Text { x: parent.width - 189px; width: 74px; height: parent.height; text: "Rate"; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-12; font-weight: Theme.font-weight-semibold; horizontal-alignment: right; vertical-alignment: center; }
-            Text { x: parent.width - 107px; width: 76px; height: parent.height; text: "Amount"; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-12; font-weight: Theme.font-weight-semibold; horizontal-alignment: right; vertical-alignment: center; }
-        }
-
-        if root.voucher-lines.length == 0: EmptyState {
-            x: 0px;
-            y: 36px;
-            width: parent.width;
-            height: parent.height - 36px;
-            icon: @image-url("icons/shopping-cart.svg");
-            title: root.sales-mode ? "No invoice lines yet" : "No transfer lines yet";
-            description: "Scan a barcode or choose an item from search results.";
-        }
-        if root.voucher-lines.length > 0: Flickable {
-            x: 0px;
-            y: 36px;
-            width: parent.width;
-            height: parent.height - 36px;
-            content-height: root.voucher-lines.length * 44px;
-            for line[index] in root.voucher-lines: LineRow {
-                x: 0px;
-                y: index * 44px;
-                width: parent.width;
-                line: line;
-                remove-line(code) => { root.remove-line(code); }
-                quantity-edited(code, value) => { root.line-quantity-edited(code, value); }
-                rate-edited(code, value) => { root.line-rate-edited(code, value); }
-            }
-        }
-    }
-
+    // Totals bar, pinned to the bottom of the page like the web.
     Rectangle {
         x: 0px;
         y: parent.height - root.footer-height;
         width: parent.width;
         height: root.footer-height;
         background: Theme.surface;
-        Rectangle {
-            x: 0px;
+        Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px; background: Theme.border; }
+        totals := HorizontalLayout {
+            x: root.pad;
             y: 0px;
-            width: parent.width;
-            height: 1px;
-            background: Theme.border;
+            width: self.preferred-width;
+            height: parent.height;
+            spacing: Theme.spacing-2;
+            Text { text: "Total qty"; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-13; vertical-alignment: center; }
+            Text { text: root.total-qty-text; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-16; font-weight: Theme.font-weight-semibold; vertical-alignment: center; }
+            Rectangle { width: Theme.spacing-2; }
+            Text { text: root.sales-mode ? "Subtotal" : "Total"; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-13; vertical-alignment: center; }
+            Text { text: root.subtotal-text; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-16; font-weight: Theme.font-weight-semibold; vertical-alignment: center; }
         }
         Text {
-            x: Theme.spacing-4;
-            width: parent.width - 620px;
+            x: root.pad + totals.width + root.pad;
+            width: max(0px, submit.x - self.x - root.pad);
             height: parent.height;
             text: root.status-text;
             color: Theme.text-muted;
             font-family: Theme.font-family;
-            font-size: Theme.font-size-12;
+            font-size: Theme.font-size-13;
+            horizontal-alignment: center;
             vertical-alignment: center;
+            wrap: word-wrap;
             overflow: elide;
+            accessible-role: text;
+            accessible-label: self.text;
         }
-        Text {
-            x: parent.width - 420px;
-            width: 90px;
-            height: parent.height;
-            text: root.total-qty-text;
-            color: Theme.text-muted;
-            font-family: Theme.font-family;
-            font-size: Theme.font-size-12;
-            horizontal-alignment: right;
-            vertical-alignment: center;
-        }
-        Text {
-            x: parent.width - 320px;
-            width: 112px;
-            height: parent.height;
-            text: root.subtotal-text;
-            color: Theme.text;
-            font-family: Theme.font-family;
-            font-size: Theme.font-size-14;
-            font-weight: Theme.font-weight-semibold;
-            horizontal-alignment: right;
-            vertical-alignment: center;
-        }
-        Button {
-            x: parent.width - 192px;
-            y: 16px;
-            width: 76px;
-            text: "Clear";
-            variant: "secondary";
-            accessible-name: "Clear lines";
-            clicked => { root.clear-lines(); }
-        }
-        Tooltip {
-            x: parent.width - 108px;
-            y: 16px;
-            width: 92px;
-            height: Theme.control-height-md;
-            text: @markdown("Submit voucher (F9)");
-            Button {
-                x: 0px;
-                y: 0px;
-                width: parent.width;
-                text: root.sales-mode ? "Submit" : "Transfer";
-                variant: "primary";
-                accessible-name: root.sales-mode ? "Submit and print invoice, shortcut F9" : "Submit stock transfer, shortcut F9";
-                clicked => { root.submit-print(); }
-            }
+        submit := Button {
+            x: parent.width - self.width - root.pad;
+            y: 10px;
+            width: 188px;
+            height: Theme.control-height-lg;
+            text: "Submit & Print   F9";
+            accessible-name: "Submit & Print";
+            enabled: root.voucher-lines.length > 0;
+            clicked => { root.submit-voucher(); }
         }
     }
 }
