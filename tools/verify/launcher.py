@@ -840,6 +840,11 @@ def report_markdown(verdict_path: str, packs: tuple[str, ...], assumptions: tupl
 	except OSError as exc:
 		raise KernelError(f"cannot read verdict {verdict_path}: {exc}") from exc
 	verdict = verdict_from_json(text)
+	judge_digest = verdict.binding.judge_manifest_digest
+	if judge_digest is not None:
+		verify_manifest(judge_digest, manifest_from_worktree(REPO_ROOT))
+	else:
+		assumptions = (*assumptions, "The verdict lacks a judge manifest. Law descriptions come from the current checkout.")
 	report = build_report(verdict, load_registry_for_packs(packs), assumptions=assumptions)
 	return report.to_markdown()
 
