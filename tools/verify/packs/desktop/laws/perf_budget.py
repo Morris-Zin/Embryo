@@ -21,7 +21,6 @@ def _required_timing(capture, name: str) -> float:
 def perf_budget(ctx: LawContext) -> None:
 	request = ctx.draw(strategies.data_capture_cases())
 	first = ctx.world.capture_pair(request)
-	second = ctx.world.capture_pair(request)
 	web = first.web
 	native = first.native
 	for name in ("first_paint_ms", "data_visible_ms", "route_change_ms", "input_latency_p95_ms"):
@@ -40,6 +39,7 @@ def perf_budget(ctx: LawContext) -> None:
 	ctx.check(native.memory_bytes <= 140 * MIB, f"native journey memory {native.memory_bytes} exceeds 140MiB")
 	ctx.check(native.memory_bytes <= web.memory_bytes * 0.25, "native memory is not <= 0.25x web")
 	ctx.cover("perf:memory")
+	second = ctx.world.capture_pair(request)
 	if second.native.memory_bytes is None:
 		raise RuntimeError("second capture is missing process memory measurements")
 	growth = second.native.memory_bytes - native.memory_bytes

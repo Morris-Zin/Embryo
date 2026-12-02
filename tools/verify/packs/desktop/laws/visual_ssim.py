@@ -42,15 +42,15 @@ def _threshold(ctx: LawContext, route: str, width: int, height: int, theme: str)
 
 def visual_ssim(ctx: LawContext) -> None:
 	request = ctx.draw(strategies.capture_cases())
-	pair = ctx.world.capture_pair(request)
 	expected_route = format_route(request.route)
+	threshold = _threshold(ctx, expected_route, request.width, request.height, request.theme)
+	pair = ctx.world.capture_pair(request)
 	ctx.check_equal(pair.web.route, expected_route, "web oracle did not capture the requested route")
 	ctx.check_equal(pair.native.route, expected_route, "native app did not capture the requested route")
 	ctx.cover(route_coverage_class(request.route))
 	ctx.cover(f"size:{request.width}x{request.height}")
 	ctx.cover(f"theme:{request.theme}")
 
-	threshold = _threshold(ctx, expected_route, request.width, request.height, request.theme)
 	calibration = VisualCalibration.load() if not callable(getattr(ctx.world, "visual_threshold", None)) else None
 	blur_sigma = calibration.blur_sigma if calibration is not None else 1.5
 	comparison = compare_images(
