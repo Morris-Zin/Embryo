@@ -1991,6 +1991,17 @@ class TestInvoicePackedBundleLimits(unittest.TestCase):
 
 
 class TestInvoicePageOracleParity(unittest.TestCase):
+	def test_key_first_counts_require_an_explicit_flag_and_the_first_page(self):
+		for page, flag, expected in ((None, True, False), (1, True, True), (2, True, False), (1, "true", False)):
+			with self.subTest(page=page, flag=flag), patch.object(
+				fast_gross_profit, "frappe", types.SimpleNamespace(conf={"khitmee_invoice_first_page_key_scan": flag}),
+			), patch.object(fast_gross_profit, "validate_date_range"), patch.object(
+				invoice_batches, "_invoice_keys", return_value=[],
+			) as keys, patch.object(invoice_batches, "_read_invoice_page", return_value=[]):
+				list(invoice_batches.iter_invoice_detail_batches({"group_by": "Invoice"}, page=page))
+				self.assertEqual(keys.call_args.kwargs.get("key_first_counts", False), expected)
+				self.assertEqual(keys.call_args.kwargs["count_rows"], page is not None)
+
 	def test_flagged_invoice_rows_and_total_are_identical_in_detail_pages_and_csv(self):
 		fields = {"invoice_or_item": "sales_invoice", "qty": "qty", "base_amount": "selling_amount",
 			"buying_amount": "buying_amount", "warehouse": "warehouse"}

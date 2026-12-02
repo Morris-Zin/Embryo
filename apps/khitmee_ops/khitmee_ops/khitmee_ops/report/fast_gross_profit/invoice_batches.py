@@ -20,7 +20,8 @@ INVOICE_BATCH_ROWS = 2_000
 MAX_SINGLE_FAMILY_ROWS = 5_000
 
 
-def _invoice_keys(filters, invoice_ids, *, count_rows=False, batch_size=INVOICE_KEY_BATCH_SIZE):
+def _invoice_keys(filters, invoice_ids, *, count_rows=False, key_first_counts=False, batch_size=INVOICE_KEY_BATCH_SIZE):
+	from pypika import Table
 	from pypika.enums import Order
 	from pypika.functions import Cast, Coalesce, Count, Sum
 
@@ -38,6 +39,7 @@ def _invoice_keys(filters, invoice_ids, *, count_rows=False, batch_size=INVOICE_
 	name_key = Cast(si.name, "BINARY")
 	query = query.select(si.name, posting_time.as_("time_key"), si.return_against)
 	main_query = query.distinct().where(fast.invoice_phase_filter(si, 1, filters))
+	ordered = query.distinct().orderby(posting_time, order=Order.desc).orderby(name_key, order=Order.asc)
 	if count_rows:
 		sii = fast.frappe.qb.DocType("Sales Invoice Item")
 		packed = fast.frappe.qb.DocType("Packed Item")
@@ -50,16 +52,22 @@ def _invoice_keys(filters, invoice_ids, *, count_rows=False, batch_size=INVOICE_
 			)
 		)
 		rendered_rows = 1 + Count(sii.name) + Sum(packed_count)
-		query = query.select(rendered_rows.as_("rendered_rows")).groupby(si.name, posting_time, si.return_against)
-	else:
-		query = query.distinct()
-	ordered = query.orderby(posting_time, order=Order.desc).orderby(name_key, order=Order.asc)
+		counted = (
+			query.select(rendered_rows.as_("rendered_rows"))
+			.groupby(si.name, posting_time, si.return_against)
+			.orderby(posting_time, order=Order.desc)
+			.orderby(name_key, order=Order.asc)
+		)
+		if not key_first_counts:
+			ordered = counted
+	selected_page = Table("khitmee_detail_page_keys") if count_rows and key_first_counts else None
 	last_day = date.fromisoformat(fast.posting_date_sort_value(filters["from_date"]))
 	first_day = date.fromisoformat(fast.posting_date_sort_value(filters["to_date"]))
 	for phase in (1, 0):
 		for ordinal in range(first_day.toordinal(), last_day.toordinal() - 1, -1):
 			day = date.fromordinal(ordinal)
-			daily = ordered.where((si.posting_date == day) & fast.invoice_phase_filter(si, phase, filters))
+			daily_filter = (si.posting_date == day) & fast.invoice_phase_filter(si, phase, filters)
+			daily = ordered.where(daily_filter)
 			cursor = None
 			while True:
 				page = daily
@@ -68,7 +76,15 @@ def _invoice_keys(filters, invoice_ids, *, count_rows=False, batch_size=INVOICE_
 						(posting_time < cursor.time_key)
 						| ((posting_time == cursor.time_key) & (name_key > Cast(cursor.name, "BINARY")))
 					)
-				rows = _query_invoice_keys(page.limit(batch_size), phase)
+				page = page.limit(batch_size)
+				if selected_page is not None:
+					# Bound the expensive packed-item counts to the ordered key page.
+					page = (
+						counted.with_(page, selected_page.get_table_name())
+						.join(selected_page).on(si.name == selected_page.name)
+						.where(daily_filter)
+					)
+				rows = _query_invoice_keys(page, phase)
 				absorbed = set()
 				if phase == 0 and (originals := {row.return_against for row in rows if row.return_against}):
 					absorbed = {row.name for row in _query_invoice_keys(main_query.where(si.name.isin(sorted(originals))), phase)}
@@ -117,6 +133,8 @@ def iter_invoice_detail_batches(
 	filters = fast._copy_report_filters(filters)
 	fast.validate_date_range(filters)
 	key_options = {} if batch_size is None else {"batch_size": batch_size}
+	if page == 1 and getattr(fast.frappe, "conf", {}).get("khitmee_invoice_first_page_key_scan") is True:
+		key_options["key_first_counts"] = True
 	keys = _invoice_keys(filters, invoice_ids, count_rows=page is not None, **key_options)
 	if page is not None:
 		yield from _read_invoice_page(filters, page, keys, invoice_ids)
