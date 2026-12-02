@@ -48,6 +48,16 @@ function locator(page, selector) {
   return page.locator(selector).filter({ visible: true }).first();
 }
 
+async function locatorPreferringText(page, selector) {
+  const items = page.locator(selector).filter({ visible: true });
+  const count = await items.count();
+  for (let index = 0; index < count; index++) {
+    const item = items.nth(index);
+    if ((await item.innerText().catch(() => '')).trim()) return item;
+  }
+  return items.first();
+}
+
 async function route(page, ...parts) {
   await page.evaluate((value) => frappe.set_route(...value), parts);
 }
@@ -291,7 +301,8 @@ async function captureChrome(page, group, fallbacks = {}) {
   for (const [id, [view, primarySelector]] of Object.entries(inventory.chrome)) {
     if (!wanted(id) || (view !== group && !fallbacks[id])) continue;
     const selector = fallbacks[id] || primarySelector;
-    const element = locator(page, selector);
+    const textual = ["number-card", "shortcut-card", "chart-card", "dropdown-menu", "modal", "alert-toast"].includes(id);
+    const element = textual ? await locatorPreferringText(page, selector) : locator(page, selector);
     if (!(await element.count())) continue;
     const source = { view: group, selector };
     const states = ['default', 'hover'];
@@ -316,6 +327,9 @@ async function capture(page) {
   await home(page);
   await dismissDialogs(page);
   await locator(page, '.number-widget-box, .standard-sidebar-item').waitFor();
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('.number-widget-box, .shortcut-widget-box, .dashboard-widget-box, .chart-widget-box')]
+      .some((item) => item.innerText.trim()), null, { timeout: 7000 }).catch(() => {});
   for (const theme of themes) {
     await setDeskTheme(page, theme);
     await captureTokens(page, evidence, theme);
@@ -325,6 +339,9 @@ async function capture(page) {
   if (['number-card', 'chart-card', 'shortcut-card'].some((id) => wanted(id) && !captures.light[id]?.default)) {
     await route(page, 'Workspaces', 'Selling');
     await locator(page, '.number-widget-box, .dashboard-widget-box, .shortcut-widget-box').waitFor({ timeout: 7000 }).catch(() => {});
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('.number-widget-box, .shortcut-widget-box, .dashboard-widget-box, .chart-widget-box')]
+        .some((item) => item.innerText.trim()), null, { timeout: 7000 }).catch(() => {});
     await captureChrome(page, 'home');
   }
   await route(page, 'List', 'Sales Invoice', 'List');

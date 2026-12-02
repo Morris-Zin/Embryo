@@ -73,8 +73,6 @@ def prune(node: dict, budget: list[int], depth: int = 0) -> dict | None:
     if budget[0] <= 0 or depth > 12:
         return None
     rect = node.get("rect") or [0, 0, 0, 0]
-    if rect[2] < 0.25 or rect[3] < 0.25:
-        return None
     budget[0] -= 1
     result = copy.deepcopy(node)
     result["children"] = []
@@ -82,6 +80,8 @@ def prune(node: dict, budget: list[int], depth: int = 0) -> dict | None:
         built = prune(child, budget, depth + 1)
         if built is not None:
             result["children"].append(built)
+    if (rect[2] < 0.25 or rect[3] < 0.25) and not result["children"] and not result.get("text") and not result.get("icon"):
+        return None
     return result
 
 
@@ -390,6 +390,8 @@ def asset_for_node(node: dict, assets: dict[str, str]) -> str | None:
 
 def render_text(node: dict, keys: list[tuple[str, str]], indent: str, bind_text: bool) -> list[str]:
     text = node.get("text") or ""
+    if node.get("tag") in ("input", "textarea", "select") and not bind_text:
+        return []
     if not text and not bind_text:
         return []
     box = node.get("box") or {}

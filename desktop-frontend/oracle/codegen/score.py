@@ -14,6 +14,7 @@ from statistics import mean
 
 from generate import ADJUSTMENTS, ADJUSTMENT_STEPS, BUTTONS, CHROME, FIELDS, MULTILINE, palette
 from spec import FRONTEND, HERE, STATES, THEMES, normalize_sample, read_json, write_json
+from structure_codegen import structural_kinds
 
 THRESHOLD = 0.98
 BLUR = 1.5
@@ -268,9 +269,25 @@ def score_case(process, request, reference, output, passes, sample, prior=None):
     }, best if best != zero else None
 
 
+def structured_input_text(node: dict | None) -> str | None:
+    if node is None:
+        return None
+    if node.get("tag") in ("input", "textarea", "select"):
+        return node.get("text") or ""
+    for child in node.get("children", []):
+        value = structured_input_text(child)
+        if value is not None:
+            return value
+    return None
+
+
 def preview_value(name: str, preview: dict, sample: dict) -> str:
     if name == "check":
         return preview["label"] or preview["text"]
+    if sample.get("structure") and sample.get("input") is not None:
+        value = structured_input_text(sample["structure"])
+        if value is not None:
+            return value
     text = preview["text"]
     label = preview["label"]
     if sample.get("input") is None and label:
@@ -285,6 +302,7 @@ def run(executable: Path, evidence: Path, specs: Path, report: Path, passes: int
 
     results = {}
     tuning = {}
+    structural = set(structural_kinds(FIELDS, CHROME))
     prior_tuning = read_json(report.with_name("tuning.json")) if report.with_name("tuning.json").exists() else {}
     with subprocess.Popen([str(executable)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as process:
@@ -319,9 +337,10 @@ def run(executable: Path, evidence: Path, specs: Path, report: Path, passes: int
                             "checked": preview["checked"],
                             "read_only": state == "disabled" or preview.get("readOnly", sample["input"] is None),
                         }
-                        scores[name][state], best = score_case(
-                            process, request, reference, output, passes, sample,
+                        prior = None if sample.get("structure") and name in structural else (
                             prior_tuning.get(theme, {}).get(name + "/" + state))
+                        scores[name][state], best = score_case(
+                            process, request, reference, output, passes, sample, prior)
                         if best is not None:
                             adjustments[name + "/" + state] = best
                 print(f"Scored {theme}: {sum(map(len, scores.values()))} crops", flush=True)

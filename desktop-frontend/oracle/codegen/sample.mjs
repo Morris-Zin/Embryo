@@ -148,7 +148,6 @@ export async function sample(page, element, evidence, id, state, provenance, fie
         if (count >= limit || depth > maximumDepth || !visible(item)) return null;
         if (item instanceof SVGElement && item.tagName.toLowerCase() !== 'svg') return null;
         const rect = item.getBoundingClientRect();
-        if (rect.width < 0.25 || rect.height < 0.25) return null;
         count += 1;
         const style = getComputedStyle(item);
         const textual = directText(item);
