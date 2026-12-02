@@ -46,6 +46,52 @@ def pixels(value: str) -> float | None:
     return number(value[:-2])
 
 
+def _oklch_token(value: str) -> float:
+    value = value.strip()
+    if value == "none":
+        return 0
+    if value.endswith("%"):
+        return float(value[:-1]) / 100
+    if value.endswith("deg"):
+        return float(value[:-3])
+    return float(value)
+
+
+def _srgb_channel(value: float) -> float:
+    value = max(0, min(1, value))
+    encoded = 12.92 * value if value <= 0.0031308 else 1.055 * (value ** (1 / 2.4)) - 0.055
+    return round(max(0, min(255, encoded * 255)))
+
+
+def oklch_to_hex(lightness: float, chroma: float, hue: float, alpha: float = 1) -> str:
+    radians = math.radians(hue)
+    a = chroma * math.cos(radians)
+    b = chroma * math.sin(radians)
+    l_ = lightness + 0.3963377774 * a + 0.2158037573 * b
+    m_ = lightness - 0.1055613458 * a - 0.0638541729 * b
+    s_ = lightness - 0.0894841775 * a - 1.2914855480 * b
+    l, m, s = l_ ** 3, m_ ** 3, s_ ** 3
+    red = +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
+    green = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
+    blue = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+    channels = [_srgb_channel(red), _srgb_channel(green), _srgb_channel(blue)]
+    if alpha < 1:
+        channels.append(round(max(0, min(255, alpha * 255))))
+    return "#" + "".join(f"{channel:02x}" for channel in channels)
+
+
+def oklch(value: str) -> str | None:
+    match = re.fullmatch(r"oklch\(([^)]+)\)", value)
+    if not match:
+        return None
+    body, slash, alpha_text = match[1].partition("/")
+    parts = body.split()
+    if len(parts) < 3:
+        return None
+    alpha = _oklch_token(alpha_text) if slash else 1
+    return oklch_to_hex(_oklch_token(parts[0]), _oklch_token(parts[1]), _oklch_token(parts[2]), alpha)
+
+
 def color(value: str) -> str:
     if value == "transparent":
         return "#00000000"
@@ -56,7 +102,7 @@ def color(value: str) -> str:
         return "#" + "".join(f"{round(max(0, min(255, part))):02x}" for part in channels)
     if re.fullmatch(r"#[0-9a-fA-F]{8}", value):
         return value.lower()
-    normalized = css_color_to_hex(value)
+    normalized = oklch(value) or css_color_to_hex(value)
     if normalized is None:
         raise ValueError(f"unsupported computed CSS color {value!r}")
     return normalized
