@@ -51,12 +51,14 @@ from autoloop.guard import (
     GuardError,
     ShadowOnlyError,
     advise_test_integrity,
+    assert_clean_worktree_for_check,
     assert_safe_local_path,
     compute_code_tree_sha256,
     contract_sha256,
     git_current_branch,
     git_is_ancestor,
     git_ls_tree,
+    git_merge_tree,
     git_read_blob,
     git_rev_parse,
     load_config,
@@ -65,6 +67,7 @@ from autoloop.guard import (
     refuse_enforcement,
     refuse_local_enforcement,
     require_phase2b,
+    require_tested_merge_tree,
     run_shadow,
     verify_pr_integrity,
     verify_untampered,
@@ -942,6 +945,9 @@ def _run_legacy_check(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
                 lint_base_sha=run["base_sha"], uses_stack_contract=contract.get("stack") is not None,
             )
             head = verified["head_sha"]
+            if not git_is_ancestor(worktree, run["base_sha"], head):
+                merge_tree = git_merge_tree(worktree, run["base_sha"], head)
+                require_tested_merge_tree(worktree, head, merge_tree)
             stack_contract = decode_stack_contract(contract.get("stack"))
             if stack_contract is not None:
                 if verified.get("tree_hash_algorithm") != "stack-v1" or not isinstance(
@@ -963,6 +969,7 @@ def _run_legacy_check(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
                 )
             if git_rev_parse(worktree, "HEAD") != head:
                 raise GuardError("target checkout HEAD moved during check; run check again")
+            assert_clean_worktree_for_check(worktree, run_id=args.run_id)
             passed = True
         except (GuardError, OSError) as exc:
             check_name, output = (exc.check_name, exc.output) if isinstance(exc, CheckCommandError) else (stage, str(exc))

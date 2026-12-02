@@ -1,0 +1,35 @@
+{
+  "applies_to": [
+    "tools/verify/launcher.py"
+  ],
+  "created_at": "2026-12-02T10:52:26Z",
+  "draft": false,
+  "evidence": "docs/verification-assurance.md#reproduced-findings",
+  "guards": [
+    {
+      "proof": {
+        "detail": "tools/verify/integration/test_launcher.py::LauncherTests.test_report_refuses_to_describe_old_evidence_with_new_law_metadata passes (OK)",
+        "tree": "f5af4f44181a1afa9562f51ee1a429643284977b"
+      },
+      "ref": "tools/verify/integration/test_launcher.py::LauncherTests.test_report_refuses_to_describe_old_evidence_with_new_law_metadata",
+      "status": "proven",
+      "type": "process_guard",
+      "why_not": ""
+    }
+  ],
+  "id": "L-259837f0aab6",
+  "invariant": "A bound report can only use the registry from the verdict's judge manifest.",
+  "kind": "review_finding",
+  "occurrences": [
+    {
+      "created_at": "2026-12-02T10:52:26Z",
+      "evidence": "docs/verification-assurance.md#reproduced-findings",
+      "run_id": "assurance-20261202"
+    }
+  ],
+  "run_id": "assurance-20261202",
+  "schema": 2,
+  "status": "guarded",
+  "summary": "A report used historical results as evidence for a changed statement with the same law ID.",
+  "theme": "report-judge-identity"
+}

@@ -1203,7 +1203,8 @@ class GuardIntegrationTests(unittest.TestCase):
         self.assertIn("legacy_rollout_fallback = not algorithm", workflow)
         self.assertIn('algorithm = "legacy"', workflow)
         self.assertIn('if legacy_rollout_fallback:', workflow)
-        self.assertIn("compute_code_tree_sha256(Path(\"candidate-repo\"), head_sha, run_id=run_id)", workflow)
+        self.assertIn('candidate = Path("candidate-repo").resolve()', workflow)
+        self.assertIn("compute_code_tree_sha256(candidate, head_sha, run_id=run_id)", workflow)
         self.assertIn('print(f"ERROR: unsupported tree hash algorithm {algorithm!r}"', workflow)
         self.assertNotIn("def is_meta(p: str) -> bool:", workflow)
 

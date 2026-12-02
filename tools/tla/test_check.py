@@ -20,6 +20,7 @@ from tla import check
 
 PASS_OUTPUT = "Model checking completed. No error has been found.\n"
 VIOLATION_OUTPUT = "Error: Invariant NoDoublePost is violated.\n"
+LIVENESS_OUTPUT = "Error: Temporal properties were violated.\n"
 
 
 class RunnerTests(unittest.TestCase):
@@ -32,12 +33,13 @@ class RunnerTests(unittest.TestCase):
     def write_spec(self, name, *configs):
         (self.specs / f"{name}.tla").write_text("---- MODULE x ----\n====\n", encoding="utf-8")
         for config in configs:
-            (self.specs / config).write_text("INVARIANT Inv\n", encoding="utf-8")
+            annotation = "\\* EXPECT_VIOLATION invariant NoDoublePost\n" if ".bug" in config else ""
+            (self.specs / config).write_text(annotation + "INVARIANT NoDoublePost\n", encoding="utf-8")
 
     def run_with(self, outputs):
         """outputs: config file name -> (returncode, TLC output)."""
 
-        def fake_tlc(_java, _jar, _spec, config):
+        def fake_tlc(_java, _jar, _spec, config, *, config_bytes=None):
             code, text = outputs[config.name]
             return subprocess.CompletedProcess([], code, text, "")
 
@@ -57,6 +59,52 @@ class RunnerTests(unittest.TestCase):
         self.write_spec("Posting", "Posting.cfg", "Posting.bug-no-fence.cfg")
         code, out = self.run_with({"Posting.cfg": (0, PASS_OUTPUT), "Posting.bug-no-fence.cfg": (12, VIOLATION_OUTPUT)})
         self.assertEqual(code, 0, out)
+
+    def test_named_invariant_violation_in_initial_state_succeeds(self):
+        bug = "Posting.bug-no-fence.cfg"
+        self.write_spec("Posting", "Posting.cfg", bug)
+        initial_violation = "Error: Invariant NoDoublePost is violated by the initial state:\nx = 1\n"
+        code, out = self.run_with({"Posting.cfg": (0, PASS_OUTPUT), bug: (12, initial_violation)})
+        self.assertEqual(code, 0, out)
+
+    def test_bug_proof_requires_the_expected_violation_and_exit_status(self):
+        bug = "Posting.bug-no-fence.cfg"
+        self.write_spec("Posting", "Posting.cfg", bug)
+        wrong_invariant = "Error: Invariant TypeOK is violated.\n"
+        for status, output in (
+            (12, wrong_invariant),
+            (124, VIOLATION_OUTPUT + "TLC timed out\n"),
+            (0, VIOLATION_OUTPUT),
+            (13, LIVENESS_OUTPUT),
+        ):
+            with self.subTest(status=status, output=output):
+                code, out = self.run_with({"Posting.cfg": (0, PASS_OUTPUT), bug: (status, output)})
+                self.assertEqual(code, 1, out)
+
+    def test_unnamed_liveness_diagnostic_requires_a_single_matching_property(self):
+        bug = "Posting.bug-no-recovery.cfg"
+        self.write_spec("Posting", "Posting.cfg", bug)
+        (self.specs / "Posting.cfg").write_text("PROPERTY EventuallyDone\n", encoding="utf-8")
+        outputs = {"Posting.cfg": (0, PASS_OUTPUT), bug: (13, LIVENESS_OUTPUT)}
+        header = "\\* EXPECT_VIOLATION property EventuallyDone\nPROPERTIES\n"
+        for properties, expected in (("EventuallyDone", 0), ("WrongProperty", 1), ("EventuallyDone\nWrongProperty", 1)):
+            with self.subTest(properties=properties):
+                (self.specs / bug).write_text(header + properties + "\nCHECK_DEADLOCK FALSE\n", encoding="utf-8")
+                code, out = self.run_with(outputs)
+                self.assertEqual(code, expected, out)
+
+    def test_control_also_checks_the_mutants_expected_obligation(self):
+        bug = "Posting.bug-no-fence.cfg"
+        self.write_spec("Posting", "Posting.cfg", bug)
+        (self.specs / "Posting.cfg").write_text("INVARIANT TypeOK\n", encoding="utf-8")
+        code, out = self.run_with({"Posting.cfg": (0, PASS_OUTPUT), bug: (12, VIOLATION_OUTPUT)})
+        self.assertEqual(code, 1, out)
+
+    def test_zero_exit_without_normal_model_completion_is_not_passing(self):
+        bug = "Posting.bug-no-fence.cfg"
+        self.write_spec("Posting", "Posting.cfg", bug)
+        code, out = self.run_with({"Posting.cfg": (0, "TLC started\n"), bug: (12, VIOLATION_OUTPUT)})
+        self.assertEqual(code, 1, out)
 
     def test_bug_config_that_passes_is_a_vacuity_failure(self):
         self.write_spec("Posting", "Posting.cfg", "Posting.bug-no-fence.cfg")

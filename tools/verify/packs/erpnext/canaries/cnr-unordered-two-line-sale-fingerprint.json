@@ -1,0 +1,8 @@
+{
+  "case_id": "cnr-unordered-two-line-sale-fingerprint",
+  "description": "The sale fingerprint loses item order only in two-line baskets.",
+  "law_ids": [
+    "erpnext.idempotency_payload_completeness"
+  ],
+  "world": "erpnext.sale_fingerprint.sorts_two_lines"
+}

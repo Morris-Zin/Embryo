@@ -1,0 +1,45 @@
+{
+  "applies_to": [
+    "tools/tla/**"
+  ],
+  "created_at": "2026-12-02T10:52:38Z",
+  "draft": false,
+  "evidence": "docs/verification-assurance.md#reproduced-findings",
+  "guards": [
+    {
+      "proof": {
+        "detail": "tools/tla/test_check.py::RunnerTests.test_bug_proof_requires_the_expected_violation_and_exit_status passes (OK)",
+        "tree": "f5af4f44181a1afa9562f51ee1a429643284977b"
+      },
+      "ref": "tools/tla/test_check.py::RunnerTests.test_bug_proof_requires_the_expected_violation_and_exit_status",
+      "status": "proven",
+      "type": "unit_test",
+      "why_not": ""
+    },
+    {
+      "proof": {
+        "detail": "tools/tla/test_check.py::RunnerTests.test_control_also_checks_the_mutants_expected_obligation passes (OK)",
+        "tree": "f5af4f44181a1afa9562f51ee1a429643284977b"
+      },
+      "ref": "tools/tla/test_check.py::RunnerTests.test_control_also_checks_the_mutants_expected_obligation",
+      "status": "proven",
+      "type": "unit_test",
+      "why_not": ""
+    }
+  ],
+  "id": "L-2c8f0dff8e87",
+  "invariant": "The healthy model must check the same obligation. A bug configuration must end with the declared violation.",
+  "kind": "review_finding",
+  "occurrences": [
+    {
+      "created_at": "2026-12-02T10:52:38Z",
+      "evidence": "docs/verification-assurance.md#reproduced-findings",
+      "run_id": "assurance-20261202"
+    }
+  ],
+  "run_id": "assurance-20261202",
+  "schema": 2,
+  "status": "guarded",
+  "summary": "A model guard reported success when TLC found an unrelated invariant violation or output before timeout.",
+  "theme": "tlc-named-violation"
+}

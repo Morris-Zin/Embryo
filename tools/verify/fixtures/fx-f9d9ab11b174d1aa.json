@@ -1,0 +1,9 @@
+{
+  "case_id": "fx-f9d9ab11b174d1aa",
+  "drawn": [
+    "non-boolean"
+  ],
+  "law_id": "kernel.runner_evidence_classification",
+  "law_version": 1,
+  "note": "At 26f6ae3, a callable predicate was accepted on truthiness without calling it."
+}
