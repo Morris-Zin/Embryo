@@ -5,7 +5,18 @@
   "created_at": "2026-12-02T04:31:33Z",
   "draft": false,
   "evidence": "PR #79 (perf/desktop) and merge fix 59dd512a",
-  "guards": [],
+  "guards": [
+    {
+      "proof": {
+        "detail": "desktop-no-polling-timer passes HEAD and flags its bad-example fixture",
+        "tree": "7d82d89c41187d659ca887516b34792b05f963f6"
+      },
+      "ref": ".autoloop/rules/desktop.py::desktop-no-polling-timer",
+      "status": "proven",
+      "type": "static_rule",
+      "why_not": ""
+    }
+  ],
   "id": "L-fe286ece833d",
   "invariant": "No TimerMode::Repeated timer in khitmee-desktop is used to poll channels; background results are applied from the spawn_erp completion on the UI thread.",
   "kind": "perf_insight",
@@ -18,7 +29,7 @@
   ],
   "run_id": "desktop-web-parity-20261202",
   "schema": 2,
-  "status": "active",
+  "status": "guarded",
   "summary": "Async ERP replies were delivered by 30 ms TimerMode::Repeated polling timers (workspace pump, counter boot, customer search), keeping the idle app awake; spawn_erp's upgrade_in_event_loop completion plus a thread-local UI state slot delivers them with zero idle CPU.",
   "theme": "desktop-no-polling-timers"
 }
