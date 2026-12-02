@@ -930,6 +930,8 @@ pub(crate) fn append_frappe_child_table(
         .get("options")
         .and_then(|value| value.as_str())
         .unwrap_or_default();
+    let table_read_only = form_read_only || frappe_boolish(table.get("read_only"));
+    let table_title = table.get("label").and_then(|value| value.as_str()).unwrap_or(table_fieldname);
     let mut child_title = table.get("label").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
     if child_title == section_label {
         child_title.clear();
@@ -941,7 +943,7 @@ pub(crate) fn append_frappe_child_table(
     {
         let in_list = frappe_fields(child_meta)
             .iter()
-            .filter(|field| frappe_boolish(field.get("in_list_view")))
+            .filter(|field| frappe_boolish(field.get("in_list_view")) && !frappe_boolish(field.get("hidden")))
             .filter_map(|field| {
                 let fieldname = field
                     .get("fieldname")
@@ -1007,6 +1009,8 @@ pub(crate) fn append_frappe_child_table(
                     precision,
                     column_width,
                     frappe_boolish(field.get("reqd")),
+                    !table_read_only && !frappe_boolish(field.get("read_only"))
+                        && !matches!(fieldtype, "Read Only" | "HTML" | "Button" | "Check"),
                 ))
             })
             .collect::<Vec<_>>();
@@ -1020,8 +1024,8 @@ pub(crate) fn append_frappe_child_table(
         let fill_scale = if width_sum > 0.0 && width_sum < available { available / width_sum } else { 1.0 };
         let in_list: Vec<_> = in_list
             .into_iter()
-            .map(|(fieldname, label, numeric, fieldtype, precision, width, reqd)| {
-                (fieldname, label, numeric, fieldtype, precision, width * fill_scale, reqd)
+            .map(|(fieldname, label, numeric, fieldtype, precision, width, reqd, editable)| {
+                (fieldname, label, numeric, fieldtype, precision, width * fill_scale, reqd, editable)
             })
             .collect();
         let grid_x = child_x + selector_width + number_width;
@@ -1034,7 +1038,7 @@ pub(crate) fn append_frappe_child_table(
             reqd: false,
         });
         let mut column_x = grid_x;
-        for (_, label, numeric, _, _, column_width, reqd) in in_list.iter() {
+        for (_, label, numeric, _, _, column_width, reqd, _) in in_list.iter() {
             child_columns.push(FrappeChildColumn {
                 label: label.clone().into(),
                 x: column_x,
@@ -1053,8 +1057,12 @@ pub(crate) fn append_frappe_child_table(
                 row_count += 1;
                 let y = table_y + 33.0 + row_index as f32 * 44.0;
                 child_rows.push(FrappeChildRow {
+                    table_key: table_fieldname.into(),
+                    table_title: table_title.into(),
                     row_index: row_index as i32,
+                    x: child_x,
                     y,
+                    width: child_width,
                 });
                 child_cells.push(FrappeChildCell {
                     row_index: row_index as i32,
@@ -1063,9 +1071,10 @@ pub(crate) fn append_frappe_child_table(
                     width: number_width,
                     text: (row_index + 1).to_string().into(),
                     numeric: false,
+                    ..Default::default()
                 });
                 let mut cell_x = grid_x;
-                for (fieldname, _, numeric, fieldtype, precision, column_width, _) in in_list.iter() {
+                for (fieldname, label, numeric, fieldtype, precision, column_width, _, editable) in in_list.iter() {
                     // oracle grid rows render Check fields as checkbox glyphs,
                     // never the raw 0/1 value; unchecked cells are empty.
                     let cell_text = if fieldtype == "Check" {
@@ -1076,6 +1085,11 @@ pub(crate) fn append_frappe_child_table(
                         frappe_scalar_text_with_type(item.get(fieldname), fieldtype, *precision, default_currency_symbol)
                     };
                     child_cells.push(FrappeChildCell {
+                        table_key: table_fieldname.into(),
+                        field_key: fieldname.clone().into(),
+                        label: label.clone().into(),
+                        value: crate::frappe_write::state::json_value_to_display_string(item.get(fieldname)).into(),
+                        editable: *editable && cell_x + *column_width <= child_x + child_width - 29.0,
                         row_index: row_index as i32,
                         x: cell_x,
                         y,
@@ -1095,12 +1109,13 @@ pub(crate) fn append_frappe_child_table(
     let desc_height = frappe_html_description_height(description, child_width);
     let show_add_multiple = frappe_child_table_multiple_add(metadata_payload, table_fieldname);
     child_tables.push(FrappeChildTable {
+        key: table_fieldname.into(),
         title: child_title.into(),
         description: frappe_html_description_text(description).into(),
         desc_height,
-        show_add_row: !form_read_only,
-        show_add_multiple: show_add_multiple && !form_read_only,
-        show_upload: show_add_multiple && !form_read_only,
+        show_add_row: !table_read_only && !frappe_boolish(table.get("cannot_add_rows")),
+        show_add_multiple: show_add_multiple && !table_read_only,
+        show_upload: show_add_multiple && !table_read_only,
         x: child_x,
         y: table_y,
         width: child_width,
@@ -2215,6 +2230,12 @@ pub(crate) fn refresh_frappe_form_with_document(
                     description_y += part_height;
                     previous_margin = margin_after;
                 }
+                let select_options: Vec<SharedString> = field["options"].as_str()
+                    .filter(|_| fieldtype == "Select")
+                    .map(|options| options.split('\n').map(|option| option.trim().into()).collect())
+                    .unwrap_or_default();
+                let select_index = select_options.iter().position(|option| option.as_str() == display_value)
+                    .map_or(-1, |index| index as i32);
                 fields.push(FrappeField {
                     key: fieldname.into(),
                     label: label.into(),
@@ -2226,6 +2247,8 @@ pub(crate) fn refresh_frappe_form_with_document(
                             .and_then(|key| document[key].as_str()).unwrap_or_default(),
                         _ => "",
                     }.into(),
+                    select_options: slint_model(select_options),
+                    select_index,
                     x,
                     y,
                     width: column_width,

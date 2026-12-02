@@ -86,6 +86,8 @@ export struct FrappeField {
     value: string,
     fieldtype: string,
     link-doctype: string,
+    select-options: [string],
+    select-index: int,
     x: length,
     y: length,
     width: length,
@@ -152,6 +154,7 @@ export struct FrappeDashboardLink {
 }
 
 export struct FrappeChildTable {
+    key: string,
     title: string,
     description: string,
     desc-height: length,
@@ -175,11 +178,20 @@ export struct FrappeChildColumn {
 }
 
 export struct FrappeChildRow {
+    table-key: string,
+    table-title: string,
     row-index: int,
+    x: length,
     y: length,
+    width: length,
 }
 
 export struct FrappeChildCell {
+    table-key: string,
+    field-key: string,
+    label: string,
+    value: string,
+    editable: bool,
     row-index: int,
     x: length,
     y: length,

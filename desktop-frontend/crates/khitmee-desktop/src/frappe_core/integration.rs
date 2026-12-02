@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 
 mod desk_services;
-mod desk_writes;
+pub(crate) mod desk_writes;
 
 use crate::frappe_core::{
     active_frappe_doctype, live_erp_client, refresh_frappe_form, refresh_frappe_tree,
@@ -2913,6 +2913,21 @@ pub fn bind_full_desk_callbacks(
     });
 
     // --- Shard 3: Write Path Dialogs & Collaboration ---
+    desk_writes::bind_grid(app, state, desk);
+    app.on_frappe_link_search({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |key, label, target, query| {
+            let mut state = state.borrow_mut();
+            let mut desk = desk.borrow_mut();
+            let reference = active_frappe_doctype(&state).to_owned();
+            if let Some(client) = active_client(&mut state, &desk) {
+                desk_writes::start_link_search(&app.unwrap(), &mut desk, client,
+                    key.as_str(), label.as_str(), target.as_str(), query.as_str(), reference);
+            }
+        }
+    });
     app.on_link_popup_query_edited({
         let app = app.as_weak();
         let state = state.clone();
@@ -2925,15 +2940,17 @@ pub fn bind_full_desk_callbacks(
                 let field_key = desk_ref.write.state.link_popup.field_key.clone();
                 let field_label = desk_ref.write.state.link_popup.field_label.clone();
                 let target_dt = desk_ref.write.state.link_popup.target_doctype.clone();
-                let _ = desk_ref.write.trigger_link_search(
-                    &client,
+                let reference = if desk_ref.write.state.quick_entry.open {
+                    desk_ref.write.state.quick_entry.doctype.clone()
+                } else { active_frappe_doctype(&state_ref).to_owned() };
+                desk_writes::start_link_search(
+                    &app, &mut desk_ref, client,
                     &field_key,
                     &field_label,
                     &target_dt,
                     query.as_str(),
-                    None,
+                    reference,
                 );
-                sync_write_dialogs_to_ui(&app, &desk_ref);
             }
         }
     });
@@ -2945,17 +2962,11 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
             if let Some((key, chosen)) = desk_ref.write.select_link_option(value.as_str()) {
-                if desk_ref.write.state.quick_entry.open {
-                    desk_ref.write.edit_quick_entry_field(&key, &chosen);
-                } else {
+                if !desk_ref.write.state.quick_entry.open {
                     let mut state_ref = state.borrow_mut();
-                    if let Some(document) = state_ref.frappe_current_document_payload.as_mut() {
-                        if let Some(object) = document.as_object_mut() {
-                            object.insert(key, serde_json::Value::String(chosen));
-                            state_ref.frappe_form_dirty = true;
-                            let document_name = state_ref.frappe_current_document.clone();
-                            refresh_frappe_form(&app, &mut state_ref, &document_name);
-                        }
+                    if edit_frappe_form_field(&app, &mut state_ref, &key, "Link", &chosen) {
+                        let document_name = state_ref.frappe_current_document.clone();
+                        refresh_frappe_form(&app, &mut state_ref, &document_name);
                     }
                 }
             }
@@ -2970,6 +2981,27 @@ pub fn bind_full_desk_callbacks(
             let mut desk_ref = desk.borrow_mut();
             desk_ref.write.dismiss_link_popup();
             sync_write_dialogs_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_link_popup_create_requested({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            let mut desk = desk.borrow_mut();
+            let popup = &desk.write.state.link_popup;
+            if !popup.open || desk.write.state.quick_entry.open
+                || !frappe_boot_user_can(state.frappe_boot.as_ref(), "can_create", &popup.target_doctype)
+            {
+                return;
+            }
+            let doctype = popup.target_doctype.clone();
+            let field = popup.field_key.clone();
+            desk.write.dismiss_link_popup();
+            sync_write_dialogs_to_ui(&app, &desk);
+            desk_writes::open_entry(&app, &mut state, &mut desk, doctype, Some(field));
         }
     });
     app.on_quick_entry_field_edited({
@@ -2994,15 +3026,15 @@ pub fn bind_full_desk_callbacks(
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                let _ = desk_ref.write.trigger_link_search(
-                    &client,
+                let reference = desk_ref.write.state.quick_entry.doctype.clone();
+                desk_writes::start_link_search(
+                    &app, &mut desk_ref, client,
                     key.as_str(),
                     key.as_str(),
                     target_dt.as_str(),
                     "",
-                    None,
+                    reference,
                 );
-                sync_write_dialogs_to_ui(&app, &desk_ref);
             }
         }
     });
@@ -3020,17 +3052,9 @@ pub fn bind_full_desk_callbacks(
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             if let Some(draft) = desk_ref.write.promote_quick_entry_to_full_form() {
-                state_ref.frappe_current_document_payload = Some(draft);
-                state_ref.frappe_form_dirty = true;
+                let doctype = draft["doctype"].as_str().unwrap_or_default().to_owned();
                 sync_write_dialogs_to_ui(&app, &desk_ref);
-                let doctype = active_frappe_doctype(&state_ref).to_owned();
-                refresh_frappe_form(&app, &mut state_ref, "");
-                navigate_route(
-                    &app,
-                    &mut state_ref,
-                    &mut desk_ref,
-                    Route::NewForm { doctype },
-                );
+                desk_writes::open_new_form(&app, &mut state_ref, &mut desk_ref, doctype, Some(draft));
             }
         }
     });
@@ -3049,11 +3073,17 @@ pub fn bind_full_desk_callbacks(
     });
     app.on_child_modal_closed({
         let app = app.as_weak();
+        let state = state.clone();
         let desk = desk.clone();
         move || {
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
             desk_ref.write.state.child_row_modal.close();
+            let mut state = state.borrow_mut();
+            if state.frappe_form_dirty {
+                let name = state.frappe_current_document.clone();
+                refresh_frappe_form(&app, &mut state, &name);
+            }
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
     });

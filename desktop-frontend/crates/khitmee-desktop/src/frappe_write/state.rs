@@ -122,6 +122,7 @@ pub struct LinkAutocompleteState {
     pub options: Vec<LinkSearchOption>,
     pub selected_index: usize,
     pub loading: bool,
+    pub generation: u64,
 }
 
 impl LinkAutocompleteState {
@@ -132,12 +133,14 @@ impl LinkAutocompleteState {
         target_doctype: &str,
         initial_query: &str,
     ) {
+        self.generation = self.generation.wrapping_add(1);
         self.open = true;
         self.field_key = field_key.to_owned();
         self.field_label = field_label.to_owned();
         self.target_doctype = target_doctype.to_owned();
         self.query = initial_query.to_owned();
         self.selected_index = 0;
+        self.options.clear();
         self.loading = true;
     }
 
@@ -183,6 +186,7 @@ pub struct QuickEntryState {
     pub draft_doc: Value,
     pub error_message: String,
     pub busy: bool,
+    pub link_source: Option<String>,
 }
 
 impl QuickEntryState {
@@ -270,6 +274,7 @@ impl QuickEntryState {
             return false;
         }
         self.open = true;
+        self.link_source = None;
         self.doctype = doctype.to_owned();
         self.fields = fields;
         self.draft_doc = draft;
@@ -322,6 +327,7 @@ impl QuickEntryState {
 
     pub fn close(&mut self) {
         self.open = false;
+        self.link_source = None;
         self.busy = false;
         self.error_message.clear();
     }

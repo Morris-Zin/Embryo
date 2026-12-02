@@ -23,6 +23,10 @@ import { CatalogChoice, VoucherLine, InvoiceRow, DetailField, InvoiceDetailItem 
 export { CatalogChoice, VoucherLine, InvoiceRow, DetailField, InvoiceDetailItem } from "counter_types.slint";
 
 export component AppWindow inherits Window {
+    callback frappe-grid-add(string);
+    callback frappe-grid-open(string, int);
+    callback frappe-grid-edit(string, int, string, string);
+    callback frappe-link-search(string, string, string, string);
     title: root.shell-window-title;
     preferred-width: 1180px;
     preferred-height: 760px;
@@ -211,6 +215,7 @@ export component AppWindow inherits Window {
     in property <[FrappeLinkOption]> link-popup-options: [];
     in-out property <int> link-popup-selected-index: 0;
     in property <bool> link-popup-loading: false;
+    in property <bool> link-popup-allow-create: false;
     in-out property <bool> quick-entry-open: false;
     in property <string> quick-entry-doctype: "";
     in property <[FrappeDialogField]> quick-entry-fields: [];
@@ -389,6 +394,7 @@ export component AppWindow inherits Window {
     callback link-popup-query-edited(string);
     callback link-popup-option-selected(string);
     callback link-popup-dismissed();
+    callback link-popup-create-requested();
     callback quick-entry-field-edited(string, string);
     callback quick-entry-link-search-requested(string, string);
     callback quick-entry-save-clicked();
@@ -762,6 +768,7 @@ export component AppWindow inherits Window {
         back-to-list => { root.frappe-back-to-list(); }
         field-edited(key, value) => { root.frappe-field-edited(key, value); }
         link-opened(dt, name) => { root.frappe-link-opened(dt, name); }
+        link-search(key, label, dt, query) => { root.frappe-link-search(key, label, dt, query); }
         primary-action => { root.frappe-primary-action(); }
         previous-document => { root.frappe-previous-document(); }
         next-document => { root.frappe-next-document(); }
@@ -770,6 +777,9 @@ export component AppWindow inherits Window {
         tag-added(tag) => { return root.frappe-tag-added(tag); }
         tag-removed(tag) => { root.frappe-tag-removed(tag); }
         comment-deleted(name) => { root.frappe-comment-deleted(name); }
+        grid-add(key) => { root.frappe-grid-add(key); }
+        grid-open(key, row) => { root.frappe-grid-open(key, row); }
+        grid-edit(table, row, field, value) => { root.frappe-grid-edit(table, row, field, value); }
         assignment-requested => { root.frappe-assignment-requested(); }
     }
 
@@ -1060,20 +1070,6 @@ export component AppWindow inherits Window {
     }
 
     // Shard 3 Modal Overlays
-    FrappeLinkAutocompletePopup {
-        width: parent.width; height: parent.height;
-        open: root.link-popup-open;
-        target-doctype: root.link-popup-doctype;
-        field-label: root.link-popup-label;
-        query <=> root.link-popup-query;
-        options: root.link-popup-options;
-        selected-index <=> root.link-popup-selected-index;
-        loading: root.link-popup-loading;
-        query-edited(q) => { root.link-popup-query-edited(q); }
-        option-selected(v) => { root.link-popup-option-selected(v); }
-        dismissed => { root.link-popup-dismissed(); }
-    }
-
     FrappeQuickEntryDialog {
         width: parent.width; height: parent.height;
         open: root.quick-entry-open;
@@ -1105,6 +1101,23 @@ export component AppWindow inherits Window {
         move-row-down => { root.child-modal-move-row-down(); }
         navigate-row(delta) => { root.child-modal-navigate-row(delta); }
         closed => { root.child-modal-closed(); }
+    }
+
+    FrappeLinkAutocompletePopup {
+        x: (parent.width - self.width) / 2;
+        y: max(16px, (parent.height - self.height) / 2);
+        open: root.link-popup-open;
+        target-doctype: root.link-popup-doctype;
+        field-label: root.link-popup-label;
+        query <=> root.link-popup-query;
+        options: root.link-popup-options;
+        selected-index <=> root.link-popup-selected-index;
+        loading: root.link-popup-loading;
+        query-edited(q) => { root.link-popup-query-edited(q); }
+        option-selected(v) => { root.link-popup-option-selected(v); }
+        allow-create: root.link-popup-allow-create;
+        create-requested => { root.link-popup-create-requested(); }
+        dismissed => { root.link-popup-dismissed(); }
     }
 
     FrappeConfirmDialog {
