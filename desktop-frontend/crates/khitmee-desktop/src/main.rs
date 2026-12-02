@@ -1347,12 +1347,8 @@ fn main() -> Result<(), slint::PlatformError> {
                         .map(str::to_owned)
                 })
                 .unwrap_or_else(|| "Data".to_owned());
-            if let Some(document) = state.frappe_current_document_payload.as_mut() {
-                if let Some(object) = document.as_object_mut() {
-                    object.insert(key.to_string(), frappe_input_json_value(&fieldtype, value.as_str()));
-                    state.frappe_form_dirty = true;
-                    app.set_frappe_form_dirty(true);
-                }
+            if !edit_frappe_form_field(&app, &mut state, key.as_str(), &fieldtype, value.as_str()) {
+                return;
             }
             if fieldtype == "Link" || fieldtype == "Dynamic Link" {
                 let link_target = state
@@ -1430,70 +1426,11 @@ fn main() -> Result<(), slint::PlatformError> {
     app.on_frappe_primary_action({
         let app = app.as_weak();
         let state = state.clone();
+        let desk = desk.clone();
         move || {
             let app = app.unwrap();
-            let mut state = state.borrow_mut();
-            let Some(client) = live_erp_client(&mut state) else {
-                app.set_status_text("ERP login failed while saving original Frappe document".into());
-                return;
-            };
-            let Some(document) = state.frappe_current_document_payload.clone() else {
-                return;
-            };
-            let doctype = active_frappe_doctype(&state).to_owned();
-            let is_submit = state
-                .frappe_metadata
-                .get(&doctype)
-                .and_then(|payload| frappe_root_meta(payload, &doctype))
-                .is_some_and(|meta| {
-                    frappe_boolish(meta.get("is_submittable"))
-                        && !state.frappe_form_dirty
-                        && document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) == 0
-                });
-            let is_cancel = state
-                .frappe_metadata
-                .get(&doctype)
-                .and_then(|payload| frappe_root_meta(payload, &doctype))
-                .is_some_and(|meta| {
-                    frappe_boolish(meta.get("is_submittable"))
-                        && document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) == 1
-                });
-            let result = if is_cancel {
-                let name = document.get("name").and_then(|value| value.as_str()).unwrap_or_default();
-                client.cancel_document(&doctype, name)
-            } else if is_submit {
-                client.submit_document(&document)
-            } else {
-                client.save_document(&document)
-            };
-            let assigned_name = result
-                .as_ref()
-                .ok()
-                .and_then(|payload| {
-                    payload.get("name").and_then(|value| value.as_str()).map(str::to_owned)
-                        .or_else(|| {
-                            payload.get("docs").and_then(|docs| docs.as_array()).and_then(|docs| docs.first())
-                                .and_then(|doc| doc.get("name")).and_then(|value| value.as_str()).map(str::to_owned)
-                        })
-                });
-            match result {
-                Ok(_) => {
-                    state.frappe_form_dirty = false;
-                    state.frappe_current_document_payload = None;
-                    if let Some(name) = assigned_name {
-                        if state.frappe_current_document.is_empty() {
-                            state.frappe_current_document = name;
-                        }
-                    }
-                    let document_name = state.frappe_current_document.clone();
-                    frappe_core::route_cache::invalidate_after_write(&app, &mut state, &doctype, &document_name);
-                    app.set_status_text(if is_submit { "Document submitted" } else { "Document saved" }.into());
-                    refresh_frappe_form(&app, &mut state, &document_name);
-                    refresh_frappe_list(&app, &mut state);
-                }
-                Err(error) => {
-                    app.set_status_text(format!("Frappe document save failed: {error}").into());
-                }
+            if app.get_frappe_show_primary_action() {
+                save_frappe_form(&app, &mut state.borrow_mut(), &desk.borrow());
             }
         }
     });
@@ -1503,15 +1440,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let state = state.clone();
         let desk = desk.clone();
         move |name| {
-            let app = app.unwrap();
-            let mut state = state.borrow_mut();
-            state.frappe_active_tab = 0;
-            state.frappe_current_document = name.to_string();
-            state.frappe_form_dirty = false;
-            let doctype = active_frappe_doctype(&state).to_owned();
-            let mut desk_ref = desk.borrow_mut();
-            frappe_core::integration::navigate_and_load(
-                &app, &mut state, &mut desk_ref, Route::Form { doctype, name: name.to_string() },
+            frappe_core::integration::open_frappe_list_document(
+                &app.unwrap(), &mut state.borrow_mut(), &mut desk.borrow_mut(), name,
             );
         }
     });
