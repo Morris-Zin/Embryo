@@ -70,7 +70,13 @@ def observe_kanban_fixture(oracle, corpus, playwright_error, navigate, observe):
         board_name = fixture["board_name"]
         target = Target("ToDo", "kanban", "/app/todo/view/kanban/{disposable}",
                         ("List", "ToDo", "Kanban", board_name), False)
+        page.wait_for_timeout(500)
         state = navigate(page, target, diagnostics=True, timeout=10.0)
+        if state is None:
+            # The board-list RPC can briefly trail the REST commit on a busy shared bench.
+            page.reload(wait_until="domcontentloaded", timeout=15000)
+            page.wait_for_function("Boolean(window.frappe?.set_route && window.frappe?.get_route?.())", timeout=15000)
+            state = navigate(page, target, diagnostics=True, timeout=10.0)
         if state is None:
             corpus.visit(target, "unavailable")
             raise CrawlError("Disposable Kanban board did not render")
