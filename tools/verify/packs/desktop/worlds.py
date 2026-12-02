@@ -396,7 +396,9 @@ class LiveDesktopPairWorld:
 		)
 		if completed.returncode != 0:
 			detail = (completed.stderr or completed.stdout).strip().splitlines()
-			raise RuntimeError(f"desktop oracle capture failed: {detail[-1] if detail else 'no output'}")
+			message = f"desktop oracle capture failed: {detail[-1] if detail else 'no output'}"
+			output.with_suffix(".error.txt").write_text(message + "\n", encoding="utf-8")
+			raise RuntimeError(message)
 		try:
 			payload = json.loads(output.read_text(encoding="utf-8"))
 			web = _capture_from_json(payload["web"])
@@ -421,7 +423,9 @@ class LiveDesktopPairWorld:
 		)
 		if completed.returncode != 0:
 			detail = (completed.stderr or completed.stdout).strip().splitlines()
-			return {"error": f"{mode} probe failed: {detail[-1] if detail else 'no output'}"}
+			error = {"error": f"{mode} probe failed: {detail[-1] if detail else 'no output'}"}
+			output.write_text(json.dumps(error), encoding="utf-8")
+			return error
 		return json.loads(output.read_text(encoding="utf-8"))
 
 	def navigation_probe(self, actions) -> dict[str, Any]:

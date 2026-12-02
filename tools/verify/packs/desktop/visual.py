@@ -15,6 +15,7 @@ import math
 import subprocess
 import sys
 import tempfile
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -266,11 +267,14 @@ def compare_images(
 	native_region: tuple[int, int, int, int] | None = None,
 	blur_sigma: float,
 	use_oracle_tool: bool = True,
+	evidence_dir: Path | None = None,
 ) -> VisualComparison:
 	"""Compare two content-region screenshots and return SSIM plus failure regions."""
 
-	with tempfile.TemporaryDirectory(prefix="desktop-visual-compare-") as directory:
+	location = nullcontext(evidence_dir) if evidence_dir else tempfile.TemporaryDirectory(prefix="desktop-visual-compare-")
+	with location as directory:
 		work = Path(directory)
+		work.mkdir(parents=True, exist_ok=True)
 		reference = _crop_to_content(reference_path, reference_region, work / "reference-crop.png")
 		native = _crop_to_content(native_path, native_region, work / "native-crop.png")
 		width, height = png_dimensions(reference)

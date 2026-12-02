@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from urllib.parse import quote
 
 from hypothesis import strategies as st
@@ -78,6 +79,7 @@ def _check_capture(ctx: LawContext, request: CaptureRequest, *, calibration: Vis
 		reference_region=pair.web.content_region,
 		native_region=pair.native.content_region,
 		blur_sigma=blur_sigma,
+		evidence_dir=Path(pair.native.screenshot_path).parent / "comparison" if calibration else None,
 	)
 	detail = (
 		f"mean SSIM {comparison.mean_ssim:.6f} < calibrated threshold {threshold:.6f} "
