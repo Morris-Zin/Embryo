@@ -18,6 +18,7 @@ import sys
 import time
 from collections import Counter
 from datetime import datetime, timezone
+from urllib.parse import unquote_to_bytes
 
 try:
     import verify_run
@@ -234,12 +235,17 @@ def cashier_join_problems(nginx_rows, gunicorn_rows):
         if counts[request_id] != 1:
             problems[request_id] = "duplicate nginx rows"
         elif app:
+            upstream_addr = row["upstream_addr"]
             if app["duplicate"]:
                 problems[request_id] = "duplicate Gunicorn rows"
             elif app["method"] != row["method"] or app["endpoint_class"] != row["endpoint_class"]:
                 problems[request_id] = "nginx and Gunicorn disagree on the method or endpoint class"
-            elif row["status"] == 429 and (app["status"] != 429 or row["upstream_addr"] == "-"):
-                problems[request_id] = "nginx 429 contradicts its paired Gunicorn response"
+            elif unquote_to_bytes(row["uri"].partition("?")[0]).decode("latin-1") != app["path"]:
+                problems[request_id] = "nginx and Gunicorn disagree on the request path"
+            elif not isinstance(upstream_addr, str) or upstream_addr.strip() in {"", "-"}:
+                problems[request_id] = "paired Gunicorn response has no nginx upstream address"
+            elif (200 <= row["status"] < 300 or row["status"] == 429) and app["status"] != row["status"]:
+                problems[request_id] = f"nginx {row['status']} contradicts its paired Gunicorn response"
     return problems
 
 

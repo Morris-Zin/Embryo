@@ -495,13 +495,40 @@ class QualifyEntryPointTests(unittest.TestCase):
                     ([*native_nginx, native_nginx[0]], native_gunicorn, "duplicate nginx"),
                     (native_nginx, [*native_gunicorn, cashier_gunicorn], "duplicate Gunicorn"),
                     ([nginx_429, *native_nginx[1:]], native_gunicorn, "nginx 429 contradicts"),
+                    (native_nginx, [gunicorn_429, *native_gunicorn[1:]], "nginx 200 contradicts"),
                     (
                         [json.dumps(dict(cashier_nginx, status="429", upstream_addr="-")), *native_nginx[1:]],
-                        [gunicorn_429, *native_gunicorn[1:]], "nginx 429 contradicts",
+                        [gunicorn_429, *native_gunicorn[1:]], "no nginx upstream address",
+                    ),
+                    (
+                        [json.dumps(dict(cashier_nginx, upstream_addr="-")), *native_nginx[1:]],
+                        native_gunicorn, "no nginx upstream address",
+                    ),
+                    (
+                        [
+                            json.dumps({key: value for key, value in json.loads(nginx_429).items() if key != "upstream_addr"}),
+                            *native_nginx[1:],
+                        ],
+                        [gunicorn_429, *native_gunicorn[1:]], "no nginx upstream address",
                     ),
                     (
                         [json.dumps(dict(cashier_nginx, method="POST")), *native_nginx[1:]],
                         native_gunicorn, "method or endpoint class",
+                    ),
+                    (
+                        [json.dumps(dict(cashier_nginx, uri="/another-request")), *native_nginx[1:]],
+                        native_gunicorn, "disagree on the request path",
+                    ),
+                    (
+                        [
+                            json.dumps(dict(cashier_nginx, uri="/api/resource/Purchase%20Receipt/NAME%7CITEM?fields=x")),
+                            *native_nginx[1:],
+                        ],
+                        [
+                            cashier_gunicorn.replace("|/|", "|/api/resource/Purchase Receipt/NAME|ITEM|", 1),
+                            *native_gunicorn[1:],
+                        ],
+                        None,
                     ),
                     ([nginx_429, *native_nginx[1:]], [gunicorn_429, *native_gunicorn[1:]], None),
                     ([json.dumps(dict(cashier_nginx, status="499")), *native_nginx[1:]], native_gunicorn, None),
@@ -515,6 +542,12 @@ class QualifyEntryPointTests(unittest.TestCase):
                             self.assertIn(problem, " ".join(observed["collection_problems"]))
                             self.assertEqual(observed["endpoint_coverage"]["cashier_submit"]["joined_rows"], 0)
                             self.assertIn("inconsistent", (artifact / "request-attribution.csv").read_text(encoding="utf-8"))
+                nginx_lines = [json.dumps(dict(cashier_nginx, status="429", upstream_addr="-")), *native_nginx[1:]]
+                gunicorn_lines = native_gunicorn[1:]
+                self.assertEqual(module.cmd_finish(args), 1)
+                unmatched = json.loads((artifact / "attribution-summary.json").read_text(encoding="utf-8"))
+                self.assertNotIn("no nginx upstream address", " ".join(unmatched["collection_problems"]))
+                self.assertIn("nginx_only", (artifact / "request-attribution.csv").read_text(encoding="utf-8"))
         finally:
             module.snapshot, module.run = old_snapshot, old_run
         self.assertEqual(result, 0)
