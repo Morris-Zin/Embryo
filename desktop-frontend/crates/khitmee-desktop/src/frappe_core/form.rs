@@ -1883,9 +1883,12 @@ fn update_form_fields(app: &AppWindow, fields: Vec<FrappeField>) {
             current.remove(index);
         }
     }
-    for (index, field) in fields.into_iter().enumerate() {
+    for (index, mut field) in fields.into_iter().enumerate() {
         match current.row_data(index) {
             Some(existing) if existing.key == field.key => {
+                if existing.select_options.iter().eq(field.select_options.iter()) {
+                    field.select_options = existing.select_options.clone();
+                }
                 if existing != field {
                     current.set_row_data(index, field);
                 }
