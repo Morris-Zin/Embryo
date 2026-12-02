@@ -5,45 +5,24 @@
 import { Theme } from "theme.slint";
 import { WorkspaceSidebarEntry, WorkspaceIcon } from "frappe_workspace.slint";
 import { DeskNotificationBell } from "notifications.slint";
+import { DeskBreadcrumb, DeskButton, DeskDropdownMenu, DeskPageHead, DeskSidebarItem } from "generated/desk_chrome.slint";
 
-component ShellBarButton inherits Rectangle {
+component ShellBarButton inherits DeskButton {
     in property <string> label;
-    in property <string> accessible-name: "";
-    in property <bool> enabled: true;
-    callback clicked;
+    text: root.label;
+    dark: Theme.dark;
+    flat: true;
+    variant: "ghost";
+    size: "sm";
     width: 30px;
     height: 30px;
-    border-radius: 8px;
-    background: touch.has-hover && root.enabled ? Theme.surface-hover : transparent;
-    opacity: root.enabled ? 1.0 : 0.38;
-    accessible-role: button;
-    accessible-label: root.accessible-name != "" ? root.accessible-name : root.label;
-    accessible-enabled: root.enabled;
-    touch := TouchArea {
-        enabled: root.enabled;
-        clicked => { root.clicked(); }
-    }
-    Text {
-        width: parent.width;
-        height: parent.height;
-        text: root.label;
-        color: Theme.text-muted;
-        font-family: Theme.font-family;
-        font-size: Theme.font-size-16;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
 }
 
-component WorkspaceBreadcrumb inherits Text {
+component WorkspaceBreadcrumb inherits DeskBreadcrumb {
     in property <bool> navigable;
     callback activated();
-    font-family: Theme.font-family;
-    font-size: Theme.font-size-14;
-    font-weight: 500;
-    color: crumb-touch.has-hover ? Theme.primary : Theme.text;
-    vertical-alignment: center;
-    overflow: elide;
+    dark: Theme.dark;
+    visual-state: crumb-touch.has-hover ? "hover" : "default";
     horizontal-stretch: 0;
     accessible-role: button;
     accessible-enabled: root.navigable;
@@ -150,15 +129,15 @@ export component AppShell inherits FocusScope {
                 height: parent.height;
                 content-height: max(self.height, root.sidebar-items.length * 30px + 8px);
                 interactive: true;
-                for item[index] in root.sidebar-items: Rectangle {
+                for item[index] in root.sidebar-items: DeskSidebarItem {
                     x: 8px;
                     y: 4px + index * 30px;
                     width: 244px;
                     height: 28px;
-                    border-radius: 6px;
-                    background: item.active ? Theme.surface : (row-touch.has-hover ? Theme.surface-hover : transparent);
-                    border-width: item.active || (sidebar-key-scope.has-focus && index == root.sidebar-key-index) ? 1px : 0px;
-                    border-color: sidebar-key-scope.has-focus && index == root.sidebar-key-index ? Theme.focus-ring : Theme.border;
+                    dark: Theme.dark;
+                    visual-state: item.active ? "checked" : row-touch.has-hover ? "hover" : "default";
+                    outline-width: sidebar-key-scope.has-focus && index == root.sidebar-key-index ? 1px : 0px;
+                    outline: Theme.focus-ring;
                     accessible-role: button;
                     accessible-label: item.label;
                     accessible-item-selected: item.active;
@@ -255,15 +234,12 @@ export component AppShell inherits FocusScope {
             }
         }
 
-        if root.user-menu-open: Rectangle {
+        if root.user-menu-open: DeskDropdownMenu {
             x: 8px;
             y: parent.height - 178px;
             width: 244px;
             height: 94px;
-            border-radius: 8px;
-            border-width: 1px;
-            border-color: Theme.border;
-            background: Theme.surface;
+            dark: Theme.dark;
 
             Rectangle {
                 x: 0px; y: 0px; width: parent.width; height: 46px;
@@ -321,13 +297,12 @@ export component AppShell inherits FocusScope {
         }
     }
 
-    Rectangle {
+    DeskPageHead {
         x: root.sidebar-width;
         y: 0px;
         width: root.width - root.sidebar-width;
         height: 48px;
-        background: Theme.surface;
-        Rectangle { x: 0px; y: 47px; width: parent.width; height: 1px; background: Theme.border; }
+        dark: Theme.dark;
 
         ShellBarButton {
             x: 8px; y: 9px;
@@ -361,17 +336,13 @@ export component AppShell inherits FocusScope {
                 vertical-alignment: center;
                 horizontal-stretch: 0;
             }
-            Text {
+            DeskBreadcrumb {
                 visible: root.breadcrumb != "";
                 text: root.breadcrumb;
+                dark: Theme.dark;
                 accessible-role: text;
                 accessible-label: root.breadcrumb;
-                color: Theme.text;
-                font-family: Theme.font-family;
-                font-size: Theme.font-size-14;
-                font-weight: 500;
-                vertical-alignment: center;
-                overflow: elide;
+                horizontal-stretch: 1;
             }
         }
         Rectangle {
