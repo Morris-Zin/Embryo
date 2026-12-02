@@ -4,6 +4,7 @@ all_tiers = [
     "erpnext.cancel_inverse",
     "erpnext.clean_set_a_additivity",
     "erpnext.complete_query_differential",
+    "erpnext.constant_cost_profit_reference",
     "erpnext.dirty_range_completeness",
     "erpnext.double_entry",
     "erpnext.durable_posting_recovery",

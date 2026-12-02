@@ -1,0 +1,6 @@
+{
+  "case_id": "cnr-warehouse-buying-swapped",
+  "description": "The query and model oracle swap the buying amounts of two warehouse groups and retain the grand total.",
+  "law_ids": ["erpnext.constant_cost_profit_reference"],
+  "world": "erpnext.model.swapped_warehouse_buying"
+}
