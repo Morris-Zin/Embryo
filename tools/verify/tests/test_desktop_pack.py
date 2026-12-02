@@ -146,6 +146,21 @@ class DesktopVisualLawTests(unittest.TestCase):
 		with self.assertRaisesRegex(RuntimeError, "no measured web-vs-web SSIM calibration"):
 			calibration.threshold("/app", 1366, 768, "light")
 
+	def test_live_visual_matrix_reports_later_cells_after_capture_failure(self):
+		world = LiveDesktopPairWorld()
+		ctx = LawContext(world, lambda strategy: "calibrated-desk-matrix")
+		module = "verify.packs.desktop.laws.visual_ssim"
+		with (
+			mock.patch(f"{module}.VisualCalibration.load", return_value=mock.Mock(latest_invoice="INVOICE-1")),
+			mock.patch(f"{module}._check_capture", side_effect=[RuntimeError("missing native window"), *[None] * 19]) as capture,
+			self.assertRaisesRegex(RuntimeError, "/app/home 1366x768 light: missing native window"),
+		):
+			visual_ssim(ctx)
+		self.assertEqual(capture.call_count, 20)
+		request = capture.call_args.args[1]
+		self.assertEqual((format_route(request.route), request.width, request.height, request.theme),
+			("/app/account/view/tree", 1920, 1080, "dark"))
+
 
 class DesktopRouteAndDataLawTests(unittest.TestCase):
 	def test_route_roundtrip_law_passes_offline_with_coverage(self):
