@@ -125,13 +125,14 @@ def decide(artifact_dir, workload_exit, run_id, seasonal_profile, preflight=Fals
     environment = load_json(artifact / 'environment-attestation.json')
     k6_log = artifact / 'k6.log'
 
-    # Parse only the public config event; requiring the whole file keeps a missing
-    # copied log fail-closed without depending on k6 internals here.
+    # Bind the copied receipts to the public config and outcomes in the measured log.
     k6_config = {}
+    k6_events = None
     try:
         sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
         import verify_run
-        k6_config = verify_run.parse_events(k6_log).get('config') or {}
+        k6_events = verify_run.parse_events(k6_log)
+        k6_config = k6_events.get('config') or {}
     except Exception:
         k6_config = {}
 
@@ -187,12 +188,26 @@ def decide(artifact_dir, workload_exit, run_id, seasonal_profile, preflight=Fals
         evidence_problems.append('ADR guest envelope attestation missing, failed, or changed')
     if not oracle_ok:
         evidence_problems.append(oracle_problem)
+    if not run_id or k6_config.get('run_id') != run_id:
+        evidence_problems.append('k6 log run_id does not match this qualification run')
+    database_ok = (
+        k6_events is not None
+        and verification.get('passed') is True
+        and verify_run.verification_matches_workload(verification, k6_events)
+    )
+    if not database_ok:
+        evidence_problems.append('independent database verification missing, failed, or disagrees with the k6 run')
     load_generator_ok = load_generator.get('schema_version') == 'seasonal-load-generator-attestation-v1' and load_generator.get('passed') is True and load_generator.get('off_guest') is True
     if not load_generator_ok:
         evidence_problems.append('off-guest k6 load-generator attestation missing, failed, or diagnostic only')
-    attribution_ok = attribution.get('collection_passed') is True
+    attribution_ok = (
+        attribution.get('schema_version') == 'seasonal-request-attribution-v2'
+        and attribution.get('collection_passed') is True
+        and attribution.get('run_id') == run_id
+        and attribution.get('request_id_prefix') == f'{run_id}-vu'
+    )
     if not attribution_ok:
-        evidence_problems.append('request attribution collection evidence missing or failed')
+        evidence_problems.append('request attribution collection evidence missing, failed, or belongs to another run')
     environment_generator = environment.get('load_generator') or {}
     environment_generator_ok = (
         environment_generator.get('checked') is True
@@ -272,6 +287,7 @@ def decide(artifact_dir, workload_exit, run_id, seasonal_profile, preflight=Fals
         'managers_enabled': managers_enabled,
         'guest_attestation_ok': guest_attestation_ok,
         'oracle_evidence_ok': oracle_ok,
+        'independent_database_correctness_ok': database_ok,
         'load_generator_ok': load_generator_ok,
         'load_generator_attestation': load_generator.get('attestation'),
         'load_generator_endpoint': load_generator.get('generator_endpoint'),

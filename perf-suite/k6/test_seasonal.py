@@ -580,6 +580,22 @@ class SeasonalEvaluatorTests(unittest.TestCase):
         self.assertEqual(completion.status, "FAIL")
         self.assertIn("unknown", completion.detail)
 
+    def test_database_pass_must_describe_the_same_workload_without_resolving_http_unknowns(self):
+        events = events_bundle(
+            [start_event("cid"), unknown_event("cid")],
+            {"run_id": "run-1", "run_prefix": "K6S-run-1-"},
+        )
+        verification = {
+            "passed": True, "run_id": "run-1", "run_prefix": "K6S-run-1-",
+            "started": 1, "completed": 0, "rejected": 0, "unknown": 1,
+        }
+        self.assertEqual(evaluate_seasonal.correctness_gate(verification, events).status, "PASS")
+        self.assertEqual(evaluate_seasonal.workflow_completion_gate(events).status, "FAIL")
+        for changes in ({"run_id": "other-run"}, {"run_prefix": "other-prefix"}, {"unknown": 0}, {"started": True}):
+            with self.subTest(changes=changes):
+                gate = evaluate_seasonal.correctness_gate({**verification, **changes}, events)
+                self.assertEqual(gate.status, "FAIL", gate)
+
     def retry_witness_events(self, voucher_type, mix_key, *, purchase_recovery):
         client_id = f"K6S-test-baseline-{mix_key}-m0-s0"
         start = dict(start_event(client_id, voucher_type, 50), minute=0, sequence=0, mix_key=mix_key)

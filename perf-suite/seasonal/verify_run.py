@@ -524,9 +524,30 @@ def ledger_queries(querier, names):
     return result
 
 
-def verify(events, querier):
+def workload_identity(events):
     config = events["config"]
-    run_prefix = str(config.get("run_prefix") or "")
+    return {
+        "run_prefix": str(config.get("run_prefix") or ""),
+        "run_id": config.get("run_id"),
+        "started": len(events["started"]),
+        "completed": len(events["completed"]),
+        "rejected": len(events["rejected"]),
+        "unknown": len(events.get("unknown", {})),
+    }
+
+
+def verification_matches_workload(verification, events):
+    identity = workload_identity(events)
+    return (
+        isinstance(identity["run_id"], str)
+        and bool(identity["run_id"] and identity["run_prefix"])
+        and all(type(verification.get(key)) is type(value) and verification[key] == value for key, value in identity.items())
+    )
+
+
+def verify(events, querier):
+    identity = workload_identity(events)
+    run_prefix = identity["run_prefix"]
     if not run_prefix:
         raise ValueError("k6 log does not contain the seasonal config run_prefix")
     if not events["started"]:
@@ -538,14 +559,9 @@ def verify(events, querier):
     db_rows = dict(base_rows)
     db_rows.update(ledger_rows)
     outcome = Reconciler(events, db_rows).reconcile()
+    outcome.update(identity)
     outcome.update(
         {
-            "run_prefix": run_prefix,
-            "run_id": config.get("run_id"),
-            "started": len(events["started"]),
-            "completed": len(events["completed"]),
-            "rejected": len(events["rejected"]),
-            "unknown": len(events.get("unknown", {})),
             "retried_completed": sum(1 for event in events["completed"].values() if event.get("retried")),
             "reconciled_completed": sum(1 for event in events["completed"].values() if event.get("reconciled")),
             "lost_ack_observed": sum(1 for event in events["completed"].values() if event.get("lost_ack"))

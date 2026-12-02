@@ -837,10 +837,15 @@ def retry_identity_gate(events):
     )
 
 
-def correctness_gate(verification):
+def correctness_gate(verification, events):
     if verification is None:
         return Gate("Independent database correctness", "NO DATA", "missing verifier JSON", "verifier must pass")
     if verification.get("passed") is True:
+        if not verify_run.verification_matches_workload(verification, events):
+            return Gate(
+                "Independent database correctness", "FAIL", "database receipt disagrees with the k6 run",
+                "verifier must pass for the same run and outcome counts",
+            )
         observed = (
             f"started {verification.get('started')}; confirmed {verification.get('completed')}; unknown {verification.get('unknown', 0)}; "
             f"retried confirmations {verification.get('retried_completed')}; lost acks {verification.get('lost_ack_observed')}"
@@ -1743,7 +1748,7 @@ def evaluate(args):
         durations = [event.get("duration_ms") for event in searches if event.get("phase") == phase]
         search_rows.append({"phase": phase, "group": "all", "count": len(durations), "p95": percentile(durations, 0.95)})
     gates.append(latency_gate("Cashier search p95", search_rows, SEARCH_P95_MS))
-    gates.append(correctness_gate(verification))
+    gates.append(correctness_gate(verification, events))
     gates.append(retry_identity_gate(events))
     gates.append(workflow_completion_gate(events))
     gates.append(overload_failure_gate(events))

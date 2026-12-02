@@ -644,7 +644,10 @@ class QualifyEntryPointTests(unittest.TestCase):
             },
             "guest-attestation-before.json": {"passed": True, "cpuset_cpus_effective": "2-3", "cpu_max": "200000 100000", "memory_max_bytes": 2147483648, "memory_swap_max": "0", "online_cpu_count": 2, "nproc_count": 2, "guest_mem_total_bytes": 2000 * 1024**2, "guest_swap_total_bytes": 0},
             "guest-attestation-after.json": {"passed": True, "cpuset_cpus_effective": "2-3", "cpu_max": "200000 100000", "memory_max_bytes": 2147483648, "memory_swap_max": "0", "online_cpu_count": 2, "nproc_count": 2, "guest_mem_total_bytes": 2000 * 1024**2, "guest_swap_total_bytes": 0},
-            "seasonal-verification.json": {"by_type": {}},
+            "seasonal-verification.json": {
+                "passed": True, "run_id": "run-1", "run_prefix": "K6S-run-1-",
+                "started": 0, "completed": 0, "rejected": 0, "unknown": 0, "by_type": {},
+            },
             "load-generator-attestation.json": {
                 "schema_version": "seasonal-load-generator-attestation-v1",
                 "passed": True,
@@ -675,12 +678,17 @@ class QualifyEntryPointTests(unittest.TestCase):
             (artifact / "oracle-evidence.json").write_text(json.dumps({
                 "schema_version": "seasonal-stock-oracle-v1", "run_id": "run-1", "passed": True, "checks": checks,
             }))
-        config = {"profile": profile, "managers_enabled": True, "phases": [{"name": "baseline", "phase": "baseline", "duration_seconds": 3600}]}
+        config = {
+            "run_id": "run-1", "run_prefix": "K6S-run-1-", "profile": profile, "managers_enabled": True,
+            "phases": [{"name": "baseline", "phase": "baseline", "duration_seconds": 3600}],
+        }
         (artifact / "k6.log").write_text("noise KHITMEE_SEASONAL_EVENT " + json.dumps({"event": "config", "config": config}) + chr(10))
         attribution_dir = artifact / "attribution"
         attribution_dir.mkdir(exist_ok=True)
         (attribution_dir / "attribution-summary.json").write_text(json.dumps({
             "schema_version": "seasonal-request-attribution-v2",
+            "run_id": "run-1",
+            "request_id_prefix": "run-1-vu",
             "collection_passed": True,
             "collection_problems": [],
             "nginx_rows": 20,
@@ -1014,6 +1022,35 @@ class QualifyEntryPointTests(unittest.TestCase):
             result = module.decide(td, 0, "run-1", "acceptance")
             self.assertFalse(result["attribution_collection_ok"])
             self.assertEqual(result["qualified"], "NO-GO")
+
+    def test_qualification_rejects_conflicting_database_and_ingress_receipts(self):
+        module = self.decision_module()
+        for path, changes, reported_gate in (
+            ("seasonal-verification.json", {"passed": False}, "independent_database_correctness_ok"),
+            ("seasonal-verification.json", {"run_id": "old-run"}, "independent_database_correctness_ok"),
+            ("seasonal-verification.json", {"unknown": 27}, "independent_database_correctness_ok"),
+            ("attribution/attribution-summary.json", {"run_id": "old-run"}, "attribution_collection_ok"),
+            ("attribution/attribution-summary.json", {"request_id_prefix": "old-run-vu"}, "attribution_collection_ok"),
+        ):
+            with self.subTest(changes=changes), tempfile.TemporaryDirectory() as td:
+                self.write_decision_artifact(td)
+                self.assertEqual(module.decide(td, 0, "run-1", "acceptance")["qualified"], "GO")
+                receipt = Path(td) / path
+                data = json.loads(receipt.read_text())
+                receipt.write_text(json.dumps({**data, **changes}))
+                result = module.decide(td, 0, "run-1", "acceptance")
+                self.assertFalse(result[reported_gate], result)
+                self.assertEqual(result["qualified"], "NO-GO")
+
+    def test_qualification_binds_k6_log_to_expected_run(self):
+        module = self.decision_module()
+        with tempfile.TemporaryDirectory() as td:
+            self.write_decision_artifact(td)
+            log = Path(td) / "k6.log"
+            log.write_text(log.read_text().replace('"run_id": "run-1"', '"run_id": "other-run"'))
+            result = module.decide(td, 0, "run-1", "acceptance")
+            self.assertEqual(result["qualified"], "NO-GO")
+            self.assertIn("k6 log run_id does not match", " ".join(result["qualification_evidence_problems"]))
 
     def test_smoke_workload_pass_can_never_qualify_as_2gb(self):
         module = self.decision_module()
