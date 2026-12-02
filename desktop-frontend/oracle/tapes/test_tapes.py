@@ -16,6 +16,7 @@ from impact import APP, select_scenarios
 from record import LONG_ORACLE_REQUEST_MS, Traffic, optimized_png, prepare_fixture, retry_busy_request
 from ratchet import compare
 from replay import SCENARIO_DIRS, load_scenarios, request_diff, scenario_archetype
+from native_extra import NativeExtraRecorder
 from replay_server import Replay, serve
 from tape import Store, canonical_json, live_read, match_key, request_key, response_body
 
@@ -330,6 +331,35 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(replay.dispatch(write)[0], 200)
         self.assertEqual(replay.dispatch(write, ("POST", write["path"], b"", JSON))[0], 404)
         recorder.assert_called_once()
+
+    def make_error_recorder(self, status, body):
+        recorder = object.__new__(NativeExtraRecorder)
+        recorder.store = self.store
+        recorder.secrets = ("session-material",)
+        recorder.bench = SimpleNamespace(url="http://oracle", csrf="session-material")
+
+        class Session:
+            def open(self, request, timeout):
+                raise HTTPError(request.full_url, status, "error", {"Content-Type": JSON}, BytesIO(body))
+
+        recorder.session = Session()
+        return recorder
+
+    def test_native_extra_records_a_stable_permission_response(self):
+        key = request_key("POST", "/api/method/frappe.defaults.get_user_default",
+                          canonical_json({"key": "Company"}), JSON)
+        recorder = self.make_error_recorder(403, b'{"exc_type":"PermissionError","secret":"session-material"}')
+        result = recorder.fetch(key, "POST", key["path"], canonical_json({"key": "Company"}), JSON, None)
+        self.assertEqual(result["status"], 403)
+        self.assertEqual(result["headers"], {"content-type": JSON})
+        self.assertEqual(json.loads(self.store.read("http", result["body"])),
+                         {"exc_type": "PermissionError", "secret": "[redacted]"})
+
+    def test_native_extra_does_not_preserve_a_transient_server_error(self):
+        key = request_key("POST", "/api/method/frappe.defaults.get_user_default",
+                          canonical_json({"key": "Company"}), JSON)
+        recorder = self.make_error_recorder(500, b'{"exc_type":"InternalError"}')
+        self.assertIsNone(recorder.fetch(key, "POST", key["path"], canonical_json({"key": "Company"}), JSON, None))
 
     def test_a_web_read_can_arrive_later_on_native_without_looking_ahead(self):
         read = request_key("POST", "/api/method/frappe.desk.form.load.getdoc")

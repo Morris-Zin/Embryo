@@ -100,6 +100,16 @@ class NativeExtraRecorder:
                                 "headers": {"location": redact_text(location, self.secrets)},
                                 "body": self.store.put("http", b""),
                             }
+                    if error.code == 403:
+                        media = error.headers.get("Content-Type", "")
+                        contents = error.read()
+                        if fixture:
+                            contents = contents.replace(live.encode(), recorded.encode())
+                        return {
+                            "status": error.code,
+                            "headers": {"content-type": media},
+                            "body": self.store.put("http", response_body(contents, media, self.secrets)),
+                        }
                     if error.code != 429:
                         return None
                     delay = rate_limit_delay(error, attempt)
