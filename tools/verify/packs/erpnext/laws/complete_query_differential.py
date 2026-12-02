@@ -5,7 +5,7 @@ from __future__ import annotations
 from hypothesis import strategies as st
 
 from verify.kernel.context import LawContext
-from verify.kernel.model import KernelError, LawKind, Tier
+from verify.kernel.model import LawKind, Tier
 from verify.kernel.registry import Registry
 from verify.packs.erpnext import strategies
 from verify.packs.erpnext.protocol import Cancel, ErpWorld, ProfitFilters, Return
@@ -51,30 +51,16 @@ def complete_query_differential(ctx: LawContext) -> None:
 		ctx.cover(cls)
 
 
-def _has_world(registry: Registry, name: str) -> bool:
-	try:
-		registry.world(name)
-	except KernelError:
-		return False
-	return True
-
-
 def register(registry: Registry) -> None:
-	description = "the complete profit query equals the ERPNext Oracle under identical filters"
 	registry.law(
 		"erpnext.complete_query_differential",
 		LawKind.DIFFERENTIAL,
 		world="erpnext.model",
 		required_classes=_REQUIRED_CLASSES,
 		live=True,
-		description=description,
+		description="the model's complete profit query matches its reference calculation under identical filters",
 	)(complete_query_differential)
-	# The live variant exists only where the pack registered a bench world (a
-	# configured KHITMEE_VERIFY_BENCH_SITE). Offline runs therefore do not require
-	# it, and the assurance report lists it as unverified there; the live lane
-	# runs with the bench configured, where the law is required.
-	if not _has_world(registry, "erpnext.bench"):
-		return
+	# The tier defines the obligation. An unavailable bench is a failed check.
 	registry.law(
 		"erpnext.complete_query_differential.live",
 		LawKind.DIFFERENTIAL,
@@ -83,5 +69,5 @@ def register(registry: Registry) -> None:
 		tiers={Tier.PR, Tier.NIGHTLY},
 		needs_bench=True,
 		live=True,
-		description=description,
+		description="the complete Khitmee profit query matches the ERPNext Oracle under identical filters",
 	)(complete_query_differential)
