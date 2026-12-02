@@ -258,6 +258,7 @@ def _env_file_candidates() -> tuple[Path, ...]:
 
 _SESSION_CACHE: dict[tuple[str, str], str] = {}
 _FIXED_PROBE_CACHE: dict[tuple[str, str, int], dict[str, Any]] = {}
+_VISUAL_CAPTURES: dict[tuple[str, Path, CaptureRequest], CapturePair | str] = {}
 
 
 def _login_sid(base_url: str, username: str, password: str) -> str:
@@ -361,6 +362,20 @@ class LiveDesktopPairWorld:
 
 	def snapshot(self) -> dict[str, Any]:
 		return {"web": self.web.snapshot(), "native": self.native.snapshot()}
+
+	def visual_capture_pair(self, request: CaptureRequest) -> CapturePair:
+		# Each verifier starts a new worker. Hypothesis replays the fixed matrix in
+		# that worker, using the same fresh evidence instead of reopening Desk.
+		key = (self.web.base_url, self.native.executable, request)
+		if key not in _VISUAL_CAPTURES:
+			try:
+				_VISUAL_CAPTURES[key] = self.capture_pair(request)
+			except (RuntimeError, subprocess.TimeoutExpired) as exc:
+				_VISUAL_CAPTURES[key] = str(exc)
+		capture = _VISUAL_CAPTURES[key]
+		if isinstance(capture, str):
+			raise RuntimeError(capture)
+		return capture
 
 	def capture_pair(self, request: CaptureRequest) -> CapturePair:
 		script = ORACLE_DIR / "capture_pair.py"

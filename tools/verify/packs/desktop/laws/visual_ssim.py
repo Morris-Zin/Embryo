@@ -74,7 +74,8 @@ def _check_capture(ctx: LawContext, request: CaptureRequest, *, calibration: Vis
 	expected_route = format_route(request.route)
 	threshold = (calibration.threshold(expected_route, request.width, request.height, request.theme)
 		if calibration else _threshold(ctx, expected_route, request.width, request.height, request.theme))
-	pair = ctx.world.capture_pair(request)
+	capture = ctx.world.visual_capture_pair if calibration is not None else ctx.world.capture_pair
+	pair = capture(request)
 	ctx.check_equal(pair.web.route, expected_route, "web oracle did not capture the requested route")
 	ctx.check_equal(pair.native.route, expected_route, "native app did not capture the requested route")
 	ctx.cover(COVERAGE_CLASSES[request.route.kind])
