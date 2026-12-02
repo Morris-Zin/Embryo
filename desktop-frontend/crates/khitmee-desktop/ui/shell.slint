@@ -352,7 +352,7 @@ export component AppShell inherits FocusScope {
                 vertical-alignment: center;
                 horizontal-stretch: 0;
             }
-            DeskBreadcrumb {
+            route-breadcrumb := DeskBreadcrumb {
                 visible: root.breadcrumb != "";
                 text: root.breadcrumb;
                 dark: Theme.dark;

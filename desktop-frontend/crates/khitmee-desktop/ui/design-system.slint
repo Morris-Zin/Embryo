@@ -713,6 +713,7 @@ export component Badge inherits Rectangle {
 
     width: row.preferred-width;
     height: 20px;
+    border-width: 1px;
     accessible-role: AccessibleRole.text;
     accessible-label: root.text;
 
@@ -722,7 +723,7 @@ export component Badge inherits Rectangle {
         dark: Theme.dark;
         fill: root.badge-bg;
         outline: root.badge-border;
-        outline-width: 1px;
+        outline-width: root.border-width;
     }
 
     row := HorizontalLayout {

@@ -448,9 +448,8 @@ export component FrappeFormView inherits Rectangle {
         background: FrappeTokens.surface;
     }
     header-chrome := Rectangle {
-        x: root.shell-sidebar-collapsed ? 0px : 21px;
         y: 0px;
-        width: root.width - self.x - 10px;
+        width: root.width - 10px;
         height: root.header-height;
         accessible-role: groupbox;
         accessible-label: "Form header";

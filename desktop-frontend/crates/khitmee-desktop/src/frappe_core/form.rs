@@ -1420,7 +1420,7 @@ pub(crate) fn save_frappe_form(
     };
     let dirty = state.frappe_form_dirty;
     if action == "Save" && !dirty && !name.is_empty() {
-        app.set_frappe_banner_text("No changes in document".into());
+        set_form_feedback(app, state, "No changes in document");
         return;
     }
     let Some(client) = state.erp_client.clone() else {
@@ -1890,7 +1890,14 @@ fn update_form_fields(app: &AppWindow, fields: Vec<FrappeField>) {
                     current.set_row_data(index, field);
                 }
             }
-            _ => current.insert(index, field),
+            _ => {
+                if let Some(previous) = (index + 1..current.row_count())
+                    .find(|position| current.row_data(*position).is_some_and(|row| row.key == field.key))
+                {
+                    current.remove(previous);
+                }
+                current.insert(index, field);
+            }
         }
     }
 }
