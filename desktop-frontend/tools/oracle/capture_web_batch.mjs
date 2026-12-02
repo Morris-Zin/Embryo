@@ -2,6 +2,7 @@
 /* Batch web-vs-web oracle capture used for SSIM noise-floor calibration. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { authenticate, chromium, openCaptureRoute, serializeDeskReads, setDeskTheme } from './desk_session.mjs';
 
 function arg(name, fallback = '') {
@@ -17,6 +18,25 @@ async function capturePage(page, baseUrl, item, screenshotPath) {
   return {
     screenshotPath,
   };
+}
+
+async function captureSample(context, baseUrl, item, label, screenshotPath) {
+  for (let attempt = 0; ; attempt += 1) {
+    const page = await context.newPage();
+    try {
+      return await capturePage(page, baseUrl, item, screenshotPath);
+    } catch (error) {
+      const lines = error.message.split('\n');
+      const transient = error.name === 'TimeoutError' || lines[0].includes('HTTP 429');
+      if (attempt >= 1 || !transient) {
+        const detail = lines.find((line) => line.includes('waiting for locator'));
+        throw new Error(`${item.key} ${item.width}x${item.height} ${item.theme} (${label}): ${lines[0]}${detail ? ` ${detail.trim()}` : ''}`);
+      }
+    } finally {
+      await page.close();
+    }
+    await delay(1000);
+  }
 }
 
 async function main() {
@@ -51,15 +71,7 @@ async function main() {
             const directory = path.resolve(item.outDir);
             await fs.mkdir(directory, { recursive: true });
             const screenshotPath = path.join(directory, `${label}.png`);
-            const page = await context.newPage();
-            try {
-              captures[label] = await capturePage(page, baseUrl, item, screenshotPath);
-            } catch (error) {
-              const detail = error.message.split('\n').filter((line) => line.includes('waiting for locator')).at(0);
-              throw new Error(`${item.key} ${item.width}x${item.height} ${item.theme} (${label}): ${error.message.split('\n')[0]}${detail ? ` ${detail.trim()}` : ''}`);
-            } finally {
-              await page.close();
-            }
+            captures[label] = await captureSample(context, baseUrl, item, label, screenshotPath);
           }
           results.push({
             key: item.key,

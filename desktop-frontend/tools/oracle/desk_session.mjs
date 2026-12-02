@@ -50,7 +50,7 @@ export async function openDesk(page, baseUrl, route) {
   if (expected.origin !== new URL(baseUrl).origin || !/^\/app(?:\/|$)/.test(expected.pathname)) {
     throw new Error('web oracle requires a Desk route on the configured origin');
   }
-  const response = await page.goto(expected.href, { waitUntil: 'domcontentloaded', timeout: 20000 });
+  const response = await page.goto(expected.href, { waitUntil: 'commit', timeout: 35000 });
   if (!response?.ok()) throw new Error(`web oracle Desk returned HTTP ${response?.status()}`);
   await page.locator('.page-head:visible').first().waitFor({ timeout: 20000 });
   const actual = new URL(page.url());
