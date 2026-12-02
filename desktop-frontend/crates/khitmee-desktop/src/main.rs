@@ -269,15 +269,39 @@ fn apply_customer_search_result(
     app.set_customer_options(label_model(&filter_customer_rows(&state_ref.customers, &query)));
 }
 
+thread_local! {
+    static LIFECYCLE_CONTEXT: RefCell<
+        Option<(
+            slint::Weak<AppWindow>,
+            Rc<RefCell<PilotState>>,
+            Rc<RefCell<FullDeskControllers>>,
+        )>,
+    > = const { RefCell::new(None) };
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     if env::var_os("SLINT_BACKEND").is_none() {
         env::set_var("SLINT_BACKEND", "software");
     }
+    let launch_args = crate::app_state::parse_launch_args(env::args().skip(1))
+        .unwrap_or_else(|error| {
+            eprintln!("khitmee-desktop: {error}");
+            std::process::exit(2);
+        });
+    let primary_instance = match crate::app_state::acquire_single_instance(launch_args.route.as_deref()) {
+        Ok(crate::app_state::InstanceAcquisition::Primary(primary)) => Some(primary),
+        Ok(crate::app_state::InstanceAcquisition::Secondary) => return Ok(()),
+        Err(error) => {
+            eprintln!("khitmee-desktop: single-instance forwarding unavailable: {error}");
+            None
+        }
+    };
     let desktop_state_path = crate::app_state::default_state_path();
     let desktop_state = crate::app_state::load_state_or_default(&desktop_state_path);
     if env::var("KHITMEE_INITIAL_SCREEN").is_err() {
+        let restore_path = launch_args.route.as_deref().unwrap_or(&desktop_state.last_route);
         if let Some(restored_route) = crate::app_state::route_from_frappe_path(
-            &desktop_state.last_route,
+            restore_path,
             &desktop_state.workspace_slugs,
         ) {
             let launch = crate::app_state::legacy_launch_for_route(&restored_route);
@@ -516,6 +540,52 @@ fn main() -> Result<(), slint::PlatformError> {
     let initial_route = desk.borrow().router.current().clone();
     apply_router_route(&app, &initial_route, false, false);
     bind_full_desk_callbacks(&app, &state, &desk);
+    LIFECYCLE_CONTEXT.with(|slot| {
+        *slot.borrow_mut() = Some((app.as_weak(), state.clone(), desk.clone()));
+    });
+    if let Some(primary) = primary_instance {
+        primary.start_listener(move |forwarded_path| {
+            let _ = slint::invoke_from_event_loop(move || {
+                LIFECYCLE_CONTEXT.with(|slot| {
+                    let context = slot
+                        .borrow()
+                        .as_ref()
+                        .map(|(app, state, desk)| (app.clone(), state.clone(), desk.clone()));
+                    if let Some((weak_app, state, desk)) = context {
+                        if let Some(app) = weak_app.upgrade() {
+                            app.window().set_minimized(false);
+                            let _ = app.window().show();
+                            if let Some(forwarded_path) = forwarded_path {
+                                let workspace_slugs = desk
+                                    .borrow()
+                                    .workspace
+                                    .workspace
+                                    .sidebar_items
+                                    .iter()
+                                    .map(|item| crate::app_state::frappe_slug(&item.name))
+                                    .collect::<Vec<_>>();
+                                if let Some(route) = crate::app_state::route_from_frappe_path(
+                                    &forwarded_path,
+                                    &workspace_slugs,
+                                ) {
+                                    if let Some(target) =
+                                        crate::app_state::navigation_target_for_route(&route)
+                                    {
+                                        crate::frappe_core::dispatch_navigation_target(
+                                            &app,
+                                            &mut state.borrow_mut(),
+                                            &mut desk.borrow_mut(),
+                                            target,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+            });
+        });
+    }
     if initial_screen == 2 {
         let mut state_ref = state.borrow_mut();
         refresh_invoice_rows(&app, &mut state_ref);
@@ -964,7 +1034,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     state.print_format.clone(),
                 )
             };
-            app.set_status_text("Submitting voucher…".into());
+            app.set_status_text("Submitting voucherâ€¦".into());
             let result = ErpClient::login(&config.base_url, &config.username, &config.password)
                 .and_then(|client| {
                     if sales_mode {
@@ -984,13 +1054,13 @@ fn main() -> Result<(), slint::PlatformError> {
                         if let Some(payload) = response.get("receipt_payload") {
                             match ErpClient::print_receipt(&state.print_endpoint, &state.print_token, payload) {
                                 Ok(body) if body.get("dry_run").and_then(|value| value.as_bool()).unwrap_or(false) => {
-                                    " — print companion dry-run (nothing printed).".to_owned()
+                                    " â€” print companion dry-run (nothing printed).".to_owned()
                                 }
                                 Ok(_) => " and sent to printer.".to_owned(),
-                                Err(error) => format!(" — print companion failed: {error}"),
+                                Err(error) => format!(" â€” print companion failed: {error}"),
                             }
                         } else {
-                            " — print status unclear; receipt payload missing.".to_owned()
+                            " â€” print status unclear; receipt payload missing.".to_owned()
                         }
                     };
                     app.set_status_text(format!("Submitted {voucher_no}{print_note}").into());

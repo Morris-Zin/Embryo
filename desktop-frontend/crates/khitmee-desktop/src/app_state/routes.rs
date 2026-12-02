@@ -1,4 +1,5 @@
 use crate::frappe_core::Route;
+use crate::frappe_workspace::WorkspaceNavigationTarget;
 
 pub fn frappe_slug(value: &str) -> String {
     value
@@ -201,6 +202,47 @@ pub fn route_from_frappe_path(path: &str, workspace_slugs: &[String]) -> Option<
     None
 }
 
+
+pub fn navigation_target_for_route(route: &Route) -> Option<WorkspaceNavigationTarget> {
+    match route {
+        Route::Home { workspace } if workspace.trim().is_empty() => None,
+        Route::Home { workspace } => Some(WorkspaceNavigationTarget::Workspace {
+            name: workspace.clone(),
+        }),
+        Route::List { doctype } => Some(WorkspaceNavigationTarget::DocTypeList {
+            doctype: doctype.clone(),
+            view: None,
+        }),
+        Route::Form { doctype, name } => Some(WorkspaceNavigationTarget::DocumentForm {
+            doctype: doctype.clone(),
+            name: name.clone(),
+        }),
+        Route::NewForm { doctype } => Some(WorkspaceNavigationTarget::DocTypeList {
+            doctype: doctype.clone(),
+            view: Some("new".to_owned()),
+        }),
+        Route::Tree { doctype } => Some(WorkspaceNavigationTarget::DocTypeTree {
+            doctype: doctype.clone(),
+        }),
+        Route::Report { name } => Some(WorkspaceNavigationTarget::Report {
+            report_name: name.clone(),
+        }),
+        Route::Dashboard { doctype } => Some(WorkspaceNavigationTarget::DocTypeList {
+            doctype: doctype.clone(),
+            view: Some("dashboard".to_owned()),
+        }),
+        Route::Kanban { doctype, .. } => Some(WorkspaceNavigationTarget::DocTypeList {
+            doctype: doctype.clone(),
+            view: Some("kanban".to_owned()),
+        }),
+        Route::Calendar { doctype } => Some(WorkspaceNavigationTarget::DocTypeList {
+            doctype: doctype.clone(),
+            view: Some("calendar".to_owned()),
+        }),
+        Route::Print { .. } | Route::Counter(_) | Route::Login => None,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LegacyRouteLaunch {
     pub initial_screen: i32,
@@ -325,6 +367,21 @@ mod tests {
                 document: Some("ACC-SINV-1".to_owned()),
                 report: None,
             }
+        );
+    }
+
+    #[test]
+    fn navigation_target_reflects_forwarded_route() {
+        let target = navigation_target_for_route(&Route::Form {
+            doctype: "Sales Invoice".to_owned(),
+            name: "ACC-SINV-0001".to_owned(),
+        });
+        assert_eq!(
+            target,
+            Some(WorkspaceNavigationTarget::DocumentForm {
+                doctype: "Sales Invoice".to_owned(),
+                name: "ACC-SINV-0001".to_owned(),
+            })
         );
     }
 }
