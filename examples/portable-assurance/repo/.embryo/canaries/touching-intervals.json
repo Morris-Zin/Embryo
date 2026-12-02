@@ -1,0 +1,6 @@
+{
+  "case_id": "touching-intervals",
+  "law_ids": ["overlap.half_open"],
+  "world": "overlap.closed_boundary",
+  "description": "Count adjacent half-open intervals as overlapping."
+}

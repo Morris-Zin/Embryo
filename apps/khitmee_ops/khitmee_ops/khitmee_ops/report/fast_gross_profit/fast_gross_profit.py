@@ -8,7 +8,9 @@ import math
 import re
 import sys
 from collections import OrderedDict
-from contextlib import closing
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
+from functools import partial
 from typing import Literal, TypedDict
 
 try:
@@ -1317,6 +1319,7 @@ def run_detail_gross_profit(
 	invoice_phase: int | None = None,
 	invoice_row_limit: int | None = None,
 	export_scope=None,
+	ledger_snapshot=None,
 ) -> tuple[list[dict], list]:
 	"""Run the low-level detail report directly; this never delegates to ``query_profit``."""
 	if standard_gross_profit is None:
@@ -1336,6 +1339,8 @@ def run_detail_gross_profit(
 		options.update(invoice_phase=invoice_phase, invoice_row_limit=invoice_row_limit)
 	if export_scope is not None:
 		options["export_scope"] = export_scope
+	if ledger_snapshot is not None:
+		options["ledger_snapshot"] = ledger_snapshot
 	gross_profit_data = FastGrossProfitGenerator(report_filters, **options)
 	if export_scope is not None:
 		export_scope.include(row.parent for row in gross_profit_data.si_list if row.get("parent"))
@@ -1568,6 +1573,38 @@ _BaseGrossProfitGenerator = (
 )
 
 
+# The worker installs this cache inside its repeatable-read snapshot. Keep the
+# return index bounded independently of the size of the requested window.
+_EXPORT_PRELOADS = ContextVar("profit_export_preloads", default=None)
+_EXPORT_RETURN_CACHE_ROWS = 32_768
+
+
+@contextmanager
+def invoice_export_preloads(*, reuse_rounding_method=False):
+	token = _EXPORT_PRELOADS.set({"reuse_rounding_method": reuse_rounding_method})
+	try:
+		yield
+	finally:
+		_EXPORT_PRELOADS.reset(token)
+
+
+def _invoice_export_rounder():
+	preloads = _EXPORT_PRELOADS.get()
+	if preloads is None or not preloads["reuse_rounding_method"]:
+		return flt
+	# Frappe reuses this document in the current job. Leave its cold lookup and
+	# exception handling to flt, and read the warm rounding policy per batch.
+	try:
+		if not getattr(frappe.local, "system_settings", None):
+			return flt
+		method = frappe.get_system_settings("rounding_method")
+	except Exception:
+		return flt
+	if method is not None and type(method) is not str:
+		return flt
+	return partial(flt, rounding_method=method or _default_rounding_method())
+
+
 class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 	"""Gross Profit generator with bounded SLE and Packed Item reads.
 
@@ -1576,7 +1613,10 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 	accesses are replaced.
 	"""
 
-	def __init__(self, filters=None, *, invoice_ids=None, invoice_phase=None, invoice_row_limit=None, export_scope=None):
+	def __init__(
+		self, filters=None, *, invoice_ids=None, invoice_phase=None, invoice_row_limit=None,
+		export_scope=None, ledger_snapshot=None,
+	):
 		self._matched_sles = {}
 		self._sle_predecessors = {}
 		self._sle_pair_exists = {}
@@ -1593,6 +1633,7 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 		self._invoice_phase = invoice_phase
 		self._invoice_row_limit = invoice_row_limit
 		self._export_scope = export_scope
+		self._ledger_snapshot = ledger_snapshot
 		self._valuation_source_by_row_id = {}
 		super().__init__(filters)
 
@@ -1611,6 +1652,7 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 		self._restricted_group_keys = set()
 
 		grouped_by_invoice = self.filters.get("group_by") == "Invoice"
+		round_value = _invoice_export_rounder() if grouped_by_invoice else flt
 		grouped_by_month = self.filters.get("group_by") == "Monthly"
 		month_labels = {}
 		track_grouped_amounts = not grouped_by_invoice
@@ -1631,7 +1673,7 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 			if self.skip_row(row):
 				continue
 
-			row.base_amount = flt(row.base_net_amount, self.currency_precision)
+			row.base_amount = round_value(row.base_net_amount, self.currency_precision)
 
 			product_bundles = []
 			if row.update_stock:
@@ -1666,24 +1708,24 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 				row.buying_amount = 0
 				self._remember_valuation_source(row, "missing_detail_zero")
 			elif row.item_code in product_bundles:
-				row.buying_amount = flt(
+				row.buying_amount = round_value(
 					self.get_buying_amount_from_product_bundle(row, product_bundles[row.item_code]),
 					self.currency_precision,
 				)
 			elif row.item_row in self.bundle_deliveries:
-				row.buying_amount = flt(
+				row.buying_amount = round_value(
 					self.get_buying_amount_from_delivered_bundles(row), self.currency_precision
 				)
 			else:
-				row.buying_amount = flt(self.get_buying_amount(row, row.item_code), self.currency_precision)
+				row.buying_amount = round_value(self.get_buying_amount(row, row.item_code), self.currency_precision)
 
 			if flt(row.qty):
 				row.buying_rate = (
-					flt(row.buying_amount / flt(row.qty), self.float_precision)
+					round_value(row.buying_amount / flt(row.qty), self.float_precision)
 					if not row.delivered_by_supplier
 					else None
 				)
-				row.base_rate = flt(row.base_amount / flt(row.qty), self.float_precision)
+				row.base_rate = round_value(row.base_amount / flt(row.qty), self.float_precision)
 			else:
 				if self.is_not_invoice_row(row):
 					row.buying_rate, row.base_rate = 0.0, 0.0
@@ -1698,14 +1740,14 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 				buying_amount += row.buying_amount
 				base_amount += row.base_amount
 
-			row.gross_profit = flt(
+			row.gross_profit = round_value(
 				row.base_amount + abs(row.buying_amount)
 				if row.buying_amount < 0
 				else row.base_amount - row.buying_amount,
 				self.currency_precision,
 			)
 			if row.base_amount:
-				row.gross_profit_percent = flt(
+				row.gross_profit_percent = round_value(
 					(row.gross_profit / abs(row.base_amount)) * 100.0,
 					self.currency_precision,
 				)
@@ -1944,6 +1986,31 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 		with frappe.db.unbuffered_cursor():
 			yield from query.run(as_dict=1, as_iterator=True)
 
+	def _scoped_stock_linked_returns(self, parents):
+		preloads = _EXPORT_PRELOADS.get()
+		if preloads is not None:
+			if "linked_returns" not in preloads:
+				by_parent = {}
+				with closing(self._iter_stock_linked_returns()) as stock_rows:
+					for index, inv in enumerate(stock_rows):
+						if index == _EXPORT_RETURN_CACHE_ROWS:
+							by_parent = None
+							break
+						if inv.return_against:
+							by_parent.setdefault(inv.return_against, []).append(inv)
+				preloads["linked_returns"] = by_parent
+			if (by_parent := preloads["linked_returns"]) is not None:
+				for parent in parents:
+					# Allocation mutates each row. Only the per-parent subsequence
+					# is significant to stock; no return can cross invoice families.
+					for inv in by_parent.get(parent, ()):
+						yield frappe._dict(inv.copy())
+				return
+		with closing(self._iter_stock_linked_returns()) as stock_rows:
+			for inv in stock_rows:
+				if inv.return_against in parents:
+					yield inv
+
 	def _get_linked_return_match_conditions(self):
 		if (scope := getattr(self, "_export_scope", None)) is not None:
 			return scope.match_conditions
@@ -1962,12 +2029,11 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 
 		returned_invoices = []
 		row_limit = getattr(self, "_invoice_row_limit", None)
-		with closing(self._iter_stock_linked_returns()) as stock_rows:
+		with closing(self._scoped_stock_linked_returns(parents)) as stock_rows:
 			for inv in stock_rows:
-				if inv.return_against in parents:
-					returned_invoices.append(inv)
-					if row_limit is not None and len(returned_invoices) > row_limit:
-						raise InvoiceBatchTooLarge()
+				returned_invoices.append(inv)
+				if row_limit is not None and len(returned_invoices) > row_limit:
+					raise InvoiceBatchTooLarge()
 
 		match_conditions = self._get_linked_return_match_conditions()
 		hidden = []
@@ -2433,7 +2499,13 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 		return buying_amount
 
 	def load_non_stock_items(self):
-		self.non_stock_items = set(frappe.get_all("Item", filters={"is_stock_item": 0}, pluck="name"))
+		preloads = _EXPORT_PRELOADS.get()
+		if preloads is not None and "non_stock_items" in preloads:
+			self.non_stock_items = preloads["non_stock_items"]
+		else:
+			self.non_stock_items = set(frappe.get_all("Item", filters={"is_stock_item": 0}, pluck="name"))
+			if preloads is not None:
+				preloads["non_stock_items"] = self.non_stock_items
 
 	def _collect_stock_ledger_keys(self):
 		keys = []
@@ -2714,6 +2786,9 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 					self.average_buying_rate[candidate["key"]] = flt(fallback_rate)
 
 	def _has_active_repost_item_valuations(self):
+		preloads = _EXPORT_PRELOADS.get()
+		if preloads is not None and "active_repost" in preloads:
+			return preloads["active_repost"]
 		if self._active_repost_item_valuations is None:
 			self._active_repost_item_valuations = bool(
 				frappe.db.sql(
@@ -2721,6 +2796,8 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 					"WHERE status NOT IN ('Completed', 'Skipped') LIMIT 1"
 				)
 			)
+		if preloads is not None:
+			preloads["active_repost"] = self._active_repost_item_valuations
 		return self._active_repost_item_valuations
 
 	def _drop_pair_matches(self, pair):
@@ -2965,6 +3042,13 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 				self._tie_pairs.add((str(row.item_code), str(row.warehouse)))
 
 	def _fetch_sle_chunk(self, keys):
+		snapshot = getattr(self, "_ledger_snapshot", None)
+		if snapshot is not None:
+			snapshot.fetch(self, keys, self._fetch_native_sle_chunk)
+			return
+		self._fetch_native_sle_chunk(keys)
+
+	def _fetch_native_sle_chunk(self, keys):
 		keys = list(dict.fromkeys(keys))
 		if not keys:
 			return

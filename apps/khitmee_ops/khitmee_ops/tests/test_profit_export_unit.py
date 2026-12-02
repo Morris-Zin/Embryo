@@ -12,7 +12,7 @@ import types
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 APP_ROOT = Path(__file__).resolve().parents[2]
 if str(APP_ROOT) not in sys.path:
@@ -20,6 +20,7 @@ if str(APP_ROOT) not in sys.path:
 
 from khitmee_ops.api import profit_export
 from khitmee_ops.khitmee_ops.report.fast_gross_profit import fast_gross_profit, invoice_batches
+from khitmee_ops.khitmee_ops.report.fast_gross_profit.ledger_snapshot import ExportLedgerSnapshot
 from khitmee_ops.profit_summary import budget, eligibility, export_service
 
 
@@ -880,7 +881,7 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 		)
 
 	def test_invoice_csv_fetches_and_flushes_bounded_batches(self):
-		batch_size = invoice_batches.INVOICE_KEY_BATCH_SIZE
+		batch_size = invoice_batches.EXPORT_INVOICE_BATCH_SIZE
 		invoice_count = 3 * batch_size + 1
 		columns = [{"fieldname": "sales_invoice"}]
 		path = Path(self.tempdir) / "bounded.csv"
@@ -919,6 +920,88 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 			self.assertEqual(list(csv.reader(output)), [
 				["sales_invoice"], *([f"SI-{index:04d}"] for index in range(invoice_count)), ["Total"],
 			])
+
+	def test_wider_export_batches_match_legacy_csv_bytes_across_days_and_phases(self):
+		columns = [{"fieldname": field} for field in (
+			"sales_invoice", "parent_invoice", "warehouse", "selling_amount", "buying_amount", "gross_profit",
+		)]
+		filters = {"group_by": "Invoice", "currency": "MMK", "from_date": "2026-01-01", "to_date": "2026-01-02"}
+		invoices = [
+			(1, f"SI-{day}-{index:04}", (("PACK", "W1", 90.015, 50), ("COMPONENT", "W2", 0, 0),
+				("RETURN-ADJUSTED", "W2", 11.295, 3.125)))
+			for day in ("02", "01") for index in range(260)
+		]
+		invoices.append((0, "RET-01", (("ITEM", "W1", -11.295, -3.125),)))
+		fixture = {name: (phase, lines) for phase, name, lines in invoices}
+		groups = []
+		key_batch_sizes = []
+
+		def fetch_wider_batch(filters, *, invoice_ids, invoice_phase, invoice_row_limit):
+			rows = []
+			for name in invoice_ids:
+				phase, lines = fixture[name]
+				self.assertEqual(phase, invoice_phase)
+				rows.append({"sales_invoice": name, "indent": 0})
+				for item, warehouse, selling, buying in lines:
+					rows.append({
+						"sales_invoice": item, "parent_invoice": name, "indent": 1,
+						"warehouse": warehouse, "selling_amount": selling, "buying_amount": buying,
+						"gross_profit": selling - buying,
+					})
+			if len(rows) > invoice_row_limit:
+				raise fast_gross_profit.InvoiceBatchTooLarge()
+			groups.append(tuple(invoice_ids))
+			return columns, [*rows, {"sales_invoice": "Total"}]
+
+		def wider_batch_keys(*args, **kwargs):
+			key_batch_sizes.append(kwargs["batch_size"])
+			yield from ((phase, name, 0) for phase, name, _ in invoices)
+
+		legacy_path = Path(self.tempdir) / "legacy.csv"
+		wider_path = Path(self.tempdir) / "wider.csv"
+		with patch.object(invoice_batches, "_invoice_keys", side_effect=wider_batch_keys), patch.object(
+			fast_gross_profit, "run_detail_gross_profit", side_effect=fetch_wider_batch
+		), patch.object(fast_gross_profit, "validate_date_range"), patch.object(
+			fast_gross_profit, "invoice_total_row",
+			side_effect=lambda filters, selling, buying: {
+				"sales_invoice": "Total", "selling_amount": selling,
+				"buying_amount": buying, "gross_profit": selling - buying,
+			},
+		):
+			with patch.object(invoice_batches, "EXPORT_INVOICE_BATCH_SIZE", 128):
+				legacy_rows = export_service.write_profit_csv(filters, legacy_path)
+			self.assertEqual(len(groups), 6)
+			groups.clear()
+			self.assertEqual(export_service.write_profit_csv(filters, wider_path), legacy_rows)
+		self.assertEqual(key_batch_sizes, [128, invoice_batches.EXPORT_INVOICE_BATCH_SIZE])
+		self.assertEqual([len(group) for group in groups], [256, 256, 8, 1])
+		self.assertTrue(any("SI-02" in group[0] and "SI-01" in group[-1] for group in groups))
+		self.assertEqual(wider_path.read_bytes(), legacy_path.read_bytes())
+
+	def test_export_timing_counts_buffered_sql_and_stream_fetch_once(self):
+		def buffered_query(self):
+			return self._return_as_iterator()
+
+		def stream_query_rows(self):
+			yield 1
+
+		db = types.SimpleNamespace()
+		db.sql = types.MethodType(buffered_query, db)
+		db._return_as_iterator = types.MethodType(stream_query_rows, db)
+		timing = export_service._InvoiceExportTiming(db)
+		with timing.measure("1", "build", sql=True):
+			self.assertEqual(list(db.sql()), [1])
+		timing.phase = "1"
+		timing.record_batch(3, 8)
+		with timing.measure("1", "write"):
+			pass
+		with timing.measure("final", "publish"):
+			pass
+		self.assertEqual(timing.phases["1"]["sql_calls"], 1)
+		self.assertEqual(timing.phases["1"]["batches"], 1)
+		self.assertEqual(timing.phases["1"]["rows"], 8)
+		self.assertGreater(timing.phases["1"]["sql_seconds"], 0)
+		self.assertGreater(timing.phases["final"]["publish_seconds"], 0)
 
 	def test_invoice_sort_uses_ascending_invoice_tie_break(self):
 		rows = [
@@ -966,7 +1049,7 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 		finally:
 			export_service.frappe = self.fake
 
-	def test_worker_renames_before_single_completion_commit_and_preserves_user(self):
+	def test_worker_finishes_snapshot_and_fences_renames_before_completion(self):
 		doc = self.make_log(status="Queued", artifact_published=0, exported_invoice_sha256=None)
 		self.restricted.return_value = True
 		self.fake.set_user("worker-runner")
@@ -980,14 +1063,25 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 		def batch(*args, **kwargs):
 			self.assertEqual(self.fake.session.user, "owner")
 			self.assertEqual(self.fake.db.commit_count, 1)
-			self.assertIn("START TRANSACTION WITH CONSISTENT SNAPSHOT", [call[0] for call in self.fake.db.sql_calls])
+			self.assertIn("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY", [call[0] for call in self.fake.db.sql_calls])
 			self.assertFalse(os.path.exists(final_path))
 			kwargs["export_scope"].include(["SI-1"])
 			yield columns, rows
 
+		original_replace = os.replace
+
+		def replace(source, destination):
+			self.assertEqual(self.fake.db.commit_count, 2)
+			query, params, _ = self.fake.db.sql_calls[-1]
+			self.assertIn("FOR UPDATE", query)
+			self.assertEqual(params, (doc["name"],))
+			original_replace(source, destination)
+
 		with patch.object(invoice_batches, "iter_invoice_detail_batches", side_effect=batch) as runner, patch.object(
 			fast_gross_profit, "invoice_total_row", return_value={"sales_invoice": "Total"}
-		), patch.object(self.fake, "get_cached_value", return_value="MMK", create=True):
+		), patch.object(self.fake, "get_cached_value", return_value="MMK", create=True), patch.object(
+			export_service.os, "replace", side_effect=replace
+		):
 			export_service.run_profit_csv_export(doc["name"])
 
 		self.assertEqual(self.fake.session.user, "worker-runner")
@@ -999,7 +1093,7 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 		manifest = json.loads(Path(scope_path).read_bytes())
 		self.assertEqual(manifest["scope"]["invoice_names"], ["SI-1"])
 		self.assertEqual(manifest["scope"]["requested_by"], "owner")
-		self.assertEqual(self.fake.db.commit_count, 2)
+		self.assertEqual(self.fake.db.commit_count, 3)
 		completion_update, completion_params = self.fake.db.update_sql[-1]
 		self.assertIn("`artifact_published` = 1", completion_update)
 		self.assertIn("`exported_invoice_sha256` = %s", completion_update)
@@ -1009,7 +1103,7 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 		self.assertEqual(completion_params[1], 2)
 		plain_sql = [call[0] for call in self.fake.db.sql_calls]
 		self.assertIn("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ", plain_sql)
-		self.assertIn("START TRANSACTION WITH CONSISTENT SNAPSHOT", plain_sql)
+		self.assertIn("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY", plain_sql)
 		self.fake.set_user("other")
 		self.assertEqual(export_service.download_profit_csv_export(doc["name"]).status_code, 403)
 
@@ -1095,10 +1189,17 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 		original_sql = self.fake.db.sql
 
 		def sql(query, *args, **kwargs):
-			if query == "START TRANSACTION WITH CONSISTENT SNAPSHOT":
+			if query == "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY":
 				reader.execute("BEGIN")
 				reader.execute("SELECT COUNT(*) FROM ledger").fetchone()
 			return original_sql(query, *args, **kwargs)
+
+		original_commit = self.fake.db.commit
+
+		def commit():
+			if reader.in_transaction:
+				reader.commit()
+			original_commit()
 
 		def keys(*args, **kwargs):
 			cursor = ""
@@ -1115,8 +1216,10 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 			return columns, [{"sales_invoice": name, "selling_amount": amount, "indent": 1}, {"sales_invoice": "Total"}]
 
 		with patch.object(self.fake.db, "sql", side_effect=sql), patch.object(
+			self.fake.db, "commit", side_effect=commit
+		), patch.object(
 			invoice_batches, "_invoice_keys", side_effect=keys
-		), patch.object(invoice_batches, "INVOICE_KEY_BATCH_SIZE", 1), patch.object(
+		), patch.object(invoice_batches, "EXPORT_INVOICE_BATCH_SIZE", 1), patch.object(
 			fast_gross_profit, "run_detail_gross_profit", side_effect=fetch
 		), patch.object(fast_gross_profit, "validate_date_range"), patch.object(
 			fast_gross_profit, "invoice_total_row",
@@ -1129,6 +1232,7 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 				["sales_invoice", "selling_amount"], ["SI-A", "7"], ["SI-C", "11"], ["Total", "18"],
 			])
 		self.assertEqual(poster.execute("SELECT SUM(amount) FROM ledger").fetchone(), (2106,))
+		self.assertFalse(reader.in_transaction)
 
 	def test_failed_completion_removes_unpublished_csv(self):
 		doc = self.make_log(status="Queued", artifact_published=0)
@@ -1148,6 +1252,125 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 		self.assertFalse(any(os.path.exists(path) for path in paths))
 		self.assertEqual(doc["status"], "Failed")
 		self.assertEqual(doc["artifact_published"], 0)
+
+	def test_recovered_export_is_fenced_before_renaming_files(self):
+		doc = self.make_log(status="Queued", artifact_published=0)
+
+		def write(filters, path, **kwargs):
+			Path(path).write_bytes(b"Invoice\nSI-1\n")
+			doc.update(status="Failed", error=export_service.ABANDONED_WORKER_REASON)
+			return 1
+
+		with patch.object(export_service, "write_profit_csv", side_effect=write), patch.object(
+			export_service.os, "replace"
+		) as replace:
+			export_service.run_profit_csv_export(doc["name"])
+
+		replace.assert_not_called()
+		self.assertEqual(doc["status"], "Failed")
+		self.assertEqual(doc["artifact_published"], 0)
+		self.assertIn(export_service.FENCED_COMPLETION_DIAGNOSTIC, doc["error"])
+		self.assertFalse(any(os.path.exists(path) for path in export_service.get_export_paths(doc["export_uuid"])))
+
+	def test_heartbeat_failure_while_waiting_for_publication_lock_stops_renames(self):
+		doc = self.make_log(status="Queued", artifact_published=0)
+		self.restricted.return_value = True
+		heartbeat = self.start_heartbeat.return_value = Mock()
+		failure = export_service.ProfitExportHeartbeatError(export_service.EXPORT_HEARTBEAT_FAILURE_REASON)
+
+		def write(filters, path, **kwargs):
+			Path(path).write_bytes(b"Invoice\nSI-1\n")
+			kwargs["export_scope"].include(["SI-1"])
+			return 1
+
+		original_sql = self.fake.db.sql
+
+		def sql(query, *args, **kwargs):
+			result = original_sql(query, *args, **kwargs)
+			if "FOR UPDATE" in query and self.fake.db.commit_count == 2:
+				self.assertEqual(doc["status"], "Running")
+				heartbeat.raise_if_failed.side_effect = failure
+			return result
+
+		with patch.object(export_service, "write_profit_csv", side_effect=write), patch.object(
+			self.fake.db, "sql", side_effect=sql
+		), patch.object(export_service.os, "replace") as replace, self.assertRaises(
+			export_service.ProfitExportHeartbeatError
+		):
+			export_service.run_profit_csv_export(doc["name"])
+
+		replace.assert_not_called()
+		self.assertEqual(heartbeat.raise_if_failed.call_count, 2)
+		heartbeat.close.assert_called_once_with()
+		self.assertEqual(doc["status"], "Failed")
+		self.assertEqual(doc["artifact_published"], 0)
+		export_uuid = doc["export_uuid"]
+		paths = (*export_service.get_export_paths(export_uuid), *export_service._export_scope_paths(export_uuid))
+		self.assertFalse(any(os.path.exists(path) for path in paths))
+
+	def test_lost_completion_commit_reply_preserves_completed_artifact(self):
+		doc = self.make_log(status="Queued", artifact_published=0)
+		self.restricted.return_value = True
+		content = b"Invoice\nSI-1\n"
+
+		def write(filters, path, **kwargs):
+			Path(path).write_bytes(content)
+			kwargs["export_scope"].include(["SI-1"])
+			return 1
+
+		original_commit = self.fake.db.commit
+
+		def commit():
+			original_commit()
+			if doc["status"] == "Completed":
+				raise OSError("lost commit acknowledgement")
+
+		with patch.object(export_service, "write_profit_csv", side_effect=write), patch.object(
+			self.fake.db, "commit", side_effect=commit
+		), self.assertRaisesRegex(OSError, "lost commit acknowledgement"):
+			export_service.run_profit_csv_export(doc["name"])
+
+		self.assertEqual(doc["status"], "Completed")
+		self.assertEqual(doc["artifact_published"], 1)
+		temporary_path, final_path = export_service.get_export_paths(doc["export_uuid"])
+		scope_tmp, scope_path = export_service._export_scope_paths(doc["export_uuid"])
+		self.assertFalse(os.path.exists(temporary_path))
+		self.assertFalse(os.path.exists(scope_tmp))
+		self.assertEqual(Path(final_path).read_bytes(), content)
+		self.assertTrue(Path(scope_path).is_file())
+
+	def test_lost_commit_reply_and_disconnected_rollback_preserve_renamed_files(self):
+		doc = self.make_log(status="Queued", artifact_published=0)
+		self.restricted.return_value = True
+		content = b"Invoice\nSI-1\n"
+
+		def write(filters, path, **kwargs):
+			Path(path).write_bytes(content)
+			kwargs["export_scope"].include(["SI-1"])
+			return 1
+
+		original_commit = self.fake.db.commit
+
+		def commit():
+			original_commit()
+			if doc["status"] == "Completed":
+				raise OSError("lost commit acknowledgement")
+
+		with patch.object(export_service, "write_profit_csv", side_effect=write), patch.object(
+			self.fake.db, "commit", side_effect=commit
+		), patch.object(self.fake.db, "rollback", side_effect=OSError("connection lost")) as rollback, patch.object(
+			export_service, "_mark_export_failed"
+		) as mark_failed, self.assertRaises(OSError):
+			export_service.run_profit_csv_export(doc["name"])
+
+		rollback.assert_called_once_with()
+		mark_failed.assert_not_called()
+		self.assertEqual(doc["status"], "Completed")
+		self.assertEqual(doc["artifact_published"], 1)
+		_, final_path = export_service.get_export_paths(doc["export_uuid"])
+		_, scope_path = export_service._export_scope_paths(doc["export_uuid"])
+		self.assertEqual(Path(final_path).read_bytes(), content)
+		self.assertTrue(Path(scope_path).is_file())
 
 	def test_invoice_pages_slice_ordered_rows_across_family_and_return_phase_boundaries(self):
 		filters = {"group_by": "Invoice"}
@@ -1195,6 +1418,27 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 			[call.kwargs["invoice_row_limit"] for call in runner.call_args_list],
 			[invoice_batches.INVOICE_BATCH_ROWS, invoice_batches.MAX_SINGLE_FAMILY_ROWS, invoice_batches.MAX_SINGLE_FAMILY_ROWS],
 		)
+
+	def test_invoice_export_timing_separates_retried_and_written_batches(self):
+		def render_split_timing_batch(filters, *, invoice_ids, invoice_phase, invoice_row_limit):
+			if len(invoice_ids) > 1:
+				raise fast_gross_profit.InvoiceBatchTooLarge()
+			return [], [{"sales_invoice": invoice_ids[0]}, {"sales_invoice": "Total"}]
+
+		db = types.SimpleNamespace()
+		db.sql = types.MethodType(lambda self: None, db)
+		db._return_as_iterator = types.MethodType(lambda self: None, db)
+		timing = export_service._InvoiceExportTiming(db)
+		token = invoice_batches.EXPORT_TIMING.set(timing)
+		try:
+			with patch.object(fast_gross_profit, "run_detail_gross_profit", side_effect=render_split_timing_batch):
+				list(invoice_batches._render_invoice_batch({"group_by": "Invoice"}, 0, ["R1", "R2"]))
+		finally:
+			invoice_batches.EXPORT_TIMING.reset(token)
+
+		stats = timing.phases["0"]
+		self.assertEqual((stats["batch_splits"], stats["invoices_retried_after_split"]), (1, 2))
+		self.assertEqual((stats["batches"], stats["invoices"], stats["rows"]), (2, 2, 2))
 
 	def test_cleanup_deletes_artifacts_but_preserves_publish_flag_and_digest(self):
 		path = self.write_artifact()
@@ -1357,6 +1601,80 @@ class TestDownloadPrecedence(ExportServiceTestCase):
 		self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
 		self.assertTrue(response.direct_passthrough)
 		self.assertEqual(response.get_data(), b"invoice,amount\nSI-1,10\n")
+
+
+class TestExportLedgerDetailRowLimit(unittest.TestCase):
+	def setUp(self):
+		self.db = types.SimpleNamespace(sql=Mock(), transaction_writes=0)
+		self.snapshot = ExportLedgerSnapshot(self.db, "Company", "unused", certify_detail_row_limit=True)
+		self.keys = tuple(("sku", "warehouse", "Sales Invoice", "invoice", f"detail-{i}") for i in range(100))
+
+	def test_single_certificate_preserves_the_bound_for_multiple_lookup_chunks(self):
+		self.db.sql.side_effect = [[("utf8mb4", "utf8mb4_unicode_ci")], []]
+		self.assertTrue(self.snapshot._matches_fit_row_limit(self.keys, 2000))
+		another_chunk = tuple((*key[:-1], f"other-{key[-1]}") for key in self.keys)
+		self.assertTrue(self.snapshot._matches_fit_row_limit(another_chunk, 2000))
+		query, params = self.db.sql.call_args.args
+		self.assertEqual(self.db.sql.call_count, 2)
+		self.assertIn("GROUP BY voucher_detail_no HAVING COUNT(*) > %s", query)
+		self.assertNotIn("company", query)
+		self.assertNotIn("is_cancelled", query)
+		self.assertEqual(params, (20,))
+		self.assertEqual(self.snapshot.detail_certificate_status, "active")
+		self.assertEqual((self.snapshot.certified_detail_chunks, self.snapshot.counted_detail_chunks), (2, 0))
+
+	def test_overfull_group_or_insufficient_bound_keeps_original_counts(self):
+		self.db.sql.side_effect = [[("utf8mb4", "utf8mb4_unicode_ci")], [], [(2000,)], [(2001,)]]
+		self.assertTrue(self.snapshot._matches_fit_row_limit(self.keys, 2000))
+		# The low cap includes SQLite misses as well as hits. A valid certificate
+		# cannot replace the existing bound when its worst case exceeds this cap.
+		self.assertFalse(self.snapshot._matches_fit_row_limit(self.keys, 1999))
+		self.db.transaction_writes = 1
+		self.assertFalse(self.snapshot._matches_fit_row_limit(self.keys, 2000))
+		self.assertEqual((self.snapshot.certified_detail_chunks, self.snapshot.counted_detail_chunks), (1, 2))
+
+		uncertified = ExportLedgerSnapshot(self.db, "Company", "unused", certify_detail_row_limit=True)
+		self.db.transaction_writes = 0
+		self.db.sql.reset_mock()
+		self.db.sql.side_effect = [[("utf8mb4", "utf8mb4_unicode_ci")], [(1,)], [(2001,)], [(100,)]]
+		self.assertFalse(uncertified._matches_fit_row_limit(self.keys, 2000))
+		self.assertTrue(uncertified._matches_fit_row_limit(self.keys, 2000))
+		queries = [call.args[0] for call in self.db.sql.call_args_list]
+		self.assertEqual(sum("GROUP BY" in query for query in queries), 1)
+		self.assertEqual(sum("AS candidate_rows" in query for query in queries), 2)
+		self.assertEqual(uncertified.detail_certificate_status, "overflow")
+		self.assertEqual((uncertified.certified_detail_chunks, uncertified.counted_detail_chunks), (0, 2))
+
+	def test_different_detail_collation_keeps_original_counts(self):
+		self.db.sql.side_effect = [[("latin1", "latin1_swedish_ci")], [(2001,)], [(2000,)]]
+		self.assertFalse(self.snapshot._matches_fit_row_limit(self.keys, 2000))
+		self.assertTrue(self.snapshot._matches_fit_row_limit(self.keys, 2000))
+		queries = [call.args[0] for call in self.db.sql.call_args_list]
+		self.assertFalse(any("GROUP BY" in query for query in queries))
+		self.assertEqual(sum("AS candidate_rows" in query for query in queries), 2)
+		self.assertEqual(self.snapshot.detail_certificate_status, "unsupported_collation")
+
+	def test_no_sqlite_match_skips_certificate_and_counts_the_native_chunk(self):
+		self.snapshot.attempted = True
+		generator = types.SimpleNamespace(filters=types.SimpleNamespace(company="Company"), _invoice_row_limit=2000)
+		fetch_native = Mock()
+		self.snapshot.fetch(generator, self.keys, fetch_native)
+		fetch_native.assert_called_once_with(self.keys)
+		self.db.sql.assert_not_called()
+		self.assertEqual(self.snapshot.detail_certificate_status, "unchecked")
+		self.assertEqual(self.snapshot.unmatched_ledger_chunks, 1)
+		self.assertEqual(self.snapshot.native_keys, len(self.keys))
+
+	def test_worker_enables_the_candidate_only_on_explicit_opt_in(self):
+		filters = {
+			"company": "Company", "group_by": "Invoice", "from_date": "2026-01-01", "to_date": "2026-12-31",
+		}
+		frappe_stub = types.SimpleNamespace(db=self.db, conf={"khitmee_export_ledger_snapshot": True})
+		with patch.object(export_service, "frappe", frappe_stub):
+			self.assertFalse(export_service._export_ledger_snapshot(filters, "unused", None, None).certify_detail_row_limit)
+			frappe_stub.conf["khitmee_export_ledger_detail_certificate"] = True
+			self.assertTrue(export_service._export_ledger_snapshot(filters, "unused", None, None).certify_detail_row_limit)
+			self.assertIsNone(export_service._export_ledger_snapshot(filters, "unused", ["PI-1"], None))
 
 
 class TestDetailBudgetIntegration(ExportServiceTestCase):

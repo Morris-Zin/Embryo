@@ -5,9 +5,16 @@
   ],
   "default_branch": "main",
   "pinned_knip": "6.46.1",
+  "verification": {
+    "driver": "tools/autoloop_embryo.py",
+    "driver_name": "fast_check.py",
+    "tooling_paths": ["tools"]
+  },
   "critical_policy_globs": [
     ".github/**",
     "tools/autoloop/**",
+    "tools/autoloop_embryo.py",
+    "pyproject.toml",
     "tools/fast_check.py",
     "tools/khitmee_dev.py",
     "tools/perf_parity.py",

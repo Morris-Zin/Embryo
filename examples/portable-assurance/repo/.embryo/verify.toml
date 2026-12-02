@@ -1,0 +1,7 @@
+schema_version = 1
+inventory = ["checks.py"]
+fixtures = ".embryo/fixtures"
+
+[packs."checks"]
+all_tiers = ["overlap.half_open"]
+canaries = ".embryo/canaries"

@@ -1168,6 +1168,15 @@ def load_config(repo: Path) -> dict[str, Any]:
         raise GuardError(f"failed to parse {config_path}: {exc}") from exc
     if not isinstance(data, dict):
         raise GuardError("config.json must be a JSON object")
+    if "verification" in data:
+        from .trusted_tooling import CORE_PATHS, check_policy_paths, check_profile
+
+        repository_core = all((repo / path).is_file() for path in CORE_PATHS)
+        profile = check_profile(data, legacy_layout=repository_core)
+        data["critical_policy_globs"] = list(dict.fromkeys((
+            *(data.get("critical_policy_globs") or ()),
+            *check_policy_paths(profile, repository_core=repository_core),
+        )))
     return data
 
 

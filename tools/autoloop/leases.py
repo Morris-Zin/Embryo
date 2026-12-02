@@ -294,9 +294,13 @@ def is_pid_alive(
     return True
 
 
+def json_file_bytes(payload: dict[str, Any]) -> bytes:
+    return (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+
 def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    raw = (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    raw = json_file_bytes(payload)
     tmp_name = f".{path.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
     tmp_path = path.parent / tmp_name
     fd = os.open(str(tmp_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
