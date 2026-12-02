@@ -326,7 +326,7 @@ export component AppShell inherits FocusScope {
             y: 0px;
             width: max(120px, parent.width - 80px - 302px);
             height: 48px;
-            spacing: 8px;
+            spacing: 0px;
             for item[index] in root.sidebar-items: WorkspaceBreadcrumb {
                 visible: root.show-workspace-crumb && item.active && item.label != root.breadcrumb;
                 text: item.label + (root.breadcrumb != "" ? " /" : "");
@@ -340,6 +340,8 @@ export component AppShell inherits FocusScope {
             }
             if root.doctype-crumb != "": Text {
                 text: "/";
+                width: 16px;
+                horizontal-alignment: center;
                 accessible-role: none;
                 color: Theme.text-muted;
                 vertical-alignment: center;
