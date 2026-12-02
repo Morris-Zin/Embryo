@@ -1430,7 +1430,7 @@ pub(crate) fn save_frappe_form(
     };
     let current = state.frappe_current_document_payload.clone();
     let new_document = name.is_empty();
-    crate::frappe_core::integration::spawn_form_operation(
+    crate::frappe_core::integration::spawn_form_write(
         app,
         desk,
         move || {
@@ -1452,14 +1452,16 @@ pub(crate) fn save_frappe_form(
             }).map_err(|err| khitmee_erp::friendly_message(err.as_ref()))?;
             let saved_name = saved.get("name").and_then(serde_json::Value::as_str)
                 .filter(|name| !name.is_empty()).unwrap_or(&name).to_owned();
-            if saved_name.is_empty() {
-                return Err("The server did not return the saved document.".to_owned());
-            }
-            Ok((doctype, saved_name, saved))
+            Ok(((doctype.clone(), saved_name.clone()), (doctype, saved_name, saved)))
         },
         move |app, state, desk, result| match result {
             Ok((doctype, name, saved)) => {
-                super::route_cache::invalidate_after_write(app, state, &doctype, &name);
+                if name.is_empty() {
+                    let message = "The server did not return the saved document.";
+                    show_frappe_form_error(app, action, message);
+                    show_alert(message, "red");
+                    return;
+                }
                 state.frappe_form_dirty = false;
                 state.frappe_current_document_payload = None;
                 app.set_frappe_form_dirty(false);
@@ -1520,7 +1522,7 @@ pub(crate) fn change_frappe_form_tag(
     };
     let tag = tag.to_owned();
     let request_tag = tag.clone();
-    crate::frappe_core::integration::spawn_form_operation(
+    crate::frappe_core::integration::spawn_form_write(
         app,
         desk,
         move || khitmee_erp::views::retry_when_busy(|| {
@@ -1529,7 +1531,8 @@ pub(crate) fn change_frappe_form_tag(
             } else {
                 client.remove_tag(&doctype, &name, &request_tag)
             }
-        }).map_err(|err| khitmee_erp::friendly_message(err.as_ref())),
+        }).map(|_| ((doctype, name), ()))
+            .map_err(|err| khitmee_erp::friendly_message(err.as_ref())),
         move |app, state, _, result| {
             if let Err(message) = result {
                 show_frappe_form_error(app, action, &message);
@@ -1547,7 +1550,6 @@ pub(crate) fn change_frappe_form_tag(
             if let Some(doc) = state.frappe_current_document_payload.as_mut().and_then(serde_json::Value::as_object_mut) {
                 doc.insert("_user_tags".into(), stored.into());
             }
-            state.desk_loads.list_pages.clear();
             app.set_frappe_form_tags(slint_model(tags));
             set_form_feedback(app, state, if add { "Tag added" } else { "Tag removed" });
         },
@@ -1572,7 +1574,7 @@ pub(crate) fn delete_frappe_form_comment(
         return;
     }
     let comment_name = comment_name.to_owned();
-    crate::frappe_core::integration::spawn_form_operation(
+    crate::frappe_core::integration::spawn_form_write(
         app,
         desk,
         move || {
@@ -1586,10 +1588,11 @@ pub(crate) fn delete_frappe_form_comment(
             }
             khitmee_erp::views::retry_when_busy(|| client.delete_comment(&comment_name))
                 .map_err(|err| khitmee_erp::friendly_message(err.as_ref()))?;
-            Ok(name)
+            Ok(((doctype, name), ()))
         },
         |app, state, _, result| match result {
-            Ok(name) => {
+            Ok(()) => {
+                let name = state.frappe_current_document.clone();
                 refresh_frappe_form(app, state, &name);
                 set_form_feedback(app, state, "Comment deleted");
             }
@@ -1658,6 +1661,7 @@ pub(crate) fn refresh_frappe_form_with_document(
     let known_sprites = state.frappe_icon_sprites.keys().cloned().collect::<Vec<_>>();
     let known_currencies = state.frappe_currency_symbols.keys().cloned().collect::<Vec<_>>();
     let target = doctype.clone();
+    let write_revision = state.desk_loads.write_revision;
     super::integration::spawn_desk_load(
         app,
         generation,
@@ -1727,7 +1731,8 @@ pub(crate) fn refresh_frappe_form_with_document(
                     apply_router_route(app, desk.router.current(), desk.router.can_go_back(), desk.router.can_go_forward());
                 }
                 desk.active_document = name.clone();
-                state.desk_loads.form_loaded = Some((doctype.clone(), name.clone(), std::time::Instant::now()));
+                state.desk_loads.form_loaded = (state.desk_loads.write_revision == write_revision)
+                    .then(|| (doctype.clone(), name.clone(), std::time::Instant::now()));
                 state.frappe_current_document = name;
                 state.frappe_current_document_payload = Some(document.clone());
                 state.desk_loads.form_extras = Some(extras.clone());

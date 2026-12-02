@@ -28,7 +28,7 @@ use khitmee_erp::report::ReportBuilderRequest;
 use khitmee_erp::workspace::{parse_workspace_sidebar_items, SessionInfo, WorkspacePage, WorkspaceSidebarItem};
 use khitmee_erp::{friendly_message, is_session_expired_error, ErpClient};
 use slint::{ComponentHandle, SharedString};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::env;
 use std::rc::Rc;
 
@@ -49,6 +49,7 @@ pub(crate) struct DeskLoads {
     pub(super) form_loaded: Option<(String, String, std::time::Instant)>,
     pub(super) report_columns: std::collections::VecDeque<(Route, Vec<crate::frappe_report::GridColumnDto>)>,
     pub(super) form: RouteGeneration,
+    pub(super) write_revision: u64,
     pub(super) form_feedback: Option<String>,
     pub(super) form_rendered_tab: Option<usize>,
     pub(super) form_enriched: bool,
@@ -59,6 +60,13 @@ pub(crate) struct DeskLoads {
 }
 
 impl DeskLoads {
+    pub(super) fn invalidate_write(&mut self) {
+        self.write_revision = self.write_revision.wrapping_add(1);
+        self.list_pages.clear();
+        self.report_columns.clear();
+        self.form_loaded = None;
+    }
+
     fn invalidate(&mut self) {
         self.form_feedback = None;
         self.list_scroll_to_restore = None;
@@ -533,15 +541,14 @@ pub(crate) fn navigate_route(
 ) {
     let route = normalize_route(route, state, desk);
     let changed = desk.router.current() != &route;
+    if changed || matches!(route, Route::Form { .. } | Route::NewForm { .. }) {
+        reset_form_view(app, state, desk);
+    }
     if changed {
         crate::runtime::perf_trace::start(&route.desk_path().unwrap_or_default());
         app.set_shell_busy(false);
         state.desk_loads.invalidate();
         desk.view_generation.bump();
-        desk.write.state.link_popup.dismiss();
-        desk.write.state.child_row_modal.close();
-        app.set_link_popup_open(false);
-        app.set_child_modal_open(false);
         snapshot_active_view(app, state, desk);
         clear_list_route_filters(state, desk);
         app.set_frappe_list_scroll_y(0.0);
@@ -696,6 +703,7 @@ fn open_report_async(
     let mut report = desk.report.for_run();
     let metadata = state.frappe_metadata.get(name).cloned().filter(|_| builder);
     let name = name.to_owned();
+    let write_revision = state.desk_loads.write_revision;
     spawn_desk_load(app, &state.desk_loads.report, move || {
         if builder {
             let mut request = ReportBuilderRequest::new(&name, vec!["name".into()]);
@@ -715,7 +723,9 @@ fn open_report_async(
     }, move |app, state, desk, mut report| {
         report.state_mut().available_reports = std::mem::take(&mut desk.report.state_mut().available_reports);
         desk.report = report;
-        if let Some(result) = desk.report.state().result.as_ref() {
+        if let Some(result) = desk.report.state().result.as_ref()
+            .filter(|_| state.desk_loads.write_revision == write_revision)
+        {
             let columns = result.columns.iter().map(|col| crate::frappe_report::GridColumnDto {
                 fieldname: col.fieldname.clone(), label: col.label.clone(), numeric: col.is_numeric(), width_px: col.width,
             }).collect();
@@ -936,6 +946,7 @@ pub(crate) fn navigate_router_history(
     app.set_shell_busy(false);
     state.desk_loads.invalidate();
     desk.view_generation.bump();
+    reset_form_view(app, state, desk);
     clear_list_route_filters(state, desk);
     app.set_frappe_list_scroll_y(0.0);
     state.frappe_list_preferences_doctype.clear();
@@ -1000,6 +1011,7 @@ pub struct FullDeskControllers {
     pub active_document: String,
     login_generation: RouteGeneration,
     view_generation: RouteGeneration,
+    form_draft: FormDraft,
     workspace_generation: RouteGeneration,
     pub router: Router,
     list_route_filters: Option<Vec<serde_json::Value>>,
@@ -1029,6 +1041,7 @@ impl FullDeskControllers {
             active_document: String::new(),
             login_generation: RouteGeneration::default(),
             view_generation: RouteGeneration::default(),
+            form_draft: FormDraft::default(),
             workspace_generation: RouteGeneration::default(),
             router: Router::default(),
             list_route_filters: None,
@@ -1508,31 +1521,125 @@ fn install_workspace_async_context(
     });
 }
 
+#[derive(Default)]
+struct FormDraft {
+    id: u64,
+    pending: Cell<bool>,
+}
+
+impl FormDraft {
+    fn open(&mut self) {
+        self.id = self.id.wrapping_add(1);
+        self.pending.set(false);
+    }
+
+    fn begin_operation(&self) -> bool {
+        !self.pending.replace(true)
+    }
+}
+
+struct FormView {
+    session: u64,
+    generation: u64,
+    draft: u64,
+    screen: i32,
+    route: Route,
+}
+
+impl FormView {
+    fn capture(desk: &FullDeskControllers, screen: i32) -> Self {
+        Self {
+            session: desk.login_generation.current(),
+            generation: desk.view_generation.current(),
+            draft: desk.form_draft.id,
+            screen,
+            route: desk.router.current().clone(),
+        }
+    }
+
+    fn is_current(&self, desk: &FullDeskControllers, screen: i32) -> bool {
+        desk.login_generation.is_current(self.session)
+            && desk.view_generation.is_current(self.generation)
+            && desk.form_draft.id == self.draft
+            && desk.router.current() == &self.route
+            && screen == self.screen
+    }
+
+    fn finish_operation(
+        &self,
+        desk: &FullDeskControllers,
+        screen: i32,
+        invalidate_confirmed_write: impl FnOnce(),
+    ) -> bool {
+        if !desk.login_generation.is_current(self.session) {
+            return false;
+        }
+        // A committed write belongs to the session even if its form has closed.
+        invalidate_confirmed_write();
+        self.is_current(desk, screen) && desk.form_draft.pending.replace(false)
+    }
+}
+
+fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
+    desk.form_draft.open();
+    state.desk_loads.form.bump();
+    state.desk_loads.form_feedback = None;
+    desk.write.state.confirm_dialog.close();
+    desk.write.state.quick_entry.close();
+    desk.write.state.link_popup.dismiss();
+    desk.write.state.child_row_modal.close();
+    app.set_frappe_form_busy(false);
+    app.set_confirm_dialog_open(false);
+    app.set_quick_entry_open(false);
+    app.set_link_popup_open(false);
+    app.set_child_modal_open(false);
+}
+
 pub(crate) fn spawn_form_operation<T: Send + 'static>(
     app: &AppWindow,
     desk: &FullDeskControllers,
     job: impl FnOnce() -> T + Send + 'static,
     complete: impl FnOnce(&AppWindow, &mut PilotState, &mut FullDeskControllers, T) + Send + 'static,
 ) -> bool {
-    if app.get_frappe_form_busy() {
+    spawn_form_job(app, desk, move || (job(), None), complete)
+}
+
+pub(super) fn spawn_form_write<T: Send + 'static>(
+    app: &AppWindow,
+    desk: &FullDeskControllers,
+    job: impl FnOnce() -> Result<((String, String), T), String> + Send + 'static,
+    complete: impl FnOnce(&AppWindow, &mut PilotState, &mut FullDeskControllers, Result<T, String>)
+        + Send + 'static,
+) -> bool {
+    spawn_form_job(app, desk, move || match job() {
+        Ok((target, value)) => (Ok(value), Some(target)),
+        Err(error) => (Err(error), None),
+    }, complete)
+}
+
+fn spawn_form_job<T: Send + 'static>(
+    app: &AppWindow,
+    desk: &FullDeskControllers,
+    job: impl FnOnce() -> (T, Option<(String, String)>) + Send + 'static,
+    complete: impl FnOnce(&AppWindow, &mut PilotState, &mut FullDeskControllers, T) + Send + 'static,
+) -> bool {
+    if !desk.form_draft.begin_operation() {
         return false;
     }
-    let route = desk.router.current().clone();
-    let screen = app.get_current_screen();
-    let session = desk.login_generation.current();
+    let view = FormView::capture(desk, app.get_current_screen());
     app.set_frappe_form_busy(true);
-    spawn_erp(app.as_weak(), job, move |app, result| {
-        let context = WORKSPACE_ASYNC_CONTEXT.with(|slot| slot.borrow().clone());
-        if let Some((state, desk)) = context {
-            let mut desk = desk.borrow_mut();
-            if !desk.login_generation.is_current(session) {
-                return;
+    spawn_erp(app.as_weak(), job, move |app, (result, write_target)| {
+        with_desk_state(|state, desk| {
+            let current = view.finish_operation(desk, app.get_current_screen(), || {
+                if let Some((doctype, name)) = write_target {
+                    super::route_cache::invalidate_after_write(&app, state, &doctype, &name);
+                }
+            });
+            if current {
+                app.set_frappe_form_busy(false);
+                complete(&app, state, desk, result);
             }
-            app.set_frappe_form_busy(false);
-            if desk.router.current() == &route && app.get_current_screen() == screen {
-                complete(&app, &mut state.borrow_mut(), &mut desk, result);
-            }
-        }
+        });
     });
     true
 }
@@ -1591,16 +1698,17 @@ fn submit_frappe_form_comment(
     };
     let display_name = login.user_display_name();
     let text = text.to_string();
-    spawn_form_operation(
+    spawn_form_write(
         app,
         desk,
         move || {
             let mut write = FrappeWriteController::new();
             let comment = write.submit_comment(&client, &doctype, &name, &text, &user, &display_name)?;
-            Ok((name, comment))
+            Ok(((doctype, name), comment))
         },
-        move |app, state, desk, result: Result<_, String>| match result {
-            Ok((name, comment)) => {
+        move |app, state, desk, result| match result {
+            Ok(comment) => {
+                let name = state.frappe_current_document.clone();
                 desk.write.state.collaboration.comments.insert(0, comment);
                 desk.write.state.collaboration.status_message = "Comment posted".to_owned();
                 if from_panel {
@@ -1660,7 +1768,7 @@ fn change_frappe_assignment(
     let description = description.map(|value| value.to_string());
     let mut write = FrappeWriteController::new();
     write.state.collaboration = desk.write.state.collaboration.clone();
-    spawn_form_operation(
+    spawn_form_write(
         app,
         desk,
         move || {
@@ -1669,9 +1777,9 @@ fn change_frappe_assignment(
             } else {
                 write.unassign_user(&client, &doctype, &name, &user)?;
             }
-            Ok(write.state.collaboration)
+            Ok(((doctype, name), write.state.collaboration))
         },
-        move |app, state, desk, result: Result<_, String>| match result {
+        move |app, state, desk, result| match result {
             Ok(collaboration) => {
                 super::form::set_form_feedback(app, state, &collaboration.status_message);
                 desk.write.state.collaboration = collaboration;
@@ -2499,6 +2607,9 @@ pub fn resolve_initial_screen_and_bootstrap(
         });
     }
     desk_ref.router = Router::new(initial_route.clone());
+    if matches!(initial_route, Route::Form { .. } | Route::NewForm { .. }) {
+        reset_form_view(app, &mut state_ref, &mut desk_ref);
+    }
     if !auto_login_pending && matches!(screen, 10..=14) {
         apply_route_context(&mut state_ref, &mut desk_ref, &initial_route);
         restore_route_context(app, &mut state_ref, &mut desk_ref, &initial_route);
@@ -3538,7 +3649,7 @@ pub fn bind_full_desk_callbacks(
                 ConfirmActionKind::Submit => "Submit",
                 ConfirmActionKind::Amend => "Amend",
             };
-            let Some((client, doctype, _)) = saved_form_session(&app, &state, action) else {
+            let Some((client, _, _)) = saved_form_session(&app, &state, action) else {
                 desk.write.state.confirm_dialog.close();
                 sync_write_dialogs_to_ui(&app, &desk);
                 return;
@@ -3548,39 +3659,39 @@ pub fn bind_full_desk_callbacks(
             write.state.confirm_dialog.kind = Some(kind);
             desk.write.state.confirm_dialog.busy = true;
             sync_write_dialogs_to_ui(&app, &desk);
-            spawn_form_operation(
+            spawn_form_job(
                 &app,
                 &desk,
-                move || write.execute_confirmed_action(&client, current_doc.as_ref()),
+                move || {
+                    let target = (write.state.confirm_dialog.doctype.clone(),
+                        write.state.confirm_dialog.docname.clone());
+                    let result = write.execute_confirmed_action(&client, current_doc.as_ref());
+                    let committed = result.is_ok() && kind != ConfirmActionKind::Amend;
+                    (result, committed.then_some(target))
+                },
                 move |app, state, desk, result| {
                     desk.write.state.confirm_dialog.close();
                     sync_write_dialogs_to_ui(app, desk);
                     match result {
                         Ok(ConfirmedActionOutcome::Submitted { doc }) => {
                             let name = state.frappe_current_document.clone();
-                            super::route_cache::invalidate_after_write(app, state, &doctype, &name);
                             state.frappe_form_dirty = false;
                             crate::frappe_core::form::refresh_frappe_form_with_document(app, state, &name, Some(doc));
                             show_alert("Submitted", "green");
                         }
-                        Ok(ConfirmedActionOutcome::Deleted { doctype, name }) => {
-                            super::route_cache::invalidate_after_write(app, state, &doctype, &name);
+                        Ok(ConfirmedActionOutcome::Deleted { .. }) => {
                             navigate_frappe_browser(app, state, desk);
                             show_alert("Deleted", "green");
                         }
-                        Ok(ConfirmedActionOutcome::Cancelled { doctype, name }) => {
-                            super::route_cache::invalidate_after_write(app, state, &doctype, &name);
+                        Ok(ConfirmedActionOutcome::Cancelled { name, .. }) => {
                             state.frappe_form_dirty = false;
                             refresh_frappe_form(app, state, &name);
                             super::form::set_form_feedback(app, state, "Cancelled");
                             show_alert("Cancelled", "green");
                         }
                         Ok(ConfirmedActionOutcome::Amended { doc }) => {
-                            state.frappe_current_document_payload = Some(doc);
-                            state.frappe_current_document.clear();
-                            state.frappe_form_dirty = true;
-                            navigate_route(app, state, desk, Route::NewForm { doctype });
-                            refresh_frappe_form(app, state, "");
+                            let doctype = active_frappe_doctype(state).to_owned();
+                            desk_writes::open_new_form(app, state, desk, doctype, Some(doc));
                         }
                         Err(error) => {
                             show_frappe_form_error(app, action, &error);
@@ -3982,6 +4093,116 @@ pub fn bind_full_desk_callbacks(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_desk(route: Route) -> FullDeskControllers {
+        let store = crate::app_state::session_store(std::path::Path::new("test-state.json"), true);
+        let mut desk = FullDeskControllers::new("http://127.0.0.1", store);
+        desk.router = Router::new(route);
+        desk.form_draft.open();
+        desk
+    }
+
+    #[test]
+    fn late_save_cannot_finish_another_new_draft_at_the_same_route() {
+        let mut desk = test_desk(Route::NewForm { doctype: "Item".into() });
+        let screen = desk.router.current().screen_id();
+        let first_draft = FormView::capture(&desk, screen);
+        assert!(desk.form_draft.begin_operation());
+
+        desk.router.navigate(Route::List { doctype: "Item".into() });
+        desk.view_generation.bump();
+        desk.router.navigate(first_draft.route.clone());
+        desk.view_generation.bump();
+        desk.form_draft.open();
+        let second_draft = FormView::capture(&desk, screen);
+        assert!(desk.form_draft.begin_operation());
+
+        // The two New Form routes are equal, but A's reply cannot finish B's save.
+        assert_eq!(desk.router.current(), &first_draft.route);
+        assert!(!first_draft.finish_operation(&desk, screen, || {}));
+        assert!(desk.form_draft.pending.get());
+        assert!(second_draft.finish_operation(&desk, screen, || {}));
+    }
+
+    #[test]
+    fn reopening_the_same_new_form_also_replaces_the_draft_identity() {
+        let mut desk = test_desk(Route::NewForm { doctype: "Item".into() });
+        let screen = desk.router.current().screen_id();
+        let first_draft = FormView::capture(&desk, screen);
+        assert!(desk.form_draft.begin_operation());
+
+        desk.form_draft.open();
+        assert!(desk.view_generation.is_current(first_draft.generation));
+        assert!(desk.form_draft.begin_operation());
+        assert!(!first_draft.finish_operation(&desk, screen, || {}));
+        assert!(desk.form_draft.pending.get());
+    }
+
+    #[test]
+    fn navigating_away_and_back_rejects_the_previous_form_completion() {
+        let mut desk = test_desk(Route::Form { doctype: "Item".into(), name: "ITEM-1".into() });
+        let screen = desk.router.current().screen_id();
+        let previous_view = FormView::capture(&desk, screen);
+        assert!(desk.form_draft.begin_operation());
+
+        desk.router.navigate(Route::List { doctype: "Item".into() });
+        desk.view_generation.bump();
+        desk.router.back();
+        desk.view_generation.bump();
+        // Even if the draft is retained, returning via history starts a new view.
+        assert_eq!(desk.router.current(), &previous_view.route);
+        assert_eq!(desk.form_draft.id, previous_view.draft);
+        assert!(!previous_view.finish_operation(&desk, screen, || {}));
+    }
+
+    #[test]
+    fn confirmed_save_after_leaving_expires_the_cached_document() {
+        let mut desk = test_desk(Route::Form { doctype: "Item".into(), name: "ITEM-1".into() });
+        let mut state = PilotState::default();
+        state.frappe_current_document_payload =
+            Some(serde_json::json!({"doctype": "Item", "name": "ITEM-1", "description": "Old"}));
+        state.desk_loads.form_loaded = Some(("Item".into(), "ITEM-1".into(), std::time::Instant::now()));
+        state.desk_loads.report_columns.push_back((desk.router.current().clone(), vec![]));
+        let read_revision = state.desk_loads.write_revision;
+        assert!(super::super::form::form_is_fresh(&state, "Item", "ITEM-1"));
+
+        let saved_view = FormView::capture(&desk, desk.router.current().screen_id());
+        assert!(desk.form_draft.begin_operation());
+        desk.router.navigate(Route::List { doctype: "Item".into() });
+        desk.view_generation.bump();
+        desk.form_draft.open();
+
+        let current_screen = desk.router.current().screen_id();
+        assert!(!saved_view.finish_operation(&desk, current_screen, || state.desk_loads.invalidate_write()));
+        assert!(matches!(desk.router.current(), Route::List { .. }));
+        assert!(state.desk_loads.report_columns.is_empty());
+        assert_ne!(read_revision, state.desk_loads.write_revision);
+        // The normal return path will fetch the saved document from ERP.
+        desk.router.back();
+        assert!(!super::super::form::form_is_fresh(&state, "Item", "ITEM-1"));
+    }
+
+    #[test]
+    fn duplicate_save_is_rejected_while_the_current_draft_is_pending() {
+        let desk = test_desk(Route::NewForm { doctype: "Item".into() });
+        let screen = desk.router.current().screen_id();
+        let saved_view = FormView::capture(&desk, screen);
+        assert!(desk.form_draft.begin_operation());
+        assert!(!desk.form_draft.begin_operation());
+        assert!(saved_view.finish_operation(&desk, screen, || {}));
+        assert!(desk.form_draft.begin_operation());
+    }
+
+    #[test]
+    fn write_from_an_ended_session_cannot_invalidate_the_active_cache() {
+        let desk = test_desk(Route::NewForm { doctype: "Item".into() });
+        let screen = desk.router.current().screen_id();
+        let previous_session = FormView::capture(&desk, screen);
+        desk.login_generation.bump();
+        assert!(!previous_session.finish_operation(&desk, screen, || {
+            panic!("an earlier login cannot invalidate this session's cache");
+        }));
+    }
 
     #[test]
     fn default_workspace_precedes_last_workspace() {

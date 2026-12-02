@@ -386,11 +386,10 @@ pub(super) fn start_link_search(
     if target.is_empty() {
         return;
     }
+    let view = FormView::capture(desk, app.get_current_screen());
     let popup = &mut desk.write.state.link_popup;
     popup.open_for(key, label, target, query);
     let generation = popup.generation;
-    let session = desk.login_generation.current();
-    let view = desk.view_generation.current();
     let target = target.to_owned();
     let query = query.to_owned();
     app.set_link_popup_allow_create(false);
@@ -401,9 +400,9 @@ pub(super) fn start_link_search(
             client.search_link(&target, &query, Some(&reference), None, 20)
         }).map_err(|err| friendly_message(err.as_ref())),
         move |app, result| {
-            let Some((state, desk)) = active_session(session) else { return };
+            let Some((state, desk)) = active_session(view.session) else { return };
             let mut desk = desk.borrow_mut();
-            if !desk.view_generation.is_current(view)
+            if !view.is_current(&desk, app.get_current_screen())
                 || !desk.write.state.link_popup.open
                 || desk.write.state.link_popup.generation != generation
             {
@@ -505,8 +504,7 @@ pub(super) fn start_quick_entry(app: &AppWindow, desk: &mut FullDeskControllers)
     let mut writer = desk.write.clone();
     let doctype = dialog.doctype.clone();
     let link_source = dialog.link_source.clone();
-    let route = desk.router.current().clone();
-    let session = desk.login_generation.current();
+    let view = FormView::capture(desk, app.get_current_screen());
     desk.write.state.quick_entry.busy = true;
     sync_write_dialogs_to_ui(app, desk);
     spawn_erp(
@@ -516,42 +514,37 @@ pub(super) fn start_quick_entry(app: &AppWindow, desk: &mut FullDeskControllers)
             (result, writer)
         },
         move |app, (result, writer)| {
-            let Some((state, desk)) = active_session(session) else {
+            let Some((state, desk)) = active_session(view.session) else {
                 return;
             };
             let mut desk = desk.borrow_mut();
-            let name = match result {
-                Ok(saved) => {
-                    show_alert("Saved", "green");
-                    saved["name"].as_str().unwrap_or_default().to_owned()
-                }
-                Err(err) => {
-                    show_alert(err, "red");
-                    String::new()
-                }
-            };
-            if !name.is_empty() {
-                crate::frappe_core::route_cache::invalidate_after_write(
-                    &app, &mut state.borrow_mut(), &doctype, &name,
-                );
+            let mut state = state.borrow_mut();
+            if let Ok(saved) = &result {
+                let name = saved["name"].as_str().unwrap_or_default();
+                super::super::route_cache::invalidate_after_write(&app, &mut state, &doctype, name);
             }
-            if !desk.write.state.quick_entry.busy || desk.write.state.quick_entry.doctype != doctype
+            if !view.is_current(&desk, app.get_current_screen())
+                || !desk.write.state.quick_entry.busy
+                || desk.write.state.quick_entry.doctype != doctype
             {
                 return;
             }
             desk.write.state.quick_entry = writer.state.quick_entry;
-            if desk.router.current() == &route {
-                if !name.is_empty() {
-                    let mut state = state.borrow_mut();
-                    if let Some(key) = link_source {
-                        edit_frappe_form_field(&app, &mut state, &key, "Link", &name);
-                        let document = state.frappe_current_document.clone();
-                        refresh_frappe_form(&app, &mut state, &document);
-                    } else {
-                        dispatch_navigation_target(&app, &mut state, &mut desk,
-                            WorkspaceNavigationTarget::DocumentForm { doctype, name });
+            match result {
+                Ok(saved) => {
+                    show_alert("Saved", "green");
+                    if let Some(name) = saved["name"].as_str().filter(|name| !name.is_empty()) {
+                        if let Some(key) = link_source {
+                            edit_frappe_form_field(&app, &mut state, &key, "Link", name);
+                            let document = state.frappe_current_document.clone();
+                            refresh_frappe_form(&app, &mut state, &document);
+                        } else {
+                            dispatch_navigation_target(&app, &mut state, &mut desk,
+                                WorkspaceNavigationTarget::DocumentForm { doctype, name: name.to_owned() });
+                        }
                     }
                 }
+                Err(err) => show_alert(err, "red"),
             }
             sync_write_dialogs_to_ui(&app, &desk);
         },
@@ -590,16 +583,15 @@ pub(crate) fn open_entry(
         return;
     }
     let Some(client) = active_client(state, desk) else { return };
-    let session = desk.login_generation.current();
-    let view = desk.view_generation.current();
+    let view = FormView::capture(desk, app.get_current_screen());
     let target = doctype.clone();
     spawn_erp(app.as_weak(), move || {
         khitmee_erp::views::retry_when_busy(|| client.doctype_metadata(&target))
             .map_err(|err| friendly_message(err.as_ref()))
     }, move |app, result| {
-        let Some((state, desk)) = active_session(session) else { return };
+        let Some((state, desk)) = active_session(view.session) else { return };
         let mut desk = desk.borrow_mut();
-        if !desk.view_generation.is_current(view) || desk.write.state.quick_entry.open {
+        if !view.is_current(&desk, app.get_current_screen()) || desk.write.state.quick_entry.open {
             return;
         }
         match result {

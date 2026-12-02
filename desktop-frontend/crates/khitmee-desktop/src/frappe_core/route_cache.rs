@@ -76,10 +76,7 @@ pub(super) fn revalidate_metadata(app: &AppWindow, state: &PilotState, doctype: 
 }
 
 pub(crate) fn invalidate_after_write(app: &AppWindow, state: &mut PilotState, doctype: &str, name: &str) {
-    state.desk_loads.list_pages.clear();
-    state.desk_loads.report_columns.clear();
-    state.desk_loads.form_loaded = None;
-    state.desk_loads.list.bump();
+    state.desk_loads.invalidate_write();
     if doctype == "DocType" {
         state.frappe_metadata.remove(name);
         if let Some(path) = state.erp_client.as_ref().and_then(|client| metadata_path(client, name)) {
