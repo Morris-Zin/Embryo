@@ -191,10 +191,16 @@ async function main() {
   const tree = await getTree(rootHandle);
   const expectedTitles = { 'sales-voucher': 'Sales Counter', 'item-search': 'Sales Counter', 'invoice-list': 'Sales Invoice', 'stock-transfer': 'Stock Transfer' };
   const expectedTitle = expectedTitles[screenId];
+  const content = (tree.elements || []).find((element) =>
+    (element.typeNamesAndIds || []).some((entry) =>
+      /(?:^|::)(CounterScreen|InvoiceScreen)$/.test(typeof entry === 'string' ? entry : entry.typeName || '')));
+  const left = content?.absolutePosition?.x ?? 0;
+  const top = content?.absolutePosition?.y ?? 0;
   const titleVisibleInHeader = expectedTitle && (tree.elements || []).some((element) => {
     const position = element.absolutePosition || {};
-    const maxX = screenId === 'invoice-list' ? 330 : 160;
-    return element.accessibleLabel === expectedTitle && (position.x || 0) < maxX && (position.y || 0) < 120;
+    return element.accessibleLabel === expectedTitle
+      && position.x >= left && position.x < left + 160
+      && position.y >= top && position.y < top + 92;
   });
   if (expectedTitle && !titleVisibleInHeader) {
     throw new Error(`native window does not show ${expectedTitle} in the left header; refusing to file evidence as ${screenId}`);

@@ -396,6 +396,10 @@ component DSSearchInput inherits Rectangle {
         input.focus();
     }
 
+    public function select-all() {
+        input.select-all();
+    }
+
     width: 240px;
     height: Theme.control-height-md;
     border-radius: Theme.radius-md;
@@ -477,6 +481,12 @@ export component Select inherits FocusScope {
     accessible-label: root.accessible-name != "" ? root.accessible-name : root.placeholder-text;
     accessible-enabled: root.enabled;
     accessible-value: root.current-value;
+
+    changed enabled => {
+        if !root.enabled {
+            popup.close();
+        }
+    }
 
     key-pressed(event) => {
         if (!root.enabled) {
@@ -585,6 +595,7 @@ export component Select inherits FocusScope {
                     row-touch := TouchArea {
                         width: parent.width;
                         height: parent.height;
+                        enabled: root.enabled;
                         mouse-cursor: pointer;
                         clicked => {
                             root.selected-index = index;
