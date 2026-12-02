@@ -87,10 +87,24 @@ def observe_kanban_fixture(oracle, corpus, playwright_error, navigate, observe):
             pass
 
         # Opening a card is the navigation interaction; return to the board afterwards.
+        # Prefer the title link, but tolerate virtualized cards whose title has not yet
+        # been painted by falling back to the card's native double-click opener.
+        def open_first_card():
+            try:
+                page.wait_for_selector(".kn-card-title", timeout=2500)
+                page.locator(".kn-card-title:visible, .kanban-card a:visible").first.click(timeout=1500)
+            except playwright_error:
+                print("  kanban card diagnostics: " + str(page.evaluate(
+                    "({cards: document.querySelectorAll('.kn-card').length, "
+                    "titles: document.querySelectorAll('.kn-card-title').length, "
+                    "children: document.querySelector('.kn-card')?.childElementCount || 0})"
+                )), flush=True)
+                page.locator(".kn-card:visible, .kanban-card:visible").first.dblclick(timeout=2000)
+
         capture_probe(
             oracle, target, corpus, "kanban-card", "open_card",
             {"kind": "kanban-card", "control_type": "kanban-card", "role": "link"},
-            lambda: page.locator(".kn-card-title:visible, .kanban-card a:visible").first.click(),
+            open_first_card,
         )
         page.wait_for_function("window.cur_frm?.doctype === 'ToDo'", timeout=8000)
         if navigate(page, target) is None:
