@@ -991,6 +991,7 @@ pub(crate) fn navigate_router_history(
 
 pub struct FullDeskControllers {
     pub workspace: WorkspaceController,
+    session_store: std::sync::Arc<dyn crate::app_state::SessionCredentialStore>,
     pub report: ReportController,
     pub write: FrappeWriteController,
     pub views: FrappeViewsController,
@@ -1012,10 +1013,14 @@ pub struct FullDeskControllers {
 }
 
 impl FullDeskControllers {
-    pub fn new(default_server_url: &str) -> Self {
+    pub fn new(
+        default_server_url: &str,
+        session_store: std::sync::Arc<dyn crate::app_state::SessionCredentialStore>,
+    ) -> Self {
         let today = Local::now().date_naive();
         Self {
             workspace: WorkspaceController::new(default_server_url),
+            session_store,
             report: ReportController::new("MMK"),
             write: FrappeWriteController::new(),
             views: FrappeViewsController::new("Sales Invoice", today),
@@ -1078,7 +1083,7 @@ fn start_login_async(
     desk: &Rc<RefCell<FullDeskControllers>>,
     persist_session: bool,
 ) -> Result<(), String> {
-    let (server_url, username, password, remember_server, generation) = {
+    let (server_url, username, password, remember_server, generation, store) = {
         let mut desk_ref = desk.borrow_mut();
         let (server_url, username, password) = desk_ref.workspace.begin_login()?;
         let remember_server = desk_ref.workspace.login.remember_server;
@@ -1089,6 +1094,7 @@ fn start_login_async(
             password,
             remember_server,
             generation,
+            desk_ref.session_store.clone(),
         )
     };
     let job_username = username.clone();
@@ -1100,10 +1106,9 @@ fn start_login_async(
                 &server_url, &job_username, &password,
             )?;
             if persist_session {
-                let store = crate::app_state::KeyringSessionStore::new();
                 let outcome = match stored {
-                    Some(stored) => crate::app_state::save_stored_session(&store, &stored),
-                    None => crate::app_state::delete_stored_session(&store)
+                    Some(stored) => crate::app_state::save_stored_session(store.as_ref(), &stored),
+                    None => crate::app_state::delete_stored_session(store.as_ref())
                         .and(Err("ERP login did not return a session cookie".into())),
                 };
                 if let Err(error) = outcome {
@@ -2881,7 +2886,7 @@ pub fn bind_full_desk_callbacks(
             desk_ref.workspace_generation.bump();
             desk_ref.write.state.quick_entry.close();
             desk_ref.write.state.confirm_dialog.close();
-            if let Err(error) = crate::app_state::delete_stored_session(&crate::app_state::KeyringSessionStore::new()) {
+            if let Err(error) = crate::app_state::delete_stored_session(desk_ref.session_store.as_ref()) {
                 app.set_status_text(error.into());
             }
             let _ = desk_ref.workspace.logout();

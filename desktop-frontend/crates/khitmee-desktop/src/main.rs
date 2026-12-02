@@ -669,16 +669,6 @@ fn main() -> Result<(), slint::PlatformError> {
     // launch to the owner's running window, nor read/overwrite the owner's persisted state.
     let automation_instance = env::var_os("SLINT_MCP_PORT").is_some()
         || env::var_os("KHITMEE_ALLOW_MULTIPLE_INSTANCES").is_some();
-    let primary_instance = if automation_instance {
-        None
-    } else {
-        match crate::app_state::acquire_single_instance(launch_args.route.as_deref())
-            .map_err(|error| slint::PlatformError::Other(format!("Khitmee instance unavailable: {error}")))?
-        {
-            crate::app_state::InstanceAcquisition::Primary(primary) => Some(primary),
-            crate::app_state::InstanceAcquisition::Secondary => return Ok(()),
-        }
-    };
     let desktop_state_path = match env::var_os("KHITMEE_STATE_DIR") {
         Some(dir) => std::path::PathBuf::from(dir).join("desktop-state.json"),
         None if automation_instance => env::temp_dir()
@@ -686,6 +676,17 @@ fn main() -> Result<(), slint::PlatformError> {
             .join("desktop-state.json"),
         None => crate::app_state::default_state_path(),
     };
+    let primary_instance = if automation_instance {
+        None
+    } else {
+        match crate::app_state::acquire_single_instance(&desktop_state_path, launch_args.route.as_deref())
+            .map_err(|error| slint::PlatformError::Other(format!("Khitmee instance unavailable: {error}")))?
+        {
+            crate::app_state::InstanceAcquisition::Primary(primary) => Some(primary),
+            crate::app_state::InstanceAcquisition::Secondary => return Ok(()),
+        }
+    };
+    let session_store = app_state::session_store(&desktop_state_path, automation_instance);
     let persisted_state = crate::app_state::load_state(&desktop_state_path).ok();
     let desktop_state = persisted_state.clone().unwrap_or_default();
     let show_initial_settings = launch_args.route.as_deref() == Some(SETTINGS_ROUTE);
@@ -912,6 +913,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     let desk = Rc::new(RefCell::new(FullDeskControllers::new(
         env_auth.server_url.as_deref().unwrap_or_default(),
+        session_store.clone(),
     )));
     {
         let mut desk = desk.borrow_mut();
@@ -940,7 +942,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     bind_full_desk_callbacks(&app, &state, &desk);
     let startup_splash = if initial_screen == 8 && !env_auth.has_complete_credentials() {
-        Some(create_splash(&app, env_auth, restore_path.to_owned())?)
+        Some(create_splash(&app, env_auth, restore_path.to_owned(), session_store)?)
     } else {
         None
     };
