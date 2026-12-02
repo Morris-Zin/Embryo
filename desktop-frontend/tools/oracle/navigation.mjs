@@ -9,14 +9,17 @@ const isRow = (element) => element.accessibleRole === 'ListItem';
 export async function nativeObservation(slint) {
   const elements = await slint.elements();
   const shellSearch = requireElement(elements, 'shell search', labelIs('Search or jump to'));
+  const { x: searchX = 0, y: searchY = 0 } = shellSearch.absolutePosition || {};
   // The packaged MCP server exposes rendered Text and geometry but has no testable properties.
+  // Protobuf JSON omits a coordinate when its value is zero.
   const shellCrumb = requireElement(elements, 'shell breadcrumb', (element) => {
-    const { x, y } = element.absolutePosition || {};
-    return element.accessibleRole === 'Text' && y === (shellSearch.absolutePosition.y - 9) &&
-      x < shellSearch.absolutePosition.x && /^Home(?: \/ |$)/.test(element.accessibleLabel || '');
+    const { x = 0, y = 0 } = element.absolutePosition || {};
+    return element.accessibleRole === 'Text' && y === searchY - 9 &&
+      x < searchX && /^Home(?: \/ |$)/.test(element.accessibleLabel || '');
   });
   const breadcrumb = shellCrumb.accessibleLabel.split(' / ').map(clean);
-  const contentX = shellCrumb.absolutePosition.x - 80;
+  const { x: crumbX = 0, y: crumbY = 0 } = shellCrumb.absolutePosition || {};
+  const contentX = crumbX - 80;
   const form = elements.some(labelIs('Back to list'));
   const workspace = elements.some(labelIs('Refresh workspace'));
   const selected = form ? (breadcrumb[2] || '') : '';
@@ -27,7 +30,7 @@ export async function nativeObservation(slint) {
     if (form) {
       const heading = requireElement(elements, 'form heading', (element) =>
         element.accessibleRole === 'Text' && element.absolutePosition?.x === contentX + 52 &&
-        element.absolutePosition?.y === shellCrumb.absolutePosition.y + 56);
+        element.absolutePosition?.y === crumbY + 56);
       if (!selected) throw new Error('native form has no selected invoice');
       title = clean(heading.accessibleLabel);
     }
