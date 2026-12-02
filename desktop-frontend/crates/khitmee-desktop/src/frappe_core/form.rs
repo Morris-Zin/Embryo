@@ -1810,11 +1810,6 @@ pub(crate) fn refresh_frappe_form_with_document(
         }
     }
 
-    let mut active_tab = if tabs.is_empty() { 0 } else { state.frappe_active_tab.min(tabs.len() - 1) };
-    for (index, tab) in tabs.iter_mut().enumerate() {
-        tab.active = index == active_tab;
-    }
-
     // The polished form renderer owns outer chrome and docking; layout coordinates
     // are therefore content-local rather than legacy absolute screen pixels.
     let base_x = 0.0;
@@ -1833,20 +1828,15 @@ pub(crate) fn refresh_frappe_form_with_document(
     );
 
     if !tabs.is_empty() {
-        let previous_active_tab = active_tab;
         let mut visible_tabs = Vec::new();
         let mut visible_layouts = Vec::new();
-        let mut active_before_filter = None;
-        for (index, (tab, layout)) in tabs.into_iter().zip(tab_layouts.into_iter()).enumerate() {
+        for (tab, layout) in tabs.into_iter().zip(tab_layouts.into_iter()) {
             let tab_has_dashboard = all_form_fields.iter().any(|field| {
                 field.get("fieldtype").and_then(|value| value.as_str()) == Some("Tab Break")
                     && field.get("label").and_then(|value| value.as_str()) == Some(tab.label.as_str())
                     && frappe_boolish(field.get("show_dashboard"))
             });
             if !layout.is_empty() || tab_has_dashboard {
-                if index == previous_active_tab {
-                    active_before_filter = Some(visible_tabs.len());
-                }
                 visible_tabs.push(tab);
                 visible_layouts.push(layout);
             }
@@ -1856,13 +1846,11 @@ pub(crate) fn refresh_frappe_form_with_document(
         if tabs.is_empty() {
             tabs.push(FrappeFormTab { width: 58.0, x: 296.0, active: true, label: "Details".into() });
             tab_layouts.push(Vec::new());
-            active_tab = 0;
-        } else {
-            active_tab = active_before_filter.unwrap_or(0).min(tabs.len() - 1);
         }
-        for (index, tab) in tabs.iter_mut().enumerate() {
-            tab.active = index == active_tab;
-        }
+    }
+    let active_tab = state.frappe_active_tab.min(tabs.len().saturating_sub(1));
+    for (index, tab) in tabs.iter_mut().enumerate() {
+        tab.active = index == active_tab;
     }
     let layout_sections = std::mem::take(&mut tab_layouts[active_tab]);
 

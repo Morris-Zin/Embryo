@@ -47,6 +47,8 @@ def canonical_route(route):
         parts = parts[1:]
     elif len(parts) >= 2 and parts[0] in MODULE_PREFIXES and parts[1] not in {"view", "query-report"}:
         parts = parts[1:]
+    if len(parts) == 3 and parts[1:] == ["view", "list"]:
+        parts = parts[:1]
     return "/app" + ("/" + "/".join(parts) if parts else "")
 
 
