@@ -3,11 +3,13 @@ pub mod format;
 
 use self::export::{default_export_dir, export_report_to_dir, ExportFormat, ExportOutcome};
 use self::format::{
-    format_cell_value, format_currency, format_grouped_decimal, format_grouped_int,
-    format_summary_value, normalize_indicator, strip_html_tags, value_as_f64, value_to_text, currency_symbol,
+    format_cell_value, format_row_cell_value, format_summary_value, normalize_indicator, strip_html_tags,
+    value_as_f64, value_to_text,
 };
+use chrono::{Datelike, Local, NaiveDate};
 use khitmee_erp::report::{
-    ReportBuilderRequest, ReportColumn, ReportFilterDef, ReportMetadata, ReportResult, ReportRow,
+    FiscalYearRange, ReportBuilderRequest, ReportColumn, ReportFilterDef, ReportMetadata,
+    ReportResult, ReportRow,
 };
 use khitmee_erp::ErpClient;
 use serde_json::{json, Map, Value};
@@ -59,6 +61,93 @@ impl FilterState {
             value,
             checked,
             select_options,
+        }
+    }
+}
+
+fn required_filter_needs_value(filter: &FilterState) -> bool {
+    filter.def.mandatory && filter.def.fieldtype != "Check" && filter.value.trim().is_empty()
+}
+
+fn is_company_filter(def: &ReportFilterDef) -> bool {
+    def.fieldname.eq_ignore_ascii_case("company")
+        || (def.fieldtype == "Link" && def.options == "Company")
+}
+
+fn date_filter_role(def: &ReportFilterDef) -> Option<bool> {
+    if def.fieldtype != "Date" {
+        return None;
+    }
+    let fieldname = def.fieldname.to_ascii_lowercase();
+    if matches!(
+        fieldname.as_str(),
+        "from_date" | "start_date" | "period_start_date"
+    ) || fieldname.ends_with("_from_date")
+    {
+        Some(true)
+    } else if matches!(
+        fieldname.as_str(),
+        "to_date" | "end_date" | "period_end_date"
+    ) || fieldname.ends_with("_to_date")
+    {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn apply_required_filter_prefill(
+    filters: &mut [FilterState],
+    company: Option<&str>,
+    fiscal_year: Option<(&str, &str)>,
+) {
+    for filter in filters.iter_mut() {
+        if !required_filter_needs_value(filter) {
+            continue;
+        }
+        if is_company_filter(&filter.def) {
+            if let Some(company) = company.filter(|value| !value.trim().is_empty()) {
+                filter.value = company.trim().to_owned();
+            }
+            continue;
+        }
+        if let (Some(is_start), Some((start_date, end_date))) =
+            (date_filter_role(&filter.def), fiscal_year)
+        {
+            filter.value = if is_start { start_date } else { end_date }.to_owned();
+        }
+    }
+}
+
+fn fallback_fiscal_year(today: NaiveDate) -> FiscalYearRange {
+    let year = today.year();
+    FiscalYearRange {
+        name: year.to_string(),
+        start_date: format!("{year:04}-01-01"),
+        end_date: format!("{year:04}-12-31"),
+    }
+}
+
+fn report_filter_env_overrides() -> Option<Map<String, Value>> {
+    let raw = std::env::var("KHITMEE_REPORT_FILTERS").ok()?;
+    serde_json::from_str::<Value>(&raw)
+        .ok()?
+        .as_object()
+        .cloned()
+}
+
+fn apply_report_filter_overrides(filters: &mut [FilterState], overrides: &Map<String, Value>) {
+    for filter in filters.iter_mut() {
+        let Some(raw) = overrides.get(&filter.def.fieldname) else {
+            continue;
+        };
+        if filter.def.fieldtype == "Check" {
+            let text = value_to_text(raw).trim().to_ascii_lowercase();
+            filter.checked = raw.as_bool().unwrap_or(false)
+                || matches!(text.as_str(), "1" | "true" | "yes");
+            filter.value = if filter.checked { "1".to_owned() } else { String::new() };
+        } else {
+            filter.value = value_to_text(raw).trim().to_owned();
         }
     }
 }
@@ -241,6 +330,43 @@ impl ReportController {
         self.state.status_message = None;
     }
 
+    /// Best-effort prefill of mandatory Company and date-range filters before deciding whether auto-run is possible.
+    fn prefill_required_filters(&mut self, client: &ErpClient) {
+        let needs_company = self
+            .state
+            .filters
+            .iter()
+            .any(|filter| required_filter_needs_value(filter) && is_company_filter(&filter.def));
+        let needs_dates = self
+            .state
+            .filters
+            .iter()
+            .any(|filter| required_filter_needs_value(filter) && date_filter_role(&filter.def).is_some());
+        if !needs_company && !needs_dates {
+            return;
+        }
+
+        let company = client.report_default_company();
+        let fiscal_year = if needs_dates {
+            let today = Local::now().date_naive();
+            let today_iso = today.format("%Y-%m-%d").to_string();
+            client
+                .current_fiscal_year_range(&today_iso, company.as_deref())
+                .unwrap_or_else(|| fallback_fiscal_year(today))
+        } else {
+            fallback_fiscal_year(Local::now().date_naive())
+        };
+        apply_required_filter_prefill(
+            &mut self.state.filters,
+            company.as_deref(),
+            if needs_dates {
+                Some((&fiscal_year.start_date, &fiscal_year.end_date))
+            } else {
+                None
+            },
+        );
+    }
+
     /// Loads report metadata + filters from Frappe and immediately runs the report if mandatory filters are present.
     pub fn open_query_report(
         &mut self,
@@ -264,6 +390,11 @@ impl ReportController {
             }
         }
 
+        self.prefill_required_filters(client);
+        if let Some(overrides) = report_filter_env_overrides() {
+            apply_report_filter_overrides(&mut self.state.filters, &overrides);
+        }
+
         let missing = self.missing_mandatory_filters();
         if !missing.is_empty() {
             self.state.is_loading = false;
@@ -274,7 +405,7 @@ impl ReportController {
             return Ok(());
         }
 
-        self.run_active_report(client, false)
+        self.run_active_report(client, true)
     }
 
     /// Configures Report Builder mode and executes the query via `frappe.desk.reportview.get`.
@@ -497,10 +628,10 @@ impl ReportController {
             Ok(outcome) => {
                 self.state.error_message = None;
                 self.state.status_message = Some(format!(
-                    "Exported {} rows ({}) to {}",
+                    "Saved to {} ({} rows, {})",
+                    outcome.path.display(),
                     outcome.rows_written,
-                    outcome.format.display_name(),
-                    outcome.path.display()
+                    outcome.format.display_name()
                 ));
                 Ok(outcome)
             }
@@ -594,7 +725,7 @@ impl ReportController {
             });
             for (col_idx, col) in result.columns.iter().enumerate() {
                 let raw_val = row.values.get(col_idx).unwrap_or(&Value::Null);
-                let text = format_cell_value(raw_val, col, &self.state.default_currency);
+                let text = format_row_cell_value(raw_val, col, &row.values, &result.columns, &self.state.default_currency);
                 let is_link = col.fieldtype == "Link" && !col.options.is_empty() && !text.is_empty();
                 let link_name = if is_link { text.clone() } else { String::new() };
                 cells.push(GridCellDto {
@@ -622,7 +753,7 @@ impl ReportController {
         };
 
         let meta_subtitle = match result.execution_time {
-            Some(secs) => format!("{} rows · {:.2}s", body_rows.len(), secs),
+            Some(secs) => format!("{} rows Â· {:.2}s", body_rows.len(), secs),
             None => format!("{} rows", body_rows.len()),
         };
 
@@ -656,7 +787,7 @@ fn project_explicit_total_row(
         .enumerate()
         .map(|(col_idx, col)| {
             let raw_val = row.values.get(col_idx).unwrap_or(&Value::Null);
-            let mut text = format_cell_value(raw_val, col, default_currency);
+            let mut text = format_row_cell_value(raw_val, col, &row.values, columns, default_currency);
             if col_idx == 0 && text.trim().is_empty() {
                 text = "Total".to_owned();
             }
@@ -697,21 +828,7 @@ fn compute_sticky_totals(
                 .filter(|r| !r.is_total_row)
                 .filter_map(|r| r.values.get(col_idx).and_then(value_as_f64))
                 .sum();
-            let text = match col.fieldtype.as_str() {
-                "Currency" => {
-                    let sym = format::currency_symbol(
-                        if col.options.is_empty() || col.options.eq_ignore_ascii_case("currency") {
-                            default_currency
-                        } else {
-                            &col.options
-                        },
-                    );
-                    format_currency(sum, sym)
-                }
-                "Int" => format_grouped_int(sum.round() as i64),
-                "Percent" => format!("{}%", format_grouped_decimal(sum, 2)),
-                _ => format_grouped_decimal(sum, 2),
-            };
+            let text = format_cell_value(&serde_json::json!(sum), col, default_currency);
             TotalCellDto {
                 column_index: col_idx as i32,
                 text,
@@ -768,6 +885,84 @@ mod tests {
     }
 
     #[test]
+    fn prefill_required_filters_uses_company_and_fiscal_year_without_overwriting_literals() {
+        let filter = |fieldname: &str, fieldtype: &str, options: &str, default: &str, mandatory: bool| {
+            FilterState::from_def(ReportFilterDef {
+                fieldname: fieldname.to_owned(),
+                label: fieldname.to_owned(),
+                fieldtype: fieldtype.to_owned(),
+                options: options.to_owned(),
+                default_value: default.to_owned(),
+                mandatory,
+                wildcard_filter: false,
+            })
+        };
+        let mut filters = vec![
+            filter("company", "Link", "Company", "", true),
+            filter("from_date", "Date", "", "", true),
+            filter("to_date", "Date", "", "", true),
+            filter("period_start_date", "Date", "", "2026-02-01", true),
+            filter("optional_company", "Link", "Company", "", false),
+        ];
+
+        apply_required_filter_prefill(
+            &mut filters,
+            Some("Khitmee Co"),
+            Some(("2026-01-01", "2026-12-31")),
+        );
+
+        assert_eq!(filters[0].value, "Khitmee Co");
+        assert_eq!(filters[1].value, "2026-01-01");
+        assert_eq!(filters[2].value, "2026-12-31");
+        assert_eq!(filters[3].value, "2026-02-01");
+        assert_eq!(filters[4].value, "");
+    }
+
+    #[test]
+    fn report_filter_overrides_apply_matching_values_and_checks() {
+        let mut filters = vec![
+            FilterState::from_def(ReportFilterDef {
+                fieldname: "from_date".to_owned(),
+                label: "From Date".to_owned(),
+                fieldtype: "Date".to_owned(),
+                options: String::new(),
+                default_value: "2026-01-01".to_owned(),
+                mandatory: true,
+                wildcard_filter: false,
+            }),
+            FilterState::from_def(ReportFilterDef {
+                fieldname: "show_zero".to_owned(),
+                label: "Show Zero".to_owned(),
+                fieldtype: "Check".to_owned(),
+                options: String::new(),
+                default_value: String::new(),
+                mandatory: false,
+                wildcard_filter: false,
+            }),
+        ];
+        let overrides = json!({
+            "from_date": "2026-11-26",
+            "show_zero": true,
+            "unknown_filter": "ignored"
+        });
+        apply_report_filter_overrides(
+            &mut filters,
+            overrides.as_object().expect("test object"),
+        );
+
+        assert_eq!(filters[0].value, "2026-11-26");
+        assert!(filters[1].checked);
+        assert_eq!(filters[1].value, "1");
+    }
+
+    #[test]
+    fn fallback_fiscal_year_is_calendar_year_for_manual_or_failed_lookup() {
+        let fallback = fallback_fiscal_year(NaiveDate::from_ymd_opt(2026, 5, 17).unwrap());
+        assert_eq!(fallback.start_date, "2026-01-01");
+        assert_eq!(fallback.end_date, "2026-12-31");
+    }
+
+    #[test]
     fn manages_dynamic_filters_select_cycling_and_validation() {
         let mut ctrl = ReportController::new("MMK");
         ctrl.set_metadata(sample_metadata());
@@ -817,14 +1012,18 @@ mod tests {
 
         let view = ctrl.project_view();
         assert_eq!(view.summary_cards.len(), 1);
-        assert_eq!(view.summary_cards[0].value_text, "Ks 10,000.00");
+        assert_eq!(view.summary_cards[0].value_text, "MMK 10,000.00");
         assert_eq!(view.summary_cards[0].indicator, "green");
+        assert_eq!(view.columns[0].width_px, 240.0);
+        assert!(!view.columns[0].numeric);
+        assert_eq!(view.columns[1].width_px, 140.0);
+        assert!(view.columns[1].numeric);
         // Explicit total row is extracted into sticky total_cells, leaving 3 body rows.
         assert_eq!(view.rows.len(), 3);
         assert_eq!(view.rows[1].indent, 1);
         assert_eq!(view.total_cells.len(), 3);
         assert_eq!(view.total_cells[0].text, "Total");
-        assert_eq!(view.total_cells[1].text, "Ks 10,000.00");
+        assert_eq!(view.total_cells[1].text, "MMK 10,000.00");
 
         // Sort by Debit ascending: Cash (2000), Bank (3000), Assets (5000), Total stays pinned.
         ctrl.toggle_sort(1);
@@ -832,7 +1031,7 @@ mod tests {
         assert_eq!(sorted.sort_column_index, 1);
         assert!(sorted.sort_ascending);
         assert_eq!(sorted.cells[0].text, "Cash");
-        assert_eq!(sorted.total_cells[1].text, "Ks 10,000.00");
+        assert_eq!(sorted.total_cells[1].text, "MMK 10,000.00");
 
         // Toggle sort descending: Assets (5000) first.
         ctrl.toggle_sort(1);
@@ -861,7 +1060,7 @@ mod tests {
         assert_eq!(view.rows.len(), 2);
         assert_eq!(view.total_cells.len(), 2);
         assert_eq!(view.total_cells[0].text, "Total");
-        assert_eq!(view.total_cells[1].text, format_currency(200.0, currency_symbol("USD")));
+        assert_eq!(view.total_cells[1].text, "USD 200.00");
     }
 
     #[test]
@@ -879,12 +1078,15 @@ mod tests {
             .expect("export succeeds");
         assert_eq!(outcome.rows_written, 1);
         assert!(outcome.path.exists());
-        assert!(ctrl
-            .state()
-            .status_message
-            .as_deref()
-            .unwrap_or_default()
-            .contains("Exported 1 rows"));
+        let status = ctrl.state().status_message.as_deref().unwrap_or_default();
+        assert!(status.starts_with("Saved to "));
+        assert!(status.contains("(1 rows, CSV)"));
+
+        ctrl.export_current(ExportFormat::ExcelTsv, Some(&dir))
+            .expect("excel export succeeds");
+        let status = ctrl.state().status_message.as_deref().unwrap_or_default();
+        assert!(status.starts_with("Saved to "));
+        assert!(status.contains("(1 rows, Excel TSV)"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

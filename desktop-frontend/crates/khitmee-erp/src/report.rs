@@ -36,6 +36,14 @@ pub struct ReportFilterDef {
     pub wildcard_filter: bool,
 }
 
+/// Inclusive ERPNext fiscal-year date range used to prefill accounting report filters.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FiscalYearRange {
+    pub name: String,
+    pub start_date: String,
+    pub end_date: String,
+}
+
 /// Metadata for an available Frappe Report (`Report` DocType).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReportMetadata {
@@ -218,6 +226,68 @@ impl ErpClient {
         )
     }
 
+    /// Best-effort Company prefill: the user's default Company, or the only Company on the site.
+    pub fn report_default_company(&self) -> Option<String> {
+        if let Some(company) = self
+            .post_method(
+                "frappe.defaults.get_user_default",
+                &json!({ "key": "Company" }),
+            )
+            .ok()
+            .and_then(|value| {
+                value
+                    .as_str()
+                    .map(str::to_owned)
+                    .or_else(|| value.get("value").and_then(Value::as_str).map(str::to_owned))
+            })
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+        {
+            return Some(company);
+        }
+
+        let rows = self
+            .post_method(
+                "frappe.client.get_list",
+                &json!({
+                    "doctype": "Company",
+                    "fields": ["name"],
+                    "limit_page_length": 2,
+                    "order_by": "name asc",
+                }),
+            )
+            .ok()?;
+        let rows = rows.as_array()?;
+        if rows.len() != 1 {
+            return None;
+        }
+        rows[0]
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+    }
+
+    /// Best-effort lookup of the fiscal year containing `date` (YYYY-MM-DD), optionally scoped to a company.
+    pub fn current_fiscal_year_range(
+        &self,
+        date: &str,
+        company: Option<&str>,
+    ) -> Option<FiscalYearRange> {
+        let mut args = json!({
+            "date": date,
+            "as_dict": true,
+            "verbose": 0,
+        });
+        if let Some(company) = company.map(str::trim).filter(|value| !value.is_empty()) {
+            args["company"] = Value::String(company.to_owned());
+        }
+        self.post_method("erpnext.accounts.utils.get_fiscal_year", &args)
+            .ok()
+            .and_then(|payload| parse_fiscal_year_response(&payload))
+    }
+
     /// Executes a Frappe Query Report or Script Report via `frappe.desk.query_report.run`.
     pub fn run_query_report(
         &self,
@@ -283,6 +353,60 @@ fn format_report_builder_fields(doctype: &str, fields: &[String]) -> Vec<String>
             }
         })
         .collect()
+}
+
+/// Parses the several JSON shapes returned by `erpnext.accounts.utils.get_fiscal_year`.
+pub fn parse_fiscal_year_response(payload: &Value) -> Option<FiscalYearRange> {
+    fn from_object(obj: &serde_json::Map<String, Value>) -> Option<FiscalYearRange> {
+        let name = obj.get("name").or_else(|| obj.get("fiscal_year"))?;
+        let start = obj.get("year_start_date")?;
+        let end = obj.get("year_end_date")?;
+        let range = FiscalYearRange {
+            name: value_to_plain_string(name),
+            start_date: value_to_plain_string(start),
+            end_date: value_to_plain_string(end),
+        };
+        if range.start_date.is_empty() || range.end_date.is_empty() {
+            None
+        } else {
+            Some(range)
+        }
+    }
+
+    fn from_tuple(items: &[Value]) -> Option<FiscalYearRange> {
+        if items.len() < 3 {
+            return None;
+        }
+        let range = FiscalYearRange {
+            name: value_to_plain_string(&items[0]),
+            start_date: value_to_plain_string(&items[1]),
+            end_date: value_to_plain_string(&items[2]),
+        };
+        if range.start_date.is_empty() || range.end_date.is_empty() {
+            None
+        } else {
+            Some(range)
+        }
+    }
+
+    if let Some(obj) = payload.as_object() {
+        if let Some(range) = from_object(obj) {
+            return Some(range);
+        }
+        if let Some(nested) = obj.get("fiscal_year").and_then(Value::as_object) {
+            return from_object(nested);
+        }
+    }
+    let items = payload.as_array()?;
+    if let Some(first) = items.first() {
+        if let Some(obj) = first.as_object() {
+            return from_object(obj);
+        }
+        if let Some(tuple) = first.as_array() {
+            return from_tuple(tuple);
+        }
+    }
+    from_tuple(items)
 }
 
 /// Parses the response from `frappe.desk.reportview.get` for the `Report` DocType.
@@ -513,7 +637,9 @@ fn parse_js_filter_object(obj: &str) -> Option<ReportFilterDef> {
     let label = extract_js_prop(obj, "label").unwrap_or_else(|| humanize_fieldname(&fieldname));
     let fieldtype = extract_js_prop(obj, "fieldtype").unwrap_or_else(|| "Data".to_owned());
     let options = extract_js_prop(obj, "options").unwrap_or_default();
-    let default_value = extract_js_prop(obj, "default").unwrap_or_default();
+    let default_value = extract_js_prop(obj, "default")
+        .or_else(|| extract_js_scalar_prop(obj, "default"))
+        .unwrap_or_default();
     let mandatory = extract_js_bool_prop(obj, "reqd") || extract_js_bool_prop(obj, "mandatory");
     let wildcard_filter = extract_js_bool_prop(obj, "wildcard_filter");
     Some(ReportFilterDef {
@@ -574,6 +700,37 @@ fn extract_js_prop(obj: &str, key: &str) -> Option<String> {
                     }
                 }
             }
+        }
+    }
+    None
+}
+
+fn extract_js_scalar_prop(obj: &str, key: &str) -> Option<String> {
+    for pattern in [
+        format!("\"{key}\""),
+        format!("'{key}'"),
+        format!("{key}:"),
+        format!("{key} :"),
+    ] {
+        let Some(pos) = obj.find(&pattern) else {
+            continue;
+        };
+        let after_key = &obj[pos + pattern.len()..];
+        let after_colon = if pattern.ends_with(':') {
+            after_key
+        } else {
+            let Some(colon) = after_key.find(':') else {
+                continue;
+            };
+            &after_key[colon + 1..]
+        };
+        let token: String = after_colon
+            .trim_start()
+            .chars()
+            .take_while(|ch| !matches!(ch, ',' | '}' | ']' | ')') && !ch.is_whitespace())
+            .collect();
+        if matches!(token.as_str(), "true" | "false") || token.parse::<f64>().is_ok() {
+            return Some(token);
         }
     }
     None
@@ -1301,6 +1458,84 @@ frappe.query_reports["Stock Balance"] = {
         assert!(filters[0].mandatory);
         assert_eq!(filters[1].default_value, "2026-01-01");
         assert_eq!(filters[2].fieldtype, "Check");
+    }
+
+    #[test]
+    fn parses_scalar_script_defaults_but_ignores_dynamic_expressions() {
+        let js = r#"
+frappe.query_reports["General Ledger"] = {
+    filters: [
+        {
+            fieldname: "company",
+            label: __("Company"),
+            fieldtype: "Link",
+            options: "Company",
+            default: frappe.defaults.get_user_default("Company"),
+            reqd: 1,
+        },
+        {
+            fieldname: "categorize_by",
+            label: __("Categorize by"),
+            fieldtype: "Select",
+            default: "Categorize by Voucher (Consolidated)",
+        },
+        {
+            fieldname: "include_default_book_entries",
+            label: __("Include Default FB Entries"),
+            fieldtype: "Check",
+            default: 1,
+        },
+        {
+            fieldname: "show_details",
+            label: __("Show Details"),
+            fieldtype: "Check",
+            default: true,
+        }
+    ]
+};
+"#;
+        let filters = parse_script_report_filters(js);
+        assert_eq!(filters.len(), 4);
+        assert_eq!(filters[0].default_value, "");
+        assert_eq!(
+            filters[1].default_value,
+            "Categorize by Voucher (Consolidated)"
+        );
+        assert_eq!(filters[2].default_value, "1");
+        assert_eq!(filters[3].default_value, "true");
+    }
+
+    #[test]
+    fn parses_fiscal_year_response_shapes() {
+        let object = json!({
+            "name": "2026",
+            "year_start_date": "2026-01-01",
+            "year_end_date": "2026-12-31"
+        });
+        assert_eq!(
+            parse_fiscal_year_response(&object),
+            Some(FiscalYearRange {
+                name: "2026".to_owned(),
+                start_date: "2026-01-01".to_owned(),
+                end_date: "2026-12-31".to_owned(),
+            })
+        );
+
+        let tuple = json!(["2025-26", "2025-04-01", "2026-03-31"]);
+        assert_eq!(
+            parse_fiscal_year_response(&tuple).map(|range| range.start_date),
+            Some("2025-04-01".to_owned())
+        );
+
+        let wrapped_object = json!([{
+            "name": "2026",
+            "year_start_date": "2026-01-01",
+            "year_end_date": "2026-12-31"
+        }]);
+        assert_eq!(
+            parse_fiscal_year_response(&wrapped_object).map(|range| range.end_date),
+            Some("2026-12-31".to_owned())
+        );
     }
 
     #[test]
