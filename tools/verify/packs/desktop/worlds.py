@@ -257,6 +257,7 @@ def _env_file_candidates() -> tuple[Path, ...]:
 
 
 _SESSION_CACHE: dict[tuple[str, str], str] = {}
+_FIXED_PROBE_CACHE: dict[tuple[str, str, int], dict[str, Any]] = {}
 
 
 def _login_sid(base_url: str, username: str, password: str) -> str:
@@ -427,10 +428,18 @@ class LiveDesktopPairWorld:
 		return self._live_probe("navigation", actions=actions)
 
 	def perf_probe(self) -> dict[str, Any]:
-		return self._live_probe("perf")
+		return self._fixed_probe("perf", 60)
 
 	def idle_probe(self, seconds: int = 60) -> dict[str, Any]:
-		return self._live_probe("idle", seconds=seconds)
+		return self._fixed_probe("idle", seconds)
+
+	def _fixed_probe(self, mode: str, seconds: int) -> dict[str, Any]:
+		# The launcher creates a new worker for each verdict. Hypothesis confirms failures
+		# inside that worker, so reuse the same fixed experiment for those replays.
+		key = (self.web.base_url, mode, seconds)
+		if key not in _FIXED_PROBE_CACHE:
+			_FIXED_PROBE_CACHE[key] = self._live_probe(mode, seconds=seconds)
+		return _FIXED_PROBE_CACHE[key]
 
 
 def _capture_from_json(payload: dict[str, Any]) -> CapturedScreen:

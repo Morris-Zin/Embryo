@@ -1,4 +1,5 @@
 import { eventually, requireElement } from './slint_session.mjs';
+import { deskRoute } from './desk_session.mjs';
 
 const listRoute = '/app/sales-invoice';
 const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
@@ -38,16 +39,16 @@ export async function nativeObservation(slint) {
 }
 
 export async function webObservation(page) {
-  return page.evaluate(() => {
+  const route = await deskRoute(page);
+  return page.evaluate((route) => {
     const visible = (element) => element.getClientRects().length > 0;
-    const title = [...document.querySelectorAll('.page-head .title-text')].find(visible)?.textContent.trim();
-    if (!title) throw new Error('web route has no visible title');
-    const breadcrumb = [...document.querySelectorAll('#navbar-breadcrumbs a')].filter(visible)
+    const breadcrumb = [...document.querySelectorAll('.page-head .navbar-breadcrumbs li')].filter(visible)
       .map((element) => element.textContent.trim()).filter(Boolean);
-    const route = new URL(location.href).pathname;
+    const title = breadcrumb.at(-1);
+    if (!title) throw new Error('web route has no visible title');
     const parts = route.split('/');
     return { route, title, breadcrumb, selected: parts[2] === 'sales-invoice' && parts[3] ? decodeURIComponent(parts[3]) : '' };
-  });
+  }, route);
 }
 
 export async function nativeAction(slint, action) {
@@ -81,17 +82,26 @@ export async function webAction(page, action) {
       .filter({ has: page.getByText(action.title, { exact: true }) }).first().click({ timeout: 8000 });
   }
   if (action.op === 'breadcrumb') {
-    return page.locator(`#navbar-breadcrumbs a[href="${listRoute}"]:visible`).first().click({ timeout: 8000 });
+    return invoiceListLink(page).click({ timeout: 8000 });
   }
   if (action.op === 'link') return page.getByRole('link', { name: action.title, exact: true }).first().click({ timeout: 8000 });
   if (action.op === 'row') {
-    return page.locator(`.list-row a[href="${listRoute}/${encodeURIComponent(action.document)}"]:visible`).first().click({ timeout: 8000 });
+    return invoiceRowLink(page, action.document).click({ timeout: 8000 });
   }
   throw new Error(`unsupported web navigation class ${action.op}`);
 }
 
+export function invoiceListLink(page) {
+  const nav = '.navbar-breadcrumbs';
+  return page.locator(`${nav} a[href$="/sales-invoice"]:visible, ${nav} a[href$="/sales-invoice/view/list"]:visible`).first();
+}
+
+export function invoiceRowLink(page, document) {
+  return page.locator(`.list-row a[href$="/sales-invoice/${encodeURIComponent(document)}"]:visible`).first();
+}
+
 export async function matchingInvoice(page) {
-  const link = page.locator('.list-row a[href^="/app/sales-invoice/"]:visible').first();
+  const link = page.locator('.list-row a[data-doctype="Sales Invoice"][href*="/sales-invoice/"]:visible').first();
   await link.waitFor({ timeout: 10000 });
   return decodeURIComponent((await link.getAttribute('href')).split('/').at(-1));
 }

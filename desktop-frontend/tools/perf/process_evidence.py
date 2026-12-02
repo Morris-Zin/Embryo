@@ -19,6 +19,12 @@ def snapshot(pids):
 def resize_client(pid, width, height):
     user32 = ctypes.windll.user32
     callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+    user32.IsWindowVisible.argtypes = (wintypes.HWND,)
+    user32.GetClientRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+    user32.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+    user32.SetWindowPos.argtypes = (wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                  ctypes.c_int, ctypes.c_int, wintypes.UINT)
     windows = []
 
     @callback_type
@@ -26,7 +32,9 @@ def resize_client(pid, width, height):
         window_pid = wintypes.DWORD()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(window_pid))
         if window_pid.value == pid and user32.IsWindowVisible(hwnd):
-            windows.append(hwnd)
+            client = wintypes.RECT()
+            if user32.GetClientRect(hwnd, ctypes.byref(client)) and client.right >= 1024 and client.bottom >= 680:
+                windows.append(hwnd)
         return True
 
     user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))

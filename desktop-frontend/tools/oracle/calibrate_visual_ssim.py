@@ -8,6 +8,7 @@ metadata, not session material.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
@@ -52,6 +53,7 @@ def first_name(base_url: str, sid: str, doctype: str, *, order_by: str = "name")
 
 def calibration_routes(base_url: str, sid: str) -> tuple[tuple[str, str], ...]:
 	latest_invoice = first_name(base_url, sid, "Sales Invoice", order_by="creation desc")
+	invoice_path = f"/app/sales-invoice/{urllib.parse.quote(latest_invoice, safe='')}"
 	company = first_name(base_url, sid, "Company")
 	report_path = "/app/query-report/" + urllib.parse.quote("General Ledger")
 	filter_date = date.today().isoformat()
@@ -59,10 +61,7 @@ def calibration_routes(base_url: str, sid: str) -> tuple[tuple[str, str], ...]:
 	return (
 		("/app/home", "/app/home"),
 		("/app/sales-invoice", "/app/sales-invoice"),
-		(
-			f"/app/sales-invoice/{latest_invoice}",
-			f"/app/sales-invoice/{urllib.parse.quote(latest_invoice, safe='')}",
-		),
+		(invoice_path, invoice_path),
 		(report_path, f"{report_path}?{filters}"),
 		("/app/account/view/tree", "/app/account/view/tree"),
 	)
@@ -114,7 +113,6 @@ def main() -> int:
 		config = {
 			"baseUrl": base_url,
 			"browser": args.browser,
-			"profileDir": str(work / "browser-profile"),
 			"out": str(manifest),
 			"cases": cases,
 		}
@@ -154,6 +152,7 @@ def main() -> int:
 				"noiseFloor": round(noise_floor, 6),
 				"threshold": round(threshold, 6),
 				"captureSsim": [round(noise_floor, 6)],
+				"captureSha256": [hashlib.sha256(Path(path).read_bytes()).hexdigest() for path in (left, right)],
 			}
 		missing = [
 			f"{route} {width}x{height} {theme}"
@@ -174,7 +173,7 @@ def main() -> int:
 				"capturePairsPerCell": 1,
 				"reportFilter": "company=<first Company>, from_date=<capture date>, to_date=<capture date>",
 				"reportQuery": urllib.parse.urlsplit(routes[3][1]).query,
-				"latestSalesInvoice": routes[2][0].rsplit("/", 1)[-1],
+				"latestSalesInvoice": urllib.parse.unquote(routes[2][0].rsplit("/", 1)[-1]),
 			},
 			"routes": {key: route_entries[key] for key in sorted(route_entries)},
 		}

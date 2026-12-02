@@ -31,7 +31,6 @@ export async function authenticate(context, baseUrl) {
 
 export async function openDesk(page, baseUrl, route) {
   const expected = new URL(route, baseUrl);
-  const deskPath = (url) => decodeURIComponent(url.pathname).replace(/\/$/, '');
   if (expected.origin !== new URL(baseUrl).origin || !/^\/app(?:\/|$)/.test(expected.pathname)) {
     throw new Error('web oracle requires a Desk route on the configured origin');
   }
@@ -39,17 +38,38 @@ export async function openDesk(page, baseUrl, route) {
   if (!response?.ok()) throw new Error(`web oracle Desk returned HTTP ${response?.status()}`);
   await page.locator('.page-head:visible').first().waitFor({ timeout: 10000 });
   const actual = new URL(page.url());
-  const expectedPath = deskPath(expected);
-  if (actual.origin !== expected.origin || (deskPath(actual) !== expectedPath &&
-      !(expectedPath === '/app' && deskPath(actual) === '/app/home'))) {
+  const expectedPath = expected.pathname.replace(/\/$/, '');
+  const observed = await deskRoute(page);
+  if (actual.origin !== expected.origin || (observed !== expectedPath &&
+      !(expectedPath === '/app' && observed === '/app/home'))) {
     throw new Error(`web oracle reached ${actual.pathname} instead of ${expected.pathname}`);
   }
   if (await page.locator('.msgprint:visible').count()) throw new Error('web oracle rendered a Desk error dialog');
 }
 
+export function deskRoute(page) {
+  return page.evaluate(() => {
+    // Desk may redirect /app URLs to /desk and add a workspace prefix.
+    if (!/^\/(app|desk)(\/|$)/.test(location.pathname)) throw new Error('Edge is outside Desk');
+    const route = window.frappe?.get_route?.();
+    if (!Array.isArray(route) || !route.length) throw new Error('Edge did not expose a routed Desk page');
+    const [kind, name, detail] = route;
+    const slug = (value) => encodeURIComponent(value.toLowerCase().replaceAll(' ', '-'));
+    if (kind === 'Workspaces' && route.length === 2) return `/app/${slug(name)}`;
+    if (kind === 'Form') return `/app/${slug(name)}/${encodeURIComponent(detail)}`;
+    if (kind === 'Tree') return `/app/${slug(name)}/view/tree`;
+    if (kind === 'List') return `/app/${slug(name)}${detail && detail !== 'List' ? `/view/${slug(detail)}` : ''}`;
+    if (kind === 'query-report') return `/app/query-report/${encodeURIComponent(name)}`;
+    throw new Error(`Edge route type ${kind} has no oracle mapping`);
+  });
+}
+
 export async function setDeskTheme(page, theme) {
   // Frappe's theme controller applies data-theme independently of browser colorScheme.
-  await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme);
+  await page.evaluate(async (value) => {
+    document.documentElement.setAttribute('data-theme', value);
+    await document.fonts.ready;
+  }, theme);
 }
 
 export async function openCaptureRoute(page, baseUrl, route) {
@@ -59,6 +79,8 @@ export async function openCaptureRoute(page, baseUrl, route) {
   const [run] = await Promise.all([reportRun, openDesk(page, baseUrl, route)]);
   if (report) {
     if (!run.ok()) throw new Error(`calibration report returned HTTP ${run.status()}`);
+    const body = await run.json();
+    if (body.exc || !body.message) throw new Error('Edge did not render a successful query report response');
     const query = new URL(route, baseUrl).searchParams;
     const fields = ['company', 'from_date', 'to_date'];
     const filters = Object.fromEntries(fields.map((field) => [field, query.get(field)]));
@@ -73,6 +95,6 @@ export async function openCaptureRoute(page, baseUrl, route) {
   } else if (route === '/app/account/view/tree') {
     await page.locator('.tree-node:visible').first().waitFor({ timeout: 10000 });
   } else {
-    await page.locator('.workspace-sidebar-item:visible').first().waitFor({ timeout: 10000 });
+    await page.locator('.standard-sidebar-item:visible').first().waitFor({ timeout: 10000 });
   }
 }

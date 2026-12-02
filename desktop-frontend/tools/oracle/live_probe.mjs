@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { authenticate, chromium, openCaptureRoute } from './desk_session.mjs';
-import { matchingInvoice, nativeAction, nativeObservation, waitForRoute, webAction, webObservation } from './navigation.mjs';
+import { invoiceListLink, invoiceRowLink, matchingInvoice, nativeAction, nativeObservation, waitForRoute, webAction, webObservation } from './navigation.mjs';
 import { connectSlint, eventually, requireElement } from './slint_session.mjs';
 
 const exec = promisify(execFile);
@@ -152,6 +152,7 @@ async function nativeInput(slint) {
 }
 
 async function webInput(page) {
+  await page.locator('.navbar-search-bar:visible').first().click({ timeout: 8000 });
   const field = page.locator('#navbar-search:visible').first();
   await field.click({ timeout: 8000 });
   const values = [];
@@ -188,9 +189,7 @@ async function perf(slint, page, nativeSample, edgeSample) {
     observe: () => webObservation(page), paint: () => page.screenshot({ timeout: 8000 }),
     click: (element) => element.click({ timeout: 8000 }), input: () => webInput(page),
     async target(opening) {
-      const selector = opening ? `.list-row a[href="${list}/${encodeURIComponent(document)}"]:visible`
-        : `#navbar-breadcrumbs a[href="${list}"]:visible`;
-      const target = page.locator(selector).first();
+      const target = opening ? invoiceRowLink(page, document) : invoiceListLink(page);
       await target.waitFor({ timeout: 8000 });
       return target;
     },

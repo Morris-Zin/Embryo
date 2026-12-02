@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import quote
+
 from hypothesis import strategies as st
 
 from verify.kernel.context import LawContext
@@ -45,7 +47,10 @@ def visual_ssim(ctx: LawContext) -> None:
 	calibration = VisualCalibration.load()
 	latest = calibration.latest_invoice
 	ctx.check(bool(latest), "visual calibration has no measured Sales Invoice document")
-	routes = ("/app/home", "/app/sales-invoice", f"/app/sales-invoice/{latest}", "/app/query-report/General%20Ledger", "/app/account/view/tree")
+	routes = (
+		"/app/home", "/app/sales-invoice", f"/app/sales-invoice/{quote(latest, safe='')}",
+		"/app/query-report/General%20Ledger", "/app/account/view/tree",
+	)
 	for route in routes:
 		for width, height in strategies.SIZES:
 			for theme in strategies.THEMES:

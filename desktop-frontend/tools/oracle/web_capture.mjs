@@ -2,7 +2,7 @@
 /* Web Desk oracle capture for the verification kernel. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { authenticate, chromium, openCaptureRoute, setDeskTheme } from './desk_session.mjs';
+import { authenticate, chromium, deskRoute, openCaptureRoute, setDeskTheme } from './desk_session.mjs';
 
 function arg(name, fallback = '') {
   const index = process.argv.indexOf(`--${name}`);
@@ -62,7 +62,8 @@ async function main() {
     });
     const current = new URL(page.url());
     const output = {
-      route: current.pathname + current.hash,
+      route: await deskRoute(page),
+      observed_path: current.pathname,
       width,
       height,
       theme,

@@ -7,7 +7,6 @@ written to the capture JSON, or included in exception messages.
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import os
 import subprocess
@@ -19,15 +18,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 FRONTEND = ROOT / "desktop-frontend"
-
-
-def _load_benchmark():
-	path = FRONTEND / "tools" / "benchmark_native.py"
-	spec = importlib.util.spec_from_file_location("khitmee_benchmark_native", path)
-	module = importlib.util.module_from_spec(spec)
-	assert spec.loader is not None
-	spec.loader.exec_module(module)
-	return module
 
 
 def free_port() -> int:
@@ -48,31 +38,6 @@ def mcp_ready(port: int) -> bool:
 			return 200 <= response.status < 300
 	except Exception:
 		return False
-
-
-def process_cpu_seconds(pid: int) -> float | None:
-	if sys.platform != "win32":
-		return None
-	import ctypes
-	process = ctypes.windll.kernel32.OpenProcess(0x0400, False, pid)
-	if not process:
-		return None
-	try:
-		creation = ctypes.c_ulonglong()
-		exit_time = ctypes.c_ulonglong()
-		kernel = ctypes.c_ulonglong()
-		user = ctypes.c_ulonglong()
-		if not ctypes.windll.kernel32.GetProcessTimes(
-			process,
-			ctypes.byref(creation),
-			ctypes.byref(exit_time),
-			ctypes.byref(kernel),
-			ctypes.byref(user),
-		):
-			return None
-		return (int(kernel.value) + int(user.value)) / 10_000_000.0
-	finally:
-		ctypes.windll.kernel32.CloseHandle(process)
 
 
 def executable() -> Path:
@@ -170,18 +135,15 @@ def capture_native(route: str, width: int, height: int, theme: str, work: Path) 
 	native_dir.mkdir(parents=True, exist_ok=True)
 	started = time.perf_counter()
 	process = subprocess.Popen([str(exe)], cwd=FRONTEND, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-	cpu_started = process_cpu_seconds(process.pid)
 	try:
 		deadline = started + 18
-		startup_ms = None
 		while time.perf_counter() < deadline:
 			if process.poll() is not None:
 				raise RuntimeError("native process exited before exposing the Slint MCP server")
 			if mcp_ready(port):
-				startup_ms = (time.perf_counter() - started) * 1000
 				break
 			time.sleep(0.025)
-		if startup_ms is None:
+		else:
 			raise RuntimeError("native process did not expose the Slint MCP server within 18 seconds")
 		subprocess.run(
 			[sys.executable, str(FRONTEND / "tools/perf/process_evidence.py"), "--resize", str(process.pid), str(width), str(height)],
@@ -194,13 +156,6 @@ def capture_native(route: str, width: int, height: int, theme: str, work: Path) 
 		if ready.returncode:
 			raise RuntimeError("native oracle did not expose the requested Desk data and viewport via MCP")
 		run_capture_native_mcp(port, screen, native_dir)
-		elapsed_ms = (time.perf_counter() - started) * 1000
-		cpu_ended = process_cpu_seconds(process.pid)
-		cpu_percent = None
-		if cpu_started is not None and cpu_ended is not None:
-			cpu_percent = max(0.0, (cpu_ended - cpu_started) / max(0.001, elapsed_ms / 1000.0) * 100.0)
-		benchmark = _load_benchmark()
-		memory = benchmark.process_memory_bytes(process.pid, getattr(process, "_handle", None))
 		labels = []
 		tree_path = native_dir / "element-tree.json"
 		if tree_path.exists():
@@ -217,7 +172,7 @@ def capture_native(route: str, width: int, height: int, theme: str, work: Path) 
 			raise RuntimeError("native MCP capture did not write native.png")
 		unique = tuple(dict.fromkeys(labels))[:120]
 		return {
-		"route": urllib.parse.urlsplit(route).path,
+			"route": urllib.parse.urlsplit(route).path,
 			"width": width,
 			"height": height,
 			"theme": theme,
@@ -226,10 +181,6 @@ def capture_native(route: str, width: int, height: int, theme: str, work: Path) 
 			"breadcrumb": [],
 			"visible_text": unique,
 			"values": unique,
-			"timings": {"first_paint_ms": startup_ms, "data_visible_ms": elapsed_ms},
-			"memory_bytes": memory,
-			"cpu_percent": cpu_percent,
-			"process_count": 1,
 			"content_region": [0, 0, width, height],
 		}
 	finally:
