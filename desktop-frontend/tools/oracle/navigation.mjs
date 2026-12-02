@@ -6,7 +6,7 @@ const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
 const labelIs = (name) => (element) => element.accessibleLabel === name;
 const isRow = (element) => element.accessibleRole === 'ListItem';
 const hasId = (element, component, id) => element.typeNamesAndIds?.some((entry) =>
-  entry.typeName === component && entry.id === id);
+  entry.id === `${component}::${id}` || (entry.typeName === component && entry.id === id));
 
 export async function nativeObservation(slint) {
   const elements = await slint.elements();
@@ -21,11 +21,11 @@ export async function nativeObservation(slint) {
   };
   const workspaceButton = elements.find((element) => element.accessibleRole === 'Button' && inCrumb(element));
   const crumbText = elements.find((element) => element.accessibleRole === 'Text' && inCrumb(element));
+  const invoiceHeading = () => requireElement(elements, 'loaded invoice heading', (element) =>
+    hasId(element, 'FrappeFormView', 'document-title') && clean(element.accessibleValue));
   if (workspaceButton?.accessibleLabel === 'Sales Invoice' && crumbText) {
-    requireElement(elements, 'loaded invoice actions', labelIs('Duplicate'));
-    const heading = requireElement(elements, 'loaded invoice heading', (element) =>
-      hasId(element, 'FrappeFormView', 'document-title') && clean(element.accessibleDescription));
-    const selected = heading.accessibleDescription;
+    const heading = invoiceHeading();
+    const selected = heading.accessibleValue;
     return {
       route: `${listRoute}/${encodeURIComponent(selected)}`,
       title: clean(heading.accessibleLabel),
@@ -54,13 +54,8 @@ export async function nativeObservation(slint) {
   const selected = routeSegments[1] || '';
   let title = routeSegments[0];
   if (selected) {
-    const listBack = requireElement(elements, 'Back to list', labelIs('Back to list'));
-    requireElement(elements, 'loaded invoice actions', labelIs('Duplicate'));
-    const { x, y } = listBack.absolutePosition;
-    const heading = requireElement(elements, 'form heading', (element) =>
-      element.accessibleRole === 'Text' && element.absolutePosition?.x > x &&
-      Math.abs((element.absolutePosition?.y ?? 0) - y) <= 3 &&
-      clean(element.accessibleLabel) && element.accessibleLabel !== '/');
+    const heading = invoiceHeading();
+    if (heading.accessibleValue !== selected) throw new Error('native invoice heading does not match the routed document');
     title = clean(heading.accessibleLabel);
   }
   const route = `${listRoute}${selected ? '/' + encodeURIComponent(selected) : ''}`;

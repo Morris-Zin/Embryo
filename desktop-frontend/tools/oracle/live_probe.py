@@ -10,11 +10,33 @@ import sys
 import tempfile
 import threading
 import time
-from contextlib import nullcontext
+import urllib.error
+import urllib.request
+from contextlib import contextmanager, nullcontext
+from functools import cache
 from pathlib import Path
 
 from capture_pair import ROOT, executable, free_port, native_environment, pace_native_login
 from idle_gateway import observe_erp_requests
+
+
+DRIVER_BUDGETS = {"navigation": 110, "perf": 170, "settings": 95, "a11y": 70}
+
+
+@contextmanager
+def timing_lease():
+	sys.path.insert(0, str(ROOT))
+	from tools.autoloop.desktop_checks import require_perf_lease_purpose
+	from tools.autoloop.leases import acquire_lease, release_lease
+
+	resource = "khitmee-perf"
+	owner = f"desktop-live-timing:{os.getpid()}"
+	require_perf_lease_purpose(resource, "perf")
+	lease = acquire_lease(resource, owner, holder_pid=os.getpid(), ttl_s=360)
+	try:
+		yield
+	finally:
+		release_lease(resource, owner, token=lease["token"])
 
 
 def main() -> int:
@@ -27,6 +49,23 @@ def main() -> int:
 	args = parser.parse_args()
 	args.out = args.out.resolve()
 	args.out.parent.mkdir(parents=True, exist_ok=True)
+	with timing_lease() if args.mode in {"idle", "perf"} else nullcontext():
+		return run_probe(args)
+
+
+def run_probe(args) -> int:
+	if args.mode == "settings":
+		settings = prepare_user_settings_probe(args.base_url)
+		try:
+			return run(args, args.base_url, [], settings_seeded=settings["seeded"])
+		finally:
+			restore = restore_user_settings_probe(args.base_url, settings["original"])
+			if args.out.exists():
+				output = json.loads(args.out.read_text(encoding="utf-8"))
+				output["restore"] = restore
+				args.out.write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
+			elif not restore["restored_exactly"]:
+				print("settings probe failed to restore the original preferences", file=sys.stderr)
 	startup = measure_native_startup(args) if args.mode == "perf" else {}
 	if args.mode in {"idle", "perf"}:
 		observer = observe_erp_requests(args.base_url, time_documents=args.mode == "perf")
@@ -71,9 +110,37 @@ def _desk_cookie_header() -> str:
 	raise RuntimeError("web oracle session cookie is missing for user settings probe")
 
 
+def _settings_response(request, read=json.load):
+	deadline = time.monotonic() + 12
+	for backoff in (0.25, 0.5, 1, 2, 0):
+		try:
+			with urllib.request.urlopen(request, timeout=max(0.1, deadline - time.monotonic())) as response:
+				return read(response)
+		except urllib.error.HTTPError as error:
+			error.close()
+			if error.code != 429 or not backoff:
+				raise
+			retry_after = error.headers.get("Retry-After", "")
+			wait = max(backoff, int(retry_after)) if retry_after.isdecimal() else backoff
+			if time.monotonic() + wait >= deadline:
+				raise
+			time.sleep(wait)
+
+
+@cache
+def _desk_csrf_token(base_url: str) -> str:
+	request = urllib.request.Request(
+		f"{base_url}/app", headers={"cookie": _desk_cookie_header(), "accept": "text/html"},
+	)
+	html = _settings_response(request, lambda response: response.read())
+	match = re.search(rb"""(?:frappe|window)\.csrf_token\s*=\s*["']([^"']+)""", html)
+	if not match:
+		raise RuntimeError("authenticated Desk did not expose a settings CSRF token")
+	return match[1].decode("ascii")
+
+
 def _desk_json_request(base_url: str, method: str, data: dict | None = None):
 	import urllib.parse
-	import urllib.request
 
 	url = f"{base_url}/api/method/{method}"
 	headers = {"cookie": _desk_cookie_header()}
@@ -81,9 +148,9 @@ def _desk_json_request(base_url: str, method: str, data: dict | None = None):
 	if data is not None:
 		body = urllib.parse.urlencode(data).encode("utf-8")
 		headers["content-type"] = "application/x-www-form-urlencoded"
+		headers["X-Frappe-CSRF-Token"] = _desk_csrf_token(base_url)
 	request = urllib.request.Request(url, data=body, headers=headers)
-	with urllib.request.urlopen(request, timeout=15) as response:
-		payload = json.load(response)
+	payload = _settings_response(request)
 	if payload.get("exc"):
 		raise RuntimeError("user settings API returned an ERP exception")
 	return payload.get("message")
@@ -91,12 +158,10 @@ def _desk_json_request(base_url: str, method: str, data: dict | None = None):
 
 def user_settings_get(base_url: str, doctype: str) -> dict:
 	import urllib.parse
-	import urllib.request
 
 	url = f"{base_url}/api/method/frappe.model.utils.user_settings.get?{urllib.parse.urlencode({'doctype': doctype})}"
 	request = urllib.request.Request(url, headers={"cookie": _desk_cookie_header()})
-	with urllib.request.urlopen(request, timeout=15) as response:
-		payload = json.load(response)
+	payload = _settings_response(request)
 	if payload.get("exc"):
 		raise RuntimeError("user settings get returned an ERP exception")
 	message = payload.get("message")
@@ -142,9 +207,17 @@ def restore_user_settings_probe(base_url: str, original: dict) -> dict:
 	try:
 		user_settings_save(base_url, "Sales Invoice", copy.deepcopy(original))
 		restored = user_settings_get(base_url, "Sales Invoice")
-		return {"restored_exactly": restored == original}
-	except Exception:
-		return {"restored_exactly": False}
+		changed = sorted(key for key in original.keys() & restored.keys() if original[key] != restored[key])
+		return {
+			"restored_exactly": restored == original,
+			"missing_keys": sorted(original.keys() - restored.keys()),
+			"extra_keys": sorted(restored.keys() - original.keys()),
+			"changed_keys": changed,
+		}
+	except urllib.error.HTTPError as error:
+		return {"restored_exactly": False, "http_status": error.code}
+	except Exception as error:
+		return {"restored_exactly": False, "error_type": type(error).__name__}
 
 
 def collect_frames(stream, samples):
@@ -171,10 +244,14 @@ def frame_evidence(samples, start, end):
 def run_driver(config, timeout, env=None):
 	config_path = Path(config["output"]).with_suffix(".config.json")
 	config_path.write_text(json.dumps(config), encoding="utf-8")
-	return subprocess.run(
-		["node", str(Path(__file__).with_suffix(".mjs")), str(config_path)], cwd=ROOT,
-		stdin=subprocess.DEVNULL, timeout=timeout, env=env,
-	).returncode
+	try:
+		return subprocess.run(
+			["node", str(Path(__file__).with_suffix(".mjs")), str(config_path)], cwd=ROOT,
+			stdin=subprocess.DEVNULL, timeout=timeout, env=env,
+		).returncode
+	except subprocess.TimeoutExpired:
+		print(f"{config['mode']} driver exceeded {timeout}s", file=sys.stderr)
+		return 1
 
 
 def measure_native_startup(args):
@@ -190,7 +267,7 @@ def measure_native_startup(args):
 	return json.loads(output.read_text(encoding="utf-8"))
 
 
-def run(args, native_url, frames):
+def run(args, native_url, frames, *, settings_seeded=None):
 	pace_native_login()
 	port = free_port()
 	trace = args.out.with_suffix(".native-trace.jsonl")
@@ -210,6 +287,7 @@ def run(args, native_url, frames):
 	if idle:
 		env["SLINT_DEBUG_PERFORMANCE"] = "refresh_lazy,console"
 	actions = json.loads(args.action_file.read_text(encoding="utf-8")) if args.action_file else []
+	timeout = args.seconds + 70 if idle else DRIVER_BUDGETS[args.mode]
 	with subprocess.Popen(
 		[str(executable())], cwd=ROOT / "desktop-frontend", env=env,
 		stdin=subprocess.DEVNULL,
@@ -224,24 +302,23 @@ def run(args, native_url, frames):
 				"mode": args.mode, "port": port, "pid": process.pid, "output": str(args.out),
 				"python": sys.executable, "baseUrl": args.base_url, "seconds": args.seconds, "actions": actions,
 			}
-			settings_probe = prepare_user_settings_probe(args.base_url) if args.mode == "settings" else None
-			if settings_probe:
-				config["settingsSeeded"] = settings_probe["seeded"]
+			if settings_seeded is not None:
+				config["settingsSeeded"] = settings_seeded
+			shared_port = os.environ.get("KHITMEE_VERIFY_EDGE_PORT")
+			if shared_port:
+				config.update(edgePort=int(shared_port), edgeJob=os.environ["KHITMEE_VERIFY_EDGE_JOB"])
 			if args.mode == "perf":
+				config["nativeTrace"] = str(trace)
+			if args.mode == "perf" and not shared_port:
 				sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "perf"))
 				from edge_job import EdgeJob
 
 				edge_port = free_port()
 				with tempfile.TemporaryDirectory(prefix="khitmee-edge-perf-", ignore_cleanup_errors=True) as profile:
 					with EdgeJob(profile, edge_port) as edge:
-						config.update(edgePort=edge_port, edgeJob=edge.name, nativeTrace=str(trace))
-						return run_driver(config, timeout=args.seconds + 180)
-			status = run_driver(config, timeout=args.seconds + 180)
-			if settings_probe and args.out.exists():
-				output = json.loads(args.out.read_text(encoding="utf-8"))
-				output["restore"] = restore_user_settings_probe(args.base_url, settings_probe["original"])
-				args.out.write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
-			return status
+						config.update(edgePort=edge_port, edgeJob=edge.name)
+						return run_driver(config, timeout=timeout)
+			return run_driver(config, timeout=timeout)
 		finally:
 			if process.poll() is None:
 				process.kill()

@@ -404,6 +404,10 @@ def run_matrix_subprocess(
 		str(native_exe),
 		"--url",
 		base_url,
+		# The runner's default adds a second workspace and timestamp prefix.
+		# Long crawler scenario names then overflow Windows screenshot paths.
+		"--out",
+		str(workspace / "r"),
 	]
 	secrets = tuple(
 		value

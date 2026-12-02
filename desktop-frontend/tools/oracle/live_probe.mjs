@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { authenticate, chromium, deskRoute, openCaptureRoute, openIdleHome, serializeDeskReads, verifiedStorage } from './desk_session.mjs';
+import { authenticate, connectEdge, deskRoute, openCaptureRoute, openHomeShell, serializeDeskReads, verifiedStorage } from './desk_session.mjs';
 import { invoiceListLink, invoiceRowLink, matchingInvoices, nativeAction, nativeObservation, openNativeHome, webAction, webObservation } from './navigation.mjs';
 import { connectSlint, eventually, requireElement } from './slint_session.mjs';
 import { installWebRouteTiming, nativeRouteTiming, webRouteTiming } from '../perf/route_timing.mjs';
@@ -357,20 +357,18 @@ async function main() {
     }, 'native Desk shell and Sales Invoice rows', 15000);
   }
   const edge = config.edgePort
-    ? await eventually(async () => {
-      const endpoint = `http://127.0.0.1:${config.edgePort}`;
-      const version = await fetch(`${endpoint}/json/version`, { signal: AbortSignal.timeout(1000) }).catch(() => null);
-      return version?.ok ? chromium.connectOverCDP(endpoint, { timeout: 8000 }) : null;
-    }, 'dedicated Edge CDP endpoint', 10000)
-    : await chromium.launch({ channel: process.env.KHITMEE_VERIFY_WEB_BROWSER || 'msedge', headless: true });
+    ? await eventually(() => connectEdge(config.edgePort).catch(() => null), 'dedicated Edge CDP endpoint', 10000)
+    : await connectEdge(undefined, process.env.KHITMEE_VERIFY_WEB_BROWSER);
+  let context;
+  let page;
   try {
-    const context = await edge.newContext({ viewport: { width: 1366, height: 768 }, storageState: verifiedStorage(config.baseUrl) });
+    context = await edge.newContext({ viewport: { width: 1366, height: 768 }, storageState: verifiedStorage(config.baseUrl) });
     await authenticate(context, config.baseUrl);
     await serializeDeskReads(context, config.baseUrl);
     if (config.mode === 'perf') await context.addInitScript(installWebRouteTiming);
-    const page = await context.newPage();
+    page = await context.newPage();
     const route = config.mode === 'idle' ? home : list;
-    const idleReference = config.mode === 'idle' ? await openIdleHome(page, config.baseUrl) : {};
+    const idleReference = config.mode === 'idle' ? await openHomeShell(page, config.baseUrl) : {};
     if (config.mode !== 'idle') await openCaptureRoute(page, config.baseUrl, route);
     if (config.mode === 'perf' || config.mode === 'idle') {
       // The untimed setup respects the bench's Desk pool admission limit.
@@ -393,8 +391,11 @@ async function main() {
     else throw new Error('unknown live probe mode');
     if (config.mode === 'idle') Object.assign(result.web, idleReference);
     await fs.writeFile(config.output, JSON.stringify(result, null, 2) + '\n');
+  } catch (error) {
+    await page?.screenshot({ path: config.output.replace(/\.json$/, '.error.png'), timeout: 3000 }).catch(() => {});
+    throw error;
   } finally {
-    await edge.close();
+    try { await context?.close(); } finally { await edge.close(); }
   }
 }
 

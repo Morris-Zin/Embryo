@@ -8,6 +8,7 @@ and canaries exercise the laws themselves rather than the host machine.
 
 from __future__ import annotations
 
+import atexit
 import copy
 import hashlib
 import http.client
@@ -20,11 +21,15 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 from http.cookiejar import CookieJar
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 from verify.packs.desktop.image import write_rgb_png
+from verify.packs.desktop.strategies import SIZES, THEMES
 from verify.packs.desktop.parity_matrix import (
 	MatrixEvidence,
 	fake_crawler_coverage_payload,
@@ -390,11 +395,16 @@ def _env_file_candidates() -> tuple[Path, ...]:
 
 
 _DEFAULT_DESK_URL = "http://127.0.0.1:18087"
-_SESSION_CACHE: dict[tuple[str, str], str | RuntimeError] = {}
+_DESK_AUTH_BUDGET_S = 40
+_SESSION_CACHE: dict[tuple[str, str], str] = {}
 _LOGIN_SCHEDULE: tempfile.TemporaryDirectory[str] | None = None
-_FIXED_PROBE_CACHE: dict[tuple[str, str, int], dict[str, Any]] = {}
+_FIXED_PROBE_CACHE: dict[tuple[str, Path, str, int, str], dict[str, Any]] = {}
 _PAIR_CAPTURES: dict[tuple[str, Path, CaptureRequest, bool], CapturePair | str] = {}
 _E2E_MATRIX_CACHE: dict[tuple[Any, ...], MatrixEvidence] = {}
+_SHARED_EDGE: tuple[subprocess.Popen, dict[str, str]] | None = None
+_SHARED_EDGE_ERROR: str | None = None
+_ENVIRONMENT_LOCK = Lock()
+_NEXT_NATIVE_START = 0.0
 
 
 def _desk_url(env: dict[str, str]) -> str:
@@ -405,22 +415,33 @@ class _DeskTransportError(RuntimeError):
 	pass
 
 
-def _desk_json(opener, request, *, retry_transport: bool = False):
+def _auth_retry(wait: int, deadline: float) -> None:
+	if time.monotonic() + wait >= deadline:
+		raise RuntimeError(f"web oracle sign-in exceeded its {_DESK_AUTH_BUDGET_S}s authentication budget")
+	time.sleep(wait)
+
+
+def _desk_json(opener, request, *, retry_transport: bool = False, deadline: float | None = None):
+	if deadline is None:
+		deadline = time.monotonic() + _DESK_AUTH_BUDGET_S
 	for backoff in (1, 3, 8, 15, 0):
+		remaining = deadline - time.monotonic()
+		if remaining <= 0:
+			raise RuntimeError(f"web oracle sign-in exceeded its {_DESK_AUTH_BUDGET_S}s authentication budget")
 		try:
-			with opener.open(request, timeout=20) as response:
+			with opener.open(request, timeout=min(20, remaining)) as response:
 				return json.load(response)
 		except urllib.error.HTTPError as exc:
+			exc.close()
 			if exc.code != 429 or not backoff:
 				raise RuntimeError(f"web oracle authentication returned HTTP {exc.code}") from None
 			retry_after = exc.headers.get("Retry-After", "")
-			exc.close()
 			wait = max(backoff, min(int(retry_after), 30)) if retry_after.isdecimal() else backoff
-			time.sleep(wait)
+			_auth_retry(wait, deadline)
 			continue
 		except (OSError, http.client.HTTPException):
 			if retry_transport and backoff:
-				time.sleep(backoff)
+				_auth_retry(backoff, deadline)
 				continue
 			raise _DeskTransportError("web oracle authentication transport timed out or disconnected") from None
 		except ValueError:
@@ -431,17 +452,14 @@ def _desk_storage(base_url: str, username: str, password: str) -> str:
 	"""Mint and verify one session per worker, then export its in-memory browser state."""
 	key = (base_url, username)
 	if key not in _SESSION_CACHE:
-		try:
-			_SESSION_CACHE[key] = _login_storage(base_url, username, password)
-		except RuntimeError as exc:
-			_SESSION_CACHE[key] = exc
-	result = _SESSION_CACHE[key]
-	if isinstance(result, RuntimeError):
-		raise RuntimeError(str(result))
-	return result
+		# A later law may run after bench admission recovers. Reuse only a
+		# verified session, so one failed login cannot poison the whole worker.
+		_SESSION_CACHE[key] = _login_storage(base_url, username, password)
+	return _SESSION_CACHE[key]
 
 
 def _login_storage(base_url: str, username: str, password: str) -> str:
+	deadline = time.monotonic() + _DESK_AUTH_BUDGET_S
 	jar = CookieJar()
 	opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
 	body = urllib.parse.urlencode({"usr": username, "pwd": password}).encode("utf-8")
@@ -451,7 +469,7 @@ def _login_storage(base_url: str, username: str, password: str) -> str:
 	)
 	for backoff in (3, 8, 0):
 		try:
-			_desk_json(opener, request)
+			_desk_json(opener, request, deadline=deadline)
 			break
 		except _DeskTransportError:
 			# If the response headers already established the session, verify it ahead
@@ -460,10 +478,12 @@ def _login_storage(base_url: str, username: str, password: str) -> str:
 				break
 			if not backoff:
 				raise
-			time.sleep(backoff)
+			_auth_retry(backoff, deadline)
 	if not any(cookie.name == "sid" and cookie.value not in {"", "Guest"} for cookie in jar):
 		raise RuntimeError("web oracle login did not establish a sid cookie")
-	identity = _desk_json(opener, f"{base_url}/api/method/frappe.auth.get_logged_user", retry_transport=True)
+	identity = _desk_json(
+		opener, f"{base_url}/api/method/frappe.auth.get_logged_user", retry_transport=True, deadline=deadline,
+	)
 	if not isinstance(identity, dict) or str(identity.get("message", "")).casefold() != username.casefold():
 		raise RuntimeError("web oracle did not authenticate the configured user")
 	cookies = [
@@ -511,6 +531,59 @@ def _oracle_env(*, include_session: bool = False, auth_error_path: Path | None =
 					auth_error_path.write_text(str(exc) + "\n", encoding="utf-8")
 				raise
 	return env
+
+
+def _write_timing(path: Path, phase: str, started: float) -> None:
+	with path.open("a", encoding="utf-8") as log:
+		log.write(json.dumps({"phase": phase, "seconds": round(time.monotonic() - started, 3)}) + "\n")
+
+
+def _close_edge(process: subprocess.Popen) -> None:
+	process.stdin.close()
+	try:
+		process.wait(timeout=5)
+	except subprocess.TimeoutExpired:
+		process.kill()
+		process.wait()
+
+
+def _shared_edge(out_dir: Path) -> dict[str, str]:
+	global _SHARED_EDGE, _SHARED_EDGE_ERROR
+	if _SHARED_EDGE_ERROR is not None:
+		raise RuntimeError(_SHARED_EDGE_ERROR)
+	if _SHARED_EDGE is not None:
+		process, connection = _SHARED_EDGE
+		if process.poll() is not None:
+			raise RuntimeError("the run's dedicated Edge session exited")
+		return connection
+	ready = out_dir / "edge-ready.json"
+	started = time.monotonic()
+	with (out_dir / "edge.stderr.log").open("wb") as log:
+		process = subprocess.Popen(
+			[sys.executable, str(ORACLE_DIR / "edge_session.py"), str(ready)],
+			cwd=REPO_ROOT, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log,
+		)
+	try:
+		deadline = started + 15
+		while not ready.is_file() and process.poll() is None and time.monotonic() < deadline:
+			time.sleep(0.1)
+		if not ready.is_file():
+			raise RuntimeError("dedicated Edge launch failed or timed out (see edge.stderr.log)")
+		payload = json.loads(ready.read_text(encoding="utf-8"))
+		connection = {
+			"KHITMEE_VERIFY_EDGE_PORT": str(payload["port"]),
+			"KHITMEE_VERIFY_EDGE_JOB": payload["job"],
+			"KHITMEE_VERIFY_EDGE_LOCK": str(out_dir / "edge-capture.lock"),
+		}
+	except (RuntimeError, OSError, ValueError, KeyError) as exc:
+		_close_edge(process)
+		_SHARED_EDGE_ERROR = str(exc)
+		raise RuntimeError(_SHARED_EDGE_ERROR) from None
+	finally:
+		_write_timing(out_dir / "timings.jsonl", "edge-launch", started)
+	atexit.register(_close_edge, process)
+	_SHARED_EDGE = process, connection
+	return connection
 
 
 class WebDeskWorld:
@@ -571,10 +644,10 @@ def _path_state(path: Path) -> tuple[Any, ...]:
 	return (str(path), stat.st_mtime_ns, stat.st_size)
 
 
-def _e2e_matrix_cache_key(base_url: str, executable: Path) -> tuple[Any, ...]:
-	credentials = _first_existing_env_file()
-	if credentials is None:
-		raise RuntimeError("no khitmee.env credential file is available for the E2E matrix")
+@cache
+def _e2e_matrix_cache_key(base_url: str, executable: Path, credentials: Path) -> tuple[Any, ...]:
+	# Pin the staged experiment in this worker. Crawler coverage and E2E parity
+	# must use the same matrix, including when Hypothesis confirms a failure.
 	frontend = REPO_ROOT / "desktop-frontend"
 	input_digest = tree_input_digest(
 		frontend / "e2e",
@@ -598,7 +671,50 @@ class LiveDesktopPairWorld:
 	def snapshot(self) -> dict[str, Any]:
 		return {"web": self.web.snapshot(), "native": self.native.snapshot()}
 
+	def _capture_environment(self, output: Path, *, scheduled_launch: bool) -> dict[str, str]:
+		global _NEXT_NATIVE_START
+		started = time.monotonic()
+		with _ENVIRONMENT_LOCK:
+			try:
+				env = _oracle_env(include_session=True, auth_error_path=output.with_suffix(".error.txt"))
+			finally:
+				_write_timing(self.out_dir / "timings.jsonl", "desk-session", started)
+			if not (env.get("KHITMEE_VERIFY_EDGE_STORAGE") or env.get("KHITMEE_VERIFY_SID")):
+				raise RuntimeError("live desktop verification requires authenticated Desk credentials")
+			env.update(_shared_edge(self.out_dir))
+			if scheduled_launch and "KHITMEE_VERIFY_NATIVE_LOGIN_CLOCK" in env:
+				stamp = max(time.monotonic(), _NEXT_NATIVE_START)
+				_NEXT_NATIVE_START = stamp + 5.1
+				env["KHITMEE_VERIFY_NATIVE_START_AT"] = str(stamp)
+			return env
+
+	def _run_oracle(self, command: list[str], output: Path, phase: str, timeout: int, *, scheduled_launch=False):
+		started = time.monotonic()
+		try:
+			env = self._capture_environment(output, scheduled_launch=scheduled_launch)
+			return subprocess.run(
+				command, cwd=REPO_ROOT, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+				text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False,
+			)
+		except subprocess.TimeoutExpired:
+			raise RuntimeError(f"{phase} exceeded its {timeout}s capture budget") from None
+		finally:
+			_write_timing(self.out_dir / "timings.jsonl", phase, started)
+
 	def visual_capture_pair(self, request: CaptureRequest) -> CapturePair:
+		key = (self.web.base_url, self.native.executable, request, False)
+		if key not in _PAIR_CAPTURES and (request.width, request.height) in SIZES and request.theme in THEMES:
+			# Isolated native processes can overlap their readiness and capture.
+			# Keep report queries serial on the shared ERPNext pool.
+			variants = [CaptureRequest(request.route, width, height, theme)
+				for width, height in SIZES for theme in THEMES]
+			with ThreadPoolExecutor(max_workers=1 if request.route.kind == "report" else 2) as pool:
+				jobs = [pool.submit(self._cached_capture, variant, data_parity=False) for variant in variants]
+				for job in jobs:
+					try:
+						job.result()
+					except RuntimeError:
+						pass  # Each failed observation is returned when the law checks that cell.
 		return self._cached_capture(request, data_parity=False)
 
 	def data_capture_pair(self, request: CaptureRequest) -> CapturePair:
@@ -650,17 +766,9 @@ class LiveDesktopPairWorld:
 		]
 		if data_parity:
 			command.append("--data-parity")
-		env = _oracle_env(include_session=True, auth_error_path=output.with_suffix(".error.txt"))
-		completed = subprocess.run(
-			command,
-			cwd=REPO_ROOT,
-			env=env,
-			stdin=subprocess.DEVNULL,
-			capture_output=True,
-			text=True,
-			timeout=180 if request.route.kind == "report" else 90,
-			check=False,
-		)
+		phase = "data-parity" if data_parity else "visual-capture"
+		timeout = 185 if data_parity else 165 if request.route.kind in {"form", "report"} else 125
+		completed = self._run_oracle(command, output, phase, timeout, scheduled_launch=not data_parity)
 		if completed.returncode != 0:
 			detail = (completed.stderr or completed.stdout).strip().splitlines()
 			message = f"desktop oracle capture failed: {detail[-1] if detail else 'no output'}"
@@ -684,11 +792,13 @@ class LiveDesktopPairWorld:
 			action_file = output.with_suffix(".actions.json")
 			action_file.write_text(json.dumps(actions), encoding="utf-8")
 			command.extend(("--action-file", str(action_file)))
-		env = _oracle_env(include_session=True, auth_error_path=output.with_suffix(".error.txt"))
-		completed = subprocess.run(
-			command, cwd=REPO_ROOT, env=env, stdin=subprocess.DEVNULL,
-			capture_output=True, text=True, timeout=seconds + 190 + (80 if mode == "perf" else 0), check=False,
-		)
+		timeout = {"settings": 170, "navigation": 135, "perf": 260, "idle": seconds + 85}[mode]
+		try:
+			completed = self._run_oracle(command, output, mode, timeout)
+		except RuntimeError as exc:
+			error = {"error": str(exc)}
+			output.write_text(json.dumps(error), encoding="utf-8")
+			return error
 		if completed.returncode != 0:
 			detail = (completed.stderr or completed.stdout).strip().splitlines()
 			error = {"error": f"{mode} probe failed: {detail[-1] if detail else 'no output'}"}
@@ -707,19 +817,23 @@ class LiveDesktopPairWorld:
 				runner_errors=("no khitmee.env credential file is available for the E2E matrix",),
 			)
 		try:
-			key = _e2e_matrix_cache_key(self.web.base_url, self.native.executable)
+			key = _e2e_matrix_cache_key(self.web.base_url, self.native.executable, credentials)
 		except Exception as exc:
 			detail = " ".join(str(exc).splitlines())
 			return MatrixEvidence(None, None, runner_errors=(f"cannot fingerprint E2E matrix inputs: {detail}",))
 		if key not in _E2E_MATRIX_CACHE:
-			_E2E_MATRIX_CACHE[key] = run_matrix_subprocess(
-				REPO_ROOT / "desktop-frontend",
-				credentials=credentials,
-				native_exe=self.native.executable,
-				base_url=self.web.base_url,
-				artifact_root=self.out_dir,
-				env=_oracle_env(),
-			)
+			started = time.monotonic()
+			try:
+				_E2E_MATRIX_CACHE[key] = run_matrix_subprocess(
+					REPO_ROOT / "desktop-frontend",
+					credentials=credentials,
+					native_exe=self.native.executable,
+					base_url=self.web.base_url,
+					artifact_root=self.out_dir,
+					env=_oracle_env() | {"KHITMEE_ALLOW_MULTIPLE_INSTANCES": "1"},
+				)
+			finally:
+				_write_timing(self.out_dir / "timings.jsonl", "e2e-matrix", started)
 		return _E2E_MATRIX_CACHE[key]
 
 	def crawler_coverage_payload(self) -> dict[str, Any]:
@@ -736,7 +850,7 @@ class LiveDesktopPairWorld:
 		return payload
 
 	def navigation_probe(self, actions) -> dict[str, Any]:
-		return self._live_probe("navigation", actions=actions)
+		return self._fixed_probe("navigation", 60, actions=actions)
 
 	def perf_probe(self) -> dict[str, Any]:
 		return self._fixed_probe("perf", 60)
@@ -754,12 +868,12 @@ class LiveDesktopPairWorld:
 		result = probe.get("a11y")
 		return result if isinstance(result, dict) else {"error": "combined settings/a11y probe omitted accessibility evidence"}
 
-	def _fixed_probe(self, mode: str, seconds: int) -> dict[str, Any]:
+	def _fixed_probe(self, mode: str, seconds: int, *, actions=()) -> dict[str, Any]:
 		# The launcher creates a new worker for each verdict. Hypothesis confirms failures
 		# inside that worker, so reuse the same fixed experiment for those replays.
-		key = (self.web.base_url, mode, seconds)
+		key = (self.web.base_url, self.native.executable, mode, seconds, json.dumps(actions, sort_keys=True))
 		if key not in _FIXED_PROBE_CACHE:
-			_FIXED_PROBE_CACHE[key] = self._live_probe(mode, seconds=seconds)
+			_FIXED_PROBE_CACHE[key] = self._live_probe(mode, seconds=seconds, actions=actions)
 		return _FIXED_PROBE_CACHE[key]
 
 

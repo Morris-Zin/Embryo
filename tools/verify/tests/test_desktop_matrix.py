@@ -28,6 +28,7 @@ from verify.packs.desktop.parity_matrix import (
 	crawler_entries,
 	evaluate_matrix_payload,
 	fake_matrix_evidence,
+	run_matrix_subprocess,
 )
 from verify.packs.desktop.worlds import (
 	FakeCrawlerCoverageGapWorld,
@@ -179,16 +180,32 @@ class DesktopLiveMatrixWiringTests(unittest.TestCase):
 			with (
 				mock.patch.dict(os.environ, environment, clear=True),
 				mock.patch("verify.packs.desktop.worlds._E2E_MATRIX_CACHE", {}),
+				mock.patch("verify.packs.desktop.worlds.tree_input_digest", return_value="matrix-inputs") as fingerprint,
 				mock.patch("verify.packs.desktop.worlds.run_matrix_subprocess", return_value=fake) as runner,
 			):
-				world = LiveDesktopPairWorld()
-				first = world.e2e_matrix_evidence()
-				second = world.e2e_matrix_evidence()
+				first = LiveDesktopPairWorld().e2e_matrix_evidence()
+				second = LiveDesktopPairWorld().e2e_matrix_evidence()
 		self.assertIs(first, fake)
 		self.assertIs(second, fake)
+		fingerprint.assert_called_once()
 		runner.assert_called_once()
 		self.assertEqual(runner.call_args.kwargs["credentials"], env_file)
 		self.assertEqual(runner.call_args.kwargs["base_url"], "http://127.0.0.1:18086")
+
+	def test_matrix_screenshot_root_is_outside_the_staged_tree(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			module = "verify.packs.desktop.parity_matrix"
+			with (
+				mock.patch(f"{module}.stage_e2e_workspace", side_effect=lambda _, dest: dest / "desktop-frontend/e2e"),
+				mock.patch(f"{module}.subprocess.run", return_value=mock.Mock(returncode=2, stdout="", stderr="")) as run,
+			):
+				run_matrix_subprocess(
+					root, credentials=root / "credentials", native_exe=root / "native.exe",
+					base_url="http://127.0.0.1:18087", artifact_root=root,
+				)
+			command = run.call_args.args[0]
+			self.assertEqual(Path(command[command.index("--out") + 1]), run.call_args.kwargs["cwd"] / "r")
 
 	def test_live_matrix_without_credentials_fails_closed(self):
 		with tempfile.TemporaryDirectory() as directory:
