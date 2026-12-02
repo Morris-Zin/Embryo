@@ -296,6 +296,13 @@ kbd {
 	table-layout: fixed;
 }
 
+/* Chromium's computed border widths reveal its layout scale without painting a box. */
+.lines-table::before {
+	content: none;
+	border-inline-style: solid;
+	border-inline-width: 1px .5px;
+}
+
 .lines-table th:nth-child(1) { inline-size: 27%; }
 .lines-table th:nth-child(2) { inline-size: 29%; }
 .lines-table th:nth-child(3) { inline-size: 7%; }
