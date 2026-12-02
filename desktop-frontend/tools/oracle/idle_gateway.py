@@ -1,0 +1,88 @@
+"""Observe native ERP request paths during a local HTTP idle probe."""
+
+import http.client
+import json
+import threading
+import time
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+HOP_HEADERS = frozenset({
+	"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
+	"transfer-encoding", "upgrade", "host", "content-length",
+})
+NOTIFICATIONS = "/api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs"
+RUN_REPORT = "/api/method/frappe.desk.query_report.run"
+
+
+@contextmanager
+def observe_erp_requests(base_url, *, report_filters=None):
+	upstream = urlsplit(base_url)
+	if upstream.scheme != "http" or upstream.hostname not in {"127.0.0.1", "localhost"} or upstream.path:
+		raise ValueError("native idle observer requires a local HTTP Desk endpoint")
+	requests = []
+	report_ran = threading.Event()
+	lock = threading.Lock()
+
+	class Gateway(BaseHTTPRequestHandler):
+		def log_message(self, *_):
+			pass
+
+		def forward(self):
+			path = urlsplit(self.path).path
+			if not path.startswith("/") or self.path.startswith("//"):
+				self.send_error(400)
+				return
+			with lock:
+				requests.append((time.perf_counter(), path))
+			timeout = 55 if report_filters and path == RUN_REPORT else 15
+			connection = http.client.HTTPConnection(upstream.hostname, upstream.port, timeout=timeout)
+			try:
+				length = int(self.headers.get("Content-Length", 0))
+				body = self.rfile.read(length) if length else None
+				headers = {key: value for key, value in self.headers.items() if key.lower() not in HOP_HEADERS}
+				connection.request(self.command, self.path, body=body, headers=headers)
+				result = connection.getresponse()
+				data = result.read()
+				if report_filters and path == RUN_REPORT and 200 <= result.status < 300:
+					try:
+						payload = json.loads(body or b"{}")
+						filters = payload["filters"]
+						if payload["report_name"] == "General Ledger" and all(
+							filters.get(key) == value for key, value in report_filters.items()
+						):
+							report_ran.set()
+					except (AttributeError, KeyError, TypeError, ValueError):
+						pass
+				self.send_response_only(result.status)
+				for key, value in result.getheaders():
+					if key.lower() not in HOP_HEADERS:
+						self.send_header(key, value)
+				self.send_header("Content-Length", str(len(data)))
+				self.end_headers()
+				self.wfile.write(data)
+			except (OSError, http.client.HTTPException):
+				self.close_connection = True
+			finally:
+				connection.close()
+
+		do_GET = do_POST = do_HEAD = do_PUT = do_DELETE = forward
+
+	def observed(start, end):
+		with lock:
+			if not any(t < start and path.startswith("/api/") for t, path in requests):
+				return None
+			return sorted({
+				"notification-poll" if path == NOTIFICATIONS else path
+				for t, path in requests if start <= t <= end
+			})
+
+	with ThreadingHTTPServer(("127.0.0.1", 0), Gateway) as gateway:
+		worker = threading.Thread(target=gateway.serve_forever, daemon=True)
+		worker.start()
+		try:
+			yield f"http://127.0.0.1:{gateway.server_port}", report_ran.wait if report_filters else observed
+		finally:
+			gateway.shutdown()
+			worker.join()

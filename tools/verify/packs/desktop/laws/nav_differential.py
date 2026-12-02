@@ -8,30 +8,26 @@ from verify.kernel.registry import Registry
 from verify.packs.desktop import strategies
 
 REQUIRED_CLASSES = frozenset(
-	{"nav:sidebar", "nav:row", "nav:breadcrumb", "nav:back", "nav:forward", "nav:key"}
+	{"nav:sidebar", "nav:row", "nav:breadcrumb", "nav:back", "nav:forward", "nav:key", "nav:link"}
 )
+
+
+def _check_observation(ctx: LawContext, pair: dict, label: str) -> None:
+	for field in ("route", "title", "breadcrumb", "selected"):
+		ctx.check_equal(pair["native"][field], pair["web"][field], f"{label}: {field} differs")
 
 
 def nav_differential(ctx: LawContext) -> None:
 	sequence = ctx.draw(strategies.nav_sequences())
-	capabilities = ctx.world.navigation_capabilities()
-	if not capabilities:
-		return
-	web, native = ctx.world.observe_navigation_pair()
-	ctx.check_equal(native.route, web.route, "initial navigation route differs")
-	ctx.check_equal(native.title, web.title, "initial navigation title differs")
-	ctx.check_equal(native.breadcrumb, web.breadcrumb, "initial navigation breadcrumb differs")
-	for index, action in enumerate(sequence):
-		op = str(action.get("op", ""))
-		if op not in capabilities:
-			# Deliberately omit coverage for unsupported automation. With required
-			# coverage classes the kernel reports VACUOUS rather than a false pass.
-			continue
-		web, native = ctx.world.perform_navigation_pair(action)
-		ctx.check_equal(native.route, web.route, f"step {index} {op}: route differs")
-		ctx.check_equal(native.title, web.title, f"step {index} {op}: title differs")
-		ctx.check_equal(native.breadcrumb, web.breadcrumb, f"step {index} {op}: breadcrumb differs")
+	probe = ctx.world.navigation_probe(sequence)
+	ctx.check("initial" in probe, probe.get("error", "navigation probe omitted initial state"))
+	_check_observation(ctx, probe["initial"], "initial navigation")
+	for index, (action, pair) in enumerate(zip(sequence, probe["steps"], strict=False)):
+		op = action["op"]
+		_check_observation(ctx, pair, f"step {index} {op}")
 		ctx.cover(f"nav:{op}")
+	ctx.check("error" not in probe, probe.get("error", ""))
+	ctx.check(len(probe["steps"]) == len(sequence), "navigation probe omitted one or more actions")
 
 
 def register(registry: Registry) -> None:

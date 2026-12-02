@@ -4,6 +4,36 @@
   "base_branch": "feat/desktop-polish",
   "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
   "check_timings": {
+    "shard:shard_e2e": [
+      {
+        "at": "2026-12-02T06:13:24Z",
+        "head_sha": "f9e5a96ff61716adf63c8ab67e27c7ae9c4e5dc2",
+        "passed": true,
+        "steps": {
+          "shard_e2e #1: python -m unittest discover -s desktop-frontend/e2e -p \"test_*.py\"": 0.34
+        }
+      }
+    ],
+    "shard:shard_grids": [
+      {
+        "at": "2026-12-02T06:14:23Z",
+        "head_sha": "756eabc4cdc371865bf1a7b0eabd7be594596296",
+        "passed": true,
+        "steps": {
+          "shard_grids #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 4.642
+        }
+      }
+    ],
+    "shard:shard_lifecycle": [
+      {
+        "at": "2026-12-02T06:23:30Z",
+        "head_sha": "f958d4e6a0513a68dcf305103039bd01dac7bf2d",
+        "passed": true,
+        "steps": {
+          "shard_lifecycle #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 337.165
+        }
+      }
+    ],
     "shard:shard_nav": [
       {
         "at": "2026-12-02T05:32:56Z",
@@ -29,6 +59,26 @@
           "shard_nav #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 257.337
         }
       }
+    ],
+    "shard:shard_services": [
+      {
+        "at": "2026-12-02T06:12:02Z",
+        "head_sha": "b8fe0652c319070ed77b7e212dfae59b03c9e91e",
+        "passed": true,
+        "steps": {
+          "shard_services #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 29.076
+        }
+      }
+    ],
+    "shard:shard_verify": [
+      {
+        "at": "2026-12-02T06:47:56Z",
+        "head_sha": "45c580688c33bbf0a31e24611d7bf6d7f63179f6",
+        "passed": true,
+        "steps": {
+          "shard_verify #1: python -m unittest_parallel -s tools/verify -t tools -p \"test_*.py\" --level test -j 4 -q && python -m ruff check --config apps/khitmee_ops/pyproject.toml tools/verify": 25.287
+        }
+      }
     ]
   },
   "contract_revision": 4,
@@ -36,14 +86,34 @@
   "created_at": "2026-12-02T04:30:48Z",
   "dead_ends": [],
   "findings": {
+    "cold_start_first_launch": {
+      "evidence": "PR #82 perf table",
+      "finding_id": "cold_start_first_launch",
+      "opened_at": "2026-12-02T06:23:51Z",
+      "severity": "P2",
+      "source": "incident",
+      "status": "open",
+      "summary": "First launch after install takes 908 ms to first window (750 ms before #82); warm median 73 ms. Budget: cold start to shell <= 400 ms."
+    },
     "form_header_overlap": {
       "evidence": "Owner report 2026-12-02 (screenshot), code inspection",
       "finding_id": "form_header_overlap",
+      "fix_summary": "PR #83 (756eabc4): header uses layouts; zero overlap at 1024/1366/1920; clean form shows status not Not Saved; header SSIM 0.9831 vs 0.97 Edge threshold at 1366x768",
       "opened_at": "2026-12-02T04:46:33Z",
+      "resolved_at": "2026-12-02T06:14:53Z",
+      "severity": "P1",
+      "source": "incident",
+      "status": "fixed_pending_review",
+      "summary": "Form header 'Not Saved' pill overlaps the prev/next buttons, and 'Not Saved' shows on a freshly opened unchanged document"
+    },
+    "form_sidebar_actions_missing": {
+      "evidence": "PR #84 e2e report",
+      "finding_id": "form_sidebar_actions_missing",
+      "opened_at": "2026-12-02T06:13:44Z",
       "severity": "P1",
       "source": "incident",
       "status": "open",
-      "summary": "Form header 'Not Saved' pill overlaps the prev/next buttons, and 'Not Saved' shows on a freshly opened unchanged document"
+      "summary": "E2E form_tag/form_comment/form_assign: native form sidebar shows Tags/Assign as plain text with no Add Tag / Assign buttons and no comment Delete; web has these controls."
     },
     "form_write_silent": {
       "evidence": "Owner report 2026-12-02 (screenshot), code inspection",
@@ -53,6 +123,33 @@
       "source": "incident",
       "status": "open",
       "summary": "Form Save/tags/comments do nothing visible: failures are written to status_text which the Desk shell never shows, Save returns early when frappe_current_document_payload is None, and the native client uses frappe.client.save instead of the web's frappe.desk.form.save.savedocs"
+    },
+    "lifecycle_route_fidelity": {
+      "evidence": "PR #82 review threads",
+      "finding_id": "lifecycle_route_fidelity",
+      "opened_at": "2026-12-02T06:23:50Z",
+      "severity": "P2",
+      "source": "review",
+      "status": "open",
+      "summary": "Review #82: forwarded/restored routes lose fidelity: slug title-casing breaks acronym DocTypes (GL Entry -> Gl Entry), /new intent lost (Form not NewForm), khitmee-sales/stock-transfer/print routes ignored by the running instance, print-format and Kanban board discarded; Settings theme change not synced with WorkspaceController::dark_mode."
+    },
+    "list_open_blank_form": {
+      "evidence": "PR #84 e2e report local-release-2850fcb2",
+      "finding_id": "list_open_blank_form",
+      "opened_at": "2026-12-02T06:13:43Z",
+      "severity": "P1",
+      "source": "incident",
+      "status": "open",
+      "summary": "E2E list_open_back: clicking a Sales Invoice list row on native opens a blank form showing 'Pick a document' instead of the document (web opens the form)."
+    },
+    "session_not_persisted": {
+      "evidence": "PR #82 review threads (codex-connector) on app_state/session.rs, desktop_ui.rs, main.rs",
+      "finding_id": "session_not_persisted",
+      "opened_at": "2026-12-02T06:23:50Z",
+      "severity": "P1",
+      "source": "review",
+      "status": "open",
+      "summary": "Review #82: stay-signed-in does not work end to end: save_stored_session/login_and_capture_session have no production callers (start_login_async still uses login_with_session), and a validated stored SID still shows the password screen instead of attaching the client and opening the restored route; route also lost across interactive sign-in and through automatic login for named workspaces."
     },
     "sidebar_noswitch": {
       "evidence": "Owner report 2026-12-02 (screenshot), code inspection",
@@ -205,6 +302,160 @@
         "warning_count": 0
       },
       "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T06:11:10Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_services",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T06:11:13Z",
+      "check_name": "verify-untampered",
+      "event": "check-failed",
+      "head_sha": "b8fe0652c319070ed77b7e212dfae59b03c9e91e",
+      "shard": "shard_services",
+      "signature": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-erp/src/user_settings.rs",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T06:12:02Z",
+      "code_tree_sha256": "3759d8ed9d7cd56fc2673be16dfe954aa2ab4e4b6d403ef82dc8785a517d5687",
+      "event": "shard-passed",
+      "shard": "shard_services",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T06:13:15Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_e2e",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T06:13:24Z",
+      "code_tree_sha256": "21cf8ec8e2517f4349528d406b362988b00ee2a7eb807b9f2d926e30635d5c1d",
+      "event": "shard-passed",
+      "shard": "shard_e2e",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T06:13:43Z",
+      "event": "record-finding",
+      "finding_id": "list_open_blank_form",
+      "fixed_by": null,
+      "source": "incident",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T06:13:44Z",
+      "event": "record-finding",
+      "finding_id": "form_sidebar_actions_missing",
+      "fixed_by": null,
+      "source": "incident",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T06:14:12Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_grids",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T06:14:24Z",
+      "code_tree_sha256": "218656e95f6ea4744750bbbc81ff26989749f13807f2835676194831b7780750",
+      "event": "shard-passed",
+      "shard": "shard_grids",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T06:14:53Z",
+      "event": "resolve-finding",
+      "finding_id": "form_header_overlap"
+    },
+    {
+      "at": "2026-12-02T06:17:44Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_lifecycle",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T06:23:30Z",
+      "code_tree_sha256": "7b988fdd02e9eef1ff471076d50377860d72a3494a67ff2a6c73fff5990b478b",
+      "event": "shard-passed",
+      "shard": "shard_lifecycle",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T06:23:50Z",
+      "event": "record-finding",
+      "finding_id": "session_not_persisted",
+      "fixed_by": null,
+      "source": "review",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T06:23:50Z",
+      "event": "record-finding",
+      "finding_id": "lifecycle_route_fidelity",
+      "fixed_by": null,
+      "source": "review",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T06:23:51Z",
+      "event": "record-finding",
+      "finding_id": "cold_start_first_launch",
+      "fixed_by": null,
+      "source": "incident",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T06:47:25Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_verify",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T06:47:57Z",
+      "code_tree_sha256": "b2a06426ee6bc8ef64bd77b9931bcf4f02bcaa88de19c77a4915c2103daaed16",
+      "event": "shard-passed",
+      "shard": "shard_verify",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
     }
   ],
   "issue_number": 64,
@@ -264,14 +515,26 @@
         "python -m unittest discover -s desktop-frontend/e2e -p \"test_*.py\""
       ],
       "goal": "",
-      "has_passed_individually": false,
-      "last_green_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-      "passed_code_tree_sha256": null,
+      "has_passed_individually": true,
+      "last_green_sha": "f9e5a96ff61716adf63c8ab67e27c7ae9c4e5dc2",
+      "passed_code_tree_sha256": "21cf8ec8e2517f4349528d406b362988b00ee2a7eb807b9f2d926e30635d5c1d",
+      "passed_tooling": {
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "fast_check_ran": false,
+        "policy_shas": {},
+        "sha256": "9282aed938d3d24a5dd76fbd9e3a908004e3f410827bac9634fa9491a124fcff",
+        "static_lint": {
+          "base_counts": {},
+          "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+          "head_counts": {},
+          "warning_count": 0
+        }
+      },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "locked",
+      "status": "passed",
       "worker_strikes": 0,
-      "worktree_path": null
+      "worktree_path": "C:/Users/User/.t3/worktrees/Khitmee-ERPNext/t3-0c5f22d4-f003909a00c755b5"
     },
     "shard_grids": {
       "allowed_paths": [
@@ -294,14 +557,26 @@
         "python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked"
       ],
       "goal": "",
-      "has_passed_individually": false,
-      "last_green_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-      "passed_code_tree_sha256": null,
+      "has_passed_individually": true,
+      "last_green_sha": "756eabc4cdc371865bf1a7b0eabd7be594596296",
+      "passed_code_tree_sha256": "218656e95f6ea4744750bbbc81ff26989749f13807f2835676194831b7780750",
+      "passed_tooling": {
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "fast_check_ran": false,
+        "policy_shas": {},
+        "sha256": "9282aed938d3d24a5dd76fbd9e3a908004e3f410827bac9634fa9491a124fcff",
+        "static_lint": {
+          "base_counts": {},
+          "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+          "head_counts": {},
+          "warning_count": 0
+        }
+      },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "locked",
+      "status": "passed",
       "worker_strikes": 0,
-      "worktree_path": null
+      "worktree_path": "C:/Users/User/.t3/worktrees/Khitmee-ERPNext/t3-42301492-8ffd29f450903ec7"
     },
     "shard_lifecycle": {
       "allowed_paths": [
@@ -317,14 +592,26 @@
         "python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked"
       ],
       "goal": "",
-      "has_passed_individually": false,
-      "last_green_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-      "passed_code_tree_sha256": null,
+      "has_passed_individually": true,
+      "last_green_sha": "f958d4e6a0513a68dcf305103039bd01dac7bf2d",
+      "passed_code_tree_sha256": "7b988fdd02e9eef1ff471076d50377860d72a3494a67ff2a6c73fff5990b478b",
+      "passed_tooling": {
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "fast_check_ran": false,
+        "policy_shas": {},
+        "sha256": "9282aed938d3d24a5dd76fbd9e3a908004e3f410827bac9634fa9491a124fcff",
+        "static_lint": {
+          "base_counts": {},
+          "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+          "head_counts": {},
+          "warning_count": 0
+        }
+      },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "locked",
+      "status": "passed",
       "worker_strikes": 0,
-      "worktree_path": null
+      "worktree_path": "C:/Users/User/.t3/worktrees/Khitmee-ERPNext/t3-c7e13aa3-a6385c295f251065"
     },
     "shard_nav": {
       "allowed_paths": [
@@ -401,14 +688,26 @@
         "python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked"
       ],
       "goal": "",
-      "has_passed_individually": false,
-      "last_green_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-      "passed_code_tree_sha256": null,
+      "has_passed_individually": true,
+      "last_green_sha": "b8fe0652c319070ed77b7e212dfae59b03c9e91e",
+      "passed_code_tree_sha256": "3759d8ed9d7cd56fc2673be16dfe954aa2ab4e4b6d403ef82dc8785a517d5687",
+      "passed_tooling": {
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "fast_check_ran": false,
+        "policy_shas": {},
+        "sha256": "9282aed938d3d24a5dd76fbd9e3a908004e3f410827bac9634fa9491a124fcff",
+        "static_lint": {
+          "base_counts": {},
+          "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+          "head_counts": {},
+          "warning_count": 0
+        }
+      },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "locked",
+      "status": "passed",
       "worker_strikes": 0,
-      "worktree_path": null
+      "worktree_path": "C:/Users/User/.t3/worktrees/Khitmee-ERPNext/t3-56b53dd3-aad89d1ea55f715a"
     },
     "shard_verify": {
       "allowed_paths": [
@@ -424,13 +723,26 @@
         "python -m unittest_parallel -s tools/verify -t tools -p \"test_*.py\" --level test -j 4 -q && python -m ruff check --config apps/khitmee_ops/pyproject.toml tools/verify"
       ],
       "goal": "",
-      "has_passed_individually": false,
-      "last_green_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-      "passed_code_tree_sha256": null,
+      "has_passed_individually": true,
+      "last_green_sha": "45c580688c33bbf0a31e24611d7bf6d7f63179f6",
+      "passed_code_tree_sha256": "b2a06426ee6bc8ef64bd77b9931bcf4f02bcaa88de19c77a4915c2103daaed16",
+      "passed_tooling": {
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "fast_check_ran": false,
+        "policy_shas": {},
+        "sha256": "9282aed938d3d24a5dd76fbd9e3a908004e3f410827bac9634fa9491a124fcff",
+        "static_lint": {
+          "base_counts": {},
+          "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+          "head_counts": {},
+          "warning_count": 0
+        }
+      },
       "pending_dead_end_sig": null,
-      "status": "locked",
+      "retry_scope": null,
+      "status": "passed",
       "worker_strikes": 0,
-      "worktree_path": null
+      "worktree_path": "C:/Users/User/.t3/worktrees/Khitmee-ERPNext/t3-28cda98c-158f913584a47870"
     },
     "shard_views": {
       "allowed_paths": [
@@ -455,8 +767,119 @@
   },
   "status": "in_progress",
   "total_attempts": 0,
-  "updated_at": "2026-12-02T05:38:52Z",
+  "updated_at": "2026-12-02T06:47:57Z",
   "verification": {
+    "shard:shard_e2e": {
+      "decisions": {
+        "shard_e2e": {
+          "failures": [
+            {
+              "detail": "snapshot lacks the trusted tooling digest",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-tooling-digest"
+            },
+            {
+              "detail": "no shard completion evidence is present for 'shard_e2e'",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-evidence"
+            },
+            {
+              "detail": "required check 'shard_e2e:0:7dc5e5c72951a08e4f65aa257f046d7a96b847c9320369c6e33e12e343b0e28b' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            },
+            {
+              "detail": "required check 'shard_e2e:1:8f68eeee51f1c7381693a697a52593b9ad9c46678a47c496d84b698463ba82ac' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        }
+      },
+      "digest": "9ab8b82a370fe8c2d7a7bdcd38e5077cd40078c56fc74fc5a1a321f81126fd47",
+      "obligation": "shard",
+      "ok": false
+    },
+    "shard:shard_grids": {
+      "decisions": {
+        "shard_grids": {
+          "failures": [
+            {
+              "detail": "snapshot lacks the trusted tooling digest",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-tooling-digest"
+            },
+            {
+              "detail": "no shard completion evidence is present for 'shard_grids'",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-evidence"
+            },
+            {
+              "detail": "required check 'shard_grids:0:7dc5e5c72951a08e4f65aa257f046d7a96b847c9320369c6e33e12e343b0e28b' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            },
+            {
+              "detail": "required check 'shard_grids:1:eb24890b2d6ca87d81fc8eba75a32b863cdf6066fa52d6917faa9f228372f686' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        }
+      },
+      "digest": "faf0ac99f0a24869dd7f022ba670081c4f9248438ba038510b1018016b2dd677",
+      "obligation": "shard",
+      "ok": false
+    },
+    "shard:shard_lifecycle": {
+      "decisions": {
+        "shard_lifecycle": {
+          "failures": [
+            {
+              "detail": "snapshot lacks the trusted tooling digest",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-tooling-digest"
+            },
+            {
+              "detail": "no shard completion evidence is present for 'shard_lifecycle'",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-evidence"
+            },
+            {
+              "detail": "required check 'shard_lifecycle:0:7dc5e5c72951a08e4f65aa257f046d7a96b847c9320369c6e33e12e343b0e28b' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            },
+            {
+              "detail": "required check 'shard_lifecycle:1:eb24890b2d6ca87d81fc8eba75a32b863cdf6066fa52d6917faa9f228372f686' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        }
+      },
+      "digest": "fb9fd9e5ea7a43a9c0bb7d98b6ff98791207045db3a1540de65f4ac5a5c757cc",
+      "obligation": "shard",
+      "ok": false
+    },
     "shard:shard_nav": {
       "decisions": {
         "shard_nav": {
@@ -491,6 +914,80 @@
         }
       },
       "digest": "a190ab80ff82b0a296104aa2411ab2ef97ef37cfca0ec7a3b8cd263a7732e951",
+      "obligation": "shard",
+      "ok": false
+    },
+    "shard:shard_services": {
+      "decisions": {
+        "shard_services": {
+          "failures": [
+            {
+              "detail": "snapshot lacks the trusted tooling digest",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-tooling-digest"
+            },
+            {
+              "detail": "no shard completion evidence is present for 'shard_services'",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-evidence"
+            },
+            {
+              "detail": "required check 'shard_services:0:7dc5e5c72951a08e4f65aa257f046d7a96b847c9320369c6e33e12e343b0e28b' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            },
+            {
+              "detail": "required check 'shard_services:1:eb24890b2d6ca87d81fc8eba75a32b863cdf6066fa52d6917faa9f228372f686' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        }
+      },
+      "digest": "8dd19e935a8bdf459b3422569914eb75a105442aa18783836c18a1db7ebc3def",
+      "obligation": "shard",
+      "ok": false
+    },
+    "shard:shard_verify": {
+      "decisions": {
+        "shard_verify": {
+          "failures": [
+            {
+              "detail": "snapshot lacks the trusted tooling digest",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-tooling-digest"
+            },
+            {
+              "detail": "no shard completion evidence is present for 'shard_verify'",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-evidence"
+            },
+            {
+              "detail": "required check 'shard_verify:0:7dc5e5c72951a08e4f65aa257f046d7a96b847c9320369c6e33e12e343b0e28b' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            },
+            {
+              "detail": "required check 'shard_verify:1:6002de304826c02c6cb86125751f2ab5f87a7a251f1aead7aae16cb0cca9da11' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        }
+      },
+      "digest": "e12264ba2990508a0eb5a731036aea9453a084594695f5fbba61e17578cf9781",
       "obligation": "shard",
       "ok": false
     }

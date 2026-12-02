@@ -2,49 +2,63 @@
 
 from __future__ import annotations
 
+import math
+
+from hypothesis import strategies as st
+
 from verify.kernel.context import LawContext
 from verify.kernel.model import LawKind, Tier
 from verify.kernel.registry import Registry
-from verify.packs.desktop import strategies
 
 REQUIRED_CLASSES = frozenset({"perf:startup", "perf:memory", "perf:route", "perf:input", "perf:leak"})
 MIB = 1024 * 1024
 
 
-def _required_timing(capture, name: str) -> float:
-	value = capture.timing(name)
-	if value is None:
-		raise RuntimeError(f"capture is missing required timing {name}")
+def required_metric(ctx: LawContext, side, name: str) -> float:
+	value = side.get(name)
+	ctx.check(
+		type(value) in (int, float) and math.isfinite(value) and value >= 0,
+		f"missing or invalid {name} measurement",
+	)
 	return float(value)
 
 
 def perf_budget(ctx: LawContext) -> None:
-	request = ctx.draw(strategies.data_capture_cases())
-	first = ctx.world.capture_pair(request)
-	web = first.web
-	native = first.native
-	for name in ("first_paint_ms", "data_visible_ms", "route_change_ms", "input_latency_p95_ms"):
-		_required_timing(native, name)
-	ctx.check(native.timing("first_paint_ms") <= 400.0, f"native first paint {native.timing('first_paint_ms')}ms exceeds 400ms")
-	ctx.cover("perf:startup")
-	ctx.check(native.timing("data_visible_ms") <= 1500.0, "native data-visible time exceeds 1.5s")
-	ctx.check(native.timing("route_change_ms") <= 50.0, "native cached route paint exceeds 50ms")
-	ctx.check(native.timing("input_latency_p95_ms") <= 16.0, "native input latency p95 exceeds 16ms")
-	ctx.cover("perf:input")
-	ctx.check(native.timing("data_visible_ms") <= web.timing("data_visible_ms") * 0.5, "native data-visible time is not <= 0.5x web")
-	ctx.check(native.timing("route_change_ms") <= web.timing("route_change_ms") * 0.25, "native route paint is not <= 0.25x web")
-	ctx.cover("perf:route")
-	if native.memory_bytes is None or web.memory_bytes is None:
-		raise RuntimeError("capture is missing process memory measurements")
-	ctx.check(native.memory_bytes <= 140 * MIB, f"native journey memory {native.memory_bytes} exceeds 140MiB")
-	ctx.check(native.memory_bytes <= web.memory_bytes * 0.25, "native memory is not <= 0.25x web")
+	ctx.draw(st.just("same-process-20-route-journey"))
+	probe = ctx.world.perf_probe()
+	ctx.check("error" not in probe, probe.get("error", ""))
+	native, web = probe["native"], probe["web"]
+	ctx.check("error" not in native and "error" not in web, f"native={native}; Edge={web}")
+
+	memory = required_metric(ctx, native, "journey_memory_bytes")
+	web_memory = required_metric(ctx, web, "journey_memory_bytes")
+	ctx.check(memory <= min(140 * MIB, web_memory * 0.25), f"journey memory bytes native={memory} Edge={web_memory}")
 	ctx.cover("perf:memory")
-	second = ctx.world.capture_pair(request)
-	if second.native.memory_bytes is None:
-		raise RuntimeError("second capture is missing process memory measurements")
-	growth = second.native.memory_bytes - native.memory_bytes
-	ctx.check(growth <= 5 * MIB, f"second identical journey grew native memory by {growth} bytes")
+	growth = required_metric(ctx, native, "repeat_memory_bytes") - memory
+	ctx.check(growth <= 5 * MIB, f"repeat journey memory grew by {growth} bytes")
 	ctx.cover("perf:leak")
+	cpu = required_metric(ctx, native, "journey_cpu_seconds")
+	web_cpu = required_metric(ctx, web, "journey_cpu_seconds")
+	ctx.check(cpu <= web_cpu * 0.3, f"journey CPU seconds native={cpu} Edge={web_cpu}")
+
+	input_ms = required_metric(ctx, native, "input_latency_p95_ms")
+	ctx.check(input_ms <= 16, f"native input latency p95 {input_ms}ms exceeds 16ms")
+	ctx.cover("perf:input")
+	route = required_metric(ctx, native, "route_change_ms")
+	web_route = required_metric(ctx, web, "route_change_ms")
+	ctx.check(route <= min(50, web_route * 0.25), f"route first paint p95 ms native={route} Edge={web_route}")
+	network = required_metric(ctx, native, "network_data_visible_ms")
+	web_network = required_metric(ctx, web, "network_data_visible_ms")
+	server = required_metric(ctx, native, "server_ms")
+	ctx.check(network <= min(server + 30, web_network * 0.5), f"uncached data p95 ms native={network} Edge={web_network} server={server}")
+	ctx.cover("perf:route")
+
+	startup = required_metric(ctx, native, "first_paint_ms")
+	ctx.check(startup <= 400, f"native cold startup first paint {startup}ms exceeds 400ms")
+	data = required_metric(ctx, native, "data_visible_ms")
+	web_data = required_metric(ctx, web, "data_visible_ms")
+	ctx.check(data <= min(1500, web_data * 0.5), f"cold Home data visible ms native={data} Edge={web_data}")
+	ctx.cover("perf:startup")
 
 
 def register(registry: Registry) -> None:

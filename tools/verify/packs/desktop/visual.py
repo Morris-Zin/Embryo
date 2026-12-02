@@ -9,19 +9,22 @@ fast and deterministic.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import math
 import subprocess
 import sys
 import tempfile
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from verify.packs.desktop.image import crop_rgb, read_png_rgb, write_rgb_png
+from verify.packs.desktop.image import crop_rgb, png_dimensions, read_png_rgb, write_rgb_png
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 COMPARE_SCRIPT = REPO_ROOT / "desktop-frontend" / "tools" / "compare_screenshots.py"
+FAST_COMPARE_SCRIPT = REPO_ROOT / "desktop-frontend" / "tools" / "oracle" / "ssim_compare.py"
 CALIBRATION_PATH = Path(__file__).resolve().parent / "calibration" / "visual_ssim.json"
 EMBEDDED_SSIM_MAX_PIXELS = 300_000
 
@@ -53,6 +56,8 @@ class VisualCalibration:
 		if not isinstance(routes, dict):
 			raise ValueError("visual calibration routes must be an object")
 		self.routes = routes
+		method = payload.get("method", {})
+		self.latest_invoice = str(method.get("latestSalesInvoice", ""))
 
 	@classmethod
 	def load(cls, path: Path = CALIBRATION_PATH) -> VisualCalibration:
@@ -180,19 +185,30 @@ def mean_ssim(width: int, height: int, left_rgb: bytes, right_rgb: bytes, *, blu
 
 
 def _crop_to_content(path: str, region: tuple[int, int, int, int] | None, output: Path) -> Path:
+	if region is None:
+		return Path(path)
+	width, height = png_dimensions(path)
+	if tuple(region) == (0, 0, width, height):
+		return Path(path)
 	width, height, pixels = read_png_rgb(path)
-	if region is not None:
-		width, height, pixels = crop_rgb(width, height, pixels, region)
+	width, height, pixels = crop_rgb(width, height, pixels, region)
 	write_rgb_png(output, width, height, pixels)
 	return output
 
 
+def _fast_compare_available() -> bool:
+	return FAST_COMPARE_SCRIPT.exists() and all(
+		importlib.util.find_spec(module) is not None for module in ("numpy", "scipy", "PIL")
+	)
+
+
 def _run_oracle_compare(reference: Path, native: Path, report: Path, blur_sigma: float) -> dict[str, Any]:
-	if not COMPARE_SCRIPT.exists():
-		raise RuntimeError(f"existing screenshot comparison tool is missing: {COMPARE_SCRIPT}")
+	script = FAST_COMPARE_SCRIPT if _fast_compare_available() else COMPARE_SCRIPT
+	if not script.exists():
+		raise RuntimeError(f"existing screenshot comparison tool is missing: {script}")
 	command = [
 		sys.executable,
-		str(COMPARE_SCRIPT),
+		str(script),
 		str(reference),
 		str(native),
 		"--report",
@@ -251,24 +267,29 @@ def compare_images(
 	native_region: tuple[int, int, int, int] | None = None,
 	blur_sigma: float,
 	use_oracle_tool: bool = True,
+	evidence_dir: Path | None = None,
 ) -> VisualComparison:
 	"""Compare two content-region screenshots and return SSIM plus failure regions."""
 
-	with tempfile.TemporaryDirectory(prefix="desktop-visual-compare-") as directory:
+	location = nullcontext(evidence_dir) if evidence_dir else tempfile.TemporaryDirectory(prefix="desktop-visual-compare-")
+	with location as directory:
 		work = Path(directory)
+		work.mkdir(parents=True, exist_ok=True)
 		reference = _crop_to_content(reference_path, reference_region, work / "reference-crop.png")
 		native = _crop_to_content(native_path, native_region, work / "native-crop.png")
-		width, height, left_pixels = read_png_rgb(reference)
-		native_width, native_height, right_pixels = read_png_rgb(native)
+		width, height = png_dimensions(reference)
+		native_width, native_height = png_dimensions(native)
 		if (width, height) != (native_width, native_height):
 			raise RuntimeError(f"content screenshot dimensions differ: web {width}x{height}, native {native_width}x{native_height}")
 		report: dict[str, Any] = {}
 		report_path = work / "compare-report.json"
-		if use_oracle_tool:
+		if use_oracle_tool and width * height > EMBEDDED_SSIM_MAX_PIXELS:
 			report = _run_oracle_compare(reference, native, report_path, blur_sigma)
 		ssim_value = report.get("meanSsim") if isinstance(report.get("meanSsim"), (int, float)) else None
 		embedded = ssim_value is None
 		if embedded:
+			_width, _height, left_pixels = read_png_rgb(reference)
+			_native_width, _native_height, right_pixels = read_png_rgb(native)
 			ssim_value = mean_ssim(width, height, left_pixels, right_pixels, blur_sigma=blur_sigma)
 		failed_ratio = float(report.get("failedPixelRatio", 0.0)) if report else 0.0
 		delta = report.get("meanAbsoluteChannelDelta") if isinstance(report.get("meanAbsoluteChannelDelta"), (int, float)) else None
