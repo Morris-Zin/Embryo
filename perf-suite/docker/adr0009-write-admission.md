@@ -8,6 +8,11 @@ the control against isolated cap 2 first, then compare the two isolated caps.
 Warm cashier search after each restore or migration. The route smoke script
 expects `EXPECT_WRITE_ADMISSION=1` on candidate runs.
 
+With `qualify_2gb.sh`, set `SEASONAL_BACKGROUND_SALE_MIN_LINES=100` for both
+`--runtime-profile adr0009-control` and `--runtime-profile adr0009-write-admission`
+to select the queued comparison. The supervisor sets and verifies the site flag
+before k6 starts. The default cutoff is 0, and `--steady-rate` always sets it to 0.
+
 ## Routing and admission
 
 | Request | Candidate upstream | Admission |
