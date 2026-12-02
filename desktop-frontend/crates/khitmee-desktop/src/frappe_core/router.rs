@@ -103,6 +103,24 @@ impl RouteTables {
             .insert(frappe_router_slug(&page), page);
     }
 
+    pub fn extend_from_boot(&mut self, boot: &serde_json::Value) {
+        for name in boot["user"]["can_read"].as_array().into_iter().flatten() {
+            if let Some(name) = name.as_str() {
+                self.insert_doctype(name);
+            }
+        }
+        for page in boot["workspaces"]["pages"].as_array().into_iter().flatten() {
+            if let Some(name) = page["name"].as_str().or_else(|| page["title"].as_str()) {
+                self.insert_workspace(name);
+            }
+        }
+        if let Some(pages) = boot["page_info"].as_object() {
+            for (name, page) in pages {
+                self.insert_page(page["route"].as_str().filter(|route| !route.is_empty()).unwrap_or(name));
+            }
+        }
+    }
+
     pub fn from_routes(routes: &[Route]) -> Self {
         let mut tables = Self::new();
         for route in routes {
@@ -444,7 +462,7 @@ impl Route {
         }
 
         if segments[0] == "print" && segments.len() >= 3 {
-            let doctype = tables.resolve_doctype(&segments[1]);
+            let doctype = tables.resolve_doctype(&segments[1].to_lowercase());
             return Ok(Self::Print {
                 doctype,
                 name: segments[2..].join("/"),
@@ -459,6 +477,7 @@ impl Route {
             let doctype = tables.resolve_doctype(&first_slug);
             let view = segments[2].to_ascii_lowercase();
             return match view.as_str() {
+                "list" => Ok(Self::List { doctype }),
                 "report" => Ok(Self::ListReport { doctype }),
                 "kanban" => Ok(Self::Kanban {
                     doctype,
@@ -546,27 +565,13 @@ impl Route {
 
     pub fn breadcrumb(&self) -> String {
         match self {
-            Self::Home { workspace } if workspace.is_empty() => "Home".to_string(),
-            Self::Home { workspace } => format!("Home / {workspace}"),
-            Self::List { doctype } => format!("Home / {doctype}"),
-            Self::ListReport { doctype } => format!("Home / {doctype} / Report"),
-            Self::Form { doctype, name } if name.is_empty() => format!("Home / {doctype}"),
-            Self::Form { doctype, name } => format!("Home / {doctype} / {name}"),
-            Self::NewForm { doctype } => format!("Home / {doctype} / New"),
-            Self::Tree { doctype } => format!("Home / {doctype} / Tree"),
-            Self::Report { name } => format!("Home / Reports / {name}"),
-            Self::Dashboard { doctype } => format!("Home / {doctype} / Dashboard"),
-            Self::Kanban { doctype, board } if board.is_empty() => {
-                format!("Home / {doctype} / Kanban")
-            }
-            Self::Kanban { doctype, board } => format!("Home / {doctype} / Kanban / {board}"),
-            Self::Calendar { doctype } => format!("Home / {doctype} / Calendar"),
-            Self::Print { doctype, name, .. } if name.is_empty() => {
-                format!("Home / {doctype} / Print")
-            }
-            Self::Print { doctype, name, .. } => format!("Home / {doctype} / {name} / Print"),
-            Self::Page { page } => format!("Home / {page}"),
-            Self::Counter(_) | Self::Login => self.page_title(),
+            Self::List { doctype } => doctype.clone(),
+            Self::Form { name, doctype } if name.is_empty() => doctype.clone(),
+            Self::Form { name, .. } => name.clone(),
+            Self::Kanban { board, .. } if !board.is_empty() => board.clone(),
+            Self::Print { name, .. } if !name.is_empty() => format!("{name} / Print"),
+            Self::Print { .. } => "Print".into(),
+            _ => self.page_title(),
         }
     }
 }
@@ -576,10 +581,12 @@ pub(crate) struct ListViewState {
     pub search: String,
     pub filters: HashMap<String, String>,
     pub route_filters: Option<Vec<serde_json::Value>>,
+    pub saved_filters: Option<Vec<serde_json::Value>>,
     pub sort_field: String,
     pub sort_ascending: bool,
     pub page_size: usize,
     pub limit: usize,
+    pub scroll_y: i32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -636,6 +643,10 @@ impl Router {
         self.history.push(HistoryEntry::new(route));
         self.cursor += 1;
         self.current()
+    }
+
+    pub(crate) fn replace_current(&mut self, route: Route) {
+        self.history[self.cursor].route = route;
     }
 
     pub fn back(&mut self) -> Option<&Route> {
@@ -1020,10 +1031,12 @@ mod tests {
             search: "SIN".into(),
             filters: HashMap::from([("customer".into(), "Example".into())]),
             route_filters: Some(vec![serde_json::json!(["Sales Invoice", "docstatus", "=", 1])]),
+            saved_filters: None,
             sort_field: "posting_date".into(),
             sort_ascending: true,
             page_size: 100,
             limit: 200,
+            scroll_y: -125,
         });
         let mut router = Router::new(list_route.clone());
         router.snapshot_current(list_view.clone());
@@ -1053,7 +1066,7 @@ mod tests {
         );
         assert_eq!(
             route.breadcrumb(),
-            "Home / Sales Invoice / SINV-0001 / Print"
+            "SINV-0001 / Print"
         );
     }
 

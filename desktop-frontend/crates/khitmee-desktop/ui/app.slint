@@ -5,13 +5,14 @@ import "fonts/Inter-500.ttf";
 import "fonts/Inter-600.ttf";
 import "fonts/Inter-700.ttf";
 import { Design, Theme } from "theme.slint";
-import { BrowserButton, NavPill, PanelBox, PrintRadio } from "design-system.slint";
+import { BrowserButton, DeskAlertHost, DeskRequestProgress, NavPill, PanelBox, PrintRadio } from "design-system.slint";
+import { DeskNotificationsDropdown } from "notifications.slint";
 import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeTimelineEntry, FrappeField, FrappeFormTab, FrappeSectionBreak, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeTokens } from "frappe.slint";
 import { FrappeFormView } from "frappe_form.slint";
 import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, WorkspaceLinkCardGroup, WorkspaceLinkEntry, WorkspaceChartCard, AwesomebarItem, FrappeLoginView, FrappeWorkspaceView, FrappeAwesomebarOverlay } from "frappe_workspace.slint";
 import { ReportFilterItem, ReportSummaryCard, ReportGridColumn, ReportGridRow, ReportGridCell, ReportTotalCell, FrappeReportView } from "frappe_report.slint";
 import { FrappeLinkOption, FrappeDialogField, FrappeAttachmentItem, FrappeCommentItem, FrappeAssignmentItem, FrappeLinkAutocompletePopup, FrappeQuickEntryDialog, FrappeChildRowModal, FrappeConfirmDialog, FrappeCommentAssignPanel } from "frappe_dialogs.slint";
-import { FrappeNumberCard, FrappeChartPoint, FrappeChartCard, FrappeKanbanCard, FrappeKanbanColumn, FrappeCalendarEventPill, FrappeCalendarCell, FrappePrintBlock, FrappeViewSwitcherBar, FrappeDashboardView, FrappeKanbanView, FrappeCalendarView, FrappePrintPreviewView } from "frappe_views.slint";
+import { FrappeNumberCard, FrappeChartPoint, FrappeChartCard, FrappeKanbanCard, FrappeKanbanColumn, FrappeCalendarEventPill, FrappeCalendarCell, FrappePrintBlock, FrappeKanbanFilter, FrappeDashboardView, FrappeKanbanView, FrappeCalendarView, FrappePrintPreviewView } from "frappe_views.slint";
 import { AppShell } from "shell.slint";
 
 export { Theme }
@@ -65,6 +66,9 @@ export component AppWindow inherits Window {
     in property <string> shell-page-title: "Home";
     in property <string> shell-window-title: "Khitmee ERPNext — Home";
     in property <string> shell-breadcrumb: "Home";
+    in property <string> shell-doctype-crumb;
+    in property <bool> shell-form-crumb;
+    in-out property <length> frappe-list-scroll-y: 0px;
     in property <bool> shell-can-go-back: false;
     in property <bool> shell-can-go-forward: false;
     in-out property <bool> shell-sidebar-collapsed: false;
@@ -135,6 +139,9 @@ export component AppWindow inherits Window {
     in property <bool> frappe-show-avatar: false;
     in property <bool> frappe-show-submit-banner: false;
     in property <string> frappe-banner-text: "";
+    in property <[string]> frappe-form-tags: [];
+    in-out property <string> frappe-comment-draft: "";
+    in property <bool> frappe-form-busy: false;
     in property <string> frappe-primary-action-text: "Save";
     in property <bool> frappe-show-primary-action: true;
     in property <bool> frappe-show-form-sidebar: true;
@@ -174,6 +181,7 @@ export component AppWindow inherits Window {
     in-out property <bool> awesomebar-open: false;
     in-out property <string> awesomebar-query: "";
     in property <bool> awesomebar-searching: false;
+    in property <bool> awesomebar-global-mode: false;
     in-out property <int> awesomebar-selected-index: 0;
     in property <[AwesomebarItem]> awesomebar-items: [];
 
@@ -242,6 +250,7 @@ export component AppWindow inherits Window {
     in property <string> dashboard-status-message: "";
     in property <bool> dashboard-loading: false;
     in property <[string]> kanban-boards: [];
+    in property <[FrappeKanbanFilter]> kanban-filter-fields: [];
     in property <string> kanban-active-board: "";
     in property <[FrappeKanbanColumn]> kanban-columns: [];
     in property <string> kanban-status-message: "";
@@ -312,11 +321,16 @@ export component AppWindow inherits Window {
     callback frappe-tab-selected(int);
     callback frappe-section-toggled(string);
     callback frappe-field-edited(string, string);
+    callback frappe-link-opened(string, string);
     callback frappe-primary-action();
     callback frappe-previous-document();
     callback frappe-next-document();
     callback frappe-action-selected(string);
     callback frappe-comment-submitted(string);
+    callback frappe-tag-added(string) -> bool;
+    callback frappe-tag-removed(string);
+    callback frappe-comment-deleted(string);
+    callback frappe-assignment-requested();
     callback frappe-add-clicked();
     callback frappe-refresh-clicked();
 
@@ -327,9 +341,9 @@ export component AppWindow inherits Window {
     callback login-password-edited(string);
     callback login-remember-toggled(bool);
     callback workspace-selected(string);
-    callback workspace-shortcut-clicked(string, string, string);
+    callback workspace-shortcut-clicked(int, string, string, string);
     callback workspace-number-card-clicked(string, string);
-    callback workspace-link-clicked(string, string);
+    callback workspace-link-clicked(string, string, string);
     callback workspace-chart-clicked(string);
     callback awesomebar-open-requested();
     callback workspace-refresh-clicked();
@@ -340,6 +354,21 @@ export component AppWindow inherits Window {
     callback awesomebar-activate-selected();
     callback awesomebar-item-activated(int);
     callback awesomebar-close-requested();
+    callback awesomebar-global-search-requested(string);
+
+    property <bool> notifications-open: Theme.desk-notifications-open;
+    changed current-screen => {
+        if shell-chrome.visible { root-keys.focus(); }
+    }
+    changed notifications-open => {
+        if !self.notifications-open && !root.awesomebar-open && shell-chrome.visible {
+            root-keys.focus();
+        }
+    }
+    changed awesomebar-open => {
+        if self.awesomebar-open { awesomebar.focus-search(); }
+        else { root-keys.focus(); }
+    }
 
     // Shard 2 callbacks
     callback report-refresh-clicked();
@@ -387,6 +416,10 @@ export component AppWindow inherits Window {
     callback frappe-open-print-preview();
     callback dashboard-refresh-clicked();
     callback dashboard-card-clicked(string);
+    callback dashboard-chart-option-selected(string, bool, string);
+    callback dashboard-chart-range-selected(string, string, string);
+    callback kanban-filter-changed(string, string);
+    callback kanban-add-clicked(string);
     callback kanban-board-selected(string);
     callback kanban-card-opened(string);
     callback kanban-card-moved(string, string, string);
@@ -396,7 +429,7 @@ export component AppWindow inherits Window {
     callback calendar-today-clicked();
     callback calendar-mode-changed(string);
     callback calendar-event-clicked(string);
-    callback calendar-date-clicked(string);
+    callback calendar-date-clicked(string, int, int);
     callback calendar-refresh-clicked();
     callback print-preview-close-clicked();
     callback print-format-changed(string);
@@ -406,30 +439,123 @@ export component AppWindow inherits Window {
     callback print-to-printer-clicked();
     callback print-refresh-clicked();
 
+    // Counter page (a Desk page inside the shell). Selections live here so they
+    // survive navigating away; F11 hides the shell for cashiers.
+    in-out property <bool> counter-focus-mode: false;
+    in-out property <int> counter-warehouse-index: 0;
+    in-out property <int> counter-payment-index: 0;
+    in-out property <int> counter-target-index: 0;
+    in-out property <int> counter-mode-index: 0;
+    in-out property <string> counter-customer-query: "";
+    in-out property <string> counter-outgoing-entry: "";
+    property <int> counter-focus-request: 0;
+    property <int> counter-submit-request: 0;
+    property <bool> counter-screen: root.current-screen <= 4;
+    out property <bool> shell-visible: root.current-screen != 8 && !(root.counter-screen && root.counter-focus-mode);
+    out property <length> content-left: !root.shell-visible || root.shell-sidebar-collapsed ? 0px : 260px;
+    out property <length> content-top: root.shell-visible ? 48px : 0px;
+    property <string> counter-breadcrumb: root.current-screen == 1 ? "Home / Stock Transfer"
+        : root.current-screen == 2 ? "Home / Sales Invoice"
+        : root.current-screen == 3 ? "Home / Sales Invoice" + (root.invoice-detail-name == "" ? "" : " / " + root.invoice-detail-name)
+        : "Home / Sales Counter";
+
+    // Switching the page tab starts a fresh page, as loading the other web page does.
+    function show-counter-page(screen: int) {
+        if (screen != root.current-screen) {
+            root.counter-warehouse-index = 0;
+            root.counter-payment-index = 0;
+            root.counter-target-index = 0;
+            root.counter-mode-index = 0;
+            root.counter-customer-query = "";
+            root.counter-outgoing-entry = "";
+            root.search-open = false;
+            if (root.warehouse-options.length > 0) { root.status-text = "Ready. Scan a barcode or press F2 to search."; }
+            root.current-screen = screen;
+            root.screen-navigated(screen);
+        }
+    }
+
     // Shell router callbacks
+    public function focus-desk-shortcuts() { root-keys.focus(); }
+    callback shell-doctype-clicked();
     callback shell-navigate-back();
     callback shell-navigate-forward();
     callback shell-open-desk();
 
+    property <bool> desk-shortcuts: root.current-screen >= 5 && root.current-screen != 8;
+    property <bool> desk-modal-open: root.quick-entry-open || root.child-modal-open || root.confirm-dialog-open;
+    property <bool> desk-new-available: root.current-screen == 5 || root.current-screen == 6
+        || root.current-screen == 7 || root.current-screen == 12 || root.current-screen == 13;
+
     root-keys := FocusScope {
         width: parent.width;
         height: parent.height;
-        KeyBinding { keys: @keys(Alt + LeftArrow); activated => { root.shell-navigate-back(); } }
-        KeyBinding { keys: @keys(Alt + RightArrow); activated => { root.shell-navigate-forward(); } }
-        KeyBinding { keys: @keys(Control + K); activated => { root.awesomebar-open-requested(); } }
-        KeyBinding { keys: @keys(Control + B); activated => { root.shell-sidebar-collapsed = !root.shell-sidebar-collapsed; } }
-        KeyBinding { keys: @keys(Control + Shift + D); activated => { root.shell-open-desk(); } }
-        KeyBinding { keys: @keys(Control + S); activated => { if root.current-screen == 6 { root.frappe-primary-action(); } } }
+        capture-key-pressed(event) => {
+            if !root.shell-visible || root.desk-modal-open { return reject; }
+            if event.modifiers.alt && !event.modifiers.control {
+                if event.text == Key.LeftArrow { root.shell-navigate-back(); return accept; }
+                if event.text == Key.RightArrow { root.shell-navigate-forward(); return accept; }
+            }
+            if event.text == Key.Escape {
+                if root.awesomebar-open { root.awesomebar-close-requested(); return accept; }
+                if root.link-popup-open { root.link-popup-dismissed(); return accept; }
+                if root.comment-panel-open { root.comment-panel-open = false; return accept; }
+            }
+            if !event.modifiers.control || event.modifiers.alt || event.modifiers.meta { return reject; }
+            if event.modifiers.shift {
+                if !root.awesomebar-open && (event.text == "r" || event.text == "R") {
+                    self.focus();
+                    root.workspace-refresh-clicked();
+                    return accept;
+                }
+                return reject;
+            }
+            if event.text == "k" || event.text == "K" {
+                root.awesomebar-open-requested();
+                return accept;
+            }
+            if root.awesomebar-open && (event.text == "g" || event.text == "G") {
+                root.awesomebar-global-search-requested(root.awesomebar-query);
+                return accept;
+            }
+            if root.awesomebar-open { return reject; }
+            if event.text == "b" || event.text == "B" {
+                if root.desk-new-available { root.frappe-add-clicked(); return accept; }
+                if !root.desk-shortcuts { root.shell-sidebar-collapsed = !root.shell-sidebar-collapsed; return accept; }
+            }
+            if root.current-screen == 6 && !root.link-popup-open {
+                if event.text == Key.UpArrow { root.frappe-previous-document(); return accept; }
+                if event.text == Key.DownArrow { root.frappe-next-document(); return accept; }
+                if root.frappe-primary-action-text == "Save" && (event.text == "s" || event.text == "S") {
+                    self.focus();
+                    root.frappe-primary-action();
+                    return accept;
+                }
+            }
+            return reject;
+        }
+        KeyBinding { keys: @keys(F11); activated => { if root.counter-screen { root.counter-focus-mode = !root.counter-focus-mode; } } }
+        KeyBinding { keys: @keys(F2); activated => { if root.counter-screen { root.counter-focus-request += 1; } } }
+        KeyBinding { keys: @keys(F9); activated => { if root.current-screen == 0 || root.current-screen == 1 || root.current-screen == 4 { root.counter-submit-request += 1; } } }
+
 
     if current-screen == 0 || current-screen == 4: CounterScreen {
-        width: parent.width; height: parent.height;
+        x: root.content-left; y: root.content-top;
+        width: parent.width - root.content-left; height: parent.height - root.content-top;
         sales-mode: true;
         warehouse-options: root.warehouse-options;
         customer-options: root.customer-options;
         payment-options: root.payment-options;
+        warehouse-index <=> root.counter-warehouse-index;
+        payment-index <=> root.counter-payment-index;
+        customer-query <=> root.counter-customer-query;
         print-format <=> root.print-format;
-        print-format-options: root.print-format-options;
-        initial-scroll-offset: current-screen == 4 ? 43px : 0px;
+        customer-selected(value) => { root.customer-selected(value); }
+        customer-filter-edited(text) => { root.customer-filter-text = text; root.customer-filter-edited(text); }
+        payment-selected(value) => { root.payment-selected(value); }
+        print-format-selected(value) => { root.print-format-selected(value); }
+        submit-request: root.counter-submit-request;
+        focus-search-request: root.counter-focus-request;
         search-results: root.search-results;
         voucher-lines: root.voucher-lines;
         search-open <=> root.search-open;
@@ -437,15 +563,8 @@ export component AppWindow inherits Window {
         status-text: root.status-text;
         total-qty-text: root.total-qty-text;
         subtotal-text: root.subtotal-text;
-        total-qty-width: root.total-qty-width;
-        subtotal-width: root.subtotal-width;
-        clear-scan-after-accept <=> root.clear-scan-after-accept;
-        navigate(screen) => { if screen != current-screen { current-screen = screen; root.screen-navigated(screen); } }
+        navigate(screen) => { root.show-counter-page(screen); }
         warehouse-selected(value) => { root.warehouse-selected(value); }
-        customer-selected(value) => { root.customer-selected(value); }
-        customer-filter-edited(text) => { root.customer-filter-text = text; root.customer-filter-edited(text); }
-        payment-selected(value) => { root.payment-selected(value); }
-        print-format-selected(value) => { root.print-format-selected(value); }
         search-edited(text) => { root.search-edited(text); }
         sales-scan-accepted(text) => { root.sales-scan-accepted(text); }
         choose-item(code) => { root.choose-item(code); }
@@ -453,19 +572,28 @@ export component AppWindow inherits Window {
         increase-line(code) => { root.increase-line(code); }
         decrease-line(code) => { root.decrease-line(code); }
         line-quantity-edited(code, value) => { root.line-quantity-edited(code, value); }
-        line-rate-edited(code, value) => { root.line-rate-edited(code, value); }
         clear-lines => { root.clear-lines(); }
         submit-print => { root.submit-print(); }
     }
 
     if current-screen == 1: CounterScreen {
-        width: parent.width; height: parent.height;
+        x: root.content-left; y: root.content-top;
+        width: parent.width - root.content-left; height: parent.height - root.content-top;
         sales-mode: false;
         warehouse-options: root.warehouse-options;
-        customer-options: root.customer-options;
-        payment-options: root.payment-options;
         target-warehouse-options: root.target-warehouse-options;
         transfer-mode-options: root.transfer-mode-options;
+        warehouse-index <=> root.counter-warehouse-index;
+        target-warehouse-index <=> root.counter-target-index;
+        transfer-mode-index <=> root.counter-mode-index;
+        outgoing-stock-entry <=> root.counter-outgoing-entry;
+        submit-request: root.counter-submit-request;
+        // main.rs always submits transfers as "voucher"; offer A4 once it passes the choice.
+        a4-available: false;
+        target-warehouse-selected(value) => { root.target-warehouse-selected(value); }
+        transfer-mode-selected(value) => { root.transfer-mode-selected(value); }
+        outgoing-stock-entry-edited(text) => { root.outgoing-stock-entry-edited(text); }
+        focus-search-request: root.counter-focus-request;
         search-results: root.search-results;
         voucher-lines: root.voucher-lines;
         search-open <=> root.search-open;
@@ -473,17 +601,8 @@ export component AppWindow inherits Window {
         status-text: root.status-text;
         total-qty-text: root.total-qty-text;
         subtotal-text: root.subtotal-text;
-        total-qty-width: root.total-qty-width;
-        subtotal-width: root.subtotal-width;
-        clear-scan-after-accept <=> root.clear-scan-after-accept;
-        navigate(screen) => { if screen != current-screen { current-screen = screen; root.screen-navigated(screen); } }
+        navigate(screen) => { root.show-counter-page(screen); }
         warehouse-selected(value) => { root.warehouse-selected(value); }
-        customer-selected(value) => { root.customer-selected(value); }
-        customer-filter-edited(text) => { root.customer-filter-text = text; root.customer-filter-edited(text); }
-        payment-selected(value) => { root.payment-selected(value); }
-        target-warehouse-selected(value) => { root.target-warehouse-selected(value); }
-        transfer-mode-selected(value) => { root.transfer-mode-selected(value); }
-        outgoing-stock-entry-edited(text) => { root.outgoing-stock-entry-edited(text); }
         search-edited(text) => { root.search-edited(text); }
         sales-scan-accepted(text) => { root.sales-scan-accepted(text); }
         choose-item(code) => { root.choose-item(code); }
@@ -491,13 +610,13 @@ export component AppWindow inherits Window {
         increase-line(code) => { root.increase-line(code); }
         decrease-line(code) => { root.decrease-line(code); }
         line-quantity-edited(code, value) => { root.line-quantity-edited(code, value); }
-        line-rate-edited(code, value) => { root.line-rate-edited(code, value); }
         clear-lines => { root.clear-lines(); }
         submit-print => { root.submit-print(); }
     }
 
     if current-screen == 2: InvoiceScreen {
-        width: parent.width; height: parent.height;
+        x: root.content-left; y: root.content-top;
+        width: parent.width - root.content-left; height: parent.height - root.content-top;
         invoice-rows: root.invoice-rows;
         invoice-filter-text <=> root.invoice-filter-text;
         invoice-count-text: root.invoice-count-text;
@@ -535,6 +654,7 @@ export component AppWindow inherits Window {
         sort-label: root.frappe-sort-label;
         sort-ascending: root.frappe-sort-ascending;
         page-size: root.frappe-page-size;
+        scroll-y <=> root.frappe-list-scroll-y;
         loading: root.frappe-list-loading;
         error-message: root.frappe-list-error-message;
         empty-title: root.frappe-list-empty-title;
@@ -628,6 +748,10 @@ export component AppWindow inherits Window {
         show-avatar: root.frappe-show-avatar;
         show-submit-banner: root.frappe-show-submit-banner;
         banner-text: root.frappe-banner-text;
+        tags: root.frappe-form-tags;
+        comment-draft <=> root.frappe-comment-draft;
+        collaboration-actions-enabled: true;
+        busy: root.frappe-form-busy;
         primary-action-text: root.frappe-primary-action-text;
         show-primary-action: root.frappe-show-primary-action;
         show-sidebar: root.frappe-show-form-sidebar;
@@ -637,15 +761,21 @@ export component AppWindow inherits Window {
         section-toggled(key) => { root.frappe-section-toggled(key); }
         back-to-list => { root.frappe-back-to-list(); }
         field-edited(key, value) => { root.frappe-field-edited(key, value); }
+        link-opened(dt, name) => { root.frappe-link-opened(dt, name); }
         primary-action => { root.frappe-primary-action(); }
         previous-document => { root.frappe-previous-document(); }
         next-document => { root.frappe-next-document(); }
         action-selected(action) => { root.frappe-action-selected(action); }
         comment-submitted(text) => { root.frappe-comment-submitted(text); }
+        tag-added(tag) => { return root.frappe-tag-added(tag); }
+        tag-removed(tag) => { root.frappe-tag-removed(tag); }
+        comment-deleted(name) => { root.frappe-comment-deleted(name); }
+        assignment-requested => { root.frappe-assignment-requested(); }
     }
 
     if current-screen == 3: InvoiceDetailScreen {
-        width: parent.width; height: parent.height;
+        x: root.content-left; y: root.content-top;
+        width: parent.width - root.content-left; height: parent.height - root.content-top;
         detail-title: root.invoice-detail-title;
         detail-name: root.invoice-detail-name;
         detail-customer-title: root.invoice-detail-customer-title;
@@ -712,9 +842,9 @@ export component AppWindow inherits Window {
         links: root.workspace-links;
         charts: root.workspace-charts;
         workspace-selected(name) => { root.workspace-selected(name); }
-        shortcut-clicked(t, to, dv) => { root.workspace-shortcut-clicked(t, to, dv); }
+        shortcut-clicked(index, t, to, dv) => { root.workspace-shortcut-clicked(index, t, to, dv); }
         number-card-clicked(name, dt) => { root.workspace-number-card-clicked(name, dt); }
-        link-clicked(t, to) => { root.workspace-link-clicked(t, to); }
+        link-clicked(t, to, options) => { root.workspace-link-clicked(t, to, options); }
         chart-clicked(name) => { root.workspace-chart-clicked(name); }
         open-awesomebar => { root.awesomebar-open-requested(); }
         refresh-clicked => { root.workspace-refresh-clicked(); }
@@ -780,7 +910,9 @@ export component AppWindow inherits Window {
         nav-selected(idx) => { root.frappe-nav-selected(idx); }
         view-selected(v) => { root.frappe-view-selected(v); }
         refresh-clicked => { root.dashboard-refresh-clicked(); }
-        card-clicked(dt) => { root.dashboard-card-clicked(dt); }
+        card-clicked(name) => { root.dashboard-card-clicked(name); }
+        chart-option-selected(name, timespan, value) => { root.dashboard-chart-option-selected(name, timespan, value); }
+        chart-range-selected(name, start, end) => { root.dashboard-chart-range-selected(name, start, end); }
     }
 
     if current-screen == 12: FrappeKanbanView {
@@ -795,6 +927,7 @@ export component AppWindow inherits Window {
         nav-items: root.frappe-nav-items;
         dock-items: root.frappe-dock-items;
         boards: root.kanban-boards;
+        filter-fields: root.kanban-filter-fields;
         active-board: root.kanban-active-board;
         columns: root.kanban-columns;
         status-message: root.kanban-status-message;
@@ -805,6 +938,8 @@ export component AppWindow inherits Window {
         card-opened(name) => { root.kanban-card-opened(name); }
         card-moved(name, from-col, to-col) => { root.kanban-card-moved(name, from-col, to-col); }
         refresh-clicked => { root.kanban-refresh-clicked(); }
+        filter-changed(key, text) => { root.kanban-filter-changed(key, text); }
+        add-clicked(column) => { root.kanban-add-clicked(column); }
     }
 
     if current-screen == 13: FrappeCalendarView {
@@ -830,7 +965,8 @@ export component AppWindow inherits Window {
         today-clicked => { root.calendar-today-clicked(); }
         mode-changed(m) => { root.calendar-mode-changed(m); }
         event-clicked(name) => { root.calendar-event-clicked(name); }
-        date-clicked(d) => { root.calendar-date-clicked(d); }
+        date-clicked(d, start, end) => { root.calendar-date-clicked(d, start, end); }
+        add-clicked => { root.calendar-date-clicked("", -1, -1); }
         refresh-clicked => { root.calendar-refresh-clicked(); }
     }
 
@@ -868,11 +1004,16 @@ export component AppWindow inherits Window {
     shell-chrome := AppShell {
         width: parent.width;
         height: parent.height;
-        visible: current-screen >= 5 && current-screen != 8;
+        visible: root.shell-visible;
         sidebar-items: root.workspace-sidebar-items;
         user-name: root.workspace-user-display;
         server-url: root.workspace-server-display;
-        breadcrumb: root.shell-breadcrumb;
+        breadcrumb: root.counter-screen ? root.counter-breadcrumb :
+            (root.shell-form-crumb && root.frappe-document-title != "" ? root.frappe-document-title :
+            (root.current-screen == 9 && root.shell-breadcrumb == "" ? root.workspace-title :
+            (root.current-screen == 12 && root.kanban-active-board != "" ? root.kanban-active-board : root.shell-breadcrumb)));
+        doctype-crumb: root.counter-screen ? "" : root.shell-doctype-crumb;
+        doctype-clicked => { root.shell-doctype-clicked(); }
         can-go-back: root.shell-can-go-back;
         can-go-forward: root.shell-can-go-forward;
         busy: root.shell-busy;
@@ -884,31 +1025,6 @@ export component AppWindow inherits Window {
         logout => { root.workspace-logout-clicked(); }
         toggle-dark-mode => { root.toggle-dark-mode(); }
         sidebar-selected(index) => { root.workspace-selected(root.workspace-sidebar-items[index].name); }
-    }
-
-    if current-screen <= 4: Rectangle {
-        x: parent.width - 76px;
-        y: 6px;
-        width: 64px;
-        height: 28px;
-        border-radius: 7px;
-        background: Design.surface-muted;
-        border-width: 1px;
-        border-color: Design.line;
-        accessible-role: button;
-        accessible-label: "Desk";
-        desk-touch := TouchArea { clicked => { root.shell-open-desk(); } }
-        Text {
-            width: parent.width;
-            height: parent.height;
-            text: "Desk";
-            color: Design.text-secondary;
-            font-family: Design.font-family;
-            font-size: Theme.font-size-12;
-            font-weight: Theme.font-weight-medium;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
     }
 
     // Shard 3 Collaboration Panel Overlay
@@ -934,7 +1050,7 @@ export component AppWindow inherits Window {
             attach-path-draft <=> root.comment-panel-attach-path;
             attach-is-private <=> root.comment-panel-attach-private;
             status-message: root.comment-panel-status;
-            busy: root.comment-panel-busy;
+            busy: root.comment-panel-busy || root.frappe-form-busy;
             add-comment(t) => { root.comment-panel-add-comment(t); }
             add-assignment(u, d) => { root.comment-panel-add-assignment(u, d); }
             remove-assignment(u) => { root.comment-panel-remove-assignment(u); }
@@ -1005,12 +1121,23 @@ export component AppWindow inherits Window {
         cancelled => { root.confirm-dialog-cancelled(); }
     }
 
-    // Shard 1 Awesomebar Global Overlay (Ctrl+K)
-    FrappeAwesomebarOverlay {
+    if shell-chrome.visible && root.notifications-open: Rectangle {
+        y: shell-chrome.content-y;
+        width: parent.width;
+        height: parent.height - self.y;
+        TouchArea { clicked => { Theme.desk-notifications-open = false; } }
+        DeskNotificationsDropdown {
+            x: parent.width - self.width - shell-chrome.notification-inset;
+            height: parent.height;
+        }
+    }
+
+    awesomebar := FrappeAwesomebarOverlay {
         width: parent.width; height: parent.height;
         open: root.awesomebar-open;
         query <=> root.awesomebar-query;
         searching: root.awesomebar-searching;
+        global-mode: root.awesomebar-global-mode;
         selected-index: root.awesomebar-selected-index;
         items: root.awesomebar-items;
         query-edited(q) => { root.awesomebar-query-edited(q); }
@@ -1018,6 +1145,15 @@ export component AppWindow inherits Window {
         activate-selected => { root.awesomebar-activate-selected(); }
         item-activated(idx) => { root.awesomebar-item-activated(idx); }
         close-requested => { root.awesomebar-close-requested(); }
+        global-search-requested(query) => { root.awesomebar-global-search-requested(query); }
+    }
+    DeskAlertHost {
+        width: parent.width;
+        height: parent.height;
+    }
+    DeskRequestProgress {
+        y: 0px;
+        width: parent.width;
     }
     }
 }

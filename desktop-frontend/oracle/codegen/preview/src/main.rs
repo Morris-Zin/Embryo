@@ -19,7 +19,7 @@ struct Render {
     placeholder: String,
     checked: bool,
     read_only: bool,
-    adjustment: [f32; 4],
+    adjustment: [f32; 18],
     out: PathBuf,
 }
 
@@ -34,12 +34,45 @@ fn frame(window: &Preview, input: Render) -> Result<(), Box<dyn std::error::Erro
     window.set_read_only(input.read_only);
     let [r, g, b] = input.surface;
     window.set_surface(slint::Color::from_rgb_u8(r, g, b));
-    let [left, top, font_size, radius] = input.adjustment;
+    let [
+        left,
+        top,
+        font_size,
+        radius,
+        right,
+        bottom,
+        letter_spacing,
+        line_height,
+        stroke_width,
+        input_x,
+        input_y,
+        label_x,
+        label_y,
+        label_size,
+        label_gap,
+        icon_size,
+        icon_x,
+        icon_y,
+    ] = input.adjustment;
     window.set_adjustment(DeskAdjustment {
         left,
         top,
         font_size,
         radius,
+        right,
+        bottom,
+        letter_spacing,
+        line_height,
+        stroke_width,
+        input_x,
+        input_y,
+        label_x,
+        label_y,
+        label_size,
+        label_gap,
+        icon_size,
+        icon_x,
+        icon_y,
     });
     window
         .window()

@@ -12,18 +12,19 @@ use std::env;
 use std::rc::Rc;
 
 pub(crate) fn live_erp_client(state: &mut PilotState) -> Option<ErpClient> {
-    if let Some(client) = state.erp_client.as_ref() {
-        return Some(client.clone());
-    }
-    let config = state.runtime_config.clone()?;
     if state.erp_client.is_none() {
-        if let Some(client) = ErpClient::login(&config.base_url, &config.username, &config.password).ok() {
-            state.sysdefaults = client.system_defaults();
-            crate::format::set_site_sysdefaults(state.sysdefaults.clone());
-            state.erp_client = Some(client);
-        }
+        let config = state.runtime_config.clone()?;
+        state.erp_client = ErpClient::login(&config.base_url, &config.username, &config.password).ok();
     }
-    state.erp_client.clone()
+    let client = state.erp_client.clone()?;
+    // A client handed over by the Desk login may arrive without this state's
+    // site defaults; without them amounts would carry the fallback currency.
+    // `system_defaults` is cached on the client after the first call.
+    if state.sysdefaults == khitmee_erp::sysdefaults::SysDefaults::default() {
+        state.sysdefaults = client.system_defaults();
+        crate::format::set_site_sysdefaults(state.sysdefaults.clone());
+    }
+    Some(client)
 }
 
 pub(crate) fn active_frappe_doctype(state: &PilotState) -> &str {
@@ -575,8 +576,8 @@ pub(crate) fn frappe_currency_symbol_for_field(
         .and_then(|boot| boot.get("sysdefaults"))
         .and_then(|defaults| defaults.get("currency"))
         .and_then(|value| value.as_str())
-        .unwrap_or("USD")
-        .to_owned();
+        .map(str::to_owned)
+        .unwrap_or_else(|| crate::format::site_sysdefaults().default_currency);
     let field_options = frappe_fields(meta)
         .iter()
         .find(|field| field.get("fieldname").and_then(|value| value.as_str()) == Some(fieldname))

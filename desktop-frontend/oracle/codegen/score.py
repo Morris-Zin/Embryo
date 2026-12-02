@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 from statistics import mean
 
-from generate import ADJUSTMENTS, CHROME, FIELDS, palette
+from generate import ADJUSTMENTS, ADJUSTMENT_STEPS, BUTTONS, CHROME, FIELDS, MULTILINE, palette
 from spec import FRONTEND, HERE, STATES, THEMES, normalize_sample, read_json, write_json
 
 THRESHOLD = 0.98
@@ -32,16 +32,19 @@ def score_key(result: dict) -> tuple:
     return (result["meanSsim"], -result["meanAbsoluteChannelDelta"])
 
 
-def coordinate_search(render_and_score, initial: dict, max_passes: int) -> tuple[dict, dict]:
-    """Search whole-pixel deltas, retaining the best render at every coordinate."""
+def coordinate_search(render_and_score, initial: dict, max_passes: int, keys=None) -> tuple[dict, dict]:
+    """Search bounded coordinate deltas, retaining the best render at every coordinate."""
     best = initial.copy()
     best_result = render_and_score(best)
+    coordinates = tuple(keys or ADJUSTMENTS)
     for _ in range(max_passes):
         start = best.copy()
-        for name, bound in ADJUSTMENTS.items():
+        for name in coordinates:
+            bound = ADJUSTMENTS[name]
+            step = ADJUSTMENT_STEPS.get(name, 1)
             for direction in (-1, 1):
-                value = best[name] + direction
-                if abs(value) > bound:
+                value = round(best[name] + direction * step, 4)
+                if abs(value) > bound + 1e-9:
                     continue
                 candidate = {**best, name: value}
                 result = render_and_score(candidate)
@@ -50,6 +53,19 @@ def coordinate_search(render_and_score, initial: dict, max_passes: int) -> tuple
         if start == best:
             break
     return best, best_result
+
+
+def multi_start_coordinate_search(render_and_score, initial: dict, max_passes: int,
+                                  starts=(), keys=None) -> tuple[dict, dict]:
+    seeds = [initial]
+    for offsets in starts:
+        seed = initial.copy()
+        for name, value in offsets.items():
+            seed[name] = max(-ADJUSTMENTS[name], min(ADJUSTMENTS[name], seed[name] + value))
+        if seed not in seeds:
+            seeds.append(seed)
+    best_seed = max(seeds, key=lambda seed: score_key(render_and_score(seed)))
+    return coordinate_search(render_and_score, best_seed, max_passes, keys)
 
 
 def compare(reference: Path, native: Path, report: Path) -> dict:
@@ -149,9 +165,11 @@ def report_markdown(results: dict, executable: Path, passes: int) -> str:
         "Microsoft Edge at 1366 × 768 and scale 1 compared with Slint 1.19.1 headless snapshots.",
         (f"The fixed diagnostic threshold is **{THRESHOLD:.2f}** in both themes. "
          f"The repository comparator uses a 7 × 7 luminance window and blur sigma {BLUR:g}."),
-        (f"Coordinate search used up to {passes} passes with bounded whole-pixel changes to text padding, "
-         "vertical position, font size and corner radius. SSIM ranks candidates first, followed by "
-         "mean channel delta. Each local side-by-side image shows Edge on the left and Slint on the right."),
+        (f"Multi-start coordinate search used up to {passes} passes with bounded changes to text padding and "
+         "position, font size, line height, letter spacing, label spacing, borders, corner radii and icon "
+         "geometry. Crops already above 0.985 or below 0.88 are not searched. SSIM ranks "
+         "candidates first, followed by mean channel delta. Each local side-by-side "
+         "image shows Edge on the left and Slint on the right."),
         "",
         (f"Compiled all registered components using the Slint 1.19.1 compiler through `slint-build` "
          f"in the scratch `{executable.stem}` crate."),
@@ -199,7 +217,25 @@ def pair_preview(reference: Path, native: Path, output: Path) -> None:
         result.save(output / "side-by-side.png")
 
 
-def score_case(process, request, reference, output, passes):
+SEARCH_STARTS = (
+    {"top": -1, "font-size": -0.5},
+    {"font-size": 0.5, "line-height": 0.05, "label-size": 0.5},
+)
+
+
+def search_keys(name: str, sample: dict) -> tuple[str, ...]:
+    keys = ["left", "top", "font-size", "letter-spacing", "line-height", "radius", "stroke-width"]
+    box = sample.get("input") or sample.get("box") or {"rect": [0, 0, 0, 0]}
+    if name in MULTILINE or name in BUTTONS or box["rect"][3] <= 32:
+        keys += ["right", "bottom"]
+    if name in FIELDS:
+        keys += ["input-x", "input-y", "label-x", "label-y", "label-size", "label-gap"]
+    if sample.get("icons"):
+        keys += ["icon-size", "icon-x", "icon-y"]
+    return tuple(dict.fromkeys(keys))
+
+
+def score_case(process, request, reference, output, passes, sample):
     compare_candidate = quick_comparator(reference)
     cache = {}
 
@@ -212,8 +248,13 @@ def score_case(process, request, reference, output, passes):
         return cache[adjustment]
 
     zero = dict.fromkeys(ADJUSTMENTS, 0)
-    baseline = measure(zero)["meanSsim"]
-    best, optimum = coordinate_search(measure, zero, passes)
+    zero_result = measure(zero)
+    baseline = zero_result["meanSsim"]
+    if baseline >= 0.985 or baseline < 0.88:
+        best, optimum = zero, zero_result
+    else:
+        best, optimum = multi_start_coordinate_search(
+            measure, zero, passes, SEARCH_STARTS, search_keys(request["kind"], sample))
     native = output / "best.png"
     render(process, {**request, "adjustment": [best[key] for key in ADJUSTMENTS], "out": str(native)})
     result = compare(reference, native, output / "best.json")
@@ -226,7 +267,19 @@ def score_case(process, request, reference, output, passes):
     }, best if best != zero else None
 
 
-def run(executable: Path, evidence: Path, specs: Path, report: Path, passes: int) -> None:
+def preview_value(name: str, preview: dict, sample: dict) -> str:
+    if name == "check":
+        return preview["label"] or preview["text"]
+    text = preview["text"]
+    label = preview["label"]
+    if sample.get("input") is None and label:
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if len(lines) > 1 and lines[0] == label.strip():
+            return lines[1]
+    return text
+
+
+def run(executable: Path, evidence: Path, specs: Path, report: Path, passes: int, only: set[str] | None = None) -> None:
     from PIL import Image
 
     results = {}
@@ -241,6 +294,9 @@ def run(executable: Path, evidence: Path, specs: Path, report: Path, passes: int
                 scores = results[theme] = {}
                 adjustments = tuning[theme] = {}
                 for name, states in spec["components"].items():
+                    if only and name not in only:
+                        scores[name] = {}
+                        continue
                     scores[name] = {}
                     for state, sample in states.items():
                         raw = observed[name][state]
@@ -256,12 +312,12 @@ def run(executable: Path, evidence: Path, specs: Path, report: Path, passes: int
                             "kind": name, "state": state, "dark": theme == "dark",
                             "width": width, "height": height,
                             "surface": composite_surface(sample["surfaces"], tokens["background"]),
-                            "text": (preview["label"] or preview["text"]) if name == "check" else preview["text"],
+                            "text": preview_value(name, preview, sample),
                             "label": preview["label"], "placeholder": preview["placeholder"],
                             "checked": preview["checked"],
                             "read_only": state == "disabled" or preview.get("readOnly", sample["input"] is None),
                         }
-                        scores[name][state], best = score_case(process, request, reference, output, passes)
+                        scores[name][state], best = score_case(process, request, reference, output, passes, sample)
                         if best is not None:
                             adjustments[name + "/" + state] = best
                 print(f"Scored {theme}: {sum(map(len, scores.values()))} crops", flush=True)
@@ -281,5 +337,7 @@ if __name__ == "__main__":
     parser.add_argument("--specs", type=Path, default=HERE / "specs")
     parser.add_argument("--report", type=Path, default=HERE / "report.md")
     parser.add_argument("--passes", type=int, choices=range(4), default=2)
+    parser.add_argument("--only")
     args = parser.parse_args()
-    run(args.preview.resolve(), args.evidence.resolve(), args.specs, args.report, args.passes)
+    run(args.preview.resolve(), args.evidence.resolve(), args.specs, args.report, args.passes,
+        set(args.only.split(",")) if args.only else None)

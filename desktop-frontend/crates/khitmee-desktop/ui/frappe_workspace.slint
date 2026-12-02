@@ -44,6 +44,7 @@ export struct WorkspaceLinkCardGroup {
 }
 
 export struct WorkspaceLinkEntry {
+    report-filters: string,
     group-index: int,
     row-index: int,
     label: string,
@@ -347,9 +348,9 @@ export component FrappeWorkspaceView inherits Rectangle {
     in property <[WorkspaceChartCard]> charts;
 
     callback workspace-selected(string);
-    callback shortcut-clicked(string, string, string);
+    callback shortcut-clicked(int, string, string, string);
     callback number-card-clicked(string, string);
-    callback link-clicked(string, string);
+    callback link-clicked(string, string, string);
     callback chart-clicked(string);
     callback open-awesomebar();
     callback refresh-clicked();
@@ -726,7 +727,7 @@ export component FrappeWorkspaceView inherits Rectangle {
 
                         tile-touch := TouchArea {
                             mouse-cursor: pointer;
-                            clicked => { root.shortcut-clicked(tile.shortcut-type, tile.link-to, tile.doc-view); }
+                            clicked => { root.shortcut-clicked(idx, tile.shortcut-type, tile.link-to, tile.doc-view); }
                         }
 
                         WorkspaceIcon {
@@ -1106,7 +1107,7 @@ export component FrappeWorkspaceView inherits Rectangle {
 
                             touch := TouchArea {
                                 enabled: link.group-index == g-idx;
-                                clicked => { root.link-clicked(link.link-type, link.link-to); }
+                                clicked => { root.link-clicked(link.link-type, link.link-to, link.report-filters); }
                             }
 
                             Text {
@@ -1197,14 +1198,6 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
             height: parent.height;
 
             key-pressed(event) => {
-                if (event.modifiers.control && (event.text == "k" || event.text == "K")) {
-                    root.close-requested();
-                    return accept;
-                }
-                if (event.modifiers.control && (event.text == "g" || event.text == "G")) {
-                    root.global-search-requested(root.query);
-                    return accept;
-                }
                 if (event.text == Key.UpArrow) {
                     root.move-selection(-1);
                     return accept;
@@ -1261,7 +1254,7 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
                     font-weight: 500;
                     vertical-alignment: center;
                     accessible-role: text-input;
-                    accessible-label: "Awesomebar search";
+                    accessible-label: root.global-mode ? "Global Search" : "Awesomebar search";
                     edited => { root.query-edited(self.text); }
                     accepted => {
                         if (root.global-mode && root.items.length == 0) {

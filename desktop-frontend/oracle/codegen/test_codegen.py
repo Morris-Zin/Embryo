@@ -13,7 +13,7 @@ from generate import (
     sources,
 )
 from preview import preview_source
-from score import composite_surface, coordinate_search
+from score import composite_surface, coordinate_search, multi_start_coordinate_search
 from spec import HERE, STATES, THEMES, color, geometry, pixels, radius, read_json
 
 
@@ -86,6 +86,18 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(best, {**start, "left": 2, "top": -1, "radius": 2})
         self.assertGreater(result["meanSsim"], measure(start)["meanSsim"])
         self.assertTrue(all(abs(candidate[key]) <= bound for candidate in visits for key, bound in ADJUSTMENTS.items()))
+
+    def test_multi_start_search_reaches_fractional_font_metrics(self):
+        def measure(values):
+            error = abs(0.1 - values["line-height"]) + abs(0.2 - values["letter-spacing"])
+            return {"meanSsim": 1 - error, "meanAbsoluteChannelDelta": error}
+
+        start = dict.fromkeys(ADJUSTMENTS, 0)
+        best, result = multi_start_coordinate_search(
+            measure, start, 4, ({"line-height": 0.05},), ("line-height", "letter-spacing"))
+        self.assertAlmostEqual(best["line-height"], 0.1)
+        self.assertAlmostEqual(best["letter-spacing"], 0.2)
+        self.assertAlmostEqual(result["meanSsim"], 1)
 
 
 if __name__ == "__main__":

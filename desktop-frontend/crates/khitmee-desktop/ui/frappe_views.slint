@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Button, EmptyState, IconButton, Skeleton } from "design-system.slint";
+import { Button, DateInput, EmptyState, IconButton, TextInput, Skeleton } from "design-system.slint";
 import { FrappeDockItem, FrappeNavItem } from "frappe.slint";
 
 // Centralized visual tokens for Dashboard, Kanban, Calendar, and Print Preview views.
@@ -54,7 +54,12 @@ export struct FrappeChartPoint {
 }
 
 export struct FrappeChartCard {
+    document-name: string,
     name: string,
+    timespan: string,
+    interval: string,
+    from-date: string,
+    to-date: string,
     title: string,
     chart-type: string,
     subtitle: string,
@@ -524,6 +529,10 @@ component PiePlot inherits Rectangle {
 
 component ChartTile inherits Rectangle {
     in property <FrappeChartCard> card;
+    callback option-selected(bool, string);
+    callback range-selected(string, string);
+    property <bool> custom-range: root.card.timespan == "Select Date Range";
+    property <length> plot-top: root.custom-range ? 130px : 94px;
     property <bool> cartesian: root.card.chart-type == "Bar" || root.card.chart-type == "Line";
     border-radius: Theme.radius-xl;
     border-width: 1px;
@@ -558,25 +567,71 @@ component ChartTile inherits Rectangle {
         color: Theme.text-subtle;
         font-size: Theme.font-size-12;
     }
+    HorizontalLayout {
+        x: Theme.spacing-4;
+        y: 56px;
+        width: parent.width - 2 * Theme.spacing-4;
+        height: 30px;
+        spacing: Theme.spacing-2;
+        MenuButton {
+            width: 148px;
+            text: root.card.timespan == "" ? "Timespan" : root.card.timespan;
+            accessible-name: "Chart timespan";
+            selected: root.card.timespan;
+            items: ["Select Date Range", "Last Year", "Last Quarter", "Last Month", "Last Week"];
+            picked(index, value) => { root.option-selected(true, value); }
+        }
+        MenuButton {
+            width: 104px;
+            text: root.card.interval == "" ? "Interval" : root.card.interval;
+            accessible-name: "Chart interval";
+            selected: root.card.interval;
+            items: ["Yearly", "Quarterly", "Monthly", "Weekly", "Daily"];
+            picked(index, value) => { root.option-selected(false, value); }
+        }
+    }
+    if root.custom-range: HorizontalLayout {
+        x: Theme.spacing-4;
+        y: 92px;
+        width: parent.width - 2 * Theme.spacing-4;
+        height: 30px;
+        spacing: Theme.spacing-2;
+        from-date := DateInput {
+            width: 112px;
+            text: root.card.from-date;
+            accessible-name: "From date";
+        }
+        to-date := DateInput {
+            width: 112px;
+            text: root.card.to-date;
+            accessible-name: "To date";
+        }
+        Button {
+            text: "Apply";
+            size: "sm";
+            enabled: from-date.text != "" && to-date.text != "";
+            clicked => { root.range-selected(from-date.text, to-date.text); }
+        }
+    }
     if root.card.points.length == 0: ViewLabel {
-        y: 64px;
-        height: parent.height - 80px;
+        y: root.plot-top;
+        height: parent.height - root.plot-top - 16px;
         text: "No Data";
         color: Theme.text-subtle;
         horizontal-alignment: center;
     }
     if root.card.points.length > 0 && root.cartesian: BarLinePlot {
         x: Theme.spacing-3;
-        y: 64px;
+        y: root.plot-top;
         width: parent.width - Theme.spacing-5;
-        height: parent.height - 76px;
+        height: parent.height - root.plot-top - 12px;
         card: root.card;
     }
     if root.card.points.length > 0 && !root.cartesian: PiePlot {
         x: Theme.spacing-4;
-        y: 68px;
+        y: root.plot-top + 4px;
         width: parent.width - Theme.spacing-6;
-        height: parent.height - 84px;
+        height: parent.height - root.plot-top - 20px;
         card: root.card;
     }
 }
@@ -596,6 +651,8 @@ export component FrappeDashboardView inherits Rectangle {
     callback view-selected(string);
     callback refresh-clicked();
     callback card-clicked(string);
+    callback chart-option-selected(string, bool, string);
+    callback chart-range-selected(string, string, string);
 
     background: Theme.surface;
 
@@ -666,6 +723,8 @@ export component FrappeDashboardView inherits Rectangle {
                     width: body.chart-width;
                     height: body.chart-height;
                     card: chart;
+                    option-selected(timespan, value) => { root.chart-option-selected(chart.document-name, timespan, value); }
+                    range-selected(start, end) => { root.chart-range-selected(chart.document-name, start, end); }
                 }
             }
         }
@@ -805,6 +864,12 @@ component KanbanCardTile inherits Rectangle {
     }
 }
 
+export struct FrappeKanbanFilter {
+    key: string,
+    label: string,
+    value: string,
+}
+
 export component FrappeKanbanView inherits Rectangle {
     in property <bool> embedded: false;
     in property <string> module-title;
@@ -812,6 +877,7 @@ export component FrappeKanbanView inherits Rectangle {
     in property <[FrappeNavItem]> nav-items;
     in property <[FrappeDockItem]> dock-items;
     in property <[string]> boards;
+    in property <[FrappeKanbanFilter]> filter-fields;
     in property <string> active-board: "";
     in property <[FrappeKanbanColumn]> columns;
     in property <string> status-message: "";
@@ -823,6 +889,8 @@ export component FrappeKanbanView inherits Rectangle {
     callback card-opened(string);
     callback card-moved(string, string, string);
     callback refresh-clicked();
+    callback add-clicked(string);
+    callback filter-changed(string, string);
 
     property <length> column-width: 320px;
     property <length> column-pitch: self.column-width + Theme.spacing-3;
@@ -855,6 +923,31 @@ export component FrappeKanbanView inherits Rectangle {
                 variant: "secondary";
                 loading: root.loading;
                 clicked => { root.refresh-clicked(); }
+            }
+            Button {
+                text: "+ Add " + root.doctype-title;
+                enabled: !root.loading;
+                clicked => { root.add-clicked(""); }
+            }
+        }
+        if root.filter-fields.length > 0: HorizontalLayout {
+            height: 48px;
+            padding-left: Theme.spacing-4;
+            padding-right: Theme.spacing-4;
+            spacing: Theme.spacing-2;
+            for filter in root.filter-fields: TextInput {
+                width: 140px;
+                placeholder-text: filter.label;
+                accessible-name: filter.label;
+                text: filter.value;
+                enabled: !root.loading;
+                accepted(value) => { root.filter-changed(filter.key, value); }
+            }
+            Button {
+                text: "Clear Filters";
+                variant: "secondary";
+                enabled: !root.loading;
+                clicked => { root.filter-changed("", ""); }
             }
         }
         if root.status-message != "": ErrorBanner {
@@ -923,6 +1016,12 @@ export component FrappeKanbanView inherits Rectangle {
                             text: column.count-text;
                             color: Theme.text-subtle;
                             horizontal-stretch: 1;
+                        }
+                        IconButton {
+                            icon: @image-url("icons/plus.svg");
+                            accessible-name: "Add to " + column.title;
+                            variant: "secondary";
+                            clicked => { root.add-clicked(column.name); }
                         }
                     }
                     cards := Flickable {
@@ -1096,11 +1195,16 @@ component CellBorders inherits Rectangle {
 component MonthCell inherits Rectangle {
     in property <FrappeCalendarCell> cell;
     callback open(string);
+    callback date-clicked(string, int, int);
     clip: true;
     background: root.cell.col == 0 ? ViewTokens.calendar-weekend-bg : Theme.surface;
     accessible-role: text;
     accessible-label: root.cell.date-iso;
     CellBorders { }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.date-clicked(root.cell.date-iso, -1, -1); }
+    }
     if root.cell.is-today: Rectangle {
         x: Theme.spacing-2;
         y: Theme.spacing-1;
@@ -1135,6 +1239,7 @@ component MonthGrid inherits Rectangle {
     in property <[FrappeCalendarCell]> cells;
     in property <bool> hide-weekends;
     callback open(string);
+    callback date-clicked(string, int, int);
 
     pure function day-width(col: int) -> length {
         if (root.hide-weekends && (col == 0 || col == 6)) {
@@ -1181,6 +1286,7 @@ component MonthGrid inherits Rectangle {
                     height: parent.height;
                     visible: self.width > 0px;
                     cell: root.cells[week * 7 + col];
+                    date-clicked(date, start, end) => { root.date-clicked(date, start, end); }
                     open(id) => { root.open(id); }
                 }
             }
@@ -1193,6 +1299,7 @@ component TimeGrid inherits Rectangle {
     in property <int> days: 7;
     in property <bool> hide-weekends;
     callback open(string);
+    callback date-clicked(string, int, int);
 
     property <length> axis: 56px;
     property <length> hour-height: 48px;
@@ -1255,6 +1362,10 @@ component TimeGrid inherits Rectangle {
         visible: self.width > 0px;
         clip: true;
         CellBorders { }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.date-clicked(root.cells[col].date-iso, -1, -1); }
+        }
         VerticalLayout {
             y: Theme.spacing-2;
             height: self.preferred-height;
@@ -1300,6 +1411,15 @@ component TimeGrid inherits Rectangle {
                 visible: self.width > 0px;
                 clip: true;
                 CellBorders { }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    pointer-event(event) => {
+                        if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
+                            let end = clamp(hour + floor(self.mouse-y / root.hour-height), 0, 23);
+                            root.date-clicked(cell.date-iso, min(hour, end), max(hour, end) + 1);
+                        }
+                    }
+                }
                 HorizontalLayout {
                     y: 2px;
                     height: 22px;
@@ -1335,7 +1455,8 @@ export component FrappeCalendarView inherits Rectangle {
     callback today-clicked();
     callback mode-changed(string);
     callback event-clicked(string);
-    callback date-clicked(string);
+    callback date-clicked(string, int, int);
+    callback add-clicked();
     callback refresh-clicked();
 
     property <bool> hide-weekends;
@@ -1356,6 +1477,11 @@ export component FrappeCalendarView inherits Rectangle {
                 variant: "secondary";
                 loading: root.loading;
                 clicked => { root.refresh-clicked(); }
+            }
+            Button {
+                text: "+ Add " + root.doctype-title;
+                enabled: !root.loading;
+                clicked => { root.add-clicked(); }
             }
         }
         if root.status-message != "": ErrorBanner {
@@ -1433,17 +1559,20 @@ export component FrappeCalendarView inherits Rectangle {
                     cells: root.cells;
                     hide-weekends: root.hide-weekends;
                     open(id) => { root.event-clicked(id); }
+                    date-clicked(date, start, end) => { root.date-clicked(date, start, end); }
                 }
                 if root.view-mode == "week": TimeGrid {
                     cells: root.cells;
                     days: 7;
                     hide-weekends: root.hide-weekends;
                     open(id) => { root.event-clicked(id); }
+                    date-clicked(date, start, end) => { root.date-clicked(date, start, end); }
                 }
                 if root.view-mode == "day": TimeGrid {
                     cells: root.cells;
                     days: 1;
                     open(id) => { root.event-clicked(id); }
+                    date-clicked(date, start, end) => { root.date-clicked(date, start, end); }
                 }
             }
         }
