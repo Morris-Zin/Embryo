@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 from urllib.parse import quote
 
@@ -52,11 +53,21 @@ def visual_ssim(ctx: LawContext) -> None:
 		"/app/home", "/app/sales-invoice", f"/app/sales-invoice/{quote(latest, safe='')}",
 		"/app/query-report/General%20Ledger", "/app/account/view/tree",
 	)
+	mismatches = []
+	capture_errors = []
 	for route in routes:
 		for width, height in strategies.SIZES:
 			for theme in strategies.THEMES:
 				request = CaptureRequest(parse_route(route, strategies.DEFAULT_UNIVERSE), width, height, theme)
-				_check_capture(ctx, request, calibration=calibration)
+				try:
+					_check_capture(ctx, request, calibration=calibration)
+				except AssertionError as exc:
+					mismatches.append(str(exc))
+				except (RuntimeError, subprocess.TimeoutExpired) as exc:
+					capture_errors.append(f"{route} {width}x{height} {theme}: {exc}")
+	if capture_errors:
+		raise RuntimeError("\n".join([*capture_errors, *mismatches]))
+	ctx.check(not mismatches, "\n".join(mismatches))
 
 
 def _check_capture(ctx: LawContext, request: CaptureRequest, *, calibration: VisualCalibration | None = None) -> None:
