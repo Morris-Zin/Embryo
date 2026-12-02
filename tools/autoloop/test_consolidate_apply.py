@@ -56,6 +56,18 @@ class ConsolidationApplyTests(unittest.TestCase):
         self.assertEqual(records[path]["status"], "guarded")
         self.assertEqual(records[path]["summary"], wording["summary"])
 
+    def test_guard_without_an_invariant_cannot_inherit_a_different_summary(self):
+        guarded = {**V1, "status": "guarded", "guards": [
+            {"type": "process_guard", "ref": "apps/test_merge.py::MergeTests.test_coordinator", "status": "proven"},
+        ]}
+        self.repo.lesson_file("a.json", guarded)
+        self.repo.lesson_file("b.json", {**guarded, "run_id": "run-b"})
+        data = plan(self.repo.root)
+        data["clusters"][0]["canonical"]["summary"] = "Merge shard branches by hand."
+        with self.assertRaisesRegex(GuardError, "only recorded claim"):
+            self.apply(data)
+        self.assertEqual(lesson_set_digest(self.repo.root), data["lesson_set_digest"])
+
     def test_later_invalid_wording_changes_no_lessons(self):
         for index in range(4):
             self.repo.lesson_file(f"{index}.json", {**V1, "run_id": f"run-{index}"})

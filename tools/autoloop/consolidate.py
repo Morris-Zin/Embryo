@@ -9,7 +9,6 @@ sources ``superseded``. Nothing is deleted, so provenance survives.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import subprocess
@@ -19,7 +18,13 @@ from itertools import combinations
 from pathlib import Path
 from typing import Any
 
-from .consolidation_writes import consolidation_mutex_path, read_consolidation, resume_transaction, write_transaction
+from .consolidation_writes import (
+    consolidation_mutex_path,
+    lesson_set_digest,
+    read_consolidation,
+    resume_transaction,
+    write_transaction,
+)
 from .guard import GuardError, _normalize_posix_path, assert_safe_local_path, matches_any_glob
 from .leases import acquire_mutex
 from .lessons import (
@@ -126,17 +131,6 @@ def _same_mistake(left: dict[str, Any], right: dict[str, Any]) -> bool:
     return _same_invariant(left, right) or _claim_similarity(left, right) >= SIMILARITY_THRESHOLD
 
 
-def lesson_set_digest(repo: Path) -> str:
-    """Digest of every published lesson file, so a stale plan is refused."""
-    directory = assert_safe_local_path(repo, repo / LESSONS_DIR)
-    digest = hashlib.sha256()
-    for path in sorted(directory.glob("*.json")):
-        if path.name.startswith("."):
-            continue
-        digest.update(path.name.encode("utf-8") + b"\n" + hashlib.sha256(path.read_bytes()).digest())
-    return digest.hexdigest()
-
-
 def _tracked_files(repo: Path) -> list[str]:
     git = ["git", "-c", f"safe.directory={repo}"]
     output = subprocess.check_output([*git, "ls-files", "-z"], cwd=repo)
@@ -172,6 +166,8 @@ def _merge_blocker(group: list[dict[str, Any]]) -> str | None:
     guards_by_source = [[guard for guard in lesson.get("guards") or [] if guard["type"] != "none"] for lesson in group]
     if len({bool(guards) for guards in guards_by_source}) > 1:
         return "some sources still lack their own guards"
+    if any(guards_by_source) and len({_invariant(lesson) or lesson["summary"].strip() for lesson in group}) > 1:
+        return "the guards are attached to different recorded claims"
     witnesses: dict[tuple[str, str], Any] = {}
     for guards in guards_by_source:
         for guard in guards:
@@ -381,10 +377,11 @@ def _apply_unlocked(repo: Path, plan_data: dict[str, Any], *, now: str | None = 
     from .guards import lesson_status
 
     clusters, retirements = _plan_edits(plan_data)
+    digest = lesson_set_digest(repo)
     index = _lesson_index(repo)
     if _already_applied(index, clusters, retirements):
         return {"applied": False, "already_applied": True, "written": [], "superseded": [], "retired": []}
-    if plan_data.get("lesson_set_digest") != lesson_set_digest(repo):
+    if plan_data.get("lesson_set_digest") != digest or digest != lesson_set_digest(repo):
         raise GuardError("stale consolidation plan: lessons changed since it was computed; re-run --plan")
     stamp = now or _now()
     changes: list[tuple[Path, dict[str, Any]]] = []
@@ -405,9 +402,10 @@ def _apply_unlocked(repo: Path, plan_data: dict[str, Any], *, now: str | None = 
         canonical = _canonical(group)
         wording = cluster["canonical"]
         invariant = wording.get("invariant", canonical["invariant"])
-        if invariant != canonical["invariant"] and any(guard["type"] != "none" for guard in canonical["guards"]):
-            raise GuardError("cannot change a guarded invariant while consolidating its evidence")
         summary = wording.get("summary", canonical["summary"]).strip()
+        if any(guard["type"] != "none" for guard in canonical["guards"]):
+            if invariant != canonical["invariant"] or (not invariant.strip() and summary != canonical["summary"].strip()):
+                raise GuardError("cannot change a guarded invariant or its only recorded claim while consolidating evidence")
         if not summary or not canonical["applies_to"]:
             raise GuardError("a consolidated lesson needs a summary and applies_to")
         # Source ids are part of the identity even when two clusters share wording.

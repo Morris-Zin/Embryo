@@ -10,8 +10,8 @@ from pathlib import Path
 
 from .guard import GuardError, assert_safe_local_path, contract_sha256
 from .leases import acquire_mutex, atomic_write_json, default_lock_dir, json_file_bytes, resource_key_hash
+from .lessons import LESSONS_DIR
 
-_LESSON_DIR = ".autoloop/lessons"
 _RESUME = "Re-run consolidate-lessons --apply with the original plan"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
@@ -38,7 +38,7 @@ def read_consolidation(repo: Path):
 def _target(repo: Path, name: str) -> Path:
     if not isinstance(name, str) or Path(name).name != name or "\\" in name or ":" in name or not name.endswith(".json"):
         raise GuardError("invalid lesson path in consolidation journal")
-    return assert_safe_local_path(repo, repo / _LESSON_DIR / name)
+    return assert_safe_local_path(repo, repo / LESSONS_DIR / name)
 
 
 def _read(path: Path) -> bytes | None:
@@ -52,7 +52,18 @@ def _digest(raw: bytes | None) -> str | None:
     return hashlib.sha256(raw).hexdigest() if raw is not None else None
 
 
-def _finish(repo: Path, journal: Path, writes: list[dict], result: dict) -> dict:
+def lesson_set_digest(repo: Path) -> str:
+    """Digest the bytes of every published lesson."""
+    directory = assert_safe_local_path(repo, repo / LESSONS_DIR)
+    digest = hashlib.sha256()
+    for path in sorted(directory.glob("*.json")):
+        if path.name.startswith("."):
+            continue
+        digest.update(path.name.encode("utf-8") + b"\n" + hashlib.sha256(_target(repo, path.name).read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def _pending_writes(repo: Path, writes: list[dict]) -> list[tuple[Path, str | None, dict]]:
     pending = []
     seen = set()
     for item in writes:
@@ -69,9 +80,15 @@ def _finish(repo: Path, journal: Path, writes: list[dict], result: dict) -> dict
         if raw == json_file_bytes(item["after"]):
             continue
         if _digest(raw) != before:
-            raise GuardError(f"consolidation recovery conflicts with edits to {path.relative_to(repo)}")
-        pending.append((path, item["after"]))
-    for path, payload in pending:
+            raise GuardError(f"consolidation recovery conflicts with edits to {path.relative_to(repo.absolute())}")
+        pending.append((path, before, item["after"]))
+    return pending
+
+
+def _finish(repo: Path, journal: Path, pending: list[tuple[Path, str | None, dict]], result: dict) -> dict:
+    for path, before, payload in pending:
+        if _digest(_read(path)) != before:
+            raise GuardError(f"consolidation recovery conflicts with edits to {path.relative_to(repo.absolute())}")
         atomic_write_json(path, payload)
     journal.unlink()
     return result
@@ -97,7 +114,7 @@ def resume_transaction(repo: Path, plan_data: dict) -> dict | None:
         raise GuardError("invalid consolidation journal") from exc
     if body.get("plan_sha256") != contract_sha256(plan_data):
         raise GuardError(f"A different consolidation plan has unfinished writes. {_RESUME}")
-    return _finish(repo, journal, body["writes"], body["result"])
+    return _finish(repo, journal, _pending_writes(repo, body["writes"]), body["result"])
 
 
 def write_transaction(repo: Path, plan_data: dict, changes: list[tuple[Path, dict]], result: dict) -> dict:
@@ -111,9 +128,12 @@ def write_transaction(repo: Path, plan_data: dict, changes: list[tuple[Path, dic
         if target != path.absolute():
             raise GuardError("invalid lesson path in consolidation write")
         writes.append({"path": path.name, "before": _digest(_read(path)), "after": payload})
+    if lesson_set_digest(repo) != plan_data.get("lesson_set_digest"):
+        raise GuardError("stale consolidation plan: lessons changed while preparing writes")
+    pending = _pending_writes(repo, writes)
     body = {
         "version": 1, "worktree": str(repo.resolve()), "plan_sha256": contract_sha256(plan_data),
         "writes": writes, "result": result,
     }
     atomic_write_json(journal, {"body": body, "sha256": contract_sha256(body)})
-    return _finish(repo, journal, writes, result)
+    return _finish(repo, journal, pending, result)
