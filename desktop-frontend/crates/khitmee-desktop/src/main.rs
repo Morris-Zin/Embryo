@@ -5,7 +5,7 @@ use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
 use khitmee_catalog::{CatalogIndex, CatalogItem};
 use khitmee_erp::sysdefaults::SysDefaults;
 use khitmee_erp::{ErpClient, SaleItem};
-use slint::{CloseRequestResponse, ComponentHandle, LogicalPosition, LogicalSize, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, PhysicalPosition, PhysicalSize, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::env;
@@ -466,18 +466,13 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let app = AppWindow::new()?;
     app.set_shell_sidebar_collapsed(desktop_state.sidebar_collapsed);
-    if desktop_state.theme == "dark" {
-        app.global::<Theme>().set_dark(true);
-    } else if desktop_state.theme == "light" {
-        app.global::<Theme>().set_dark(false);
-    }
-    app.window().set_size(LogicalSize::new(
-        desktop_state.window.width as f32,
-        desktop_state.window.height as f32,
+    app.window().set_size(PhysicalSize::new(
+        desktop_state.window.width,
+        desktop_state.window.height,
     ));
     if let (Some(x), Some(y)) = (desktop_state.window.x, desktop_state.window.y) {
         app.window()
-            .set_position(LogicalPosition::new(x as f32, y as f32));
+            .set_position(PhysicalPosition::new(x, y));
     }
     if desktop_state.window.maximized {
         app.window().set_maximized(true);
@@ -534,8 +529,11 @@ fn main() -> Result<(), slint::PlatformError> {
         }
         crate::app_state::StartupAuthDecision::AutomationLogin => {}
     }
-    app.global::<Theme>()
-        .set_dark(desk.borrow().workspace.dark_mode());
+    app.global::<Theme>().set_dark(match desktop_state.theme.as_str() {
+        "dark" => true,
+        "light" => false,
+        _ => desk.borrow().workspace.dark_mode(),
+    });
     let initial_screen = resolve_initial_screen_and_bootstrap(&app, &state, &desk);
     let initial_route = desk.borrow().router.current().clone();
     apply_router_route(&app, &initial_route, false, false);
@@ -1678,17 +1676,24 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(app) = app.upgrade() {
                 let size = app.window().size();
                 let position = app.window().position();
-                let route = desk.borrow().router.current().clone();
-                let workspace_slugs = desk
-                    .borrow()
+                let desk = desk.borrow();
+                let route = desk.router.current();
+                let mut workspace_slugs: Vec<String> = desk
                     .workspace
                     .workspace
                     .sidebar_items
                     .iter()
                     .map(|item| crate::app_state::frappe_slug(&item.name))
                     .collect();
+                if workspace_slugs.is_empty() {
+                    workspace_slugs.clone_from(&desktop_state.workspace_slugs);
+                }
                 let snapshot = crate::app_state::DesktopState {
-                    last_route: crate::app_state::route_to_frappe_path(&route),
+                    last_route: if matches!(route, Route::Login) {
+                        desktop_state.last_route.clone()
+                    } else {
+                        crate::app_state::route_to_frappe_path(route)
+                    },
                     window: crate::app_state::WindowState {
                         width: size.width.max(1024),
                         height: size.height.max(680),
@@ -1705,7 +1710,9 @@ fn main() -> Result<(), slint::PlatformError> {
                     workspace_slugs,
                     ..crate::app_state::DesktopState::default()
                 };
-                let _ = crate::app_state::save_state_atomic(&desktop_state_path, &snapshot);
+                if let Err(error) = crate::app_state::save_state_atomic(&desktop_state_path, &snapshot) {
+                    eprintln!("khitmee-desktop: {error}");
+                }
             }
             CloseRequestResponse::HideWindow
         }
