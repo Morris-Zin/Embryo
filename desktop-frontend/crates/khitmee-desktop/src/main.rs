@@ -234,6 +234,7 @@ fn main() -> Result<(), slint::PlatformError> {
         frappe_sort_field: String::new(),
         frappe_sort_ascending: false,
         frappe_active_tab: 0,
+        frappe_collapsed_sections: Vec::new(),
         frappe_current_document: String::new(),
         frappe_current_document_payload: None,
         frappe_form_dirty: false,
@@ -998,6 +999,7 @@ fn main() -> Result<(), slint::PlatformError> {
     app.on_frappe_field_edited({
         let app = app.as_weak();
         let state = state.clone();
+        let desk = desk.clone();
         move |key, value| {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
@@ -1020,6 +1022,36 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Some(object) = document.as_object_mut() {
                     object.insert(key.to_string(), frappe_input_json_value(&fieldtype, value.as_str()));
                     state.frappe_form_dirty = true;
+                    app.set_frappe_form_dirty(true);
+                }
+            }
+            if fieldtype == "Link" || fieldtype == "Dynamic Link" {
+                let link_target = state
+                    .frappe_metadata
+                    .get(&doctype)
+                    .and_then(|payload| frappe_root_meta(payload, &doctype))
+                    .and_then(|meta| {
+                        frappe_fields(&meta)
+                            .iter()
+                            .find(|field| field.get("fieldname").and_then(|item| item.as_str()) == Some(key.as_str()))
+                            .and_then(|field| field.get("options"))
+                            .and_then(|value| value.as_str())
+                            .map(str::to_owned)
+                    })
+                    .unwrap_or_default();
+                if !link_target.is_empty() {
+                    if let Some(client) = live_erp_client(&mut state) {
+                        let mut desk_ref = desk.borrow_mut();
+                        let _ = desk_ref.write.trigger_link_search(
+                            &client,
+                            key.as_str(),
+                            key.as_str(),
+                            &link_target,
+                            value.as_str(),
+                            Some(&doctype),
+                        );
+                        crate::frappe_core::integration::sync_write_dialogs_to_ui(&app, &desk_ref);
+                    }
                 }
             }
             if fieldtype == "Check" {

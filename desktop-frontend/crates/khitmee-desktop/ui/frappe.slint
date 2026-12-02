@@ -193,8 +193,11 @@ export struct FrappeSectionBreak {
 }
 
 export struct FrappeSection {
+    key: string,
     label: string,
     description: string,
+    collapsible: bool,
+    collapsed: bool,
     x: length,
     y: length,
     width: length,

@@ -1624,6 +1624,48 @@ pub fn resolve_initial_screen_and_bootstrap(
     screen
 }
 
+fn adjacent_document_name(
+    client: &ErpClient,
+    state: &PilotState,
+    doctype: &str,
+    current: &str,
+    delta: isize,
+) -> Option<String> {
+    let order_by = if state.frappe_sort_field.is_empty() {
+        "modified desc".to_owned()
+    } else {
+        format!(
+            "{} {}",
+            state.frappe_sort_field,
+            if state.frappe_sort_ascending { "asc" } else { "desc" }
+        )
+    };
+    let payload = client
+        .document_list(doctype, &[], &[], 0, 100, &order_by)
+        .ok()?;
+    let keys = payload.get("keys")?.as_array()?;
+    let name_pos = keys.iter().position(|key| key.as_str() == Some("name"))?;
+    let names = payload
+        .get("values")?
+        .as_array()?
+        .iter()
+        .filter_map(|row| row.as_array()?.get(name_pos)?.as_str().map(str::to_owned))
+        .collect::<Vec<_>>();
+    if names.is_empty() {
+        return None;
+    }
+    if current.trim().is_empty() {
+        return names.first().cloned();
+    }
+    let index = names.iter().position(|name| name == current)?;
+    let target = index as isize + delta;
+    if target < 0 || target >= names.len() as isize {
+        None
+    } else {
+        names.get(target as usize).cloned()
+    }
+}
+
 pub fn bind_full_desk_callbacks(
     app: &AppWindow,
     state: &Rc<RefCell<PilotState>>,
@@ -1667,6 +1709,113 @@ pub fn bind_full_desk_callbacks(
                     workspace: String::new(),
                 },
             );
+        }
+    });
+
+    app.on_frappe_section_toggled({
+        let app = app.as_weak();
+        let state = state.clone();
+        move |key| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let key = key.to_string();
+            if let Some(index) = state_ref.frappe_collapsed_sections.iter().position(|item| item == &key) {
+                state_ref.frappe_collapsed_sections.remove(index);
+            } else {
+                state_ref.frappe_collapsed_sections.push(key);
+            }
+            let document_name = state_ref.frappe_current_document.clone();
+            refresh_frappe_form(&app, &mut state_ref, &document_name);
+        }
+    });
+    app.on_frappe_previous_document({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let current = state_ref.frappe_current_document.clone();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                if let Some(target) = adjacent_document_name(&client, &state_ref, &doctype, &current, -1) {
+                    state_ref.frappe_current_document = target.clone();
+                    state_ref.frappe_form_dirty = false;
+                    desk_ref.active_document = target.clone();
+                    refresh_frappe_form(&app, &mut state_ref, &target);
+                    navigate_route(&app, &mut state_ref, &mut desk_ref, Route::Form { doctype, name: target });
+                } else {
+                    app.set_status_text("No previous document".into());
+                }
+            }
+        }
+    });
+    app.on_frappe_next_document({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let current = state_ref.frappe_current_document.clone();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                if let Some(target) = adjacent_document_name(&client, &state_ref, &doctype, &current, 1) {
+                    state_ref.frappe_current_document = target.clone();
+                    state_ref.frappe_form_dirty = false;
+                    desk_ref.active_document = target.clone();
+                    refresh_frappe_form(&app, &mut state_ref, &target);
+                    navigate_route(&app, &mut state_ref, &mut desk_ref, Route::Form { doctype, name: target });
+                } else {
+                    app.set_status_text("No next document".into());
+                }
+            }
+        }
+    });
+    app.on_frappe_action_selected({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |action| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let docname = state_ref.frappe_current_document.clone();
+            match action.as_str() {
+                "Delete" => desk_ref.write.request_confirm(ConfirmActionKind::Delete, &doctype, &docname),
+                "Cancel" => desk_ref.write.request_confirm(ConfirmActionKind::Cancel, &doctype, &docname),
+                "Amend" => desk_ref.write.request_confirm(ConfirmActionKind::Amend, &doctype, &docname),
+                "Duplicate" => {
+                    if let Some(document) = state_ref.frappe_current_document_payload.clone() {
+                        let meta = state_ref.frappe_metadata.get(&doctype).cloned();
+                        let duplicate = desk_ref.write.prepare_duplicate_doc(&document, meta.as_ref());
+                        state_ref.frappe_current_document_payload = Some(duplicate);
+                        state_ref.frappe_current_document.clear();
+                        state_ref.frappe_form_dirty = true;
+                        refresh_frappe_form(&app, &mut state_ref, "");
+                        navigate_route(&app, &mut state_ref, &mut desk_ref, Route::NewForm { doctype });
+                    }
+                }
+                "Print" => {
+                    if !docname.is_empty() {
+                        let client = active_client(&mut state_ref, &desk_ref);
+                        let _ = desk_ref.views.open_print_preview(&doctype, &docname, client.as_ref());
+                        sync_views_to_ui(&app, &desk_ref);
+                        let print_format = desk_ref.views.print_preview.active_print_format.clone();
+                        navigate_route(
+                            &app,
+                            &mut state_ref,
+                            &mut desk_ref,
+                            Route::Print { doctype, name: docname, format: print_format },
+                        );
+                    }
+                }
+                _ => {}
+            }
+            sync_write_dialogs_to_ui(&app, &desk_ref);
         }
     });
 
@@ -2086,6 +2235,7 @@ pub fn bind_full_desk_callbacks(
     });
     app.on_link_popup_option_selected({
         let app = app.as_weak();
+        let state = state.clone();
         let desk = desk.clone();
         move |value| {
             let app = app.unwrap();
@@ -2093,6 +2243,16 @@ pub fn bind_full_desk_callbacks(
             if let Some((key, chosen)) = desk_ref.write.select_link_option(value.as_str()) {
                 if desk_ref.write.state.quick_entry.open {
                     desk_ref.write.edit_quick_entry_field(&key, &chosen);
+                } else {
+                    let mut state_ref = state.borrow_mut();
+                    if let Some(document) = state_ref.frappe_current_document_payload.as_mut() {
+                        if let Some(object) = document.as_object_mut() {
+                            object.insert(key, serde_json::Value::String(chosen));
+                            state_ref.frappe_form_dirty = true;
+                            let document_name = state_ref.frappe_current_document.clone();
+                            refresh_frappe_form(&app, &mut state_ref, &document_name);
+                        }
+                    }
                 }
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
