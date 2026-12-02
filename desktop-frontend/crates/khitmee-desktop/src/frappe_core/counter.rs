@@ -895,18 +895,19 @@ pub(crate) fn detail_field_mut<'a>(fields: &'a mut [DetailField], label: &str) -
 }
 
 pub(crate) fn set_detail_numeric_fields(state: &mut PilotState, doc: &serde_json::Value) {
+    let currency = detail_currency(doc, &state.sysdefaults);
     let updates = [
-        ("Total Quantity", qty(detail_number(doc, "total_qty"))),
-        ("Total (USD)", detail_money(doc, "total", &state.sysdefaults)),
-        ("Grand Total (USD)", detail_money(doc, "grand_total", &state.sysdefaults)),
-        ("Rounded Total (USD)", detail_money(doc, "rounded_total", &state.sysdefaults)),
+        ("Total Quantity".to_owned(), qty(detail_number(doc, "total_qty"))),
+        (format!("Total ({currency})"), detail_money(doc, "total", &state.sysdefaults)),
+        (format!("Grand Total ({currency})"), detail_money(doc, "grand_total", &state.sysdefaults)),
+        (format!("Rounded Total ({currency})"), detail_money(doc, "rounded_total", &state.sysdefaults)),
         (
-            "Outstanding Amount (USD)",
+            format!("Outstanding Amount ({currency})"),
             detail_money(doc, "outstanding_amount", &state.sysdefaults),
         ),
     ];
     for (label, value) in updates {
-        if let Some(field) = detail_field_mut(&mut state.invoice_detail_fields, label) {
+        if let Some(field) = detail_field_mut(&mut state.invoice_detail_fields, &label) {
             field.value = value.into();
         }
     }

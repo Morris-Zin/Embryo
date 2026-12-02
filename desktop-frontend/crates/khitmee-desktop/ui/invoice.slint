@@ -513,9 +513,9 @@ export component InvoiceDetailScreen inherits Rectangle {
             }
             for field[index] in root.detail-fields: DetailFieldView {
                 visible: field.section == 0 && root.detail-active-tab == 0;
-                x: field.column * (root.field-width + Theme.spacing-4);
+                x: field.column * parent.width * 0.345;
                 y: 50px + field.row * 62px;
-                width: root.field-width;
+                width: parent.width * 0.31;
                 field: field;
                 edited(label, value) => { root.detail-field-edited(label, value); }
             }
@@ -530,9 +530,9 @@ export component InvoiceDetailScreen inherits Rectangle {
             content-padding: Theme.spacing-4;
             for field[index] in root.detail-fields: DetailFieldView {
                 visible: field.section == 1;
-                x: field.column * (root.field-width + Theme.spacing-4);
+                x: field.column * parent.width * 0.345;
                 y: field.row * 62px;
-                width: root.field-width;
+                width: parent.width * 0.31;
                 field: field;
                 edited(label, value) => { root.detail-field-edited(label, value); }
             }
@@ -569,7 +569,7 @@ export component InvoiceDetailScreen inherits Rectangle {
             }
             for item[index] in root.detail-items: DetailItemRow {
                 x: 0px;
-                y: 34px + index * root.item-row-height;
+                y: 34px + index * root.item-row-height + (root.detail-editing-index >= 0 && index > root.detail-editing-index ? 40px : 0px);
                 width: parent.width;
                 item: item;
                 row-index: index;

@@ -850,9 +850,9 @@ fn main() -> Result<(), slint::PlatformError> {
             state.invoice_sort_ascending = !state.invoice_sort_ascending;
             app.set_invoice_sort_label(
                 if state.invoice_sort_ascending {
-                    "ascending"
+                    "Oldest"
                 } else {
-                    "descending"
+                    "Newest"
                 }
                 .into(),
             );
