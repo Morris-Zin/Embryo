@@ -35,6 +35,8 @@ Install the shared compiler cache once with `.\cargo-msvc.cmd cargo install scca
 
 Use `.\tools\clean_stale_targets.ps1` to see stale targets and their sizes. Pass `-Delete` to remove eligible targets.
 
+See [Windows desktop build measurements](docs/build-speed.md) for wall time, host commit, and target sizes.
+
 Run the native pilot with MCP inspection enabled. On this Windows VM use the MSVC wrapper; `--no-default-features` bypasses SQLCipher only for fixture UI smoke testing and must not be reported as encrypted-catalog evidence:
 
 ```bash
