@@ -12,7 +12,7 @@ import { FrappeFormView } from "frappe_form.slint";
 import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, WorkspaceLinkCardGroup, WorkspaceLinkEntry, WorkspaceChartCard, AwesomebarItem, FrappeLoginView, FrappeWorkspaceView, FrappeAwesomebarOverlay } from "frappe_workspace.slint";
 import { ReportFilterItem, ReportSummaryCard, ReportGridColumn, ReportGridRow, ReportGridCell, ReportTotalCell, FrappeReportView } from "frappe_report.slint";
 import { FrappeLinkOption, FrappeDialogField, FrappeAttachmentItem, FrappeCommentItem, FrappeAssignmentItem, FrappeLinkAutocompletePopup, FrappeQuickEntryDialog, FrappeChildRowModal, FrappeConfirmDialog, FrappeCommentAssignPanel } from "frappe_dialogs.slint";
-import { FrappeNumberCard, FrappeChartPoint, FrappeChartCard, FrappeKanbanCard, FrappeKanbanColumn, FrappeCalendarEventPill, FrappeCalendarCell, FrappePrintBlock, FrappeKanbanFilter, FrappeDashboardView, FrappeKanbanView, FrappeCalendarView, FrappePrintPreviewView } from "frappe_views.slint";
+import { FrappeNumberCard, FrappeChartPoint, FrappeChartCard, FrappeKanbanCard, FrappeKanbanColumn, FrappeCalendarEventPill, FrappeCalendarCell, FrappeKanbanFilter, FrappeDashboardView, FrappeKanbanView, FrappeCalendarView, FrappePrintPreviewView } from "frappe_views.slint";
 import { AppShell } from "shell.slint";
 
 export { Theme }
@@ -272,10 +272,16 @@ export component AppWindow inherits Window {
     in property <bool> calendar-loading: false;
     in property <[string]> print-formats: [];
     in property <string> print-active-format: "Standard";
-    in-out property <bool> print-include-letterhead: true;
     in property <[string]> print-letterheads: [];
     in property <string> print-active-letterhead: "";
-    in property <[FrappePrintBlock]> print-preview-blocks: [];
+    in property <string> print-title;
+    in property <[string]> print-languages: [];
+    in property <string> print-active-language;
+    in property <image> print-page-image;
+    in property <int> print-page-index;
+    in property <int> print-page-count;
+    in property <int> print-zoom: 100;
+    in property <bool> print-has-pdf;
     in property <string> print-status-message: "";
     in property <bool> print-status-is-error: false;
     in property <bool> print-loading: false;
@@ -443,11 +449,14 @@ export component AppWindow inherits Window {
     callback calendar-refresh-clicked();
     callback print-preview-close-clicked();
     callback print-format-changed(string);
-    callback print-letterhead-toggled(bool);
     callback print-letterhead-selected(string);
     callback print-save-pdf-clicked();
     callback print-to-printer-clicked();
     callback print-refresh-clicked();
+    callback print-settings-clicked();
+    callback print-language-selected(int);
+    callback print-page-changed(int);
+    callback print-zoom-changed(int);
 
     // Counter page (a Desk page inside the shell). Selections live here so they
     // survive navigating away; F11 hides the shell for cashiers.
@@ -986,21 +995,30 @@ export component AppWindow inherits Window {
         dock-items: root.frappe-dock-items;
         print-formats: root.print-formats;
         active-print-format: root.print-active-format;
-        include-letterhead <=> root.print-include-letterhead;
         letterheads: root.print-letterheads;
         active-letterhead: root.print-active-letterhead;
-        preview-blocks: root.print-preview-blocks;
+        title: root.print-title;
+        languages: root.print-languages;
+        active-language: root.print-active-language;
+        page-image: root.print-page-image;
+        page-index: root.print-page-index;
+        page-count: root.print-page-count;
+        zoom: root.print-zoom;
+        has-pdf: root.print-has-pdf;
         status-message: root.print-status-message;
         status-is-error: root.print-status-is-error;
         loading: root.print-loading;
         nav-selected(idx) => { root.frappe-nav-selected(idx); }
         close-clicked => { root.print-preview-close-clicked(); }
         print-format-selected(f) => { root.print-format-changed(f); }
-        letterhead-toggled(v) => { root.print-letterhead-toggled(v); }
         letterhead-selected(lh) => { root.print-letterhead-selected(lh); }
         save-pdf-clicked => { root.print-save-pdf-clicked(); }
         print-clicked => { root.print-to-printer-clicked(); }
         refresh-clicked => { root.print-refresh-clicked(); }
+        settings-clicked => { root.print-settings-clicked(); }
+        language-selected(index) => { root.print-language-selected(index); }
+        page-changed(delta) => { root.print-page-changed(delta); }
+        zoom-changed(zoom) => { root.print-zoom-changed(zoom); }
     }
 
     shell-chrome := AppShell {
