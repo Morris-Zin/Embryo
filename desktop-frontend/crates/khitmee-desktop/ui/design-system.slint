@@ -328,6 +328,10 @@ component DSLineInput inherits Rectangle {
     callback edited(string);
     callback accepted(string);
 
+    public function focus-input() {
+        input.focus();
+    }
+
     width: 220px;
     height: Theme.control-height-md;
     border-radius: Theme.radius-md;
@@ -385,6 +389,10 @@ component DSSearchInput inherits Rectangle {
     callback edited(string);
     callback accepted(string);
     callback cleared();
+
+    public function focus-input() {
+        input.focus();
+    }
 
     width: 240px;
     height: Theme.control-height-md;
@@ -731,7 +739,7 @@ export component Card inherits Rectangle {
     border-width: 1px;
     border-color: Theme.border;
     background: root.muted ? Theme.surface-muted : Theme.surface;
-    accessible-role: root.title == "" ? AccessibleRole.none : AccessibleRole.groupbox;
+    accessible-role: groupbox;
     accessible-label: root.title;
 
     if root.title != "": Text {
