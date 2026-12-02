@@ -1,0 +1,110 @@
+name: Desktop Oracle Tape Freshness
+
+on:
+  pull_request:
+    paths:
+      - 'desktop-frontend/oracle/tapes/**'
+      - 'desktop-frontend/oracle/crawler/scenarios/**'
+      - 'desktop-frontend/oracle/crawler/inspect.js'
+      - 'desktop-frontend/e2e/**'
+      - '.github/workflows/desktop-oracle-tape-freshness.yml'
+  schedule:
+    - cron: '15 21 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-committed-corpus:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13'
+      - run: python -m unittest discover -s desktop-frontend/oracle/tapes -p "test_*.py"
+      - run: python desktop-frontend/oracle/tapes/freshness.py verify desktop-frontend/oracle/tapes/corpus
+
+  freshness:
+    permissions:
+      contents: read
+      actions: read
+    if: >-
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      github.ref_name == github.event.repository.default_branch &&
+      vars.KHITMEE_SYNTHETIC_TAPES == 'true'
+    runs-on: [self-hosted, Windows, khitmee-desktop-oracle]
+    timeout-minutes: 240
+    concurrency:
+      group: desktop-oracle-recording
+      cancel-in-progress: false
+    env:
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      ERP_VERSION: ${{ vars.KHITMEE_ORACLE_ERPNEXT_VERSION }}
+      FRAPPE_VERSION: ${{ vars.KHITMEE_ORACLE_FRAPPE_VERSION }}
+      SITE_HASH: ${{ vars.KHITMEE_ORACLE_SITE_SHA256 }}
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Prepare fresh artifact paths
+        run: |
+          $scratch = Join-Path $env:RUNNER_TEMP "oracle-tapes-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          "TAPE_PREVIOUS=$scratch/previous" >> $env:GITHUB_ENV
+          "TAPE_FRESH=$scratch/current" >> $env:GITHUB_ENV
+          "TAPE_LIVE=$scratch/live" >> $env:GITHUB_ENV
+
+      - name: Restore previous synthetic baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python desktop-frontend/oracle/tapes/ci_artifact.py freshness --branch $env:DEFAULT_BRANCH --out $env:TAPE_PREVIOUS
+          if ($LASTEXITCODE -notin @(0, 3)) { exit $LASTEXITCODE }
+          exit 0
+
+      - name: Record new oracle versions or scenario definitions
+        run: |
+          if (!$env:KHITMEE_ORACLE_URL -or !$env:KHITMEE_ORACLE_CREDENTIALS -or !$env:KHITMEE_ORACLE_EXE) {
+            throw 'Configure the synthetic oracle URL, credentials file and matching release executable on this runner.'
+          }
+          python -m pip install playwright Pillow scikit-image
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = @('--erpnext-version', $env:ERP_VERSION, '--frappe-version', $env:FRAPPE_VERSION, '--site-data-hash', $env:SITE_HASH)
+          python desktop-frontend/oracle/tapes/freshness.py check $env:TAPE_PREVIOUS @version
+          switch ($LASTEXITCODE) {
+            0 { "TAPE_FRESH=$env:TAPE_PREVIOUS" >> $env:GITHUB_ENV }
+            1 {
+              python desktop-frontend/oracle/tapes/record.py --out $env:TAPE_FRESH --url $env:KHITMEE_ORACLE_URL --credentials $env:KHITMEE_ORACLE_CREDENTIALS @version
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              python desktop-frontend/oracle/tapes/replay.py --corpus $env:TAPE_FRESH --out "$env:TAPE_FRESH-replay" --native-exe $env:KHITMEE_ORACLE_EXE --renderer software --record-on-miss $env:KHITMEE_ORACLE_CREDENTIALS --oracle-url $env:KHITMEE_ORACLE_URL
+              if ($LASTEXITCODE -notin @(0, 1) -or !(Test-Path "$env:TAPE_FRESH-replay/report.json")) { exit 2 }
+              python desktop-frontend/oracle/tapes/freshness.py diff $env:TAPE_PREVIOUS $env:TAPE_FRESH
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+            default { exit $LASTEXITCODE }
+          }
+
+      - name: Publish the synthetic corpus for owner review
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: synthetic-oracle-tapes
+          path: ${{ env.TAPE_FRESH }}/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 1
+
+      - name: Run the nightly live Desk differential
+        if: always()
+        run: |
+          if (!$env:KHITMEE_ORACLE_URL -or !$env:KHITMEE_ORACLE_CREDENTIALS -or !$env:KHITMEE_ORACLE_EXE -or !$env:TAPE_LIVE) { exit 2 }
+          python desktop-frontend/e2e/run.py --target both --scenario all --url $env:KHITMEE_ORACLE_URL --credentials $env:KHITMEE_ORACLE_CREDENTIALS --native-exe $env:KHITMEE_ORACLE_EXE --out $env:TAPE_LIVE
+          exit $LASTEXITCODE

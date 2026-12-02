@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "name": "sidebar_switch",
+  "steps": [
+    "open_route /app/item/{document}",
+    "route_is /app/item/{document}",
+    "title_contains {document}",
+    "click_sidebar Selling",
+    "route_is /app/selling",
+    "title_contains Selling"
+  ]
+}
