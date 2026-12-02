@@ -598,9 +598,7 @@ impl ErpClient {
             sysdefaults_cache: Arc::new(RwLock::new(None)),
         };
 
-        let verified_user = erp_client
-            .get_logged_user()
-            .unwrap_or_else(|_| trimmed_user.to_owned());
+        let verified_user = erp_client.get_logged_user()?;
         let authenticated =
             !verified_user.is_empty() && !verified_user.eq_ignore_ascii_case("Guest");
         if !authenticated {

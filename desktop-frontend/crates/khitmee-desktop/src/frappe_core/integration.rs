@@ -65,7 +65,7 @@ enum WorkspaceAsyncMessage {
         generation: u64,
         username: String,
         remember_server: bool,
-        result: Result<(ErpClient, SessionInfo), String>,
+        result: Result<AuthenticatedSession, String>,
     },
     Sidebar {
         generation: u64,
@@ -75,6 +75,21 @@ enum WorkspaceAsyncMessage {
         generation: u64,
         result: Result<WorkspacePage, WorkspaceAsyncError>,
     },
+}
+
+pub(crate) struct AuthenticatedSession {
+    client: ErpClient,
+    session: SessionInfo,
+    boot: Option<serde_json::Value>,
+}
+
+impl AuthenticatedSession {
+    pub(crate) fn load(client: ErpClient, session: SessionInfo) -> Self {
+        let boot = client.app_html().ok()
+            .and_then(|html| crate::frappe_core::boot::frappe_extract_boot(&html));
+        client.system_defaults();
+        Self { client, session, boot }
+    }
 }
 
 pub(crate) const DEFAULT_FRAPPE_DOCTYPE: &str = "Sales Invoice";
@@ -486,6 +501,7 @@ fn restore_route_context(
             }
         }
         Route::NewForm { doctype } => {
+            desk.active_document.clear();
             state.frappe_current_document = String::new();
             state.frappe_current_document_payload = Some(serde_json::json!({
                 "doctype": doctype,
@@ -513,7 +529,8 @@ fn restore_route_context(
                 .switch_view(FrappeViewMode::Dashboard, doctype, client.as_ref());
             sync_views_to_ui(app, desk);
         }
-        Route::Kanban { doctype, .. } => {
+        Route::Kanban { doctype, board } => {
+            desk.views.kanban.active_board_name.clone_from(board);
             let client = active_client(state, desk);
             let _ = desk
                 .views
@@ -537,7 +554,21 @@ fn restore_route_context(
             let _ = desk.views.open_print_preview(doctype, name, client.as_ref());
             sync_views_to_ui(app, desk);
         }
-        Route::Page { .. } | Route::Counter(_) | Route::Login => {}
+        Route::Counter(screen) => {
+            if matches!(screen, 2 | 3) {
+                refresh_invoice_rows(app, state);
+            }
+            if *screen == 3 {
+                let name = env::var("KHITMEE_INVOICE_NAME").ok()
+                    .filter(|name| !name.trim().is_empty())
+                    .or_else(|| state.invoices.first().map(|invoice| invoice.name.clone()));
+                if let Some(name) = name {
+                    refresh_invoice_detail(app, state, &name);
+                }
+            }
+            refresh_voucher(app, state);
+        }
+        Route::Page { .. } | Route::Login => {}
     }
 }
 
@@ -625,7 +656,9 @@ pub struct FullDeskControllers {
     workspace_generation: RouteGeneration,
     pub router: Router,
     list_route_filters: Option<ListRouteFilters>,
-    pub(crate) pending_initial_route: Option<Route>,
+    pending_initial_route: Option<Route>,
+    pub(crate) pending_desk_path: Option<String>,
+    pub(crate) saved_route_tables: super::router::RouteTables,
 }
 
 impl FullDeskControllers {
@@ -643,6 +676,8 @@ impl FullDeskControllers {
             router: Router::default(),
             list_route_filters: None,
             pending_initial_route: None,
+            pending_desk_path: None,
+            saved_route_tables: super::router::RouteTables::new(),
         }
     }
 }
@@ -721,8 +756,7 @@ fn start_login_async(
                     eprintln!("khitmee-desktop: {error}");
                 }
             }
-            client.system_defaults();
-            Ok((client, session))
+            Ok(AuthenticatedSession::load(client, session))
         },
         move |app, result| {
             dispatch_workspace_async_message(
@@ -739,9 +773,11 @@ fn start_login_async(
     Ok(())
 }
 
-pub(crate) fn attach_restored_session(app: &AppWindow, client: ErpClient, session: SessionInfo) {
+pub(crate) fn attach_restored_session(app: &AppWindow, authenticated: AuthenticatedSession) {
     let context = WORKSPACE_ASYNC_CONTEXT.with(|slot| slot.borrow().clone());
     if let Some((state, desk)) = context {
+        let AuthenticatedSession { client, session, boot } = authenticated;
+        state.borrow_mut().frappe_boot = boot;
         {
             let mut desk_ref = desk.borrow_mut();
             desk_ref.workspace.login.username = session.user.clone();
@@ -750,6 +786,56 @@ pub(crate) fn attach_restored_session(app: &AppWindow, client: ErpClient, sessio
         }
         finish_authenticated_navigation(app, &state, &desk);
     }
+}
+
+fn resolve_desk_path(path: &str, state: &PilotState, desk: &FullDeskControllers) -> Option<Route> {
+    let mut tables = desk.saved_route_tables.clone();
+    for name in &state.frappe_doctypes {
+        tables.insert_doctype(name);
+    }
+    for item in &desk.workspace.workspace.sidebar_items {
+        tables.insert_workspace(&item.name);
+    }
+    if let Some(boot) = &state.frappe_boot {
+        tables.extend_from_boot(boot);
+    }
+    crate::app_state::route_from_frappe_path(path, &tables)
+}
+
+pub(crate) fn open_desk_path(
+    app: &AppWindow,
+    state: &mut PilotState,
+    desk: &mut FullDeskControllers,
+    path: String,
+) {
+    if desk.workspace.client().is_none() {
+        desk.pending_desk_path = Some(path);
+    } else if let Some(route) = resolve_desk_path(&path, state, desk) {
+        load_desk_route(app, state, desk, route, true);
+    }
+}
+
+fn load_desk_route(
+    app: &AppWindow,
+    state: &mut PilotState,
+    desk: &mut FullDeskControllers,
+    route: Route,
+    load_workspace: bool,
+) {
+    if matches!(route, Route::Form { .. } | Route::NewForm { .. }) {
+        state.frappe_current_document_payload = None;
+        state.frappe_form_dirty = false;
+        state.frappe_active_tab = 0;
+        if matches!(&route, Route::Form { name, .. } if name.is_empty()) {
+            state.frappe_current_document.clear();
+        }
+    }
+    navigate_route(app, state, desk, route);
+    let route = desk.router.current().clone();
+    if load_workspace || !matches!(route, Route::Home { .. }) {
+        restore_route_context(app, state, desk, &route);
+    }
+    sync_route_sidebar(app, desk);
 }
 
 fn finish_authenticated_navigation(
@@ -761,15 +847,13 @@ fn finish_authenticated_navigation(
         let mut state_ref = state.borrow_mut();
         let mut desk_ref = desk.borrow_mut();
         state_ref.erp_client = desk_ref.workspace.client().cloned();
-        let route = desk_ref.pending_initial_route.take().unwrap_or_else(|| Route::Home {
-            workspace: String::new(),
-        });
-        navigate_route(app, &mut state_ref, &mut desk_ref, route);
-        let route = desk_ref.router.current().clone();
-        // Sidebar completion loads the selected workspace with the authenticated boot data.
-        if !matches!(route, Route::Home { .. }) {
-            restore_route_context(app, &mut state_ref, &mut desk_ref, &route);
-        }
+        let pending_path = desk_ref.pending_desk_path.take();
+        let legacy_route = desk_ref.pending_initial_route.take();
+        let route = pending_path
+            .and_then(|path| resolve_desk_path(&path, &state_ref, &desk_ref))
+            .or(legacy_route)
+            .unwrap_or_else(|| Route::Home { workspace: String::new() });
+        load_desk_route(app, &mut state_ref, &mut desk_ref, route, false);
         sync_workspace_to_ui(app, &desk_ref);
     }
     let _ = start_sidebar_async(app, desk);
@@ -782,6 +866,9 @@ fn start_sidebar_async(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>)
         let generation = desk_ref.workspace_generation.bump();
         (client, generation)
     };
+    let needs_boot = WORKSPACE_ASYNC_CONTEXT.with(|slot| {
+        slot.borrow().as_ref().is_none_or(|(state, _)| state.borrow().frappe_boot.is_none())
+    });
     sync_workspace_to_ui(app, &desk.borrow());
     spawn_erp(
         app.as_weak(),
@@ -790,9 +877,8 @@ fn start_sidebar_async(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>)
             let items = client
                 .workspace_sidebar_items()
                 .map_err(|err| workspace_async_error(err.as_ref()))?;
-            let boot = client
-                .app_html()
-                .ok()
+            let boot = needs_boot.then(|| client.app_html().ok())
+                .flatten()
                 .and_then(|html| crate::frappe_core::boot::frappe_extract_boot(&html));
             Ok((items, boot))
         },
@@ -857,6 +943,9 @@ fn force_session_expired(
     let mut state_ref = state.borrow_mut();
     state_ref.erp_client = None;
     let mut desk_ref = desk.borrow_mut();
+    if desk_ref.pending_desk_path.is_none() && !matches!(desk_ref.router.current(), Route::Login) {
+        desk_ref.pending_initial_route = Some(desk_ref.router.current().clone());
+    }
     navigate_route(app, &mut state_ref, &mut desk_ref, Route::Login);
 }
 
@@ -878,6 +967,10 @@ fn handle_workspace_async_message(
                 if !desk_ref.login_generation.is_current(generation) {
                     return;
                 }
+                let result = result.map(|authenticated| {
+                    state.borrow_mut().frappe_boot = authenticated.boot;
+                    (authenticated.client, authenticated.session)
+                });
                 let outcome = desk_ref
                     .workspace
                     .finish_login(result, &username, remember_server);
@@ -1712,7 +1805,7 @@ pub fn resolve_initial_screen_and_bootstrap(
     app: &AppWindow,
     state: &Rc<RefCell<PilotState>>,
     desk: &Rc<RefCell<FullDeskControllers>>,
-) -> i32 {
+) -> (i32, bool) {
     install_workspace_async_context(state, desk);
     let explicit = env::var("KHITMEE_INITIAL_SCREEN").ok();
     let has_warehouse = env::var("KHITMEE_ERP_WAREHOUSE").is_ok();
@@ -1770,7 +1863,7 @@ pub fn resolve_initial_screen_and_bootstrap(
         // Every Frappe Desk screen (5..=14 except the login screen) needs an authenticated
         // desk session, not only Home: otherwise direct launches render "Guest" with no data.
         if Route::is_frappe_screen(screen) && screen != 8 {
-            let mut state_ref = state.borrow_mut();
+            let state_ref = state.borrow();
             // Do not perform the ERP login synchronously here: resolve_initial_screen runs before
             // the first Slint window is shown, so a blocking login directly consumes the shell's
             // cold-start budget. The async login completion restores pending_initial_route below.
@@ -1812,9 +1905,6 @@ pub fn resolve_initial_screen_and_bootstrap(
         sync_views_to_ui(app, &desk_ref);
     }
 
-    if auto_login_pending && start_login_async(app, desk, false).is_err() {
-        screen = 8;
-    }
     if Route::is_frappe_screen(screen) && screen != 8 && desk.borrow().workspace.client().is_some() {
         let _ = start_sidebar_async(app, desk);
     }
@@ -1919,7 +2009,14 @@ pub fn resolve_initial_screen_and_bootstrap(
     }
     desk_ref.router = Router::new(initial_route);
 
-    screen
+    (screen, auto_login_pending)
+}
+
+pub(crate) fn start_automatic_login(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>) {
+    if start_login_async(app, desk, false).is_err() {
+        sync_login_to_ui(app, &desk.borrow());
+        apply_router_route(app, &Route::Login, false, false);
+    }
 }
 
 fn adjacent_document_name(

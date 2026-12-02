@@ -4,6 +4,7 @@ use std::rc::Rc;
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, SharedString};
 use khitmee_erp::{workspace::SessionInfo, ErpClient};
+use crate::frappe_core::integration::AuthenticatedSession;
 
 use crate::{AppWindow, FullDeskControllers};
 
@@ -33,6 +34,7 @@ pub(crate) fn create_splash(
 ) -> Result<StartupSplash, slint::PlatformError> {
     let splash = StartupSplash::new()?;
     splash.set_server(app.get_login_server_url());
+    splash.global::<Theme>().set_dark(app.global::<crate::Theme>().get_dark());
     let weak_app = app.as_weak();
     let weak_splash = splash.as_weak();
     splash.on_retry(move || {
@@ -85,13 +87,13 @@ fn check_saved_session(
                 PostValidationDecision::OpenRestoredRoute { user, .. } => {
                     match ErpClient::from_session_sid(&session.server_url, &session.sid) {
                         Ok(client) => {
-                            client.system_defaults();
-                            SavedSessionOutcome::Authenticated(client, SessionInfo {
+                            let info = SessionInfo {
                                 user,
                                 base_url: session.server_url,
                                 full_name: session.full_name,
                                 authenticated: true,
-                            })
+                            };
+                            SavedSessionOutcome::Authenticated(AuthenticatedSession::load(client, info))
                         }
                         Err(error) => SavedSessionOutcome::Offline(
                             session.server_url, session.username, error.to_string(),
@@ -117,8 +119,8 @@ fn check_saved_session(
                     show_sign_in(&app, &splash, "Session expired. Sign in again.");
                 }
                 SavedSessionOutcome::SignIn => show_sign_in(&app, &splash, ""),
-                SavedSessionOutcome::Authenticated(client, session) => {
-                    crate::frappe_core::integration::attach_restored_session(&app, client, session);
+                SavedSessionOutcome::Authenticated(authenticated) => {
+                    crate::frappe_core::integration::attach_restored_session(&app, authenticated);
                     if app.show().is_ok() {
                         let _ = splash.hide();
                     }
@@ -132,7 +134,7 @@ enum SavedSessionOutcome {
     SignIn,
     Offline(String, String, String),
     Expired(String, String),
-    Authenticated(ErpClient, SessionInfo),
+    Authenticated(AuthenticatedSession),
 }
 
 fn show_sign_in(app: &AppWindow, splash: &StartupSplash, message: &str) {
