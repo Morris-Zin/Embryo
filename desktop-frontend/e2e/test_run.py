@@ -4,10 +4,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from drivers import ActionError
-from drivers.web import desk_route
+from drivers.native import NativeDriver
+from drivers.web import WebDriver, desk_route
 from run import ROOT, check_step, execute, run_target
 from scenario import ScenarioError, interpolate, load_scenarios, parse_step
 
@@ -175,3 +176,30 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(native["status"], "FAIL")
         self.assertAlmostEqual(compare.call_args.args[-1], 0.968)
         self.assertEqual(native["steps"][0]["actual"], 0.81)
+
+
+class DriverTests(unittest.TestCase):
+    def test_native_breadcrumb_reads_combined_and_split_workspace_labels(self):
+        def element(label, role, x, y=0, height=48, types=()):
+            return {"accessibleLabel": label, "accessibleRole": role,
+                    "absolutePosition": {"x": x, "y": y}, "size": {"height": height},
+                    "typeNamesAndIds": types}
+
+        back = element("Back", "Button", 268, y=9, height=30)
+        for tree in (
+            [back, element("Stock / Item / E2E-123", "Text", 340)],
+            [back, element("Item / E2E-123", "Text", 392),
+             element("Stock /", "Button", 340, types=["WorkspaceBreadcrumb"])],
+        ):
+            with self.subTest(tree=tree):
+                self.assertEqual(NativeDriver.shell_breadcrumb(tree), ["Stock", "Item", "E2E-123"])
+
+    def test_edge_route_failure_aborts_without_logging_request_headers(self):
+        driver = WebDriver.__new__(WebDriver)
+        driver.playwright_error = RuntimeError
+        with patch.object(driver, "page", create=True) as page:
+            page.is_closed.return_value = False
+            route = Mock()
+            route.fetch.side_effect = RuntimeError("private test header")
+            driver.retry_busy_request(route)
+            route.abort.assert_called_once_with()

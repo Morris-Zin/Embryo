@@ -303,18 +303,21 @@ class NativeDriver:
             code = next((code for code in codes if code), None)
             if not code:
                 crumbs = self.shell_breadcrumb(tree)
-                code = crumbs[-1] if len(crumbs) == 3 and crumbs[1] == "Item" else self.form_title(tree)
+                code = crumbs[-1] if len(crumbs) >= 2 and crumbs[-2] == "Item" else self.form_title(tree)
             return f"/app/item/{code}" if code else "Item form (title not visible)"
         if "Refresh list" in labels and ("Add Item" in labels or "+ Add Item" in labels):
             return "/app/item"
         if any("FrappeWorkspaceView" in element_types(element) for element in tree):
             crumbs = self.shell_breadcrumb(tree)
-            return "/app/" + crumbs[-1].lower().replace(" ", "-") if len(crumbs) > 1 else "/app"
+            workspace = crumbs[-1] if crumbs else "Home"
+            return "/app" if workspace == "Home" else "/app/" + workspace.lower().replace(" ", "-")
         return "unidentified native view"
 
     def title(self):
         tree = self.tree()
-        return self.form_title(tree) or " / ".join(self.shell_breadcrumb(tree))
+        if any(label(element) == "Back to list" for element in tree):
+            return self.form_title(tree)
+        return " / ".join(self.shell_breadcrumb(tree))
 
     @staticmethod
     def form_title(tree):
@@ -330,12 +333,21 @@ class NativeDriver:
 
     @staticmethod
     def shell_breadcrumb(tree):
-        text = next((label(element) for element in tree
-                     if element.get("accessibleRole") == "Text"
-                     and element.get("absolutePosition", {}).get("y", 99) < 48
-                     and (label(element) == "Home" or label(element).startswith("Home / "))
-                     and element.get("size", {}).get("height", 0) >= 40), "")
-        return text.split(" / ") if text else []
+        back = next((element for element in tree if label(element) == "Back"
+                     and element.get("accessibleRole") == "Button"), None)
+        if back is None:
+            return []
+        start_x = back["absolutePosition"]["x"] + 72
+        parts = []
+        for element in tree:
+            position = element.get("absolutePosition", {})
+            text = label(element).strip().removesuffix(" /")
+            if (text and position.get("y") == 0 and position.get("x", -1) >= start_x
+                    and element.get("size", {}).get("height", 0) >= 40
+                    and (element.get("accessibleRole") == "Text"
+                         or "WorkspaceBreadcrumb" in element_types(element))):
+                parts.append((position["x"], text))
+        return [crumb for _, text in sorted(parts) for crumb in text.split(" / ")]
 
     def breadcrumb(self):
         return self.shell_breadcrumb(self.tree())

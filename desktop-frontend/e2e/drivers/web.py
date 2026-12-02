@@ -56,17 +56,26 @@ class WebDriver:
 
     def close(self):
         try:
-            if hasattr(self, "browser"):
-                self.browser.close()
+            try:
+                if hasattr(self, "page") and not self.page.is_closed():
+                    self.page.unroute_all(behavior="ignoreErrors")
+            finally:
+                if hasattr(self, "browser"):
+                    self.browser.close()
         finally:
             self.playwright.stop()
 
-    @staticmethod
-    def retry_busy_request(route):
+    def retry_busy_request(self, route):
         # Retry the bench proxy's admission rejection. Keep the original
         # method, headers and body, and forward the real response to Desk.
         for attempt in range(6):
-            response = route.fetch(timeout=15000, max_redirects=0)
+            try:
+                response = route.fetch(timeout=15000, max_redirects=0)
+            except self.playwright_error:
+                # Playwright includes authenticated request headers in fetch errors.
+                if not self.page.is_closed():
+                    route.abort()
+                return
             if response.status != 429 or attempt == 5:
                 route.fulfill(response=response)
                 return
