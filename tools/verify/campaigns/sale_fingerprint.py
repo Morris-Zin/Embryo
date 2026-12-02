@@ -127,6 +127,14 @@ def _rate_overrides() -> Iterable[Case]:
 		yield key, _payload((_ALPHABET[2], row), override_rate=True)
 
 
+def _rate_precision() -> Iterable[Case]:
+	# The invoice rate can use three decimal places. The fingerprint receives
+	# the validated rate before the document applies its configured precision.
+	for mills in range(120, 130):
+		yield mills, _payload((dict(_ROW, qty="2.000", rate=f"10.{mills}"),), override_rate=True)
+	yield 123, _payload((dict(_ROW, qty=2, rate="10.1230"),), override_rate=True)
+
+
 def _route_width(width: int) -> Iterable[Case]:
 	# Distinct rows make omission and reordering independently observable.
 	items = [dict(_ROW, item_code=f"ITEM-{index}") for index in range(width)]
@@ -145,6 +153,7 @@ def _partitions() -> Iterable[tuple[str, Iterable[Case]]]:
 	yield "envelope_field_combinations", _envelopes()
 	yield "equivalent_representations", _normalizations()
 	yield "overridden_rates", _rate_overrides()
+	yield "override_rate_precision", _rate_precision()
 	for width in _ROUTE_WIDTHS:
 		yield f"basket_width_{width}", _route_width(width)
 
@@ -172,15 +181,15 @@ def evaluate(fingerprint: Callable[..., str]) -> CampaignResult:
 					raise ValueError("fingerprint must be a nonempty string")
 			except Exception as exc:  # noqa: BLE001 - Adapter failures are incomplete observations.
 				if not errors or errors[-1].obligation != name:
-					errors.append(ObservationError(name, payload, f"{type(exc).__name__}: {exc}"))
+					errors.append(ObservationError(name, deepcopy(payload), f"{type(exc).__name__}: {exc}"))
 				continue
 			observed += 1
 			previous_value, previous_input = by_class.setdefault(identity, (value, payload))
-			if value != previous_value:
-				conflicts.setdefault(True, Finding(name, True, previous_input, payload))
+			if value != previous_value and True not in conflicts:
+				conflicts[True] = Finding(name, True, deepcopy(previous_input), deepcopy(payload))
 			previous_class, previous_input = by_fingerprint.setdefault(value, (identity, payload))
-			if identity != previous_class:
-				conflicts.setdefault(False, Finding(name, False, previous_input, payload))
+			if identity != previous_class and False not in conflicts:
+				conflicts[False] = Finding(name, False, deepcopy(previous_input), deepcopy(payload))
 		obligations.append(Obligation(name, len(cases), observed, len({identity for identity, _ in cases})))
 		findings.extend(conflicts.values())
 	return CampaignResult(tuple(obligations), tuple(findings), tuple(errors))
