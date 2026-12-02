@@ -29,6 +29,7 @@ frappe.auth.get_logged_user
 frappe.client.get
 frappe.client.get_list
 frappe.client.get_value
+frappe.client.is_document_amended
 frappe.client.validate_link_and_fetch
 frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values
 frappe.defaults.get_user_default
@@ -90,6 +91,7 @@ CLIENT_BOOKKEEPING = {
 FIXTURE_SUFFIX = re.compile(r"(?i)\be2e-(?:tape-)?[0-9a-f]{12}\b")
 QUILL_PLAIN = re.compile(r'<div class="ql-editor read-mode"><p>([^<>]*)</p></div>')
 SAVEDOCS = "/api/method/frappe.desk.form.save.savedocs"
+TRANSACTION_PREVIEW = "/api/method/khitmee_ops.api.transaction_preview.recalculate"
 RANDOM_ARGUMENTS = {
     "clientid", "clientvoucherid", "idempotencykey", "idempotentkey", "nonce", "requestid",
     "transactionid", "uuid",
@@ -228,7 +230,7 @@ def match_key(key, fixture_id=None):
         # Omitting with_parent and passing an explicit false value are equivalent.
         if args.get("with_parent") in ("0", "false", ""):
             del args["with_parent"]
-    if path == "/api/method/frappe.desk.query_report.run":
+    if path in {"/api/method/frappe.desk.query_report.run", "/api/method/frappe.client.is_document_amended"}:
         key = {**key, "method": "READ"}
     if path == SAVEDOCS and isinstance(args.get("doc"), dict):
         args["doc"] = normalize_saved_doc(args["doc"])
@@ -239,9 +241,24 @@ def match_key(key, fixture_id=None):
 def normalize_saved_doc(doc):
     fields = {key: value for key, value in doc.items()
               if value is not None and key not in {"__onload", "__last_sync_on"}}
-    if FIXTURE_SUFFIX.fullmatch(str(fields.get("parent", ""))) and fields.get("parentfield"):
-        if re.fullmatch(r"[a-z0-9]{10}", str(fields.get("name", ""))):
+    if fields.get("doctype") == "Sales Order":
+        # Save regenerates both strings from the numeric totals.
+        for key in ("in_words", "base_in_words"):
+            fields.pop(key, None)
+    if fields.get("doctype") == "Sales Order Item":
+        # Gross profit is recalculated on save. The remaining fields are
+        # local form and pricing-rule state, rather than persisted inputs.
+        for key in ("gross_profit", "__unsaved", "_mapped_discount_inclusive_amount", "child_docname", "has_margin"):
+            fields.pop(key, None)
+    if fields.get("parentfield"):
+        name = str(fields.get("name", ""))
+        if str(fields.get("__islocal")) == "1" or name.startswith("new-"):
+            for key in ("name", "owner", "__islocal", "__unedited"):
+                fields.pop(key, None)
+        elif FIXTURE_SUFFIX.fullmatch(str(fields.get("parent", ""))) and re.fullmatch(r"[a-z0-9]{10}", name):
             fields["name"] = "[child-row]"
+        if fields.get("doctype") == "Item Barcode" and fields.get("barcode_type") == "":
+            fields.pop("barcode_type")
     description = fields.get("description")
     if isinstance(description, str) and (match := QUILL_PLAIN.fullmatch(description)):
         fields["description"] = unescape(match[1]).rstrip()

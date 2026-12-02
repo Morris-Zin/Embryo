@@ -530,19 +530,21 @@ impl Route {
         }
 
         let first_slug = segments[0].to_lowercase();
-        // Desk may prefix an explicit Tree route with its sidebar shell.
+        // Desk may prefix a tree or report-builder route with its sidebar shell.
         // A DocType slug in that position still opens a document.
-        if let [_, doctype, view, tree] = segments.as_slice() {
+        if let [_, doctype, view, mode] = segments.as_slice() {
             let doctype_slug = doctype.to_lowercase();
             if view == "view"
-                && tree.eq_ignore_ascii_case("tree")
                 && !tables.knows_doctype(&first_slug)
                 && tables.shell_slugs.contains(&first_slug)
                 && tables.knows_doctype(&doctype_slug)
             {
-                return Ok(Self::Tree {
-                    doctype: tables.resolve_doctype(&doctype_slug),
-                });
+                let doctype = tables.resolve_doctype(&doctype_slug);
+                match mode.to_ascii_lowercase().as_str() {
+                    "tree" => return Ok(Self::Tree { doctype }),
+                    "report" => return Ok(Self::ListReport { doctype }),
+                    _ => {}
+                }
             }
         }
         if segments.len() >= 3 && segments[1] == "view" {
@@ -638,12 +640,11 @@ impl Route {
 
     pub fn breadcrumb(&self) -> String {
         match self {
-            Self::List { doctype } | Self::ListReport { doctype } => doctype.clone(),
+            Self::List { doctype } => doctype.clone(),
             Self::Form { name, doctype } if name.is_empty() => doctype.clone(),
             Self::Form { name, .. } => name.clone(),
-            Self::Report { name } => format!("Reports / {name}"),
             Self::Dashboard { doctype } => format!("{doctype} / Dashboard"),
-            Self::Tree { .. } => String::new(),
+            Self::Tree { .. } | Self::Report { .. } | Self::ListReport { .. } => String::new(),
             Self::Kanban { board, .. } if !board.is_empty() => board.clone(),
             Self::Print { name, .. } if !name.is_empty() => format!("{name} / Print"),
             Self::Print { .. } => "Print".into(),

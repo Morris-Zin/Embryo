@@ -41,7 +41,8 @@ export component AppWindow inherits Window {
         clipboard-input.text = "";
     }
     clipboard-input := TextInput { visible: false; accessible-role: none; }
-    title: root.shell-window-title;
+    title: root.current-screen == 6 && root.current-form-page-title != ""
+        ? "Khitmee ERPNext — " + root.current-form-page-title : root.shell-window-title;
     preferred-width: 1180px;
     preferred-height: 760px;
     min-width: 1024px;
@@ -113,12 +114,17 @@ export component AppWindow inherits Window {
     in property <string> frappe-add-label: "";
     in property <string> frappe-count-text: "";
     in property <string> frappe-document-title: "";
+    in property <bool> frappe-document-has-title-field: false;
     in property <string> frappe-document-name: "";
     in property <string> frappe-document-doctype: "";
+    property <bool> current-form-matches:
+        root.frappe-document-doctype == root.shell-doctype-crumb
+            && root.frappe-document-name == root.shell-breadcrumb && root.frappe-document-title != "";
     property <string> current-form-title:
-        root.shell-form-crumb && (root.frappe-document-doctype != root.shell-doctype-crumb
-            || root.frappe-document-name != root.shell-breadcrumb || root.frappe-document-title == "")
-        ? root.shell-breadcrumb : root.frappe-document-title;
+        root.shell-form-crumb && !root.current-form-matches ? root.shell-breadcrumb : root.frappe-document-title;
+    property <string> current-form-page-title:
+        root.current-form-matches && root.frappe-document-has-title-field
+        ? root.current-form-title + " - " + root.frappe-document-name : root.current-form-title;
     in property <string> frappe-status-text: "";
     in property <bool> frappe-form-dirty: false;
     in property <image> frappe-assign-icon;
@@ -497,7 +503,7 @@ export component AppWindow inherits Window {
     property <int> counter-submit-request: 0;
     property <bool> counter-screen: root.current-screen <= 4;
     out property <bool> shell-visible: root.current-screen != 8 && !(root.counter-screen && root.counter-focus-mode);
-    out property <length> content-left: !root.shell-visible || root.shell-sidebar-collapsed ? 0px : 260px;
+    out property <length> content-left: root.shell-visible ? shell-chrome.content-x : 0px;
     out property <length> content-top: root.shell-visible ? 48px : 0px;
     // Shell router callbacks
     public function focus-desk-shortcuts() { root-keys.focus(); }
@@ -664,9 +670,9 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 5: FrappeListView {
-        x: root.shell-sidebar-collapsed ? 0px : 260px;
+        x: root.content-left;
         y: 48px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px);
+        width: parent.width - root.content-left;
         height: parent.height - 48px;
         clip: true;
         embedded: true;
@@ -709,9 +715,9 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 7: FrappeTreeView {
-        x: root.shell-sidebar-collapsed ? 0px : 260px;
+        x: root.content-left;
         y: 48px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px);
+        width: parent.width - root.content-left;
         height: parent.height - 48px;
         clip: true;
         embedded: true;
@@ -736,15 +742,16 @@ export component AppWindow inherits Window {
     if current-screen == 6: FrappeFormView {
         actions: root.frappe-form-actions;
         can-duplicate: root.frappe-can-duplicate;
-        x: root.shell-sidebar-collapsed ? 0px : 260px;
+        x: root.content-left;
         y: 48px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px);
+        width: parent.width - root.content-left;
         height: parent.height - 48px;
         clip: true;
         embedded: true;
         module-title: root.frappe-module-title;
         doctype-title: root.frappe-doctype-title;
         document-title: root.current-form-title;
+        page-title: root.current-form-page-title;
         document-name: root.frappe-document-name;
         status-text: root.frappe-status-text;
         dirty: root.frappe-form-dirty;
@@ -795,7 +802,7 @@ export component AppWindow inherits Window {
         primary-action-text: root.frappe-primary-action-text;
         show-primary-action: root.frappe-show-primary-action;
         show-sidebar: root.frappe-show-form-sidebar;
-        shell-sidebar-collapsed: root.shell-sidebar-collapsed;
+        shell-sidebar-width: root.content-left;
         nav-selected(index) => { root.frappe-nav-selected(index); }
         tab-selected(index) => { root.frappe-tab-selected(index); }
         section-toggled(key) => { root.frappe-section-toggled(key); }
@@ -880,9 +887,9 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 9: FrappeWorkspaceView {
-        x: root.shell-sidebar-collapsed ? 0px : 260px;
+        x: root.content-left;
         y: 48px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px);
+        width: parent.width - root.content-left;
         height: parent.height - 48px;
         clip: true;
         workspace-title: root.workspace-title;
@@ -907,12 +914,13 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 10: FrappeReportView {
-        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 281px;
+        x: root.content-left - 281px;
         y: 48px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 281px;
+        width: parent.width - root.content-left + 281px;
         height: parent.height - 48px;
         clip: true;
         embedded: true;
+        desk-path: root.shell-desk-path;
         module-title: root.report-module-title;
         report-name: root.report-name;
         report-type: root.report-type;
@@ -950,9 +958,9 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 11: FrappeDashboardView {
-        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 281px;
+        x: root.content-left - 281px;
         y: 48px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 281px;
+        width: parent.width - root.content-left + 281px;
         height: parent.height - 48px;
         clip: true;
         embedded: true;
@@ -973,9 +981,9 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 12: FrappeKanbanView {
-        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 281px;
+        x: root.content-left - 281px;
         y: 48px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 281px;
+        width: parent.width - root.content-left + 281px;
         height: parent.height - 48px;
         clip: true;
         embedded: true;
@@ -1000,9 +1008,9 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 13: FrappeCalendarView {
-        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 281px;
+        x: root.content-left - 281px;
         y: 48px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 281px;
+        width: parent.width - root.content-left + 281px;
         height: parent.height - 48px;
         clip: true;
         embedded: true;
@@ -1028,9 +1036,9 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 14: FrappePrintPreviewView {
-        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 281px;
+        x: root.content-left - 281px;
         y: 48px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 281px;
+        width: parent.width - root.content-left + 281px;
         height: parent.height - 48px;
         clip: true;
         embedded: true;
@@ -1075,7 +1083,7 @@ export component AppWindow inherits Window {
         user-name: root.workspace-user-display;
         server-url: root.workspace-server-display;
         breadcrumb: root.counter-screen ? root.shell-breadcrumb :
-            (root.shell-form-crumb ? root.current-form-title :
+            (root.current-screen == 6 ? "" :
             (root.current-screen == 9 && root.shell-breadcrumb == "" ? root.workspace-title :
             (root.current-screen == 12 && root.kanban-active-board != "" ? root.kanban-active-board : root.shell-breadcrumb)));
         show-workspace-crumb: root.counter-screen;

@@ -11,6 +11,7 @@ import subprocess
 import time
 from http.client import HTTPException
 from urllib.error import URLError
+from urllib.parse import unquote
 from urllib.request import Request, urlopen
 
 from drivers import ActionError, SetupError, canonical_route, desk_slug, numeric_value, route_parts, until
@@ -386,15 +387,20 @@ class NativeDriver:
         result = self.mcp.data("get_element_tree", elementHandle=root, maxElements=1000)
         elements = result["elements"]
         if result.get("truncated"):
-            # Embedded list rows can consume MCP's traversal budget before it
-            # visits the shell. Read the same rendered controls at their root.
-            shells = self.mcp.data(
+            # List rows can exhaust the traversal budget before the shell and
+            # its sibling Quick Entry overlay. Read those subtrees directly.
+            subtrees = self.mcp.data(
                 "find_elements_by_id", windowHandle=self.window, elementsId="AppWindow::shell-chrome",
             )["elementHandles"]
+            subtrees += self.mcp.data(
+                "query_element_descendants", elementHandle=root, findAll=True, queryStack=[
+                    {"matchDescendants": True}, {"matchElementTypeName": "FrappeQuickEntryDialog"},
+                ],
+            ).get("elementHandles", [])
             seen = {json.dumps(element["handle"], sort_keys=True) for element in elements}
-            for shell in shells:
-                shell_tree = self.mcp.data("get_element_tree", elementHandle=shell, maxElements=1000)
-                elements.extend(element for element in shell_tree["elements"]
+            for subtree in subtrees:
+                branch = self.mcp.data("get_element_tree", elementHandle=subtree, maxElements=1000)
+                elements.extend(element for element in branch["elements"]
                                 if json.dumps(element["handle"], sort_keys=True) not in seen)
         return elements
 
@@ -637,6 +643,9 @@ class NativeDriver:
 
     def route(self):
         tree = self.tree()
+        heading = self.report_header(tree)
+        if heading and heading.get("accessibleValue"):
+            return unquote(heading["accessibleValue"])
         labels = {label(element) for element in tree}
         types = type_names(tree)
         crumbs = self.shell_breadcrumb(tree)
@@ -700,7 +709,7 @@ class NativeDriver:
         tree = self.tree()
         if any(label(element) == "Back to list" for element in tree):
             return self.form_title(tree)
-        heading = self.tree_header(tree)
+        heading = self.tree_header(tree) or self.report_header(tree)
         if heading:
             return label(heading)
         return " / ".join(self.shell_breadcrumb(tree))
@@ -709,6 +718,11 @@ class NativeDriver:
     def tree_header(tree):
         return next((element for element in tree
                      if "FrappeTreeView::tree-heading" in element_types(element)), None)
+
+    @staticmethod
+    def report_header(tree):
+        return next((element for element in tree
+                     if "FrappeReportPanel::report-heading" in element_types(element)), None)
 
     @staticmethod
     def form_header(tree):
@@ -746,7 +760,12 @@ class NativeDriver:
         return [crumb for _, text in sorted(parts) for crumb in text.split(" / ")]
 
     def breadcrumb(self):
-        return self.shell_breadcrumb(self.tree())
+        tree = self.tree()
+        if "FrappeListView" in type_names(tree) or any(label(element) == "Refresh list" for element in tree):
+            # The list label in the shell is the page title. Desk has no
+            # breadcrumb link on the list itself.
+            return []
+        return self.shell_breadcrumb(tree)
 
     def rpc_calls(self):
         return []

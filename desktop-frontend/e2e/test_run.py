@@ -506,14 +506,22 @@ class DriverTests(unittest.TestCase):
         tree = [
             {"accessibleLabel": "Back to list", "accessibleRole": "Button"},
             {"accessibleLabel": "Sales Order", "typeNamesAndIds": [{"id": "AppShell::doctype-breadcrumb"}]},
-            {"accessibleLabel": "e2e-123", "typeNamesAndIds": [{"id": "AppShell::route-breadcrumb"}]},
-            {"accessibleLabel": "e2e-123", "accessibleValue": "e2e-123-00001",
+            {"accessibleLabel": "e2e-123 - e2e-123-00001", "accessibleValue": "e2e-123-00001",
              "typeNamesAndIds": [{"id": "FrappeFormView::document-title"}]},
         ]
         with patch.object(native, "tree", return_value=tree):
             self.assertEqual(native.route(), "/app/sales-order/e2e-123-00001")
-            self.assertEqual(native.title(), "e2e-123")
-            self.assertEqual(native.breadcrumb(), ["Sales Order", "e2e-123"])
+            self.assertEqual(native.title(), "e2e-123 - e2e-123-00001")
+            self.assertEqual(native.breadcrumb(), ["Sales Order"])
+
+    def test_native_report_uses_heading_when_there_are_no_breadcrumbs(self):
+        native = NativeDriver(None, None, CONTEXT)
+        tree = [{"accessibleLabel": "Report: Item", "accessibleValue": "/app/item/view/report",
+                 "typeNamesAndIds": [{"id": "FrappeReportPanel::report-heading"}]}]
+        with patch.object(native, "tree", return_value=tree):
+            self.assertEqual(native.route(), "/app/item/view/report")
+            self.assertEqual(native.title(), "Report: Item")
+            self.assertEqual(native.breadcrumb(), [])
 
     def test_native_report_builder_waits_for_loaded_report(self):
         native = NativeDriver(None, None, CONTEXT)

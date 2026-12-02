@@ -170,6 +170,7 @@ component ReportFilterTextInput inherits Rectangle {
 }
 
 export component FrappeReportPanel inherits Rectangle {
+    in property <string> desk-path;
     in property <string> report-name: "Report";
     in property <string> report-type: "Query Report";
     in property <string> meta-subtitle: "";
@@ -343,10 +344,11 @@ export component FrappeReportPanel inherits Rectangle {
                         horizontal-stretch: 1;
                         alignment: start;
 
-                        Text {
+                        report-heading := Text {
                             text: root.report-name;
                             accessible-role: text;
                             accessible-label: root.report-name;
+                            accessible-value: root.desk-path;
                             color: FrappeTokens.text-strong;
                             font-family: Design.font-family;
                             font-size: 16px;
@@ -1101,6 +1103,7 @@ export component FrappeReportPanel inherits Rectangle {
 
 export component FrappeReportView inherits Rectangle {
     in property <bool> embedded: false;
+    in property <string> desk-path;
     in property <string> module-title: "Reports";
     in property <string> report-name: "Report";
     in property <string> report-type: "Query Report";
@@ -1156,6 +1159,7 @@ export component FrappeReportView inherits Rectangle {
             width: parent.width - 281px;
             height: parent.height - 49px;
             report-name: root.report-name;
+            desk-path: root.desk-path;
             report-type: root.report-type;
             meta-subtitle: root.meta-subtitle;
             is-loading: root.is-loading;
