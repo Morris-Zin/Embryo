@@ -128,6 +128,30 @@ fn fallback_fiscal_year(today: NaiveDate) -> FiscalYearRange {
     }
 }
 
+fn report_filter_env_overrides() -> Option<Map<String, Value>> {
+    let raw = std::env::var("KHITMEE_REPORT_FILTERS").ok()?;
+    serde_json::from_str::<Value>(&raw)
+        .ok()?
+        .as_object()
+        .cloned()
+}
+
+fn apply_report_filter_overrides(filters: &mut [FilterState], overrides: &Map<String, Value>) {
+    for filter in filters.iter_mut() {
+        let Some(raw) = overrides.get(&filter.def.fieldname) else {
+            continue;
+        };
+        if filter.def.fieldtype == "Check" {
+            let text = value_to_text(raw).trim().to_ascii_lowercase();
+            filter.checked = raw.as_bool().unwrap_or(false)
+                || matches!(text.as_str(), "1" | "true" | "yes");
+            filter.value = if filter.checked { "1".to_owned() } else { String::new() };
+        } else {
+            filter.value = value_to_text(raw).trim().to_owned();
+        }
+    }
+}
+
 /// Plain Rust DTO mirroring `ReportFilterItem` in `ui/frappe_report.slint`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FilterRowDto {
@@ -367,6 +391,9 @@ impl ReportController {
         }
 
         self.prefill_required_filters(client);
+        if let Some(overrides) = report_filter_env_overrides() {
+            apply_report_filter_overrides(&mut self.state.filters, &overrides);
+        }
 
         let missing = self.missing_mandatory_filters();
         if !missing.is_empty() {
@@ -378,7 +405,7 @@ impl ReportController {
             return Ok(());
         }
 
-        self.run_active_report(client, false)
+        self.run_active_report(client, true)
     }
 
     /// Configures Report Builder mode and executes the query via `frappe.desk.reportview.get`.
@@ -889,6 +916,43 @@ mod tests {
         assert_eq!(filters[2].value, "2026-12-31");
         assert_eq!(filters[3].value, "2026-02-01");
         assert_eq!(filters[4].value, "");
+    }
+
+    #[test]
+    fn report_filter_overrides_apply_matching_values_and_checks() {
+        let mut filters = vec![
+            FilterState::from_def(ReportFilterDef {
+                fieldname: "from_date".to_owned(),
+                label: "From Date".to_owned(),
+                fieldtype: "Date".to_owned(),
+                options: String::new(),
+                default_value: "2026-01-01".to_owned(),
+                mandatory: true,
+                wildcard_filter: false,
+            }),
+            FilterState::from_def(ReportFilterDef {
+                fieldname: "show_zero".to_owned(),
+                label: "Show Zero".to_owned(),
+                fieldtype: "Check".to_owned(),
+                options: String::new(),
+                default_value: String::new(),
+                mandatory: false,
+                wildcard_filter: false,
+            }),
+        ];
+        let overrides = json!({
+            "from_date": "2026-11-26",
+            "show_zero": true,
+            "unknown_filter": "ignored"
+        });
+        apply_report_filter_overrides(
+            &mut filters,
+            overrides.as_object().expect("test object"),
+        );
+
+        assert_eq!(filters[0].value, "2026-11-26");
+        assert!(filters[1].checked);
+        assert_eq!(filters[1].value, "1");
     }
 
     #[test]
