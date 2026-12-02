@@ -1343,15 +1343,28 @@ fn form_document_for_save(
     match current {
         Some(doc) if form_document_matches(doc, doctype, name) => Ok(doc.clone()),
         _ if dirty || name.is_empty() => Err("Reload the document before saving.".to_owned()),
-        _ => load(),
+        _ => {
+            let doc = load()?;
+            if form_document_matches(&doc, doctype, name) {
+                Ok(doc)
+            } else {
+                Err("The server returned a different document.".to_owned())
+            }
+        }
     }
 }
 
 pub(crate) fn save_frappe_form(app: &AppWindow, state: &mut PilotState) {
     let doctype = active_frappe_doctype(state).to_owned();
     let name = state.frappe_current_document.clone();
+    let action = app.get_frappe_primary_action_text();
+    let (action, confirmation) = match action.as_str() {
+        "Submit" => ("Submit", "Submitted"),
+        "Cancel" => ("Cancel", "Cancelled"),
+        _ => ("Save", "Saved"),
+    };
     let Some(client) = live_erp_client(state) else {
-        show_frappe_form_error(app, "Save", "ERP login failed.");
+        show_frappe_form_error(app, action, "ERP login failed.");
         return;
     };
     let mut doc = match form_document_for_save(
@@ -1364,7 +1377,7 @@ pub(crate) fn save_frappe_form(app: &AppWindow, state: &mut PilotState) {
     ) {
         Ok(doc) => doc,
         Err(message) => {
-            show_frappe_form_error(app, "Save", &message);
+            show_frappe_form_error(app, action, &message);
             return;
         }
     };
@@ -1374,12 +1387,6 @@ pub(crate) fn save_frappe_form(app: &AppWindow, state: &mut PilotState) {
             fields.insert("__unsaved".to_owned(), serde_json::json!(1));
         }
     }
-    let action = app.get_frappe_primary_action_text();
-    let (action, confirmation) = match action.as_str() {
-        "Submit" => ("Submit", "Submitted"),
-        "Cancel" => ("Cancel", "Cancelled"),
-        _ => ("Save", "Saved"),
-    };
     if action == "Save" && !state.frappe_form_dirty && !name.is_empty() {
         app.set_frappe_banner_text("No changes in document".into());
         return;
@@ -2386,6 +2393,7 @@ pub(crate) fn show_form_pick_document_empty_state(
     app.set_frappe_banner_text("Open a document from the list, or create a new one.".into());
     app.set_frappe_show_submit_banner(false);
     app.set_frappe_show_primary_action(false);
+    app.set_frappe_show_primary_action(false);
     app.set_frappe_form_dirty(false);
     app.set_frappe_show_form_sidebar(false);
     app.set_frappe_modified_text("".into());
@@ -2450,6 +2458,8 @@ mod form_write_tests {
         assert!(!form_document_matches(&another_doc, "Item", "PROBE"));
         assert!(form_document_for_save(Some(&another_doc), true, "Item", "PROBE",
             || panic!("A different document must not be saved")).is_err());
+        assert!(form_document_for_save(None, false, "Item", "PROBE",
+            || Ok(another_doc)).is_err());
     }
 
     #[test]

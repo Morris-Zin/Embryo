@@ -697,7 +697,7 @@ export component FrappeFormView inherits Rectangle {
                 height: self.preferred-height;
                 SidePanelRow {
                     icon: root.assign-icon; label: "Assign";
-                    action-label: root.collaboration-actions-enabled && root.document-name != "" ? "Assign" : "";
+                    action-label: root.collaboration-actions-enabled && root.document-name != "" ? "Assign To" : "";
                     activated => { root.assignment-requested(); }
                 }
                 SidePanelRow { icon: root.attachment-icon; label: "Attachments"; }

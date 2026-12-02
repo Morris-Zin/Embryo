@@ -44,6 +44,7 @@ export struct FrappeAssignmentItem {
 
 component DialogActionButton inherits Rectangle {
     in property <string> text;
+    in property <string> accessible-name: root.text;
     in property <bool> primary: false;
     in property <bool> destructive: false;
     in property <bool> enabled: true;
@@ -56,7 +57,7 @@ component DialogActionButton inherits Rectangle {
     background: destructive ? Design.danger : (primary ? FrappeTokens.text-strong : FrappeTokens.control-bg);
     opacity: enabled ? 1.0 : 0.55;
     accessible-role: button;
-    accessible-label: text;
+    accessible-label: accessible-name;
     accessible-enabled: enabled;
 
     TouchArea {
@@ -1004,7 +1005,7 @@ export component FrappeCommentAssignPanel inherits Rectangle {
                     read-only: root.busy;
                 }
                 DialogActionButton {
-                    text: "Assign";
+                    text: "Add";
                     width: 84px;
                     primary: true;
                     enabled: !root.busy && root.assign-user-draft != "";
@@ -1059,6 +1060,7 @@ export component FrappeCommentAssignPanel inherits Rectangle {
                             y: 4px;
                             width: 62px;
                             text: "Remove";
+                            accessible-name: "Remove " + item.user;
                             enabled: !root.busy;
                             clicked => { root.remove-assignment(item.user); }
                         }

@@ -479,6 +479,18 @@ impl FrappeWriteController {
         user: &str,
         description: &str,
     ) -> Result<(), String> {
+        self.assign_form_user(client, doctype, docname, user, description, false)
+    }
+
+    pub fn assign_form_user(
+        &mut self,
+        client: &ErpClient,
+        doctype: &str,
+        docname: &str,
+        user: &str,
+        description: &str,
+        assign_to_me: bool,
+    ) -> Result<(), String> {
         let trimmed = user.trim();
         if trimmed.is_empty() {
             return Err("Assignee cannot be empty".to_owned());
@@ -490,7 +502,7 @@ impl FrappeWriteController {
             desk_editor_html(description)
         };
         let result = client
-            .assign_to_add(doctype, docname, &[trimmed.to_owned()], &description_html)
+            .assign_to(doctype, docname, &[trimmed.to_owned()], &description_html, assign_to_me)
             .map_err(|err| khitmee_erp::friendly_message(err.as_ref()));
         self.state.collaboration.busy = false;
         result.inspect_err(|err| {
