@@ -1,5 +1,4 @@
 use crate::frappe_core::Route;
-use crate::frappe_workspace::WorkspaceNavigationTarget;
 
 pub use crate::frappe_core::router::frappe_router_slug as frappe_slug;
 use crate::frappe_core::router::RouteTables;
@@ -15,103 +14,8 @@ pub fn route_from_frappe_path(path: &str, tables: &RouteTables) -> Option<Route>
     let path_without_query = path.split('?').next().unwrap_or_default();
     match path_without_query.trim_end_matches('/') {
         "/login" => Some(Route::Login),
-        list_view if list_view.ends_with("/view/list") => {
-            let list_path = list_view.strip_suffix("/view/list")?;
-            Route::parse_with_tables(list_path, tables).ok()
-        }
         _ => Route::parse_with_tables(path, tables).ok(),
     }
-}
-
-pub fn navigation_target_for_route(route: &Route) -> Option<WorkspaceNavigationTarget> {
-    match route {
-        Route::Home { workspace } if workspace.trim().is_empty() => None,
-        Route::Home { workspace } => Some(WorkspaceNavigationTarget::Workspace {
-            name: workspace.clone(),
-        }),
-        Route::List { doctype } => Some(WorkspaceNavigationTarget::DocTypeList {
-            doctype: doctype.clone(),
-            view: None,
-        }),
-        Route::ListReport { doctype } => Some(WorkspaceNavigationTarget::DocTypeList {
-            doctype: doctype.clone(),
-            view: Some("report".to_owned()),
-        }),
-        Route::Page { page } => Some(WorkspaceNavigationTarget::Page {
-            page_name: page.clone(),
-        }),
-        Route::Form { doctype, name } => Some(WorkspaceNavigationTarget::DocumentForm {
-            doctype: doctype.clone(),
-            name: name.clone(),
-        }),
-        Route::NewForm { doctype } => Some(WorkspaceNavigationTarget::DocTypeList {
-            doctype: doctype.clone(),
-            view: Some("new".to_owned()),
-        }),
-        Route::Tree { doctype } => Some(WorkspaceNavigationTarget::DocTypeTree {
-            doctype: doctype.clone(),
-        }),
-        Route::Report { name } => Some(WorkspaceNavigationTarget::Report {
-            report_name: name.clone(),
-        }),
-        Route::Dashboard { doctype } => Some(WorkspaceNavigationTarget::DocTypeList {
-            doctype: doctype.clone(),
-            view: Some("dashboard".to_owned()),
-        }),
-        Route::Kanban { doctype, .. } => Some(WorkspaceNavigationTarget::DocTypeList {
-            doctype: doctype.clone(),
-            view: Some("kanban".to_owned()),
-        }),
-        Route::Calendar { doctype } => Some(WorkspaceNavigationTarget::DocTypeList {
-            doctype: doctype.clone(),
-            view: Some("calendar".to_owned()),
-        }),
-        Route::Print { .. } | Route::Counter(_) | Route::Login => None,
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LegacyRouteLaunch {
-    pub initial_screen: i32,
-    pub doctype: Option<String>,
-    pub document: Option<String>,
-    pub report: Option<String>,
-}
-
-pub fn legacy_launch_for_route(route: &Route) -> LegacyRouteLaunch {
-    let mut launch = LegacyRouteLaunch {
-        initial_screen: route.screen_id(),
-        doctype: None,
-        document: None,
-        report: None,
-    };
-    match route {
-        Route::NewForm { .. } | Route::ListReport { .. } => {
-            // Legacy bootstrap cannot express these routes. Avoid loading an existing
-            // document (or an unrelated report) while waiting for authentication.
-            launch.initial_screen = Route::Home { workspace: String::new() }.screen_id();
-        }
-        Route::List { doctype }
-        | Route::Tree { doctype }
-        | Route::Dashboard { doctype }
-        | Route::Kanban { doctype, .. }
-        | Route::Calendar { doctype } => launch.doctype = Some(doctype.clone()),
-        Route::Form { doctype, name } => {
-            launch.doctype = Some(doctype.clone());
-            launch.document = Some(name.clone());
-        }
-        Route::Print {
-            doctype,
-            name,
-            format: _,
-        } => {
-            launch.doctype = Some(doctype.clone());
-            launch.document = Some(name.clone());
-        }
-        Route::Report { name } => launch.report = Some(name.clone()),
-        Route::Home { .. } | Route::Page { .. } | Route::Counter(_) | Route::Login => {}
-    }
-    launch
 }
 
 #[cfg(test)]
@@ -184,33 +88,27 @@ mod tests {
     }
 
     #[test]
-    fn legacy_launch_carries_route_context() {
-        assert_eq!(
-            legacy_launch_for_route(&Route::Form {
-                doctype: "Sales Invoice".to_owned(),
-                name: "ACC-SINV-1".to_owned(),
+    fn boot_registry_resolves_exact_desk_routes() {
+        let mut tables = RouteTables::new();
+        tables.extend_from_boot(&serde_json::json!({
+            "user": { "can_read": ["GL Entry"] },
+            "workspaces": { "pages": [{ "name": "GL Entry" }, { "name": "CRM" }] },
+        }));
+        for (path, expected) in [
+            ("/app/crm", Route::Home { workspace: "CRM".into() }),
+            ("/app/gl-entry/view/list", Route::List { doctype: "GL Entry".into() }),
+            ("/app/gl-entry/new", Route::NewForm { doctype: "GL Entry".into() }),
+            ("/app/gl-entry/view/kanban/Board%20Two", Route::Kanban {
+                doctype: "GL Entry".into(),
+                board: "Board Two".into(),
             }),
-            LegacyRouteLaunch {
-                initial_screen: 6,
-                doctype: Some("Sales Invoice".to_owned()),
-                document: Some("ACC-SINV-1".to_owned()),
-                report: None,
-            }
-        );
-    }
-
-    #[test]
-    fn navigation_target_reflects_forwarded_route() {
-        let target = navigation_target_for_route(&Route::Form {
-            doctype: "Sales Invoice".to_owned(),
-            name: "ACC-SINV-0001".to_owned(),
-        });
-        assert_eq!(
-            target,
-            Some(WorkspaceNavigationTarget::DocumentForm {
-                doctype: "Sales Invoice".to_owned(),
-                name: "ACC-SINV-0001".to_owned(),
-            })
-        );
+            ("/app/print/GL-Entry/ACC%2F1?print-format=Custom%20Format", Route::Print {
+                doctype: "GL Entry".into(),
+                name: "ACC/1".into(),
+                format: "Custom Format".into(),
+            }),
+        ] {
+            assert_eq!(route_from_frappe_path(path, &tables), Some(expected));
+        }
     }
 }
