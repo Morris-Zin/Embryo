@@ -1,0 +1,7 @@
+{
+  "case_id": "fx-067a20159e4cbc3c",
+  "drawn": [null],
+  "law_id": "overlap.half_open",
+  "law_version": 1,
+  "note": "Replay the bounded argument pairs, including adjacent intervals."
+}

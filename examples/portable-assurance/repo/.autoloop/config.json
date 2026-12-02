@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "default_branch": "delivery",
+  "trusted_owners": ["example-maintainer"],
+  "critical_policy_globs": [".autoloop/**", ".embryo/**", "checks.py", "test_overlap.py"],
+  "verification": {"driver": ".autoloop/checks.py"}
+}
