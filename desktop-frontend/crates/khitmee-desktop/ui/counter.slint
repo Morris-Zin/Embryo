@@ -102,7 +102,7 @@ component CustomerPicker inherits FocusScope {
         width: parent.width;
         height: parent.height;
         text <=> root.query;
-        placeholder-text: "Choose customer — type to filter";
+        placeholder-text: "Choose customer";
         accessible-name: "Customer";
         edited(text) => {
             root.filter-edited(text);
@@ -296,6 +296,8 @@ component LineRow inherits Rectangle {
     callback increase-line(string);
     callback decrease-line(string);
     callback quantity-edited(string, string);
+    // A line action rebuilds the rows, so the page moves focus back to search.
+    callback release-focus();
     height: 52px;
     columns := LineColumns { total: root.width; }
 
@@ -346,7 +348,10 @@ component LineRow inherits Rectangle {
         text: "−";
         variant: "secondary";
         accessible-name: "Decrease quantity of " + root.line.item-code;
-        clicked => { root.decrease-line(root.line.item-code); }
+        clicked => {
+            root.release-focus();
+            root.decrease-line(root.line.item-code);
+        }
     }
     qty-input := TextInput {
         x: columns.qty-x + 36px;
@@ -355,7 +360,10 @@ component LineRow inherits Rectangle {
         height: 32px;
         text: root.line.qty-text;
         accessible-name: "Quantity of " + root.line.item-code;
-        accepted(text) => { root.commit-quantity(); }
+        accepted(text) => {
+            root.commit-quantity();
+            root.release-focus();
+        }
         changed has-focus => {
             if (!self.has-focus) { root.commit-quantity(); }
         }
@@ -368,7 +376,10 @@ component LineRow inherits Rectangle {
         text: "+";
         variant: "secondary";
         accessible-name: "Increase quantity of " + root.line.item-code;
-        clicked => { root.increase-line(root.line.item-code); }
+        clicked => {
+            root.release-focus();
+            root.increase-line(root.line.item-code);
+        }
     }
     Text {
         x: columns.uom-x;
@@ -411,7 +422,10 @@ component LineRow inherits Rectangle {
         icon: @image-url("icons/x.svg");
         variant: "secondary";
         accessible-name: "Remove line " + root.line.item-code;
-        clicked => { root.remove-line(root.line.item-code); }
+        clicked => {
+            root.release-focus();
+            root.remove-line(root.line.item-code);
+        }
     }
 }
 
@@ -484,7 +498,7 @@ export component CounterScreen inherits FocusScope {
     // Print format sits in the fourth slot on sales and on its own row for transfers.
     property <length> print-x: root.sales-mode ? root.field-x(3) : 0px;
     property <length> print-y: root.sales-mode ? root.field-y(3) : (root.two-fields ? 2 : 4) * root.field-step;
-    property <bool> print-stacked: root.sales-mode && root.field-width < 240px;
+    property <bool> print-stacked: root.sales-mode && root.field-width < 250px;
     property <length> details-height: root.pad * 2 + Theme.spacing-5 + root.print-y + 20px + (root.print-stacked ? 72px : 34px) + Theme.spacing-1;
     property <length> scan-x: root.two-panels ? root.pad * 2 + root.details-width : root.pad;
     property <length> scan-y: root.two-panels ? root.pad : root.pad * 2 + root.details-height;
@@ -692,7 +706,7 @@ export component CounterScreen inherits FocusScope {
             PrintRadio {
                 x: root.print-x;
                 y: root.print-y + 20px;
-                width: 128px;
+                width: 138px;
                 height: 34px;
                 text: "Voucher 80mm";
                 value: "voucher";
@@ -703,7 +717,7 @@ export component CounterScreen inherits FocusScope {
                 }
             }
             PrintRadio {
-                x: root.print-x + (root.print-stacked ? 0px : 134px);
+                x: root.print-x + (root.print-stacked ? 0px : 144px);
                 y: root.print-y + 20px + (root.print-stacked ? 38px : 0px);
                 width: 104px;
                 height: 34px;
@@ -813,6 +827,7 @@ export component CounterScreen inherits FocusScope {
                         increase-line(code) => { root.increase-line(code); }
                         decrease-line(code) => { root.decrease-line(code); }
                         quantity-edited(code, value) => { root.line-quantity-edited(code, value); }
+                        release-focus => { item-search.focus-input(); }
                     }
                 }
             }

@@ -422,7 +422,7 @@ export component AppWindow inherits Window {
     out property <length> content-top: root.shell-visible ? 48px : 0px;
     property <string> counter-breadcrumb: root.current-screen == 1 ? "Home / Stock Transfer"
         : root.current-screen == 2 ? "Home / Sales Invoice"
-        : root.current-screen == 3 ? "Home / Sales Invoice / " + root.invoice-detail-name
+        : root.current-screen == 3 ? "Home / Sales Invoice" + (root.invoice-detail-name == "" ? "" : " / " + root.invoice-detail-name)
         : "Home / Sales Counter";
 
     // Switching the page tab starts a fresh page, as loading the other web page does.

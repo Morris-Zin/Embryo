@@ -1560,8 +1560,12 @@ pub(crate) fn invoice_error_text(error: &dyn std::error::Error) -> String {
         || lower.contains("doctype access via role permission")
     {
         "Not Permitted\n\nYou are not permitted to access this page.".into()
+    } else if message.starts_with("HTTP 429") {
+        "The server is busy (too many requests). Try again in a moment.".into()
     } else {
-        format!("Sales Invoice list failed: {message}")
+        // Drop the response body: raw JSON is never shown to the user.
+        let summary = message.split(": {").next().unwrap_or(&message);
+        format!("Sales Invoice request failed: {summary}")
     }
 }
 
@@ -2078,8 +2082,8 @@ pub(crate) fn apply_counter_boot_data(app: &AppWindow, state: &mut PilotState, d
 #[cfg(test)]
 mod tests {
     use super::{
-        filter_customer_rows, fixture_invoice_detail_doc, fixture_invoices, grouped_qty, money_text,
-        parse_counter_context, pos_profile_warehouse,
+        filter_customer_rows, fixture_invoice_detail_doc, fixture_invoices, grouped_qty,
+        invoice_error_text, money_text, parse_counter_context, pos_profile_warehouse,
     };
     use khitmee_erp::sysdefaults::SysDefaults;
     use serde_json::json;
@@ -2106,6 +2110,19 @@ mod tests {
         assert_eq!(grouped_qty(17_702.0, &site), "17,702");
         assert_eq!(grouped_qty(2.5, &site), "2.5");
         assert_eq!(grouped_qty(0.125, &site), "0.125");
+    }
+
+    #[test]
+    fn invoice_errors_never_show_the_raw_response_body() {
+        let error = |text: &str| std::io::Error::other(text.to_owned());
+        assert_eq!(
+            invoice_error_text(&error(r#"HTTP 429 Too Many Requests: {"error":"x"}"#)),
+            "The server is busy (too many requests). Try again in a moment."
+        );
+        assert_eq!(
+            invoice_error_text(&error(r#"HTTP 500 Internal Server Error: {"error":"x"}"#)),
+            "Sales Invoice request failed: HTTP 500 Internal Server Error"
+        );
     }
 
     #[test]
