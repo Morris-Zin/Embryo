@@ -54,6 +54,7 @@ def observe_erp_requests(base_url, *, report_filters=None, time_documents=False,
 						body = json.dumps(payload).encode()
 						fixed_list_request = True
 				if fixed_list_request or (report_filters and path == RUN_REPORT):
+					headers = {key: value for key, value in headers.items() if key.lower() != "accept-encoding"}
 					headers["Accept-Encoding"] = "identity"
 				upstream_started = time.perf_counter()
 				connection.request(self.command, self.path, body=body, headers=headers)

@@ -9,6 +9,7 @@ and canaries exercise the laws themselves rather than the host machine.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import subprocess
@@ -282,7 +283,9 @@ def _desk_json(opener, request):
 			wait = max(backoff, min(int(retry_after), 30)) if retry_after.isdecimal() else backoff
 			time.sleep(wait)
 			continue
-		except (OSError, ValueError):
+		except (OSError, http.client.HTTPException):
+			raise RuntimeError("web oracle authentication transport timed out or disconnected") from None
+		except ValueError:
 			raise RuntimeError("web oracle authentication did not return valid JSON") from None
 
 
@@ -316,7 +319,8 @@ def _login_storage(base_url: str, username: str, password: str) -> str:
 		raise RuntimeError("web oracle did not authenticate the configured user")
 	cookies = [
 		{
-			"name": cookie.name, "value": cookie.value, "domain": cookie.domain,
+			"name": cookie.name, "value": cookie.value,
+			"domain": cookie.domain if cookie.domain_specified else urllib.parse.urlsplit(base_url).hostname,
 			"path": cookie.path, "expires": cookie.expires or -1,
 			"secure": cookie.secure, "httpOnly": cookie.has_nonstandard_attr("HttpOnly"), "sameSite": "Lax",
 		}
@@ -371,8 +375,10 @@ class DesktopWorld:
 	"""Live native desktop driver. Construction is cheap; capture fails closed."""
 
 	def __init__(self, executable: str | None = None, out_dir: str | None = None) -> None:
-		default_exe = REPO_ROOT / "desktop-frontend" / "dist" / "Khitmee-Desktop-win64" / "khitmee-desktop.exe"
-		self.executable = Path(executable) if executable else default_exe
+		frontend = REPO_ROOT / "desktop-frontend"
+		package = frontend / "dist" / "Khitmee-Desktop-win64" / "khitmee-desktop.exe"
+		builds = (frontend / "target" / profile / "khitmee-desktop.exe" for profile in ("release", "debug"))
+		self.executable = Path(executable) if executable else next((build for build in builds if build.is_file()), package)
 		self.out_dir = Path(out_dir) if out_dir else Path(tempfile.mkdtemp(prefix="desktop-native-oracle-"))
 
 	def reset(self) -> None:
