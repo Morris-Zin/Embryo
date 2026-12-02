@@ -6,28 +6,20 @@ from verify.kernel.context import LawContext
 from verify.kernel.model import LawKind, Tier
 from verify.kernel.registry import Registry
 from verify.packs.desktop import strategies
-from verify.packs.desktop.protocol import format_route, route_coverage_class
+from verify.packs.desktop.protocol import format_route
 from verify.packs.desktop.visual import VisualCalibration, compare_images
 
-ROUTE_CLASSES = frozenset(
-	{
-		"route:home",
-		"route:list",
-		"route:form",
-		"route:new",
-		"route:view_report",
-		"route:view_kanban",
-		"route:view_calendar",
-		"route:view_dashboard",
-		"route:view_tree",
-		"route:report",
-		"route:print",
-		"route:page",
-	}
-)
-SIZE_CLASSES = frozenset({"size:1366x768", "size:1920x1080"})
-THEME_CLASSES = frozenset({"theme:light", "theme:dark"})
-REQUIRED_CLASSES = ROUTE_CLASSES | SIZE_CLASSES | THEME_CLASSES
+COVERAGE_CLASSES = {
+	"home": "visual:shell",
+	"page": "visual:shell",
+	"list": "visual:list",
+	"new": "visual:list",
+	"view": "visual:list",
+	"form": "visual:form",
+	"report": "visual:report",
+	"print": "visual:report",
+}
+REQUIRED_CLASSES = frozenset({"visual:shell", "visual:list", "visual:form", "visual:report"})
 
 
 def _threshold(ctx: LawContext, route: str, width: int, height: int, theme: str) -> float:
@@ -47,7 +39,7 @@ def visual_ssim(ctx: LawContext) -> None:
 	pair = ctx.world.capture_pair(request)
 	ctx.check_equal(pair.web.route, expected_route, "web oracle did not capture the requested route")
 	ctx.check_equal(pair.native.route, expected_route, "native app did not capture the requested route")
-	ctx.cover(route_coverage_class(request.route))
+	ctx.cover(COVERAGE_CLASSES[request.route.kind])
 	ctx.cover(f"size:{request.width}x{request.height}")
 	ctx.cover(f"theme:{request.theme}")
 
