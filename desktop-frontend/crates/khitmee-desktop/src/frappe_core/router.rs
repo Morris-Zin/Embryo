@@ -690,7 +690,8 @@ impl Default for Router {
 
 #[cfg(test)]
 mod tests {
-    use super::{frappe_router_slug, Route, RouteTables, Router};
+    use super::{frappe_router_slug, ListViewState, Route, RouteTables, RouteViewState, Router};
+    use std::collections::HashMap;
 
     fn list(doctype: &str) -> Route {
         Route::List {
