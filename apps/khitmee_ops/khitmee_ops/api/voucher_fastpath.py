@@ -43,7 +43,8 @@ import threading
 import frappe
 from frappe.utils import cint
 
-from khitmee_ops.api.stock_locks import LEGACY_ITEM_LINK_FIELDS
+from khitmee_ops.api.native_serial_flags import prepare_serial_flags
+from khitmee_ops.api.stock_locks import LEGACY_ITEM_LINK_FIELDS, stock_lock_protocol
 
 FUTURE_SLE_UNION_BATCH_SIZE = 50
 READ_CACHE_BATCH_SIZE = 500
@@ -174,6 +175,8 @@ class VoucherReadCacheContext:
 	active: bool
 	document: object = None
 	legacy_item_links: object = None
+	legacy_serial_lock: object = None
+	serial_flags: object = None
 	reads: dict = field(default_factory=dict)
 	locked_bin_names: dict = field(default_factory=dict)
 	schema_fields: dict = field(default_factory=dict)
@@ -189,6 +192,30 @@ class VoucherReadCacheContext:
 
 class CounterSalesInvoiceStatusMixin:
 	"""Narrow extensions to the native Sales Invoice controller."""
+
+	def is_serial_batch_item(self, *args, **kwargs):
+		native = super().is_serial_batch_item
+		ctx = getattr(_READ_CACHE_STATE, "context", None)
+		if (
+			len(args) == 1 and not kwargs and ctx is not None and ctx.document is self
+			and ctx.legacy_serial_lock and ctx.serial_flags is not False
+		):
+			caller = sys._getframe(1).f_code
+			if caller.co_name == "make_bundle_using_old_serial_batch_fields":
+				if ctx.serial_flags is None:
+					ctx.serial_flags = False
+					if (
+						getattr(frappe, "conf", {}).get("khitmee_native_serial_flags") == 1
+						and self.flags.in_insert and self.flags.khitmee_stock_prelocked
+						and self.docstatus == 1 and self.update_stock and not self.is_return
+						and stock_lock_protocol() == "legacy"
+					):
+						ctx.serial_flags = prepare_serial_flags(
+							self, ctx.legacy_serial_lock, ctx.locked_bin_names, native, caller,
+						) or False
+				if ctx.serial_flags:
+					ctx.serial_flags.seed_if_untracked(args[0], caller)
+		return native(*args, **kwargs)
 
 	def _validate_links(self):
 		validate_links = super()._validate_links
@@ -888,7 +915,7 @@ def _ensure_read_cache_dispatchers_installed():
 @contextmanager
 def voucher_transaction_read_cache(
 	doc=None, *, item_codes=None, locked_pairs=None, locked_bins=(), enabled=True, fresh_snapshot=True,
-	legacy_item_links=None,
+	legacy_item_links=None, legacy_serial_lock=None,
 ):
 	"""Thread-local single-transaction read-metadata cache around voucher `doc.insert()`."""
 	if not enabled:
@@ -909,6 +936,7 @@ def voucher_transaction_read_cache(
 		active=True,
 		document=doc,
 		legacy_item_links=legacy_item_links,
+		legacy_serial_lock=legacy_serial_lock if fresh_snapshot else None,
 		schema_fields=(
 			_prepare_schema_filter_cache()
 			if doctype == "Sales Invoice" and fresh_snapshot and callable(getattr(frappe, "get_meta", None))

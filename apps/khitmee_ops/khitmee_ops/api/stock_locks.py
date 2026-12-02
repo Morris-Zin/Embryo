@@ -6,6 +6,7 @@ coordinates need an exclusive Item. A surprise miss requires a full rollback.
 Transaction callbacks clear ownership when commit or rollback ends the plan.
 """
 
+from collections import defaultdict
 from dataclasses import dataclass, replace
 from itertools import islice
 import threading
@@ -91,6 +92,40 @@ def _register_txn_cleanup(state):
 		after_commit.add(clear_transaction_stock_locks)
 		after_rollback.add(clear_transaction_stock_locks)
 		state["registered"] = True
+
+
+@dataclass(frozen=True)
+class LegacyItemLockReceipt:
+	names: frozenset
+	db: object
+	items: object
+	state: object
+	connection: object
+	thread_id: int
+
+	def current(self):
+		return (
+			getattr(frappe.local, "db", None) is self.db
+			and getattr(_TXN_LOCK_STATE, "held", None) is self.state
+			and self.state["registered"]
+			and self.db.value_cache.get("Item") is self.items
+			and self.db._conn is self.connection
+			and self.connection.thread_id() == self.thread_id
+			and not self.connection.get_autocommit()
+		)
+
+
+def _legacy_item_lock_scope(state):
+	db = getattr(frappe.local, "db", None)
+	conn = getattr(db, "_conn", None)
+	if (
+		getattr(db, "db_type", None) == "mariadb"
+		and isinstance(db.value_cache, defaultdict)
+		and callable(getattr(conn, "thread_id", None)) and callable(getattr(conn, "get_autocommit", None))
+		and not conn.get_autocommit()
+	):
+		return LegacyItemLockReceipt(frozenset(), db, db.value_cache["Item"], state, conn, conn.thread_id())
+	return None
 
 
 def ordered_item_codes(item_codes):
@@ -443,7 +478,8 @@ def _lock_stock_adr0003(pairs, item_codes, *, require_prelocked, ordinary_sale, 
 
 
 def lock_stock_coordinates(
-	pairs, item_codes=None, *, require_prelocked=False, ordinary_sale=False, company=None, capture_item_links=False
+	pairs, item_codes=None, *, require_prelocked=False, ordinary_sale=False, company=None, capture_item_links=False,
+	capture_serial_lock=False,
 ):
 	"""Acquire sorted tabItem locks followed by sorted existing tabBin locks.
 
@@ -480,6 +516,9 @@ def lock_stock_coordinates(
 	item_link_rows = (
 		[] if capture_item_links and not state["registered"] and not state["items"] and not state["pairs"] else None
 	)
+	# Bind the already open connection before acquiring any row locks.
+	# A reconnect may otherwise attach old positive rows to new locks.
+	serial_scope = _legacy_item_lock_scope(state) if capture_serial_lock else None
 	locked_items = lock_items(ordered_items, link_rows=item_link_rows)
 	locked_bins = lock_existing_bins(ordered_pairs)
 
@@ -487,12 +526,17 @@ def lock_stock_coordinates(
 	if state["registered"]:
 		state["items"].update(ordered_items)
 		state["pairs"].update(ordered_pairs)
+	serial_lock = (
+		replace(serial_scope, names=frozenset(locked_items))
+		if serial_scope and locked_items and serial_scope.current() else None
+	)
 
 	return {
 		"items": locked_items,
 		"bins": locked_bins,
 		"pairs": ordered_pairs,
 		**({"legacy_item_link_rows": item_link_rows} if state["registered"] and item_link_rows else {}),
+		**({"legacy_serial_lock": serial_lock} if serial_lock else {}),
 	}
 
 

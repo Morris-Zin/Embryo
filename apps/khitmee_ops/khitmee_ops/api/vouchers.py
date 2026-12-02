@@ -614,10 +614,13 @@ def _create_sales_invoice(
 	plan = meta.get("stock_plan")
 	if plan is not None:
 		lock_result = acquire_stock_plan(plan, fresh_snapshot=fresh_snapshot)
-	elif fresh_snapshot and meta.get("capture_item_links"):
-		lock_result = lock_stock_coordinates(meta["stock_pairs"], capture_item_links=True)
 	else:
-		lock_result = lock_stock_coordinates(meta["stock_pairs"])
+		stock_options = {}
+		if fresh_snapshot and meta.get("capture_item_links"):
+			stock_options["capture_item_links"] = True
+		if fresh_snapshot and getattr(frappe, "conf", {}).get("khitmee_native_serial_flags") == 1:
+			stock_options["capture_serial_lock"] = True
+		lock_result = lock_stock_coordinates(meta["stock_pairs"], **stock_options)
 	legacy_item_links = LegacyItemLinkSeed.capture(lock_result.get("legacy_item_link_rows"))
 	posting_date = nowdate()
 	posting_time = nowtime()
@@ -661,6 +664,7 @@ def _create_sales_invoice(
 			locked_bins=lock_result["bins"],
 			fresh_snapshot=fresh_snapshot,
 			legacy_item_links=legacy_item_links,
+			legacy_serial_lock=lock_result.get("legacy_serial_lock"),
 		),
 		# Cancellation and repost can write SLEs before taking a Bin lock
 		# in either protocol. Leave the absence proof off until qualified.
