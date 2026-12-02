@@ -1321,6 +1321,7 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     }
     let load_request = request.clone();
     let target = doctype.clone();
+    let write_revision = state.desk_loads.write_revision;
     super::integration::spawn_desk_load(
         app,
         &state.desk_loads.list,
@@ -1376,7 +1377,7 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                         let pages = &mut state.desk_loads.list_pages;
                         pages.retain(|item| item.request != request);
                         if pages.len() >= 4 { pages.pop_front(); }
-                        if page.values.len() <= 100 {
+                        if state.desk_loads.write_revision == write_revision && page.values.len() <= 100 {
                             pages.push_back(CachedListPage { request, page, loaded: std::time::Instant::now() });
                         }
                     },
