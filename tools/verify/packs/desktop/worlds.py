@@ -570,7 +570,11 @@ def _shared_edge(out_dir: Path) -> dict[str, str]:
 		if not ready.is_file():
 			raise RuntimeError("dedicated Edge launch failed or timed out (see edge.stderr.log)")
 		payload = json.loads(ready.read_text(encoding="utf-8"))
-		connection = {"KHITMEE_VERIFY_EDGE_PORT": str(payload["port"]), "KHITMEE_VERIFY_EDGE_JOB": payload["job"]}
+		connection = {
+			"KHITMEE_VERIFY_EDGE_PORT": str(payload["port"]),
+			"KHITMEE_VERIFY_EDGE_JOB": payload["job"],
+			"KHITMEE_VERIFY_EDGE_LOCK": str(out_dir / "edge-capture.lock"),
+		}
 	except (RuntimeError, OSError, ValueError, KeyError) as exc:
 		_close_edge(process)
 		_SHARED_EDGE_ERROR = str(exc)
@@ -763,7 +767,7 @@ class LiveDesktopPairWorld:
 		if data_parity:
 			command.append("--data-parity")
 		phase = "data-parity" if data_parity else "visual-capture"
-		timeout = 185 if data_parity else 165 if request.route.kind in {"form", "report"} else 115
+		timeout = 185 if data_parity else 165 if request.route.kind in {"form", "report"} else 125
 		completed = self._run_oracle(command, output, phase, timeout, scheduled_launch=not data_parity)
 		if completed.returncode != 0:
 			detail = (completed.stderr or completed.stdout).strip().splitlines()

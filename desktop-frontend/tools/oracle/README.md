@@ -27,8 +27,9 @@ The pack reads `KHITMEE_VERIFY_ENV_FILE` or the usual packaged `khitmee.env`
 path. The worker signs Edge in once, retries HTTP 429 with backoff, and
 passes verified browser storage to each fresh Edge context in memory. Native
 cold profiles are paced before launch at the bench's configured login rate. Two
-visual captures can overlap their native launches and readiness checks. General
-Ledger visual captures keep their route variants serial. Capture and probe
+visual captures can overlap their native launches and readiness checks. Edge
+capture contexts take turns on the shared browser. General Ledger visual
+captures keep their route variants serial. Capture and probe
 contexts share one dedicated Edge profile and Windows job for the worker's
 lifetime. The E2E matrix runs its own browser and disposable fixtures through
 its existing runner. Session cookies stay in memory and the probe's process

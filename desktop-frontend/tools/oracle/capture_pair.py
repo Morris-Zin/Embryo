@@ -7,6 +7,7 @@ written to the capture JSON, or included in exception messages.
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import subprocess
@@ -16,7 +17,7 @@ import urllib.parse
 import urllib.request
 from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from idle_gateway import observe_erp_requests
@@ -322,6 +323,36 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 		(native_dir / "timings.json").write_text(json.dumps(timings, indent=2) + "\n", encoding="utf-8")
 
 
+@contextmanager
+def edge_capture_slot():
+	lock_path = os.environ.get("KHITMEE_VERIFY_EDGE_LOCK")
+	if not lock_path:
+		yield
+		return
+	import msvcrt
+
+	# Parallel Slint captures can share Edge, but concurrent CDP clients
+	# compete for browser startup and the bench's single general request slot.
+	deadline = time.monotonic() + 60
+	with Path(lock_path).open("a+b") as lock:
+		lock.seek(0)
+		while True:
+			try:
+				msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+				break
+			except OSError as exc:
+				if exc.errno != errno.EACCES:
+					raise
+				if time.monotonic() >= deadline:
+					raise RuntimeError("shared Edge capture slot was busy for 60 seconds") from None
+				time.sleep(0.1)
+		try:
+			yield
+		finally:
+			lock.seek(0)
+			msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 def capture_web(base_url: str, route: str, width: int, height: int, theme: str, work: Path, browser: str, *, fixed_invoice_page: bool = False) -> dict:
 	out = work / "web.json"
 	command = [
@@ -333,7 +364,8 @@ def capture_web(base_url: str, route: str, width: int, height: int, theme: str, 
 	if fixed_invoice_page:
 		command.append("--fixed-invoice-page")
 	timeout = 85 if route.startswith("/app/query-report/") else 55
-	completed = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout, check=False)
+	with edge_capture_slot():
+		completed = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=timeout, check=False)
 	if completed.returncode != 0:
 		(work / "web-capture-stderr.txt").write_text(completed.stderr, encoding="utf-8")
 		raise RuntimeError("web oracle capture failed; see web-capture-stderr artifact")
