@@ -1257,41 +1257,255 @@ pub(crate) fn frappe_build_tab_layouts(
     tab_layouts
 }
 
+fn form_document_matches(doc: &serde_json::Value, doctype: &str, name: &str) -> bool {
+    doc.get("doctype").and_then(serde_json::Value::as_str) == Some(doctype)
+        && if name.is_empty() {
+            frappe_truthy(doc.get("__islocal"))
+                || doc.get("name").and_then(serde_json::Value::as_str).unwrap_or_default().is_empty()
+        } else {
+            doc.get("name").and_then(serde_json::Value::as_str) == Some(name)
+        }
+}
+
+fn set_edited_field(
+    doc: &mut serde_json::Value,
+    key: &str,
+    fieldtype: &str,
+    text: &str,
+) -> bool {
+    let Some(fields) = doc.as_object_mut() else {
+        return false;
+    };
+    let value = frappe_input_json_value(fieldtype, text);
+    let changed = match fields.get(key) {
+        None | Some(serde_json::Value::Null) => {
+            !text.is_empty() && (fieldtype != "Check" || value.as_i64() != Some(0))
+        }
+        Some(previous) => {
+            let same_number = (previous.is_f64() || value.is_f64())
+                && previous.as_f64() == value.as_f64();
+            let same_check = fieldtype == "Check"
+                && previous.as_bool().map(i64::from) == value.as_i64();
+            previous != &value && !same_number && !same_check
+        }
+    };
+    if changed {
+        fields.insert(key.to_owned(), value);
+    }
+    changed
+}
+
+pub(crate) fn edit_frappe_form_field(
+    app: &AppWindow,
+    state: &mut PilotState,
+    key: &str,
+    fieldtype: &str,
+    text: &str,
+) -> bool {
+    let Some(doc) = state.frappe_current_document_payload.as_mut() else {
+        show_frappe_form_error(app, "Edit", "Open the document before editing.");
+        return false;
+    };
+    if !set_edited_field(doc, key, fieldtype, text) {
+        return false;
+    }
+    state.frappe_form_dirty = true;
+    app.set_frappe_form_dirty(true);
+    if app.get_frappe_primary_action_text() == "Submit" {
+        app.set_frappe_primary_action_text("Save".into());
+    }
+    true
+}
+
+pub(crate) fn show_frappe_form_error(app: &AppWindow, action: &str, message: &str) {
+    app.set_frappe_banner_text(format!("{action} failed: {message}").into());
+}
+
+fn form_document_for_save(
+    current: Option<&serde_json::Value>,
+    dirty: bool,
+    doctype: &str,
+    name: &str,
+    load: impl FnOnce() -> Result<serde_json::Value, String>,
+) -> Result<serde_json::Value, String> {
+    match current {
+        Some(doc) if form_document_matches(doc, doctype, name) => Ok(doc.clone()),
+        _ if dirty || name.is_empty() => Err("Reload the document before saving.".to_owned()),
+        _ => load(),
+    }
+}
+
+pub(crate) fn save_frappe_form(app: &AppWindow, state: &mut PilotState) {
+    let doctype = active_frappe_doctype(state).to_owned();
+    let name = state.frappe_current_document.clone();
+    let Some(client) = live_erp_client(state) else {
+        show_frappe_form_error(app, "Save", "ERP login failed.");
+        return;
+    };
+    let mut doc = match form_document_for_save(
+        state.frappe_current_document_payload.as_ref(),
+        state.frappe_form_dirty,
+        &doctype,
+        &name,
+        || client.get_document(&doctype, &name)
+            .map_err(|err| khitmee_erp::friendly_message(err.as_ref())),
+    ) {
+        Ok(doc) => doc,
+        Err(message) => {
+            show_frappe_form_error(app, "Save", &message);
+            return;
+        }
+    };
+    state.frappe_current_document_payload = Some(doc.clone());
+    if state.frappe_form_dirty {
+        if let Some(fields) = doc.as_object_mut() {
+            fields.insert("__unsaved".to_owned(), serde_json::json!(1));
+        }
+    }
+    let action = app.get_frappe_primary_action_text();
+    let (action, confirmation) = match action.as_str() {
+        "Submit" => ("Submit", "Submitted"),
+        "Cancel" => ("Cancel", "Cancelled"),
+        _ => ("Save", "Saved"),
+    };
+    let result = if name.is_empty() {
+        client.save_new_doc(&doc)
+    } else {
+        client.savedocs(&doc, action)
+    };
+    match result {
+        Ok(saved) => {
+            // Publish the server's current revision before the refresh so a failed re-read
+            // cannot leave the Save callback without a payload.
+            let name = saved.get("name").and_then(serde_json::Value::as_str)
+                .filter(|name| !name.is_empty()).unwrap_or(&name).to_owned();
+            if name.is_empty() {
+                show_frappe_form_error(app, action, "The server did not return the saved document.");
+                return;
+            }
+            state.frappe_current_document = name.clone();
+            if form_document_matches(&saved, &doctype, &name) {
+                state.frappe_current_document_payload = Some(saved);
+            }
+            state.frappe_form_dirty = false;
+            app.set_frappe_form_dirty(false);
+            refresh_frappe_form(app, state, &name);
+            app.set_frappe_banner_text(confirmation.into());
+            refresh_frappe_list(app, state);
+        }
+        Err(err) => show_frappe_form_error(app, action, &khitmee_erp::friendly_message(err.as_ref())),
+    }
+}
+
+pub(crate) fn frappe_form_tags(doc: Option<&serde_json::Value>) -> Vec<SharedString> {
+    doc.and_then(|doc| doc.get("_user_tags"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .split(',')
+        .filter(|tag| !tag.is_empty())
+        .map(SharedString::from)
+        .collect()
+}
+
+pub(crate) fn change_frappe_form_tag(
+    app: &AppWindow,
+    state: &mut PilotState,
+    tag: &str,
+    add: bool,
+) -> bool {
+    let action = if add { "Add tag" } else { "Remove tag" };
+    let tag = tag.trim();
+    if tag.is_empty() || tag.contains(',') {
+        show_frappe_form_error(app, action, "Enter a single tag.");
+        return false;
+    }
+    let doctype = active_frappe_doctype(state).to_owned();
+    let name = state.frappe_current_document.clone();
+    if name.is_empty() || !state.frappe_current_document_payload.as_ref()
+        .is_some_and(|doc| form_document_matches(doc, &doctype, &name))
+    {
+        show_frappe_form_error(app, action, "Open a saved document first.");
+        return false;
+    }
+    let Some(client) = live_erp_client(state) else {
+        show_frappe_form_error(app, action, "ERP login failed.");
+        return false;
+    };
+    let result = if add {
+        client.add_tag(&doctype, &name, tag)
+    } else {
+        client.remove_tag(&doctype, &name, tag)
+    };
+    if let Err(err) = result {
+        show_frappe_form_error(app, action, &khitmee_erp::friendly_message(err.as_ref()));
+        return false;
+    }
+    let mut tags = frappe_form_tags(state.frappe_current_document_payload.as_ref());
+    let present = tags.iter().any(|existing| existing.as_str() == tag);
+    if add == present {
+        return true;
+    }
+    if add {
+        tags.push(tag.into());
+    } else {
+        tags.retain(|existing| existing.as_str() != tag);
+    }
+    let stored = tags.iter().map(|value| value.as_str()).collect::<Vec<_>>().join(",");
+    edit_frappe_form_field(app, state, "_user_tags", "Data", &stored);
+    true
+}
+
 pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &str) {
     let doctype = active_frappe_doctype(state).to_owned();
+    let matching = state.frappe_current_document_payload.as_ref()
+        .is_some_and(|doc| form_document_matches(doc, &doctype, document_name));
+    if !matching {
+        state.frappe_current_document_payload = None;
+        state.frappe_form_dirty = false;
+        app.set_frappe_form_dirty(false);
+    }
     let Some(client) = live_erp_client(state) else {
-        app.set_status_text("ERP login failed while loading original Frappe form".into());
+        if !matching {
+            show_form_pick_document_empty_state(app, state, &doctype);
+        }
+        show_frappe_form_error(app, "Open document", "ERP login failed.");
         return;
     };
     let Some(metadata_payload) = frappe_metadata_for(state, &client, &doctype) else {
-        app.set_status_text(format!("Could not load DocType metadata for {doctype}").into());
+        if !matching {
+            show_form_pick_document_empty_state(app, state, &doctype);
+        }
+        show_frappe_form_error(app, "Open document", &format!("Could not load {doctype} metadata."));
         return;
     };
     let Some(meta) = frappe_root_meta(&metadata_payload, &doctype) else {
+        if !matching {
+            show_form_pick_document_empty_state(app, state, &doctype);
+        }
+        show_frappe_form_error(app, "Open document", &format!("Could not load {doctype} metadata."));
         return;
     };
-    let is_unsaved_new = document_name.is_empty() && state.frappe_form_dirty;
-    let fetched_document = if is_unsaved_new {
-        serde_json::json!({})
+    let is_unsaved_new = document_name.is_empty() && matching;
+    let pending = state.frappe_current_document_payload.as_ref()
+        .filter(|_| is_unsaved_new || state.frappe_form_dirty);
+    let document = if let Some(pending) = pending {
+        pending.clone()
     } else {
         match client.get_document(&doctype, document_name) {
             Ok(document) => document,
             Err(error) => {
-                app.set_status_text(format!("Original Frappe document query failed: {error}").into());
-                return;
+                if let Some(doc) = state.frappe_current_document_payload.clone() {
+                    doc
+                } else {
+                    show_form_pick_document_empty_state(app, state, &doctype);
+                    show_frappe_form_error(app, "Open document", &khitmee_erp::friendly_message(error.as_ref()));
+                    return;
+                }
             }
         }
     };
-    let document = if state.frappe_form_dirty
-        && state.frappe_current_document == document_name
-    {
-        state
-            .frappe_current_document_payload
-            .clone()
-            .unwrap_or(fetched_document)
-    } else {
-        fetched_document
-    };
+    state.frappe_current_document = document_name.to_owned();
+    state.frappe_current_document_payload = Some(document.clone());
     let boot = frappe_boot_for(state, &client);
     let form_js_hidden_fields = frappe_form_js_hidden_fields(&meta, boot.as_ref(), &document);
     let form_js_read_only_fields = frappe_form_js_read_only_fields(&meta, boot.as_ref(), &document);
@@ -1324,7 +1538,7 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
     app.set_frappe_primary_action_text(
         if show_cancel_action {
             "Cancel"
-        } else if state.frappe_form_dirty {
+        } else if is_unsaved_new || state.frappe_form_dirty {
             "Save"
         } else if show_submit_banner {
             "Submit"
@@ -1336,7 +1550,6 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
     let form_js_save_disabled = frappe_form_js_save_disabled(&meta, &document);
     app.set_frappe_show_primary_action(form_can_write && !form_js_disabled && (!form_js_save_disabled || show_cancel_action));
     app.set_frappe_show_form_sidebar(!single_column_form);
-    let form_banner_offset = if show_submit_banner || !intro_text.is_empty() { 42.0 } else { 0.0 };
     let mut tabs: Vec<FrappeFormTab> = Vec::new();
     let has_tabbed_layout = frappe_fields(&meta).iter().any(|field| {
         field.get("fieldtype").and_then(|value| value.as_str()) == Some("Tab Break")
@@ -1437,7 +1650,7 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
     let mut sections = Vec::new();
     let mut fields = Vec::new();
     let mut description_blocks = Vec::new();
-    let mut cursor_y = (if tabs.is_empty() { 61.0 } else { 112.0 }) + form_banner_offset;
+    let mut cursor_y = if tabs.is_empty() { 61.0 } else { 112.0 };
     let mut dashboard_groups: Vec<FrappeDashboardGroup> = Vec::new();
     let mut dashboard_links: Vec<FrappeDashboardLink> = Vec::new();
     let mut heatmap_cells: Vec<FrappeHeatmapCell> = Vec::new();
@@ -1991,7 +2204,7 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
     let timeline_entries = frappe_build_timeline_entries(&client, &doctype, &document, activity_y, frappe_boot_tz_offset(boot.as_ref()));
     let timeline_height = timeline_entries.last().map(|entry| entry.y + entry.height).unwrap_or(0.0) - activity_y + 8.0;
     app.set_frappe_timeline_entries(slint_model(timeline_entries));
-    let content_top = (if tabs.is_empty() { 48.0 } else { 90.0 }) + form_banner_offset;
+    let content_top = if tabs.is_empty() { 48.0 } else { 90.0 };
     app.set_frappe_content_height((activity_y + 160.0 + timeline_height - content_top).max(640.0));
     app.set_frappe_assign_icon(frappe_icon_image(state, &client, "frappe", Some("user-plus")));
     app.set_frappe_attachment_icon(frappe_icon_image(state, &client, "frappe", Some("paperclip")));
@@ -2066,7 +2279,6 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
     app.set_frappe_nav_items(slint_model(
         nav_rows.into_iter().map(|(item, _)| item).collect(),
     ));
-    state.frappe_current_document_payload = Some(document.clone());
     app.set_frappe_form_tabs(slint_model(tabs));
     app.set_frappe_dashboard_groups(slint_model(dashboard_groups));
     app.set_frappe_dashboard_links(slint_model(dashboard_links));
@@ -2092,7 +2304,7 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
     app.set_frappe_custom_actions(slint_model(custom_actions));
     app.set_frappe_section_breaks(slint_model(section_breaks));
     app.set_frappe_form_sections(slint_model(sections));
-    app.set_frappe_form_dirty(state.frappe_form_dirty);
+    app.set_frappe_form_dirty(is_unsaved_new || state.frappe_form_dirty);
     app.set_frappe_form_fields(slint_model(fields));
     app.set_frappe_description_blocks(slint_model(description_blocks));
     app.set_frappe_child_tables(slint_model(child_tables));
@@ -2139,6 +2351,56 @@ pub(crate) fn show_form_pick_document_empty_state(
     app.set_frappe_child_cells(slint_model(Vec::<FrappeChildCell>::new()));
     app.set_frappe_child_rows(slint_model(Vec::<FrappeChildRow>::new()));
     app.set_frappe_timeline_entries(slint_model(Vec::<FrappeTimelineEntry>::new()));
+}
+
+#[cfg(test)]
+mod form_write_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn form_edits_only_change_values_that_differ() {
+        let mut doc = json!({"description":"Before","qty":2,"disabled":false});
+        assert!(!set_edited_field(&mut doc, "description", "Text Editor", "Before"));
+        assert!(!set_edited_field(&mut doc, "qty", "Float", "2.000"));
+        assert!(!set_edited_field(&mut doc, "disabled", "Check", "0"));
+        assert!(!set_edited_field(&mut doc, "note", "Data", ""));
+        assert!(set_edited_field(&mut doc, "description", "Text Editor", "After"));
+        assert_eq!(doc["description"], "After");
+        assert!(!set_edited_field(&mut doc, "description", "Text Editor", "After"));
+    }
+
+    #[test]
+    fn save_recovers_a_missing_clean_payload_and_protects_dirty_edits() {
+        let server_doc = json!({"doctype":"Item","name":"PROBE","modified":"2026-12-02"});
+        let fetched = form_document_for_save(None, false, "Item", "PROBE", || Ok(server_doc.clone()));
+        assert_eq!(fetched.unwrap(), server_doc);
+        let edited = json!({"doctype":"Item","name":"PROBE","description":"Pending"});
+        let pending = form_document_for_save(Some(&edited), true, "Item", "PROBE",
+            || panic!("A save must retain the edited document"));
+        assert_eq!(pending.unwrap(), edited);
+        assert!(form_document_for_save(None, true, "Item", "PROBE",
+            || panic!("A readback cannot recover unrecorded edits")).is_err());
+    }
+
+    #[test]
+    fn a_draft_or_another_doctype_cannot_replace_the_current_document() {
+        let draft = json!({"doctype":"Item","name":"new-item-1","__islocal":1});
+        assert!(form_document_matches(&draft, "Item", ""));
+        assert!(!form_document_matches(&draft, "Item", "PROBE"));
+        let another_doc = json!({"doctype":"ToDo","name":"PROBE"});
+        assert!(!form_document_matches(&another_doc, "Item", "PROBE"));
+        assert!(form_document_for_save(Some(&another_doc), true, "Item", "PROBE",
+            || panic!("A different document must not be saved")).is_err());
+    }
+
+    #[test]
+    fn tags_read_the_same_csv_shape_as_desk() {
+        let doc = json!({"_user_tags":",Retail,Sample"});
+        let tags = frappe_form_tags(Some(&doc));
+        assert_eq!(tags, [SharedString::from("Retail"), SharedString::from("Sample")]);
+        assert!(frappe_form_tags(None).is_empty());
+    }
 }
 
 #[cfg(test)]

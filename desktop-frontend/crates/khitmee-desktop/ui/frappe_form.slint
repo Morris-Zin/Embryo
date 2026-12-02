@@ -270,7 +270,7 @@ export component FrappeFormView inherits Rectangle {
     property <length> header-height: 56px;
     property <length> banner-height: root.show-submit-banner || root.banner-text != "" ? 40px : 0px;
     property <length> tabs-height: root.tabs.length > 0 ? 40px : 0px;
-    property <length> content-top: (root.tabs.length > 0 ? 90px : 48px) + root.banner-height;
+    property <length> content-top: root.tabs.length > 0 ? 90px : 48px;
     property <length> layout-width: 720px;
     property <length> layout-x: max(Theme.spacing-5, (root.main-width - root.layout-width) / 2);
     callback nav-selected(int);
@@ -318,6 +318,7 @@ export component FrappeFormView inherits Rectangle {
         Text {
             x: root.layout-x; width: root.layout-width; height: parent.height;
             text: root.banner-text != "" ? root.banner-text : "Submit this document to confirm";
+            accessible-role: text; accessible-label: self.text;
             color: Theme.info; font-family: Theme.font-family; font-size: Theme.font-size-13; vertical-alignment: center; overflow: elide;
         }
     }
