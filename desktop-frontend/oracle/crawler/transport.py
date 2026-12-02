@@ -65,6 +65,7 @@ READ_METHODS = frozenset("""
     frappe.desk.doctype.notification_log.notification_log.get_notification_logs
     frappe.boot.get_bootinfo
     frappe.desk.page.setup_wizard.setup_wizard.get_setup_stages
+    frappe.desk.page.setup_wizard.setup_wizard.load_languages
     frappe.desk.page.user_profile.user_profile.get_profile_info
     frappe.printing.page.print.print.get_print_settings_to_show
     frappe.printing.page.print.print.get_print_styles
