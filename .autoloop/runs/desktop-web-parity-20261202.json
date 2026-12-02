@@ -163,6 +163,16 @@
         }
       }
     ],
+    "shard:shard_packaging": [
+      {
+        "at": "2026-12-02T18:44:07Z",
+        "head_sha": "5308e8ebfcdfd43f1fab99d6888f9216ffa02ae5",
+        "passed": true,
+        "steps": {
+          "shard_packaging #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 12.195
+        }
+      }
+    ],
     "shard:shard_services": [
       {
         "at": "2026-12-02T06:12:02Z",
@@ -890,6 +900,35 @@
         "warning_count": 0
       },
       "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T18:43:50Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_packaging",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T18:44:07Z",
+      "code_tree_sha256": "031812ec7f7f758fb8af2d7d4b1e7d02154487906a272c9e61424ed2d5805ae0",
+      "event": "shard-passed",
+      "shard": "shard_packaging",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T18:44:21Z",
+      "check_name": "verify-untampered",
+      "event": "check-failed",
+      "head_sha": "f6bfea5783ae971a8137d38d5b72ff7a1d45af0a",
+      "shard": null,
+      "signature": "verify-untampered::UNKNOWN::perf-suite/lab/offload-followup/manager/evidence/pr6-seasonal-minute-offloaded/freshness-verdict.json",
+      "status": "in_progress"
     }
   ],
   "issue_number": 64,
@@ -929,19 +968,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "ba61636fafb6fea4022d99b34b6a5295193b4ee7",
-      "passed_code_tree_sha256": "15929a1844e1913a0c66a3911475183b5f2f6a88ab9d487b11eba3ceddf7277b",
-      "passed_tooling": {
-        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-        "fast_check_ran": false,
-        "policy_shas": {},
-        "sha256": "9282aed938d3d24a5dd76fbd9e3a908004e3f410827bac9634fa9491a124fcff",
-        "static_lint": {
-          "base_counts": {},
-          "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-          "head_counts": {},
-          "warning_count": 0
-        }
-      },
+      "passed_code_tree_sha256": null,
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "status": "passed",
@@ -965,19 +992,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "5ce8d53662a1deb399cb48e545a44b557aa787d7",
-      "passed_code_tree_sha256": "6ec23c9fa57d012322b52ffc5426edb70a3a08266fa20f7a022456864364ce57",
-      "passed_tooling": {
-        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-        "fast_check_ran": false,
-        "policy_shas": {},
-        "sha256": "9282aed938d3d24a5dd76fbd9e3a908004e3f410827bac9634fa9491a124fcff",
-        "static_lint": {
-          "base_counts": {},
-          "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-          "head_counts": {},
-          "warning_count": 0
-        }
-      },
+      "passed_code_tree_sha256": null,
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "status": "passed",
@@ -995,19 +1010,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "1d62e491b57a2a7db4766ffaabc89eab6cee2bfd",
-      "passed_code_tree_sha256": "a9fccb5a1defc12a2bc7811e0d8bd127725e338e4f062b493cdcde5ab15d8e71",
-      "passed_tooling": {
-        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-        "fast_check_ran": false,
-        "policy_shas": {},
-        "sha256": "9282aed938d3d24a5dd76fbd9e3a908004e3f410827bac9634fa9491a124fcff",
-        "static_lint": {
-          "base_counts": {},
-          "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-          "head_counts": {},
-          "warning_count": 0
-        }
-      },
+      "passed_code_tree_sha256": null,
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "status": "passed",
@@ -1025,19 +1028,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "8d1bc6afbd7e351ea62cb7dc6d0924759f3c8011",
-      "passed_code_tree_sha256": "59236a7fc9a2d8c6f2239a540cead3e06137dc52f54bafa7aa448d076fc621a4",
-      "passed_tooling": {
-        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-        "fast_check_ran": false,
-        "policy_shas": {},
-        "sha256": "9282aed938d3d24a5dd76fbd9e3a908004e3f410827bac9634fa9491a124fcff",
-        "static_lint": {
-          "base_counts": {},
-          "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-          "head_counts": {},
-          "warning_count": 0
-        }
-      },
+      "passed_code_tree_sha256": null,
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "status": "passed",
@@ -1067,19 +1058,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "756eabc4cdc371865bf1a7b0eabd7be594596296",
-      "passed_code_tree_sha256": "218656e95f6ea4744750bbbc81ff26989749f13807f2835676194831b7780750",
-      "passed_tooling": {
-        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-        "fast_check_ran": false,
-        "policy_shas": {},
-        "sha256": "9282aed938d3d24a5dd76fbd9e3a908004e3f410827bac9634fa9491a124fcff",
-        "static_lint": {
-          "base_counts": {},
-          "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-          "head_counts": {},
-          "warning_count": 0
-        }
-      },
+      "passed_code_tree_sha256": null,
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "status": "passed",
@@ -1102,19 +1081,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "f958d4e6a0513a68dcf305103039bd01dac7bf2d",
-      "passed_code_tree_sha256": "7b988fdd02e9eef1ff471076d50377860d72a3494a67ff2a6c73fff5990b478b",
-      "passed_tooling": {
-        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-        "fast_check_ran": false,
-        "policy_shas": {},
-        "sha256": "9282aed938d3d24a5dd76fbd9e3a908004e3f410827bac9634fa9491a124fcff",
-        "static_lint": {
-          "base_counts": {},
-          "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-          "head_counts": {},
-          "warning_count": 0
-        }
-      },
+      "passed_code_tree_sha256": null,
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "status": "passed",
@@ -1136,19 +1103,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "1494be39ae6412606a3e74f063cc9894e696571d",
-      "passed_code_tree_sha256": "1191cddf3311147650d3d9e52786cd10933ca1f2b72826c3f3db280dc5a09427",
-      "passed_tooling": {
-        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-        "fast_check_ran": false,
-        "policy_shas": {},
-        "sha256": "9282aed938d3d24a5dd76fbd9e3a908004e3f410827bac9634fa9491a124fcff",
-        "static_lint": {
-          "base_counts": {},
-          "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-          "head_counts": {},
-          "warning_count": 0
-        }
-      },
+      "passed_code_tree_sha256": null,
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "status": "passed",
@@ -1168,14 +1123,14 @@
         "python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked"
       ],
       "goal": "",
-      "has_passed_individually": false,
-      "last_green_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+      "has_passed_individually": true,
+      "last_green_sha": "5308e8ebfcdfd43f1fab99d6888f9216ffa02ae5",
       "passed_code_tree_sha256": null,
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "locked",
+      "status": "passed",
       "worker_strikes": 0,
-      "worktree_path": null
+      "worktree_path": "C:/Users/User/.t3/worktrees/Khitmee-ERPNext/t3-fb75f261-ea6041d31432bec6"
     },
     "shard_services": {
       "allowed_paths": [
@@ -1198,19 +1153,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "b8fe0652c319070ed77b7e212dfae59b03c9e91e",
-      "passed_code_tree_sha256": "3759d8ed9d7cd56fc2673be16dfe954aa2ab4e4b6d403ef82dc8785a517d5687",
-      "passed_tooling": {
-        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-        "fast_check_ran": false,
-        "policy_shas": {},
-        "sha256": "9282aed938d3d24a5dd76fbd9e3a908004e3f410827bac9634fa9491a124fcff",
-        "static_lint": {
-          "base_counts": {},
-          "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-          "head_counts": {},
-          "warning_count": 0
-        }
-      },
+      "passed_code_tree_sha256": null,
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "status": "passed",
@@ -1233,19 +1176,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "62587e3f28f16e455975645abc5447139f135f48",
-      "passed_code_tree_sha256": "07bb56c11ed1a694cbff10eaddd6cac451fc5ede080c21dc46bf6e102864b6ec",
-      "passed_tooling": {
-        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-        "fast_check_ran": false,
-        "policy_shas": {},
-        "sha256": "9282aed938d3d24a5dd76fbd9e3a908004e3f410827bac9634fa9491a124fcff",
-        "static_lint": {
-          "base_counts": {},
-          "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-          "head_counts": {},
-          "warning_count": 0
-        }
-      },
+      "passed_code_tree_sha256": null,
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "status": "passed",
@@ -1265,19 +1196,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "72221a5036518d3db9d01331fb8659e149e3653f",
-      "passed_code_tree_sha256": "343e56b227bf43c1c9bc70de62cebb886233a02125389c1878742738eb1f719e",
-      "passed_tooling": {
-        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-        "fast_check_ran": false,
-        "policy_shas": {},
-        "sha256": "9282aed938d3d24a5dd76fbd9e3a908004e3f410827bac9634fa9491a124fcff",
-        "static_lint": {
-          "base_counts": {},
-          "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
-          "head_counts": {},
-          "warning_count": 0
-        }
-      },
+      "passed_code_tree_sha256": null,
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "status": "passed",
@@ -1287,8 +1206,345 @@
   },
   "status": "in_progress",
   "total_attempts": 0,
-  "updated_at": "2026-12-02T13:39:51Z",
+  "updated_at": "2026-12-02T18:44:21Z",
   "verification": {
+    "integrated": {
+      "decisions": {
+        "shard_codegen": {
+          "failures": [
+            {
+              "detail": "snapshot lacks the trusted tooling digest",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-tooling-digest"
+            },
+            {
+              "detail": "no shard completion evidence is present for 'shard_codegen'",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-evidence"
+            },
+            {
+              "detail": "required check 'shard_codegen:0:7dc5e5c72951a08e4f65aa257f046d7a96b847c9320369c6e33e12e343b0e28b' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            },
+            {
+              "detail": "required check 'shard_codegen:1:60b5e3c67d214552ef0a6c8cfbb1226513dff727d6939710fe901198cbc53d73' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        },
+        "shard_counter": {
+          "failures": [
+            {
+              "detail": "snapshot lacks the trusted tooling digest",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-tooling-digest"
+            },
+            {
+              "detail": "no shard completion evidence is present for 'shard_counter'",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-evidence"
+            },
+            {
+              "detail": "required check 'shard_counter:0:7dc5e5c72951a08e4f65aa257f046d7a96b847c9320369c6e33e12e343b0e28b' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            },
+            {
+              "detail": "required check 'shard_counter:1:eb24890b2d6ca87d81fc8eba75a32b863cdf6066fa52d6917faa9f228372f686' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        },
+        "shard_crawler": {
+          "failures": [
+            {
+              "detail": "snapshot lacks the trusted tooling digest",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-tooling-digest"
+            },
+            {
+              "detail": "no shard completion evidence is present for 'shard_crawler'",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-evidence"
+            },
+            {
+              "detail": "required check 'shard_crawler:0:7dc5e5c72951a08e4f65aa257f046d7a96b847c9320369c6e33e12e343b0e28b' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            },
+            {
+              "detail": "required check 'shard_crawler:1:57358fc3e6e0dedb13e928fb5f99b497a1fff4fe47b1d21ffc2e498743244165' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        },
+        "shard_e2e": {
+          "failures": [
+            {
+              "detail": "snapshot lacks the trusted tooling digest",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-tooling-digest"
+            },
+            {
+              "detail": "no shard completion evidence is present for 'shard_e2e'",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-evidence"
+            },
+            {
+              "detail": "required check 'shard_e2e:0:7dc5e5c72951a08e4f65aa257f046d7a96b847c9320369c6e33e12e343b0e28b' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            },
+            {
+              "detail": "required check 'shard_e2e:1:8f68eeee51f1c7381693a697a52593b9ad9c46678a47c496d84b698463ba82ac' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        },
+        "shard_grids": {
+          "failures": [
+            {
+              "detail": "snapshot lacks the trusted tooling digest",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-tooling-digest"
+            },
+            {
+              "detail": "no shard completion evidence is present for 'shard_grids'",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-evidence"
+            },
+            {
+              "detail": "required check 'shard_grids:0:7dc5e5c72951a08e4f65aa257f046d7a96b847c9320369c6e33e12e343b0e28b' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            },
+            {
+              "detail": "required check 'shard_grids:1:eb24890b2d6ca87d81fc8eba75a32b863cdf6066fa52d6917faa9f228372f686' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        },
+        "shard_lifecycle": {
+          "failures": [
+            {
+              "detail": "snapshot lacks the trusted tooling digest",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-tooling-digest"
+            },
+            {
+              "detail": "no shard completion evidence is present for 'shard_lifecycle'",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-evidence"
+            },
+            {
+              "detail": "required check 'shard_lifecycle:0:7dc5e5c72951a08e4f65aa257f046d7a96b847c9320369c6e33e12e343b0e28b' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            },
+            {
+              "detail": "required check 'shard_lifecycle:1:eb24890b2d6ca87d81fc8eba75a32b863cdf6066fa52d6917faa9f228372f686' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        },
+        "shard_nav": {
+          "failures": [
+            {
+              "detail": "snapshot lacks the trusted tooling digest",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-tooling-digest"
+            },
+            {
+              "detail": "no shard completion evidence is present for 'shard_nav'",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-evidence"
+            },
+            {
+              "detail": "required check 'shard_nav:0:7dc5e5c72951a08e4f65aa257f046d7a96b847c9320369c6e33e12e343b0e28b' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            },
+            {
+              "detail": "required check 'shard_nav:1:eb24890b2d6ca87d81fc8eba75a32b863cdf6066fa52d6917faa9f228372f686' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        },
+        "shard_packaging": {
+          "failures": [
+            {
+              "detail": "snapshot lacks the trusted tooling digest",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-tooling-digest"
+            },
+            {
+              "detail": "no shard completion evidence is present for 'shard_packaging'",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-evidence"
+            },
+            {
+              "detail": "required check 'shard_packaging:0:7dc5e5c72951a08e4f65aa257f046d7a96b847c9320369c6e33e12e343b0e28b' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            },
+            {
+              "detail": "required check 'shard_packaging:1:eb24890b2d6ca87d81fc8eba75a32b863cdf6066fa52d6917faa9f228372f686' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        },
+        "shard_services": {
+          "failures": [
+            {
+              "detail": "snapshot lacks the trusted tooling digest",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-tooling-digest"
+            },
+            {
+              "detail": "no shard completion evidence is present for 'shard_services'",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-evidence"
+            },
+            {
+              "detail": "required check 'shard_services:0:7dc5e5c72951a08e4f65aa257f046d7a96b847c9320369c6e33e12e343b0e28b' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            },
+            {
+              "detail": "required check 'shard_services:1:eb24890b2d6ca87d81fc8eba75a32b863cdf6066fa52d6917faa9f228372f686' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        },
+        "shard_verify": {
+          "failures": [
+            {
+              "detail": "snapshot lacks the trusted tooling digest",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-tooling-digest"
+            },
+            {
+              "detail": "no shard completion evidence is present for 'shard_verify'",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-evidence"
+            },
+            {
+              "detail": "required check 'shard_verify:0:7dc5e5c72951a08e4f65aa257f046d7a96b847c9320369c6e33e12e343b0e28b' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            },
+            {
+              "detail": "required check 'shard_verify:1:6002de304826c02c6cb86125751f2ab5f87a7a251f1aead7aae16cb0cca9da11' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        },
+        "shard_views": {
+          "failures": [
+            {
+              "detail": "snapshot lacks the trusted tooling digest",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-tooling-digest"
+            },
+            {
+              "detail": "no shard completion evidence is present for 'shard_views'",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-evidence"
+            },
+            {
+              "detail": "required check 'shard_views:0:7dc5e5c72951a08e4f65aa257f046d7a96b847c9320369c6e33e12e343b0e28b' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            },
+            {
+              "detail": "required check 'shard_views:1:eb24890b2d6ca87d81fc8eba75a32b863cdf6066fa52d6917faa9f228372f686' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        }
+      },
+      "digest": "52d8d262937149b820f4cebb8f3d594866f7a09dee71e377118ee0ab593fc362",
+      "obligation": "integrated",
+      "ok": false
+    },
     "shard:shard_codegen": {
       "decisions": {
         "shard_codegen": {
@@ -1545,6 +1801,43 @@
         }
       },
       "digest": "a190ab80ff82b0a296104aa2411ab2ef97ef37cfca0ec7a3b8cd263a7732e951",
+      "obligation": "shard",
+      "ok": false
+    },
+    "shard:shard_packaging": {
+      "decisions": {
+        "shard_packaging": {
+          "failures": [
+            {
+              "detail": "snapshot lacks the trusted tooling digest",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-tooling-digest"
+            },
+            {
+              "detail": "no shard completion evidence is present for 'shard_packaging'",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-evidence"
+            },
+            {
+              "detail": "required check 'shard_packaging:0:7dc5e5c72951a08e4f65aa257f046d7a96b847c9320369c6e33e12e343b0e28b' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            },
+            {
+              "detail": "required check 'shard_packaging:1:eb24890b2d6ca87d81fc8eba75a32b863cdf6066fa52d6917faa9f228372f686' has no completion evidence",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-check-evidence"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        }
+      },
+      "digest": "4e38b8a31d770c92cddd02f3c9fb97f410c271415bf5cf6cfa5530b01c385720",
       "obligation": "shard",
       "ok": false
     },
