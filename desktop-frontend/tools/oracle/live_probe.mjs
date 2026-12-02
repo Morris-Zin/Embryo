@@ -35,22 +35,37 @@ function cpuDelta(before, after) {
 const p95 = (values) => [...values].sort((a, b) => a - b)[Math.ceil(values.length * 0.95) - 1];
 
 async function navigation(config, slint, page) {
-  const observe = async () => {
-    const [web, native] = await Promise.all([webObservation(page), nativeObservation(slint)]);
-    return { web, native };
-  };
-  const initial = await observe();
+  const readWeb = () => webObservation(page);
+  const readNative = () => nativeObservation(slint);
+  const read = (observe, side, previous) => eventually(async () => {
+    try {
+      const state = await observe();
+      return state.route !== previous ? state : null;
+    } catch {
+      return null;
+    }
+  }, `${side} navigation observation`, 12000);
+  const [web, native] = await Promise.all([read(readWeb, 'Edge'), read(readNative, 'native')]);
+  const initial = { web, native };
   const document = await matchingInvoice(page);
   const steps = [];
   for (const input of config.actions) {
     const action = { ...input, document };
-    const results = await Promise.allSettled([webAction(page, action), nativeAction(slint, action)]);
-    const errors = results.flatMap((result, index) => result.status === 'rejected'
-      ? [`${index === 0 ? 'Edge' : 'native'} could not perform ${action.op}`] : []);
+    const operations = await Promise.allSettled([webAction(page, action), nativeAction(slint, action)]);
+    const errors = operations.flatMap((result, index) => result.status === 'rejected'
+      ? [`${index === 0 ? 'Edge' : 'native'} could not perform ${action.op}: ${result.reason.message.split('\n')[0]}`] : []);
     if (errors.length) return { initial, steps, error: errors.join(', ') };
-    // Read UI state after asynchronous Desk routing settles without substituting expected state.
-    await delay(400);
-    steps.push(await observe());
+    const previous = steps.at(-1) || initial;
+    const routesChange = action.op !== 'key';
+    try {
+      const [web, native] = await Promise.all([
+        read(readWeb, 'Edge', routesChange ? previous.web.route : undefined),
+        read(readNative, 'native', routesChange ? previous.native.route : undefined),
+      ]);
+      steps.push({ web, native });
+    } catch (error) {
+      return { initial, steps, error: `${action.op}: ${error.message.split('\n')[0]}` };
+    }
   }
   return { initial, steps };
 }
