@@ -342,30 +342,36 @@ class ReplayTests(unittest.TestCase):
 
 
 class CorpusArtifactTests(unittest.TestCase):
-    def test_committed_corpus_is_preferred_and_digest_checked(self):
+    def test_committed_corpus_manifest_digest_needs_no_variables(self):
         with TemporaryDirectory() as scratch:
             root = Path(scratch)
             source = root / "committed"
             source.mkdir()
             oracle = {"erpnext": "16.60.0", "frappe": "16.60.2", "site": "a" * 64}
-            (source / "manifest.json").write_text(json.dumps({"oracle": oracle}), encoding="utf-8")
+            Store(source).write_manifest(oracle, {}, {})
             out = root / "out"
-            env = {
-                "KHITMEE_ORACLE_ERPNEXT_VERSION": "16.60.0",
-                "KHITMEE_ORACLE_FRAPPE_VERSION": "16.60.2",
-                "KHITMEE_ORACLE_SITE_SHA256": "a" * 64,
-            }
-            with patch.object(ci_artifact, "COMMITTED_CORPUS", source), patch.dict("os.environ", env):
+            with (patch.object(ci_artifact, "COMMITTED_CORPUS", source),
+                  patch.object(ci_artifact, "oracle_variable", return_value=None)):
                 self.assertTrue(ci_artifact.copy_committed_corpus(out))
                 self.assertTrue((out / "manifest.json").is_file())
                 self.assertTrue(ci_artifact.corpus_digest_current("example/repo", out))
 
+    def test_corrupt_manifest_oracle_digest_is_rejected(self):
+        with TemporaryDirectory() as scratch:
+            out = Path(scratch)
+            oracle = {"erpnext": "16.60.0", "frappe": "16.60.2", "site": "a" * 64}
+            (out / "manifest.json").write_text(json.dumps({
+                "schema": 1, "oracle": oracle, "oracle_key": "0" * 64, "scenarios": {}, "failures": {},
+            }), encoding="utf-8")
+            errors = StringIO()
+            with patch.object(ci_artifact, "oracle_variable", return_value=None), redirect_stderr(errors):
+                self.assertFalse(ci_artifact.corpus_digest_current("example/repo", out))
+            self.assertIn("re-record tapes", errors.getvalue())
+
     def test_stale_digest_fails_with_re_record_message(self):
         with TemporaryDirectory() as scratch:
             out = Path(scratch)
-            (out / "manifest.json").write_text(json.dumps({"oracle": {
-                "erpnext": "16.60.0", "frappe": "16.60.2", "site": "b" * 64,
-            }}), encoding="utf-8")
+            Store(out).write_manifest({"erpnext": "16.60.0", "frappe": "16.60.2", "site": "b" * 64}, {}, {})
             env = {
                 "KHITMEE_ORACLE_ERPNEXT_VERSION": "16.60.0",
                 "KHITMEE_ORACLE_FRAPPE_VERSION": "16.60.2",

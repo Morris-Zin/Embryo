@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -11,6 +12,7 @@ import time
 from urllib.parse import urlencode
 
 from ratchet import FORMAT
+from tape import Store
 
 COMMITTED_CORPUS = Path("desktop-frontend/oracle/tapes/corpus")
 ORACLE_VARIABLES = {
@@ -47,6 +49,8 @@ def copy_committed_corpus(out):
 def oracle_variable(repo, name):
     if os.environ.get(name):
         return os.environ[name]
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return None
     result = subprocess.run(
         ["gh", "api", f"repos/{repo}/actions/variables/{name}", "--jq", ".value"],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
@@ -54,23 +58,42 @@ def oracle_variable(repo, name):
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def expected_oracle(repo):
+def manifest_oracle(out):
+    try:
+        oracle = Store(out).manifest()["oracle"]
+    except (KeyError, OSError, ValueError) as error:
+        print(f"Oracle tape corpus manifest is unreadable or corrupt; re-record tapes ({error}).", file=sys.stderr)
+        return None
+    missing = [key for key in ORACLE_VARIABLES if not isinstance(oracle.get(key), str) or not oracle[key]]
+    if missing:
+        print("Oracle tape corpus manifest is missing digest metadata: " + ", ".join(missing), file=sys.stderr)
+        print("Re-record tapes so the manifest carries the trusted oracle versions and site digest.", file=sys.stderr)
+        return None
+    if not re.fullmatch(r"[0-9a-f]{64}", oracle["site"]):
+        print("Oracle tape corpus manifest has an invalid site digest; re-record tapes.", file=sys.stderr)
+        return None
+    return dict(oracle)
+
+
+def expected_oracle(repo, oracle):
+    expected = dict(oracle)
+    for key, name in ORACLE_VARIABLES.items():
+        override = oracle_variable(repo, name)
+        if override:
+            expected[key] = override
+    return expected
+
+
+def variable_oracle(repo):
     values = {key: oracle_variable(repo, name) for key, name in ORACLE_VARIABLES.items()}
-    return values, [name for key, name in ORACLE_VARIABLES.items() if not values[key]]
+    return values if all(values.values()) else None
 
 
 def corpus_digest_current(repo, out):
-    try:
-        oracle = json.loads((out / "manifest.json").read_bytes())["oracle"]
-    except (KeyError, OSError, ValueError) as error:
-        print(f"Oracle tape corpus manifest is unreadable; re-record tapes ({error}).", file=sys.stderr)
+    oracle = manifest_oracle(out)
+    if oracle is None:
         return False
-    expected, missing = expected_oracle(repo)
-    if missing:
-        print("Oracle tape digest variables are missing: " + ", ".join(missing), file=sys.stderr)
-        print("Configure them from the trusted oracle, or re-record tapes with a verified digest.", file=sys.stderr)
-        return False
-    if oracle != expected:
+    if oracle != expected_oracle(repo, oracle):
         print(
             "Oracle tape digest is stale: corpus has "
             f"erpnext={oracle.get('erpnext')} frappe={oracle.get('frappe')} site={oracle.get('site')}; "
@@ -93,6 +116,7 @@ def corpus(repo, out, branch):
 
 
 def baseline(repo, out, branch, head):
+    oracle = variable_oracle(repo)
     runs = workflow_runs(repo, "desktop-oracle-tapes.yml", branch=branch, head_sha=head,
                          event="push", status="completed", per_page=12)
     for run in runs:
@@ -102,7 +126,7 @@ def baseline(repo, out, branch, head):
         if download(repo, run["id"], "oracle-tape-baseline", out):
             result = json.loads((out / "baseline.json").read_bytes())
             if (result["format"] == FORMAT and result["revision"] == head
-                    and result["oracle"] == expected_oracle(repo)[0]):
+                    and (oracle is None or result["oracle"] == oracle)):
                 return True
     return False
 
