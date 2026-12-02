@@ -37,6 +37,13 @@ async function dismissDialogs(page) {
   await locator(page, '.modal.show').waitFor({ state: 'hidden', timeout: 1500 }).catch(() => {});
 }
 
+async function removeAlerts(page) {
+  await page.evaluate(() => {
+    document.querySelectorAll('.es-toast, .desk-alert, .frappe-alert, [data-sonner-toast], #alert-container .alert, [role=alert]')
+      .forEach((item) => item.remove());
+  });
+}
+
 function locator(page, selector) {
   return page.locator(selector).filter({ visible: true }).first();
 }
@@ -64,7 +71,8 @@ async function runStates(page, element, theme, id, source, states, field = false
 
 async function activateFieldState(page, name, state) {
   return page.evaluate(({ name, state }) => {
-    const control = cur_frm.fields_dict[name];
+    const control = cur_frm.fields_dict[name] ??
+      document.querySelector('.frappe-control[data-fieldname="' + name + '"]')?.fieldobj;
     if (!control) return false;
     const prior = { required: control.df.reqd ?? 0, readOnly: control.df.read_only ?? 0 };
     if (state === 'required') {
@@ -79,7 +87,9 @@ async function activateFieldState(page, name, state) {
 
 async function restoreField(page, name, prior) {
   await page.evaluate(({ name, prior }) => {
-    const control = cur_frm.fields_dict[name];
+    const control = cur_frm.fields_dict[name] ??
+      document.querySelector('.frappe-control[data-fieldname="' + name + '"]')?.fieldobj;
+    if (!control) return;
     control.df.reqd = prior.required;
     control.df.read_only = prior.readOnly;
     control.refresh();
@@ -174,7 +184,59 @@ async function captureField(page, element, id, candidate, source, structural) {
   }
 }
 
+async function makeSyntheticField(page, id, type) {
+  return page.evaluate(({ id, type }) => {
+    const host = [...document.querySelectorAll('.form-column')]
+      .find((item) => item.getClientRects().length) ?? document.querySelector('.form-layout');
+    if (!host || !window.frappe?.ui?.form?.make_control) return null;
+    const parent = document.createElement('div');
+    parent.className = 'codegen-synthetic-field';
+    host.appendChild(parent);
+    const name = 'capture_' + id.replaceAll('-', '_');
+    const df = {
+      fieldname: name, fieldtype: type, label: type, hidden: 0, read_only: 0, reqd: 0, permlevel: 0,
+    };
+    const control = frappe.ui.form.make_control({ parent, df, doc: {} });
+    if (!control) {
+      parent.remove();
+      return null;
+    }
+    if (type === 'Percent') control.set_input(12.5);
+    control.refresh();
+    return { name };
+  }, { id, type });
+}
+
+async function removeSyntheticField(page, name) {
+  await page.evaluate((key) => {
+    const control = document.querySelector('.frappe-control[data-fieldname="' + key + '"]');
+    control?.remove();
+  }, name);
+}
+
+async function captureSyntheticFields(page) {
+  const synthetic = { percent: 'Percent', attach: 'Attach' };
+  for (const [id, type] of Object.entries(synthetic)) {
+    if (!wanted(id) || themes.every((theme) => captures[theme][id]?.default)) continue;
+    const candidate = await makeSyntheticField(page, id, type);
+    if (!candidate) continue;
+    const selector = '.frappe-control[data-fieldname="' + candidate.name + '"]';
+    const element = locator(page, selector);
+    const source = {
+      view: 'form', doctype: 'Sales Invoice', fieldType: type, selector,
+      fieldName: candidate.name, setup: 'temporary local control; no metadata or document saved',
+    };
+    try {
+      if (await element.count()) await captureField(page, element, id, candidate, source, false);
+    } finally {
+      await removeSyntheticField(page, candidate.name);
+    }
+    console.log('synthetic ' + id);
+  }
+}
+
 async function captureFields(page) {
+  await captureSyntheticFields(page);
   for (const doctype of forms) {
     const pending = Object.values(inventory.fields).filter((id) =>
       wanted(id) && !themes.every((theme) => captures[theme][id]?.default));
@@ -265,6 +327,9 @@ async function capture(page) {
   const row = locator(page, '.list-row a[data-doctype="Sales Invoice"][data-name]');
   await row.waitFor();
   await captureChrome(page, 'list');
+  await captureChrome(page, 'list', {
+    'indicator-pill': '.list-row .indicator-pill, .list-row .indicator',
+  });
   const menu = locator(page, inventory.chrome['ghost-button'][1]);
   if (await menu.count() && wanted('dropdown-menu')) {
     await dismissDialogs(page);
@@ -283,14 +348,14 @@ async function capture(page) {
     await page.evaluate(() => { frappe.show_alert({ message: 'Reference alert', indicator: 'green' }, 30); });
     await locator(page, inventory.chrome['alert-toast'][1]).waitFor({ timeout: 5000 }).catch(() => {});
     await captureChrome(page, 'toast');
-    await page.evaluate((selector) => document.querySelectorAll(selector).forEach((item) => item.remove()),
-      inventory.chrome['alert-toast'][1]);
+    await removeAlerts(page);
   }
+  await removeAlerts(page);
   const documentName = await row.getAttribute('data-name');
   await route(page, 'Form', 'Sales Invoice', documentName);
   await locator(page, '.form-layout').waitFor();
   const fallbackChrome = {
-    breadcrumb: '.page-head a.es-breadcrumbs__item, .page-head .navbar-breadcrumbs li, #navbar-breadcrumbs a',
+    breadcrumb: '.page-head a.es-breadcrumbs__item, #navbar-breadcrumbs a, .page-head .navbar-breadcrumbs a',
     'secondary-button': '.page-actions .secondary-action, .page-actions .btn-default:not(.menu-btn-group *)',
   };
   await captureChrome(page, 'document', Object.fromEntries(Object.entries(fallbackChrome).filter(
