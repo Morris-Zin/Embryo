@@ -272,23 +272,48 @@ class TestSalePosting(unittest.TestCase):
 		session = SimpleNamespace(user="worker")
 		pending, committed, inserted = {}, {"series": 41}, []
 		commit_batches = []
+		actor_contexts = []
+		transaction_ends = 0
 		fault = None
+		request_locked = False
 		stock_locked = False
 
-		def rollback():
-			nonlocal stock_locked
+		def end_transaction():
+			nonlocal transaction_ends, request_locked, stock_locked
+			transaction_ends += 1
 			pending.clear()
+			request_locked = False
 			stock_locked = False
 
 		def commit():
-			nonlocal stock_locked
 			commit_batches.append(pending.copy())
 			committed.update(pending)
-			pending.clear()
-			stock_locked = False
+			end_transaction()
+
+		def set_user(user):
+			actor_contexts.append((user, transaction_ends, request_locked, stock_locked))
+			session.user = user
+
+		def invoke_worker():
+			start = len(actor_contexts)
+			preflight = transaction_ends
+			sale_posting.post_next_sale("request")
+			# The worker reinstalls the cashier in the new transaction before locked reads.
+			self.assertEqual(actor_contexts[start:], [
+				("cashier", preflight, False, False),
+				("cashier", preflight + 1, False, False),
+				("worker", transaction_ends, False, False),
+			], "cashier context must be reinstalled after preflight and released after posting")
+
+		def lock_request(name):
+			nonlocal request_locked
+			self.assertEqual(name, request.name)
+			request_locked = True
+			return row
 
 		def lock_stock(_pairs):
 			nonlocal stock_locked
+			self.assertTrue(request_locked)
 			self.assertFalse(stock_locked)
 			stock_locked = True
 			return {"pairs": (), "bins": ()}
@@ -333,16 +358,16 @@ class TestSalePosting(unittest.TestCase):
 			patch.object(vouchers.frappe, "conf", {invoice_series.FLAG: True}, create=True),
 			patch.object(vouchers.frappe, "local", SimpleNamespace(site="test"), create=True),
 			patch.object(vouchers.frappe, "session", session),
-			patch.object(vouchers.frappe, "set_user", side_effect=lambda user: setattr(session, "user", user), create=True),
+			patch.object(vouchers.frappe, "set_user", side_effect=set_user, create=True),
 			patch.object(vouchers.frappe, "logger", create=True),
 			patch.object(vouchers.frappe, "has_permission", side_effect=has_permission),
 			patch.object(vouchers.frappe.db, "db_type", "mariadb", create=True),
 			patch.object(vouchers.frappe.db, "get_value", side_effect=user_enabled),
-			patch.object(vouchers.frappe.db, "rollback", side_effect=rollback, create=True),
+			patch.object(vouchers.frappe.db, "rollback", side_effect=end_transaction, create=True),
 			patch.object(vouchers.frappe.db, "commit", side_effect=commit, create=True),
 			# Each scenario begins with a separate, already-durable worker claim.
 			patch.object(sale_posting, "_claim", return_value=(request, "token")),
-			patch.object(sale_posting, "_locked", return_value=row),
+			patch.object(sale_posting, "_locked", side_effect=lock_request),
 			patch.object(sale_posting, "_ready", return_value=False),
 			patch.object(sale_posting, "_binding", return_value=None),
 			patch.object(sale_posting, "_unbound", return_value=True),
@@ -379,7 +404,7 @@ class TestSalePosting(unittest.TestCase):
 					previous_inserts = len(inserted)
 					previous_commits = len(commit_batches)
 					record_failure.reset_mock()
-					sale_posting.post_next_sale("request")
+					invoke_worker()
 					record_failure.assert_called_once_with("request", "token", expected_error)
 					failure = {"status": "failed", "error_code": expected_error, "claim_token": None, "claim_until": None}
 					self.assertEqual(commit_batches[previous_commits:], [{"request": failure}])
@@ -394,7 +419,7 @@ class TestSalePosting(unittest.TestCase):
 			update.reset_mock()
 			previous_commits = len(commit_batches)
 			with self.subTest(fault="accepted"):
-				sale_posting.post_next_sale("request")
+				invoke_worker()
 				record_failure.assert_not_called()
 				reserve.assert_not_called()
 				invoice = "ACC-SINV-2026-00042"
