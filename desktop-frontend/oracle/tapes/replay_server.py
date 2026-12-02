@@ -18,7 +18,7 @@ SID = "oracle-tape-session"
 
 
 def request_rows(rows):
-    return [row["request"] for row in rows if "request" in row]
+    return [row["request"] for row in rows if not row.get("external")]
 
 
 def business_request(key):
@@ -43,9 +43,10 @@ class Replay:
         with self.lock:
             self.step = index
             self.bootstrap_enabled = bootstrap
+            self.last_request = time.monotonic()
             self.active = defaultdict(deque)
             for row in self.tape["steps"][index]["traffic"]:
-                if "response" in row:
+                if "response" in row and not row.get("external"):
                     key = canonical_json(row["request"])
                     self.active[key].append(row["response"])
 

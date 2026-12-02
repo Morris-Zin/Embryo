@@ -1,12 +1,14 @@
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from impact import APP, select_scenarios
+from record import Traffic
 from replay import SCENARIO_DIRS, load_scenarios, request_diff, scenario_archetype
 from replay_server import Replay, serve
 from tape import Store, canonical_json, request_key, response_body
@@ -97,6 +99,33 @@ class ReplayTests(unittest.TestCase):
         self.store.path("png", identifier).write_bytes(b"corrupt")
         with self.assertRaises(ValueError):
             self.store.read("png", identifier)
+
+    def test_recorder_preserves_response_and_omits_authentication_headers(self):
+        page = SimpleNamespace(on=lambda *_: None)
+        traffic = Traffic(page, "http://desk.example", self.store, ("session-material",))
+        response = SimpleNamespace(
+            status=200, headers={"content-type": JSON, "set-cookie": "sid=session-material"},
+            body=lambda: b'{"message":"ok","csrf_token":"session-material"}',
+        )
+
+        class RequestEvent:
+            method = "GET"
+            url = "https://asset.example/api/example"
+            post_data_buffer = None
+            headers = {"authorization": "session-material"}
+
+            def response(self):
+                return response
+
+        event = RequestEvent()
+        traffic.start(event)
+        traffic.finish(event)
+        row, = traffic.drain()
+        self.assertTrue(row["external"])
+        self.assertEqual(row["request"]["path"], "/api/example")
+        self.assertEqual(row["response"]["headers"], {"content-type": JSON})
+        self.assertEqual(json.loads(self.store.read("http", row["response"]["body"])),
+                         {"csrf_token": "[redacted]", "message": "ok"})
 
 
 class ImpactTests(unittest.TestCase):

@@ -23,11 +23,11 @@ Use `--scenario NAME` more than once to record a subset. A recording failure is
 listed in `manifest.json`. Replay counts a missing or stale selected tape as
 blocked. Use a fresh output directory for each recording.
 
-The recorder retains same-origin HTTP bodies and allowlisted response headers.
+The recorder retains HTTP bodies and allowlisted response headers.
 It omits authentication headers and redacts session values in bodies and
 arguments. Long-lived Socket.IO requests may have no response before the
-scenario ends. Third-party traffic is recorded as request markers with no
-headers, arguments, or response bodies. Redirects replay on localhost. Treat a
+scenario ends. Third-party traffic is recorded for evidence and excluded from
+the localhost matcher. Redirects replay on localhost. Treat a
 corpus as site data: screenshots and application payloads still contain visible
 records. Use an explicitly synthetic dataset for anything uploaded to GitHub.
 

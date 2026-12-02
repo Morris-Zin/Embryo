@@ -50,11 +50,13 @@ class RecordingBench(Bench):
 class Traffic:
     def __init__(self, page, url, store, secrets):
         self.page = page
-        self.origin = urlsplit(url).netloc
+        parsed = urlsplit(url)
+        self.origin = (parsed.scheme, parsed.hostname, parsed.port)
         self.store = store
         self.secrets = secrets
         self.rows = []
         self.pending = {}
+        self.errors = []
         self.last_change = time.monotonic()
         page.on("request", self.start)
         page.on("requestfinished", self.finish)
@@ -64,20 +66,36 @@ class Traffic:
         parsed = urlsplit(request.url)
         if parsed.scheme not in {"http", "https"}:
             return
-        if parsed.netloc != self.origin:
-            # Third-party requests can carry credentials or personal data in their URL.
-            self.rows.append({"external": True, "method": request.method, "path": parsed.path})
-            return
         self.last_change = time.monotonic()
         row = {"request": request_key(request.method, request.url, request.post_data_buffer or b"",
                                       request.headers.get("content-type", ""), self.secrets)}
+        if (parsed.scheme, parsed.hostname, parsed.port) != self.origin:
+            row["external"] = True
+            row["host"] = parsed.hostname
         self.rows.append(row)
         self.pending[request] = row
 
     def finish(self, request):
-        row = self.pending.pop(request, None)
-        if row is not None:
-            row["_response"] = request.response()
+        row = self.pending.get(request)
+        if row is None:
+            return
+        try:
+            response = request.response()
+            if response.status == 429:
+                self.errors.append("Desk recording exhausted HTTP 429 retries")
+                return
+            headers = {key: value for key, value in response.headers.items() if key in SAFE_HEADERS}
+            media = headers.get("content-type", "")
+            body = b"" if 300 <= response.status < 400 or response.status == 204 else response.body()
+            row["response"] = {
+                "status": response.status, "headers": redact(headers, self.secrets),
+                "body": self.store.put("http", response_body(body, media, self.secrets)),
+            }
+        except Exception as error:
+            self.errors.append(f"Could not capture HTTP response at {row['request']['path']} "
+                               f"({type(error).__name__})")
+        finally:
+            self.pending.pop(request, None)
             self.last_change = time.monotonic()
 
     def fail(self, request):
@@ -92,30 +110,14 @@ class Traffic:
             time.monotonic() - self.last_change < 0.18
         ):
             if time.monotonic() >= deadline:
-                raise RuntimeError(f"Desk network did not settle ({len(self.pending)} pending)")
+                paths = ", ".join(row["request"]["path"] for row in self.pending.values())
+                raise RuntimeError(f"Desk network did not settle: {paths}")
             self.page.wait_for_timeout(50)
 
     def drain(self):
-        pending = [row for row in self.rows if any(row is item for item in self.pending.values())]
-        rows = [row for row in self.rows if not any(row is item for item in pending)]
-        self.rows = pending
-        for row in rows:
-            if "_response" not in row:
-                continue
-            response = row.pop("_response")
-            if response.status == 429:
-                raise RuntimeError("Desk recording exhausted HTTP 429 retries")
-            headers = {key: value for key, value in response.headers.items() if key in SAFE_HEADERS}
-            media = headers.get("content-type", "")
-            try:
-                body = b"" if 300 <= response.status < 400 or response.status == 204 else response.body()
-            except Exception as error:
-                raise RuntimeError(f"Could not read HTTP {response.status} body at {row['request']['path']} "
-                                   f"({type(error).__name__})") from None
-            row["response"] = {
-                "status": response.status, "headers": redact(headers, self.secrets),
-                "body": self.store.put("http", response_body(body, media, self.secrets)),
-            }
+        if self.errors:
+            raise RuntimeError(self.errors[0])
+        rows, self.rows = self.rows, []
         return rows
 
 

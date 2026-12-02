@@ -150,6 +150,12 @@ def replay_scenario(store, tape, executable, directory, renderer):
                         raise RuntimeError("Native API traffic did not settle")
                     expected = row["outcome"]
                     actual = driver.observe(expected["feedback"])
+                    if step.get("assert") == "feedback_shown":
+                        label = step["value"]
+                        if actual["feedback"][label] != expected["feedback"][label]:
+                            actual = until(lambda: driver.observe(expected["feedback"]),
+                                           lambda observed: observed["feedback"][label] == expected["feedback"][label],
+                                           timeout=0.8)
                     result["outcome_diff"] = compare_outcome(expected, actual)
                     image = row["image"]
                     if opener:
@@ -170,12 +176,15 @@ def replay_scenario(store, tape, executable, directory, renderer):
                 except Exception as error:
                     result["error"] = f"{type(error).__name__}: {error}"
                     blocked = "action" in step
-                result["requests"] = request_diff(request_rows(row["traffic"]), replay.requests(index))
-                if (result.get("error") or result.get("outcome_diff") or not result["requests"]["passed"]
-                        or not result.get("ssim", {}).get("passed", True)):
-                    result["status"] = "FAIL"
         finally:
             driver.close()
+        for index, result in enumerate(steps):
+            if result["status"] == "SKIP":
+                continue
+            result["requests"] = request_diff(request_rows(tape["steps"][index]["traffic"]), replay.requests(index))
+            if (result.get("error") or result.get("outcome_diff") or not result["requests"]["passed"]
+                    or not result.get("ssim", {}).get("passed", True)):
+                result["status"] = "FAIL"
     return {"status": "FAIL" if any(row["status"] != "PASS" for row in steps) else "PASS",
             "seconds": round(time.monotonic() - start, 3), "steps": steps, "traffic": replay.requests()}
 
