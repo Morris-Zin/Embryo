@@ -169,6 +169,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(launch_environment("/app/setup/query-report/Accounts%20Payable"), {
             "screen": "report", "doctype": "", "document": "", "report": "Accounts Payable",
         })
+        self.assertEqual(launch_environment("/desk/selling/account/view/report")["screen"], "frappe-report")
         self.assertEqual(launch_environment("/desk/selling/warehouse/view/tree")["screen"], "frappe-tree")
         self.assertEqual(launch_environment("/app/item"), {
             "screen": "frappe-list", "doctype": "Item", "document": "", "report": "",
@@ -440,6 +441,14 @@ class DriverTests(unittest.TestCase):
             native.open_route("/app/item")
         self.assertEqual(launch.call_count, 2)
         sleep.assert_called_once_with(1.0)
+
+    def test_native_doctype_report_route_uses_report_view_suffix(self):
+        native = NativeDriver.__new__(NativeDriver)
+        tree = [{"typeNamesAndIds": ["FrappeReportView"]}]
+        with patch.object(native, "tree", return_value=tree), patch.object(
+            native, "shell_breadcrumb", return_value=["Home", "Account"]
+        ):
+            self.assertEqual(native.route(), "/app/account/view/report")
 
     def test_native_query_report_route_strips_home_reports_breadcrumb(self):
         native = NativeDriver.__new__(NativeDriver)

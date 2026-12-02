@@ -97,6 +97,7 @@ VIEW_SCREENS = {
     "calendar": "calendar",
     "dashboard": "dashboard",
     "kanban": "kanban",
+    "report": "frappe-report",
     "tree": "frappe-tree",
 }
 
@@ -443,10 +444,8 @@ class NativeDriver:
             reports_index = next((index for index, crumb in enumerate(crumbs) if crumb == "Reports"), None)
             if reports_index is not None and len(crumbs) > reports_index + 1:
                 return "/app/query-report/" + "/".join(crumbs[reports_index + 1:])
-            if len(crumbs) >= 2 and crumbs[-1] == "Report":
-                return f"/app/{desk_slug(crumbs[-2])}/view/report"
             if crumbs:
-                return "/app/query-report/" + "/".join(crumbs)
+                return f"/app/{desk_slug(crumbs[-1])}/view/report"
 
         for type_name, view in (
             ("FrappeTreeView", "tree"), ("FrappeDashboardView", "dashboard"),
