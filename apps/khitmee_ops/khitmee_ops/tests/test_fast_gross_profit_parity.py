@@ -1624,6 +1624,92 @@ class TestReturnedInvoiceContractFixes(unittest.TestCase):
 				visible = generator.legacy_returned_invoices["SI-1"]["ITEM"]
 				self.assertEqual(tuple(row.base_amount for row in visible), prices)
 
+	def test_export_preloads_reuse_stock_order_and_keep_batch_mutations_private(self):
+		generator = FastGrossProfitGenerator.__new__(FastGrossProfitGenerator)
+		def stock_returns():
+			for parent, name in (("SI-1", "R1"), ("SI-2", "R2"), ("SI-1", "R3")):
+				yield AttrDict(return_against=parent, name=name, qty=-2)
+
+		generator._iter_stock_linked_returns = unittest.mock.Mock(side_effect=stock_returns)
+		with patch.object(fast_gross_profit, "frappe", types.SimpleNamespace(_dict=AttrDict)):
+			with fast_gross_profit.invoice_export_preloads():
+				rows = list(generator._scoped_stock_linked_returns({"SI-1"}))
+				self.assertEqual([row.name for row in rows], ["R1", "R3"])
+				rows[0]["qty"] = 0
+				rows[0]["hidden_return"] = True
+				again = list(generator._scoped_stock_linked_returns({"SI-1"}))
+				self.assertEqual([(row.name, row.qty, row.hidden_return) for row in again], [
+					("R1", -2, None), ("R3", -2, None),
+				])
+				self.assertEqual([row.name for row in generator._scoped_stock_linked_returns({"SI-2"})], ["R2"])
+			generator._iter_stock_linked_returns.assert_called_once()
+			with fast_gross_profit.invoice_export_preloads(), patch.object(
+				fast_gross_profit, "_EXPORT_RETURN_CACHE_ROWS", 1
+			):
+				rows = list(generator._scoped_stock_linked_returns({"SI-1"}))
+				self.assertEqual([row.name for row in rows], ["R1", "R3"])
+				list(generator._scoped_stock_linked_returns({"SI-2"}))
+			self.assertEqual(generator._iter_stock_linked_returns.call_count, 4)
+
+
+class TestInvoiceExportRoundingReuse(unittest.TestCase):
+	def test_explicit_policy_matches_current_warm_settings_on_each_export_batch(self):
+		settings = AttrDict(rounding_method="")
+		get_settings = unittest.mock.Mock(side_effect=settings.get)
+		frappe_stub = types.SimpleNamespace(
+			conf={"khitmee_export_reuse_rounding_method": True},
+			local=types.SimpleNamespace(system_settings=settings),
+			get_system_settings=get_settings,
+		)
+		with (
+			patch.object(fast_gross_profit, "frappe", frappe_stub),
+			patch.object(export_service, "frappe", frappe_stub),
+			patch.dict(os.environ, {"KHITMEE_PROFIT_EXPORT_TIMING": "0"}),
+			patch.object(fast_gross_profit, "flt") as native_flt,
+		):
+			with export_service._invoice_export_execution({"group_by": "Invoice"}, "test-export"):
+				for method, expected in (
+					("", "Banker's Rounding (legacy)"),
+					(None, "Banker's Rounding (legacy)"),
+					("Banker's Rounding", "Banker's Rounding"),
+					("Commercial Rounding", "Commercial Rounding"),
+					("custom", "custom"),
+				):
+					settings["rounding_method"] = method
+					before = get_settings.call_count
+					round_value = fast_gross_profit._invoice_export_rounder()
+					for amount in (Decimal("-1.25"), "invalid", None):
+						self.assertIs(round_value(amount, 1), native_flt.return_value)
+						native_flt.assert_called_with(amount, 1, rounding_method=expected)
+					self.assertEqual(get_settings.call_count, before + 1)
+			self.assertIs(fast_gross_profit._invoice_export_rounder(), native_flt)
+
+	def test_native_lookup_is_retained_when_disabled_cold_or_unavailable(self):
+		get_settings = unittest.mock.Mock(return_value="Commercial Rounding")
+		frappe_stub = types.SimpleNamespace(
+			conf={}, local=types.SimpleNamespace(), get_system_settings=get_settings,
+		)
+		with (
+			patch.object(fast_gross_profit, "frappe", frappe_stub),
+			patch.object(export_service, "frappe", frappe_stub),
+			patch.dict(os.environ, {"KHITMEE_PROFIT_EXPORT_TIMING": "0"}),
+		):
+			for flag, group in ((False, "Invoice"), ("true", "Invoice"), (True, "Monthly")):
+				frappe_stub.conf["khitmee_export_reuse_rounding_method"] = flag
+				frappe_stub.local.system_settings = {"rounding_method": "Commercial Rounding"}
+				with export_service._invoice_export_execution({"group_by": group}, "test-export"):
+					self.assertIs(fast_gross_profit._invoice_export_rounder(), fast_gross_profit.flt)
+			with fast_gross_profit.invoice_export_preloads(reuse_rounding_method=True):
+				for cold in (None, {}):
+					frappe_stub.local.system_settings = cold
+					self.assertIs(fast_gross_profit._invoice_export_rounder(), fast_gross_profit.flt)
+				get_settings.assert_not_called()
+				frappe_stub.local.system_settings = {"rounding_method": "Commercial Rounding"}
+				get_settings.return_value = False
+				self.assertIs(fast_gross_profit._invoice_export_rounder(), fast_gross_profit.flt)
+				get_settings.side_effect = RuntimeError("unexpected setting lookup failure")
+				self.assertIs(fast_gross_profit._invoice_export_rounder(), fast_gross_profit.flt)
+
 
 class TestPass3ChunkedVoucherSleProcessing(unittest.TestCase):
 	def test_cross_chunk_ordering_tie_matches_all_keys_processing_and_drops_partial_matches(self):
@@ -1964,6 +2050,17 @@ class TestInvoicePackedBundleLimits(unittest.TestCase):
 
 
 class TestInvoicePageOracleParity(unittest.TestCase):
+	def test_key_first_counts_require_an_explicit_flag_and_the_first_page(self):
+		for page, flag, expected in ((None, True, False), (1, True, True), (2, True, False), (1, "true", False)):
+			with self.subTest(page=page, flag=flag), patch.object(
+				fast_gross_profit, "frappe", types.SimpleNamespace(conf={"khitmee_invoice_first_page_key_scan": flag}),
+			), patch.object(fast_gross_profit, "validate_date_range"), patch.object(
+				invoice_batches, "_invoice_keys", return_value=[],
+			) as keys, patch.object(invoice_batches, "_read_invoice_page", return_value=[]):
+				list(invoice_batches.iter_invoice_detail_batches({"group_by": "Invoice"}, page=page))
+				self.assertEqual(keys.call_args.kwargs.get("key_first_counts", False), expected)
+				self.assertEqual(keys.call_args.kwargs["count_rows"], page is not None)
+
 	def test_flagged_invoice_rows_and_total_are_identical_in_detail_pages_and_csv(self):
 		fields = {"invoice_or_item": "sales_invoice", "qty": "qty", "base_amount": "selling_amount",
 			"buying_amount": "buying_amount", "warehouse": "warehouse"}
@@ -2052,7 +2149,7 @@ class TestInvoicePageOracleParity(unittest.TestCase):
 		)
 		session = types.SimpleNamespace(user="Administrator")
 
-		def scoped_keys(filters, invoice_ids, *, count_rows):
+		def scoped_keys(filters, invoice_ids, *, count_rows, batch_size=None):
 			self.assertIsNone(invoice_ids)
 			for phase, name in db.execute(
 				"""
@@ -2084,7 +2181,9 @@ class TestInvoicePageOracleParity(unittest.TestCase):
 			fast_gross_profit, "validate_date_range"
 		), patch.object(fast_gross_profit, "run_detail_gross_profit", side_effect=render_batch), patch.object(
 			invoice_batches, "_invoice_keys", side_effect=scoped_keys
-		), patch.object(invoice_batches, "INVOICE_KEY_BATCH_SIZE", 2):
+		), patch.object(invoice_batches, "INVOICE_KEY_BATCH_SIZE", 2), patch.object(
+			invoice_batches, "EXPORT_INVOICE_BATCH_SIZE", 2
+		):
 			for actor, include_returns, names, selling, buying, margin in cases:
 				with self.subTest(actor=actor, include_returns=include_returns):
 					session.user = actor

@@ -1,0 +1,435 @@
+name: Autoloop Gate
+run-name: "Autoloop Gate PR #${{ github.event.pull_request.number }}"
+
+# Install from a protected source. See tools/autoloop/portable/github/README.md.
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+      - edited
+      - labeled
+      - unlabeled
+  pull_request_review:
+    types:
+      - submitted
+      - edited
+      - dismissed
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  autoloop-preflight:
+    name: autoloop-preflight
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # Fetch the current default branch and PR Git refs.
+      pull-requests: read # Inspect PR activity and owner reviews.
+      issues: read # Read owner-authenticated contract comments and label events.
+    outputs:
+      enrolled: ${{ steps.gate.outputs.enrolled }}
+      run_id: ${{ steps.gate.outputs.run_id }}
+      code_tree_sha256: ${{ steps.gate.outputs.code_tree_sha256 }}
+      tree_hash_algorithm: ${{ steps.gate.outputs.tree_hash_algorithm }}
+      pinned_parent_sha: ${{ steps.gate.outputs.pinned_parent_sha }}
+      pinned_parent_run_id: ${{ steps.gate.outputs.pinned_parent_run_id }}
+      scope_anchor_sha: ${{ steps.gate.outputs.scope_anchor_sha }}
+      shard_checks_b64: ${{ steps.gate.outputs.shard_checks_b64 }}
+      shard_checks_sha256: ${{ steps.gate.outputs.shard_checks_sha256 }}
+      shard_matrix_json: ${{ steps.gate.outputs.shard_matrix_json }}
+    steps:
+      - &checkout_base
+        name: Checkout exact trusted PR base
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          path: trusted-repo
+          persist-credentials: false
+
+      - &check_pr_refs
+        name: Verify and fetch exact PR base and head refs
+        working-directory: trusted-repo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ "$BASE_REF" != "$DEFAULT_BRANCH" || "$HEAD_REPO" != "$REPOSITORY" ]]; then
+            echo "ERROR: the portable Autoloop gate requires a same-repository PR to the default branch." >&2
+            exit 3
+          fi
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          export AUTH_HEADER
+          git --config-env=http.https://github.com/.extraheader=AUTH_HEADER fetch --no-tags origin \
+            "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}" \
+            "+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr-${PR_NUMBER}-head"
+          if [[ "$(git rev-parse HEAD)" != "$BASE_SHA" ||
+                "$(git rev-parse "refs/remotes/origin/$DEFAULT_BRANCH")" != "$BASE_SHA" ]]; then
+            echo "ERROR: event base does not match the checked-out current default branch ($BASE_SHA)." >&2
+            exit 3
+          fi
+          if [[ "$(git rev-parse "refs/remotes/origin/pr-${PR_NUMBER}-head")" != "$HEAD_SHA" ]]; then
+            echo "ERROR: event head does not match the current PR head ($HEAD_SHA)." >&2
+            exit 3
+          fi
+
+      - &setup_python
+        name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12.12"
+
+      - &install_tooling
+        name: Install hash-pinned tooling from trusted PR base
+        run: |
+          set -euo pipefail
+          TOOL_VENV="$RUNNER_TEMP/autoloop-venv"
+          python -I -m venv "$TOOL_VENV"
+          "$TOOL_VENV/bin/python" -I -m pip --isolated install --require-hashes --only-binary=:all: \
+            -r trusted-repo/.autoloop/ci-requirements.txt
+          "$TOOL_VENV/bin/python" -I -B -m autoloop.cli --help >/dev/null
+          printf '%s\n' "$TOOL_VENV/bin" >> "$GITHUB_PATH"
+
+      - name: Run trusted preflight verifier
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python -I -B -m autoloop.cli --repo trusted-repo verify-pr-integrity \
+            --mode preflight \
+            --event-path "${GITHUB_EVENT_PATH}" \
+            --repo-slug "${REPOSITORY}" \
+            --main-ref "origin/${DEFAULT_BRANCH}" \
+            --github-output "${GITHUB_OUTPUT}"
+
+  autoloop-candidate-checks:
+    name: autoloop-candidate-checks
+    needs: autoloop-preflight
+    if: needs.autoloop-preflight.outputs.enrolled == 'true'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - &checkout_worker
+        name: Checkout exact trusted base and fresh candidate PR head without credentials
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          REMOTE="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          for CHECKOUT in trusted-repo candidate-repo; do
+            git init -q "$CHECKOUT"
+            git -C "$CHECKOUT" remote add origin "$REMOTE"
+          done
+          git -C trusted-repo fetch --no-tags origin "$BASE_SHA"
+          git -C trusted-repo checkout --detach "$BASE_SHA"
+          git -C candidate-repo fetch --no-tags origin "refs/pull/${PR_NUMBER}/head"
+          if [[ "$(git -C candidate-repo rev-parse FETCH_HEAD)" != "$HEAD_SHA" ]]; then
+            echo "ERROR: event head does not match the current PR head ($HEAD_SHA)." >&2
+            exit 3
+          fi
+          git -C candidate-repo checkout --detach "$HEAD_SHA"
+
+      - *setup_python
+
+      - *install_tooling
+
+      - name: Run base-owned candidate checks
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          verify_checkout() {
+            local actual_head changes
+            actual_head="$(git -C candidate-repo rev-parse --verify HEAD)"
+            if [ "${actual_head}" != "${HEAD_SHA}" ]; then
+              echo "ERROR: candidate checkout HEAD ${actual_head} != expected ${HEAD_SHA}" >&2
+              exit 3
+            fi
+            changes="$(git -C candidate-repo status --porcelain=v1 --untracked-files=all)"
+            if [ -n "${changes}" ]; then
+              echo "ERROR: candidate checkout has uncommitted or untracked changes" >&2
+              printf '%s\n' "${changes}" >&2
+              exit 3
+            fi
+          }
+          verify_checkout
+          env -u GITHUB_OUTPUT -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_STEP_SUMMARY \
+            python -I -B -m autoloop.cli --repo trusted-repo check-driver \
+              --base-sha "$BASE_SHA" --worktree candidate-repo
+          verify_checkout
+
+  autoloop-shard-checks:
+    name: autoloop-shard-checks (${{ matrix.shard.shard_id }})
+    needs: autoloop-preflight
+    if: needs.autoloop-preflight.outputs.enrolled == 'true'
+    runs-on: ubuntu-latest
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJson(needs.autoloop-preflight.outputs.shard_matrix_json) }}
+    steps:
+      - *checkout_worker
+
+      - *setup_python
+
+      - *install_tooling
+
+      - name: Verify committed tree hash and execute frozen shard checks
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ needs.autoloop-preflight.outputs.run_id }}
+          SHARD_ID: ${{ matrix.shard.shard_id }}
+          SHARD_KEY: ${{ matrix.shard.shard_key }}
+          SHARD_CHECKS_B64: ${{ needs.autoloop-preflight.outputs.shard_checks_b64 }}
+          EXPECTED_SHARD_CHECKS_SHA256: ${{ needs.autoloop-preflight.outputs.shard_checks_sha256 }}
+          CODE_TREE_SHA256: ${{ needs.autoloop-preflight.outputs.code_tree_sha256 }}
+          TREE_HASH_ALGORITHM: ${{ needs.autoloop-preflight.outputs.tree_hash_algorithm }}
+          PINNED_PARENT_SHA: ${{ needs.autoloop-preflight.outputs.pinned_parent_sha }}
+          PINNED_PARENT_RUN_ID: ${{ needs.autoloop-preflight.outputs.pinned_parent_run_id }}
+          SCOPE_ANCHOR_SHA: ${{ needs.autoloop-preflight.outputs.scope_anchor_sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          python -I -B - <<'PY'
+          import base64, hashlib, json, os, re, subprocess, sys
+          from pathlib import Path
+
+          from autoloop.guard import GuardError, assert_clean_worktree_for_check, compute_code_tree_sha256, git_rev_parse
+
+          head_sha = (os.environ.get("HEAD_SHA") or "").strip()
+          run_id = (os.environ.get("RUN_ID") or "").strip()
+          target_sid = (os.environ.get("SHARD_ID") or "").strip()
+          shard_key = (os.environ.get("SHARD_KEY") or "").strip()
+          raw_b64 = (os.environ.get("SHARD_CHECKS_B64") or "").strip()
+          expected_sha = (os.environ.get("EXPECTED_SHARD_CHECKS_SHA256") or "").strip()
+          expected_tree_sha = (os.environ.get("CODE_TREE_SHA256") or "").strip()
+
+          if not (head_sha and run_id and target_sid and shard_key and raw_b64 and expected_sha and expected_tree_sha):
+              print("ERROR: missing required preflight shard manifest outputs", file=sys.stderr)
+              sys.exit(3)
+
+          manifest_bytes = base64.b64decode(raw_b64)
+          actual_sha = hashlib.sha256(manifest_bytes).hexdigest()
+          if actual_sha != expected_sha:
+              print(f"ERROR: shard manifest sha256 mismatch ({actual_sha} != {expected_sha})", file=sys.stderr)
+              sys.exit(3)
+
+          payload = json.loads(manifest_bytes.decode("utf-8"))
+          if not isinstance(payload, list) or not payload:
+              print("ERROR: frozen shard checks manifest must be a non-empty list", file=sys.stderr)
+              sys.exit(3)
+
+          shard_item = next((it for it in payload if str(it.get("shard_id") or "").strip() == target_sid), None)
+          if shard_item is None:
+              print(f"ERROR: shard {target_sid!r} not found in frozen shard manifest", file=sys.stderr)
+              sys.exit(3)
+
+          candidate = Path("candidate-repo").resolve()
+
+          def verify_checkout():
+              try:
+                  actual_head = git_rev_parse(candidate, "HEAD")
+                  if actual_head != head_sha:
+                      raise GuardError(f"candidate checkout HEAD {actual_head} != expected {head_sha}")
+                  assert_clean_worktree_for_check(candidate)
+              except GuardError as exc:
+                  print(f"ERROR: {exc}", file=sys.stderr)
+                  sys.exit(exc.exit_code)
+
+          verify_checkout()
+
+          # Recompute with trusted default-branch tooling before executing candidate checks.
+          algorithm = (os.environ.get("TREE_HASH_ALGORITHM") or "").strip()
+          legacy_rollout_fallback = not algorithm
+          if legacy_rollout_fallback:
+              algorithm = "legacy"
+          pinned_parent_sha = (os.environ.get("PINNED_PARENT_SHA") or "").strip()
+          pinned_parent_run_id = (os.environ.get("PINNED_PARENT_RUN_ID") or "").strip()
+          scope_anchor_sha = (os.environ.get("SCOPE_ANCHOR_SHA") or "").strip()
+          base_sha = (os.environ.get("BASE_SHA") or "").strip()
+          if algorithm not in ("legacy", "stack-v1"):
+              print(f"ERROR: unsupported tree hash algorithm {algorithm!r}", file=sys.stderr)
+              sys.exit(3)
+          if legacy_rollout_fallback:
+              computed_tree_sha = compute_code_tree_sha256(candidate, head_sha, run_id=run_id)
+          else:
+              hash_cmd = [
+                  sys.executable,
+                  "-B",
+                  "-I",
+                  "-m",
+                  "autoloop.cli",
+                  "--repo",
+                  "candidate-repo",
+                  "code-hash",
+                  "--algorithm",
+                  algorithm,
+                  "--run-id",
+                  run_id,
+                  "--rev",
+                  head_sha,
+              ]
+              if algorithm == "stack-v1":
+                  if not base_sha:
+                      print("ERROR: missing base sha required for stack-v1 inventory", file=sys.stderr)
+                      sys.exit(3)
+                  hash_cmd.extend(["--trusted-target-sha", base_sha])
+                  if pinned_parent_sha:
+                      hash_cmd.extend(["--pinned-parent-sha", pinned_parent_sha])
+                  if pinned_parent_run_id:
+                      hash_cmd.extend(["--pinned-parent-run-id", pinned_parent_run_id])
+                  if scope_anchor_sha:
+                      hash_cmd.extend(["--scope-anchor-sha", scope_anchor_sha])
+              hash_proc = subprocess.run(hash_cmd, capture_output=True, check=False, text=True)
+              if hash_proc.returncode != 0:
+                  print(f"ERROR: trusted code-hash failed: {hash_proc.stderr or hash_proc.stdout}", file=sys.stderr)
+                  sys.exit(3)
+              hash_payload = json.loads(hash_proc.stdout)
+              computed_tree_sha = str(hash_payload.get("sha256") or "")
+          if not computed_tree_sha:
+              print("ERROR: trusted code-hash returned no sha256", file=sys.stderr)
+              sys.exit(3)
+
+          if computed_tree_sha != expected_tree_sha:
+              print(
+                  f"ERROR: computed code_tree_sha256 ({computed_tree_sha}) != preflight ({expected_tree_sha})",
+                  file=sys.stderr,
+              )
+              sys.exit(3)
+
+          child_env = {
+              k: v
+              for k, v in os.environ.items()
+              if k not in ("GITHUB_OUTPUT", "GITHUB_ENV", "GITHUB_PATH", "GITHUB_STEP_SUMMARY")
+          }
+          for cmd in shard_item.get("checks") or []:
+              print(f"Running frozen shard check [{target_sid}]: {cmd}")
+              subprocess.run(cmd, shell=True, cwd=candidate, env=child_env, check=True)
+
+          verify_checkout()
+
+          out_dir = Path(os.environ["RUNNER_TEMP"]) / "autoloop-shard-att"
+          out_dir.mkdir(parents=True, exist_ok=True)
+          (out_dir / f"shard-{shard_key}.json").write_text(
+              json.dumps({"shard_id": target_sid, "code_tree_sha256": computed_tree_sha}, sort_keys=True),
+              encoding="utf-8",
+          )
+          PY
+
+      - name: Upload per-shard attestation artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: autoloop-shard-att-${{ github.run_attempt }}-${{ matrix.shard.shard_key }}
+          path: ${{ runner.temp }}/autoloop-shard-att/shard-${{ matrix.shard.shard_key }}.json
+          retention-days: 1
+          if-no-files-found: error
+
+  autoloop-integrity:
+    name: autoloop-integrity
+    needs:
+      - autoloop-preflight
+      - autoloop-candidate-checks
+      - autoloop-shard-checks
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # Fetch the current default branch and PR Git refs.
+      pull-requests: read # Inspect PR activity and owner reviews.
+      issues: read # Read owner-authenticated contract comments and label events.
+    steps:
+      - name: Require preflight success
+        env:
+          PREFLIGHT_RESULT: ${{ needs.autoloop-preflight.result }}
+        run: |
+          if [ "${PREFLIGHT_RESULT}" != "success" ]; then
+            echo "ERROR: autoloop-preflight did not succeed (${PREFLIGHT_RESULT})." >&2
+            exit 3
+          fi
+
+      - *checkout_base
+
+      - *check_pr_refs
+
+      - *setup_python
+
+      - *install_tooling
+
+      - name: Download per-shard attestation artifacts
+        if: needs.autoloop-preflight.outputs.enrolled == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: autoloop-shard-att-${{ github.run_attempt }}-*
+          path: /tmp/autoloop-shard-atts
+          merge-multiple: true
+
+      # Recheck approval freshness independently after candidate and shard checks.
+      - name: Finalize trusted integrity verification
+        id: trusted_finalize
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REPOSITORY: ${{ github.repository }}
+          ENROLLED: ${{ needs.autoloop-preflight.outputs.enrolled }}
+          CANDIDATE_CHECKS_RESULT: ${{ needs.autoloop-candidate-checks.result }}
+          SHARD_CHECKS_RESULT: ${{ needs.autoloop-shard-checks.result }}
+        run: |
+          set -euo pipefail
+          EXTRA_ARGS=()
+          if [ "${ENROLLED}" = "true" ]; then
+            if [ "${SHARD_CHECKS_RESULT}" != "success" ]; then
+              echo "ERROR: autoloop-shard-checks did not succeed (${SHARD_CHECKS_RESULT})." >&2
+              printf 'legacy_integrated_result=failure\n' >> "${GITHUB_OUTPUT:-}" || true
+              exit 3
+            fi
+            TRUSTED_SHARD_RESULTS_B64="$(python - <<'PY'
+          import base64, json, sys
+          from pathlib import Path
+
+          att_dir = Path("/tmp/autoloop-shard-atts")
+          merged = {}
+          for p in sorted(att_dir.rglob("shard-*.json")):
+              data = json.loads(p.read_text(encoding="utf-8"))
+              sid = str(data.get("shard_id") or "").strip()
+              h = str(data.get("code_tree_sha256") or "").strip()
+              if not sid or not h:
+                  print(f"ERROR: invalid attestation file {p}", file=sys.stderr)
+                  sys.exit(3)
+              if sid in merged and merged[sid] != h:
+                  print(f"ERROR: conflicting attestation for shard {sid!r}", file=sys.stderr)
+                  sys.exit(3)
+              merged[sid] = h
+          print(base64.b64encode(json.dumps(merged, sort_keys=True, separators=(",", ":")).encode("utf-8")).decode("ascii"))
+          PY
+          )"
+            EXTRA_ARGS+=(--trusted-shard-results-b64 "${TRUSTED_SHARD_RESULTS_B64}")
+          fi
+          AUTOLOOP_LEGACY_INTEGRATED_OUTPUT="${GITHUB_OUTPUT:-}" \
+          python -I -B -m autoloop.cli --repo trusted-repo verify-pr-integrity \
+            --mode finalize \
+            --candidate-checks-result "${CANDIDATE_CHECKS_RESULT}" \
+            "${EXTRA_ARGS[@]}" \
+            --event-path "${GITHUB_EVENT_PATH}" \
+            --repo-slug "${REPOSITORY}" \
+            --main-ref "origin/${DEFAULT_BRANCH}"

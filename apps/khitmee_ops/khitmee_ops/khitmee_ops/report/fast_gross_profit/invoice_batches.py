@@ -1,16 +1,27 @@
 """Bounded Invoice report traversal shared by detail pages and CSV export."""
 
+from contextlib import nullcontext
+from contextvars import ContextVar
 from datetime import date
 
 from . import fast_gross_profit as fast
 
 INVOICE_PAGE_SIZE = 50
 INVOICE_KEY_BATCH_SIZE = 128
+EXPORT_INVOICE_BATCH_SIZE = 512
+EXPORT_TIMING = ContextVar("invoice_export_timing", default=None)
+
+
+def _query_invoice_keys(query, phase):
+	timing = EXPORT_TIMING.get()
+	with timing.measure(str(phase), "build", sql=True) if timing else nullcontext():
+		return query.run(as_dict=True)
 INVOICE_BATCH_ROWS = 2_000
 MAX_SINGLE_FAMILY_ROWS = 5_000
 
 
-def _invoice_keys(filters, invoice_ids, *, count_rows=False):
+def _invoice_keys(filters, invoice_ids, *, count_rows=False, key_first_counts=False, batch_size=INVOICE_KEY_BATCH_SIZE):
+	from pypika import Table
 	from pypika.enums import Order
 	from pypika.functions import Cast, Coalesce, Count, Sum
 
@@ -28,6 +39,7 @@ def _invoice_keys(filters, invoice_ids, *, count_rows=False):
 	name_key = Cast(si.name, "BINARY")
 	query = query.select(si.name, posting_time.as_("time_key"), si.return_against)
 	main_query = query.distinct().where(fast.invoice_phase_filter(si, 1, filters))
+	ordered = query.distinct().orderby(posting_time, order=Order.desc).orderby(name_key, order=Order.asc)
 	if count_rows:
 		sii = fast.frappe.qb.DocType("Sales Invoice Item")
 		packed = fast.frappe.qb.DocType("Packed Item")
@@ -40,16 +52,22 @@ def _invoice_keys(filters, invoice_ids, *, count_rows=False):
 			)
 		)
 		rendered_rows = 1 + Count(sii.name) + Sum(packed_count)
-		query = query.select(rendered_rows.as_("rendered_rows")).groupby(si.name, posting_time, si.return_against)
-	else:
-		query = query.distinct()
-	ordered = query.orderby(posting_time, order=Order.desc).orderby(name_key, order=Order.asc)
+		counted = (
+			query.select(rendered_rows.as_("rendered_rows"))
+			.groupby(si.name, posting_time, si.return_against)
+			.orderby(posting_time, order=Order.desc)
+			.orderby(name_key, order=Order.asc)
+		)
+		if not key_first_counts:
+			ordered = counted
+	selected_page = Table("khitmee_detail_page_keys") if count_rows and key_first_counts else None
 	last_day = date.fromisoformat(fast.posting_date_sort_value(filters["from_date"]))
 	first_day = date.fromisoformat(fast.posting_date_sort_value(filters["to_date"]))
 	for phase in (1, 0):
 		for ordinal in range(first_day.toordinal(), last_day.toordinal() - 1, -1):
 			day = date.fromordinal(ordinal)
-			daily = ordered.where((si.posting_date == day) & fast.invoice_phase_filter(si, phase, filters))
+			daily_filter = (si.posting_date == day) & fast.invoice_phase_filter(si, phase, filters)
+			daily = ordered.where(daily_filter)
 			cursor = None
 			while True:
 				page = daily
@@ -58,60 +76,90 @@ def _invoice_keys(filters, invoice_ids, *, count_rows=False):
 						(posting_time < cursor.time_key)
 						| ((posting_time == cursor.time_key) & (name_key > Cast(cursor.name, "BINARY")))
 					)
-				rows = page.limit(INVOICE_KEY_BATCH_SIZE).run(as_dict=True)
+				page = page.limit(batch_size)
+				if selected_page is not None:
+					# Bound the expensive packed-item counts to the ordered key page.
+					page = (
+						counted.with_(page, selected_page.get_table_name())
+						.join(selected_page).on(si.name == selected_page.name)
+						.where(daily_filter)
+					)
+				rows = _query_invoice_keys(page, phase)
 				absorbed = set()
 				if phase == 0 and (originals := {row.return_against for row in rows if row.return_against}):
-					absorbed = {row.name for row in main_query.where(si.name.isin(sorted(originals))).run(as_dict=True)}
+					absorbed = {row.name for row in _query_invoice_keys(main_query.where(si.name.isin(sorted(originals))), phase)}
 				for row in rows:
 					if row.return_against not in absorbed:
 						yield phase, row.name, int(row.get("rendered_rows") or 0)
-				if len(rows) < INVOICE_KEY_BATCH_SIZE:
+				if len(rows) < batch_size:
 					break
 				cursor = rows[-1]
 
 
-def _render_invoice_batch(filters, phase, names, *, export_scope=None):
+def _render_invoice_batch(filters, phase, names, *, export_scope=None, ledger_snapshot=None):
 	row_limit = MAX_SINGLE_FAMILY_ROWS if len(names) == 1 else INVOICE_BATCH_ROWS
 	options = {} if export_scope is None else {"export_scope": export_scope}
+	if ledger_snapshot is not None:
+		options["ledger_snapshot"] = ledger_snapshot
 	try:
-		columns, data = fast.run_detail_gross_profit(
-			filters, invoice_ids=names, invoice_phase=phase, invoice_row_limit=row_limit, **options
-		)
+		timing = EXPORT_TIMING.get()
+		with timing.measure(str(phase), "build", sql=True) if timing else nullcontext():
+			columns, data = fast.run_detail_gross_profit(
+				filters, invoice_ids=names, invoice_phase=phase, invoice_row_limit=row_limit, **options
+			)
 	except fast.InvoiceBatchTooLarge:
 		if len(names) == 1:
 			raise fast.frappe.ValidationError(
 				f"Profit invoice family exceeds the {MAX_SINGLE_FAMILY_ROWS}-row limit: {names[0]}"
 			) from None
+		if timing:
+			timing.record_split(str(phase), len(names))
 	else:
 		data.pop()  # Batch Total is replaced by the export total or omitted for detail pages.
+		if timing:
+			timing.phase = str(phase)
+			timing.record_batch(len(names), len(data))
 		yield columns, data
 		return
 	middle = len(names) // 2
-	yield from _render_invoice_batch(filters, phase, names[:middle], export_scope=export_scope)
-	yield from _render_invoice_batch(filters, phase, names[middle:], export_scope=export_scope)
+	yield from _render_invoice_batch(filters, phase, names[:middle], **options)
+	yield from _render_invoice_batch(filters, phase, names[middle:], **options)
 
 
-def iter_invoice_detail_batches(filters, *, invoice_ids=None, page=None, export_scope=None):
+def iter_invoice_detail_batches(
+	filters, *, invoice_ids=None, page=None, export_scope=None, batch_size=None, ledger_snapshot=None
+):
 	"""Yield complete invoice trees in the report's two-phase ordering."""
 	filters = fast._copy_report_filters(filters)
 	fast.validate_date_range(filters)
-	keys = _invoice_keys(filters, invoice_ids, count_rows=page is not None)
+	key_options = {} if batch_size is None else {"batch_size": batch_size}
+	if page == 1 and getattr(fast.frappe, "conf", {}).get("khitmee_invoice_first_page_key_scan") is True:
+		key_options["key_first_counts"] = True
+	keys = _invoice_keys(filters, invoice_ids, count_rows=page is not None, **key_options)
 	if page is not None:
 		yield from _read_invoice_page(filters, page, keys, invoice_ids)
 		return
-	yield from _render_selected_invoices(filters, keys, export_scope=export_scope)
+	yield from _render_selected_invoices(
+		filters, keys, export_scope=export_scope, batch_size=batch_size or INVOICE_KEY_BATCH_SIZE,
+		ledger_snapshot=ledger_snapshot,
+	)
 
 
-def _render_selected_invoices(filters, keys, *, export_scope=None):
+def _render_selected_invoices(
+	filters, keys, *, export_scope=None, batch_size=INVOICE_KEY_BATCH_SIZE, ledger_snapshot=None
+):
+	options = {} if export_scope is None else {"export_scope": export_scope}
+	if ledger_snapshot is not None:
+		options["ledger_snapshot"] = ledger_snapshot
 	names, phase = [], 1
 	for next_phase, name, _ in keys:
-		if names and (next_phase != phase or len(names) >= INVOICE_KEY_BATCH_SIZE):
-			yield from _render_invoice_batch(filters, phase, names, export_scope=export_scope)
+		if names and (next_phase != phase or len(names) >= batch_size):
+			yield from _render_invoice_batch(filters, phase, names, **options)
 			names = []
 		names.append(name)
 		phase = next_phase
 	if names:
-		yield from _render_invoice_batch(filters, phase, names, export_scope=export_scope)
+		yield from _render_invoice_batch(filters, phase, names, **options)
 
 
 def _read_invoice_page(filters, page, keys, invoice_ids):

@@ -1,4 +1,4 @@
-"""Local check diagnostics and the subprocess adapter for fast_check timing."""
+"""Run trusted repository checks and collect local diagnostics."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from collections import Counter
 import concurrent.futures
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import runpy
@@ -31,7 +32,12 @@ def _run_check_command(
 
 
 def _adapter_args(action: str, tooling: Path, worktree: Path) -> list[str]:
-    return [sys.executable, "-E", "-P", "-B", str(Path(__file__).resolve()), action, str(tooling), str(worktree)]
+    from autoloop.trusted_tooling import RUNTIME_DIR
+
+    script = tooling / RUNTIME_DIR / "autoloop/check_tools.py"
+    if not script.is_file():
+        script = Path(__file__).resolve()
+    return [sys.executable, "-E", "-P", "-B", str(script), action, str(tooling), str(worktree)]
 
 
 def verify_with_trusted_tooling(
@@ -65,23 +71,44 @@ def time_check_commands(
     lint_scope: dict[str, Any] | None,
 ) -> bool:
     from autoloop.guard import CheckCommandError, GuardError
+    from autoloop.trusted_tooling import RUNTIME_DIR, read_check_profile
 
-    ran_fast_check = not skip_fast_check
+    profile = read_check_profile(tooling)
+    ran_fast_check = not skip_fast_check and profile.driver is not None
+    if not ran_fast_check and not commands and (not skip_fast_check or (tooling / RUNTIME_DIR).is_dir()):
+        raise GuardError("check requires a repository verification driver or frozen shard checks")
     if ran_fast_check:
-        if not (tooling / "tools/fast_check.py").is_file():
-            raise GuardError("trusted tooling is missing fast_check.py")
+        if not (tooling / profile.driver).is_file():
+            raise GuardError(f"trusted tooling is missing {profile.name}")
+        request = {"driver": profile.driver, "legacy": profile.legacy, "lint_scope": lint_scope}
+        completed = False
         with TemporaryDirectory(prefix="autoloop-timing-") as temp:
             timing_file = Path(temp) / "jobs.json"
-            argv = [*_adapter_args("fast-check", tooling, worktree), str(timing_file)]
+            argv = [*_adapter_args("repository-check", tooling, worktree), str(timing_file)]
             started = monotonic()
             try:
-                proc = _run_check_command(argv, tooling, input_text=json.dumps(lint_scope))
+                proc = _run_check_command(argv, tooling, input_text=json.dumps(request))
             finally:
-                steps["fast_check.py"] = round(monotonic() - started, 3)
+                steps[profile.name] = round(monotonic() - started, 3)
                 if timing_file.is_file():
-                    steps.update(json.loads(timing_file.read_text(encoding="utf-8")))
+                    try:
+                        result = json.loads(timing_file.read_text(encoding="utf-8"))
+                        timings = result["timings"]
+                        if not isinstance(timings, dict) or not all(
+                            isinstance(name, str) and name and type(value) in (int, float)
+                            and math.isfinite(value) and value >= 0 for name, value in timings.items()
+                        ):
+                            raise ValueError("invalid job timings")
+                        steps.update(timings)
+                        completed = result["completed"] is True
+                    except (KeyError, TypeError, ValueError) as exc:
+                        raise CheckCommandError(
+                            profile.name, f"{profile.name} returned invalid check evidence", str(exc),
+                        ) from exc
         if proc.returncode:
-            raise CheckCommandError("fast_check.py", f"fast_check.py failed with exit {proc.returncode}", proc.stdout)
+            raise CheckCommandError(profile.name, f"{profile.name} failed with exit {proc.returncode}", proc.stdout)
+        if not completed:
+            raise CheckCommandError(profile.name, f"{profile.name} exited without completing its check", proc.stdout)
 
     for index, (shard_id, command) in enumerate(commands, 1):
         name = f"{shard_id} #{index}: {command}"
@@ -122,38 +149,43 @@ def _reachable(command: list[str]) -> bool:
         return False
 
 
-def doctor(*, windows: bool = os.name == "nt") -> dict[str, Any]:
-    from fast_check import DEV_BOOTSTRAP_COMMAND, missing_dev_tools
+def doctor(repo: Path, *, windows: bool = os.name == "nt") -> dict[str, Any]:
+    from autoloop.guard import GuardError, git_rev_parse
+    from autoloop.trusted_tooling import materialize_tooling, read_check_profile
 
-    missing = missing_dev_tools()
-    python_fix = (
-        "winget install -e --id Python.Python.3.14" if windows else "uv python install 3.14"
-    )
+    with TemporaryDirectory(prefix="autoloop-doctor-") as directory:
+        tooling = Path(directory)
+        materialize_tooling(
+            repo, tooling, {"base_sha": git_rev_parse(repo, "HEAD"), "shards": {}}, {}, checking_shard=None,
+        )
+        profile = read_check_profile(tooling)
+        if profile.driver is not None and not profile.legacy:
+            script = tooling / profile.driver
+            if not script.is_file():
+                raise GuardError(f"trusted tooling is missing {profile.name}")
+            paths = sys.path[:]
+            try:
+                sys.path.insert(0, str(tooling))
+                sys.path.insert(0, str(script.parent))
+                diagnose = runpy.run_path(str(script)).get("doctor")
+                if diagnose is not None:
+                    return diagnose(repo, _reachable, windows=windows)
+            finally:
+                sys.path[:] = paths
     checks = {
-        "python": {"ok": sys.version_info[:2] == (3, 14), "version": sys.version.split()[0], "fix": python_fix},
-        "dev_group": {"ok": not missing, "missing": missing, "fix": DEV_BOOTSTRAP_COMMAND},
-        "uv": {"ok": _reachable(["uv", "--version"]), "fix": "python -m pip install uv"},
-        "docker": {
-            "ok": _reachable(["docker", "info"]),
-            "fix": "docker desktop start" if windows else "sudo systemctl start docker",
+        "python": {
+            "ok": sys.version_info[:2] >= (3, 11),
+            "version": sys.version.split()[0],
+            "fix": "Install Python 3.11 or later",
         },
+        "git": {"ok": _reachable(["git", "--version"]), "fix": "Install Git"},
     }
-    if windows:
-        wsl = ["wsl.exe", "-d", "KhitmeeERPNext", "--"]
-        distro = _reachable([*wsl, "true"])
-        checks["KhitmeeERPNext"] = {
-            "ok": distro,
-            "fix": 'wsl.exe --import KhitmeeERPNext "<install-directory>" "<KhitmeeERPNext-backup.tar>" --version 2',
-        }
-        checks["docker_in_KhitmeeERPNext"] = {
-            "ok": distro and _reachable([*wsl, "docker", "info"]),
-            "fix": "wsl.exe -d KhitmeeERPNext -u root -- service docker start",
-        }
     return {"ok": all(c["ok"] for c in checks.values()), "checks": checks}
 
-
 def _trusted_modules(tooling: Path):
-    sys.path.insert(0, str(tooling / "tools"))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    if (tooling / "tools/autoloop/guard.py").is_file() and (tooling / "tools/autoloop/static_rules.py").is_file():
+        sys.path.insert(0, str(tooling / "tools"))
     from autoloop import guard, static_rules
 
     rules = tooling / ".autoloop/rules"
@@ -286,11 +318,12 @@ def verify_checked_tree(guard, target: Path, repo: Path, request: dict[str, Any]
     }
 
 
-def run_timed_fast_check(tooling: Path, repo: Path, timing_file: Path, lint_scope: dict[str, Any] | None) -> None:
-    """Run the trusted gate against the candidate, timing its outer executor jobs."""
+def run_timed_repository_check(tooling: Path, repo: Path, timing_file: Path, request: dict[str, Any]) -> None:
+    """Run a trusted snapshot driver against the candidate checkout."""
     _, static_rules = _trusted_modules(tooling)
+    lint_scope = request["lint_scope"]
     if lint_scope is not None:
-        # fast_check also calls lint_repo. Keep that gate using this shard's ratchet.
+        # A project driver may also call lint_repo. Preserve the shard's ratchet.
         lint = static_rules.lint_repo
         changed_paths = set(lint_scope["changed_paths"])
 
@@ -302,10 +335,27 @@ def run_timed_fast_check(tooling: Path, repo: Path, timing_file: Path, lint_scop
             return failures
 
         static_rules.lint_repo = scoped_lint
-    script = tooling / "tools/fast_check.py"
+    script = tooling / request["driver"]
+    sys.path.insert(0, str(tooling))
+    sys.path.insert(0, str(script.parent))
     sys.argv = [str(script)]
-    check_thread = current_thread()
     timings = {}
+    completed = False
+    try:
+        if request["legacy"]:
+            run_legacy_check(script, repo, timings)
+        else:
+            gate = runpy.run_path(str(script), run_name="_autoloop_repository_check")["check"]
+            if gate(repo, timings) is not None:
+                raise ValueError("repository driver check must return None on success")
+        completed = True
+    finally:
+        timing_file.write_text(json.dumps({"timings": timings, "completed": completed}), encoding="utf-8")
+
+
+def run_legacy_check(script: Path, repo: Path, timings: dict[str, float]) -> None:
+    """Adapt the existing v1 one-argument check and capture its job timings."""
+    check_thread = current_thread()
     names = {
         "python_tests": "python",
         "bash_syntax": "bash",
@@ -327,18 +377,16 @@ def run_timed_fast_check(tooling: Path, repo: Path, timing_file: Path, lint_scop
                     return fn(*args, **kwargs)
                 finally:
                     name = names.get(fn.__name__, fn.__name__)
-                    timings[f"fast_check.py/{name}"] = round(monotonic() - started, 3)
+                    timings[f"{script.name}/{name}"] = round(monotonic() - started, 3)
 
             return super().submit(timed)
 
-    # The fast-check module accepts an explicit root, so its own source remains outside the candidate.
     concurrent.futures.ThreadPoolExecutor = TimedExecutor
     try:
         gate = runpy.run_path(str(script), run_name="_autoloop_trusted_fast_check")["check"]
         gate(repo)
     finally:
         concurrent.futures.ThreadPoolExecutor = executor
-        timing_file.write_text(json.dumps(timings), encoding="utf-8")
 
 
 if __name__ == "__main__":
@@ -352,4 +400,4 @@ if __name__ == "__main__":
             print(exc, file=sys.stderr)
             sys.exit(exc.exit_code)
     else:
-        run_timed_fast_check(Path(tooling), Path(worktree), Path(extra), json.load(sys.stdin))
+        run_timed_repository_check(Path(tooling), Path(worktree), Path(extra), json.load(sys.stdin))

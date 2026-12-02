@@ -7,34 +7,106 @@
   "evidence": "docs/verification-assurance.md#reproduced-findings",
   "guards": [
     {
+      "archive_sha256": "d2bad22858d32888b863cfc24e3600aa2d59ba12b702f2724eac311ad46ddbe6",
       "proof": {
-        "detail": "kernel.runner_evidence_classification passed their clean worlds and killed ks-runner-observed-violation-forgotten",
-        "tree": "f5af4f44181a1afa9562f51ee1a429643284977b"
+        "detail": "ks-runner-observed-violation-forgotten: each law passed clean sampling and replayed the same case on both worlds",
+        "tree": "f1a3ea44a2fe8272b1f17bc4485b9eeb6b20eb1d"
       },
       "ref": "tools/verify/packs/kernelself/canaries/ks-runner-observed-violation-forgotten.json",
       "status": "proven",
       "type": "property_law",
-      "why_not": ""
+      "why_not": "",
+      "witness": {
+        "cases": [
+          {
+            "case_id": "fx-45a0dd1fc6bdc674",
+            "clean_world": "kernelself",
+            "drawn": [
+              "caught-violation"
+            ],
+            "law": "kernel.runner_evidence_classification",
+            "version": 1
+          }
+        ],
+        "schema": 1,
+        "seed": 0,
+        "sha256": "d2bad22858d32888b863cfc24e3600aa2d59ba12b702f2724eac311ad46ddbe6",
+        "source": {
+          "canary": "ks-runner-observed-violation-forgotten",
+          "commit": "f1a3ea44a2fe8272b1f17bc4485b9eeb6b20eb1d",
+          "pack": "verify.packs.kernelself",
+          "ref": "tools/verify/packs/kernelself/canaries/ks-runner-observed-violation-forgotten.json",
+          "sha256": "90074f41b12d43da05c62e2e27c2c2ab79f1188736d1591a9f633b580e39a910"
+        }
+      }
     },
     {
+      "archive_sha256": "f8107f8244a6f6a5ccf2dcf1a64cb54d019303b465445d6d589bbd3b8ecae47a",
       "proof": {
-        "detail": "kernel.runner_evidence_classification passed their clean worlds and killed ks-runner-crash-credited",
-        "tree": "f5af4f44181a1afa9562f51ee1a429643284977b"
+        "detail": "ks-runner-crash-credited: each law passed clean sampling and replayed the same case on both worlds",
+        "tree": "f1a3ea44a2fe8272b1f17bc4485b9eeb6b20eb1d"
       },
       "ref": "tools/verify/packs/kernelself/canaries/ks-runner-crash-credited.json",
       "status": "proven",
       "type": "property_law",
-      "why_not": ""
+      "why_not": "",
+      "witness": {
+        "cases": [
+          {
+            "case_id": "fx-f9d9ab11b174d1aa",
+            "clean_world": "kernelself",
+            "drawn": [
+              "non-boolean"
+            ],
+            "law": "kernel.runner_evidence_classification",
+            "version": 1
+          }
+        ],
+        "schema": 1,
+        "seed": 0,
+        "sha256": "f8107f8244a6f6a5ccf2dcf1a64cb54d019303b465445d6d589bbd3b8ecae47a",
+        "source": {
+          "canary": "ks-runner-crash-credited",
+          "commit": "f1a3ea44a2fe8272b1f17bc4485b9eeb6b20eb1d",
+          "pack": "verify.packs.kernelself",
+          "ref": "tools/verify/packs/kernelself/canaries/ks-runner-crash-credited.json",
+          "sha256": "33bf19413b122e4892caab500ac28a296a663e6a5bffe596a5625f02f905d92a"
+        }
+      }
     },
     {
+      "archive_sha256": "3d66eb8c64f6a872214268e49c2910b2dba9eaa7c930f8535cc750f1824586b4",
       "proof": {
-        "detail": "kernel.runner_evidence_classification passed their clean worlds and killed ks-runner-predicate-truthiness",
-        "tree": "f5af4f44181a1afa9562f51ee1a429643284977b"
+        "detail": "ks-runner-predicate-truthiness: each law passed clean sampling and replayed the same case on both worlds",
+        "tree": "f1a3ea44a2fe8272b1f17bc4485b9eeb6b20eb1d"
       },
       "ref": "tools/verify/packs/kernelself/canaries/ks-runner-predicate-truthiness.json",
       "status": "proven",
       "type": "property_law",
-      "why_not": ""
+      "why_not": "",
+      "witness": {
+        "cases": [
+          {
+            "case_id": "fx-f9d9ab11b174d1aa",
+            "clean_world": "kernelself",
+            "drawn": [
+              "non-boolean"
+            ],
+            "law": "kernel.runner_evidence_classification",
+            "version": 1
+          }
+        ],
+        "schema": 1,
+        "seed": 0,
+        "sha256": "3d66eb8c64f6a872214268e49c2910b2dba9eaa7c930f8535cc750f1824586b4",
+        "source": {
+          "canary": "ks-runner-predicate-truthiness",
+          "commit": "f1a3ea44a2fe8272b1f17bc4485b9eeb6b20eb1d",
+          "pack": "verify.packs.kernelself",
+          "ref": "tools/verify/packs/kernelself/canaries/ks-runner-predicate-truthiness.json",
+          "sha256": "2021c1263594021b8cdb34704e7e9774ee817d49d4124bf44523aee3039d02c4"
+        }
+      }
     }
   ],
   "id": "L-ce300a95f8c5",

@@ -1,6 +1,8 @@
 # Mandatory code owner for autonomous loop governance, workflows, and verification gates.
 .github/** @Morris-Zin
 tools/autoloop/** @Morris-Zin
+tools/autoloop_embryo.py @Morris-Zin
+pyproject.toml @Morris-Zin
 tools/fast_check.py @Morris-Zin
 tools/khitmee_dev.py @Morris-Zin
 tools/perf_parity.py @Morris-Zin

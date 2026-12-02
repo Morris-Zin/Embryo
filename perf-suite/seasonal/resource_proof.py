@@ -102,15 +102,27 @@ def proof():
     containers = inspect_containers()
     rows = []
     problems = []
+    by_service = {}
+    for info in containers:
+        service = ((info.get("Config") or {}).get("Labels") or {}).get("com.docker.compose.service")
+        by_service.setdefault(service, []).append(info)
+        if (info.get("State") or {}).get("Running") and service not in RUNNING_SERVICES:
+            name = (info.get("Name") or info.get("Id") or "unknown").lstrip("/")
+            problems.append(f"unexpected running project service {service or '<unlabeled>'}: {name}")
     memory_total = 0
     workload_memory_total = 0
     cpu_total = 0.0
     for service in SERVICES:
-        matches = [c for c in containers if (c.get("Config") or {}).get("Labels", {}).get("com.docker.compose.service") == service]
+        matches = by_service.get(service, ())
         if not matches:
             problems.append("missing container for service " + service)
             continue
-        # Compose can leave an old container during replacement; use the newest one.
+        active = [item for item in matches if (item.get("State") or {}).get("Running")]
+        if len(active) > 1:
+            names = sorted((item.get("Name") or item.get("Id") or "unknown").lstrip("/") for item in active)
+            problems.append(f"multiple running containers for service {service}: {', '.join(names)}")
+        # Compose retains stopped containers. The newest copy must still be the
+        # one measured, so a failed replacement cannot disappear from the proof.
         info = sorted(matches, key=lambda item: item.get("Created") or "")[-1]
         host = info.get("HostConfig") or {}
         state = info.get("State") or {}
