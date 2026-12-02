@@ -14,6 +14,8 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from http.cookiejar import CookieJar
@@ -256,37 +258,70 @@ def _env_file_candidates() -> tuple[Path, ...]:
 	)
 
 
-_SESSION_CACHE: dict[tuple[str, str], str] = {}
+_DEFAULT_DESK_URL = "http://127.0.0.1:18086"
+_SESSION_CACHE: dict[tuple[str, str], str | RuntimeError] = {}
 _FIXED_PROBE_CACHE: dict[tuple[str, str, int], dict[str, Any]] = {}
 _VISUAL_CAPTURES: dict[tuple[str, Path, CaptureRequest], CapturePair | str] = {}
 
 
-def _login_sid(base_url: str, username: str, password: str) -> str:
-	"""Create one reusable Desk session per verifier process without exposing it."""
+def _desk_url(env: dict[str, str]) -> str:
+	return (env.get("KHITMEE_VERIFY_DESK_URL") or env.get("KHITMEE_ERP_URL") or _DEFAULT_DESK_URL).rstrip("/")
 
+
+def _desk_json(opener, request):
+	for backoff in (1, 3, 8, 15, 0):
+		try:
+			with opener.open(request, timeout=20) as response:
+				return json.load(response)
+		except urllib.error.HTTPError as exc:
+			if exc.code != 429 or not backoff:
+				raise RuntimeError(f"web oracle authentication returned HTTP {exc.code}") from None
+			retry_after = exc.headers.get("Retry-After", "")
+			exc.close()
+			wait = max(backoff, min(int(retry_after), 30)) if retry_after.isdecimal() else backoff
+			time.sleep(wait)
+			continue
+		except (OSError, ValueError):
+			raise RuntimeError("web oracle authentication did not return valid JSON") from None
+
+
+def _desk_storage(base_url: str, username: str, password: str) -> str:
+	"""Mint and verify one session per worker, then export its in-memory browser state."""
 	key = (base_url, username)
-	cached = _SESSION_CACHE.get(key)
-	if cached:
-		return cached
+	if key not in _SESSION_CACHE:
+		try:
+			_SESSION_CACHE[key] = _login_storage(base_url, username, password)
+		except RuntimeError as exc:
+			_SESSION_CACHE[key] = exc
+	result = _SESSION_CACHE[key]
+	if isinstance(result, RuntimeError):
+		raise RuntimeError(str(result))
+	return result
+
+
+def _login_storage(base_url: str, username: str, password: str) -> str:
 	jar = CookieJar()
 	opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
 	body = urllib.parse.urlencode({"usr": username, "pwd": password}).encode("utf-8")
 	request = urllib.request.Request(
-		f"{base_url}/api/method/login",
-		data=body,
+		f"{base_url}/api/method/login", data=body,
 		headers={"content-type": "application/x-www-form-urlencoded"},
 	)
-	try:
-		with opener.open(request, timeout=10) as response:
-			if not 200 <= response.status < 300:
-				raise RuntimeError(f"web oracle login failed with HTTP {response.status}")
-	except Exception as exc:
-		raise RuntimeError("web oracle login failed") from exc
-	sid = next((cookie.value for cookie in jar if cookie.name == "sid" and cookie.value), "")
-	if not sid:
+	_desk_json(opener, request)
+	if not any(cookie.name == "sid" and cookie.value not in {"", "Guest"} for cookie in jar):
 		raise RuntimeError("web oracle login did not establish a sid cookie")
-	_SESSION_CACHE[key] = sid
-	return sid
+	identity = _desk_json(opener, f"{base_url}/api/method/frappe.auth.get_logged_user")
+	if not isinstance(identity, dict) or str(identity.get("message", "")).casefold() != username.casefold():
+		raise RuntimeError("web oracle did not authenticate the configured user")
+	cookies = [
+		{
+			"name": cookie.name, "value": cookie.value, "domain": cookie.domain,
+			"path": cookie.path, "expires": cookie.expires or -1,
+			"secure": cookie.secure, "httpOnly": cookie.has_nonstandard_attr("HttpOnly"), "sameSite": "Lax",
+		}
+		for cookie in jar
+	]
+	return json.dumps({"cookies": cookies, "origins": []})
 
 
 def _oracle_env(*, include_session: bool = False) -> dict[str, str]:
@@ -308,9 +343,9 @@ def _oracle_env(*, include_session: bool = False) -> dict[str, str]:
 	if include_session and not env.get("KHITMEE_VERIFY_SID"):
 		username = env.get("KHITMEE_ERP_USER") or env.get("KHITMEE_ERP_USERNAME") or env.get("ERPNEXT_USERNAME") or ""
 		password = env.get("KHITMEE_ERP_PASS") or env.get("KHITMEE_ERP_PASSWORD") or env.get("ERPNEXT_PASSWORD") or env.get("ADMIN_PASSWORD") or ""
-		base_url = (env.get("KHITMEE_VERIFY_DESK_URL") or env.get("KHITMEE_ERP_URL") or "http://127.0.0.1:18086").rstrip("/")
+		base_url = _desk_url(env)
 		if username and password:
-			env["KHITMEE_VERIFY_SID"] = _login_sid(base_url, username, password)
+			env["KHITMEE_VERIFY_EDGE_STORAGE"] = _desk_storage(base_url, username, password)
 	return env
 
 
@@ -318,7 +353,7 @@ class WebDeskWorld:
 	"""Live Edge/Chromium Desk driver. Construction is cheap; capture fails closed."""
 
 	def __init__(self, base_url: str | None = None, out_dir: str | None = None) -> None:
-		self.base_url = base_url or os.environ.get("KHITMEE_VERIFY_DESK_URL", "http://127.0.0.1:18086")
+		self.base_url = base_url or _desk_url(_oracle_env())
 		self.out_dir = Path(out_dir) if out_dir else Path(tempfile.mkdtemp(prefix="desktop-web-oracle-"))
 
 	def reset(self) -> None:
@@ -354,7 +389,7 @@ class LiveDesktopPairWorld:
 
 	def __init__(self) -> None:
 		self.web = WebDeskWorld()
-		self.native = DesktopWorld(executable=os.environ.get("KHITMEE_VERIFY_NATIVE_EXE"))
+		self.native = DesktopWorld(executable=_oracle_env().get("KHITMEE_VERIFY_NATIVE_EXE"))
 		self.out_dir = Path(tempfile.mkdtemp(prefix="desktop-live-oracle-"))
 
 	def reset(self) -> None:
@@ -388,6 +423,8 @@ class LiveDesktopPairWorld:
 		command = [
 			sys.executable,
 			str(script),
+			"--base-url",
+			self.web.base_url,
 			"--route",
 			format_route(request.route),
 			"--width",

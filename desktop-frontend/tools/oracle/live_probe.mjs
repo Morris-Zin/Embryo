@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { authenticate, chromium, openCaptureRoute, serializeDeskReads } from './desk_session.mjs';
+import { authenticate, chromium, openCaptureRoute, serializeDeskReads, verifiedStorage } from './desk_session.mjs';
 import { invoiceListLink, invoiceRowLink, matchingInvoice, nativeAction, nativeObservation, waitForRoute, webAction, webObservation } from './navigation.mjs';
 import { connectSlint, eventually, requireElement } from './slint_session.mjs';
 
@@ -214,9 +214,9 @@ async function main() {
         elements.some((element) => element.accessibleRole === 'ListItem' && element.accessibleLabel?.trim());
     }, 'native Desk shell and Sales Invoice rows', 15000);
   }
-  const edge = await chromium.launch({ channel: 'msedge', headless: true });
+  const edge = await chromium.launch({ channel: process.env.KHITMEE_VERIFY_WEB_BROWSER || 'msedge', headless: true });
   try {
-    const context = await edge.newContext({ viewport: { width: 1366, height: 768 } });
+    const context = await edge.newContext({ viewport: { width: 1366, height: 768 }, storageState: verifiedStorage(config.baseUrl) });
     await authenticate(context, config.baseUrl);
     await serializeDeskReads(context, config.baseUrl);
     const page = await context.newPage();

@@ -21,33 +21,49 @@ export async function serializeDeskReads(context, baseUrl) {
   });
 }
 
+function checkSessionOrigin(baseUrl) {
+  const configured = process.env.KHITMEE_VERIFY_DESK_URL || process.env.KHITMEE_ERP_URL || 'http://127.0.0.1:18086';
+  if (new URL(configured).origin !== new URL(baseUrl).origin) {
+    throw new Error('web oracle session origin does not match the capture origin');
+  }
+}
+
+export function verifiedStorage(baseUrl) {
+  const state = process.env.KHITMEE_VERIFY_EDGE_STORAGE;
+  if (!state) return undefined;
+  checkSessionOrigin(baseUrl);
+  return JSON.parse(state);
+}
+
+async function withRateLimitRetry(send) {
+  for (const backoff of [1000, 3000, 8000, 15000, 0]) {
+    const response = await send();
+    if (response.status() !== 429 || !backoff) return response;
+    const seconds = Number(response.headers()['retry-after']);
+    await response.dispose();
+    await delay(Math.max(backoff, Number.isFinite(seconds) ? Math.min(seconds * 1000, 30000) : 0));
+  }
+}
+
 export async function authenticate(context, baseUrl) {
-  const expectedUser = process.env.KHITMEE_ERP_USER || process.env.ERPNEXT_USERNAME || process.env.KHITMEE_ERP_USERNAME;
-  const password = process.env.KHITMEE_ERP_PASS || process.env.ERPNEXT_PASSWORD || process.env.ADMIN_PASSWORD || process.env.KHITMEE_ERP_PASSWORD;
+  if (process.env.KHITMEE_VERIFY_EDGE_STORAGE) return;
+  const expectedUser = process.env.KHITMEE_ERP_USER || process.env.KHITMEE_ERP_USERNAME || process.env.ERPNEXT_USERNAME;
+  const password = process.env.KHITMEE_ERP_PASS || process.env.KHITMEE_ERP_PASSWORD || process.env.ERPNEXT_PASSWORD || process.env.ADMIN_PASSWORD;
   const options = { timeout: 10000, maxRedirects: 0 };
   const sid = process.env.KHITMEE_VERIFY_SID;
   if (sid) {
-    // The verifier mints this credential for an explicit origin.
-    if (new URL(process.env.KHITMEE_VERIFY_DESK_URL || process.env.KHITMEE_ERP_URL || 'http://127.0.0.1:18086').origin !== new URL(baseUrl).origin) {
-      throw new Error('web oracle SID origin does not match the capture origin');
-    }
+    checkSessionOrigin(baseUrl);
     await context.addCookies([{ name: 'sid', value: sid, url: baseUrl }]);
   } else {
     if (!expectedUser || !password) throw new Error('web oracle credentials are missing');
-    const login = await context.request.post(`${baseUrl}/api/method/login`, {
+    const login = await withRateLimitRetry(() => context.request.post(`${baseUrl}/api/method/login`, {
       ...options,
       form: { usr: expectedUser, pwd: password },
-    });
+    }));
     if (!login.ok()) throw new Error(`web oracle login failed with HTTP ${login.status()}`);
   }
   const identityUrl = `${baseUrl}/api/method/frappe.auth.get_logged_user`;
-  let response = await context.request.get(identityUrl, options);
-  for (const backoff of [500, 1500]) {
-    if (response.status() !== 429) break;
-    await response.dispose();
-    await delay(backoff);
-    response = await context.request.get(identityUrl, options);
-  }
+  const response = await withRateLimitRetry(() => context.request.get(identityUrl, options));
   if (!response.ok()) throw new Error(`web oracle identity endpoint returned HTTP ${response.status()}`);
   const { message: activeUser } = await response.json();
   if (!activeUser || activeUser === 'Guest' || (expectedUser && activeUser.toLowerCase() !== expectedUser.toLowerCase())) {

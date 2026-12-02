@@ -51,9 +51,9 @@ def executable() -> Path:
 			raise RuntimeError("KHITMEE_VERIFY_NATIVE_EXE must name an existing absolute executable path")
 		return path
 	candidates = (
-		FRONTEND / "dist" / "Khitmee-Desktop-win64" / "khitmee-desktop.exe",
 		FRONTEND / "target" / "release" / "khitmee-desktop.exe",
 		FRONTEND / "target" / "debug" / "khitmee-desktop.exe",
+		FRONTEND / "dist" / "Khitmee-Desktop-win64" / "khitmee-desktop.exe",
 	)
 	for candidate in candidates:
 		if candidate.exists():
@@ -63,12 +63,17 @@ def executable() -> Path:
 
 def native_environment() -> dict[str, str]:
 	env = os.environ.copy()
-	env.pop("KHITMEE_VERIFY_SID", None)
-	if env.get("ERPNEXT_USERNAME"):
-		env.setdefault("KHITMEE_ERP_USERNAME", env["ERPNEXT_USERNAME"])
-	password = env.get("ERPNEXT_PASSWORD") or env.get("ADMIN_PASSWORD")
+	for secret in ("KHITMEE_VERIFY_SID", "KHITMEE_VERIFY_EDGE_STORAGE"):
+		env.pop(secret, None)
+	username = env.get("KHITMEE_ERP_USER") or env.get("KHITMEE_ERP_USERNAME") or env.get("ERPNEXT_USERNAME")
+	password = (
+		env.get("KHITMEE_ERP_PASS") or env.get("KHITMEE_ERP_PASSWORD")
+		or env.get("ERPNEXT_PASSWORD") or env.get("ADMIN_PASSWORD")
+	)
+	if username:
+		env["KHITMEE_ERP_USER"] = env["KHITMEE_ERP_USERNAME"] = username
 	if password:
-		env.setdefault("KHITMEE_ERP_PASSWORD", password)
+		env["KHITMEE_ERP_PASS"] = env["KHITMEE_ERP_PASSWORD"] = password
 	return env
 
 
@@ -130,6 +135,7 @@ def capture_native(route: str, width: int, height: int, theme: str, work: Path, 
 
 
 def _capture_native(route, width, height, theme, work, native_url, wait_for_report):
+	work = work.resolve()
 	exe = executable()
 	port = free_port()
 	screen_env = route_environment(route)
@@ -243,7 +249,7 @@ def main() -> int:
 	parser.add_argument("--browser", default=os.environ.get("KHITMEE_VERIFY_WEB_BROWSER", "msedge"))
 	args = parser.parse_args()
 	out = Path(args.out)
-	work = out.parent / (out.stem + "-work")
+	work = (out.parent / (out.stem + "-work")).resolve()
 	work.mkdir(parents=True, exist_ok=True)
 	try:
 		route = args.route
