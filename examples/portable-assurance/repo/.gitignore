@@ -1,2 +1,4 @@
 __pycache__/
-.autoloop/runs/
+/.autoloop/runs/
+/.autoloop/trusted-contracts/
+/.autoloop/tmp/

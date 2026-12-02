@@ -14,6 +14,7 @@ _PROJECT = ".embryo/verify.toml"
 _LAW = "overlap.half_open"
 _SOURCE = "src/overlap.sh"
 _RUN = "interval-check"
+_CANARY = ".embryo/canaries/touching-intervals.json"
 
 
 def run_demo(directory):
@@ -58,7 +59,7 @@ def run_demo(directory):
     original_law = law_file.read_text(encoding="utf-8")
     law_file.write_text(original_law + "\n# Deliberate policy snapshot change.\n", encoding="utf-8")
     run("git", "commit", "--quiet", "-am", "Change portable judge bytes")
-    verify("run", "--manifest-digest", digest, expected=3)
+    verify("run", "--tier", "edit", "--manifest-digest", digest, expected=3)
     law_file.write_text(original_law, encoding="utf-8")
     run("git", "commit", "--quiet", "-am", "Restore the baseline judge")
 
@@ -75,11 +76,12 @@ def run_demo(directory):
         raise RuntimeError("the boundary mutation did not apply")
     source.write_text(wrong, encoding="utf-8")
     run("git", "commit", "--quiet", "-am", "Count touching intervals as overlapping")
+    faulty_head = run("git", "rev-parse", "HEAD").stdout.strip()
     run(sys.executable, "-B", "-m", "unittest", "test_overlap")
     red_path = directory / "counterexample.json"
     verify("run", "--tier", "edit", "--manifest-digest", digest, "--json", str(red_path), expected=1)
     red = json.loads(red_path.read_text(encoding="utf-8"))
-    if [(row["law_id"], row["outcome"]) for row in red["results"]] != [(_LAW, "fail")]:
+    if [(row["id"], row["outcome"]) for row in red["results"]] != [(_LAW, "fail")]:
         raise RuntimeError(f"expected the portable law to reject the mutation: {red}")
     check_args = ("check", "--run-id", _RUN, "--shard", "intervals")
     rejected = autoloop(*check_args, expected=3)
@@ -92,6 +94,34 @@ def run_demo(directory):
     if not accepted["ok"] or accepted["head_sha"] != run("git", "rev-parse", "HEAD").stdout.strip():
         raise RuntimeError(f"Autoloop did not bind acceptance to the repaired commit: {accepted}")
 
+    for summary in ("Touching ranges have no common point", "The upper interval endpoint is exclusive"):
+        autoloop(
+            "record-lesson", "--run-id", _RUN, "--kind", "review_finding", "--summary", summary,
+            "--evidence", f"{_LAW} rejected commit {faulty_head}", "--applies-to", _SOURCE,
+            "--theme", "exclusive-interval-boundary", "--invariant", "Touching half-open intervals are separate.",
+        )
+    plan_path = directory / "lesson-plan.json"
+    autoloop("consolidate-lessons", "--plan", str(plan_path))
+    autoloop("consolidate-lessons", "--apply", str(plan_path))
+    matching = json.loads(autoloop("lessons", "--paths", _SOURCE).stdout)["lessons"]
+    if len(matching) != 1:
+        raise RuntimeError(f"expected exactly one consolidated lesson: {matching}")
+    lesson = matching[0]["id"]
+    guard = json.loads(autoloop(
+        "guard-attach", "--lesson", lesson, "--type", "property_law", "--ref", _CANARY, "--run",
+    ).stdout)
+    if guard["status"] != "guarded" or guard["guard"]["status"] != "proven":
+        raise RuntimeError(f"the reusable lesson did not get a proven guard: {guard}")
+    checked = json.loads(autoloop("guard-verify", "--lesson", lesson, "--run").stdout)
+    if checked["regressions"] or not checked["results"] or checked["results"][0]["status"] != "proven":
+        raise RuntimeError(f"the archived witness did not replay: {checked}")
+    follow_up = json.loads(autoloop(
+        "init", "--run-id", "next-interval-check", "--goal", "Change the interval CLI",
+        "--base-branch", "delivery", "--paths", _SOURCE,
+    ).stdout)
+    if not any(item["id"] == lesson and item["status"] == "guarded" for item in follow_up["lessons"]):
+        raise RuntimeError("the portable lesson was absent from the next run brief")
+
     return {
         "judge_manifest": digest,
         "healthy_law": "pass",
@@ -99,6 +129,8 @@ def run_demo(directory):
         "mutant_law": "fail",
         "mutant_autoloop": "rejected",
         "repaired_autoloop": "accepted",
+        "replayed_lesson_guard": "proven",
+        "next_run_retrieved_lesson": lesson,
     }
 
 
