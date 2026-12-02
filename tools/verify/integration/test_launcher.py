@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -184,10 +185,10 @@ def write_canaries(root: Path, pack_name: str, source: str) -> None:
 
 
 class LauncherTests(unittest.TestCase):
-	def run_cli(self, args, *, env=None):
+	def run_cli(self, args, *, env=None, cwd=REPO_ROOT):
 		return subprocess.run(
 			[sys.executable, "tools/verify", *args],
-			cwd=REPO_ROOT,
+			cwd=cwd,
 			env=env,
 			stdin=subprocess.DEVNULL,
 			capture_output=True,
@@ -467,6 +468,39 @@ class LauncherTests(unittest.TestCase):
 
 			self.assertEqual(result.returncode, 3, self.output(result))
 			self.assertIn("judge manifest digest mismatch", result.stdout)
+
+	def test_report_refuses_to_describe_old_evidence_with_new_law_metadata(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			verify = root / "tools" / "verify"
+			shutil.copytree(TOOLS_DIR / "verify", verify, ignore=shutil.ignore_patterns("__pycache__"))
+			subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)
+			subprocess.run(
+				["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+				 "commit", "--allow-empty", "--quiet", "-m", "Test judge"],
+				cwd=root,
+				check=True,
+			)
+			pack = "verify.packs.toyledger"
+			verdict = str(root / "verdict.json")
+			run = self.run_cli(["run", "--tier", "edit", "--pack", pack, "--json", verdict], cwd=root)
+			self.assertEqual(run.returncode, 0, self.output(run))
+			report = ["report", "--pack", pack, "--verdict", verdict]
+			before = self.run_cli(report, cwd=root)
+			self.assertEqual(before.returncode, 0, self.output(before))
+			self.assertIn("posted vouchers and ledger-wide balances conserve double entry", before.stdout)
+
+			law = verify / "packs" / "toyledger" / "laws" / "double_entry.py"
+			law.write_text(
+				law.read_text(encoding="utf-8").replace(
+					"posted vouchers and ledger-wide balances conserve double entry",
+					"every voucher was independently reconciled against a bank statement",
+				),
+				encoding="utf-8",
+			)
+			after = self.run_cli(report, cwd=root)
+			self.assertEqual(after.returncode, 3, self.output(after))
+			self.assertIn("judge manifest digest mismatch", after.stderr)
 
 
 

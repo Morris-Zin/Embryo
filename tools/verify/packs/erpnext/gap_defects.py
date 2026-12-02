@@ -77,6 +77,34 @@ class RealSaleFingerprintWorld(_StatelessWorld):
 		return payloads.sale_fingerprint(**parts)
 
 
+class TruncatedSaleFingerprintWorld(RealSaleFingerprintWorld):
+	"""Defect: only the first two sale lines contribute to the fingerprint."""
+
+	def fingerprint(self, **parts) -> str:
+		parts["items"] = parts["items"][:2]
+		return super().fingerprint(**parts)
+
+
+class TailSortedSaleFingerprintWorld(RealSaleFingerprintWorld):
+	"""Defect: preserve the first two lines and sort the remainder."""
+
+	def fingerprint(self, **parts) -> str:
+		items = parts["items"]
+		tail = sorted(items[2:], key=lambda item: (item["item_code"], Decimal(item["qty"]), item["uom"]))
+		parts["items"] = [*items[:2], *tail]
+		return super().fingerprint(**parts)
+
+
+class TwoLineSortedSaleFingerprintWorld(RealSaleFingerprintWorld):
+	"""Defect: sort the items only in two-line baskets."""
+
+	def fingerprint(self, **parts) -> str:
+		items = parts["items"]
+		if len(items) == 2:
+			parts["items"] = sorted(items, key=lambda item: (item["item_code"], Decimal(item["qty"]), item["uom"]))
+		return super().fingerprint(**parts)
+
+
 class OverrideRateOmissionFingerprintWorld(_StatelessWorld):
 	def fingerprint(self, **parts) -> str:
 		parts = dict(parts)

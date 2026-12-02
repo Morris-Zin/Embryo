@@ -1,0 +1,9 @@
+{
+  "case_id": "fx-45a0dd1fc6bdc674",
+  "drawn": [
+    "caught-violation"
+  ],
+  "law_id": "kernel.runner_evidence_classification",
+  "law_version": 1,
+  "note": "At 26f6ae3, a caught predicate violation could disappear between checked examples."
+}

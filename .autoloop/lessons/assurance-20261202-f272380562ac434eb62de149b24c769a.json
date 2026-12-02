@@ -1,0 +1,35 @@
+{
+  "applies_to": [
+    "tools/verify/kernel/verdict.py"
+  ],
+  "created_at": "2026-12-02T10:52:25Z",
+  "draft": false,
+  "evidence": "docs/verification-assurance.md#reproduced-findings",
+  "guards": [
+    {
+      "proof": {
+        "detail": "tools/verify/tests/test_verdict.py::VerdictOutputTests.test_decoding_rejects_contradictory_or_incomplete_evidence passes (OK)",
+        "tree": "f5af4f44181a1afa9562f51ee1a429643284977b"
+      },
+      "ref": "tools/verify/tests/test_verdict.py::VerdictOutputTests.test_decoding_rejects_contradictory_or_incomplete_evidence",
+      "status": "proven",
+      "type": "unit_test",
+      "why_not": ""
+    }
+  ],
+  "id": "L-b254021dcab4",
+  "invariant": "A passing verdict must agree with its complete terminal evidence.",
+  "kind": "review_finding",
+  "occurrences": [
+    {
+      "created_at": "2026-12-02T10:52:25Z",
+      "evidence": "docs/verification-assurance.md#reproduced-findings",
+      "run_id": "assurance-20261202"
+    }
+  ],
+  "run_id": "assurance-20261202",
+  "schema": 2,
+  "status": "guarded",
+  "summary": "An imported verdict could claim success with incomplete or contradictory terminal rows.",
+  "theme": "verdict-evidence-consistency"
+}

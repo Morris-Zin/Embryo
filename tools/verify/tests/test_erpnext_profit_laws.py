@@ -12,8 +12,9 @@ if str(TOOLS_DIR) not in sys.path:
 	sys.path.insert(0, str(TOOLS_DIR))
 
 from verify.kernel.context import LawContext
-from verify.kernel.model import LawKind, Rejected, Tier
+from verify.kernel.model import LawKind, Outcome, Rejected, Tier
 from verify.kernel.registry import Registry
+from verify.kernel.runner import run_laws
 from verify.packs.erpnext import strategies
 from verify.packs.erpnext.laws import clean_set_a_additivity, complete_query_differential, sale_return_zero_profit
 from verify.packs.erpnext.protocol import ProfitFilters, Receipt, Return, Sale, SaleLine
@@ -116,10 +117,17 @@ class ProfitLawsTests(unittest.TestCase):
 			sale_return_zero_profit.sale_return_zero_profit(ctx)
 		self.assertEqual(ctx.commit(), set())
 
-	def test_live_law_absent_without_bench_world(self):
+	def test_pr_and_nightly_require_live_law_without_bench_world(self):
 		registry = Registry()
 		complete_query_differential.register(registry)
-		self.assertEqual(registry.freeze(Tier.PR), (DIFF,))
+		live_id = f"{DIFF}.live"
+		self.assertEqual(registry.freeze(Tier.EDIT), (DIFF,))
+		for tier in (Tier.PR, Tier.NIGHTLY):
+			with self.subTest(tier=tier):
+				self.assertEqual(registry.freeze(tier), (DIFF, live_id))
+				results = {result.law_id: result for result in run_laws(registry, tier, only=(live_id,))}
+				self.assertIs(results[live_id].outcome, Outcome.ERROR)
+				self.assertIn("missing world 'erpnext.bench'", results[live_id].detail)
 
 	def test_registration(self):
 		registry = Registry()

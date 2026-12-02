@@ -171,7 +171,7 @@ class KillMatrix(dict):
 
 
 def _cell_state(outcome: Outcome) -> str:
-	"""A kill requires a law failure against the defective world."""
+	"""Only an observed predicate violation in the generated run is a kill."""
 	if outcome is Outcome.FAIL:
 		return "killed"
 	if outcome is Outcome.PASS:

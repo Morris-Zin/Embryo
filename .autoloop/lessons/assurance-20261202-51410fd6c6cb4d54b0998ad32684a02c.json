@@ -1,0 +1,35 @@
+{
+  "applies_to": [
+    "tools/verify/packs/erpnext/**"
+  ],
+  "created_at": "2026-12-02T10:52:21Z",
+  "draft": false,
+  "evidence": "docs/verification-assurance.md#reproduced-findings",
+  "guards": [
+    {
+      "proof": {
+        "detail": "tools/verify/tests/test_erpnext_pack.py::ErpNextPackTests.test_register_without_frappe_and_construct_each_model_world passes (OK)",
+        "tree": "f5af4f44181a1afa9562f51ee1a429643284977b"
+      },
+      "ref": "tools/verify/tests/test_erpnext_pack.py::ErpNextPackTests.test_register_without_frappe_and_construct_each_model_world",
+      "status": "proven",
+      "type": "unit_test",
+      "why_not": ""
+    }
+  ],
+  "id": "L-171273415454",
+  "invariant": "ERPNext PR and nightly always require the live differential law.",
+  "kind": "review_finding",
+  "occurrences": [
+    {
+      "created_at": "2026-12-02T10:52:21Z",
+      "evidence": "docs/verification-assurance.md#reproduced-findings",
+      "run_id": "assurance-20261202"
+    }
+  ],
+  "run_id": "assurance-20261202",
+  "schema": 2,
+  "status": "guarded",
+  "summary": "ERPNext PR verification passed offline because missing Frappe silently removed the live differential from the inventory.",
+  "theme": "pr-live-law-inventory"
+}

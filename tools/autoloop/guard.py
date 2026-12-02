@@ -512,6 +512,17 @@ def git_merge_tree(repo: Path, base_sha: str, head_sha: str) -> str:
     return first_line
 
 
+def require_tested_merge_tree(repo: Path, head_sha: str, merge_tree_oid: str) -> None:
+    """Check that evidence collected on the head covers the full merge-result tree."""
+    proc = _run_git(repo, ["rev-parse", "--verify", "--end-of-options", f"{head_sha}^{{tree}}"])
+    tested_tree_oid = proc.stdout.decode("ascii").strip()
+    if tested_tree_oid != merge_tree_oid:
+        raise GuardError(
+            f"merge result differs from the tested PR head ({merge_tree_oid} != {tested_tree_oid}). "
+            "Integrate the current base into the candidate, refresh the run base if needed, and rerun checks."
+        )
+
+
 def git_read_tree_blobs(
     repo: Path,
     tree_ish: str,
@@ -2554,6 +2565,11 @@ def verify_pr_integrity(
         raise GuardError("run checkpoint oracle mismatches do not match FrozenContractV1")
     if run_data.get("dropped_shards", []) != contract.get("dropped_shards", []):
         raise GuardError("run checkpoint dropped shards do not match FrozenContractV1")
+
+    # Candidate and shard jobs execute the head checkout. Review hashes can
+    # omit metadata or preserve stack review across base movement, so compare
+    # the complete Git trees independently of the code review identity.
+    require_tested_merge_tree(repo, resolved_head, merge_tree_oid)
 
     # Verify FrozenContractV1 fields match run record
     contract_shards = contract.get("shards") or {}

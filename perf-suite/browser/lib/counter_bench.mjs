@@ -42,6 +42,7 @@ export function readEnvFile(filePath) {
 }
 
 function findChromeExecutable() {
+  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
   const chromeRoot = "/opt/.devin/chrome/chrome";
   try {
     const versions = fs.readdirSync(chromeRoot).filter((entry) => entry.startsWith("linux-")).sort();
@@ -52,7 +53,7 @@ function findChromeExecutable() {
   } catch {
     // Fall through to the PATH shim.
   }
-  return process.env.CHROME_PATH || "google-chrome";
+  return "google-chrome";
 }
 
 export async function launchBrowser({ headless = true } = {}) {
@@ -79,8 +80,11 @@ export async function loginContext(context, baseUrl, user, password) {
 
 export async function openCounter(page, baseUrl, counterPath = "/khitmee_sales") {
   await page.goto(`${baseUrl}${counterPath}`, { waitUntil: "domcontentloaded", timeout: 30_000 });
-  await expect(page.locator("#warehouse option").first()).toBeAttached({ timeout: 15_000 });
-  await expect(page.locator("#status")).toContainText(/Ready|error/i, { timeout: 15_000 });
+  await configureCounter(page);
+}
+
+export async function configureCounter(page) {
+  await expect(page.locator("#status")).toContainText(/^Ready\b/, { timeout: 15_000 });
 
   const warehouseLabels = await page.locator("#warehouse option").allTextContents();
   const shopIndex = warehouseLabels.findIndex((label) => /shop 1/i.test(label));
@@ -124,7 +128,12 @@ function installCounterProbe() {
     probe.keydowns.push({ key: event.key, time: performance.now() });
     if (probe.keydowns.length > 500) probe.keydowns.splice(0, probe.keydowns.length - 500);
   }, true);
+  let readyMarked = false;
   const observer = new MutationObserver((records) => {
+    if (!readyMarked && document.getElementById("status")?.textContent.startsWith("Ready.")) {
+      performance.mark("counter-ready");
+      readyMarked = true;
+    }
     const probe = window.__counterProbe;
     const now = performance.now();
     probe.mutationBatches += 1;
@@ -175,7 +184,7 @@ export async function probeSummary(page) {
       removedNodes: probe.removedNodes || 0,
       longTaskCount: (probe.longTasks || []).length,
       longTaskTotalMs: Number((probe.longTasks || []).reduce((sum, entry) => sum + entry.duration, 0).toFixed(2)),
-      longestTaskMs: Number(Math.max(0, ...(probe.longTasks || []).map((entry) => entry.duration)).toFixed(2)),
+      longestTaskMs: (probe.longTasks || []).reduce((max, entry) => Math.max(max, entry.duration), 0),
     };
   });
 }
@@ -209,6 +218,11 @@ export class NetworkTracker {
       if (!request) return;
       request.status = event.response.status;
       request.mimeType = event.response.mimeType;
+      request.cacheHit ||= event.response.fromDiskCache || event.response.fromServiceWorker;
+    });
+    this.cdp.on("Network.requestServedFromCache", (event) => {
+      const request = this.requests.get(event.requestId);
+      if (request) request.cacheHit = true;
     });
     this.cdp.on("Network.loadingFinished", (event) => {
       const request = this.requests.get(event.requestId);
@@ -255,6 +269,7 @@ export class NetworkTracker {
     return {
       requestCount: rows.length,
       encodedBytes: rows.reduce((sum, row) => sum + (row.encodedBytes || 0), 0),
+      cacheHits: rows.filter((row) => row.cacheHit).length,
       apiRequestCount: apiRows.length,
       apiEncodedBytes: apiRows.reduce((sum, row) => sum + (row.encodedBytes || 0), 0),
       failedCount: rows.filter((row) => row.failed || (row.status && row.status >= 400)).length,
@@ -341,17 +356,17 @@ export async function collectGarbage(page, cdp) {
   await page.evaluate(() => window.gc && window.gc()).catch(() => {});
 }
 
-export async function waitForRenderedCondition(page, type, argument = {}, timeout = 7000) {
-  return page.evaluate(({ type: conditionType, argument: conditionArgument, timeout: conditionTimeout }) => {
-    const start = performance.now();
-    return new Promise((resolve) => {
+export async function measureRenderedAction(page, type, argument, action, timeout = 7000) {
+  await page.evaluate(({ type: conditionType, argument: conditionArgument, timeout: conditionTimeout }) => {
+    let start;
+    window.__counterRenderedAction = new Promise((resolve) => {
       let settled = false;
       function condition() {
         if (conditionType === "rowCountGreaterThan") {
-          return document.querySelectorAll("#lines-body tr").length > conditionArgument.count;
+          return document.getElementById("lines-body").children.length > conditionArgument.count;
         }
         if (conditionType === "rowCountEquals") {
-          return document.querySelectorAll("#lines-body tr").length === conditionArgument.count;
+          return document.getElementById("lines-body").children.length === conditionArgument.count;
         }
         if (conditionType === "resultsVisible") {
           const results = document.querySelector("#search-results");
@@ -363,6 +378,11 @@ export async function waitForRenderedCondition(page, type, argument = {}, timeou
           const index = Number(value.replace("search-option-", ""));
           return Number.isFinite(index) && index >= conditionArgument.index;
         }
+        if (conditionType === "customerOption") {
+          return Array.from(document.querySelectorAll("#customer option")).some(
+            (node) => node.value === conditionArgument.value,
+          );
+        }
         if (conditionType === "qtyInputValue") {
           const input = document.querySelector(`#lines-body tr[data-index="${conditionArgument.index}"] input[data-action="qty"]`);
           return !!input && input.value === String(conditionArgument.value);
@@ -372,8 +392,19 @@ export async function waitForRenderedCondition(page, type, argument = {}, timeou
       function finish(kind) {
         if (settled) return;
         settled = true;
+        clearTimeout(timer);
+        if (conditionArgument.event) document.removeEventListener(conditionArgument.event, onInput, true);
+        if (kind === "timeout") {
+          const search = document.getElementById("item-search");
+          const rows = document.getElementById("lines-body");
+          const reason = start === undefined ? "input event not captured" : "condition not reached";
+          resolve({
+            error: `${conditionType}: ${reason}; search="${search?.value}", rows=${rows?.children.length}, first quantity="${rows?.querySelector("input")?.value}"`,
+          });
+          return;
+        }
         requestAnimationFrame(() => requestAnimationFrame(() => {
-          resolve({ elapsedMs: performance.now() - start, timedOut: kind === "timeout" });
+          resolve({ elapsedMs: performance.now() - start });
         }));
       }
       function poll() {
@@ -381,66 +412,78 @@ export async function waitForRenderedCondition(page, type, argument = {}, timeou
         if (condition()) finish("condition");
         else requestAnimationFrame(poll);
       }
-      setTimeout(() => finish("timeout"), conditionTimeout);
-      poll();
+      function onInput(event) {
+        if (!event.target.matches(conditionArgument.target)) return;
+        if (conditionArgument.key && event.key !== conditionArgument.key) return;
+        if (conditionArgument.inputValue !== undefined && event.target.value !== conditionArgument.inputValue) return;
+        document.removeEventListener(conditionArgument.event, onInput, true);
+        start = event.timeStamp;
+        requestAnimationFrame(poll);
+      }
+      const timer = setTimeout(() => finish("timeout"), conditionTimeout);
+      document.addEventListener(conditionArgument.event, onInput, true);
     });
   }, { type, argument, timeout });
+  await action();
+  const timing = await page.evaluate(() => window.__counterRenderedAction);
+  if (timing.error) throw new Error(timing.error);
+  return timing.elapsedMs;
 }
 
 export async function measureSearchRender(page, term) {
   const input = page.locator("#item-search");
   await input.fill("");
   if (term.length > 1) await input.pressSequentially(term.slice(0, -1), { delay: 8 });
-  const measurement = waitForRenderedCondition(page, "resultsVisible");
-  await input.pressSequentially(term.slice(-1), { delay: 8 });
-  const timing = await measurement;
+  const elapsedMs = await measureRenderedAction(page, "resultsVisible", {
+    event: "input", target: "#item-search", inputValue: term,
+  }, () => input.pressSequentially(term.slice(-1), { delay: 8 }));
   await expect(page.locator("#search-results li").first()).toBeVisible({ timeout: 7000 });
-  return timing.elapsedMs;
+  return elapsedMs;
 }
 
 export async function measureBarcodeScan(page, term, previousRowCount) {
   const input = page.locator("#item-search");
   await expect(input).toHaveValue("");
-  await input.pressSequentially(term, { delay: 3 });
-  const measurement = waitForRenderedCondition(page, "rowCountGreaterThan", { count: previousRowCount });
-  await page.keyboard.press("Enter");
-  const timing = await measurement;
-  if (timing.timedOut) throw new Error(`Timed out waiting for scan of ${term} to add a row`);
+  const elapsedMs = await measureRenderedAction(page, "rowCountGreaterThan", {
+    count: previousRowCount, event: "keydown", target: "#item-search", key: "Enter",
+  }, async () => {
+    await input.fill(term);
+    await input.press("Enter");
+  });
   await expect(page.locator("#lines-body tr")).toHaveCount(previousRowCount + 1);
-  return timing.elapsedMs;
+  return elapsedMs;
 }
 
 export async function measureBarcodeRepeat(page, term, rowIndex, expectedQty) {
   const input = page.locator("#item-search");
   await expect(input).toHaveValue("");
-  await input.pressSequentially(term, { delay: 3 });
-  const measurement = waitForRenderedCondition(page, "qtyInputValue", { index: rowIndex, value: String(expectedQty) });
-  await page.keyboard.press("Enter");
-  const timing = await measurement;
-  if (timing.timedOut) throw new Error(`Timed out waiting for repeat scan of ${term}`);
+  const elapsedMs = await measureRenderedAction(page, "qtyInputValue", {
+    index: rowIndex, value: String(expectedQty), event: "keydown", target: "#item-search", key: "Enter",
+  }, async () => {
+    await input.fill(term);
+    await input.press("Enter");
+  });
   await expect(page.locator(`#lines-body tr[data-index="${rowIndex}"] input[data-action="qty"]`)).toHaveValue(String(expectedQty));
-  return timing.elapsedMs;
+  return elapsedMs;
 }
 
 export async function measureKeyboardNavigation(page, term) {
   const input = page.locator("#item-search");
   await input.fill(term);
   await expect(page.locator("#search-results li").first()).toBeVisible({ timeout: 7000 });
-  const measurement = waitForRenderedCondition(page, "activeDescendantAtLeast", { index: 1 });
-  await page.keyboard.press("ArrowDown");
-  const timing = await measurement;
-  if (timing.timedOut) throw new Error("Timed out waiting for autocomplete keyboard navigation");
-  return timing.elapsedMs;
+  const elapsedMs = await measureRenderedAction(page, "activeDescendantAtLeast", {
+    index: 1, event: "keydown", target: "#item-search", key: "ArrowDown",
+  }, () => page.keyboard.press("ArrowDown"));
+  return elapsedMs;
 }
 
 export async function measureQuantityIncrement(page) {
   const firstInput = page.locator('#lines-body tr[data-index="0"] input[data-action="qty"]');
   await expect(firstInput).toHaveValue("1");
-  const measurement = waitForRenderedCondition(page, "qtyInputValue", { index: 0, value: "2" });
-  await page.locator('#lines-body tr[data-index="0"] button[data-action="inc"]').click();
-  const timing = await measurement;
-  if (timing.timedOut) throw new Error("Timed out waiting for quantity increment rendering");
-  return timing.elapsedMs;
+  const elapsedMs = await measureRenderedAction(page, "qtyInputValue", {
+    index: 0, value: "2", event: "click", target: 'button[data-action="inc"]',
+  }, () => page.locator('#lines-body tr[data-index="0"] button[data-action="inc"]').click());
+  return elapsedMs;
 }
 
 export async function applyThrottling(cdp, profile) {
@@ -473,6 +516,20 @@ export const PROFILES = {
     name: "normal",
     cpuRate: 1,
     network: null,
+  },
+  cpu: {
+    name: "cpu4x",
+    cpuRate: 4,
+    network: null,
+  },
+  network: {
+    name: "slow3g",
+    cpuRate: 1,
+    network: {
+      latencyMs: 400,
+      downloadThroughput: 50 * 1024,
+      uploadThroughput: 50 * 1024,
+    },
   },
   throttled: {
     name: "throttled-cpu4x-slow3g",

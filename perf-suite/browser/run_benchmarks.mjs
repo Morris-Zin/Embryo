@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { pipeline } from "node:stream/promises";
@@ -14,6 +16,7 @@ import {
   clearLines,
   clearThrottling,
   collectGarbage,
+  configureCounter,
   ean13ForIndex,
   installProbe,
   itemCode,
@@ -33,6 +36,7 @@ import {
   readEnvFile,
   resetProbe,
   takeHeapSnapshot,
+  measureRenderedAction,
 } from "./lib/counter_bench.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -44,10 +48,19 @@ function usage() {
 Options:
   --label <name>          Artifact label (default: baseline)
   --url <url>             Benchmark stack URL (default: ${DEFAULT_BASE_URL})
-  --profiles <list>       normal,throttled or one profile (default: normal,throttled)
-  --scenarios <list>      search,scan,repeat-scan,inflight-scan,keyboard,lines,memory,page-load (default: search,scan,repeat-scan,keyboard,lines,memory)
+  --profiles <list>       normal,cpu,network,throttled (default: normal,throttled)
+  --scenarios <list>      page-load,search,scan,repeat-scan,inflight-scan,keyboard,customers,lines,memory,sustained
+  --search-terms <list>  Non-empty item search terms (default: KM-00001,Mekong,Beverage)
+  --dataset-id <id>      Seed identity for live benchmark artifacts
+  --catalog-items <n>    Contiguous seeded item codes on a live site (default: 512)
   --line-counts <list>    Invoice sizes for the lines scenario (default: 10,50,200)
-  --repeat <n>            Repetitions for search/scan/keyboard scenarios (default: 1)
+  --repeat <n>            Fresh browser contexts per profile (default: 1)
+  --trace <mode>         standard or off (default: standard)
+  --sustained-cycles <n> Invoice build/edit/clear cycles in sustained (default: 12)
+  --fixture              Serve repository assets with deterministic local API fixtures
+  --fixture-app-root <path>  App package directory to serve in fixture mode
+  --fixture-items <n>    Catalogue size in fixture mode (default: 512)
+  --fixture-customers <n> Customer master size in fixture mode (default: 60)
   --headed                Run Chrome headed
   --help                  Show this help
 
@@ -83,7 +96,6 @@ async function createHarness(browser, options, profile) {
   await network.start();
   await applyThrottling(cdp, profile);
   await installProbe(page);
-  await openCounter(page, options.baseUrl);
   return { browser, context, page, cdp, network };
 }
 
@@ -97,13 +109,15 @@ async function runMeasuredScenario(harness, outputDir, label, profile, scenario,
   if (traceFile) {
     await browser.startTracing(page, {
       path: traceFile,
-      categories: ["devtools.timeline", "v8", "blink", "blink.user_timing", "loading"],
+      categories: ["devtools.timeline", "v8", "blink", "blink.user_timing", "loading", "disabled-by-default-v8.gc"],
     });
   }
   const started = performance.now();
   let data;
+  let durationMs;
   try {
     data = await fn();
+    durationMs = performance.now() - started;
     await page.waitForTimeout(120);
   } finally {
     if (traceFile) await browser.stopTracing();
@@ -114,10 +128,11 @@ async function runMeasuredScenario(harness, outputDir, label, profile, scenario,
   return {
     scenario,
     profile: profile.name,
-    durationMs: Number((performance.now() - started).toFixed(2)),
+    durationMs: Number(durationMs.toFixed(2)),
     data,
     metricsBefore: Object.fromEntries(Object.entries(metricsBefore).filter(([, value]) => Number.isFinite(value))),
-    metricsDelta: metricDelta(metricsBefore, metricsAfter),
+    // Navigation can replace the renderer and reset Chrome's cumulative counters.
+    metricsDelta: scenario.startsWith("page-load-") ? {} : metricDelta(metricsBefore, metricsAfter),
     probe,
     network: network.summary(),
     artifacts: {
@@ -126,25 +141,32 @@ async function runMeasuredScenario(harness, outputDir, label, profile, scenario,
   };
 }
 
-async function pageLoadScenario(harness) {
-  const { page } = harness;
-  await page.reload({ waitUntil: "domcontentloaded", timeout: 30_000 });
+async function pageLoadScenario(page, url, cold) {
+  const clock = await page.evaluate(() => performance.timeOrigin);
+  if (cold) await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+  else await page.reload({ waitUntil: "domcontentloaded", timeout: 30_000 });
   await expect(page.locator("#item-search")).toBeVisible({ timeout: 15_000 });
-  await expect(page.locator("#status")).toContainText(/Ready/i, { timeout: 15_000 });
-  return page.evaluate(() => {
+  await expect(page.locator("#status")).toContainText(/^Ready\b/, { timeout: 15_000 });
+  await page.waitForLoadState("load");
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  return page.evaluate((previousClock) => {
     const navigation = performance.getEntriesByType("navigation")[0];
-    return navigation ? {
+    const ready = performance.getEntriesByName("counter-ready")[0];
+    if (!navigation || performance.timeOrigin === previousClock || !ready) throw new Error("Expected startup and readiness timings");
+    return {
+      readyMs: ready.startTime,
+      firstContentfulPaintMs: performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? null,
+      responseStartMs: navigation.responseStart,
       domContentLoadedMs: navigation.domContentLoadedEventEnd,
       loadMs: navigation.loadEventEnd,
       responseMs: navigation.responseEnd,
       transferBytes: navigation.transferSize,
       encodedBodyBytes: navigation.encodedBodySize,
-    } : {};
-  });
+    };
+  }, clock);
 }
 
-async function searchScenario(page) {
-  const terms = ["KM-00001", "Mekong", "Beverage"];
+async function searchScenario(page, terms) {
   const latencies = [];
   for (const term of terms) latencies.push(await measureSearchRender(page, term));
   await page.keyboard.press("Escape");
@@ -201,18 +223,30 @@ async function inflightScanScenario(page) {
   };
   page.on("request", trackRequest);
   try {
+    await input.evaluate((element, term) => {
+      function recordOverlap(event) {
+        if (event.key !== "Enter") return;
+        element.removeEventListener("keydown", recordOverlap, true);
+        window.__counterLookupPending = !performance.getEntriesByType("resource").some(
+          (entry) => new URL(entry.name).searchParams.get("q") === term,
+        );
+      }
+      element.addEventListener("keydown", recordOverlap, true);
+    }, barcode);
     const firstRequest = page.waitForRequest((request) =>
       request.url().includes("/api/method/khitmee_ops.api.search.search_items") && request.url().includes(encodeURIComponent(barcode)),
       { timeout: 7000 },
     );
     await input.pressSequentially(barcode, { delay: 3 });
     await firstRequest;
-    const started = performance.now();
-    await page.keyboard.press("Enter");
-    await expect(page.locator("#lines-body tr")).toHaveCount(1, { timeout: 7000 });
+    const elapsedMs = await measureRenderedAction(page, "rowCountEquals", {
+      count: 1, event: "keydown", target: "#item-search", key: "Enter",
+    }, () => page.keyboard.press("Enter"));
+    await expect(page.locator("#lines-body tr")).toHaveCount(1);
     return {
-      latencyMs: Number((performance.now() - started).toFixed(2)),
+      latencyMs: Number(elapsedMs.toFixed(2)),
       searchRequestCount: searchRequests.length,
+      pendingAtEnter: await page.evaluate(() => window.__counterLookupPending),
     };
   } finally {
     page.off("request", trackRequest);
@@ -248,6 +282,9 @@ async function linesScenario(page, lineCount, itemOffset) {
   const quantityIncrementMs = await measureQuantityIncrement(page);
   const rowNodeCount = await page.locator("#lines-body tr").count();
   const domNodeCount = await page.evaluate(() => document.getElementsByTagName("*").length);
+  const removeFirstMs = await measureRenderedAction(page, "rowCountEquals", {
+    count: lineCount - 1, event: "click", target: 'button[data-action="remove"]',
+  }, () => page.locator('#lines-body tr[data-index="0"] button[data-action="remove"]').click());
   return {
     lineCount,
     buildMs: Number(buildMs.toFixed(2)),
@@ -256,9 +293,56 @@ async function linesScenario(page, lineCount, itemOffset) {
     scanP95Ms: Number(percentile(scanLatencies, 95).toFixed(2)),
     scanMaxMs: Number(Math.max(...scanLatencies).toFixed(2)),
     quantityIncrementMs: Number(quantityIncrementMs.toFixed(2)),
+    removeFirstMs: Number(removeFirstMs.toFixed(2)),
     rowNodeCount,
     domNodeCount,
     rowsPerSecond: Number((lineCount / (buildMs / 1000)).toFixed(2)),
+  };
+}
+
+async function customerScenario(page) {
+  const input = page.locator("#customer-search");
+  const query = "Khit Customer 0059";
+  const elapsedMs = await measureRenderedAction(page, "customerOption", {
+    value: "KM-CUST-0059", event: "input", target: "#customer-search", inputValue: query,
+  }, () => input.fill(query));
+  const optionCount = await page.locator("#customer option").count();
+  await input.fill("");
+  await expect(page.locator('#customer option[value="KM-CUST-0002"]')).toBeAttached();
+  await page.locator("#item-search").focus();
+  return { latencyMs: Number(elapsedMs.toFixed(2)), optionCount };
+}
+
+async function sustainedScenario(page, cdp, cycles, lineCount, catalogItems) {
+  await clearLines(page);
+  const heapAtStart = (await performanceMetrics(cdp)).JSHeapUsedSize;
+  const series = [];
+  for (let cycle = 0; cycle < cycles; cycle += 1) {
+    const latencies = [];
+    for (let line = 0; line < lineCount; line += 1) {
+      const index = (cycle * lineCount + line) % catalogItems;
+      latencies.push(await measureBarcodeScan(page, itemCode(index), line));
+    }
+    const quantityIncrementMs = await measureQuantityIncrement(page);
+    const fullHeapBytes = (await performanceMetrics(cdp)).JSHeapUsedSize;
+    await clearLines(page);
+    const clearedHeapBytes = (await performanceMetrics(cdp)).JSHeapUsedSize;
+    series.push({ cycle: cycle + 1, scanLatenciesMs: latencies, quantityIncrementMs, fullHeapBytes, clearedHeapBytes });
+  }
+  const maxSampledHeapBytes = Math.max(heapAtStart, ...series.flatMap((row) => [row.fullHeapBytes, row.clearedHeapBytes]));
+  await collectGarbage(page, cdp);
+  const postGcHeapBytes = (await performanceMetrics(cdp)).JSHeapUsedSize;
+  const scans = series.flatMap((row) => row.scanLatenciesMs);
+  return {
+    lineCount,
+    cycles,
+    scanMedianMs: Number(median(scans).toFixed(2)),
+    scanP95Ms: Number(percentile(scans, 95).toFixed(2)),
+    firstCycleP95Ms: Number(percentile(series[0].scanLatenciesMs, 95).toFixed(2)),
+    lastCycleP95Ms: Number(percentile(series.at(-1).scanLatenciesMs, 95).toFixed(2)),
+    maxSampledHeapBytes,
+    postGcGrowthBytes: postGcHeapBytes - heapAtStart,
+    series,
   };
 }
 
@@ -300,6 +384,20 @@ async function memoryScenario(page, cdp, outputDir, label, profile) {
   };
 }
 
+function positiveInteger(value, option) {
+  const number = Number(value);
+  if (!Number.isSafeInteger(number) || number < 1) throw new Error(`Expected a positive integer for ${option}`);
+  return number;
+}
+
+function gitCommit(directory) {
+  try {
+    return execFileSync("git", ["-C", directory, "rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return null;
+  }
+}
+
 async function main() {
   const { values } = parseArgs({
     options: {
@@ -308,7 +406,16 @@ async function main() {
       profiles: { type: "string", default: "normal,throttled" },
       scenarios: { type: "string", default: "search,scan,repeat-scan,inflight-scan,keyboard,lines,memory" },
       "line-counts": { type: "string", default: "10,50,200" },
+      "search-terms": { type: "string", default: "KM-00001,Mekong,Beverage" },
+      "dataset-id": { type: "string" },
+      "catalog-items": { type: "string", default: "512" },
       repeat: { type: "string", default: "1" },
+      trace: { type: "string", default: "standard" },
+      "sustained-cycles": { type: "string", default: "12" },
+      fixture: { type: "boolean", default: false },
+      "fixture-app-root": { type: "string" },
+      "fixture-items": { type: "string", default: "512" },
+      "fixture-customers": { type: "string", default: "60" },
       headed: { type: "boolean", default: false },
       help: { type: "boolean", default: false },
     },
@@ -318,87 +425,146 @@ async function main() {
     return;
   }
 
+  const requestedProfiles = parseList(values.profiles);
+  const profiles = requestedProfiles.map((name) => {
+    const profile = Object.hasOwn(PROFILES, name) ? PROFILES[name] : Object.values(PROFILES).find((entry) => entry.name === name);
+    if (!profile) throw new Error(`Unknown profile ${name}`);
+    return profile;
+  });
+  const scenarios = parseList(values.scenarios);
+  const validScenarios = new Set(["page-load", "search", "scan", "repeat-scan", "inflight-scan", "keyboard", "customers", "lines", "memory", "sustained"]);
+  if (!profiles.length || new Set(profiles).size !== profiles.length) throw new Error("Expected distinct benchmark profiles");
+  if (!scenarios.length || new Set(scenarios).size !== scenarios.length || scenarios.some((name) => !validScenarios.has(name))) {
+    throw new Error("Expected distinct known benchmark scenarios");
+  }
+  if (!["standard", "off"].includes(values.trace)) throw new Error("Expected --trace standard or off");
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(values.label)) throw new Error("Expected a filesystem-safe --label");
+  const lineCounts = parseList(values["line-counts"]).map((value) => positiveInteger(value, "--line-counts"));
+  if (!lineCounts.length || new Set(lineCounts).size !== lineCounts.length) throw new Error("Expected distinct line counts");
+  const searchTerms = parseList(values["search-terms"]);
+  if (!searchTerms.length || new Set(searchTerms).size !== searchTerms.length) throw new Error("Expected distinct search terms");
+  const repeat = positiveInteger(values.repeat, "--repeat");
+  const sustainedCycles = positiveInteger(values["sustained-cycles"], "--sustained-cycles");
   const envFile = readEnvFile(path.join(repoRoot, "perf-suite/docker/.env"));
   const options = {
     baseUrl: values.url,
     user: process.env.BENCH_ADMIN_USER || "Administrator",
     password: process.env.BENCH_ADMIN_PASSWORD || process.env.ADMIN_PASSWORD || envFile.ADMIN_PASSWORD,
   };
-  if (!options.password) throw new Error("Admin password is unavailable; expected BENCH_ADMIN_PASSWORD or perf-suite/docker/.env");
+  if (!values.fixture && !options.password) throw new Error("Admin password is unavailable; expected BENCH_ADMIN_PASSWORD or perf-suite/docker/.env");
+  if (values.fixture && values["dataset-id"]) throw new Error("--dataset-id is for live targets");
+  if (!values.fixture && values["fixture-app-root"]) throw new Error("--fixture-app-root requires --fixture");
+  const configuredUrl = new URL(options.baseUrl);
+  if (configuredUrl.username || configuredUrl.password || configuredUrl.search || configuredUrl.hash) {
+    throw new Error("Benchmark URL must omit credentials, query parameters and fragments");
+  }
 
-  const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const createdAt = new Date().toISOString();
+  const timestamp = createdAt.replace(/[:.]/g, "-");
   const outputDir = path.join(repoRoot, "perf-suite/results/browser", `${timestamp}-${values.label}`);
   fs.mkdirSync(outputDir, { recursive: true });
-
-  const requestedProfiles = parseList(values.profiles);
-  const scenarios = parseList(values.scenarios);
-  const lineCounts = parseList(values["line-counts"]).map((value) => Number(value)).filter((value) => value > 0);
-  const repeat = Math.max(1, Number(values.repeat) || 1);
+  const outputFile = path.join(outputDir, "benchmark.json");
   const results = [];
-  const browser = await launchBrowser({ headless: !values.headed });
-
+  const appRoot = values["fixture-app-root"] || path.join(repoRoot, "apps/khitmee_ops/khitmee_ops");
+  let fixture;
+  let browser;
   try {
-    const browserVersion = browser.version();
-    const outputFile = path.join(outputDir, "benchmark.json");
-    const writeOutput = () => {
-      fs.writeFileSync(outputFile, `${JSON.stringify({
-        meta: {
-          label: values.label,
-          createdAt: new Date().toISOString(),
-          baseUrl: options.baseUrl,
-          browserVersion,
-          repeat,
-          profiles: requestedProfiles,
-          scenarios,
-          lineCounts,
-          gitCommit: process.env.GIT_COMMIT || null,
-        },
-        results,
-      }, null, 2)}\n`);
+    if (values.fixture) {
+      const { startCounterFixture } = await import("./lib/counter_fixture.mjs");
+      fixture = await startCounterFixture({
+        appRoot,
+        itemCount: positiveInteger(values["fixture-items"], "--fixture-items"),
+        customerCount: positiveInteger(values["fixture-customers"], "--fixture-customers"),
+      });
+      options.baseUrl = fixture.baseUrl;
+      options.user = "fixture";
+      options.password = "fixture";
+    }
+    const catalogItems = fixture?.dataset.itemCount ?? positiveInteger(values["catalog-items"], "--catalog-items");
+    if (scenarios.includes("lines") && lineCounts.reduce((sum, count) => sum + count, 0) > catalogItems) {
+      throw new Error("Invoice sizes exceed the available contiguous item codes");
+    }
+    if (scenarios.includes("sustained") && lineCounts[0] > catalogItems) throw new Error("Sustained invoice exceeds the item count");
+    browser = await launchBrowser({ headless: !values.headed });
+    const output = {
+      meta: {
+        schemaVersion: 2,
+        label: values.label,
+        createdAt,
+        target: fixture ? "browser-fixture" : "live-site",
+        baseUrl: options.baseUrl,
+        dataset: fixture?.dataset ?? values["dataset-id"] ?? null,
+        catalogItems,
+        fixtureAssetsSha256: fixture?.assetsSha256 ?? null,
+        browserVersion: browser.version(),
+        host: { platform: os.platform(), arch: os.arch(), cpu: os.cpus()[0]?.model, availableCpus: os.availableParallelism() },
+        headless: !values.headed,
+        trace: values.trace,
+        repeat,
+        profiles: profiles.map((profile) => profile.name),
+        scenarios,
+        lineCounts,
+        searchTerms,
+        sustainedCycles,
+        gitCommit: process.env.GIT_COMMIT || gitCommit(fixture ? appRoot : repoRoot),
+      },
+      complete: false,
+      results,
     };
-    const recordScenario = async (promise) => {
-      const result = await promise;
-      results.push(result);
-      writeOutput();
-      return result;
-    };
-    for (const profileName of requestedProfiles) {
-      const profile = PROFILES[profileName] || Object.values(PROFILES).find((entry) => entry.name === profileName);
-      if (!profile) throw new Error(`Unknown profile ${profileName}`);
+    const writeOutput = () => fs.writeFileSync(outputFile, `${JSON.stringify(output, null, 2)}\n`);
+
+    for (const profile of profiles) {
       for (let iteration = 1; iteration <= repeat; iteration += 1) {
         const harness = await createHarness(browser, options, profile);
         try {
           const iterationSuffix = repeat > 1 ? `-r${iteration}` : "";
+          const measure = async (name, trace, fn) => {
+            const result = await runMeasuredScenario(
+              harness, outputDir, values.label + iterationSuffix, profile, name, trace && values.trace === "standard", fn,
+            );
+            results.push({ ...result, iteration });
+            writeOutput();
+          };
           if (scenarios.includes("page-load")) {
-            await recordScenario(runMeasuredScenario(harness, outputDir, values.label + iterationSuffix, profile, "page-load", true, () => pageLoadScenario(harness)));
+            for (const temperature of ["cold", "warm"]) {
+              await measure(`page-load-${temperature}`, true, () =>
+                pageLoadScenario(harness.page, `${options.baseUrl}/khitmee_sales`, temperature === "cold"),
+              );
+            }
+            await configureCounter(harness.page);
+          } else {
+            await openCounter(harness.page, options.baseUrl);
           }
           if (scenarios.includes("search")) {
-            await recordScenario(runMeasuredScenario(harness, outputDir, values.label + iterationSuffix, profile, "search", true, () => searchScenario(harness.page)));
+            await measure("search", true, () => searchScenario(harness.page, searchTerms));
           }
           if (scenarios.includes("scan")) {
-            await recordScenario(runMeasuredScenario(harness, outputDir, values.label + iterationSuffix, profile, "scan", true, () => scanScenario(harness.page)));
+            await measure("scan", true, () => scanScenario(harness.page));
           }
           if (scenarios.includes("repeat-scan")) {
-            await recordScenario(runMeasuredScenario(harness, outputDir, values.label + iterationSuffix, profile, "repeat-scan", true, () => repeatScanScenario(harness.page)));
+            await measure("repeat-scan", true, () => repeatScanScenario(harness.page));
           }
           if (scenarios.includes("inflight-scan")) {
-            await recordScenario(runMeasuredScenario(harness, outputDir, values.label + iterationSuffix, profile, "inflight-scan", true, () => inflightScanScenario(harness.page)));
+            await measure("inflight-scan", true, () => inflightScanScenario(harness.page));
           }
           if (scenarios.includes("keyboard")) {
-            await recordScenario(runMeasuredScenario(harness, outputDir, values.label + iterationSuffix, profile, "keyboard", false, () => keyboardScenario(harness.page)));
+            await measure("keyboard", false, () => keyboardScenario(harness.page));
           }
-          if (scenarios.includes("lines") && iteration === 1) {
-            const counts = profile.name === "normal" ? lineCounts : lineCounts.filter((count) => count <= 10);
+          if (scenarios.includes("customers")) {
+            await measure("customers", false, () => customerScenario(harness.page));
+          }
+          if (scenarios.includes("lines")) {
             let itemOffset = 0;
-            for (const count of counts.length ? counts : [10]) {
-              await recordScenario(runMeasuredScenario(harness, outputDir, values.label + iterationSuffix, profile, `lines-${count}`, count >= 200, () => linesScenario(harness.page, count, itemOffset)));
+            for (const count of lineCounts) {
+              await measure(`lines-${count}`, count >= 200, () => linesScenario(harness.page, count, itemOffset));
               itemOffset += count;
             }
           }
-          if (scenarios.includes("memory") && iteration === 1) {
-            await recordScenario(runMeasuredScenario(harness, outputDir, values.label + iterationSuffix, profile, "memory", false, () =>
-              memoryScenario(harness.page, harness.cdp, outputDir, values.label + iterationSuffix, profile),
-            ));
+          if (scenarios.includes("memory")) {
+            await measure("memory", false, () => memoryScenario(harness.page, harness.cdp, outputDir, values.label + iterationSuffix, profile));
+          }
+          if (scenarios.includes("sustained")) {
+            await measure("sustained", true, () => sustainedScenario(harness.page, harness.cdp, sustainedCycles, lineCounts[0], catalogItems));
           }
         } finally {
           await clearThrottling(harness.cdp);
@@ -407,21 +573,8 @@ async function main() {
       }
     }
 
-    const output = {
-      meta: {
-        label: values.label,
-        createdAt: new Date().toISOString(),
-        baseUrl: options.baseUrl,
-        browserVersion,
-        repeat,
-        profiles: requestedProfiles,
-        scenarios,
-        lineCounts,
-        gitCommit: process.env.GIT_COMMIT || null,
-      },
-      results,
-    };
-    fs.writeFileSync(outputFile, `${JSON.stringify(output, null, 2)}\n`);
+    output.complete = true;
+    writeOutput();
     console.log(JSON.stringify({
       outputDir,
       benchmark: outputFile,
@@ -429,7 +582,7 @@ async function main() {
         scenario: result.scenario,
         profile: result.profile,
         durationMs: result.durationMs,
-        key: result.data.medianMs ?? result.data.scanMedianMs ?? result.data.buildMs ?? result.data.heapGrowthBytes ?? result.data.loadMs ?? null,
+        key: result.data.medianMs ?? result.data.scanMedianMs ?? result.data.buildMs ?? result.data.heapGrowthBytes ?? result.data.readyMs ?? result.data.latencyMs ?? result.data.loadMs ?? null,
         apiRequests: result.network.apiRequestCount,
         apiBytes: result.network.apiEncodedBytes,
         scriptDeltaMs: result.metricsDelta.ScriptDuration,
@@ -440,7 +593,11 @@ async function main() {
       })),
     }, null, 2));
   } finally {
-    await browser.close();
+    try {
+      await browser?.close();
+    } finally {
+      await fixture?.close();
+    }
   }
 }
 

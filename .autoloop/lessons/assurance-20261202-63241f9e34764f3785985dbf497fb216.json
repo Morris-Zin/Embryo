@@ -1,0 +1,45 @@
+{
+  "applies_to": [
+    "tools/autoloop/guards.py"
+  ],
+  "created_at": "2026-12-02T10:52:35Z",
+  "draft": false,
+  "evidence": "docs/verification-assurance.md#reproduced-findings",
+  "guards": [
+    {
+      "proof": {
+        "detail": "tools/autoloop/test_learning.py::GuardTests.test_canary_guard_requires_the_law_to_pass_on_the_clean_world passes (OK)",
+        "tree": "f5af4f44181a1afa9562f51ee1a429643284977b"
+      },
+      "ref": "tools/autoloop/test_learning.py::GuardTests.test_canary_guard_requires_the_law_to_pass_on_the_clean_world",
+      "status": "proven",
+      "type": "unit_test",
+      "why_not": ""
+    },
+    {
+      "proof": {
+        "detail": "tools/autoloop/test_learning.py::GuardTests.test_skipped_or_expected_to_fail_tests_do_not_prove_guards passes (OK)",
+        "tree": "f5af4f44181a1afa9562f51ee1a429643284977b"
+      },
+      "ref": "tools/autoloop/test_learning.py::GuardTests.test_skipped_or_expected_to_fail_tests_do_not_prove_guards",
+      "status": "proven",
+      "type": "unit_test",
+      "why_not": ""
+    }
+  ],
+  "id": "L-29289b46a725",
+  "invariant": "A law guard requires both a passing clean control and a semantic kill. A test guard requires an executed passing test.",
+  "kind": "review_finding",
+  "occurrences": [
+    {
+      "created_at": "2026-12-02T10:52:35Z",
+      "evidence": "docs/verification-assurance.md#reproduced-findings",
+      "run_id": "assurance-20261202"
+    }
+  ],
+  "run_id": "assurance-20261202",
+  "schema": 2,
+  "status": "guarded",
+  "summary": "A law that failed on healthy worlds and a skipped or expected-failing unit test earned proven guard status.",
+  "theme": "lesson-guard-positive-control"
+}

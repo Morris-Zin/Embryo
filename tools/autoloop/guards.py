@@ -1,8 +1,9 @@
 """Guard escalation ladder for autoloop lessons (ADR 0012 §3).
 
-A lesson is only a temporary state: each one names the strongest feasible guard
-that makes its mistake mechanically impossible to repeat, and counts as
-``guarded`` only while that guard's red proof still works.
+A lesson counts as ``guarded`` while its configured evidence checks succeed.
+Test guards check that the selected tests actually pass. Property and
+differential guards require the law to pass on its clean world and kill its
+canary.
 
 This module plans a guard type for a lesson (deterministic decision table),
 verifies recorded guards by type, and attaches guards to lesson files. It reads
@@ -150,14 +151,25 @@ def _test_command(repo: Path, ref: str) -> tuple[list[str], Path]:
         or not (path.name.startswith("test_") and path.suffix == ".py")
     ):
         raise GuardError("test ref must be '<repo test_*.py file>::<TestCase>[.<test>]' for an existing file")
-    return [sys.executable, "-B", "-m", "unittest", f"{path.stem}.{name}"], path.parent
+    script = """\
+import sys
+import unittest
+
+suite = unittest.defaultTestLoader.loadTestsFromName(sys.argv[1])
+result = unittest.TextTestRunner().run(suite)
+if not result.testsRun or result.skipped or result.expectedFailures:
+    print("selected tests must all run and pass", file=sys.stderr)
+    sys.exit(1)
+sys.exit(0 if result.wasSuccessful() else 1)
+"""
+    return [sys.executable, "-B", "-c", script, f"{path.stem}.{name}"], path.parent
 
 
 def _verify_test(repo: Path, ref: str) -> dict[str, str]:
     argv, cwd = _test_command(repo, ref)
     result = _run(argv, repo, cwd=cwd)
     tail = (result.stdout + result.stderr).strip().splitlines()[-1:] or [""]
-    if result.returncode == 0 and "Ran 0 tests" not in result.stderr:
+    if result.returncode == 0:
         return {"status": "proven", "detail": f"{ref} passes ({tail[0]})"}
     return {"status": "active", "detail": f"{ref} did not pass: {tail[0]}"}
 
@@ -177,30 +189,48 @@ def _verify_canary(repo: Path, ref: str, *, run: bool) -> dict[str, str]:
     ):
         raise GuardError("canary ref must be tools/verify/packs/<pack>/canaries/<case>.json inside the repo")
     canary = json.loads(path.read_text(encoding="utf-8"))
-    law_ids = canary.get("law_ids") or []
-    if not law_ids:
-        return {"status": "active", "detail": f"{ref} names no laws"}
+    law_ids = canary.get("law_ids") if isinstance(canary, dict) else None
+    if not isinstance(law_ids, list) or not law_ids or any(not isinstance(law, str) or not law for law in law_ids):
+        return {"status": "active", "detail": f"{ref} needs a nonempty list of law IDs"}
     if not run:
-        return {"status": "active", "detail": f"canary present for {', '.join(law_ids)}; run with --run to prove it is killed"}
+        return {"status": "active", "detail": f"use --run to check {', '.join(law_ids)} on the clean and defective worlds"}
     pack = f"verify.packs.{parts[3]}"
-    script = (
-        "import sys, json\n"
-        "from verify.kernel.registry import Registry\n"
-        "from verify.kernel.model import Tier\n"
-        "from verify.kernel.canaries import corpus_from_pack, run_canaries, CanaryCorpus\n"
-        f"pack, case_id = {pack!r}, {canary.get('case_id')!r}\n"
-        "registry = Registry(); registry.load_pack(pack)\n"
-        "corpus = CanaryCorpus(c for c in corpus_from_pack(pack).canaries() if c.case_id == case_id)\n"
-        "matrix = run_canaries(corpus, registry, tier=Tier.EDIT, seed=0)\n"
-        "print(json.dumps(sorted({state for state in matrix.values()})))\n"
-    )
-    result = _run([sys.executable, "-B", "-c", script], repo, cwd=repo / "tools")
+    script = """\
+import json
+import sys
+
+from hypothesis import Phase
+from verify.kernel.canaries import Canary, CanaryCorpus, corpus_from_pack, run_canaries
+from verify.kernel.model import KernelError, Tier
+from verify.kernel.registry import Registry
+from verify.kernel.runner import run_law
+
+pack, encoded_canary = sys.argv[1:]
+canary = Canary(**json.loads(encoded_canary))
+registry = Registry()
+registry.load_pack(pack)
+if canary not in corpus_from_pack(pack).canaries():
+    raise KernelError("referenced canary does not match the registered pack corpus")
+
+matrix = run_canaries(CanaryCorpus([canary]), registry, tier=Tier.EDIT, seed=0)
+outcomes = {}
+for law_id in canary.law_ids:
+    spec = registry.get(law_id)
+    if spec.world is None or spec.world == canary.world:
+        raise KernelError(f"law {law_id} needs a clean world distinct from the canary world")
+    control = run_law(spec, registry.world(spec.world), tier=Tier.EDIT, seed=0, phases=(Phase.generate,))
+    outcomes[law_id] = {"defective": matrix[(canary.case_id, law_id)], "control": control.outcome.value}
+print(json.dumps(outcomes, sort_keys=True))
+"""
+    result = _run([sys.executable, "-B", "-c", script, pack, json.dumps(canary)], repo, cwd=repo / "tools")
     if result.returncode != 0:
         return {"status": "active", "detail": f"canary run failed: {(result.stderr.strip().splitlines() or [''])[-1]}"}
-    states = json.loads(result.stdout.strip().splitlines()[-1])
-    if states == ["killed"]:
-        return {"status": "proven", "detail": f"{canary.get('case_id')} killed by {', '.join(law_ids)}"}
-    return {"status": "active", "detail": f"{canary.get('case_id')} not killed: {states}"}
+    outcomes = json.loads(result.stdout.strip().splitlines()[-1])
+    expected = {law_id: {"defective": "killed", "control": "pass"} for law_id in law_ids}
+    case_id = canary["case_id"]
+    if outcomes == expected:
+        return {"status": "proven", "detail": f"{', '.join(law_ids)} passed their clean worlds and killed {case_id}"}
+    return {"status": "active", "detail": f"{case_id} needs a kill and a passing control for each law: {outcomes}"}
 
 
 def _verify_model_check(repo: Path, ref: str) -> dict[str, str]:

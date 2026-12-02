@@ -41,7 +41,7 @@ not wait for or change their file.
   - `.draw(strategy) -> Any` — delegates to `draw`, and appends the JSON-able repr of the value to `.drawn` (list; use `value` if JSON-serializable else `repr(value)`).
   - `.cover(cls: str)` — marks a coverage class as **pending** for this example.
   - `.reject(reason="")` — raises `Rejected`; pending classes are discarded.
-  - `.check(condition: bool, message: str = "")` — raises `AssertionError(message)` when false; records that an assertion executed.
+  - `.check(condition: bool, message: str = "")` — accepts a Boolean and records that an assertion executed. A false condition raises a typed law violation and latches it for the runner even if the law catches it.
   - `.check_equal(actual, expected, message="")`.
   - `.commit() -> frozenset[str]` — called by the runner after the example finished without exception. Returns the pending classes **only if at least one check executed**; otherwise returns empty. Clears pending.
 - `class CoverageLedger(required: frozenset[str])`
@@ -53,7 +53,7 @@ not wait for or change their file.
 - `def run_law(spec, world_factory, *, tier, seed=0, max_examples=None, budget_s=None, fixtures=()) -> LawResult`
   - Runs fixtures first (S5 `Fixture` objects whose `law_id == spec.id`), replaying `fixture.drawn` values through a `LawContext` whose `draw` pops recorded values in order.
   - Then runs Hypothesis via `@given(st.data())` with `settings(max_examples=..., deadline=None, database=None, derandomize=False, suppress_health_check=[HealthCheck.too_slow])` and `@seed(seed)`. Each example: fresh `world_factory()` (call `reset()`), new `LawContext`, call `spec.func(ctx)`, then `ledger.record_example(ctx.commit())`. `Rejected` → `ledger.record_rejected()` and `hypothesis.reject()`.
-  - Outcomes: assertion/exception → `FAIL` with `counterexample` (≤ 10 lines: the drawn values as JSON) and `replay` (`python tools/verify replay --law <id> --seed <seed>`); `hypothesis.errors.Flaky` → `ERROR` with detail `nondeterministic`; budget exceeded → `INCONCLUSIVE`; vacuous ledger → `VACUOUS`; otherwise `PASS` with `level = spec.max_level if max_level.rank >= Level.TESTED.rank else Level.TESTED` (a test run can never award a level stronger than TESTED).
+  - Outcomes: a violated `ctx.check` or `ctx.check_equal` during generation gives `FAIL` with a counterexample (up to ten lines of drawn values as JSON) and a replay command. An unexpected execution exception, including a bare assertion raised by an adapter, gives `ERROR`. `hypothesis.errors.Flaky` also gives `ERROR` with detail `nondeterministic`. Budget exhaustion gives `INCONCLUSIVE`. A vacuous ledger gives `VACUOUS`. A successful test run can award at most `TESTED`.
   - On FAIL, also set `LawResult.detail` to the JSON of a proposed fixture (`{"law_id", "drawn"}`) so the caller can persist it via S5.
 - `def run_laws(registry, tier, *, seed=0, fixtures=(), budget_s=None, only: Sequence[str] | None = None) -> tuple[LawResult, ...]`
   - Required ids = `registry.freeze(tier)`. Produces **exactly one** result per required id in sorted order. A law whose world factory is missing yields `ERROR`. Never raises for a law failure.
@@ -66,7 +66,7 @@ not wait for or change their file.
   - else any `INCONCLUSIVE` → `INCONCLUSIVE`, `ExitCode.INCONCLUSIVE`;
   - else `PASS`, `ExitCode.PASS`. Candidate results can only add failures.
 - `def to_json(verdict) -> str` — ADR §12 schema: `{verdict, exit, tier, binding{...}, required_ids[], results[{id, outcome, level, examples, covered_classes, missing_classes, evidence_sha256, fresh, counterexample, replay}], candidate_results[...], weakened[], kernel_errors[]}`; deterministic, `sort_keys=True`, indent 2.
-- `def from_json(text) -> RunVerdict` (round-trips `to_json`).
+- `def from_json(text) -> RunVerdict` (round-trips `to_json`). Requires one terminal row per declared required law, valid coverage for passing counted rows, and a verdict and exit code consistent with the rows and kernel errors.
 - `def one_line(verdict, duration_s) -> str` — e.g. `verify: 142 laws pass (reused 131, ran 11) 38.0s`; on fail `verify: FAIL 2/142 laws (law_a, law_b) 38.0s`.
 - `def failure_text(verdict, max_lines=10) -> str` — law id, counterexample truncated to `max_lines`, replay command, for each failing law.
 - `def evidence_digest(result: LawResult) -> str` — sha256 over the canonical JSON of the result excluding `duration_s` and `evidence_sha256`.
@@ -81,7 +81,7 @@ not wait for or change their file.
 ### S6 — canaries · `kernel/canaries.py` (wave 2; depends on S1, S3)
 - `@dataclass(frozen=True) class Canary: case_id, law_ids: tuple[str, ...], world: str, description`. `world` names a defective world factory registered in the registry.
 - `class CanaryCorpus`: `add(canary)` (duplicate case_id → `KernelError`), `canaries()` sorted.
-- `def run_canaries(corpus, registry, *, tier=Tier.EDIT, seed=0) -> KillMatrix` — for each canary and each of its law ids, run the law (S3 `run_law`) against the canary's defective world. Cell = `"killed"` if outcome `FAIL`, `"survived"` if `PASS`, else the outcome value (`"inconclusive"`, `"error"`, `"vacuous"`, …).
+- `def run_canaries(corpus, registry, *, tier=Tier.EDIT, seed=0) -> KillMatrix` — for each canary and each of its law ids, run the law (S3 `run_law`) against the canary's defective world. A witnessed law violation gives `"killed"` and a pass gives `"survived"`. Execution errors and incomplete evidence retain their outcome values.
 - `KillMatrix`: mapping `(case_id, law_id) -> str`, with `.survivors()` and `to_json()/from_json()`.
 - `def assert_all_killed(matrix) -> None` — any canary with no `"killed"` cell raises `KernelError` (exit 3 path).
 
