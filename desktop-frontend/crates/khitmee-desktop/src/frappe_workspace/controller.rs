@@ -320,7 +320,37 @@ impl WorkspaceController {
     pub fn hydrate_workspace_page(client: &ErpClient, page: &mut WorkspacePage) {
         // Hydrate live number card values and shortcut counts when available.
         for card in &mut page.number_cards {
-            if card.value_text == "â€”" || card.value_text.is_empty() {
+            if let Ok(doc) = client.get_document("Number Card", &card.name) {
+                if card.function.is_empty() {
+                    card.function = doc
+                        .get("function")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                }
+                if card.document_type.is_empty() {
+                    card.document_type = doc
+                        .get("document_type")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                }
+                if card.filters_json.is_empty() {
+                    card.filters_json = doc
+                        .get("filters_json")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                }
+                if card.color.is_empty() {
+                    card.color = doc
+                        .get("color")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                }
+            }
+            if card.value_text == "â€”" || card.value_text.is_empty() || card.value_text == "—" {
                 if let Ok(live) = client.workspace_number_card_value(
                     &card.name,
                     Some(&card.document_type),
