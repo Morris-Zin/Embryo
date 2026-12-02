@@ -10,7 +10,7 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 
-from capture_pair import ROOT, executable, free_port, native_environment, require_native_slot
+from capture_pair import ROOT, executable, free_port, native_environment, pace_native_login, require_native_slot
 from idle_gateway import observe_erp_requests
 
 
@@ -83,6 +83,7 @@ def run_driver(config, timeout, env=None):
 
 
 def measure_native_startup(args):
+	pace_native_login()
 	require_native_slot()
 	output = args.out.with_suffix(".startup.json")
 	config = {
@@ -96,6 +97,7 @@ def measure_native_startup(args):
 
 
 def run(args, native_url, frames):
+	pace_native_login()
 	require_native_slot()
 	port = free_port()
 	env = native_environment() | {

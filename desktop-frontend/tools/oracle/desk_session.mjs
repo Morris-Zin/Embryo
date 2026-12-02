@@ -27,7 +27,9 @@ export async function serializeDeskReads(context, baseUrl, { fixedInvoicePage = 
           else fetchOptions.url = url.href;
         }
       }
-      const response = await route.fetch(fetchOptions);
+      const read = request.method() === 'GET' || url.pathname.endsWith('/frappe.desk.reportview.get') || report;
+      const send = () => route.fetch(fetchOptions);
+      const response = read ? await withRateLimitRetry(send) : await send();
       try { await route.fulfill({ response }); } finally { await response.dispose(); }
     });
     previous = serve.catch(() => {});

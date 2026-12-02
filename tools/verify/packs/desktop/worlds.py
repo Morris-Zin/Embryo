@@ -262,6 +262,7 @@ def _env_file_candidates() -> tuple[Path, ...]:
 
 _DEFAULT_DESK_URL = "http://127.0.0.1:18086"
 _SESSION_CACHE: dict[tuple[str, str], str | RuntimeError] = {}
+_LOGIN_SCHEDULE: tempfile.TemporaryDirectory[str] | None = None
 _FIXED_PROBE_CACHE: dict[tuple[str, str, int], dict[str, Any]] = {}
 _PAIR_CAPTURES: dict[tuple[str, Path, CaptureRequest, bool], CapturePair | str] = {}
 
@@ -345,6 +346,11 @@ def _oracle_env(*, include_session: bool = False) -> dict[str, str]:
 			key, value = line.split("=", 1)
 			env.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 		break
+	if include_session and urllib.parse.urlsplit(_desk_url(env)).hostname in {"127.0.0.1", "localhost"}:
+		global _LOGIN_SCHEDULE
+		if _LOGIN_SCHEDULE is None:
+			_LOGIN_SCHEDULE = tempfile.TemporaryDirectory(prefix="desktop-oracle-login-")
+		env["KHITMEE_VERIFY_NATIVE_LOGIN_CLOCK"] = str(Path(_LOGIN_SCHEDULE.name) / "last-native-start")
 	if include_session and not env.get("KHITMEE_VERIFY_SID"):
 		username = env.get("KHITMEE_ERP_USER") or env.get("KHITMEE_ERP_USERNAME") or env.get("ERPNEXT_USERNAME") or ""
 		password = env.get("KHITMEE_ERP_PASS") or env.get("KHITMEE_ERP_PASSWORD") or env.get("ERPNEXT_PASSWORD") or env.get("ADMIN_PASSWORD") or ""

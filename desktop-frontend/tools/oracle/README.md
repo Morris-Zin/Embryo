@@ -25,7 +25,8 @@ repaints unproven and fail the check. The idle CPU sample includes the overhead 
 
 The pack reads `KHITMEE_VERIFY_ENV_FILE` or the usual packaged `khitmee.env`
 path. The worker signs Edge in once, retries HTTP 429 with backoff, and
-passes verified browser storage to each fresh Edge context in memory. Session
+passes verified browser storage to each fresh Edge context in memory. Native
+cold profiles are paced before launch at the bench's configured login rate. Session
 cookies stay in the probe's process environment and HTTP session. Probe reports contain measurements and observed state.
 Set `KHITMEE_VERIFY_NATIVE_EXE` to an absolute path to verify a package outside
 the current checkout.
@@ -37,10 +38,11 @@ Data parity pins the first Sales Invoice page to 20 rows ordered by unique
 invoice name descending with no saved filters. The request fixtures leave
 ERPNext responses and each application's row rendering untouched. The form uses
 the calibrated invoice identity and the report uses the calibrated company and
-one-day interval. Captures wait for data and reuse the observation when
-Hypothesis replays the same example. Between runs, live edits and relative-age
-text can still change evidence. The data fixture exercises rendering and row
-order, while saved-settings behavior needs its own probe.
+one-day interval. The invoice list comparison reads each ordered row and
+retains repeated cell values. Captures wait for data and reuse the observation
+when Hypothesis replays the same example. Relative-age text can still change
+images, and live edits can change the captured values. The data fixture
+exercises rendering and row order. Saved settings need their own probe.
 
 The bench currently displays **Invalid expression set in filter account** on
 ERPNext Home. All four Home visual cells remain uncalibrated and fail closed.

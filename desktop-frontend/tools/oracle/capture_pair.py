@@ -14,6 +14,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+from bisect import bisect_right
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -78,6 +79,19 @@ def require_native_slot() -> None:
 	pipe = fr"\\.\pipe\KhitmeeDesktop.SingleInstance.{session.value}"
 	if kernel.WaitNamedPipeW(pipe, 1) or ctypes.get_last_error() != 2:  # ERROR_FILE_NOT_FOUND
 		raise RuntimeError("native verification requires the current Windows session's Khitmee instance slot")
+
+
+def pace_native_login() -> None:
+	# The local bench admits 12 logins per minute per IP with a six-request burst.
+	# Pace sequential cold profiles before starting the measured process.
+	clock = os.environ.get("KHITMEE_VERIFY_NATIVE_LOGIN_CLOCK")
+	if not clock:
+		return
+	marker = Path(clock)
+	if marker.exists():
+		last_start = float(marker.read_text(encoding="ascii"))
+		time.sleep(max(0, 5.1 - (time.monotonic() - last_start)))
+	marker.write_text(str(time.monotonic()), encoding="ascii")
 
 
 def native_environment() -> dict[str, str]:
@@ -159,10 +173,37 @@ def capture_native(route: str, width: int, height: int, theme: str, work: Path, 
 		if filters or fixed_invoice_page or invoice else nullcontext((base_url, None))
 	)
 	with gateway as (native_url, wait_for_data):
-		return _capture_native(route, width, height, theme, work, native_url, wait_for_data)
+		return _capture_native(route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page)
 
 
-def _capture_native(route, width, height, theme, work, native_url, wait_for_data):
+def _native_invoice_page_values(elements: list[dict]) -> list[str]:
+	"""Read ordered table cells, including repeats, without sampling shell labels."""
+	def position(item):
+		point = item.get("absolutePosition", {})
+		return point.get("y", 0), point.get("x", 0)
+
+	rows = sorted(
+		(item for item in elements if item.get("accessibleRole") == "ListItem" and item.get("accessibleLabel")),
+		key=position,
+	)
+	tops = [position(item)[0] for item in rows]
+	cells = [[] for _ in rows]
+	for item in elements:
+		if not any(entry.get("id") == "FrappeListView::pill-text" for entry in item.get("typeNamesAndIds", ())):
+			continue
+		y, x = position(item)
+		index = bisect_right(tops, y) - 1
+		if index >= 0 and y < tops[index] + rows[index].get("size", {}).get("height", 0):
+			cells[index].append((x, item.get("accessibleLabel", "")))
+	if not 0 < len(rows) <= 20 or any(not row for row in cells):
+		raise RuntimeError("native oracle did not expose the rendered Sales Invoice cells")
+	return [
+		json.dumps([row["accessibleLabel"], *(value for _, value in sorted(row_cells))], ensure_ascii=False, separators=(",", ":"))
+		for row, row_cells in zip(rows, cells, strict=True)
+	]
+
+
+def _capture_native(route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page):
 	work = work.resolve()
 	exe = executable()
 	port = free_port()
@@ -190,6 +231,7 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 	}), encoding="utf-8")
 	native_dir = work / "native"
 	native_dir.mkdir(parents=True, exist_ok=True)
+	pace_native_login()
 	require_native_slot()
 	started = time.perf_counter()
 	process = subprocess.Popen([str(exe)], cwd=FRONTEND, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -220,11 +262,13 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 			raise RuntimeError("native data request did not complete with the configured fixture inputs")
 		run_capture_native_mcp(port, screen, native_dir)
 		labels = []
+		elements = []
 		tree_path = native_dir / "element-tree.json"
 		if tree_path.exists():
 			try:
 				tree = json.loads(tree_path.read_text(encoding="utf-8"))
-				for element in tree.get("elements", []):
+				elements = tree.get("elements", [])
+				for element in elements:
 					value = str(element.get("accessibleValue") or element.get("accessibleLabel") or "").strip()
 					if value:
 						labels.append(value)
@@ -243,7 +287,7 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 			"title": unique[0] if unique else "",
 			"breadcrumb": [],
 			"visible_text": unique,
-			"values": unique,
+			"values": _native_invoice_page_values(elements) if fixed_invoice_page else unique,
 			"content_region": [0, 0, width, height],
 		}
 	finally:

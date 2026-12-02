@@ -51,7 +51,7 @@ async function main() {
     await assertDeskRendered(page);
     await page.screenshot({ path: screenshotPath, fullPage: false, animations: 'disabled' });
     await assertDeskRendered(page);
-    const dom = await page.evaluate(() => {
+    const dom = await page.evaluate((fixedInvoicePage) => {
       const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
       const breadcrumb = [...document.querySelectorAll('.navbar-breadcrumbs .es-breadcrumbs__item')]
         .map((element) => clean(element.innerText || element.getAttribute('aria-label'))).filter(Boolean);
@@ -70,7 +70,23 @@ async function main() {
         .filter(Boolean);
       const labels = [...document.querySelectorAll('.form-column .control-label, label.control-label')]
         .map((element) => clean(element.innerText)).filter(Boolean);
-      const values = [...new Set([...listValues, ...reportValues, ...labels, ...controlValues])].slice(0, 120);
+      const invoiceRows = () => {
+        const links = [...document.querySelectorAll(
+          '.list-row a[data-doctype="Sales Invoice"][href*="/sales-invoice/"]'
+        )];
+        const seen = new Set();
+        return links.flatMap((link) => {
+          const row = link.closest('.list-row');
+          if (seen.has(row)) return [];
+          seen.add(row);
+          const invoice = decodeURIComponent(new URL(link.href).pathname.split('/').at(-1));
+          const cells = [...row.querySelectorAll('.list-row-col')]
+            .filter((cell) => cell.getClientRects().length > 0).map((cell) => clean(cell.innerText));
+          return [JSON.stringify([invoice, ...cells])];
+        });
+      };
+      const values = fixedInvoicePage ? invoiceRows() :
+        [...new Set([...listValues, ...reportValues, ...labels, ...controlValues])].slice(0, 120);
       const visibleText = clean(document.body.innerText).split(/ (?=[A-Z0-9])/).filter(Boolean).slice(0, 120);
       return {
         title: document.title || clean(document.querySelector('h1')?.innerText),
@@ -78,7 +94,8 @@ async function main() {
         values,
         visibleText,
       };
-    });
+    }, fixedInvoicePage);
+    if (fixedInvoicePage && !dom.values.length) throw new Error('Edge did not expose the rendered Sales Invoice cells');
     const current = new URL(page.url());
     const output = {
       route: await deskRoute(page),
