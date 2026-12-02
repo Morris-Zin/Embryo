@@ -6,6 +6,7 @@ from verify.packs.desktop.worlds import (
 	FakeDataRegressionWorld,
 	FakeDesktopPairWorld,
 	FakeIdleRegressionWorld,
+	FakeNavMismatchWorld,
 	FakeNavUnsupportedWorld,
 	FakePerfRegressionWorld,
 	FakeRouteRegressionWorld,
@@ -21,6 +22,7 @@ def register(registry: Registry) -> None:
 	registry.register_world("desktop.fake.route_regression", FakeRouteRegressionWorld)
 	registry.register_world("desktop.fake.perf_regression", FakePerfRegressionWorld)
 	registry.register_world("desktop.fake.idle_regression", FakeIdleRegressionWorld)
+	registry.register_world("desktop.fake.nav_mismatch", FakeNavMismatchWorld)
 	registry.register_world("desktop.fake.nav_unsupported", FakeNavUnsupportedWorld)
 	registry.register_world("desktop.live", LiveDesktopPairWorld)
 	_laws.register(registry)

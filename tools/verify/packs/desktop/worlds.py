@@ -146,23 +146,37 @@ class FakeDesktopPairWorld:
 			"web": {"cpu_percent": 1.4, "memory_bytes": 310 * 1024 * 1024},
 		}
 
-	def observe_navigation(self) -> NavObservation:
+	def navigation_capabilities(self) -> frozenset[str]:
 		if self.defect == "nav_unsupported":
-			raise RuntimeError("native navigation automation is unavailable")
-		return NavObservation(route=self._nav_route, title="Home", breadcrumb=("Home",))
+			return frozenset({"key"})
+		return frozenset({"sidebar", "row", "breadcrumb", "back", "forward", "key"})
 
-	def perform_navigation(self, action: dict[str, Any]) -> NavObservation:
-		if self.defect == "nav_unsupported":
-			raise RuntimeError("native navigation automation is unavailable")
-		target = str(action.get("target", "/app"))
-		if action.get("op") == "back":
-			target = "/app"
+	def observe_navigation_pair(self) -> tuple[NavObservation, NavObservation]:
+		observation = NavObservation(route=self._nav_route, title="Home", breadcrumb=("Home",))
+		return observation, observation
+
+	def perform_navigation_pair(self, action: dict[str, Any]) -> tuple[NavObservation, NavObservation]:
+		if str(action.get("op", "")) not in self.navigation_capabilities():
+			raise RuntimeError(f"unsupported navigation action {action.get('op')}")
+		target = str(action.get("target", "")) or self._nav_route
+		if action.get("op") in {"back", "forward"}:
+			target = self._nav_route
+		elif action.get("op") == "key":
+			target = self._nav_route
 		self._nav_route = target
-		return NavObservation(
-			route=target,
-			title=str(action.get("title", "Home")),
-			breadcrumb=("Home", str(action.get("title", "Home"))),
-		)
+		label = str(action.get("title", "")) or (target.rsplit("/", 1)[-1].replace("-", " ").title() if target != "/app" else "Home")
+		if target == "/app":
+			crumbs = ("Home",)
+			label = "Home"
+		elif "/sales-invoice/" in target:
+			crumbs = ("Home", "Sales Invoice", target.rsplit("/", 1)[-1])
+		else:
+			crumbs = ("Home", label)
+		web = NavObservation(route=target, title=label, breadcrumb=crumbs)
+		native = web
+		if self.defect == "nav_mismatch":
+			native = NavObservation(route=target, title=f"Wrong {label}", breadcrumb=crumbs)
+		return web, native
 
 
 class FakeVisualRegressionWorld(FakeDesktopPairWorld):
@@ -188,6 +202,11 @@ class FakePerfRegressionWorld(FakeDesktopPairWorld):
 class FakeIdleRegressionWorld(FakeDesktopPairWorld):
 	def __init__(self) -> None:
 		super().__init__("idle")
+
+
+class FakeNavMismatchWorld(FakeDesktopPairWorld):
+	def __init__(self) -> None:
+		super().__init__("nav_mismatch")
 
 
 class FakeNavUnsupportedWorld(FakeDesktopPairWorld):
@@ -301,6 +320,49 @@ class LiveDesktopPairWorld:
 		except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
 			raise RuntimeError(f"desktop oracle capture output is malformed: {exc}") from exc
 		return CapturePair(web=web, native=native)
+
+	def navigation_capabilities(self) -> frozenset[str]:
+		script = ORACLE_DIR / "nav_probe.py"
+		if not script.exists():
+			return frozenset()
+		return frozenset({"sidebar", "row", "breadcrumb", "back", "forward", "key"})
+
+	def observe_navigation_pair(self) -> tuple[NavObservation, NavObservation]:
+		return self._run_nav_probe(())
+
+	def perform_navigation_pair(self, action: dict[str, Any]) -> tuple[NavObservation, NavObservation]:
+		return self._run_nav_probe((action,))
+
+	def _run_nav_probe(self, actions: tuple[dict[str, Any], ...]) -> tuple[NavObservation, NavObservation]:
+		script = ORACLE_DIR / "nav_probe.py"
+		if not script.exists():
+			raise RuntimeError(f"desktop navigation-probe glue is missing: {script}")
+		output = self.out_dir / f"nav-{len(actions)}.json"
+		command = [sys.executable, str(script), "--out", str(output)]
+		if actions:
+			action_file = self.out_dir / "nav-actions.json"
+			action_file.write_text(json.dumps(actions[-1]), encoding="utf-8")
+			command.extend(("--action-file", str(action_file)))
+		completed = subprocess.run(
+			command,
+			cwd=REPO_ROOT,
+			env=_oracle_env(),
+			stdin=subprocess.DEVNULL,
+			capture_output=True,
+			text=True,
+			timeout=90,
+			check=False,
+		)
+		if completed.returncode != 0:
+			detail = (completed.stderr or completed.stdout).strip().splitlines()
+			raise RuntimeError(f"desktop navigation probe failed: {detail[-1] if detail else 'no output'}")
+		try:
+			payload = json.loads(output.read_text(encoding="utf-8"))
+			web = NavObservation(**payload["web"])
+			native = NavObservation(**payload["native"])
+		except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+			raise RuntimeError(f"desktop navigation probe output is malformed: {exc}") from exc
+		return web, native
 
 	def idle_probe(self, seconds: int = 60) -> dict[str, object]:
 		script = ORACLE_DIR / "idle_probe.py"

@@ -17,6 +17,7 @@ from verify.kernel.runner import run_law
 from verify.packs.desktop import register
 from verify.packs.desktop.laws.data_parity import data_parity
 from verify.packs.desktop.laws.idle_quiet import idle_quiet
+from verify.packs.desktop.laws.nav_differential import nav_differential
 from verify.packs.desktop.laws.perf_budget import perf_budget
 from verify.packs.desktop.laws.visual_ssim import visual_ssim
 from verify.packs.desktop.protocol import (
@@ -31,6 +32,8 @@ from verify.packs.desktop.worlds import (
 	FakeDesktopPairWorld,
 	FakeDataRegressionWorld,
 	FakeIdleRegressionWorld,
+	FakeNavMismatchWorld,
+	FakeNavUnsupportedWorld,
 	FakePerfRegressionWorld,
 	FakeVisualRegressionWorld,
 	LiveDesktopPairWorld,
@@ -184,6 +187,39 @@ class DesktopPerfLawTests(unittest.TestCase):
 					phases=(Phase.generate,),
 				)
 				self.assertEqual(result.outcome, Outcome.FAIL)
+
+
+
+class DesktopNavigationLawTests(unittest.TestCase):
+	def test_nav_law_passes_fake_pair_and_is_vacuous_when_automation_is_missing(self):
+		registry = Registry()
+		register(registry)
+		spec = registry.get("desktop.nav_differential")
+		passed = run_law(spec, FakeDesktopPairWorld, tier=Tier.PR, max_examples=20, seed=0)
+		self.assertEqual(passed.outcome, Outcome.PASS, sorted(passed.missing_classes))
+		unsupported = run_law(
+			spec,
+			FakeNavUnsupportedWorld,
+			tier=Tier.PR,
+			max_examples=5,
+			seed=0,
+			phases=(Phase.generate,),
+		)
+		self.assertEqual(unsupported.outcome, Outcome.VACUOUS)
+		self.assertIn("nav:sidebar", unsupported.missing_classes)
+
+	def test_nav_mismatch_canary_fails(self):
+		registry = Registry()
+		register(registry)
+		result = run_law(
+			registry.get("desktop.nav_differential"),
+			FakeNavMismatchWorld,
+			tier=Tier.PR,
+			max_examples=1,
+			seed=0,
+			phases=(Phase.generate,),
+		)
+		self.assertEqual(result.outcome, Outcome.FAIL)
 
 
 if __name__ == "__main__":
