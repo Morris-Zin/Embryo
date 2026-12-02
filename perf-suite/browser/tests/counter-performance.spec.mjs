@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
@@ -17,12 +18,26 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../../..");
 const envFile = readEnvFile(path.join(repoRoot, "perf-suite/docker/.env"));
-const baseUrl = process.env.BENCH_URL || DEFAULT_BASE_URL;
-const password = process.env.BENCH_ADMIN_PASSWORD || process.env.ADMIN_PASSWORD || envFile.ADMIN_PASSWORD;
+const fixtureMode = process.env.BENCH_FIXTURE === "1";
+let baseUrl = process.env.BENCH_URL || DEFAULT_BASE_URL;
+let password = process.env.BENCH_ADMIN_PASSWORD || process.env.ADMIN_PASSWORD || envFile.ADMIN_PASSWORD;
+let fixture;
+
+test.beforeAll(async () => {
+  if (!fixtureMode) return;
+  const { startCounterFixture } = await import("../lib/counter_fixture.mjs");
+  fixture = await startCounterFixture({ appRoot: process.env.BENCH_FIXTURE_APP_ROOT });
+  baseUrl = fixture.baseUrl;
+  password = "fixture";
+});
+
+test.afterAll(async () => {
+  await fixture?.close();
+});
 
 async function openAuthenticatedCounter(page, counterPath = "/khitmee_sales") {
   test.skip(!password, "BENCH_ADMIN_PASSWORD or perf-suite/docker/.env is required");
-  await loginContext(page.context(), baseUrl, process.env.BENCH_ADMIN_USER || "Administrator", password);
+  await loginContext(page.context(), baseUrl, fixtureMode ? "fixture" : process.env.BENCH_ADMIN_USER || "Administrator", password);
   await openCounter(page, baseUrl, counterPath);
   await installProbe(page);
 }
@@ -278,6 +293,96 @@ test.describe("cashier counter performance regressions", () => {
     );
     expect(preservedRows, "incrementing quantity must not discard and recreate every row DOM node").toBe(2);
     await expect(page.locator("#total-qty")).toHaveText("3");
+  });
+
+  test("large invoice edits preserve displayed amounts and the ordered posting payload", async ({ page }) => {
+    test.skip(!fixtureMode, "The posting replay requires the read-only browser fixture");
+    await page.route("**/api/method/khitmee_ops.api.search.get_counter_context?*", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.message.background_sales_enabled = true;
+      await route.fulfill({ response, json: body });
+    });
+    await page.route("**/api/method/khitmee_ops.api.search.search_items?*", async (route) => {
+      const code = new URL(route.request().url()).searchParams.get("q");
+      const index = Number(code.slice(3)) - 1;
+      await route.fulfill({ json: { message: { items: [{
+        item_code: code,
+        item_name: code + " name",
+        stock_uom: "Nos",
+        actual_qty: 100,
+        rate: (240 + index) / 100,
+      }] } } });
+    });
+    let payload;
+    await page.route("**/api/method/khitmee_ops.api.vouchers.submit_sale", async (route) => {
+      payload = route.request().postDataJSON();
+      await route.fulfill({
+        status: 422,
+        json: { exc_type: "ValidationError", message: { error: { message: "Captured by test" } } },
+      });
+    });
+    await openAuthenticatedCounter(page);
+
+    // The replay checks browser behavior. Use real trusted events in the timing workloads.
+    const codes = Array.from({ length: 102 }, (_, index) => itemCode(index));
+    await page.evaluate(async (itemCodes) => {
+      const input = document.getElementById("item-search");
+      const lines = document.getElementById("lines-body");
+      for (const code of itemCodes) {
+        await new Promise((resolve) => {
+          const observer = new MutationObserver(() => {
+            observer.disconnect();
+            resolve();
+          });
+          observer.observe(lines, { childList: true });
+          input.value = code;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        });
+      }
+    }, codes);
+    const rows = page.locator("#lines-body tr");
+    await expect(rows).toHaveCount(102);
+    await rows.nth(0).locator("input").fill("1.25");
+    await rows.nth(0).locator("input").press("Tab");
+    await rows.nth(1).locator('button[data-action="remove"]').click();
+    await rows.nth(1).locator('button[data-action="inc"]').click();
+
+    const expected = codes.flatMap((code, index) => {
+      if (index === 1) return [];
+      const rateCents = 240 + index;
+      const qty = index === 0 ? 1.25 : index === 2 ? 2 : 1;
+      return [{ code, qty, rateCents, amountCents: qty * rateCents }];
+    });
+    const decimal = (cents) => (cents / 100).toFixed(2);
+    const totalCents = expected.reduce((sum, item) => sum + item.amountCents, 0);
+    await expect(rows.locator("strong")).toHaveText(expected.map((item) => item.code));
+    await expect(rows.nth(0).locator(".line-amount")).toHaveText("3.00");
+    await expect(rows.nth(1).locator(".line-amount")).toHaveText("4.84");
+    await expect(page.locator("#total-qty")).toHaveText("102.25");
+    await expect(page.locator("#subtotal")).toHaveText(decimal(totalCents));
+    await page.keyboard.press("F9");
+    await expect(page.locator("#status")).toContainText("Captured by test");
+    expect(payload.items).toEqual(expected.map((item) => ({
+      item_code: item.code, qty: item.qty, rate: item.rateCents / 100, uom: "Nos",
+    })));
+    expect(payload.displayed_terms).toEqual({
+      rates: expected.map((item) => decimal(item.rateCents)),
+      amounts: expected.map((item) => decimal(item.amountCents)),
+      total: decimal(totalCents),
+    });
+    const evidencePath = process.env.WEB_INVOICE_EVIDENCE;
+    if (evidencePath) {
+      const invoice = {
+        rowOrder: await rows.locator("strong").allTextContents(),
+        totalQty: await page.locator("#total-qty").textContent(),
+        subtotal: await page.locator("#subtotal").textContent(),
+        items: payload.items,
+        displayedTerms: payload.displayed_terms,
+      };
+      fs.writeFileSync(evidencePath, `${JSON.stringify({ schemaVersion: 1, invoice }, null, 2)}\n`, { flag: "wx" });
+    }
   });
 
   test("scanning ten distinct lines has a linear DOM-mutation budget", async ({ page }) => {
