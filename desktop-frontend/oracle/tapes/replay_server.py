@@ -102,7 +102,7 @@ class ReplayHandler(BaseHTTPRequestHandler):
     def handle(self):
         try:
             super().handle()
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionError):
             pass
 
     def handle_request(self):
@@ -126,7 +126,7 @@ class ReplayHandler(BaseHTTPRequestHandler):
         if body and self.command != "HEAD":
             try:
                 self.wfile.write(body)
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionError):
                 pass
 
     do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = handle_request
