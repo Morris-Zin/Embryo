@@ -4,9 +4,19 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import time
 from urllib.parse import urlencode
+
+
+COMMITTED_CORPUS = Path("desktop-frontend/oracle/tapes/corpus")
+ORACLE_VARIABLES = {
+    "erpnext": "KHITMEE_ORACLE_ERPNEXT_VERSION",
+    "frappe": "KHITMEE_ORACLE_FRAPPE_VERSION",
+    "site": "KHITMEE_ORACLE_SITE_SHA256",
+}
 
 
 def gh(*args):
@@ -26,7 +36,53 @@ def download(repo, run, name, out):
     return False
 
 
+def copy_committed_corpus(out):
+    if not (COMMITTED_CORPUS / "manifest.json").is_file():
+        return False
+    shutil.copytree(COMMITTED_CORPUS, out, dirs_exist_ok=True)
+    return True
+
+
+def oracle_variable(repo, name):
+    if os.environ.get(name):
+        return os.environ[name]
+    result = subprocess.run(
+        ["gh", "api", f"repos/{repo}/actions/variables/{name}", "--jq", ".value"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+    )
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def expected_oracle(repo):
+    values = {key: oracle_variable(repo, name) for key, name in ORACLE_VARIABLES.items()}
+    return values, [name for key, name in ORACLE_VARIABLES.items() if not values[key]]
+
+
+def corpus_digest_current(repo, out):
+    try:
+        oracle = json.loads((out / "manifest.json").read_bytes())["oracle"]
+    except (KeyError, OSError, ValueError) as error:
+        print(f"Oracle tape corpus manifest is unreadable; re-record tapes ({error}).", file=sys.stderr)
+        return False
+    expected, missing = expected_oracle(repo)
+    if missing:
+        print("Oracle tape digest variables are missing: " + ", ".join(missing), file=sys.stderr)
+        print("Configure them from the trusted oracle, or re-record tapes with a verified digest.", file=sys.stderr)
+        return False
+    if oracle != expected:
+        print(
+            "Oracle tape digest is stale: corpus has "
+            f"erpnext={oracle.get('erpnext')} frappe={oracle.get('frappe')} site={oracle.get('site')}; "
+            "re-record tapes.",
+            file=sys.stderr,
+        )
+        return False
+    return True
+
+
 def corpus(repo, out, branch):
+    if copy_committed_corpus(out):
+        return True
     runs = workflow_runs(repo, "desktop-oracle-tapes.yml", branch=branch, status="completed", per_page=30)
     for run in runs:
         if run["event"] in ("schedule", "workflow_dispatch") and run["head_repository"]["full_name"] == repo:
@@ -73,6 +129,8 @@ def main():
     try:
         found = (corpus(repo, args.out, args.default_branch) if args.kind == "corpus"
                  else desktop(repo, args.out, args.head, args.base, args.pr, args.wait))
+        if found and args.kind == "corpus" and not corpus_digest_current(repo, args.out):
+            return 4
     except subprocess.CalledProcessError as error:
         return error.returncode or 2
     return 0 if found else 3

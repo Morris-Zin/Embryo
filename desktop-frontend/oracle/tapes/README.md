@@ -58,7 +58,12 @@ For a single-step HTTP probe, use `replay_server.py --corpus DIR --scenario NAME
 ## CI and freshness
 
 PRs run the impact-selected replay. Pushes to the desktop integration branch and
-main select the whole matrix. Shared desktop code and unknown desktop paths
+main select the whole matrix. The offline gate first uses the committed corpus in
+`desktop-frontend/oracle/tapes/corpus/`; the scheduled freshness artifact is only a
+fallback. Before replay, CI compares the corpus oracle tuple with repository variables
+`KHITMEE_ORACLE_ERPNEXT_VERSION`, `KHITMEE_ORACLE_FRAPPE_VERSION`, and
+`KHITMEE_ORACLE_SITE_SHA256`. A mismatch or missing variable fails with a
+"re-record tapes" diagnostic rather than silently replaying stale evidence. Shared desktop code and unknown desktop paths
 select everything. The replay workflow reuses the Windows build for a matching
 revision when available and builds Cargo's dev profile on a cache miss.
 

@@ -20,6 +20,41 @@ SECRET_FIELD = re.compile(
     r"""(?i)((?:["']?(?:csrf[_-]?token|session[_-]?(?:id|token)|sid|pwd|password|api[_-]?(?:key|secret)|"""
     r"""(?:access|refresh)[_-]?token|client[_-]?secret|encryption[_-]?key)["']?)\s*[:=]\s*)(["'])(.*?)(\2)"""
 )
+SESSION_ARGUMENTS = {"csrftoken", "xfrappecsrftoken", "xcsrftoken", "sid", "sessionid", "sessiontoken"}
+TIMESTAMP_ARGUMENTS = {"creation", "modified", "modifiedon", "timestamp", "ts"}
+RANDOM_ARGUMENTS = {
+    "clientid", "clientvoucherid", "idempotencykey", "idempotentkey", "nonce", "requestid",
+    "transactionid", "uuid",
+}
+RANDOM_NAME = re.compile(
+    r"""(?i)(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|[0-9a-f]{24,})"""
+)
+FRAPPE_TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$")
+
+
+def compact_key(key):
+    return re.sub(r"[^a-z0-9]", "", key.lower())
+
+
+def normalize_volatile(value, key=""):
+    if isinstance(value, dict):
+        return {
+            item_key: normalize_volatile(item, item_key)
+            for item_key, item in value.items() if compact_key(item_key) not in SESSION_ARGUMENTS
+        }
+    if isinstance(value, list):
+        return [normalize_volatile(item, key) for item in value]
+    compact = compact_key(key)
+    if isinstance(value, str):
+        if compact in RANDOM_ARGUMENTS or compact.endswith(("nonce", "uuid")):
+            return "[random]" if value else value
+        if compact in {"id", "name"} and RANDOM_NAME.fullmatch(value):
+            return "[random]"
+        if (compact in TIMESTAMP_ARGUMENTS or compact.endswith("timestamp")) and FRAPPE_TIMESTAMP.match(value):
+            return "[timestamp]"
+    if isinstance(value, (int, float)) and (compact in TIMESTAMP_ARGUMENTS or compact.endswith("timestamp")):
+        return "[timestamp]"
+    return value
 
 
 def canonical_json(value):
@@ -77,13 +112,20 @@ def argument_pairs(pairs):
     return values
 
 
+def read_method(method, path):
+    # Frappe exposes read-only whitelisted methods through either transport;
+    # Desk and the native client have historically chosen different ones.
+    if method not in {"GET", "POST"} or not path.startswith("/api/method/"):
+        return method
+    leaf = path.rsplit(".", 1)[-1]
+    return "READ" if leaf.startswith(("get", "list", "search")) else method
+
+
 def request_key(method, url, body=b"", content_type="", secrets=()):
     parsed = urlsplit(url)
     path = "/".join(quote(unquote(segment), safe=":@!$&'()*+,;=-._~") for segment in parsed.path.split("/"))
     query = argument_pairs(parse_qsl(parsed.query, keep_blank_values=True))
-    cache_buster = query.get("_")
-    if isinstance(cache_buster, str) and cache_buster.isdigit():
-        query.pop("_")
+    query.pop("_", None)
     args = {}
     if body:
         if "json" in content_type:
@@ -101,11 +143,11 @@ def request_key(method, url, body=b"", content_type="", secrets=()):
     # Preserve conflicting inputs instead of choosing which value Frappe would use.
     conflict = {key: {"$query": query[key], "$body": args[key]}
                 for key in query.keys() & args.keys() if query[key] != args[key]}
-    normalized = {**query, **args, **conflict}
+    normalized = normalize_volatile({**query, **args, **conflict})
     if parsed.path.startswith("/api/method/") and normalized.get("cmd") == unquote(parsed.path[12:]):
         del normalized["cmd"]
     return redact({
-        "method": method.upper(), "path": path or "/", "args": normalized,
+        "method": read_method(method.upper(), path or "/"), "path": path or "/", "args": normalized,
     }, secrets)
 
 

@@ -1,14 +1,19 @@
+from contextlib import redirect_stderr
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
+
+import ci_artifact
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from impact import APP, select_scenarios
-from record import Traffic
+from record import LONG_ORACLE_REQUEST_MS, Traffic, optimized_png, retry_busy_request
 from replay import SCENARIO_DIRS, load_scenarios, request_diff, scenario_archetype
 from replay_server import Replay, serve
 from tape import Store, canonical_json, request_key, response_body
@@ -27,7 +32,7 @@ class NormalizationTests(unittest.TestCase):
         expected = request_key("POST", path, body, JSON)
         self.assertEqual(expected, request_key("post", path + "?" + query))
         self.assertEqual(expected, request_key("POST", path, query.rsplit("&", 1)[0].encode(), FORM))
-        self.assertNotEqual(expected, request_key("GET", path + "?" + query))
+        self.assertEqual(expected, request_key("GET", path + "?" + query))
         self.assertNotEqual(expected, request_key("POST", path, canonical_json({
             **values, "filters": [["Item", "disabled", "=", "0"]],
         }), JSON))
@@ -39,14 +44,122 @@ class NormalizationTests(unittest.TestCase):
         self.assertEqual(request_key("GET", "/a?tag=a&tag=b")["args"], {"tag": ["a", "b"]})
         self.assertNotEqual(request_key("GET", "/a?tag=a&tag=b"), request_key("GET", "/a?tag=b&tag=a"))
 
+    def test_volatile_arguments_do_not_change_request_identity(self):
+        first = canonical_json({
+            "doc": {"modified": "2026-12-02 10:00:00.123", "creation": "2026-12-02 09:00:00"},
+            "csrf_token": "first", "client_voucher_id": "db6c5a48-8f38-4d69-a392-dd32a8f86f7d",
+            "posting_date": "2026-12-02",
+        })
+        second = canonical_json({
+            "doc": {"modified": "2026-12-02 10:00:01.456", "creation": "2026-12-02 09:00:01"},
+            "csrf_token": "second", "client_voucher_id": "7f78ec37-7d8c-462d-a1bb-d9905df35d3f",
+            "posting_date": "2026-12-02",
+        })
+        key = request_key("POST", "/api/method/save?_=17000000000.9", first, JSON)
+        self.assertEqual(key, request_key("POST", "/api/method/save?_=other", second, JSON))
+        self.assertNotIn("csrf_token", key["args"])
+        self.assertEqual(key["args"]["doc"]["modified"], "[timestamp]")
+        changed = json.loads(second)
+        changed["posting_date"] = "2026-12-03"
+        self.assertNotEqual(key, request_key("POST", "/api/method/save", canonical_json(changed), JSON))
+        self.assertNotEqual(
+            request_key("POST", "/api/method/rename", canonical_json({"name": "E2E-fixed"}), JSON),
+            request_key("POST", "/api/method/rename", canonical_json({"name": "E2E-other"}), JSON),
+        )
+
+    def test_read_method_transport_is_normalized_but_writes_are_not(self):
+        args = urlencode({"doctype": "Item", "name": "E2E-1"}).encode()
+        read = "/api/method/frappe.desk.form.load.getdoc"
+        self.assertEqual(
+            request_key("GET", "http://oracle" + read, args, "application/x-www-form-urlencoded"),
+            request_key("POST", "http://oracle" + read, args, "application/x-www-form-urlencoded"),
+        )
+        write = "/api/method/frappe.desk.form.save.savedocs"
+        self.assertNotEqual(
+            request_key("GET", "http://oracle" + write, args, "application/x-www-form-urlencoded")["method"],
+            request_key("POST", "http://oracle" + write, args, "application/x-www-form-urlencoded")["method"],
+        )
+
     def test_secrets_removed_from_request_and_response(self):
         key = request_key("POST", "/api/method/login?sid=secret", b'{"pwd":"secret","usr":"a"}', JSON)
-        self.assertEqual(key["args"], {"pwd": "[redacted]", "sid": "[redacted]", "usr": "a"})
+        self.assertEqual(key["args"], {"pwd": "[redacted]", "usr": "a"})
         confidential = b'{"message":{"csrf_token":"secret","value":"literal-token","API Secret":"x"}}'
         result = json.loads(response_body(confidential, JSON, ("literal-token",)))
         self.assertEqual(set(result["message"].values()), {"[redacted]"})
         self.assertEqual(response_body(b'frappe.csrf_token = "private";', "text/html"),
                          b'frappe.csrf_token = "[redacted]";')
+
+
+class RecordingSupportTests(unittest.TestCase):
+    def test_oracle_method_fetch_allows_long_tree_aggregation(self):
+        class Response:
+            status = 200
+            headers = {}
+
+            def dispose(self):
+                pass
+
+        class Route:
+            def __init__(self):
+                self.timeouts = []
+                self.fulfilled = False
+
+            def fetch(self, timeout, max_redirects):
+                self.timeouts.append(timeout)
+                return Response()
+
+            def fulfill(self, response):
+                self.fulfilled = True
+
+            def abort(self):
+                raise AssertionError("successful response should not abort")
+
+        driver = SimpleNamespace(playwright_error=Exception, page=SimpleNamespace(is_closed=lambda: False))
+        route = Route()
+        retry_busy_request(driver, route)
+        self.assertEqual(route.timeouts, [LONG_ORACLE_REQUEST_MS])
+        self.assertGreaterEqual(route.timeouts[0], 110000)
+        self.assertTrue(route.fulfilled)
+
+    def test_oracle_method_retry_honors_retry_after(self):
+        class Response:
+            def __init__(self, status):
+                self.status = status
+                self.headers = {"retry-after": "0.01"} if status == 429 else {}
+
+            def dispose(self):
+                pass
+
+        class Route:
+            def __init__(self):
+                self.responses = [Response(429), Response(200)]
+
+            def fetch(self, timeout, max_redirects):
+                return self.responses.pop(0)
+
+            def fulfill(self, response):
+                self.fulfilled = True
+
+            def abort(self):
+                raise AssertionError("successful retry should not abort")
+
+        driver = SimpleNamespace(playwright_error=Exception, page=SimpleNamespace(is_closed=lambda: False))
+        with patch("record.time.sleep") as sleep:
+            retry_busy_request(driver, Route())
+        sleep.assert_called_once_with(0.01)
+
+    def test_png_optimizer_is_lossless_and_never_expands(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow is not installed")
+        source = BytesIO()
+        Image.new("RGB", (128, 128), (240, 240, 240)).save(source, format="PNG", compress_level=1)
+        original = source.getvalue()
+        optimized = optimized_png(original)
+        self.assertLessEqual(len(optimized), len(original))
+        with Image.open(BytesIO(optimized)) as image:
+            self.assertEqual((image.size, image.getpixel((64, 64))), ((128, 128), (240, 240, 240)))
 
 
 class ReplayTests(unittest.TestCase):
@@ -126,6 +239,42 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(row["response"]["headers"], {"content-type": JSON})
         self.assertEqual(json.loads(self.store.read("http", row["response"]["body"])),
                          {"csrf_token": "[redacted]", "message": "ok"})
+
+
+class CorpusArtifactTests(unittest.TestCase):
+    def test_committed_corpus_is_preferred_and_digest_checked(self):
+        with TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            source = root / "committed"
+            source.mkdir()
+            oracle = {"erpnext": "16.60.0", "frappe": "16.60.2", "site": "a" * 64}
+            (source / "manifest.json").write_text(json.dumps({"oracle": oracle}), encoding="utf-8")
+            out = root / "out"
+            env = {
+                "KHITMEE_ORACLE_ERPNEXT_VERSION": "16.60.0",
+                "KHITMEE_ORACLE_FRAPPE_VERSION": "16.60.2",
+                "KHITMEE_ORACLE_SITE_SHA256": "a" * 64,
+            }
+            with patch.object(ci_artifact, "COMMITTED_CORPUS", source), patch.dict("os.environ", env):
+                self.assertTrue(ci_artifact.copy_committed_corpus(out))
+                self.assertTrue((out / "manifest.json").is_file())
+                self.assertTrue(ci_artifact.corpus_digest_current("example/repo", out))
+
+    def test_stale_digest_fails_with_re_record_message(self):
+        with TemporaryDirectory() as scratch:
+            out = Path(scratch)
+            (out / "manifest.json").write_text(json.dumps({"oracle": {
+                "erpnext": "16.60.0", "frappe": "16.60.2", "site": "b" * 64,
+            }}), encoding="utf-8")
+            env = {
+                "KHITMEE_ORACLE_ERPNEXT_VERSION": "16.60.0",
+                "KHITMEE_ORACLE_FRAPPE_VERSION": "16.60.2",
+                "KHITMEE_ORACLE_SITE_SHA256": "a" * 64,
+            }
+            errors = StringIO()
+            with patch.dict("os.environ", env), redirect_stderr(errors):
+                self.assertFalse(ci_artifact.corpus_digest_current("example/repo", out))
+            self.assertIn("re-record tapes", errors.getvalue())
 
 
 class ImpactTests(unittest.TestCase):
