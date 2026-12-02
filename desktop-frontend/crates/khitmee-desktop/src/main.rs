@@ -32,7 +32,7 @@ pub use frappe_core::*;
 // Re-exported architecture hooks from `frappe_core` submodules.
 #[allow(unused_imports)]
 pub(crate) use frappe_core::{
-    append_frappe_child_table, append_frappe_tree_nodes, frappe_array_member_search,
+    append_frappe_child_table, frappe_array_member_search,
     frappe_boot_user_can, frappe_child_table_multiple_add, frappe_currency_symbol_for_field,
     frappe_custom_action_labels, frappe_depends_visible, frappe_document_indicator,
     frappe_eval_in_list, frappe_execute_list_formatter, frappe_form_js_disables_form,
@@ -1600,6 +1600,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         }
                     }
                     let document_name = state.frappe_current_document.clone();
+                    frappe_core::route_cache::invalidate_after_write(&app, &mut state, &doctype, &document_name);
                     app.set_status_text(if is_submit { "Document submitted" } else { "Document saved" }.into());
                     refresh_frappe_form(&app, &mut state, &document_name);
                     refresh_frappe_list(&app, &mut state);
@@ -1620,7 +1621,6 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut state = state.borrow_mut();
             state.frappe_active_tab = 0;
             state.frappe_current_document = name.to_string();
-            state.frappe_current_document_payload = None;
             state.frappe_form_dirty = false;
             let doctype = active_frappe_doctype(&state).to_owned();
             let mut desk_ref = desk.borrow_mut();
@@ -1718,7 +1718,6 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut state = state.borrow_mut();
             state.frappe_active_tab = 0;
             state.frappe_current_document = name.to_string();
-            state.frappe_current_document_payload = None;
             state.frappe_form_dirty = false;
             let doctype = active_frappe_doctype(&state).to_owned();
             let mut desk_ref = desk.borrow_mut();

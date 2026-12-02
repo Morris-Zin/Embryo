@@ -1419,6 +1419,7 @@ pub(crate) fn save_frappe_form(app: &AppWindow, state: &mut PilotState) {
                 show_frappe_form_error(app, action, "The server did not return the saved document.");
                 return;
             }
+            super::route_cache::invalidate_after_write(app, state, &doctype, &name);
             state.frappe_current_document = name.clone();
             if form_document_matches(&saved, &doctype, &name) {
                 state.frappe_current_document_payload = Some(saved);
@@ -1539,7 +1540,16 @@ struct LoadedForm {
     boot: Option<serde_json::Value>,
     sprites: HashMap<String, String>,
     currencies: HashMap<String, String>,
+    stale_metadata: bool,
     extras: FormExtras,
+}
+
+pub(super) fn form_is_fresh(state: &PilotState, doctype: &str, name: &str) -> bool {
+    !name.is_empty()
+        && state.frappe_current_document_payload.as_ref().is_some_and(|doc| form_document_matches(doc, doctype, name))
+        && state.desk_loads.form_loaded.as_ref().is_some_and(|(dt, doc, loaded)| {
+            dt == doctype && doc == name && loaded.elapsed() < std::time::Duration::from_secs(2)
+        })
 }
 
 pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &str) {
@@ -1577,7 +1587,7 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
             } else {
                 name
             };
-            let metadata = metadata.map(Ok).unwrap_or_else(|| client.doctype_metadata(&target))
+            let (metadata, stale_metadata) = super::route_cache::load_metadata(&client, &target, metadata)
                 .map_err(|error| format!("Could not load {target} metadata: {error}"))?;
             let meta = frappe_root_meta(&metadata, &target)
                 .ok_or_else(|| format!("Could not load {target} metadata."))?;
@@ -1595,11 +1605,11 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
             let boot = super::boot::route_boot(&client, boot);
             let sprites = super::boot::load_route_sprites(&client, boot.as_ref(), &meta, &target, &known_sprites);
             let (extras, currencies) = load_form_extras(&client, &target, &meta, &document, boot.as_ref(), &known_currencies);
-            Ok(Some(LoadedForm { name, metadata, document, boot, sprites, currencies, extras }))
+            Ok(Some(LoadedForm { name, metadata, document, boot, sprites, currencies, stale_metadata, extras }))
         },
         move |app, state, desk, result| match result {
             Ok(Some(loaded)) => {
-                let LoadedForm { name, metadata, mut document, boot, sprites, currencies, extras } = loaded;
+                let LoadedForm { name, metadata, mut document, boot, sprites, currencies, stale_metadata, extras } = loaded;
                 if state.frappe_form_dirty {
                     if let Some(edited) = state.frappe_current_document_payload.as_ref().filter(|doc| {
                         form_document_matches(doc, &doctype, &name)
@@ -1607,6 +1617,9 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
                     }) {
                         document = edited.clone();
                     }
+                }
+                if stale_metadata {
+                    super::route_cache::revalidate_metadata(app, state, doctype.clone(), metadata.clone());
                 }
                 state.frappe_metadata.insert(doctype.clone(), metadata);
                 if state.frappe_boot.is_none() {
@@ -1619,6 +1632,7 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
                     apply_router_route(app, desk.router.current(), desk.router.can_go_back(), desk.router.can_go_forward());
                 }
                 desk.active_document = name.clone();
+                state.desk_loads.form_loaded = Some((doctype.clone(), name.clone(), std::time::Instant::now()));
                 state.frappe_current_document = name;
                 state.frappe_current_document_payload = Some(document);
                 state.desk_loads.form_extras = Some(extras);
@@ -1697,12 +1711,13 @@ fn load_form_extras(
 
 pub(crate) fn repaint_frappe_form(app: &AppWindow, state: &mut PilotState) {
     let doctype = active_frappe_doctype(state).to_owned();
-    let Some(meta) = state.frappe_metadata.get(&doctype).and_then(|payload| frappe_root_meta(payload, &doctype)) else { return };
+    let Some(metadata_payload) = state.frappe_metadata.get(&doctype).cloned() else { return };
+    let Some(meta) = frappe_root_meta(&metadata_payload, &doctype) else { return };
     let Some(document) = state.frappe_current_document_payload.clone() else { return };
     let document_name = state.frappe_current_document.clone();
     let boot = state.frappe_boot.clone();
     let Some(extras) = state.desk_loads.form_extras.take() else { return };
-    apply_frappe_form(app, state, &doctype, &document_name, &meta, &document, boot, &extras);
+    apply_frappe_form(app, state, &doctype, &document_name, &metadata_payload, &meta, &document, boot, &extras);
     state.desk_loads.form_extras = Some(extras);
 }
 
@@ -1711,11 +1726,13 @@ fn apply_frappe_form(
     state: &mut PilotState,
     doctype: &str,
     document_name: &str,
+    metadata_payload: &serde_json::Value,
     meta: &serde_json::Value,
     document: &serde_json::Value,
     boot: Option<serde_json::Value>,
     extras: &FormExtras,
 ) {
+    let is_unsaved_new = document_name.is_empty();
     let form_js_hidden_fields = frappe_form_js_hidden_fields(&meta, boot.as_ref(), &document);
     let form_js_read_only_fields = frappe_form_js_read_only_fields(&meta, boot.as_ref(), &document);
     let form_js_disabled = frappe_form_js_disables_form(&meta, boot.as_ref(), &document);

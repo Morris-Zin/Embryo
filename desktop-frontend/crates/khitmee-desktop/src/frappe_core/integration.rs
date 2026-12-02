@@ -37,6 +37,12 @@ thread_local! {
 #[derive(Default)]
 pub(crate) struct DeskLoads {
     pub(super) list: RouteGeneration,
+    pub(super) list_pages: std::collections::VecDeque<super::list::CachedListPage>,
+    pub(super) list_grid: Option<super::list::ListGrid>,
+    pub(super) list_window: Option<(usize, usize)>,
+    pub(super) rendered_list: Option<super::list::ListRequest>,
+    pub(super) form_loaded: Option<(String, String, std::time::Instant)>,
+    pub(super) report_columns: std::collections::VecDeque<(Route, Vec<crate::frappe_report::GridColumnDto>)>,
     pub(super) list_route_filters: Option<Vec<serde_json::Value>>,
     pub(super) form: RouteGeneration,
     pub(super) form_extras: Option<super::form::FormExtras>,
@@ -53,6 +59,13 @@ impl DeskLoads {
     }
 }
 
+pub(super) fn with_desk_state(apply: impl FnOnce(&mut PilotState, &mut FullDeskControllers)) {
+    let context = WORKSPACE_ASYNC_CONTEXT.with(|slot| slot.borrow().clone());
+    if let Some((state, desk)) = context {
+        apply(&mut state.borrow_mut(), &mut desk.borrow_mut());
+    }
+}
+
 pub(super) fn spawn_desk_load<T: Send + 'static>(
     app: &AppWindow,
     generation: &RouteGeneration,
@@ -66,9 +79,8 @@ pub(super) fn spawn_desk_load<T: Send + 'static>(
         if !generation.is_current(token) {
             return;
         }
-        let context = WORKSPACE_ASYNC_CONTEXT.with(|slot| slot.borrow().clone());
-        if let (Some((state, desk)), Some(result)) = (context, result) {
-            apply(&app, &mut state.borrow_mut(), &mut desk.borrow_mut(), result);
+        if let Some(result) = result {
+            with_desk_state(|state, desk| apply(&app, state, desk, result));
         }
     });
 }
@@ -509,7 +521,11 @@ fn restore_route_context(
             app.set_frappe_active_view(FrappeViewMode::Report.as_str().into());
             open_report_async(app, state, desk, doctype, true);
         }
-        Route::Form { name, .. } => refresh_frappe_form(app, state, name),
+        Route::Form { doctype, name } => {
+            if !super::form::form_is_fresh(state, doctype, name) {
+                refresh_frappe_form(app, state, name);
+            }
+        }
         Route::NewForm { doctype } => {
             state.frappe_current_document = String::new();
             state.frappe_current_document_payload = Some(serde_json::json!({
@@ -554,6 +570,10 @@ fn open_report_async(
         return;
     };
     sync_report_to_ui(app, desk);
+    let route = desk.router.current().clone();
+    if let Some((_, columns)) = state.desk_loads.report_columns.iter().find(|(key, _)| key == &route) {
+        apply_report_columns(app, columns.iter().cloned());
+    }
     let mut report = desk.report.for_run();
     let name = name.to_owned();
     spawn_desk_load(app, &state.desk_loads.report, move || {
@@ -563,9 +583,18 @@ fn open_report_async(
             let _ = report.open_query_report(&client, &name);
         }
         report
-    }, |app, _, desk, mut report| {
+    }, move |app, state, desk, mut report| {
         report.state_mut().available_reports = std::mem::take(&mut desk.report.state_mut().available_reports);
         desk.report = report;
+        if let Some(result) = desk.report.state().result.as_ref() {
+            let columns = result.columns.iter().map(|col| crate::frappe_report::GridColumnDto {
+                fieldname: col.fieldname.clone(), label: col.label.clone(), numeric: col.is_numeric(), width_px: col.width,
+            }).collect();
+            let pages = &mut state.desk_loads.report_columns;
+            pages.retain(|(key, _)| key != &route);
+            if pages.len() >= 8 { pages.pop_front(); }
+            pages.push_back((route, columns));
+        }
         sync_report_to_ui(app, desk);
     });
 }
@@ -771,6 +800,7 @@ pub struct FullDeskControllers {
     pub report: ReportController,
     pub write: FrappeWriteController,
     pub views: FrappeViewsController,
+    report_window: std::cell::Cell<(usize, usize)>,
     pub active_doctype: String,
     pub active_document: String,
     login_generation: RouteGeneration,
@@ -790,6 +820,7 @@ impl FullDeskControllers {
             report: ReportController::new("MMK"),
             write: FrappeWriteController::new(),
             views: FrappeViewsController::new("Sales Invoice", today),
+            report_window: std::cell::Cell::new((0, 24)),
             active_doctype: "Sales Invoice".to_owned(),
             active_document: String::new(),
             login_generation: RouteGeneration::default(),
@@ -941,6 +972,17 @@ fn start_workspace_page_async(
     Ok(())
 }
 
+fn clear_route_cache(state: &mut PilotState) {
+    state.desk_loads.invalidate();
+    state.desk_loads = DeskLoads::default();
+    state.frappe_boot = None;
+    state.frappe_metadata.clear();
+    state.frappe_currency_symbols.clear();
+    state.frappe_icon_sprites.clear();
+    state.frappe_icon_cache.clear();
+    state.frappe_current_document_payload = None;
+}
+
 fn force_session_expired(
     app: &AppWindow,
     state: &Rc<RefCell<PilotState>>,
@@ -956,6 +998,7 @@ fn force_session_expired(
     }
     let mut state_ref = state.borrow_mut();
     state_ref.erp_client = None;
+    clear_route_cache(&mut state_ref);
     let mut desk_ref = desk.borrow_mut();
     navigate_route(app, &mut state_ref, &mut desk_ref, Route::Login);
 }
@@ -1269,19 +1312,15 @@ pub fn sync_awesomebar_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     ));
 }
 
-pub fn sync_report_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
-    let view = desk.report.project_view();
-    app.set_report_name(view.report_name.into());
-    app.set_report_type(view.report_type.into());
-    app.set_report_meta_subtitle(view.meta_subtitle.into());
-    app.set_report_is_loading(view.is_loading);
-    app.set_report_error_message(view.error_message.into());
-    app.set_report_status_message(view.status_message.into());
-    app.set_report_skip_total_row(view.skip_total_row);
-    app.set_report_sort_column_index(view.sort_column_index);
-    app.set_report_sort_ascending(view.sort_ascending);
+fn apply_report_columns(app: &AppWindow, columns: impl Iterator<Item = crate::frappe_report::GridColumnDto>) {
+    app.set_report_columns(slint_model(columns.map(|col| ReportGridColumn {
+        fieldname: col.fieldname.into(), label: col.label.into(), numeric: col.numeric, width: col.width_px,
+    }).collect()));
+}
+
+fn apply_report_filters(app: &AppWindow, filters: Vec<crate::frappe_report::FilterRowDto>) {
     app.set_report_filters(slint_model(
-        view.filters
+        filters
             .into_iter()
             .map(|f| ReportFilterItem {
                 fieldname: f.fieldname.into(),
@@ -1294,29 +1333,11 @@ pub fn sync_report_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
             })
             .collect(),
     ));
-    app.set_report_summary_cards(slint_model(
-        view.summary_cards
-            .into_iter()
-            .map(|c| ReportSummaryCard {
-                label: c.label.into(),
-                value_text: c.value_text.into(),
-                indicator: c.indicator.into(),
-            })
-            .collect(),
-    ));
-    app.set_report_columns(slint_model(
-        view.columns
-            .into_iter()
-            .map(|col| ReportGridColumn {
-                fieldname: col.fieldname.into(),
-                label: col.label.into(),
-                numeric: col.numeric,
-                width: col.width_px,
-            })
-            .collect(),
-    ));
+}
+
+fn apply_report_rows(app: &AppWindow, rows: Vec<crate::frappe_report::GridRowDto>, cells: Vec<crate::frappe_report::GridCellDto>) {
     app.set_report_rows(slint_model(
-        view.rows
+        rows
             .into_iter()
             .map(|r| ReportGridRow {
                 row_index: r.row_index,
@@ -1327,7 +1348,7 @@ pub fn sync_report_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
             .collect(),
     ));
     app.set_report_cells(slint_model(
-        view.cells
+        cells
             .into_iter()
             .map(|c| ReportGridCell {
                 row_index: c.row_index,
@@ -1342,6 +1363,34 @@ pub fn sync_report_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
             })
             .collect(),
     ));
+}
+
+pub fn sync_report_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
+    let (first, size) = desk.report_window.get();
+    let view = desk.report.project_view_window(first, size);
+    app.set_report_name(view.report_name.into());
+    app.set_report_type(view.report_type.into());
+    app.set_report_meta_subtitle(view.meta_subtitle.into());
+    app.set_report_is_loading(view.is_loading);
+    app.set_report_error_message(view.error_message.into());
+    app.set_report_status_message(view.status_message.into());
+    app.set_report_skip_total_row(view.skip_total_row);
+    app.set_report_sort_column_index(view.sort_column_index);
+    app.set_report_sort_ascending(view.sort_ascending);
+    apply_report_filters(app, view.filters);
+    app.set_report_summary_cards(slint_model(
+        view.summary_cards
+            .into_iter()
+            .map(|c| ReportSummaryCard {
+                label: c.label.into(),
+                value_text: c.value_text.into(),
+                indicator: c.indicator.into(),
+            })
+            .collect(),
+    ));
+    apply_report_columns(app, view.columns.into_iter());
+    app.set_report_row_count(view.row_count as i32);
+    apply_report_rows(app, view.rows, view.cells);
     app.set_report_total_cells(slint_model(
         view.total_cells
             .into_iter()
@@ -2236,9 +2285,10 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
             let _ = desk_ref.workspace.logout();
-            state.borrow_mut().erp_client = None;
             sync_login_to_ui(&app, &desk_ref);
             let mut state_ref = state.borrow_mut();
+            state_ref.erp_client = None;
+            clear_route_cache(&mut state_ref);
             navigate_route(&app, &mut state_ref, &mut desk_ref, Route::Login);
         }
     });
@@ -2404,6 +2454,34 @@ pub fn bind_full_desk_callbacks(
         }
     });
 
+    app.on_frappe_list_visible_rows({
+        let weak = app.as_weak();
+        let state = state.clone();
+        move |first, size| {
+            let Some(app) = weak.upgrade() else { return };
+            let Ok(mut state) = state.try_borrow_mut() else { return };
+            let window = (first.max(0) as usize, size.max(1) as usize);
+            if state.desk_loads.list_window != Some(window) {
+                state.desk_loads.list_window = Some(window);
+                super::list::sync_list_window(&app, &state);
+            }
+        }
+    });
+
+    app.on_report_visible_rows({
+        let weak = app.as_weak();
+        let desk = desk.clone();
+        move |first, size| {
+            let Some(app) = weak.upgrade() else { return };
+            let Ok(desk) = desk.try_borrow() else { return };
+            let window = (first.max(0) as usize, size.max(1) as usize);
+            if desk.report_window.replace(window) != window {
+                let (rows, cells) = desk.report.project_body_window(window.0, window.1);
+                apply_report_rows(&app, rows, cells);
+            }
+        }
+    });
+
     // --- Shard 2: Reports ---
     app.on_report_refresh_clicked({
         let app = app.as_weak();
@@ -2434,7 +2512,7 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
             desk_ref.report.clear_filters();
-            sync_report_to_ui(&app, &desk_ref);
+            apply_report_filters(&app, desk_ref.report.project_filters());
         }
     });
     app.on_report_filter_edited({
@@ -2444,7 +2522,7 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
             desk_ref.report.set_filter_value(key.as_str(), val.to_string());
-            sync_report_to_ui(&app, &desk_ref);
+            apply_report_filters(&app, desk_ref.report.project_filters());
         }
     });
     app.on_report_filter_accepted({
@@ -2457,7 +2535,6 @@ pub fn bind_full_desk_callbacks(
             let mut desk_ref = desk.borrow_mut();
             desk_ref.report.set_filter_value(key.as_str(), val.to_string());
             run_report_async(&app, &state_ref, &mut desk_ref, false);
-            sync_report_to_ui(&app, &desk_ref);
         }
     });
     app.on_report_filter_toggled({
@@ -2467,7 +2544,7 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
             desk_ref.report.toggle_filter_check(key.as_str(), checked);
-            sync_report_to_ui(&app, &desk_ref);
+            apply_report_filters(&app, desk_ref.report.project_filters());
         }
     });
     app.on_report_filter_select_clicked({
@@ -2477,7 +2554,7 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
             let _ = desk_ref.report.cycle_select_filter(key.as_str());
-            sync_report_to_ui(&app, &desk_ref);
+            apply_report_filters(&app, desk_ref.report.project_filters());
         }
     });
     app.on_report_sort_column({

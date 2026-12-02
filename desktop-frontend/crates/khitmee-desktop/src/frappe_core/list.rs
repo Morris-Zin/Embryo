@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::env;
 use std::rc::Rc;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FrappeListJsConfig {
     pub(crate) add_fields: Vec<String>,
     pub(crate) filters: Vec<(String, String, String)>,
@@ -1074,7 +1074,9 @@ pub(crate) fn sync_workspace_sidebar_active(app: &AppWindow, module: &str) {
 
 type ListDefinition = Vec<(String, String, bool, bool, f32)>;
 
-struct ListRequest {
+#[derive(Clone, PartialEq)]
+pub(super) struct ListRequest {
+    doctype: String,
     route_filters: Option<Vec<serde_json::Value>>,
     filters: HashMap<String, String>,
     limit: usize,
@@ -1082,6 +1084,7 @@ struct ListRequest {
     sort_ascending: bool,
 }
 
+#[derive(PartialEq)]
 struct LoadedList {
     definition: ListDefinition,
     list_js: FrappeListJsConfig,
@@ -1090,6 +1093,33 @@ struct LoadedList {
     link_titles: HashMap<(String, String), String>,
     base_filter_count: usize,
     total_count: Option<i64>,
+}
+
+pub(super) struct CachedListPage {
+    request: ListRequest,
+    page: std::sync::Arc<LoadedList>,
+    loaded: std::time::Instant,
+}
+
+pub(super) struct ListGrid {
+    rows: Vec<FrappeListRow>,
+    cells: Vec<FrappeListCell>,
+    columns: usize,
+}
+
+pub(super) fn sync_list_window(app: &AppWindow, state: &PilotState) {
+    let Some(grid) = state.desk_loads.list_grid.as_ref() else {
+        app.set_frappe_list_row_count(0);
+        app.set_frappe_list_rows(slint_model(Vec::new()));
+        app.set_frappe_list_cells(slint_model(Vec::new()));
+        return;
+    };
+    let (first, size) = state.desk_loads.list_window.unwrap_or((0, 24));
+    let first = first.min(grid.rows.len().saturating_sub(size));
+    let end = (first + size).min(grid.rows.len());
+    app.set_frappe_list_row_count(grid.rows.len() as i32);
+    app.set_frappe_list_rows(slint_model(grid.rows[first..end].to_vec()));
+    app.set_frappe_list_cells(slint_model(grid.cells[first * grid.columns..end * grid.columns].to_vec()));
 }
 
 enum BrowserData {
@@ -1106,11 +1136,9 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         return;
     }
     app.set_frappe_doctype_title(doctype.clone().into());
-    app.set_frappe_list_loading(true);
     app.set_frappe_list_error_message("".into());
     app.set_frappe_tree_loading(true);
     app.set_frappe_tree_error_message("".into());
-    state.frappe_list_fields.clear();
     let Some(client) = state.erp_client.clone() else {
         show_browser_error(app, "ERP login failed while loading list data.");
         return;
@@ -1120,52 +1148,94 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     let known_paths = state.frappe_icon_sprites.keys().cloned().collect::<Vec<_>>();
     let expanded = state.frappe_tree_expanded.clone();
     let request = ListRequest {
+        doctype: doctype.clone(),
         route_filters: state.desk_loads.list_route_filters.clone(),
         filters: state.frappe_filters.clone(),
         limit: state.frappe_limit,
         sort_field: state.frappe_sort_field.clone(),
         sort_ascending: state.frappe_sort_ascending,
     };
+    let cached = (screen == 5).then(|| state.desk_loads.list_pages.iter().find(|page| page.request == request)).flatten()
+        .map(|page| (page.page.clone(), page.loaded));
+    let mut shown = None;
+    if let Some((page, loaded)) = cached {
+        if let Some(meta) = metadata.as_ref().and_then(|payload| frappe_root_meta(payload, &doctype)) {
+            if !state.desk_loads.rendered_list.as_ref().is_some_and(|rendered| rendered == &request) {
+                apply_browser_chrome(app, state, &doctype, &meta, boot.as_ref());
+                apply_frappe_list(app, state, &doctype, &meta, boot.as_ref(), &page);
+            }
+            state.desk_loads.rendered_list = Some(request.clone());
+            app.set_frappe_list_loading(false);
+            if loaded.elapsed() < std::time::Duration::from_secs(2) {
+                state.desk_loads.list.bump();
+                return;
+            }
+            shown = Some(page);
+        }
+    }
+    if shown.is_none() {
+        state.desk_loads.rendered_list = None;
+        state.frappe_list_fields.clear();
+        app.set_frappe_list_loading(true);
+        state.desk_loads.list_grid = None;
+        sync_list_window(app, state);
+    }
+    let load_request = request.clone();
     let target = doctype.clone();
     super::integration::spawn_desk_load(
         app,
         &state.desk_loads.list,
         move || {
-            let metadata = metadata.map(Ok).unwrap_or_else(|| client.doctype_metadata(&target))
+            let (metadata, stale_metadata) = super::route_cache::load_metadata(&client, &target, metadata)
                 .map_err(|error| format!("Could not load {target} metadata: {error}"))?;
             let meta = frappe_root_meta(&metadata, &target)
                 .ok_or_else(|| format!("DocType metadata for {target} is incomplete."))?;
             let boot = super::boot::route_boot(&client, boot);
-            let data = if screen == 7 || (request.route_filters.is_none() && frappe_meta_is_tree_view(&metadata, &meta)) {
+            let data = if screen == 7 || (load_request.route_filters.is_none() && frappe_meta_is_tree_view(&metadata, &meta)) {
                 BrowserData::Tree(super::tree::load_frappe_tree(&client, &meta, &target, &expanded))
             } else {
-                BrowserData::List(load_frappe_list(&client, &target, &metadata, &meta, boot.as_ref(), &request)?)
+                BrowserData::List(load_frappe_list(&client, &target, &metadata, &meta, boot.as_ref(), &load_request)?)
             };
             let sprites = super::boot::load_route_sprites(&client, boot.as_ref(), &meta, &target, &known_paths);
-            Ok((metadata, meta, boot, sprites, data))
+            Ok((metadata, meta, boot, sprites, data, stale_metadata))
         },
         move |app, state, desk, result: Result<_, String>| match result {
-            Ok((metadata, meta, boot, sprites, data)) => {
+            Ok((metadata, meta, boot, sprites, data, stale_metadata)) => {
                 state.frappe_metadata.insert(doctype.clone(), metadata);
                 if state.frappe_boot.is_none() {
                     state.frappe_boot = boot;
                 }
                 state.frappe_icon_sprites.extend(sprites);
                 let boot = state.frappe_boot.clone();
-                apply_browser_chrome(app, state, &doctype, &meta, boot.as_ref());
                 match data {
                     BrowserData::Tree(tree) => {
+                        apply_browser_chrome(app, state, &doctype, &meta, boot.as_ref());
                         if desk.router.current() == &(Route::List { doctype: doctype.clone() }) {
                             desk.router.replace_current(Route::Tree { doctype });
                             apply_router_route(app, desk.router.current(), desk.router.can_go_back(), desk.router.can_go_forward());
                         }
                         super::tree::apply_frappe_tree(app, tree);
                     }
-                    BrowserData::List(list) => apply_frappe_list(app, state, &doctype, &meta, boot.as_ref(), list),
+                    BrowserData::List(list) => {
+                        let page = match shown {
+                            Some(previous) if *previous == list => previous,
+                            _ => {
+                                apply_browser_chrome(app, state, &doctype, &meta, boot.as_ref());
+                                apply_frappe_list(app, state, &doctype, &meta, boot.as_ref(), &list);
+                                std::sync::Arc::new(list)
+                            }
+                        };
+                        state.desk_loads.rendered_list = Some(request.clone());
+                        let pages = &mut state.desk_loads.list_pages;
+                        pages.retain(|item| item.request != request);
+                        if pages.len() >= 4 { pages.pop_front(); }
+                        pages.push_back(CachedListPage { request, page, loaded: std::time::Instant::now() });
+                    },
                 }
                 app.set_frappe_list_loading(false);
                 app.set_frappe_tree_loading(false);
             }
+            Err(error) if shown.is_some() => app.set_status_text(error.into()),
             Err(error) => show_browser_error(app, &error),
         },
     );
@@ -1485,7 +1555,7 @@ fn apply_frappe_list(
     doctype: &str,
     meta: &serde_json::Value,
     boot: Option<&serde_json::Value>,
-    list: LoadedList,
+    list: &LoadedList,
 ) {
     let LoadedList { definition, list_js, keys, values, link_titles, base_filter_count, total_count } = list;
     state.frappe_list_fields = definition.iter().map(|(name, ..)| name.clone()).collect();
@@ -1499,7 +1569,7 @@ fn apply_frappe_list(
         .collect::<Vec<_>>();
     let mut rows = Vec::new();
     let mut cells = Vec::new();
-    for (row_index, row_values) in values.iter().enumerate() {
+    for row_values in values.iter() {
         let Some(row_values) = row_values.as_array() else {
             continue;
         };
@@ -1522,11 +1592,12 @@ fn apply_frappe_list(
         if name.is_empty() {
             continue;
         }
+        let row_index = rows.len();
         rows.push(FrappeListRow {
             name: name.clone().into(),
-            y: 132.0 + row_index as f32 * 40.0,
+            y: row_index as f32 * 41.0,
             status: String::new().into(),
-            modified_text: frappe_relative_time_short(key_index("modified").and_then(|index| row_values.get(index)), frappe_boot_tz_offset(boot.as_ref())).into(),
+            modified_text: frappe_relative_time_short(key_index("modified").and_then(|index| row_values.get(index)), frappe_boot_tz_offset(boot)).into(),
             comment_count: key_index("_comment_count")
                 .and_then(|index| row_values.get(index))
                 .and_then(|value| value.as_i64())
@@ -1625,7 +1696,7 @@ fn apply_frappe_list(
             cells.push(cell);
         }
     }
-    let active_filter_count = base_filter_count + state.frappe_filters.values().filter(|value| !value.trim().is_empty()).count();
+    let active_filter_count = *base_filter_count + state.frappe_filters.values().filter(|value| !value.trim().is_empty()).count();
     app.set_frappe_active_filter_count(active_filter_count as i32);
     let total_count = total_count.unwrap_or(rows.len() as i64);
     let total_text = if total_count > 1000 { "1,000+".to_owned() } else { total_count.to_string() };
@@ -1693,9 +1764,9 @@ fn apply_frappe_list(
             column.width = column.width.clamp(50.0, 400.0);
         }
     }
+    state.desk_loads.list_grid = Some(ListGrid { rows, cells, columns: columns.len() });
     app.set_frappe_list_columns(slint_model(columns));
-    app.set_frappe_list_rows(slint_model(rows));
-    app.set_frappe_list_cells(slint_model(cells));
+    sync_list_window(app, state);
     app.set_frappe_filter_text(state.frappe_filter.clone().into());
     let sort_label = if state.frappe_sort_field.is_empty() {
         meta.get("sort_field")

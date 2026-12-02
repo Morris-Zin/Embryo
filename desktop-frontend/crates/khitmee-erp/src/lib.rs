@@ -27,6 +27,7 @@ pub type ErpResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 #[derive(Clone)]
 pub struct ErpClient {
     base_url: String,
+    username: String,
     client: Client,
     csrf_token: Arc<RwLock<Option<String>>>,
     sysdefaults_cache: Arc<RwLock<Option<SysDefaults>>>,
@@ -76,6 +77,7 @@ impl ErpClient {
         }
         Ok(Self {
             base_url,
+            username: username.to_owned(),
             client,
             csrf_token: Arc::new(RwLock::new(None)),
             sysdefaults_cache: Arc::new(RwLock::new(None)),
@@ -84,6 +86,10 @@ impl ErpClient {
 
     pub fn base_url(&self) -> &str {
         &self.base_url
+    }
+
+    pub fn username(&self) -> &str {
+        &self.username
     }
 
     pub fn http_client(&self) -> &Client {

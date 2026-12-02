@@ -591,6 +591,7 @@ impl ErpClient {
 
         let erp_client = Self {
             base_url: normalized_url.clone(),
+            username: username.to_owned(),
             client,
             csrf_token: Arc::new(RwLock::new(None)),
             sysdefaults_cache: Arc::new(RwLock::new(None)),

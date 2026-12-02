@@ -485,6 +485,14 @@ export component FrappeListView inherits Rectangle {
     in property <[FrappeDockItem]> dock-items;
     in property <[FrappeListColumn]> columns;
     in property <[FrappeListRow]> rows;
+    in property <int> row-count;
+    callback visible-rows(int, int);
+    property <int> window-first: max(0, floor(-list-scroll.content-y / 164px) * 4 - 4);
+    property <int> window-size: ceil(list-scroll.height / 41px) + 12;
+
+    init => { root.visible-rows(root.window-first, root.window-size); }
+    changed window-first => { root.visible-rows(root.window-first, root.window-size); }
+    changed window-size => { root.visible-rows(root.window-first, root.window-size); }
     in property <[FrappeListCell]> cells;
     in property <[FrappeFilterField]> filters;
     in-out property <string> filter-text;
@@ -899,12 +907,12 @@ export component FrappeListView inherits Rectangle {
         width: root.content-width;
         height: max(90px, root.height - root.table-top - 30px - 42px);
         content-width: max(self.width, root.natural-row-width);
-        content-height: max(self.height, root.rows.length * 41px);
+        content-height: max(self.height, root.row-count * 41px);
         interactive: true;
 
-        for row[row-index] in root.rows: Rectangle {
+        for row in root.rows: Rectangle {
             x: root.row-inset;
-            y: row-index * 41px;
+            y: row.y;
             width: root.natural-row-width;
             height: 41px;
             background: row-touch.has-hover ? FrappeTokens.muted-bg : transparent;
@@ -946,9 +954,9 @@ export component FrappeListView inherits Rectangle {
                 overflow: elide;
             }
         }
-        for row[row-index] in root.rows: Rectangle {
+        for row in root.rows: Rectangle {
             x: root.content-width - root.right-rail-width;
-            y: row-index * 41px;
+            y: row.y;
             width: root.right-rail-width;
             height: 41px;
             background: transparent;
@@ -981,7 +989,7 @@ export component FrappeListView inherits Rectangle {
         }
     }
 
-    if !root.loading && root.error-message == "" && root.rows.length == 0: Rectangle {
+    if !root.loading && root.error-message == "" && root.row-count == 0: Rectangle {
         x: 16px;
         y: root.table-top + 74px;
         width: root.content-width;
