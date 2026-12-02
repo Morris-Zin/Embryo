@@ -147,7 +147,7 @@ def request_key(method, url, body=b"", content_type="", secrets=()):
     if parsed.path.startswith("/api/method/") and normalized.get("cmd") == unquote(parsed.path[12:]):
         del normalized["cmd"]
     return redact({
-        "method": method.upper(), "path": path or "/", "args": normalized,
+        "method": read_method(method.upper(), path or "/"), "path": path or "/", "args": normalized,
     }, secrets)
 
 
