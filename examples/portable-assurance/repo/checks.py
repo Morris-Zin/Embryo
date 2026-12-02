@@ -10,6 +10,12 @@ _INTERVALS = tuple(combinations(range(-2, 3), 2))
 
 
 class ShellIntervals:
+    def reset(self):
+        pass
+
+    def snapshot(self):
+        return ()
+
     def overlaps(self, left, right):
         result = subprocess.run(
             ["sh", "src/overlap.sh", *map(str, (*left, *right))],
@@ -20,7 +26,7 @@ class ShellIntervals:
         return result == "overlap"
 
 
-class ClosedBoundary:
+class ClosedBoundary(ShellIntervals):
     def overlaps(self, left, right):
         return left[0] < right[1] and right[0] <= left[1]
 
