@@ -2,7 +2,6 @@ pub mod calendar;
 pub mod dashboard;
 pub mod kanban;
 mod pdf_raster;
-pub mod print_layout;
 pub mod print_preview;
 pub mod windows_print;
 
@@ -18,7 +17,6 @@ pub use dashboard::{
     ChartCardViewModel, ChartPointViewModel, DashboardViewState, NumberCardViewModel,
 };
 pub use kanban::{KanbanCardViewModel, KanbanColumnViewModel, KanbanViewState};
-pub use print_layout::PrintBlockViewModel;
 pub use print_preview::PrintPreviewState;
 pub use windows_print::{
     build_windows_print_command, default_export_dir, default_pdf_filename, list_windows_printers,
@@ -120,10 +118,7 @@ impl FrappeViewsController {
                 ..KanbanViewState::default()
             },
             calendar: CalendarViewState::new(doctype, today),
-            print_preview: PrintPreviewState {
-                loading: true,
-                ..PrintPreviewState::new(doctype, "")
-            },
+            print_preview: PrintPreviewState::new(doctype, ""),
         }
     }
 
@@ -192,8 +187,10 @@ impl FrappeViewsController {
         // Keep a requested format: the route sets it just before opening, and the
         // web keeps the selection while the DocType still offers it.
         let requested = std::mem::take(&mut self.print_preview.active_print_format);
+        let user_language = std::mem::take(&mut self.print_preview.user_language);
         self.print_preview = PrintPreviewState::new(doctype, document_name);
         self.print_preview.active_print_format = requested;
+        self.print_preview.user_language = user_language;
         if let Some(client) = client {
             self.print_preview.load_from_erp(client)?;
         }

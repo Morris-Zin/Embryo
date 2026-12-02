@@ -1,33 +1,43 @@
 //! Print view (`/app/print/<doctype>/<name>`), see `ORACLE.md` section 4.
 
+use super::pdf_raster::{render_page, DEFAULT_ZOOM, MAX_ZOOM, MIN_ZOOM};
 use crate::frappe_views::tidy_error;
-use crate::frappe_views::print_layout::{parse_print_html_to_blocks, PrintBlockViewModel};
 use crate::frappe_views::windows_print::{
-    default_export_dir, default_pdf_filename, print_pdf_windows, save_pdf_to_path,
-    PrintDispatchOutcome,
+    default_export_dir, default_pdf_filename, open_pdf_windows, print_pdf_windows,
+    save_pdf_to_path, PrintDispatchOutcome,
 };
 use khitmee_erp::views::{retry_when_busy, LetterHeadInfo, PrintFormatInfo};
+use khitmee_erp::write_path::LinkSearchOption;
 use khitmee_erp::ErpClient;
 use serde_json::{json, Value};
+use slint::{Rgba8Pixel, SharedPixelBuffer};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub const STANDARD: &str = "Standard";
 pub const NO_LETTERHEAD: &str = "No Letterhead";
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct PrintPreviewState {
     pub doctype: String,
     pub document_name: String,
     pub print_formats: Vec<PrintFormatInfo>,
     /// Empty until a format is chosen: the DocType's default then applies.
     pub active_print_format: String,
-    pub include_letterhead: bool,
     pub letterheads: Vec<LetterHeadInfo>,
     pub active_letterhead: String,
     /// Page breadcrumb, e.g. `Sales Invoice / Khit Customer 0006 / Print`.
     pub breadcrumb: String,
     pub language: String,
-    pub preview_blocks: Vec<PrintBlockViewModel>,
+    pub user_language: String,
+    document_language: String,
+    pub languages: Vec<LinkSearchOption>,
+    pdf: Option<Arc<Vec<u8>>>,
+    pub page: Option<SharedPixelBuffer<Rgba8Pixel>>,
+    pub page_index: usize,
+    pub page_count: usize,
+    pub zoom: u16,
+    initialized: bool,
     pub last_saved_pdf: Option<PathBuf>,
     pub status_message: String,
     pub status_is_error: bool,
@@ -101,7 +111,7 @@ impl PrintPreviewState {
         Self {
             doctype: doctype.to_owned(),
             document_name: document_name.to_owned(),
-            include_letterhead: true,
+            zoom: DEFAULT_ZOOM,
             breadcrumb: format!("{doctype} / Print"),
             ..Self::default()
         }
@@ -127,9 +137,7 @@ impl PrintPreviewState {
             }
         }
         let document = retry_when_busy(|| client.get_document(&self.doctype, &self.document_name))
-            .map_err(|err| {
-                self.fail(format!("Could not open {}: {err}", self.document_name))
-            })?;
+            .map_err(|err| self.fail(format!("Could not open {}: {err}", self.document_name)))?;
         let metadata = retry_when_busy(|| client.doctype_metadata(&self.doctype))
             .map_err(|err| self.fail(format!("Could not load {}: {err}", self.doctype)))?;
         let meta = metadata
@@ -157,23 +165,50 @@ impl PrintPreviewState {
         }
 
         let mut letterheads = retry_when_busy(|| client.list_letter_heads()).unwrap_or_default();
-        self.active_letterhead =
-            default_letterhead(&letterheads, text(&document, "letter_head"));
+        self.active_letterhead = default_letterhead(&letterheads, text(&document, "letter_head"));
         letterheads.push(LetterHeadInfo {
             name: NO_LETTERHEAD.to_owned(),
             is_default: false,
         });
         self.letterheads = letterheads;
 
+        self.document_language = text(&document, "language").to_owned();
+        self.languages = retry_when_busy(|| client.search_link("Language", "", None, None, 100))
+            .unwrap_or_default();
+        self.set_default_language();
+        self.initialized = true;
+        self.refresh_preview(client)
+    }
+
+    fn set_default_language(&mut self) {
         let format_language = self
             .format_info()
-            .and_then(|format| format.default_print_language.clone())
+            .and_then(|format| format.default_print_language.as_deref())
             .unwrap_or_default();
-        self.language = [text(&document, "language"), format_language.as_str()]
-            .into_iter()
-            .find(|language| !language.is_empty())
-            .unwrap_or("en")
-            .to_owned();
+        self.language = [
+            self.document_language.as_str(),
+            format_language,
+            self.user_language.as_str(),
+        ]
+        .into_iter()
+        .find(|language| !language.is_empty())
+        .unwrap_or("en")
+        .to_owned();
+        if !self
+            .languages
+            .iter()
+            .any(|language| language.value == self.language)
+        {
+            self.languages.push(LinkSearchOption {
+                value: self.language.clone(),
+                description: String::new(),
+            });
+        }
+    }
+
+    pub fn select_format(&mut self, format: String, client: &ErpClient) -> Result<(), String> {
+        self.active_print_format = format;
+        self.set_default_language();
         self.refresh_preview(client)
     }
 
@@ -189,23 +224,18 @@ impl PrintPreviewState {
 
     fn letterhead(&self) -> Option<&str> {
         Some(self.active_letterhead.as_str())
-            .filter(|name| self.include_letterhead && !name.is_empty() && *name != NO_LETTERHEAD)
+            .filter(|name| !name.is_empty() && *name != NO_LETTERHEAD)
     }
 
-    /// Re-renders with the calls the web uses: `/printpreview` for builder
-    /// formats, `get_html_and_style` for the others.
-    pub fn refresh_preview(&mut self, client: &ErpClient) -> Result<(), String> {
-        if self.document_name.is_empty() {
-            return self.load_from_erp(client);
-        }
+    fn fetch_pdf(&self, client: &ErpClient) -> Result<Arc<Vec<u8>>, String> {
         let format = if self.active_print_format.is_empty() {
             STANDARD
         } else {
-            self.active_print_format.as_str()
+            &self.active_print_format
         };
-        let html = retry_when_busy(|| {
+        let pdf = retry_when_busy(|| {
             if self.uses_generator() {
-                client.get_print_preview_page(
+                client.download_builder_pdf(
                     &self.doctype,
                     &self.document_name,
                     format,
@@ -213,44 +243,65 @@ impl PrintPreviewState {
                     self.letterhead().unwrap_or(NO_LETTERHEAD),
                 )
             } else {
-                client
-                    .get_print_html_and_style(
-                        &self.doctype,
-                        &self.document_name,
-                        Some(format),
-                        self.letterhead().is_none(),
-                        self.letterhead(),
-                    )
-                    .map(|rendered| rendered.html)
+                client.download_print_pdf(
+                    &self.doctype,
+                    &self.document_name,
+                    Some(format),
+                    self.letterhead().is_none(),
+                    self.letterhead(),
+                    &self.language,
+                )
             }
-        });
-        self.loading = false;
-        match html {
-            Ok(html) => {
-                let mut rows = parse_print_html_to_blocks(&html);
-                if rows.is_empty() {
-                    rows.push(PrintBlockViewModel::new("paragraph", "No Preview Available"));
-                }
-                self.set_page(rows);
-                self.status_is_error = false;
-                self.status_message.clear();
-                Ok(())
-            }
-            Err(err) => {
-                self.set_page(Vec::new());
-                Err(self.fail(format!("Print preview failed: {err}")))
-            }
+        })
+        .map_err(|err| err.to_string())?;
+        if !pdf.starts_with(b"%PDF-") {
+            return Err("ERPNext did not return a PDF".to_owned());
         }
+        Ok(Arc::new(pdf))
     }
 
-    /// The page rows, preceded by the breadcrumb row the view's header reads.
-    fn set_page(&mut self, rows: Vec<PrintBlockViewModel>) {
-        self.preview_blocks = std::iter::once(PrintBlockViewModel::new(
-            "title",
-            self.breadcrumb.clone(),
-        ))
-        .chain(rows)
-        .collect();
+    pub fn discard_pdf(&mut self) {
+        self.pdf = None;
+        self.page = None;
+        self.page_index = 0;
+        self.page_count = 0;
+    }
+
+    pub fn has_pdf(&self) -> bool {
+        self.pdf.is_some()
+    }
+
+    pub fn refresh_preview(&mut self, client: &ErpClient) -> Result<(), String> {
+        if !self.initialized {
+            return self.load_from_erp(client);
+        }
+        self.discard_pdf();
+        self.pdf = Some(
+            self.fetch_pdf(client)
+                .map_err(|err| self.fail(format!("Print preview failed: {err}")))?,
+        );
+        self.show_page(0, self.zoom)
+    }
+
+    /// Called on an ERP worker for both initial display and page/zoom changes.
+    pub fn show_page(&mut self, index: usize, zoom: u16) -> Result<(), String> {
+        let Some(pdf) = self.pdf.clone() else {
+            return Ok(());
+        };
+        let zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+        let (count, pixels) = render_page(pdf, index, zoom).map_err(|err| self.fail(err))?;
+        self.page = Some(SharedPixelBuffer::clone_from_slice(
+            pixels.data_as_u8_slice(),
+            u32::from(pixels.width()),
+            u32::from(pixels.height()),
+        ));
+        self.page_count = count;
+        self.page_index = index;
+        self.zoom = zoom;
+        self.loading = false;
+        self.status_is_error = false;
+        self.status_message.clear();
+        Ok(())
     }
 
     pub fn save_pdf_to(
@@ -258,34 +309,10 @@ impl PrintPreviewState {
         client: &ErpClient,
         target_path: Option<&Path>,
     ) -> Result<PathBuf, String> {
-        let pdf = retry_when_busy(|| {
-            if self.uses_generator() {
-                client.download_builder_pdf(
-                    &self.doctype,
-                    &self.document_name,
-                    &self.active_print_format,
-                    &self.language,
-                    self.letterhead().unwrap_or(NO_LETTERHEAD),
-                )
-            } else {
-                client.download_print_pdf(
-                    &self.doctype,
-                    &self.document_name,
-                    Some(self.active_print_format.as_str()),
-                    self.letterhead().is_none(),
-                    self.letterhead(),
-                )
-            }
-        })
-        .map_err(|err| {
-            let message = err.to_string();
-            self.fail(if message.starts_with("PDF download") {
-                message
-            } else {
-                format!("PDF download failed: {message}")
-            })
-        })?;
-
+        let pdf = match &self.pdf {
+            Some(pdf) => Arc::clone(pdf),
+            None => self.fetch_pdf(client).map_err(|err| self.fail(err))?,
+        };
         let output = target_path.map(Path::to_path_buf).unwrap_or_else(|| {
             default_export_dir().join(default_pdf_filename(&self.doctype, &self.document_name))
         });
@@ -302,7 +329,16 @@ impl PrintPreviewState {
         printer_name: Option<&str>,
     ) -> Result<PrintDispatchOutcome, String> {
         let pdf = self.save_pdf_to(client, None)?;
-        let outcome = print_pdf_windows(&pdf, printer_name).map_err(|err| self.fail(err))?;
+        let outcome = if let Some(printer) = printer_name {
+            print_pdf_windows(&pdf, Some(printer)).map_err(|err| self.fail(err))?
+        } else {
+            open_pdf_windows(&pdf).map_err(|err| self.fail(err))?;
+            PrintDispatchOutcome {
+                summary: format!("Opened {} for printing", pdf.display()),
+                pdf_path: pdf,
+                printer_name: None,
+            }
+        };
         self.status_is_error = false;
         self.status_message = outcome.summary.clone();
         Ok(outcome)
@@ -366,7 +402,5 @@ mod tests {
         let mut state = PrintPreviewState::new("Sales Invoice", "SI-1");
         state.active_letterhead = NO_LETTERHEAD.to_owned();
         assert_eq!(state.letterhead(), None);
-        state.set_page(Vec::new());
-        assert_eq!(state.preview_blocks[0].text, "Sales Invoice / Print");
     }
 }
