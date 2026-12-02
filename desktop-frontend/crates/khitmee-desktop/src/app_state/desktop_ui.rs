@@ -3,12 +3,14 @@ use std::rc::Rc;
 
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, SharedString};
+use khitmee_erp::{workspace::SessionInfo, ErpClient};
+use crate::frappe_core::integration::AuthenticatedSession;
 
 use crate::{AppWindow, FullDeskControllers};
 
 use super::{
-    decide_after_validation, delete_stored_session, validate_sid, KeyringSessionStore,
-    PostValidationDecision, StoredSession,
+    decide_after_validation, decide_startup_auth, load_stored_session, validate_sid, EnvAuthConfig,
+    KeyringSessionStore, PostValidationDecision, StartupAuthDecision,
 };
 
 slint::slint! {
@@ -27,16 +29,17 @@ pub(crate) fn focus(window: &slint::Window) {
 
 pub(crate) fn create_splash(
     app: &AppWindow,
-    session: StoredSession,
+    env_auth: EnvAuthConfig,
     redirect_to: String,
 ) -> Result<StartupSplash, slint::PlatformError> {
     let splash = StartupSplash::new()?;
-    splash.set_server(session.server_url.clone().into());
+    splash.set_server(app.get_login_server_url());
+    splash.global::<Theme>().set_dark(app.global::<crate::Theme>().get_dark());
     let weak_app = app.as_weak();
     let weak_splash = splash.as_weak();
     splash.on_retry(move || {
         if let (Some(app), Some(splash)) = (weak_app.upgrade(), weak_splash.upgrade()) {
-            check_saved_session(&app, &splash, session.clone(), redirect_to.clone());
+            check_saved_session(&app, &splash, env_auth.clone(), redirect_to.clone());
         }
     });
     let weak_app = app.as_weak();
@@ -52,7 +55,7 @@ pub(crate) fn create_splash(
 fn check_saved_session(
     app: &AppWindow,
     splash: &StartupSplash,
-    session: StoredSession,
+    env_auth: EnvAuthConfig,
     redirect_to: String,
 ) {
     splash.set_connection_error("".into());
@@ -60,31 +63,78 @@ fn check_saved_session(
     crate::runtime::spawn_erp(
         app.as_weak(),
         move || {
+            let stored = load_stored_session(&KeyringSessionStore::new()).unwrap_or_else(|error| {
+                eprintln!("khitmee-desktop: {error}");
+                None
+            });
+            let StartupAuthDecision::ValidateStoredSession { session } =
+                decide_startup_auth(&env_auth, stored, &redirect_to)
+            else {
+                return SavedSessionOutcome::SignIn;
+            };
             let validation = super::session::validation_from_result(validate_sid(
                 &session.server_url,
                 &session.sid,
             ));
-            decide_after_validation(validation, &session, &redirect_to)
-        },
-        move |app, decision| {
-            let Some(splash) = splash.upgrade() else {
-                return;
-            };
+            let decision = decide_after_validation(validation, &session, &redirect_to);
             match decision {
                 PostValidationDecision::ShowOfflineRetry { message, .. } => {
-                    splash.set_connection_error(message.into());
+                    SavedSessionOutcome::Offline(session.server_url, session.username, message)
                 }
                 PostValidationDecision::ShowLoginPrefilled { .. } => {
+                    SavedSessionOutcome::Expired(session.server_url, session.username)
+                }
+                PostValidationDecision::OpenRestoredRoute { user, .. } => {
+                    match ErpClient::from_session_sid(&session.server_url, &session.sid) {
+                        Ok(client) => {
+                            let info = SessionInfo {
+                                user,
+                                base_url: session.server_url,
+                                full_name: session.full_name,
+                                authenticated: true,
+                            };
+                            SavedSessionOutcome::Authenticated(AuthenticatedSession::load(client, info))
+                        }
+                        Err(error) => SavedSessionOutcome::Offline(
+                            session.server_url, session.username, error.to_string(),
+                        ),
+                    }
+                }
+            }
+        },
+        move |app, outcome| {
+            let Some(splash) = splash.upgrade().filter(|splash| splash.window().is_visible()) else {
+                return;
+            };
+            match outcome {
+                SavedSessionOutcome::Offline(server, user, message) => {
+                    splash.set_server(server.clone().into());
+                    app.set_login_server_url(server.into());
+                    app.set_login_username(user.into());
+                    splash.set_connection_error(message.into());
+                }
+                SavedSessionOutcome::Expired(server, user) => {
+                    app.set_login_server_url(server.into());
+                    app.set_login_username(user.into());
                     show_sign_in(&app, &splash, "Session expired. Sign in again.");
                 }
-                // ErpClient currently only constructs authenticated clients from
-                // a password login. The session adapter needs a cookie constructor.
-                PostValidationDecision::OpenRestoredRoute { .. } => {
-                    show_sign_in(&app, &splash, "Sign in to continue.");
+                SavedSessionOutcome::SignIn => show_sign_in(&app, &splash, ""),
+                SavedSessionOutcome::Authenticated(authenticated) => {
+                    crate::frappe_core::integration::attach_restored_session(&app, authenticated);
+                    if app.show().is_ok() {
+                        let _ = splash.hide();
+                    }
                 }
             }
         },
     );
+}
+
+enum SavedSessionOutcome {
+    SignIn,
+    Offline(String, String, String),
+    Expired(String, String),
+    Authenticated(AuthenticatedSession),
 }
 
 fn show_sign_in(app: &AppWindow, splash: &StartupSplash, message: &str) {
@@ -144,10 +194,6 @@ pub(crate) fn show_settings(
     let weak_settings = settings.as_weak();
     settings.on_sign_out(move || {
         if let (Some(app), Some(settings)) = (weak_app.upgrade(), weak_settings.upgrade()) {
-            if let Err(error) = delete_stored_session(&KeyringSessionStore::new()) {
-                settings.set_sign_out_error(error.into());
-                return;
-            }
             app.invoke_workspace_logout_clicked();
             let _ = settings.hide();
         }
