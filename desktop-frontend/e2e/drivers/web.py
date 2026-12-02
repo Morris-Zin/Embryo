@@ -1,22 +1,35 @@
 """Drive stock ERPNext Desk in Microsoft Edge through Playwright."""
 
+import json
 import re
 import time
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
-from drivers import ActionError
+from drivers import ActionError, canonical_route
 
 
 def desk_route(url):
-    path = unquote(urlsplit(url).path).rstrip("/")
-    parts = path.split("/")[1:]
-    if parts and parts[0] == "desk":
-        parts[0] = "app"
-        if parts[1:3] == ["stock", "item"]:
-            parts.pop(1)
-        if parts[1:] == ["selling", "home"]:
-            parts.pop()
-    return "/" + "/".join(parts)
+    return canonical_route(url)
+
+
+def argument_shape(value):
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, float):
+        return "float"
+    if isinstance(value, list):
+        return "array"
+    if isinstance(value, dict):
+        return "object"
+    return "string"
+
+
+def values_shape(values):
+    return {key: argument_shape(value) for key, value in values.items()}
 
 
 class WebDriver:
@@ -49,6 +62,8 @@ class WebDriver:
                 raise ActionError(f"Desk login returned HTTP {response.status}")
             self.page = session.new_page()
             self.page.set_default_timeout(7000)
+            self.rpc_log = []
+            self.page.on("request", self.record_request)
             self.page.route(credentials.url + "/api/method/**", self.retry_busy_request)
         except BaseException:
             self.close()
@@ -82,6 +97,64 @@ class WebDriver:
             response.dispose()
             time.sleep(0.16 * (attempt + 1))
 
+    def record_request(self, request):
+        parsed = urlsplit(request.url)
+        if not parsed.path.startswith("/api/"):
+            return
+
+        def typed(value):
+            try:
+                return json.loads(value)
+            except (TypeError, ValueError):
+                return value
+
+        query = values_shape({key: typed(value) for key, value in parse_qsl(parsed.query, keep_blank_values=True)})
+        form = {}
+        body = request.post_data
+        if body:
+            content_type = request.headers.get("content-type", "")
+            try:
+                if "json" in content_type:
+                    data = json.loads(body)
+                    form = values_shape(data if isinstance(data, dict) else {"body": data})
+                else:
+                    form = values_shape({key: typed(value) for key, value in parse_qsl(body, keep_blank_values=True)})
+            except (TypeError, ValueError):
+                form = {"body": "string"}
+        self.rpc_log.append({"method": request.method, "path": parsed.path, "query": query, "form": form})
+        del self.rpc_log[:-500]
+
+    def rpc_calls(self):
+        return list(self.rpc_log)
+
+    def dom_snapshot(self):
+        return self.page.evaluate(
+            """() => {
+                const visible = (element) => Boolean(element.offsetWidth || element.offsetHeight || element.getClientRects().length);
+                const count = (selector) => [...document.querySelectorAll(selector)].filter(visible).length;
+                return {
+                    buttons: count('button, [role="button"]'),
+                    dialogs: count('.modal.show, .modal.in, [role="dialog"]'),
+                    menu_items: count('.dropdown-menu li, .dropdown-item'),
+                    tree_nodes: count('.tree-node'),
+                    rows: count('.list-row-container'),
+                    grid_rows: count('.grid-row'),
+                };
+            }"""
+        )
+
+    def dialog_fields(self):
+        return self.page.evaluate(
+            """() => [...document.querySelectorAll('.modal.show, .modal.in, [role="dialog"]')]
+                .filter((dialog) => Boolean(dialog.offsetWidth || dialog.offsetHeight || dialog.getClientRects().length))
+                .map((dialog) => ({
+                    title: dialog.querySelector('.modal-title, [role="heading"]')?.textContent?.trim() || '',
+                    fields: [...dialog.querySelectorAll('.frappe-control[data-fieldname]')].map((control) => [
+                        control.dataset.fieldname, control.dataset.fieldtype || '',
+                    ]),
+                }))"""
+        )
+
     def open_route(self, route):
         if route == "/app/item" or route.startswith("/app/item/"):
             route = "/desk/stock" + route.removeprefix("/app")
@@ -104,13 +177,14 @@ class WebDriver:
     def click_breadcrumb(self, index):
         self.page.locator(".page-head:visible a.es-breadcrumbs__item, #navbar-breadcrumbs a:visible").nth(index).click()
 
-    def open_list_row(self, index, name=None):
-        rows = self.page.locator(".list-row-container:visible a[data-doctype='Item']")
+    def open_list_row(self, index=0, name=None):
+        rows = self.page.locator(".list-row-container:visible a[data-doctype]")
         target = rows.nth(index) if name is None else self.page.locator(
             f'.list-row-container:visible a[data-name="{name}"]'
         ).first
-        if target.get_attribute("data-name") != self.fixture["document"]:
-            raise ActionError("List interaction requires the disposable Item")
+        fixtures = {self.fixture.get("document"), *self.fixture.get("fixtures", {}).values()}
+        if target.get_attribute("data-name") not in fixtures:
+            raise ActionError("List interaction requires a disposable fixture document")
         target.click()
 
     def set_field(self, field, value):
@@ -126,6 +200,51 @@ class WebDriver:
         editor.press("Control+a")
         self.page.keyboard.insert_text(value)
         editor.press("Tab")
+
+    def field_editor(self, field):
+        control = self.page.locator(f'.frappe-control[data-fieldname="{field}"]').first
+        control.wait_for(state="attached")
+        return control.locator('[contenteditable="true"], textarea, input:not([type="hidden"]), select').first
+
+    def focus_field(self, field):
+        self.field_editor(field).click()
+
+    def set_filter(self, field, value):
+        editor = self.field_editor(field)
+        editor.click()
+        editor.press("Control+a")
+        self.page.keyboard.insert_text(str(value))
+        editor.press("Enter")
+
+    def add_filter(self, field, value):
+        add = self.page.get_by_role("button", name=re.compile(r"^Add Filter$", re.I)).first
+        if add.count():
+            add.click()
+        self.set_filter(field, value)
+
+    def toggle_sort(self, field):
+        column = self.page.locator(f'.list-head [data-fieldname="{field}"], .list-head .list-row-col:has-text("{field}")').first
+        if column.count():
+            column.click()
+            return
+        self.page.locator(".list-head").get_by_text(field, exact=True).first.click()
+
+    def load_more(self):
+        self.page.get_by_role("button", name=re.compile(r"Load More", re.I)).first.click()
+
+    def set_page_size(self, size):
+        paging = self.page.locator(".list-paging-area:visible, .report-paging-area:visible").first
+        paging.locator("button").first.click()
+        self.page.locator(".dropdown-menu:visible").get_by_text(str(size), exact=True).first.click()
+
+    def expand_grid_row(self, field, index):
+        grid = self.page.locator(f'.frappe-control[data-fieldname="{field}"]').first
+        row = grid.locator(".grid-row").nth(index)
+        row.click()
+
+    def toggle_tree_node(self, index):
+        node = self.page.locator(".tree-node:visible").nth(index)
+        node.locator(".tree-label, .tree-link").first.click()
 
     def press(self, keys):
         self.page.keyboard.press(keys)

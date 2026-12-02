@@ -7,9 +7,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 from drivers import ActionError, SetupError
-from drivers.native import NativeDriver
+from drivers import canonical_route
+from drivers.native import NativeDriver, launch_environment
 from drivers.web import WebDriver, desk_route
-from run import ROOT, check_step, execute, run_target
+from run import ROOT, SCENARIO_DIRS, check_step, execute, run_target
 from scenario import ScenarioError, interpolate, load_scenarios, parse_step
 
 
@@ -46,6 +47,28 @@ class FakeDesk:
         self.closed = True
 
 
+class FakeControlDesk(FakeDesk):
+    def __init__(self):
+        super().__init__()
+        self.menu_open = False
+
+    def focus_field(self, field):
+        self.events.append(("focus", field))
+        self.menu_open = True
+
+    def rpc_calls(self):
+        return [{
+            "method": "POST", "path": "/api/method/frappe.desk.reportview.get",
+            "query": {}, "form": {"doctype": "string", "fields": "array"},
+        }]
+
+    def dialog_fields(self):
+        return [{"title": "Filter", "fields": [["customer", "Link"]]}]
+
+    def dom_snapshot(self):
+        return {"buttons": 2, "menu_items": int(self.menu_open)}
+
+
 class FakeBench:
     def __init__(self):
         self.rows = {}
@@ -77,6 +100,37 @@ class ScenarioTests(unittest.TestCase):
             "action": "open_route", "route": "/app/item/E2E-000000000001",
         })
 
+    def test_owner_and_crawler_scenarios_load_together(self):
+        scenarios = load_scenarios(SCENARIO_DIRS)
+        self.assertEqual(len(scenarios), 75)
+        self.assertIn("form_save", scenarios)
+        self.assertIn("oracle_app_account_view_dashboard", scenarios)
+        self.assertIn("oracle_app_query_report_accounts_20payable", scenarios)
+
+    def test_open_list_row_can_select_a_generic_fixture_by_name(self):
+        self.assertEqual(parse_step({"action": "open_list_row", "name": "{fixtures.customer}"}, 1), {
+            "action": "open_list_row", "name": "{fixtures.customer}",
+        })
+        with self.assertRaises(ScenarioError):
+            parse_step({"action": "open_list_row"}, 1)
+
+    def test_extended_control_vocabulary_validates(self):
+        self.assertEqual(parse_step("focus_field customer", 1), {"action": "focus_field", "field": "customer"})
+        self.assertEqual(parse_step("add_filter customer Acme Corporation", 1), {
+            "action": "add_filter", "field": "customer", "value": "Acme Corporation",
+        })
+        self.assertEqual(parse_step("set_page_size 100", 1), {"action": "set_page_size", "size": 100})
+        self.assertEqual(parse_step("expand_grid_row items 0", 1), {
+            "action": "expand_grid_row", "field": "items", "index": 0,
+        })
+        for step in (
+            {"assert": "rpc_shape"},
+            {"assert": "dom_delta"},
+            {"assert": "dialog_fields"},
+        ):
+            with self.subTest(step=step), self.assertRaises(ScenarioError):
+                parse_step(step, 1)
+
     def test_missing_ssim_margin_fails_validation(self):
         with self.assertRaises(ScenarioError):
             parse_step({"assert": "ssim_vs_web", "region": "form_header"}, 1)
@@ -93,6 +147,29 @@ class ScenarioTests(unittest.TestCase):
         )
         self.assertEqual(desk_route("http://localhost/login?redirect_to=/desk/item"), "/login")
 
+    def test_module_prefixed_desk_routes_normalize_to_shared_vocabulary(self):
+        self.assertEqual(
+            canonical_route("/desk/selling/account/view/dashboard"),
+            "/app/account/view/dashboard",
+        )
+        self.assertEqual(
+            canonical_route("/app/setup/query-report/Accounts%20Payable"),
+            "/app/query-report/Accounts Payable",
+        )
+        self.assertEqual(canonical_route("/app/selling"), "/app/selling")
+
+    def test_native_launch_environment_covers_crawler_route_shapes(self):
+        self.assertEqual(launch_environment("/desk/selling/gl-entry/view/dashboard"), {
+            "screen": "dashboard", "doctype": "GL Entry", "document": "", "report": "",
+        })
+        self.assertEqual(launch_environment("/app/setup/query-report/Accounts%20Payable"), {
+            "screen": "report", "doctype": "", "document": "", "report": "Accounts Payable",
+        })
+        self.assertEqual(launch_environment("/desk/selling/warehouse/view/tree")["screen"], "frappe-tree")
+        self.assertEqual(launch_environment("/app/item"), {
+            "screen": "frappe-list", "doctype": "Item", "document": "", "report": "",
+        })
+
 
 class RunnerTests(unittest.TestCase):
     def setUp(self):
@@ -107,6 +184,30 @@ class RunnerTests(unittest.TestCase):
                          "web", self.directory, {}, timeout=0)
         self.assertEqual(result["status"], "PASS")
         self.assertEqual(desk.events, ["open", "Selling"])
+
+    def test_crawler_route_scenario_replays_with_fake_driver(self):
+        scenarios = load_scenarios(SCENARIO_DIRS)
+        desk = FakeDesk()
+        result = execute(desk, None, scenarios["oracle_app_account_view_dashboard"], CONTEXT,
+                         "web", self.directory, {}, timeout=0)
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(desk.path, "/desk/selling/account/view/dashboard")
+
+    def test_extended_assertions_use_fake_driver_observations(self):
+        desk = FakeControlDesk()
+        scenario = {"steps": [
+            {"action": "focus_field", "field": "customer"},
+            {"assert": "rpc_shape", "check": {
+                "method": "POST", "path": "/api/method/frappe.desk.reportview.get",
+                "form": {"doctype": "string"},
+            }},
+            {"assert": "dialog_fields", "value": [{"title": "Filter", "fields": [["customer", "Link"]]}]},
+            {"assert": "dom_delta", "check": {"menu_items": 1}},
+        ]}
+        result = execute(desk, None, scenario, CONTEXT, "web", self.directory, {}, timeout=0)
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(desk.events, [("focus", "customer")])
+        self.assertEqual(result["steps"][0]["dom_delta"], {"menu_items": 1})
 
     def test_wrong_route_fails_with_evidence_and_skips_dependent_actions(self):
         desk = FakeDesk()

@@ -12,7 +12,7 @@ import time
 from uuid import uuid4
 
 from bench import Bench, Credentials
-from drivers import SetupError, until
+from drivers import SetupError, canonical_route, until
 from drivers.native import NativeDriver
 from drivers.web import WebDriver
 from scenario import interpolate, load_scenarios
@@ -20,6 +20,8 @@ from visual import capture_header, compare
 
 
 ROOT = Path(__file__).resolve().parent
+CRAWLER_SCENARIOS = ROOT.parent / "oracle" / "crawler" / "scenarios"
+SCENARIO_DIRS = (ROOT / "scenarios", CRAWLER_SCENARIOS)
 PACKAGE = Path("E:/Khitmee-ERPNext/desktop-frontend/dist/Khitmee-Desktop-win64")
 VIEWPORT = (1366, 768)
 
@@ -54,12 +56,32 @@ def check_visual(driver, step, target, directory, stem, reference):
             metrics["meanSsim"], {**candidate, "metrics": metrics, "geometry": geometry})
 
 
-def check_step(driver, bench, context, step, timeout):
+def shape_matches(expected, actual):
+    if isinstance(expected, dict):
+        return isinstance(actual, dict) and all(
+            key in actual and shape_matches(value, actual[key]) for key, value in expected.items()
+        )
+    if isinstance(expected, list):
+        return isinstance(actual, list) and all(item in actual for item in expected)
+    return expected == actual
+
+
+def dom_delta(before, after):
+    if before is None or after is None:
+        return {}
+    return {
+        key: after.get(key, 0) - before.get(key, 0)
+        for key in sorted(set(before) | set(after))
+        if after.get(key, 0) != before.get(key, 0)
+    }
+
+
+def check_step(driver, bench, context, step, timeout, state=None):
     assertion = step["assert"]
     expected = step.get("value")
     if assertion == "route_is":
-        expected = step.get("route", expected)
-        probe = driver.route
+        expected = canonical_route(step.get("route", expected))
+        probe = lambda: canonical_route(driver.route())
     elif assertion == "title_contains":
         actual = until(driver.title, lambda title: expected.casefold() in title.casefold(), timeout)
         return expected.casefold() in actual.casefold(), expected, actual
@@ -77,16 +99,43 @@ def check_step(driver, bench, context, step, timeout):
         )
     elif assertion == "server_state":
         probe = partial(bench.check, context["document"], step["check"])
+    elif assertion == "rpc_shape":
+        def matching_calls():
+            calls = driver.rpc_calls() if hasattr(driver, "rpc_calls") else []
+            return [call for call in calls if shape_matches(step["check"], call)]
+
+        matched = until(matching_calls, bool, timeout)
+        calls = driver.rpc_calls() if hasattr(driver, "rpc_calls") else []
+        return bool(matched), step["check"], calls
+    elif assertion == "dialog_fields":
+        if not hasattr(driver, "dialog_fields"):
+            return False, expected, "driver does not expose dialog fields"
+        actual = until(driver.dialog_fields, lambda fields: shape_matches(expected, fields), timeout)
+        return shape_matches(expected, actual), expected, actual
+    elif assertion == "dom_delta":
+        actual = (state or {}).get("dom_delta", {})
+        return shape_matches(step["check"], actual), step["check"], actual
     else:
         raise ValueError(f"Unsupported assertion {assertion!r}")
     actual = until(probe, lambda value: value == expected, timeout)
     return actual == expected, expected, actual
 
 
+def snapshot_dom(driver):
+    if not hasattr(driver, "dom_snapshot"):
+        return None
+    try:
+        return driver.dom_snapshot()
+    except Exception:
+        return None
+
+
 def execute(driver, bench, scenario, context, target, directory, reference, timeout=7):
     directory.mkdir(parents=True, exist_ok=True)
     results = []
     blocked = None
+    state = {}
+    needs_dom = any(step.get("assert") == "dom_delta" for step in scenario["steps"])
     for index, raw in enumerate(scenario["steps"], 1):
         step = interpolate(raw, context)
         verb = step.get("action") or step["assert"]
@@ -103,14 +152,19 @@ def execute(driver, bench, scenario, context, target, directory, reference, time
             if "action" in step:
                 arguments = {key: value for key, value in step.items() if key != "action"}
                 row["expected"] = arguments or "action completes"
+                before = snapshot_dom(driver) if needs_dom else None
                 getattr(driver, verb)(**arguments)
+                after = snapshot_dom(driver) if needs_dom else None
+                state["dom_delta"] = dom_delta(before, after)
+                if state["dom_delta"]:
+                    row["dom_delta"] = state["dom_delta"]
             elif verb == "ssim_vs_web":
                 status, expected, actual, evidence = check_visual(
                     driver, step, target, directory, stem, reference,
                 )
                 row.update(status=status, expected=expected, actual=actual, **evidence)
             else:
-                passed, expected, actual = check_step(driver, bench, context, step, timeout)
+                passed, expected, actual = check_step(driver, bench, context, step, timeout, state)
                 row.update(status="PASS" if passed else "FAIL", expected=expected, actual=actual)
                 if not passed and verb == "route_is":
                     blocked = index
@@ -137,15 +191,28 @@ def execute(driver, bench, scenario, context, target, directory, reference, time
     return report
 
 
+def scenario_needs_fixture(scenario):
+    fixture_actions = {
+        "open_list_row", "set_field", "click_action", "add_tag", "add_comment", "assign_to",
+    }
+    for step in scenario["steps"]:
+        if step.get("action") in fixture_actions or step.get("assert") == "server_state":
+            return True
+    serialized = json.dumps(scenario["steps"])
+    return any(token in serialized for token in ("{document}", "{original}", "{comment}"))
+
+
 def run_target(factory, bench, scenario, context, target, directory, reference):
     report = {"status": "BLOCKED", "steps": []}
     started_fixture = False
+    needs_fixture = scenario_needs_fixture(scenario)
     try:
         with ExitStack() as cleanup:
-            if scenario["name"] == "form_tag":
-                cleanup.enter_context(bench.test_tag())
-            cleanup.enter_context(bench.fixture(context["document"], context["original"], context["comment"]))
-            started_fixture = True
+            if needs_fixture:
+                if scenario["name"] == "form_tag":
+                    cleanup.enter_context(bench.test_tag())
+                cleanup.enter_context(bench.fixture(context["document"], context["original"], context["comment"]))
+                started_fixture = True
             driver = factory(context)
             try:
                 report = execute(driver, bench, scenario, context, target, directory, reference)
@@ -154,7 +221,8 @@ def run_target(factory, bench, scenario, context, target, directory, reference):
     except Exception as error:
         key = "cleanup_error" if started_fixture and report["steps"] else "setup_error"
         report.update(status="BLOCKED", **{key: str(error)})
-    report["fixture"] = context["document"]
+    if needs_fixture:
+        report["fixture"] = context["document"]
     return report
 
 
@@ -203,7 +271,7 @@ def write_report(directory, reports, metadata):
 
 
 def main(argv=None):
-    scenarios = load_scenarios(ROOT / "scenarios")
+    scenarios = load_scenarios(SCENARIO_DIRS)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", choices=("web", "native", "both"), default="both")
     parser.add_argument("--scenario", choices=[*scenarios, "all"], default="all")
