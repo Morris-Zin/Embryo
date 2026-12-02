@@ -49,7 +49,7 @@ def plan(oracle, core_limit, top, related_limit):
     targets = []
     for doctype in sample:
         base = "/app/" + slug(doctype)
-        targets.append(Target(doctype, "list", base, ("List", doctype, "List")))
+        targets.append(Target(doctype, "list", base, ("List", doctype, "list")))
         targets.extend(Target(doctype, archetype, f"{base}/view/{archetype}", ("List", doctype, view))
                        for view, archetype in VIEWS)
         targets.append(Target(doctype, "form", base + "/new", ("Form", doctype, "@new")))
@@ -73,7 +73,7 @@ def plan(oracle, core_limit, top, related_limit):
                 targets.append(Target(doctype, "query-report", "/app/query-report/" + quote(name, safe=""),
                                       ("query-report", name)))
                 per_doctype[doctype] = count + 1
-    for workspace in ("Selling", "Stock", "Buying", "Accounting"):
+    for workspace in ("Selling", "Stock", "Buying", "Accounting", "Accounts"):
         targets.append(Target("", "workspace", "/app/" + slug(workspace), ("Workspaces", workspace)))
     for page in ("desktop", "modules", "user-profile"):
         targets.append(Target("", "page", "/app/" + page, (page,)))

@@ -89,7 +89,7 @@
                 dashboard: ".dashboard-view, .dashboard-charts",
                 tree: ".tree, .tree-node",
                 workspace: ".workspace, .workspace-page, .widget-group, .codex-editor",
-                page: ".page-head, .page-content",
+                page: ".page-head, .page-content, .desktop-container",
             }).map(([key, pattern]) => [key, Boolean(select(document, pattern).length)])),
             counts,
             dialogFields: dialogs.map((dialog) => ({

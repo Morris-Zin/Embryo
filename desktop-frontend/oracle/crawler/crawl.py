@@ -41,7 +41,7 @@ def reached(target, state):
                         (expected[-1] == "@new" and bool(state["dialogFields"])))
 
 
-def navigate(page, target):
+def navigate(page, target, diagnostics=False):
     page.keyboard.press("Escape")
     if target.desk[-1] == "@new":
         # The JS wrapper deliberately discards the promise. Rendering is checked below.
@@ -54,6 +54,10 @@ def navigate(page, target):
         if reached(target, state):
             return state
         if time.monotonic() >= deadline:
+            if diagnostics:
+                markers = ",".join(key for key, present in state["markers"].items() if present)
+                print(f"  actual={route_example(state['route'], set())} markers={markers} "
+                      f"dialog={bool(state['dialogFields'])}", flush=True)
             return None
         page.wait_for_timeout(180)
 
@@ -205,6 +209,7 @@ def main():
     parser.add_argument("--actions-per-route", type=int, default=20, choices=range(1, 61))
     parser.add_argument("--headed", action="store_true")
     parser.add_argument("--exercise-write", action="store_true", help="Save and clean up a disabled disposable UOM")
+    parser.add_argument("--diagnostics", action="store_true", help="Print redacted navigation diagnostics")
     args = parser.parse_args()
     try:
         # Playwright debug traffic may include authentication headers.
@@ -221,12 +226,20 @@ def main():
             corpus = Corpus()
             shortcuts = set()
             for target in targets:
+                if args.diagnostics:
+                    oracle.calls = []
                 try:
-                    state = navigate(page, target)
+                    state = navigate(page, target, args.diagnostics)
                 except Error:
                     state = None
+                finally:
+                    calls = oracle.calls
+                    oracle.calls = None
                 corpus.visit(target, "observed" if state else "unavailable")
                 print(f"{'Observed' if state else 'Unavailable'} {target.route}", flush=True)
+                if args.diagnostics and not state and calls:
+                    print("  " + ", ".join(f"{call['path']} [{call['status']}]" for call in calls), flush=True)
+                    print("  blocked RPCs: " + ", ".join(sorted(oracle.blocked)), flush=True)
                 if state:
                     shortcuts.update(inspect_shortcuts(state))
                     source, result = runner_route(state, stable_pages)

@@ -37,6 +37,8 @@ READ_METHODS = frozenset("""
     frappe.desk.form.linked_with.get_linked_doctypes
     frappe.desk.form.linked_with.get_linked_docs
     frappe.desk.listview.get_count
+    frappe.desk.listview.get_group_by_count
+    frappe.desk.listview.get_list_settings
     frappe.desk.listview.get_settings
     frappe.desk.query_report.get_script
     frappe.desk.query_report.get_report_filters
@@ -59,6 +61,8 @@ READ_METHODS = frozenset("""
     frappe.www.printview.get_html_and_style
     frappe.utils.print_format.get_print_formats
     erpnext.accounts.utils.get_children
+    erpnext.accounts.doctype.account.account.get_root_company
+    erpnext.stock.doctype.warehouse.warehouse.get_children
     erpnext.stock.utils.get_children
 """.split())
 
