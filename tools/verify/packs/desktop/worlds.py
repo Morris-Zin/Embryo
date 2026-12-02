@@ -385,13 +385,22 @@ class DesktopWorld:
 		raise RuntimeError("native capture must be performed through LiveDesktopPairWorld.capture_pair")
 
 
+def _live_evidence_directory() -> Path:
+	directory = os.environ.get("KHITMEE_VERIFY_EVIDENCE_DIR")
+	if directory:
+		root = Path(directory).resolve()
+		root.mkdir(parents=True, exist_ok=True)
+		return Path(tempfile.mkdtemp(prefix="desktop-live-oracle-", dir=root))
+	return Path(tempfile.mkdtemp(prefix="desktop-live-oracle-"))
+
+
 class LiveDesktopPairWorld:
 	"""Kernel world that captures the same route in web Desk and the native app."""
 
 	def __init__(self) -> None:
 		self.web = WebDeskWorld()
 		self.native = DesktopWorld(executable=_oracle_env().get("KHITMEE_VERIFY_NATIVE_EXE"))
-		self.out_dir = Path(tempfile.mkdtemp(prefix="desktop-live-oracle-"))
+		self.out_dir = _live_evidence_directory()
 
 	def reset(self) -> None:
 		pass

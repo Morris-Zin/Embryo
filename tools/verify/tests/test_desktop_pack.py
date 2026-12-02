@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import urllib.error
 import sys
 import tempfile
 import unittest
@@ -40,6 +41,7 @@ from verify.packs.desktop.worlds import (
 	FakePerfRegressionWorld,
 	FakeVisualRegressionWorld,
 	LiveDesktopPairWorld,
+	_desk_json,
 	_oracle_env,
 )
 
@@ -67,6 +69,34 @@ class DesktopPackSkeletonTests(unittest.TestCase):
 		self.assertEqual(env["KHITMEE_ERP_USER"], "oracle-user")
 		self.assertEqual(env["KHITMEE_ERP_PASS"], "oracle-secret")
 		self.assertEqual(env["KHITMEE_ERP_URL"], "http://127.0.0.1:18086")
+
+	def test_edge_storage_is_reused_for_all_contexts_in_a_worker(self):
+		env = {
+			"KHITMEE_VERIFY_ENV_FILE": str(Path(tempfile.gettempdir()) / "unused-oracle-env"),
+			"KHITMEE_ERP_URL": "http://localhost:18099",
+			"ERPNEXT_USERNAME": "oracle-user",
+			"ADMIN_PASSWORD": "test-only-credential",
+		}
+		module = "verify.packs.desktop.worlds"
+		with (
+			mock.patch.dict(os.environ, env, clear=True),
+			mock.patch(f"{module}._SESSION_CACHE", {}),
+			mock.patch(f"{module}._login_storage", return_value='{"cookies": [], "origins": []}') as login,
+		):
+			self.assertEqual(LiveDesktopPairWorld().web.base_url, env["KHITMEE_ERP_URL"])
+			first = _oracle_env(include_session=True)
+			self.assertEqual(first, _oracle_env(include_session=True))
+			self.assertIn("KHITMEE_VERIFY_EDGE_STORAGE", first)
+			login.assert_called_once_with(env["KHITMEE_ERP_URL"], env["ERPNEXT_USERNAME"], env["ADMIN_PASSWORD"])
+
+	def test_authentication_backoff_honors_retry_after(self):
+		url = "http://localhost:18099/api/method/login"
+		limited = urllib.error.HTTPError(url, 429, "", {"Retry-After": "4"}, None)
+		opener = mock.Mock()
+		opener.open.side_effect = [limited, mock.mock_open(read_data='{"message":"Logged In"}')()]
+		with mock.patch("verify.packs.desktop.worlds.time.sleep") as sleep:
+			self.assertEqual(_desk_json(opener, url), {"message": "Logged In"})
+		sleep.assert_called_once_with(4)
 
 	def test_register_worlds_and_visual_law(self):
 		registry = Registry()
