@@ -271,11 +271,19 @@ class TestSalePosting(unittest.TestCase):
 			price_list_currency="MMK", stock_pairs=())
 		session = SimpleNamespace(user="worker")
 		pending, committed, inserted = {}, {"series": 41}, []
+		commit_batches = []
 		fault = None
 		stock_locked = False
 
 		def rollback():
 			nonlocal stock_locked
+			pending.clear()
+			stock_locked = False
+
+		def commit():
+			nonlocal stock_locked
+			commit_batches.append(pending.copy())
+			committed.update(pending)
 			pending.clear()
 			stock_locked = False
 
@@ -314,10 +322,13 @@ class TestSalePosting(unittest.TestCase):
 				item_code="SKU", qty=1, uom="Nos", rate=11 if fault == "rate_changed" else 10, amount=10,
 			)]
 
-		record_failure = Mock(return_value=0)
+		def update_request(_row, status, **fields):
+			pending["request"] = {"status": status, **fields}
+
+		record_failure = Mock(wraps=sale_posting._record_failure)
 		reserve = Mock(wraps=invoice_series.counter_series_reservation)
 		bind = Mock(side_effect=lambda key, doctype, name: pending.update(binding=name))
-		update = Mock(side_effect=lambda row, status, **fields: pending.update(status=status))
+		update = Mock(side_effect=update_request)
 		doubles = (
 			patch.object(vouchers.frappe, "conf", {invoice_series.FLAG: True}, create=True),
 			patch.object(vouchers.frappe, "local", SimpleNamespace(site="test"), create=True),
@@ -328,7 +339,8 @@ class TestSalePosting(unittest.TestCase):
 			patch.object(vouchers.frappe.db, "db_type", "mariadb", create=True),
 			patch.object(vouchers.frappe.db, "get_value", side_effect=user_enabled),
 			patch.object(vouchers.frappe.db, "rollback", side_effect=rollback, create=True),
-			patch.object(vouchers.frappe.db, "commit", side_effect=lambda: committed.update(pending), create=True),
+			patch.object(vouchers.frappe.db, "commit", side_effect=commit, create=True),
+			# Each scenario begins with a separate, already-durable worker claim.
 			patch.object(sale_posting, "_claim", return_value=(request, "token")),
 			patch.object(sale_posting, "_locked", return_value=row),
 			patch.object(sale_posting, "_ready", return_value=False),
@@ -365,27 +377,36 @@ class TestSalePosting(unittest.TestCase):
 			):
 				with self.subTest(fault=fault):
 					previous_inserts = len(inserted)
+					previous_commits = len(commit_batches)
 					record_failure.reset_mock()
 					sale_posting.post_next_sale("request")
 					record_failure.assert_called_once_with("request", "token", expected_error)
+					failure = {"status": "failed", "error_code": expected_error, "claim_token": None, "claim_until": None}
+					self.assertEqual(commit_batches[previous_commits:], [{"request": failure}])
 					self.assertEqual(len(inserted) - previous_inserts, int(should_insert))
 					self.assertEqual(pending, {})
-					self.assertEqual(committed, {"series": 41})
+					self.assertEqual(committed, {"series": 41, "request": failure})
 					self.assertEqual(session.user, "worker")
 					bind.assert_not_called()
-					update.assert_not_called()
 
 			fault = None
 			record_failure.reset_mock()
-			sale_posting.post_next_sale("request")
-			record_failure.assert_not_called()
-
-		reserve.assert_not_called()
-		self.assertEqual(inserted, ["ACC-SINV-2026-00042"] * 3)
-		self.assertEqual(committed, {"series": 42, "invoice": inserted[-1], "binding": inserted[-1], "status": "posted"})
-		self.assertEqual(session.user, "worker")
-		bind.assert_called_once_with("key", "Sales Invoice", inserted[-1])
-		update.assert_called_once_with(row, "posted", invoice=inserted[-1], claim_token=None, claim_until=None)
+			update.reset_mock()
+			previous_commits = len(commit_batches)
+			with self.subTest(fault="accepted"):
+				sale_posting.post_next_sale("request")
+				record_failure.assert_not_called()
+				reserve.assert_not_called()
+				invoice = "ACC-SINV-2026-00042"
+				self.assertEqual(inserted, [invoice] * 3)
+				posted = {"status": "posted", "invoice": invoice, "claim_token": None, "claim_until": None}
+				sale = {"series": 42, "invoice": invoice, "binding": invoice, "request": posted}
+				self.assertEqual(committed, sale)
+				self.assertEqual(commit_batches[previous_commits:], [sale], "invoice and posted request must commit together")
+				self.assertEqual(pending, {})
+				self.assertEqual(session.user, "worker")
+				bind.assert_called_once_with("key", "Sales Invoice", invoice)
+				update.assert_called_once_with(row, "posted", invoice=invoice, claim_token=None, claim_until=None)
 
 	def test_terms_fingerprint_preserves_row_order_and_normalizes_decimal_display(self):
 		sale = {
