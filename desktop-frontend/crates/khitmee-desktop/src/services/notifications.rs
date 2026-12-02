@@ -1,5 +1,5 @@
 use crate::frappe_core::frappe_relative_time;
-use crate::frappe_report::strip_html_tags;
+use crate::frappe_report::format::strip_html_tags;
 use crate::runtime::{spawn_erp, spawn_erp_background};
 use crate::{AppWindow, DeskNotificationRow, Theme};
 use khitmee_erp::{ErpClient, ErpError, ErpResult};

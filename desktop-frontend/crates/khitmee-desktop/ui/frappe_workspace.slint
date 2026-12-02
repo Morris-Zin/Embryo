@@ -1161,14 +1161,14 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
 
     changed selected-index => {
         let top = root.selected-index * 48px;
-        if (top < -results-scroll.viewport-y) {
-            results-scroll.viewport-y = -top;
-        } else if (top + 48px > -results-scroll.viewport-y + results-scroll.height) {
-            results-scroll.viewport-y = results-scroll.height - top - 48px;
+        if (top < -results-scroll.content-y) {
+            results-scroll.content-y = -top;
+        } else if (top + 48px > -results-scroll.content-y + results-scroll.height) {
+            results-scroll.content-y = results-scroll.height - top - 48px;
         }
     }
 
-    changed query => { results-scroll.viewport-y = 0px; }
+    changed query => { results-scroll.content-y = 0px; }
 
     visible: root.open;
     background: Theme.overlay;
@@ -1382,7 +1382,7 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
                         overflow: elide;
                     }
 
-                    if root.global-mode: Rectangle {
+                    if root.global-mode && (idx == 0 || root.items[idx - 1].doctype != item.doctype): Rectangle {
                         x: parent.width - 88px;
                         y: 11px;
                         width: 76px;
