@@ -439,25 +439,21 @@ pub(crate) fn invoice_model(rows: &[InvoiceSeed], filter: &str, defaults: &SysDe
 }
 
 pub(crate) fn add_item_to_draft(state: &mut PilotState, item: CatalogItem) {
-    if let Some(existing) = state
-        .lines
+    let Some(lines) = state.counter_lines_mut() else { return };
+    if let Some(existing) = lines
         .iter_mut()
         .find(|line| line.item.item_code == item.item_code)
     {
         existing.qty += 1.0;
     } else {
-        state.lines.push(LineState { item, qty: 1.0 });
+        lines.push(LineState { item, qty: 1.0 });
     }
 }
 
 pub(crate) fn refresh_voucher(app: &AppWindow, state: &PilotState) {
     app.set_voucher_lines(voucher_model(&state.lines, app.get_current_screen() != 1));
-    let total_qty: f64 = state.lines.iter().map(|line| line.qty).sum();
-    let subtotal: f64 = state
-        .lines
-        .iter()
-        .map(|line| line.qty * line.item.rate)
-        .sum();
+    sync_counter_submit_ready(app, state);
+    let (total_qty, subtotal) = state.counter_totals();
     let defaults = crate::format::site_sysdefaults();
     let total_qty_text = grouped_qty(total_qty, &defaults);
     let subtotal_text = if app.get_current_screen() == 1 {
@@ -469,6 +465,11 @@ pub(crate) fn refresh_voucher(app: &AppWindow, state: &PilotState) {
     app.set_subtotal_width(tabular_bold_width_px(&subtotal_text));
     app.set_total_qty_text(total_qty_text.into());
     app.set_subtotal_text(subtotal_text.into());
+}
+
+pub(crate) fn sync_counter_submit_ready(app: &AppWindow, state: &PilotState) {
+    app.set_counter_pricing_ready(counter_mode(app.get_current_screen())
+        .is_some_and(|mode| state.counter_can_submit(mode)));
 }
 
 pub(crate) fn parse_invoice_rows(payload: &serde_json::Value) -> Vec<InvoiceSeed> {
@@ -602,16 +603,12 @@ pub(crate) fn fixture_invoice_detail_doc(invoices: &[crate::frappe_core::state::
     })
 }
 
-pub(crate) fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, invoice_name: &str) {
-    let detail_result = if state.runtime_config.is_none() {
-        Ok(fixture_invoice_detail_doc(&state.invoices, invoice_name))
-    } else {
-        let Some(client) = live_erp_client(state) else {
-            app.set_status_text("ERP login failed while loading Sales Invoice detail".into());
-            return;
-        };
-        client.sales_invoice_detail(invoice_name)
-    };
+pub(crate) fn apply_invoice_detail(
+    app: &AppWindow,
+    state: &mut PilotState,
+    invoice_name: &str,
+    detail_result: khitmee_erp::ErpResult<serde_json::Value>,
+) {
     match detail_result {
         Ok(mut doc) => {
             app.set_invoice_detail_error_text("".into());
@@ -1143,12 +1140,91 @@ pub(crate) fn edit_invoice_detail_item_rate(app: &AppWindow, state: &mut PilotSt
     app.set_status_text("Edited item rate; save before submitting.".into());
 }
 
-pub(crate) fn edit_invoice_detail_item_code(app: &AppWindow, state: &mut PilotState, index: i32, value: &str) {
-    if app.get_invoice_detail_status() != "Draft" || index < 0 {
-        return;
+fn invoice_item_lookup_request(
+    invoice: &serde_json::Value,
+    index: usize,
+    item_code: &str,
+) -> Option<serde_json::Value> {
+    let row = invoice["items"].as_array()?.get(index)?;
+    if item_code.is_empty() || row["item_code"].as_str() == Some(item_code) {
+        return None;
     }
-    let item_code = value.trim().to_owned();
-    let Some(catalog_item) = state.by_code.get(&item_code).cloned() else {
+    let mut ctx = serde_json::json!({
+        "doctype": "Sales Invoice", "item_code": item_code, "qty": 1,
+    });
+    for key in [
+        "name", "company", "customer", "currency", "conversion_rate", "selling_price_list",
+        "price_list_currency", "plc_conversion_rate", "set_warehouse", "is_pos", "is_return",
+        "ignore_pricing_rule", "pos_profile", "posting_date", "project", "tax_category",
+    ] {
+        if let Some(value) = invoice.get(key).filter(|value| !value.is_null()) {
+            ctx[key] = value.clone();
+        }
+    }
+    if let Some(warehouse) = row["warehouse"].as_str().filter(|value| !value.is_empty()) {
+        ctx["warehouse"] = serde_json::json!(warehouse);
+    }
+    Some(serde_json::json!({ "ctx": ctx, "doc": invoice }))
+}
+
+pub(crate) fn lookup_invoice_detail_item(
+    app: &AppWindow,
+    state: &mut PilotState,
+    index: i32,
+    item_code: &str,
+) {
+    let Some(request) = state.invoice_detail_doc.as_ref()
+        .and_then(|doc| invoice_item_lookup_request(doc, index as usize, item_code))
+    else {
+        return;
+    };
+    let Some(client) = state.erp_client.clone() else {
+        return;
+    };
+    let generation = state.invoice_generation.current();
+    state.invoice_item_lookup_pending = true;
+    app.set_invoice_item_lookup_busy(true);
+    app.set_status_text(format!("Loading item {item_code}…").into());
+    crate::runtime::spawn_erp(
+        app.as_weak(),
+        move || khitmee_erp::views::retry_when_busy(|| {
+            client.post_method("erpnext.stock.get_item_details.get_item_details", &request)
+        }),
+        move |app, result| {
+            PILOT_STATE.with(|slot| {
+                let slot = slot.borrow();
+                let Some(state) = slot.as_ref() else { return };
+                let mut state = state.borrow_mut();
+                if !state.is_current_invoice_load(app.get_current_screen(), generation) {
+                    return;
+                }
+                state.invoice_item_lookup_pending = false;
+                app.set_invoice_item_lookup_busy(false);
+                if !state.invoice_detail_can_edit(app.get_current_screen()) {
+                    return;
+                }
+                match result {
+                    Ok(details) => apply_invoice_detail_item_code(&app, &mut state, index, &details),
+                    Err(error) => {
+                        app.set_status_text(khitmee_erp::friendly_message(error.as_ref()).into());
+                    }
+                }
+            });
+        },
+    );
+}
+
+fn apply_invoice_detail_item_code(
+    app: &AppWindow,
+    state: &mut PilotState,
+    index: i32,
+    details: &serde_json::Value,
+) {
+    let item_code = detail_string(details, "item_code");
+    let item_name = detail_string(details, "item_name");
+    let rate = details["rate"].as_f64().or_else(|| details["price_list_rate"].as_f64());
+    let Some(rate) = rate.filter(|_| !item_code.is_empty()) else {
+        app.set_status_text("ERPNext did not return a price for the selected item.".into());
         return;
     };
     let Some(doc) = state.invoice_detail_doc.as_mut() else {
@@ -1191,16 +1267,20 @@ pub(crate) fn edit_invoice_detail_item_code(app: &AppWindow, state: &mut PilotSt
             }
         }
         let qty = 1.0;
-        let amount = qty * catalog_item.rate;
-        row["item_code"] = serde_json::json!(catalog_item.item_code);
-        row["item_name"] = serde_json::json!(catalog_item.item_name.clone().unwrap_or_default());
-        if let Some(uom) = catalog_item.stock_uom.clone() {
-            row["uom"] = serde_json::json!(uom);
-            row["stock_uom"] = serde_json::json!(uom);
+        let amount = qty * rate;
+        for key in [
+            "item_code", "item_name", "description", "uom", "stock_uom", "conversion_factor",
+            "warehouse", "income_account", "expense_account", "cost_center", "price_list_rate",
+            "item_tax_template", "item_tax_rate",
+        ] {
+            if let Some(value) = details.get(key) {
+                row[key] = value.clone();
+            }
         }
         row["qty"] = serde_json::json!(qty);
-        row["stock_qty"] = serde_json::json!(qty);
-        row["rate"] = serde_json::json!(catalog_item.rate);
+        let conversion = row["conversion_factor"].as_f64().unwrap_or(1.0);
+        row["stock_qty"] = serde_json::json!(qty * conversion);
+        row["rate"] = serde_json::json!(rate);
         row["amount"] = serde_json::json!(amount);
         updated_amount = Some(amount);
     }
@@ -1233,14 +1313,13 @@ pub(crate) fn edit_invoice_detail_item_code(app: &AppWindow, state: &mut PilotSt
     doc["outstanding_amount"] = serde_json::json!(total);
     let doc_snapshot = doc.clone();
     if let Some(item) = state.invoice_detail_items.get_mut(index as usize) {
-        let item_name = catalog_item.item_name.clone().unwrap_or_default();
-        item.item_text = format!("{}: {}", catalog_item.item_code, item_name).into();
+        item.item_text = format!("{item_code}: {item_name}").into();
         item.qty_text = "1".into();
-        item.rate_text = detail_amount_text(&doc_snapshot, catalog_item.rate, &state.sysdefaults).into();
+        item.rate_text = detail_amount_text(&doc_snapshot, rate, &state.sysdefaults).into();
         item.amount_text = detail_amount_text(&doc_snapshot, amount, &state.sysdefaults).into();
-        item.item_code = catalog_item.item_code.clone().into();
+        item.item_code = item_code.into();
         item.qty_value = "1.000".into();
-        item.rate_value = money(catalog_item.rate).into();
+        item.rate_value = money(rate).into();
         item.amount_value = money(amount).into();
     }
     set_detail_numeric_fields(state, &doc_snapshot);
@@ -1576,29 +1655,17 @@ pub(crate) fn error_summary(message: &str) -> String {
     }
 }
 
-pub(crate) fn refresh_invoice_rows(app: &AppWindow, state: &mut PilotState) {
-    let filter = state.invoice_filter.clone();
-    if state.runtime_config.is_none() {
-        app.set_invoice_rows(invoice_model(&state.invoices, &filter, &state.sysdefaults));
-        app.set_invoice_error_text("".into());
-        return;
-    }
-    let Some(client) = live_erp_client(state) else {
-        app.set_invoice_error_text("ERP login failed while loading Sales Invoices".into());
-        app.set_status_text("ERP login failed while loading Sales Invoices".into());
-        return;
-    };
-    match client.sales_invoice_list(
-        &filter,
-        0,
-        state.invoice_limit,
-        state.invoice_sort_ascending,
-    ) {
-        Ok(payload) => {
+pub(crate) fn apply_invoice_rows(
+    app: &AppWindow,
+    state: &mut PilotState,
+    result: khitmee_erp::ErpResult<(serde_json::Value, Option<usize>)>,
+) {
+    match result {
+        Ok((payload, count)) => {
             state.invoices = parse_invoice_rows(&payload);
             app.set_invoice_rows(invoice_model(&state.invoices, "", &state.sysdefaults));
             app.set_invoice_error_text("".into());
-            if let Ok(count) = client.sales_invoice_count(&filter) {
+            if let Some(count) = count {
                 let total = if count > 1000 {
                     "1,000+".to_owned()
                 } else {
@@ -1648,6 +1715,7 @@ pub(crate) fn load_fixture_catalog(
 
 #[cfg(feature = "encrypted-catalog")]
 pub(crate) fn load_live_catalog_scoped(
+    client: &ErpClient,
     config: &ErpRuntimeConfig,
     warehouse: &str,
     customer: Option<&str>,
@@ -1665,8 +1733,7 @@ pub(crate) fn load_live_catalog_scoped(
         config.base_url, config.username, warehouse, config.price_list, customer_key
     );
     let prior_token = store.sync_token(&scope)?;
-    let client = ErpClient::login(&config.base_url, &config.username, &config.password)?;
-    sync_live_catalog_with_client(&client, config, warehouse, customer, &store, &prior_token)
+    sync_live_catalog_with_client(client, config, warehouse, customer, &store, &prior_token)
 }
 
 #[cfg(feature = "encrypted-catalog")]
@@ -1713,21 +1780,13 @@ fn sync_live_catalog_with_client(
     store.rows(&scope)
 }
 
-#[cfg(feature = "encrypted-catalog")]
-pub(crate) fn refresh_context_catalog(
-    state: &mut PilotState,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let Some(config) = state.runtime_config.clone() else {
-        return Ok(());
-    };
-    let customer = if state.customer.is_empty() {
-        None
-    } else {
-        Some(state.customer.as_str())
-    };
-    let rows = load_live_catalog_scoped(&config, &state.warehouse, customer)?;
+pub(crate) fn apply_context_catalog(state: &mut PilotState, rows: Vec<CatalogItem>) {
+    if state.counter_submission_pending() {
+        return;
+    }
     state.by_code = rows
         .iter()
+        .filter(|row| !row.deleted)
         .map(|row| (row.item_code.clone(), row.clone()))
         .collect();
     state.catalog_size = rows.len();
@@ -1737,7 +1796,6 @@ pub(crate) fn refresh_context_catalog(
             line.item = current.clone();
         }
     }
-    Ok(())
 }
 
 pub(crate) fn load_catalog(
@@ -1827,7 +1885,7 @@ pub(crate) struct CounterBootData {
     pub(crate) warehouses: Vec<(String, String)>,
     pub(crate) customers: Vec<(String, String)>,
     pub(crate) payment_modes: Vec<(String, String)>,
-    pub(crate) default_warehouse: String,
+    pub(crate) warehouse: String,
     pub(crate) price_list: String,
     pub(crate) print_endpoint: String,
     pub(crate) print_token: String,
@@ -1870,7 +1928,10 @@ pub(crate) struct CounterBootDataParts {
     pub(crate) print_token: String,
 }
 
-pub(crate) fn parse_counter_context(context: &serde_json::Value) -> CounterBootDataParts {
+pub(crate) fn parse_counter_context(
+    context: &serde_json::Value,
+    configured_price_list: &str,
+) -> CounterBootDataParts {
     let warehouses = choice_rows(
         context.get("warehouses").unwrap_or(&serde_json::Value::Null),
         "name",
@@ -1903,7 +1964,8 @@ pub(crate) fn parse_counter_context(context: &serde_json::Value) -> CounterBootD
         price_list: context
             .get("default_price_list")
             .and_then(|value| value.as_str())
-            .unwrap_or("Standard Selling")
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or(configured_price_list)
             .to_owned(),
         print_endpoint: context
             .get("print_endpoint")
@@ -1920,21 +1982,19 @@ pub(crate) fn parse_counter_context(context: &serde_json::Value) -> CounterBootD
 
 pub(crate) fn fetch_counter_boot_data(
     config: &ErpRuntimeConfig,
-    session_client: Option<ErpClient>,
+    client: ErpClient,
+    mode: &str,
+    selected_warehouse: &str,
+    customer: &str,
 ) -> Result<CounterBootData, String> {
-    let client = match session_client {
-        Some(client) => client,
-        None => ErpClient::login(&config.base_url, &config.username, &config.password)
-            .map_err(|error| error_summary(&error.to_string()))?,
-    };
-    let context = client
-        .post_method(
+    let context = khitmee_erp::views::retry_when_busy(|| {
+        client.post_method(
             "khitmee_ops.api.search.get_counter_context",
-            &serde_json::json!({"mode":"sales"}),
+            &serde_json::json!({"mode":mode}),
         )
-        .map_err(|error| error_summary(&error.to_string()))?;
-    let pos_profile_payload = client
-        .post_method(
+    }).map_err(|error| error_summary(&error.to_string()))?;
+    let pos_profile_payload = khitmee_erp::views::retry_when_busy(|| {
+        client.post_method(
             "frappe.client.get_list",
             &serde_json::json!({
                 "doctype": "POS Profile",
@@ -1943,22 +2003,29 @@ pub(crate) fn fetch_counter_boot_data(
                 "order_by": "modified desc"
             }),
         )
-        .ok();
-    let parts = parse_counter_context(&context);
-    let default_warehouse = choose_default_warehouse(
+    }).ok();
+    let parts = parse_counter_context(&context, &config.price_list);
+    let warehouse = counter_warehouse_for_boot(
+        selected_warehouse,
         &config.warehouse,
         &pos_profile_warehouse(pos_profile_payload.as_ref()),
         &parts.context_default_warehouse,
         &parts.warehouses,
     );
-    let sysdefaults = client.system_defaults();
+    let sysdefaults = client.try_system_defaults()
+        .map_err(|error| error_summary(&error.to_string()))?;
 
     #[cfg(feature = "encrypted-catalog")]
-    let catalog = if default_warehouse.trim().is_empty() {
+    let catalog = if warehouse.is_empty() {
         Err("no accessible warehouse".to_owned())
     } else {
-        sync_boot_catalog(&client, config, &default_warehouse)
-            .map_err(|error| error_summary(&error.to_string()))
+        let customer = (mode == "sales" && warehouse == selected_warehouse && !customer.is_empty())
+            .then_some(customer);
+        let mut config = config.clone();
+        config.price_list.clone_from(&parts.price_list);
+        khitmee_erp::views::retry_when_busy(|| {
+            load_live_catalog_scoped(&client, &config, &warehouse, customer)
+        }).map_err(|error| error_summary(&error.to_string()))
     };
     #[cfg(not(feature = "encrypted-catalog"))]
     let catalog = Err("this build has no live item catalog".to_owned());
@@ -1969,7 +2036,7 @@ pub(crate) fn fetch_counter_boot_data(
         warehouses: parts.warehouses,
         customers: parts.customers,
         payment_modes: parts.payment_modes,
-        default_warehouse,
+        warehouse,
         price_list: parts.price_list,
         print_endpoint: parts.print_endpoint,
         print_token: parts.print_token,
@@ -1977,23 +2044,22 @@ pub(crate) fn fetch_counter_boot_data(
     })
 }
 
-#[cfg(feature = "encrypted-catalog")]
-fn sync_boot_catalog(
-    client: &ErpClient,
-    config: &ErpRuntimeConfig,
-    warehouse: &str,
-) -> Result<Vec<CatalogItem>, Box<dyn std::error::Error + Send + Sync>> {
-    let data_dir = env::var("KHITMEE_NATIVE_DATA_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| env::temp_dir().join("khitmee-native-pilot"));
-    let key = load_or_create_key(&data_dir.join("catalog.key"))?;
-    let store = EncryptedStore::open(&data_dir.join("catalog-live.sqlite"), &hex_key(&key))?;
-    let scope = format!(
-        "erp:{}:{}:{}:{}:",
-        config.base_url, config.username, warehouse, config.price_list
-    );
-    let prior_token = store.sync_token(&scope)?;
-    sync_live_catalog_with_client(client, config, warehouse, None, &store, &prior_token)
+fn counter_warehouse_for_boot(
+    selected: &str,
+    configured: &str,
+    pos_profile: &str,
+    user_default: &str,
+    warehouses: &[(String, String)],
+) -> String {
+    if !selected.is_empty() && warehouse_choice_index(warehouses, selected).is_some() {
+        selected.to_owned()
+    } else {
+        choose_default_warehouse(configured, pos_profile, user_default, warehouses)
+    }
+}
+
+fn warehouse_choice_index(warehouses: &[(String, String)], warehouse: &str) -> Option<usize> {
+    warehouses.iter().position(|(_, value)| value == warehouse)
 }
 
 pub(crate) fn filter_customer_rows(rows: &[(String, String)], filter: &str) -> Vec<(String, String)> {
@@ -2025,7 +2091,11 @@ pub(crate) fn sync_counter_choice_models(app: &AppWindow, state: &PilotState) {
     app.set_target_warehouse_options(label_model(&target_rows));
 }
 
-pub(crate) fn apply_counter_boot_data(app: &AppWindow, state: &mut PilotState, data: CounterBootData) {
+pub(crate) fn apply_counter_boot_data(
+    app: &AppWindow,
+    state: &mut PilotState,
+    data: CounterBootData,
+) -> Option<String> {
     state.erp_client = Some(data.client);
     state.sysdefaults = data.sysdefaults;
     crate::format::set_site_sysdefaults(state.sysdefaults.clone());
@@ -2035,47 +2105,166 @@ pub(crate) fn apply_counter_boot_data(app: &AppWindow, state: &mut PilotState, d
     state.price_list = data.price_list;
     state.print_endpoint = data.print_endpoint;
     state.print_token = data.print_token;
-    state.warehouse = data.default_warehouse;
-    if !state.warehouse.is_empty() {
-        if let Some(position) = state.warehouses.iter().position(|(_, value)| value == &state.warehouse) {
-            let selected = state.warehouses.remove(position);
-            state.warehouses.insert(0, selected);
-        }
-    }
+    state.warehouse = data.warehouse;
     let (rows, catalog_error) = match data.catalog {
         Ok(rows) => (rows, None),
         Err(error) => (Vec::new(), Some(error)),
     };
-    state.by_code = rows
-        .iter()
-        .map(|row| (row.item_code.clone(), row.clone()))
-        .collect();
-    state.catalog_size = rows.len();
-    state.catalog = CatalogIndex::rebuild(rows);
-    // Later visits to the counter must not reload over the live catalog.
-    state.counter_data_loaded = true;
+    apply_context_catalog(state, rows);
     sync_counter_choice_models(app, state);
+    let source = warehouse_choice_index(&state.warehouses, &state.warehouse);
+    app.set_counter_warehouse_index(source.map_or(0, |index| index as i32));
+    let target = warehouse_choice_index(&state.warehouses, &state.target_warehouse);
+    if target.is_none() {
+        state.target_warehouse.clear();
+    }
+    app.set_counter_target_index(target.map_or(0, |index| index as i32 + 1));
+    let payment = state.payment_modes.iter().position(|(_, value)| value == &state.payment_mode);
+    if payment.is_none() {
+        state.payment_mode.clear();
+    }
+    app.set_counter_payment_index(payment.map_or(0, |index| index as i32));
     app.set_search_results(search_model(&state.catalog, ""));
     // Totals drawn before boot had no site currency yet.
     refresh_voucher(app, state);
-    let status = if state.warehouse.is_empty() {
-        "Counter data loaded, but no accessible warehouse was found.".to_owned()
-    } else if let Some(error) = catalog_error {
-        format!("Item catalog unavailable: {error}")
-    } else {
-        "Ready. Scan a barcode or press F2 to search.".to_owned()
-    };
-    app.set_status_text(status.into());
+    catalog_error
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        filter_customer_rows, fixture_invoice_detail_doc, fixture_invoices, grouped_qty,
-        invoice_error_text, money_text, parse_counter_context, pos_profile_warehouse,
+        add_item_to_draft, apply_context_catalog, counter_warehouse_for_boot, filter_customer_rows,
+        fixture_invoice_detail_doc, fixture_invoices, grouped_qty, invoice_error_text,
+        invoice_item_lookup_request, money_text,
+        parse_counter_context, pos_profile_warehouse, warehouse_choice_index,
     };
+    use crate::PilotState;
+    use khitmee_catalog::CatalogItem;
     use khitmee_erp::sysdefaults::SysDefaults;
     use serde_json::json;
+
+    fn priced_item(rate: f64) -> CatalogItem {
+        serde_json::from_value(json!({"item_code": "ITEM-1", "rate": rate})).unwrap()
+    }
+
+    fn sale_with_priced_line() -> PilotState {
+        let mut state = PilotState {
+            warehouse: "Shop - KMD".into(),
+            customer: "Customer A".into(),
+            price_list: "Standard Selling".into(),
+            counter_draft_mode: Some("sales"),
+            counter_boot_mode: Some("sales"),
+            client_voucher_id: "original-voucher".into(),
+            ..PilotState::default()
+        };
+        apply_context_catalog(&mut state, vec![priced_item(12.50)]);
+        add_item_to_draft(&mut state, priced_item(12.50));
+        state
+    }
+
+    #[test]
+    fn submitting_draft_keeps_lines_and_totals_stable_until_erp_replies() {
+        let mut state = sale_with_priced_line();
+        let id = state.start_counter_submission("sales").unwrap();
+        assert!(state.counter_lines_mut().is_none());
+        assert!(!state.switch_counter_mode("transfer"));
+        add_item_to_draft(&mut state, priced_item(12.50));
+        apply_context_catalog(&mut state, vec![priced_item(25.00)]);
+        assert_eq!(state.counter_totals(), (1.0, 12.50));
+        assert!(state.start_counter_submission("sales").is_none());
+        assert!(!state.finish_counter_submission("stale-reply", true));
+        assert!(state.finish_counter_submission(&id, false));
+        assert_eq!(state.start_counter_submission("sales").as_deref(), Some(id.as_str()));
+    }
+
+    #[test]
+    fn posted_voucher_can_never_be_reopened_by_a_late_completion() {
+        let mut state = sale_with_priced_line();
+        let posted = state.start_counter_submission("sales").unwrap();
+        assert!(state.finish_counter_submission(&posted, true));
+        assert_eq!(state.counter_totals(), (0.0, 0.0));
+        assert!(state.start_counter_submission("sales").is_none());
+        add_item_to_draft(&mut state, priced_item(12.50));
+        let next = state.start_counter_submission("sales").unwrap();
+        assert_ne!(next, posted);
+        assert!(!state.finish_counter_submission(&posted, true));
+        assert_eq!(state.counter_totals(), (1.0, 12.50));
+    }
+
+    #[test]
+    fn selected_warehouse_survives_route_changes_and_reordered_boot_choices() {
+        let mut state = sale_with_priced_line();
+        let warehouses = vec![
+            ("Default".into(), "Default - KMD".into()),
+            ("Shop".into(), "Shop - KMD".into()),
+        ];
+        for mode in ["transfer", "sales"] {
+            assert!(state.switch_counter_mode(mode));
+            let from_boot = counter_warehouse_for_boot(
+                &state.warehouse, "Default - KMD", "Default - KMD", "Default - KMD", &warehouses,
+            );
+            assert_eq!(from_boot, "Shop - KMD");
+            assert_eq!(warehouse_choice_index(&warehouses, &from_boot), Some(1));
+            state.warehouse = from_boot;
+        }
+    }
+
+    #[test]
+    fn catalog_refresh_reprices_draft_and_keeps_submission_closed_until_complete() {
+        let mut state = sale_with_priced_line();
+        state.counter_boot_pending = Some("sales");
+        assert!(!state.counter_can_submit("sales"));
+        apply_context_catalog(&mut state, vec![priced_item(17.25)]);
+        state.counter_boot_pending = None;
+        assert_eq!(state.counter_totals(), (1.0, 17.25));
+        assert!(state.counter_can_submit("sales"));
+        apply_context_catalog(&mut state, Vec::new());
+        assert!(!state.counter_can_submit("sales"));
+    }
+
+    #[test]
+    fn invoice_b_load_blocks_edits_and_cancel_on_invoice_a() {
+        let mut state = PilotState {
+            invoice_detail_name: "INV-A".into(),
+            invoice_detail_doc: Some(json!({"name": "INV-A", "docstatus": 0})),
+            ..PilotState::default()
+        };
+        let a = state.invoice_generation.current();
+        assert!(state.invoice_detail_can_edit(3));
+        state.invoice_item_lookup_pending = true;
+        assert!(!state.invoice_detail_can_edit(3));
+        assert!(!state.invoice_detail_can_edit(2));
+        state.invoice_detail_name = "INV-B".into();
+        assert!(!state.invoice_detail_can_edit(3));
+        let b = state.invalidate_invoice_detail();
+        assert!(state.invoice_detail_doc.is_none());
+        assert!(!state.invoice_item_lookup_pending);
+        assert!(!state.is_current_invoice_load(3, a));
+        assert!(state.is_current_invoice_load(3, b));
+        assert!(!state.invoice_detail_can_edit(3));
+        assert!(!state.invoice_detail_can_cancel(3));
+        state.invoice_detail_doc = Some(json!({"name": "INV-B", "docstatus": 1}));
+        assert!(!state.invoice_detail_can_edit(3));
+        assert!(state.invoice_detail_can_cancel(3));
+    }
+
+    #[test]
+    fn direct_invoice_item_lookup_uses_the_invoice_pricing_context() {
+        let invoice = json!({
+            "name": "INV-A", "company": "KMD", "customer": "Customer A", "currency": "USD",
+            "selling_price_list": "Regional Selling", "set_warehouse": "Shop", "items": [
+                {"item_code": "ITEM-OLD", "warehouse": "Outlet"},
+            ],
+        });
+        let request = invoice_item_lookup_request(&invoice, 0, "ITEM-NEW").unwrap();
+        assert_eq!(request["ctx"]["item_code"], "ITEM-NEW");
+        assert_eq!(request["ctx"]["warehouse"], "Outlet");
+        assert_eq!(request["ctx"]["selling_price_list"], "Regional Selling");
+        assert_eq!(request["ctx"]["customer"], "Customer A");
+        assert_eq!(request["doc"], invoice);
+        assert!(invoice_item_lookup_request(&invoice, 0, "ITEM-OLD").is_none());
+        assert!(invoice_item_lookup_request(&invoice, 1, "ITEM-NEW").is_none());
+    }
 
     #[test]
     fn counter_money_uses_the_site_currency_and_symbol() {
@@ -2135,20 +2324,27 @@ mod tests {
             "default_price_list": "Standard Selling",
             "print_endpoint": "http://printer/print",
             "print_token": "token"
-        }));
+        }), "Configured Selling");
         assert_eq!(parts.warehouses, vec![("Shop".to_owned(), "Shop - KMD".to_owned())]);
         assert_eq!(parts.customers.len(), 2);
         assert_eq!(parts.payment_modes.len(), 2);
         assert_eq!(parts.context_default_warehouse, "Shop - KMD");
+        assert_eq!(parts.price_list, "Standard Selling");
     }
 
     #[test]
     fn counter_context_tolerates_missing_sections() {
-        let parts = parse_counter_context(&json!({}));
+        let parts = parse_counter_context(&json!({}), "Standard Selling");
         assert!(parts.warehouses.is_empty());
         assert_eq!(parts.customers.len(), 1);
         assert_eq!(parts.payment_modes.len(), 1);
         assert_eq!(parts.price_list, "Standard Selling");
+    }
+
+    #[test]
+    fn transfer_context_keeps_the_configured_price_list() {
+        let parts = parse_counter_context(&json!({"mode": "transfer"}), "Regional Selling");
+        assert_eq!(parts.price_list, "Regional Selling");
     }
 
 
