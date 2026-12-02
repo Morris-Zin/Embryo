@@ -1108,6 +1108,7 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         let module = frappe_shell_for_doctype(boot.as_ref(), &doctype, metadata_module);
         let workspace = frappe_workspace_for_doctype(boot.as_ref(), &module, &doctype);
         state.frappe_active_workspace = workspace.clone();
+        app.set_frappe_active_workspace(workspace.clone().into());
         sync_workspace_sidebar_active(app, &workspace);
         app.set_frappe_module_title(frappe_sidebar_title(boot.as_ref(), &module).into());
         app.set_frappe_doctype_title(doctype.clone().into());
@@ -1533,6 +1534,7 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     let module = frappe_shell_for_doctype(boot.as_ref(), &doctype, metadata_module);
     let workspace = frappe_workspace_for_doctype(boot.as_ref(), &module, &doctype);
     state.frappe_active_workspace = workspace.clone();
+    app.set_frappe_active_workspace(workspace.clone().into());
     sync_workspace_sidebar_active(app, &workspace);
     app.set_frappe_module_title(frappe_sidebar_title(boot.as_ref(), &module).into());
     app.set_frappe_doctype_title(doctype.clone().into());

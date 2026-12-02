@@ -803,6 +803,10 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
             })
             .collect(),
     ));
+    let active_workspace = app.get_frappe_active_workspace().to_string();
+    if matches!(app.get_current_screen(), 5 | 6 | 7) && !active_workspace.trim().is_empty() {
+        crate::frappe_core::list::sync_workspace_sidebar_active(app, &active_workspace);
+    }
     app.set_workspace_shortcuts(slint_model(
         snap.shortcuts
             .into_iter()
