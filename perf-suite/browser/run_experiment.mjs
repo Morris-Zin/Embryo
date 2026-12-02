@@ -21,6 +21,7 @@ const benchmarkOptions = {
   "search-terms": { type: "string" },
   "line-counts": { type: "string" },
   "sustained-cycles": { type: "string" },
+  "process-resources": { type: "boolean" },
   "fixture-items": { type: "string" },
   "fixture-customers": { type: "string" },
   headed: { type: "boolean" },
