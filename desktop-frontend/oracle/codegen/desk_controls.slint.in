@@ -1,0 +1,194 @@
+import { DeskStyle, DeskAdjustment, DeskTokens } from "desk_tokens.slint";
+
+export component DeskPaint inherits Rectangle {
+    in property <DeskStyle> appearance;
+    in property <DeskAdjustment> adjustment;
+    background: appearance.fill;
+    border-color: appearance.stroke;
+    border-width: appearance.stroke-width;
+    border-top-left-radius: max(0px, appearance.radius-tl + adjustment.radius);
+    border-top-right-radius: max(0px, appearance.radius-tr + adjustment.radius);
+    border-bottom-right-radius: max(0px, appearance.radius-br + adjustment.radius);
+    border-bottom-left-radius: max(0px, appearance.radius-bl + adjustment.radius);
+    drop-shadow-color: appearance.shadow;
+    drop-shadow-offset-x: appearance.shadow-x;
+    drop-shadow-offset-y: appearance.shadow-y;
+    drop-shadow-blur: appearance.shadow-blur;
+}
+
+export component DeskField inherits Rectangle {
+    in property <string> kind: "data";
+    in property <bool> dark: false;
+    in property <string> visual-state;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <bool> enabled: true;
+    in property <bool> read-only: false;
+    in property <bool> required: false;
+    in property <bool> password: false;
+    in property <bool> numeric: false;
+    in property <bool> dropdown: false;
+    in property <bool> multiline: false;
+    in property <bool> monospace: false;
+    in property <bool> static-content: false;
+    in property <string> placeholder-text;
+    in property <length> left-padding: appearance.left;
+    in property <DeskAdjustment> adjustment: DeskTokens.adjust(kind, state, dark);
+    in-out property <string> text <=> edit.text;
+    out property <bool> has-focus: edit.has-focus;
+    callback edited(string);
+    callback accepted(string);
+    public function focus-input() { edit.focus(); }
+    property <string> state: visual-state != "" ? visual-state : (!enabled || read-only) ? "disabled" :
+        has-focus ? "focus" : hover.has-hover ? "hover" : required ? "required" : "default";
+    property <DeskStyle> appearance: DeskTokens.style(kind, state, dark);
+    property <bool> stacked: label != "" && appearance.label-height > 0px;
+    property <bool> readonly-view: read-only || state == "disabled" || static-content;
+    property <length> input-y: stacked ? appearance.input-y : 0px;
+    property <length> input-x: stacked ? appearance.input-x : 0px;
+    property <length> arrow-size: dropdown && !readonly-view ? appearance.icon-size : 0px;
+
+    preferred-height: stacked ? appearance.outer-height : max(appearance.inner-height, 24px);
+    preferred-width: appearance.outer-width;
+    forward-focus: edit;
+    accessible-role: AccessibleRole.text-input;
+    accessible-label: accessible-name != "" ? accessible-name : label;
+    accessible-value: text;
+    accessible-enabled: enabled;
+
+    if stacked: Text {
+        x: appearance.label-x;
+        y: appearance.label-y;
+        width: max(0px, parent.width - self.x);
+        height: appearance.label-height;
+        text: root.label;
+        color: appearance.label-color;
+        font-family: appearance.label-font;
+        font-size: appearance.label-size;
+        font-weight: appearance.label-weight;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+    panel := DeskPaint {
+        x: input-x;
+        y: input-y;
+        width: max(0px, parent.width - self.x);
+        height: stacked ? appearance.inner-height : parent.height;
+        appearance: root.appearance;
+        adjustment: root.adjustment;
+        opacity: appearance.opacity;
+        hover := TouchArea { enabled: root.enabled; }
+
+        edit := TextInput {
+            x: max(0px, root.left-padding + adjustment.left);
+            y: (root.multiline ? appearance.top : 0px) + adjustment.top;
+            width: max(0px, parent.width - self.x - appearance.right - root.arrow-size);
+            height: max(0px, parent.height - (root.multiline ? appearance.top + appearance.bottom : 0px));
+            visible: !root.readonly-view;
+            enabled: root.enabled;
+            read-only: root.readonly-view;
+            input-type: root.password ? InputType.password : InputType.text;
+            single-line: !root.multiline;
+            wrap: root.multiline ? TextWrap.word-wrap : TextWrap.no-wrap;
+            font-family: root.monospace ? "monospace" : appearance.font;
+            font-size: max(1px, appearance.font-size + adjustment.font-size);
+            font-weight: appearance.font-weight;
+            letter-spacing: appearance.letter-spacing;
+            color: appearance.ink;
+            horizontal-alignment: root.numeric || appearance.align == "right" ? right : left;
+            vertical-alignment: root.multiline ? top : center;
+            accessible-role: none;
+            edited => { root.edited(self.text); }
+            accepted => { root.accepted(self.text); }
+        }
+        if root.readonly-view || (root.text == "" && root.placeholder-text != ""): Text {
+            x: edit.x;
+            y: edit.y;
+            width: edit.width;
+            height: edit.height;
+            text: root.readonly-view ? root.text : root.placeholder-text;
+            font-family: edit.font-family;
+            font-size: edit.font-size;
+            font-weight: edit.font-weight;
+            letter-spacing: edit.letter-spacing;
+            color: root.readonly-view ? appearance.ink : DeskTokens.muted(root.dark);
+            horizontal-alignment: edit.horizontal-alignment;
+            vertical-alignment: edit.vertical-alignment;
+            wrap: edit.wrap;
+            overflow: elide;
+            accessible-role: none;
+        }
+        if root.arrow-size > 0px: Image {
+            x: parent.width - self.width - appearance.right;
+            y: (parent.height - self.height) / 2;
+            width: root.arrow-size;
+            height: self.width;
+            source: @image-url("../icons/chevron-down.svg");
+            colorize: appearance.ink;
+        }
+    }
+}
+
+export component DeskCheck inherits FocusScope {
+    in property <bool> dark: false;
+    in property <string> visual-state;
+    in property <string> text;
+    in property <string> accessible-name;
+    in property <DeskAdjustment> adjustment: DeskTokens.adjust("check", state, dark);
+    in-out property <bool> checked: false;
+    callback toggled(bool);
+    property <string> state: visual-state != "" ? visual-state : !root.enabled ? "disabled" :
+        checked ? "checked" : root.has-focus ? "focus" : hit.has-hover ? "hover" : "default";
+    property <DeskStyle> appearance: DeskTokens.style("check", state, dark);
+    preferred-width: appearance.outer-width;
+    preferred-height: appearance.outer-height;
+    accessible-role: checkbox;
+    accessible-label: accessible-name != "" ? accessible-name : text;
+    accessible-checked: checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { checked = !checked; toggled(checked); } }
+    key-pressed(event) => {
+        if (root.enabled && (event.text == " " || event.text == Key.Return)) {
+            checked = !checked;
+            toggled(checked);
+            accept
+        } else { reject }
+    }
+    mark := DeskPaint {
+        x: appearance.input-x;
+        y: (parent.height - self.height) / 2;
+        width: max(14px, appearance.inner-width);
+        height: max(14px, appearance.inner-height);
+        appearance: root.appearance;
+        adjustment: root.adjustment;
+        opacity: appearance.opacity;
+        if root.checked: Image {
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            source: @image-url("../icons/check.svg");
+            colorize: appearance.ink;
+        }
+    }
+    Text {
+        x: mark.x + mark.width + max(4px, appearance.label-x);
+        y: adjustment.top;
+        width: max(0px, parent.width - self.x);
+        height: parent.height;
+        text: root.text;
+        color: appearance.label-color;
+        font-family: appearance.label-font;
+        font-size: max(1px, appearance.label-size + adjustment.font-size);
+        font-weight: appearance.label-weight;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    hit := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.focus();
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
