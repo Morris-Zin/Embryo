@@ -49,8 +49,9 @@ def check_visual(driver, step, target, directory, stem, reference):
 
     threshold = reference["baseline"] - step["margin"]
     metrics = compare(reference["capture"], candidate, directory, f"{stem}-vs-web", threshold)
+    geometry = driver.header_geometry() if hasattr(driver, "header_geometry") else None
     return ("PASS" if metrics["passed"] else "FAIL", f"SSIM >= {threshold:.5f}",
-            metrics["meanSsim"], {**candidate, "metrics": metrics})
+            metrics["meanSsim"], {**candidate, "metrics": metrics, "geometry": geometry})
 
 
 def check_step(driver, bench, context, step, timeout):
@@ -184,6 +185,8 @@ def write_report(directory, reports, metadata):
                     metrics = row["metrics"]
                     for key, caption in (("report", "Metrics"), ("diffImage", "Diff")):
                         line += f" [{caption}]({Path(metrics[key]).relative_to(directory).as_posix()})"
+                for overlap in (row.get("geometry") or {}).get("notSavedOverlap", []):
+                    line += f" Not Saved intersects {overlap['control']} by {overlap['area']:g} px²."
                 lines.append(line)
             if "screenshot" in outcome:
                 path = Path(outcome["screenshot"]).relative_to(directory).as_posix()

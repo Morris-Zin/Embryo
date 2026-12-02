@@ -129,20 +129,20 @@ class WebDriver:
             row.hover()
             row.locator(".remove-btn").click()
         elif action_name == "Delete comment":
-            timeline = self.page.locator(".timeline-item:visible").filter(has_text=self.fixture["comment"])
+            timeline = self.page.locator(".timeline-item").filter(has_text=self.fixture["comment"])
+            try:
+                timeline.wait_for(timeout=3500)
+            except self.timeout_error:
+                self.open_route(f"/app/item/{self.fixture['document']}")
             timeline.hover()
-            timeline.locator(".dropdown-toggle, [data-toggle='dropdown']").first.click()
+            timeline.locator(".more-actions .dropdown-toggle, .more-actions [data-toggle='dropdown']").first.click()
             timeline.get_by_text("Delete", exact=True).click()
             self.page.locator(".modal:visible").get_by_role("button", name="Yes", exact=True).click()
         elif action_name == "Remove assignment":
             section = self.page.locator(".form-assignments:visible")
             row = section.locator('[data-user="Administrator"]:visible')
-            if row.count():
-                row.hover()
-                row.locator(".remove-btn").click()
-            else:
-                section.locator(".assignments .avatar-group").first.click()
-                self.page.locator('.modal:visible [data-user="Administrator"] .remove-btn').click()
+            row.hover()
+            row.locator(".remove-btn").click()
         else:
             raise ActionError(f"No Desk action mapped to {action_name}")
 

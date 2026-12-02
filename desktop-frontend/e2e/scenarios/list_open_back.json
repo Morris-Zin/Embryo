@@ -10,6 +10,7 @@
       "name": "{document}"
     },
     "route_is /app/item/{document}",
+    "title_contains {document}",
     "back",
     "route_is /app/item",
     {
@@ -17,6 +18,7 @@
       "index": 0,
       "name": "{document}"
     },
-    "route_is /app/item/{document}"
+    "route_is /app/item/{document}",
+    "title_contains {document}"
   ]
 }

@@ -150,18 +150,22 @@ class NativeDriver:
         user32 = ctypes.WinDLL("user32", use_last_error=True)
         callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
         handles = []
+        mcp_size = self.window_properties()["size"]
 
         @callback_type
         def window_for_child(hwnd, _unused):
             pid = wintypes.DWORD()
+            rect = wintypes.RECT()
             user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-            if pid.value == self.process.pid and user32.IsWindowVisible(hwnd):
+            if (pid.value == self.process.pid and user32.IsWindowVisible(hwnd)
+                    and user32.GetClientRect(hwnd, ctypes.byref(rect))
+                    and rect.right == mcp_size["width"] and rect.bottom == mcp_size["height"]):
                 handles.append(hwnd)
             return True
 
         user32.EnumWindows(window_for_child, 0)
         if len(handles) != 1:
-            raise ActionError(f"Expected one visible window owned by the test process, found {len(handles)}")
+            raise ActionError(f"Expected one test-process window matching Slint dimensions, found {len(handles)}")
         hwnd = wintypes.HWND(handles[0])
         outer, client = wintypes.RECT(), wintypes.RECT()
         if not user32.GetWindowRect(hwnd, ctypes.byref(outer)) or not user32.GetClientRect(hwnd, ctypes.byref(client)):
@@ -298,7 +302,8 @@ class NativeDriver:
             codes = [element.get("accessibleValue") for element in tree if label(element) == "Item Code"]
             code = next((code for code in codes if code), None)
             if not code:
-                code = self.form_title(tree)
+                crumbs = self.shell_breadcrumb(tree)
+                code = crumbs[-1] if len(crumbs) == 3 and crumbs[1] == "Item" else self.form_title(tree)
             return f"/app/item/{code}" if code else "Item form (title not visible)"
         if "Refresh list" in labels and ("Add Item" in labels or "+ Add Item" in labels):
             return "/app/item"
@@ -325,15 +330,11 @@ class NativeDriver:
 
     @staticmethod
     def shell_breadcrumb(tree):
-        back = next((element for element in tree
-                     if label(element) == "Back" and element.get("accessibleRole") == "Button"), None)
-        if not back:
-            return []
         text = next((label(element) for element in tree
                      if element.get("accessibleRole") == "Text"
-                     and element.get("absolutePosition", {}).get("y") == 0
-                     and element["absolutePosition"]["x"] == back["absolutePosition"]["x"] + 72
-                     and element.get("size", {}).get("height") == 48), "")
+                     and element.get("absolutePosition", {}).get("y", 99) < 48
+                     and (label(element) == "Home" or label(element).startswith("Home / "))
+                     and element.get("size", {}).get("height", 0) >= 40), "")
         return text.split(" / ") if text else []
 
     def breadcrumb(self):
@@ -360,3 +361,24 @@ class NativeDriver:
         if header is None:
             raise ActionError("No visible native form header bounds")
         return (x, y, x + header["size"]["width"], y + 56)
+
+    def header_geometry(self):
+        labels = {"Not Saved", "Previous document", "Next document"}
+        bounds = {}
+        for element in self.tree():
+            name = label(element)
+            if name in labels and name not in bounds:
+                point, size = element["absolutePosition"], element["size"]
+                bounds[name] = (point["x"], point["y"],
+                                point["x"] + size["width"], point["y"] + size["height"])
+        overlaps = []
+        badge = bounds.get("Not Saved")
+        if badge:
+            left, top, right, bottom = badge
+            for name in sorted(labels - {"Not Saved"}):
+                if name in bounds:
+                    x1, y1, x2, y2 = bounds[name]
+                    area = max(0, min(right, x2) - max(left, x1)) * max(0, min(bottom, y2) - max(top, y1))
+                    if area:
+                        overlaps.append({"control": name, "area": area})
+        return {"bounds": bounds, "notSavedOverlap": overlaps}
