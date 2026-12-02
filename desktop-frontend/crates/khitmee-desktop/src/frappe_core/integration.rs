@@ -1083,7 +1083,10 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
             })
             .collect();
     if desk.workspace.client().is_some() {
-        sidebar_items.extend((0..=4).map(|screen| {
+        let after_home = sidebar_items.iter()
+            .position(|item| item.name.eq_ignore_ascii_case("Home"))
+            .map_or(0, |index| index + 1);
+        sidebar_items.splice(after_home..after_home, (0..=4).map(|screen| {
             let route = Route::Counter(screen);
             WorkspaceSidebarEntry {
                 name: route.format().into(),

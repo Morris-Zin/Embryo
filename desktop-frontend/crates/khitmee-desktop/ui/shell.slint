@@ -212,6 +212,8 @@ export component AppShell inherits FocusScope {
             Text {
                 x: 50px; y: 12px; width: 148px; height: 18px;
                 text: root.user-name;
+                accessible-role: text;
+                accessible-label: root.user-name;
                 color: Theme.text;
                 font-family: Theme.font-family;
                 font-size: Theme.font-size-12;
