@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import io
 import json
 import os
 import re
@@ -17,7 +18,15 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from verify.kernel.canaries import KillMatrix, assert_all_killed, corpus_from_pack, run_canaries
+from verify.kernel.canaries import (
+	CanaryCorpus,
+	KillMatrix,
+	_canary_from_mapping,
+	assert_all_killed,
+	corpus_from_pack,
+	reject_duplicate_matrix_keys,
+	run_canaries,
+)
 from verify.kernel.fixtures import load_fixtures, save_fixture
 from verify.kernel.manifest import manifest_from_git, manifest_from_worktree, verify_manifest
 from verify.kernel.model import (
@@ -313,26 +322,34 @@ def _subprocess_env() -> dict[str, str]:
 	return env
 
 
-def _git_bytes(arguments: list[str]) -> bytes:
+def _git_bytes(
+	arguments: list[str], *, data: bytes | None = None, subject: str = "committed fixtures"
+) -> bytes:
 	try:
 		completed = subprocess.run(
-			["git", *arguments],
+			["git", "--no-replace-objects", *arguments],
 			cwd=REPO_ROOT,
-			stdin=subprocess.DEVNULL,
+			stdin=subprocess.DEVNULL if data is None else None,
+			input=data,
 			capture_output=True,
 			timeout=10,
 			check=False,
 		)
 	except (OSError, subprocess.TimeoutExpired) as exc:
-		raise KernelError(f"cannot inspect committed fixtures: {exc}") from exc
+		raise KernelError(f"cannot inspect {subject}: {exc}") from exc
 	if completed.returncode != 0:
 		detail = completed.stderr.decode("utf-8", errors="replace").strip()
-		raise KernelError(f"cannot inspect committed fixtures: git exited {completed.returncode}: {detail}")
+		raise KernelError(f"cannot inspect {subject}: git exited {completed.returncode}: {detail}")
 	return completed.stdout
 
 
-def _committed_fixture_files() -> tuple[tuple[str, str], ...]:
-	output = _git_bytes(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", "tools/verify/fixtures"])
+def _judge_commit() -> str:
+	output = _git_bytes(["rev-parse", "--verify", "HEAD^{commit}"], subject="judge commit")
+	return output.decode("ascii").strip()
+
+
+def _committed_fixture_files(commit: str) -> tuple[tuple[str, str], ...]:
+	output = _git_bytes(["ls-tree", "-r", "-z", "--name-only", commit, "--", "tools/verify/fixtures"])
 	prefix = "tools/verify/fixtures/"
 	files = []
 	for raw_path in output.split(b"\0"):
@@ -351,13 +368,14 @@ def _committed_fixture_files() -> tuple[tuple[str, str], ...]:
 	return tuple(sorted(files))
 
 
-def _materialize_committed_fixtures(directory: Path) -> None:
+def _materialize_committed_fixtures(directory: Path, *, commit: str | None = None) -> None:
 	try:
 		directory.mkdir(parents=True, exist_ok=True)
 	except OSError as exc:
 		raise KernelError(f"cannot create committed fixture directory {directory}: {exc}") from exc
-	for git_path, name in _committed_fixture_files():
-		blob = _git_bytes(["show", f"HEAD:{git_path}"])
+	commit = commit or _judge_commit()
+	for git_path, name in _committed_fixture_files(commit):
+		blob = _git_bytes(["show", f"{commit}:{git_path}"])
 		try:
 			(directory / name).write_bytes(blob)
 		except OSError as exc:
@@ -704,6 +722,51 @@ def _canary_inventory(pack: str, timeout_s: float) -> set[tuple[str, str]]:
 	return expected
 
 
+def _committed_canary_inventory(pack: str, commit: str) -> set[tuple[str, str]]:
+	"""Read declared cells from a frozen Git tree without running pack discovery code."""
+	name = pack.removeprefix("verify.packs.")
+	if not re.fullmatch(r"[a-zA-Z0-9_]+", name):
+		raise KernelError(f"invalid first-party canary pack {pack!r}")
+	directory = f"tools/verify/packs/{name}/canaries"
+	prefix = directory.encode("ascii") + b"/"
+	listing = _git_bytes(["ls-tree", "-rz", commit, "--", directory], subject="committed canaries")
+	objects = []
+	for entry in listing.split(b"\0"):
+		if not entry:
+			continue
+		header, separator, path = entry.partition(b"\t")
+		if not separator or not path.startswith(prefix):
+			raise KernelError(f"malformed Git tree entry for {pack} canaries")
+		leaf = path[len(prefix) :]
+		if b"/" in leaf or not leaf.endswith(b".json"):
+			continue
+		mode, kind, oid = header.split()
+		if kind != b"blob" or mode not in (b"100644", b"100755"):
+			raise KernelError(f"canary descriptor must be a regular file: {path!r}")
+		objects.append((path, oid))
+	if not objects:
+		raise KernelError(f"no committed canary descriptors for {pack}")
+	data = b"".join(oid + b"\n" for _, oid in objects)
+	archive = io.BytesIO(_git_bytes(["cat-file", "--batch"], data=data, subject="committed canaries"))
+	corpus = CanaryCorpus()
+	for path, oid in objects:
+		header = archive.readline().split()
+		if len(header) != 3 or header[:2] != [oid, b"blob"] or not header[2].isdigit():
+			raise KernelError(f"cannot read committed canary descriptor {path!r}")
+		size = int(header[2])
+		content = archive.read(size)
+		if len(content) != size or archive.read(1) != b"\n":
+			raise KernelError(f"truncated committed canary descriptor {path!r}")
+		try:
+			entry = json.loads(content, object_pairs_hook=reject_duplicate_matrix_keys)
+			corpus.add(_canary_from_mapping(entry, path.decode("utf-8")))
+		except (KernelError, UnicodeError, json.JSONDecodeError) as exc:
+			raise KernelError(f"invalid committed canary descriptor {path!r}: {exc}") from exc
+	if archive.read(1):
+		raise KernelError(f"unexpected committed canary data for {pack}")
+	return {(case.case_id, law_id) for case in corpus.canaries() for law_id in case.law_ids}
+
+
 def _run_canary_worker(
 	pack: str,
 	packs: tuple[str, ...],
@@ -719,14 +782,20 @@ def _run_canary_worker(
 
 
 def _canary_errors(
-	packs: tuple[str, ...], tier: Tier, seed: int, *, budget_s: float | None, timeout_s: float | None
+	packs: tuple[str, ...], tier: Tier, seed: int, *, budget_s: float | None, timeout_s: float | None,
+	commit: str | None = None,
 ) -> tuple[str, ...]:
 	errors = []
 	timeout = _timeout_for(budget_s, timeout_s)
 	for pack in packs:
 		try:
-			# Freeze the expected cells independently of the worker's output.
-			expected = _canary_inventory(pack, timeout)
+			pinned = pack.startswith("verify.packs.")
+			if pinned:
+				if commit is None:
+					commit = _judge_commit()
+				expected = _committed_canary_inventory(pack, commit)
+			else:
+				expected = _canary_inventory(pack, timeout)
 			if not expected:
 				continue
 			matrix = _run_canary_worker(pack, packs, tier, seed, timeout)
@@ -734,6 +803,10 @@ def _canary_errors(
 			extra = sorted(matrix.keys() - expected)
 			if missing or extra:
 				raise KernelError(f"canary worker returned an incomplete kill matrix: missing cells {missing}, extra cells {extra}")
+			if pinned:
+				incomplete = sorted((key, state) for key, state in matrix.items() if state not in ("killed", "survived"))
+				if incomplete:
+					raise KernelError(f"canary worker returned nonterminal or invalid observations: {incomplete}")
 			assert_all_killed(matrix)
 		except Exception as exc:
 			errors.append(f"canary verification failed for {pack}: {exc}")
@@ -789,7 +862,8 @@ def run_verification(
 			fixtures_dir = Path(fixture_directory)
 			try:
 				pinned_ids = _pinned_law_ids(packs, tier)
-				_materialize_committed_fixtures(fixtures_dir)
+				commit = _judge_commit()
+				_materialize_committed_fixtures(fixtures_dir, commit=commit)
 				load_fixtures(fixtures_dir, decode_types=False)
 			except KernelError as exc:
 				kernel_errors.append(str(exc))
@@ -825,7 +899,7 @@ def run_verification(
 				)
 				if duplicates:
 					kernel_errors.append(f"duplicate candidate result ids: {', '.join(duplicates)}")
-				kernel_errors.extend(_canary_errors(packs, tier, seed, budget_s=budget_s, timeout_s=timeout_s))
+				kernel_errors.extend(_canary_errors(packs, tier, seed, budget_s=budget_s, timeout_s=timeout_s, commit=commit))
 
 	binding = Binding(
 		repository=repository,
