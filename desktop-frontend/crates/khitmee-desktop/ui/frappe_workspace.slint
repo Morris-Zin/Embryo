@@ -1,4 +1,5 @@
 import "fonts/Inter-VariableFont.ttf";
+import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { EmptyState, Skeleton, TextInput as DSTextInput, Button as DSButton } from "design-system.slint";
 
@@ -1316,32 +1317,27 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
             }
 
             // Results list
-            results-scroll := Flickable {
+            if root.items.length == 0: Text {
+                x: 24px;
+                y: 62px;
+                width: parent.width - 48px;
+                height: 24px;
+                text: root.searching ? "Searching…" : root.global-mode && root.query != "" ? "No results" : "";
+                color: Theme.text-muted;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-13;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            results-scroll := ListView {
                 x: 8px;
                 y: 62px;
                 width: parent.width - 16px;
                 height: parent.height - 102px;
-                content-width: self.width;
-                content-height: max(self.height, root.items.length * 48px + 8px);
-
-                if root.items.length == 0: Text {
-                    x: 16px;
-                    y: 0px;
-                    width: parent.width - 32px;
-                    height: 24px;
-                    text: root.searching ? "Searching…" : root.global-mode && root.query != "" ? "No results" : "";
-                    color: Theme.text-muted;
-                    font-family: Theme.font-family;
-                    font-size: Theme.font-size-13;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
 
                 for item[idx] in root.items: Rectangle {
-                    x: 0px;
-                    y: idx * 48px;
-                    width: parent.width;
-                    height: 44px;
+                    height: 48px;
                     border-radius: 8px;
                     background: (idx == root.selected-index || item.selected)
                         ? Theme.info-soft

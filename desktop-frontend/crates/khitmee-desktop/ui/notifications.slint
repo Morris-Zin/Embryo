@@ -98,6 +98,9 @@ component NotificationListRow inherits FocusScope {
     accessible-label: (root.entry.unread ? "Unread, " : "") + root.entry.title;
     accessible-action-default => { root.activate(); }
     function activate() {
+        if root.entry.unread {
+            Theme.mark-desk-notification-read(root.entry.id);
+        }
         Theme.desk-notifications-open = false;
         Theme.navigate-desk-notification(root.entry.doctype, root.entry.docname, root.entry.link);
     }
