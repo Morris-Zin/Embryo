@@ -10,7 +10,7 @@ const timeout = 20000;
 async function retryLimited(request) {
   for (let attempt = 0; ; attempt++) {
     const response = await request();
-    if (response.status() !== 429 || attempt === 4) return response;
+    if (response.status() !== 429 || attempt === 6) return response;
     const header = response.headers()['retry-after'];
     const seconds = Number(header);
     const retryMs = header && !Number.isFinite(seconds) ? Date.parse(header) - Date.now() : seconds * 1000;
