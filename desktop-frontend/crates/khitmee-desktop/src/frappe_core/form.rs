@@ -1269,7 +1269,7 @@ pub(crate) fn frappe_build_tab_layouts(
     tab_layouts
 }
 
-fn form_document_matches(doc: &serde_json::Value, doctype: &str, name: &str) -> bool {
+pub(crate) fn form_document_matches(doc: &serde_json::Value, doctype: &str, name: &str) -> bool {
     doc.get("doctype").and_then(serde_json::Value::as_str) == Some(doctype)
         && if name.is_empty() {
             frappe_truthy(doc.get("__islocal"))
@@ -1333,7 +1333,7 @@ pub(crate) fn show_frappe_form_error(app: &AppWindow, action: &str, message: &st
     app.set_frappe_banner_text(format!("{action} failed: {message}").into());
 }
 
-fn form_document_for_save(
+pub(crate) fn form_document_for_save(
     current: Option<&serde_json::Value>,
     dirty: bool,
     doctype: &str,

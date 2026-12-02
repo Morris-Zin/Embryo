@@ -1,5 +1,5 @@
 use super::*;
-use crate::frappe_core::boot::frappe_root_meta;
+use crate::frappe_core::form::{form_document_for_save, form_document_matches};
 use crate::frappe_report::export::ExportOutcome;
 use crate::runtime::services::alerts::show_alert;
 use serde_json::Value;
@@ -17,46 +17,64 @@ pub(crate) fn start_primary_action(
     state: &PilotState,
     desk: &mut FullDeskControllers,
 ) {
-    if app.get_frappe_save_in_flight() || desk.write.state.confirm_dialog.open {
+    if app.get_frappe_save_in_flight()
+        || !app.get_frappe_show_primary_action()
+        || desk.write.state.confirm_dialog.open
+    {
         return;
     }
-    let Some(document) = state.frappe_current_document_payload.clone() else {
-        return;
-    };
     let Some(client) = desk.workspace.client().cloned() else {
         show_alert("Sign in to save the document", "red");
         return;
     };
     let doctype = active_frappe_doctype(state).to_owned();
-    let submittable = state
-        .frappe_metadata
-        .get(&doctype)
-        .and_then(|payload| frappe_root_meta(payload, &doctype))
-        .is_some_and(|meta| frappe_boolish(meta.get("is_submittable")));
-    let status = document["docstatus"].as_i64().unwrap_or_default();
-    if submittable && status == 1 {
-        let name = document["name"].as_str().unwrap_or_default();
-        desk.write
-            .request_confirm(ConfirmActionKind::Cancel, &doctype, name);
-        sync_write_dialogs_to_ui(app, desk);
+    let name = state.frappe_current_document.clone();
+    let dirty = state.frappe_form_dirty;
+    let (action, confirmation) = match app.get_frappe_primary_action_text().as_str() {
+        "Cancel" => {
+            desk.write
+                .request_confirm(ConfirmActionKind::Cancel, &doctype, &name);
+            sync_write_dialogs_to_ui(app, desk);
+            return;
+        }
+        "Submit" => ("Submit", "Submitted"),
+        _ => ("Save", "Saved"),
+    };
+    if action == "Save" && !dirty && !name.is_empty() {
+        app.set_frappe_banner_text("No changes in document".into());
         return;
     }
 
-    let submit = submittable && !state.frappe_form_dirty && status == 0;
     let route = desk.router.current().clone();
-    let is_new = matches!(route, Route::NewForm { .. });
+    let is_new = name.is_empty();
     let session = desk.login_generation.current();
-    let original = document.clone();
+    let original = state.frappe_current_document_payload.clone();
+    let snapshot = original.clone();
+    let job_doctype = doctype.clone();
+    let job_name = name.clone();
     app.set_frappe_save_in_flight(true);
     spawn_erp(
         app.as_weak(),
         move || {
-            let result = if submit {
-                client.submit_document(&document)
-            } else if is_new {
+            let mut session_expired = false;
+            let mut document =
+                form_document_for_save(snapshot.as_ref(), dirty, &job_doctype, &job_name, || {
+                    client.get_document(&job_doctype, &job_name).map_err(|err| {
+                        session_expired = is_session_expired_error(err.as_ref());
+                        friendly_message(err.as_ref())
+                    })
+                })
+                .map_err(|message| WorkspaceAsyncError {
+                    message,
+                    session_expired,
+                })?;
+            if dirty {
+                document["__unsaved"] = 1.into();
+            }
+            let result = if is_new {
                 client.save_new_doc(&document)
             } else {
-                client.save_document(&document)
+                client.savedocs(&document, action)
             };
             result.map_err(|err| workspace_async_error(err.as_ref()))
         },
@@ -75,45 +93,58 @@ pub(crate) fn start_primary_action(
                     return;
                 }
             };
-            show_alert(if submit { "Submitted" } else { "Saved" }, "green");
             let mut state = state.borrow_mut();
             let mut desk = desk.borrow_mut();
-            if desk.router.current() != &route {
-                return;
-            }
-            let name = saved["name"]
-                .as_str()
-                .or_else(|| saved["docs"][0]["name"].as_str())
-                .unwrap_or(&state.frappe_current_document)
-                .to_owned();
-            if state.frappe_current_document_payload.as_ref() != Some(&original) {
-                // Preserve edits made while the request was in flight. For a
-                // new document, subsequent Save must update the assigned name.
-                if is_new && !name.is_empty() {
-                    if let Some(current) = state.frappe_current_document_payload.as_mut() {
-                        current["name"] = name.clone().into();
-                        if let Some(fields) = current.as_object_mut() {
+            if desk.router.current() == &route {
+                let saved_doc = saved["docs"].get(0).unwrap_or(&saved);
+                let name = saved_doc["name"]
+                    .as_str()
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(&name)
+                    .to_owned();
+                if name.is_empty() {
+                    show_alert("The server did not return the saved document", "red");
+                    return;
+                }
+                if state.frappe_current_document_payload != original {
+                    // Retain edits made while Save was in flight, on the new server revision.
+                    if let Some(fields) = state
+                        .frappe_current_document_payload
+                        .as_mut()
+                        .and_then(Value::as_object_mut)
+                    {
+                        if let Some(modified) = saved_doc.get("modified") {
+                            fields.insert("modified".to_owned(), modified.clone());
+                        }
+                        if is_new {
+                            fields.insert("name".to_owned(), name.clone().into());
                             fields.remove("__islocal");
                         }
                     }
-                    navigate_route(&app, &mut state, &mut desk, Route::Form { doctype, name });
+                    if is_new {
+                        navigate_route(&app, &mut state, &mut desk, Route::Form { doctype, name });
+                    }
+                } else {
+                    state.frappe_form_dirty = false;
+                    app.set_frappe_form_dirty(false);
+                    if form_document_matches(saved_doc, &doctype, &name) {
+                        state.frappe_current_document_payload = Some(saved_doc.clone());
+                    }
+                    if is_new {
+                        navigate_route(
+                            &app,
+                            &mut state,
+                            &mut desk,
+                            Route::Form {
+                                doctype,
+                                name: name.clone(),
+                            },
+                        );
+                    }
+                    refresh_frappe_form(&app, &mut state, &name);
                 }
-                return;
             }
-            state.frappe_form_dirty = false;
-            state.frappe_current_document_payload = None;
-            if is_new && !name.is_empty() {
-                navigate_route(
-                    &app,
-                    &mut state,
-                    &mut desk,
-                    Route::Form {
-                        doctype,
-                        name: name.clone(),
-                    },
-                );
-            }
-            refresh_frappe_form(&app, &mut state, &name);
+            show_alert(confirmation, "green");
         },
     );
 }
