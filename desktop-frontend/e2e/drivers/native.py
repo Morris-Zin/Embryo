@@ -261,12 +261,12 @@ class NativeDriver:
             for text in reversed(pressed):
                 self.key(text, "Release")
 
-    def form_input(self, pattern):
+    def form_control(self, pattern, role):
         back = self.find("Back to list", "Button")
         cursor = {"x": back["absolutePosition"]["x"] + 200, "y": self.viewport[1] // 2}
         for _ in range(14):
             try:
-                element = self.find(pattern, "TextInput", timeout=0)
+                element = self.find(pattern, role, timeout=0)
             except ActionError:
                 delta = -420
             else:
@@ -276,10 +276,10 @@ class NativeDriver:
                 delta = cursor["y"] - center
             self.mcp.call("dispatch_pointer_scroll", windowHandle=self.window,
                           position=cursor, deltaX=0, deltaY=delta)
-        raise ActionError(f"No visible native form input matching {pattern!r} after scrolling")
+        raise ActionError(f"No visible native form {role} matching {pattern!r} after scrolling")
 
     def input(self, pattern, value, *, body=False):
-        element = self.form_input(pattern) if body else self.find(pattern, "TextInput")
+        element = self.form_control(pattern, "TextInput") if body else self.find(pattern, "TextInput")
         self.click(element)
         # The accessibility value setter does not run custom Slint field edited
         # callbacks on wrapper rectangles. Send the same keys as a Desk user.
@@ -294,8 +294,9 @@ class NativeDriver:
 
     def click_action(self, action_name):
         if action_name == "Delete comment":
-            for label in ("Comment actions", "Delete comment", "Yes"):
-                self.click(self.find(label, "Button"))
+            self.click(self.form_control("Comment actions", "Button"))
+            self.click(self.find("Delete comment", "Button"))
+            self.click(self.find("Yes", "Button"))
             return
         labels = {
             "Save": "Save document", "Remove tag": "Remove tag e2e-test",
