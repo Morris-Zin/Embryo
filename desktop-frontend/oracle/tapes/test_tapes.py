@@ -112,6 +112,28 @@ class NormalizationTests(unittest.TestCase):
 
 
 class RecordingSupportTests(unittest.TestCase):
+    def test_account_tree_can_leave_a_read_pending_but_waits_for_a_write(self):
+        with TemporaryDirectory() as scratch:
+            page = SimpleNamespace(on=lambda *_: None)
+            traffic = Traffic(page, "http://desk.example", Store(scratch), (), account_tree=True)
+
+            class RequestEvent:
+                method = "POST"
+                post_data_buffer = None
+                headers = {}
+
+                def __init__(self, rpc):
+                    self.url = "http://desk.example/api/method/" + rpc
+
+            read = RequestEvent("frappe.desk.form.load.getdoc")
+            write = RequestEvent("frappe.client.delete")
+            traffic.start(read)
+            traffic.start(write)
+            self.assertTrue(traffic.background(read, allow_tree_reads=True))
+            self.assertFalse(traffic.background(write, allow_tree_reads=True))
+            self.assertTrue(traffic.drain()[0]["pending"])
+            self.assertIn(write, traffic.pending)
+
     def test_oracle_method_fetch_allows_long_tree_aggregation(self):
         class Response:
             status = 200
