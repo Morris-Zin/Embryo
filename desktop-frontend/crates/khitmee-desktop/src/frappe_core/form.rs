@@ -2117,7 +2117,7 @@ pub(crate) fn show_form_pick_document_empty_state(
     app.set_frappe_show_submit_banner(false);
     app.set_frappe_show_primary_action(false);
     app.set_frappe_form_dirty(false);
-    app.set_frappe_show_form_sidebar(true);
+    app.set_frappe_show_form_sidebar(false);
     app.set_frappe_modified_text("".into());
     app.set_frappe_created_text("".into());
     app.set_frappe_content_height(640.0);

@@ -9,7 +9,9 @@ component FormLineInput inherits Rectangle {
     in property <string> accessible-name;
     in property <bool> numeric: false;
     in property <bool> dropdown: false;
+    in property <string> placeholder-text: "";
     callback edited(string);
+    callback accepted(string);
     height: Theme.control-height-sm;
     border-radius: Theme.radius-md;
     border-width: 1px;
@@ -30,6 +32,19 @@ component FormLineInput inherits Rectangle {
         vertical-alignment: center;
         accessible-role: none;
         edited => { root.edited(self.text); }
+        accepted => { root.accepted(self.text); }
+    }
+    if root.text == "" && root.placeholder-text != "": Text {
+        x: Theme.spacing-3;
+        width: parent.width - Theme.spacing-6;
+        height: parent.height;
+        text: root.placeholder-text;
+        color: Theme.text-subtle;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-13;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
     }
     if root.dropdown: Image {
         x: parent.width - 22px;
@@ -246,8 +261,10 @@ export component FrappeFormView inherits Rectangle {
     in property <string> primary-action-text: "Save";
     in property <bool> show-primary-action: true;
     in property <bool> show-sidebar: true;
+    in property <bool> shell-sidebar-collapsed: false;
     property <bool> actions-open: false;
-    property <bool> panel-visible: root.show-sidebar && root.width >= 1020px;
+    property <length> effective-window-width: root.width + (root.shell-sidebar-collapsed ? 0px : 260px);
+    property <bool> panel-visible: root.show-sidebar && root.effective-window-width >= 1280px;
     property <length> panel-width: root.panel-visible ? 280px : 0px;
     property <length> main-width: root.width - root.panel-width;
     property <length> header-height: 56px;
@@ -265,6 +282,7 @@ export component FrappeFormView inherits Rectangle {
     callback previous-document();
     callback next-document();
     callback action-selected(string);
+    callback comment-submitted(string);
 
     background: Theme.bg;
     clip: true;
@@ -409,11 +427,16 @@ export component FrappeFormView inherits Rectangle {
                     font-size: Theme.font-size-12; font-weight: Theme.font-weight-semibold; horizontal-alignment: center; vertical-alignment: center;
                 }
             }
-            Rectangle {
-                x: 42px; y: root.activity-y + 30px - root.content-top; width: parent.width - 42px; height: 36px; border-radius: Theme.radius-md; background: Theme.surface-muted;
-                Text {
-                    x: Theme.spacing-3; width: parent.width - Theme.spacing-6; height: parent.height; text: "Type a reply / comment";
-                    color: Theme.text-subtle; font-family: Theme.font-family; font-size: Theme.font-size-13; vertical-alignment: center;
+            comment-input := FormLineInput {
+                x: 42px; y: root.activity-y + 30px - root.content-top; width: parent.width - 42px; height: 36px;
+                placeholder-text: "Type a reply / comment";
+                accessible-name: "Add comment";
+                edited(_) => { }
+                accepted(value) => {
+                    if value != "" {
+                        root.comment-submitted(value);
+                        comment-input.text = "";
+                    }
                 }
             }
             Text {

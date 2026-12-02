@@ -1728,6 +1728,33 @@ pub fn bind_full_desk_callbacks(
             refresh_frappe_form(&app, &mut state_ref, &document_name);
         }
     });
+    app.on_frappe_comment_submitted({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |text| {
+            let app = app.unwrap();
+            let mut state_ref = state.borrow_mut();
+            let mut desk_ref = desk.borrow_mut();
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let docname = state_ref.frappe_current_document.clone();
+            if docname.is_empty() {
+                return;
+            }
+            let user_name = desk_ref.workspace.login.user_display_name();
+            let user_email = desk_ref.workspace.login.username.clone();
+            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                match desk_ref.write.submit_comment(&client, &doctype, &docname, text.as_str(), &user_email, &user_name) {
+                    Ok(_) => {
+                        app.set_status_text("Comment posted".into());
+                        refresh_frappe_form(&app, &mut state_ref, &docname);
+                    }
+                    Err(error) => app.set_status_text(format!("Comment failed: {error}").into()),
+                }
+                sync_write_dialogs_to_ui(&app, &desk_ref);
+            }
+        }
+    });
     app.on_frappe_previous_document({
         let app = app.as_weak();
         let state = state.clone();

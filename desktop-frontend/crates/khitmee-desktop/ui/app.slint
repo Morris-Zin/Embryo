@@ -1681,6 +1681,7 @@ export component AppWindow inherits Window {
     callback frappe-previous-document();
     callback frappe-next-document();
     callback frappe-action-selected(string);
+    callback frappe-comment-submitted(string);
     callback frappe-add-clicked();
     callback frappe-refresh-clicked();
 
@@ -1990,6 +1991,7 @@ export component AppWindow inherits Window {
         primary-action-text: root.frappe-primary-action-text;
         show-primary-action: root.frappe-show-primary-action;
         show-sidebar: root.frappe-show-form-sidebar;
+        shell-sidebar-collapsed: root.shell-sidebar-collapsed;
         nav-selected(index) => { root.frappe-nav-selected(index); }
         tab-selected(index) => { root.frappe-tab-selected(index); }
         section-toggled(key) => { root.frappe-section-toggled(key); }
@@ -1999,6 +2001,7 @@ export component AppWindow inherits Window {
         previous-document => { root.frappe-previous-document(); }
         next-document => { root.frappe-next-document(); }
         action-selected(action) => { root.frappe-action-selected(action); }
+        comment-submitted(text) => { root.frappe-comment-submitted(text); }
     }
 
     if current-screen == 3: InvoiceDetailScreen {
