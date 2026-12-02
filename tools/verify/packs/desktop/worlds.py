@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from verify.packs.desktop.image import write_rgb_png
+from verify.packs.desktop.visual import VisualCalibration
 from verify.packs.desktop.protocol import (
 	CapturePair,
 	CaptureRequest,
@@ -261,7 +262,7 @@ def _env_file_candidates() -> tuple[Path, ...]:
 _DEFAULT_DESK_URL = "http://127.0.0.1:18086"
 _SESSION_CACHE: dict[tuple[str, str], str | RuntimeError] = {}
 _FIXED_PROBE_CACHE: dict[tuple[str, str, int], dict[str, Any]] = {}
-_VISUAL_CAPTURES: dict[tuple[str, Path, CaptureRequest], CapturePair | str] = {}
+_PAIR_CAPTURES: dict[tuple[str, Path, CaptureRequest, bool], CapturePair | str] = {}
 
 
 def _desk_url(env: dict[str, str]) -> str:
@@ -399,20 +400,32 @@ class LiveDesktopPairWorld:
 		return {"web": self.web.snapshot(), "native": self.native.snapshot()}
 
 	def visual_capture_pair(self, request: CaptureRequest) -> CapturePair:
-		# Each verifier starts a new worker. Hypothesis replays the fixed matrix in
-		# that worker, using the same fresh evidence instead of reopening Desk.
-		key = (self.web.base_url, self.native.executable, request)
-		if key not in _VISUAL_CAPTURES:
+		return self._cached_capture(request, data_parity=False)
+
+	def data_capture_pair(self, request: CaptureRequest) -> CapturePair:
+		return self._cached_capture(request, data_parity=True)
+
+	def data_invoice(self) -> str:
+		invoice = VisualCalibration.load().latest_invoice
+		if not invoice:
+			raise RuntimeError("no calibrated Sales Invoice document for data parity")
+		return invoice
+
+	def _cached_capture(self, request: CaptureRequest, *, data_parity: bool) -> CapturePair:
+		# Hypothesis retries the same case in this worker. Reuse its actual observation,
+		# including failures, so a later snapshot cannot change the original verdict.
+		key = (self.web.base_url, self.native.executable, request, data_parity)
+		if key not in _PAIR_CAPTURES:
 			try:
-				_VISUAL_CAPTURES[key] = self.capture_pair(request)
+				_PAIR_CAPTURES[key] = self.capture_pair(request, data_parity=data_parity)
 			except (RuntimeError, subprocess.TimeoutExpired) as exc:
-				_VISUAL_CAPTURES[key] = str(exc)
-		capture = _VISUAL_CAPTURES[key]
+				_PAIR_CAPTURES[key] = str(exc)
+		capture = _PAIR_CAPTURES[key]
 		if isinstance(capture, str):
 			raise RuntimeError(capture)
 		return capture
 
-	def capture_pair(self, request: CaptureRequest) -> CapturePair:
+	def capture_pair(self, request: CaptureRequest, *, data_parity: bool = False) -> CapturePair:
 		script = ORACLE_DIR / "capture_pair.py"
 		if not script.exists():
 			raise RuntimeError(f"desktop oracle glue is missing: {script}")
@@ -436,6 +449,8 @@ class LiveDesktopPairWorld:
 			"--out",
 			str(output),
 		]
+		if data_parity:
+			command.append("--data-parity")
 		completed = subprocess.run(
 			command,
 			cwd=REPO_ROOT,

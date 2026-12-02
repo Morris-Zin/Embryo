@@ -19,8 +19,10 @@ def _canonical(values: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def data_parity(ctx: LawContext) -> None:
-	request = ctx.draw(strategies.data_capture_cases())
-	pair = ctx.world.capture_pair(request)
+	invoice = getattr(ctx.world, "data_invoice", lambda: strategies.DOCUMENT_NAMES[0])()
+	request = ctx.draw(strategies.data_capture_cases(invoice))
+	capture = getattr(ctx.world, "data_capture_pair", ctx.world.capture_pair)
+	pair = capture(request)
 	expected_route = format_route(request.route)
 	ctx.check_equal(pair.web.route, expected_route, "web oracle did not capture the requested route")
 	ctx.check_equal(pair.native.route, expected_route, "native app did not capture the requested route")

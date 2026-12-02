@@ -10,6 +10,7 @@ function arg(name, fallback = '') {
 }
 const baseUrl = arg('base-url', 'http://127.0.0.1:18086').replace(/\/$/, '');
 const route = arg('route', '/app');
+const fixedInvoicePage = process.argv.includes('--fixed-invoice-page');
 const width = Number(arg('width', '1180'));
 const height = Number(arg('height', '760'));
 const theme = arg('theme', 'light');
@@ -32,8 +33,20 @@ async function main() {
     });
     const page = await context.newPage();
     await authenticate(context, baseUrl);
-    await serializeDeskReads(context, baseUrl);
-    await openCaptureRoute(page, baseUrl, route);
+    await serializeDeskReads(context, baseUrl, { fixedInvoicePage });
+    const invoiceResponse = fixedInvoicePage ? page.waitForResponse((response) =>
+      new URL(response.url()).pathname.endsWith('/frappe.desk.reportview.get'), { timeout: 20000 }) : null;
+    const [invoicePage] = await Promise.all([invoiceResponse, openCaptureRoute(page, baseUrl, route)]);
+    if (invoicePage) {
+      const body = await invoicePage.json();
+      const rows = body.message?.values;
+      if (!invoicePage.ok() || body.exc || !Array.isArray(rows) || !rows.length || rows.length > 20) {
+        throw new Error('Edge did not return a populated fixed Sales Invoice page');
+      }
+      // Locator readiness must include all returned rows, not the first skeleton or stale row.
+      await page.waitForFunction((count) => document.querySelectorAll(
+        '.list-row a[data-doctype="Sales Invoice"][href*="/sales-invoice/"]').length === count, rows.length);
+    }
     await setDeskTheme(page, theme);
     await assertDeskRendered(page);
     await page.screenshot({ path: screenshotPath, fullPage: false, animations: 'disabled' });

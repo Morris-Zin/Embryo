@@ -56,6 +56,7 @@ class VisualCalibration:
 		if not isinstance(routes, dict):
 			raise ValueError("visual calibration routes must be an object")
 		self.routes = routes
+		self.unavailable_routes = payload.get("unavailableRoutes", {})
 		method = payload.get("method", {})
 		self.latest_invoice = str(method.get("latestSalesInvoice", ""))
 
@@ -75,7 +76,9 @@ class VisualCalibration:
 		try:
 			entry = self.routes[route][size][theme]
 		except KeyError as exc:
-			raise RuntimeError(f"no measured web-vs-web SSIM calibration for {route} {size} {theme}") from exc
+			reason = self.unavailable_routes.get(route)
+			gap = f"; coverage gap: {reason}" if reason else ""
+			raise RuntimeError(f"no measured web-vs-web SSIM calibration for {route} {size} {theme}{gap}") from exc
 		if not isinstance(entry, dict) or entry.get("measured") is not True:
 			raise RuntimeError(f"visual SSIM calibration for {route} {size} {theme} is not measured evidence")
 		noise_floor = float(entry.get("noiseFloor", -1))

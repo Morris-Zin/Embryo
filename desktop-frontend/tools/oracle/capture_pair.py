@@ -126,15 +126,18 @@ def run_capture_native_mcp(port: int, screen: str, out_dir: Path) -> None:
 		raise RuntimeError("native MCP capture failed; see capture stderr artifact")
 
 
-def capture_native(route: str, width: int, height: int, theme: str, work: Path, base_url: str) -> dict:
+def capture_native(route: str, width: int, height: int, theme: str, work: Path, base_url: str, *, fixed_invoice_page: bool = False) -> dict:
 	query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(route).query))
 	filters = {key: query[key] for key in ("company", "from_date", "to_date")} if query else {}
-	gateway = observe_erp_requests(base_url, report_filters=filters) if filters else nullcontext((base_url, None))
-	with gateway as (native_url, wait_for_report):
-		return _capture_native(route, width, height, theme, work, native_url, wait_for_report)
+	gateway = (
+		observe_erp_requests(base_url, report_filters=filters, fixed_invoice_page=fixed_invoice_page)
+		if filters or fixed_invoice_page else nullcontext((base_url, None))
+	)
+	with gateway as (native_url, wait_for_data):
+		return _capture_native(route, width, height, theme, work, native_url, wait_for_data)
 
 
-def _capture_native(route, width, height, theme, work, native_url, wait_for_report):
+def _capture_native(route, width, height, theme, work, native_url, wait_for_data):
 	work = work.resolve()
 	exe = executable()
 	port = free_port()
@@ -175,13 +178,15 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_repo
 		)
 		ready = subprocess.run(
 			["node", str(Path(__file__).with_name("wait_native_capture.mjs")), str(port), route, str(width), str(height)],
-			capture_output=True, timeout=85 if wait_for_report else 22, check=False,
+			capture_output=True, timeout=85 if wait_for_data else 22, check=False,
 		)
 		if ready.returncode:
 			(native_dir / "readiness-stderr.txt").write_bytes(ready.stderr)
-			raise RuntimeError("native oracle did not expose the requested Desk data and viewport via MCP")
-		if wait_for_report and not wait_for_report(1):
-			raise RuntimeError("native General Ledger did not execute with the calibrated one-day filters")
+			detail = ready.stderr.decode("utf-8", errors="replace").splitlines()
+			reason = next((line.strip() for line in detail if line.startswith("Error: ")), "MCP readiness failed")
+			raise RuntimeError(f"native oracle did not reach the requested route and viewport: {reason}")
+		if wait_for_data and not wait_for_data(1):
+			raise RuntimeError("native data request did not complete with the configured fixture inputs")
 		run_capture_native_mcp(port, screen, native_dir)
 		labels = []
 		tree_path = native_dir / "element-tree.json"
@@ -219,7 +224,7 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_repo
 			pass
 
 
-def capture_web(base_url: str, route: str, width: int, height: int, theme: str, work: Path, browser: str) -> dict:
+def capture_web(base_url: str, route: str, width: int, height: int, theme: str, work: Path, browser: str, *, fixed_invoice_page: bool = False) -> dict:
 	out = work / "web.json"
 	command = [
 		"node", str(Path(__file__).with_name("web_capture.mjs")),
@@ -227,6 +232,8 @@ def capture_web(base_url: str, route: str, width: int, height: int, theme: str, 
 		"--width", str(width), "--height", str(height), "--theme", theme, "--out", str(out),
 		"--browser", browser,
 	]
+	if fixed_invoice_page:
+		command.append("--fixed-invoice-page")
 	timeout = 85 if route.startswith("/app/query-report/") else 55
 	completed = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout, check=False)
 	if completed.returncode != 0:
@@ -247,6 +254,7 @@ def main() -> int:
 		default=os.environ.get("KHITMEE_VERIFY_DESK_URL") or os.environ.get("KHITMEE_ERP_URL") or "http://127.0.0.1:18086",
 	)
 	parser.add_argument("--browser", default=os.environ.get("KHITMEE_VERIFY_WEB_BROWSER", "msedge"))
+	parser.add_argument("--data-parity", action="store_true")
 	args = parser.parse_args()
 	out = Path(args.out)
 	work = (out.parent / (out.stem + "-work")).resolve()
@@ -259,8 +267,13 @@ def main() -> int:
 			if not query:
 				raise RuntimeError("General Ledger is missing the calibrated one-day filters")
 			route += "?" + query
-		web = capture_web(args.base_url, route, args.width, args.height, args.theme, work, args.browser)
-		native = capture_native(route, args.width, args.height, args.theme, work, args.base_url)
+		fixed_page = args.data_parity and route == "/app/sales-invoice"
+		web = capture_web(
+			args.base_url, route, args.width, args.height, args.theme, work, args.browser, fixed_invoice_page=fixed_page,
+		)
+		native = capture_native(
+			route, args.width, args.height, args.theme, work, args.base_url, fixed_invoice_page=fixed_page,
+		)
 	except Exception as exc:
 		print(f"capture failed: {exc}", file=sys.stderr)
 		return 1

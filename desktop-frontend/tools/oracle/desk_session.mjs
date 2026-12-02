@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 const require = createRequire(new URL('../../../perf-suite/browser/package.json', import.meta.url));
 export const { chromium } = require('@playwright/test');
 
-export async function serializeDeskReads(context, baseUrl) {
+export async function serializeDeskReads(context, baseUrl, { fixedInvoicePage = false } = {}) {
   const origin = new URL(baseUrl).origin;
   let previous = Promise.resolve();
   // The perf bench admits one request at a time through its general Desk pool.
@@ -13,7 +13,21 @@ export async function serializeDeskReads(context, baseUrl) {
     /^\/(?:app|desk|api|files|private\/files)(?:\/|$)/.test(url.pathname), async (route) => {
     const serve = previous.then(async () => {
       const report = new URL(route.request().url()).pathname.endsWith('/frappe.desk.query_report.run');
-      const response = await route.fetch({ maxRedirects: 0, timeout: report ? 55000 : 25000 });
+      const fetchOptions = { maxRedirects: 0, timeout: report ? 55000 : 25000 };
+      const request = route.request();
+      const url = new URL(request.url());
+      if (fixedInvoicePage && url.pathname.endsWith('/frappe.desk.reportview.get')) {
+        const query = request.method() === 'POST' ? new URLSearchParams(request.postData()) : url.searchParams;
+        if (query.get('doctype') === 'Sales Invoice') {
+          query.set('order_by', '`tabSales Invoice`.`name` desc');
+          query.set('filters', '[]');
+          query.set('start', '0');
+          query.set('page_length', '20');
+          if (request.method() === 'POST') fetchOptions.postData = query.toString();
+          else fetchOptions.url = url.href;
+        }
+      }
+      const response = await route.fetch(fetchOptions);
       try { await route.fulfill({ response }); } finally { await response.dispose(); }
     });
     previous = serve.catch(() => {});

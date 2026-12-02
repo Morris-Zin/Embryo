@@ -92,14 +92,14 @@ def route_case_batch(batch_size: int = 8):
 
 
 @st.composite
-def data_capture_cases(draw: Any) -> CaptureRequest:
+def data_capture_cases(draw: Any, invoice: str = DOCUMENT_NAMES[0]) -> CaptureRequest:
 	"""Draw a data-bearing list/form/report capture case."""
 
 	route = draw(
 		st.sampled_from(
 			(
 				DeskRoute("list", doctype="Sales Invoice"),
-				DeskRoute("form", doctype="Sales Invoice", name="ACC-SINV-2026-0001"),
+				DeskRoute("form", doctype="Sales Invoice", name=invoice),
 				DeskRoute("report", report="General Ledger"),
 			)
 		)

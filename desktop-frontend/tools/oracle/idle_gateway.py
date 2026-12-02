@@ -14,16 +14,18 @@ HOP_HEADERS = frozenset({
 })
 NOTIFICATIONS = "/api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs"
 RUN_REPORT = "/api/method/frappe.desk.query_report.run"
+INVOICE_LIST = "/api/method/frappe.desk.reportview.get"
 
 
 @contextmanager
-def observe_erp_requests(base_url, *, report_filters=None, time_documents=False):
+def observe_erp_requests(base_url, *, report_filters=None, time_documents=False, fixed_invoice_page=False):
 	upstream = urlsplit(base_url)
 	if upstream.scheme != "http" or upstream.hostname not in {"127.0.0.1", "localhost"} or upstream.path:
 		raise ValueError("native idle observer requires a local HTTP Desk endpoint")
 	requests = []
 	documents = []
 	report_ran = threading.Event()
+	list_ran = threading.Event()
 	lock = threading.Lock()
 
 	class Gateway(BaseHTTPRequestHandler):
@@ -43,11 +45,23 @@ def observe_erp_requests(base_url, *, report_filters=None, time_documents=False)
 				length = int(self.headers.get("Content-Length", 0))
 				body = self.rfile.read(length) if length else None
 				headers = {key: value for key, value in self.headers.items() if key.lower() not in HOP_HEADERS}
+				fixed_list_request = False
+				if fixed_invoice_page and path == INVOICE_LIST and self.command == "POST":
+					payload = json.loads(body or b"{}")
+					if payload.get("doctype") == "Sales Invoice":
+						# Fixture inputs only. Preserve the response and the app's rendering/order.
+						payload.update(order_by="`tabSales Invoice`.`name` desc", filters=[], start=0, page_length=20)
+						body = json.dumps(payload).encode()
+						fixed_list_request = True
 				upstream_started = time.perf_counter()
 				connection.request(self.command, self.path, body=body, headers=headers)
 				result = connection.getresponse()
 				upstream_ms = (time.perf_counter() - upstream_started) * 1000
 				data = result.read()
+				if fixed_list_request and result.status == 200:
+					payload = json.loads(data)
+					if not payload.get("exc") and payload.get("message", {}).get("values"):
+						list_ran.set()
 				invoice = "/api/resource/Sales%20Invoice/"
 				if time_documents and self.command == "GET" and path.startswith(invoice) and result.status == 200:
 					with lock:
@@ -72,7 +86,7 @@ def observe_erp_requests(base_url, *, report_filters=None, time_documents=False)
 				self.send_header("Content-Length", str(len(data)))
 				self.end_headers()
 				self.wfile.write(data)
-			except (OSError, http.client.HTTPException):
+			except (OSError, http.client.HTTPException, ValueError):
 				self.close_connection = True
 			finally:
 				connection.close()
@@ -96,7 +110,7 @@ def observe_erp_requests(base_url, *, report_filters=None, time_documents=False)
 		worker = threading.Thread(target=gateway.serve_forever, daemon=True)
 		worker.start()
 		try:
-			yield f"http://127.0.0.1:{gateway.server_port}", report_ran.wait if report_filters else timings if time_documents else observed
+			yield f"http://127.0.0.1:{gateway.server_port}", report_ran.wait if report_filters else list_ran.wait if fixed_invoice_page else timings if time_documents else observed
 		finally:
 			gateway.shutdown()
 			worker.join()
