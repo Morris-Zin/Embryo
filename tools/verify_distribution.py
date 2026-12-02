@@ -120,6 +120,9 @@ def smoke(wheel: Path, demo: Path | None = None) -> None:
         result = json.loads(verdict.read_text(encoding="utf-8"))
         if result["verdict"] != "pass" or result["required_ids"] != ["example.answer"]:
             raise RuntimeError("installed kernel failed to verify the foreign project's required law")
+        report = _run(verify, "--project", project, "report", "--verdict", verdict, cwd=root, env=env)
+        if "example.answer" not in report:
+            raise RuntimeError("installed kernel report omitted the foreign project's law")
 
         (repo / "checks.py").write_text(_CHECKS.replace("return 42", "return 41"), encoding="utf-8")
         _commit(repo, env)
@@ -127,6 +130,8 @@ def smoke(wheel: Path, demo: Path | None = None) -> None:
         result = json.loads(verdict.read_text(encoding="utf-8"))
         if result["results"][0]["outcome"] != "fail":
             raise RuntimeError("installed kernel failed to produce a law violation for the incorrect answer")
+        _run(verify, "--project", project, "replay", "--pack", "checks", "--law", "example.answer",
+             cwd=root, env=env, expected=1)
 
         _run(autoloop, "--repo", repo, "init", "--run-id", "wheel-smoke", "--goal", "Verify the portable installation",
              cwd=root, env=env)
