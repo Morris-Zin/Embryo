@@ -217,6 +217,37 @@ class GapModelWorld(ModelWorld):
 		return tuple(rows)
 
 
+class DoubledSellingWorld(GapModelWorld):
+	"""Shared report formatting doubles selling amounts in query and model oracle."""
+
+	def _format_groups(self, groups, filters):
+		doubled = {key: {**group, "base_amount": 2 * group["base_amount"]} for key, group in groups.items()}
+		return super()._format_groups(doubled, filters)
+
+
+class OmitsBreakEvenWarehouseWorld(GapModelWorld):
+	"""Shared report formatting hides the activity of break-even warehouses."""
+
+	def _format_groups(self, groups, filters):
+		rows = super()._format_groups(groups, filters)
+		if filters.group_by != "Warehouse":
+			return rows
+		return tuple(row for row in rows if row["warehouse"] == "Total" or row["gross_profit"] != 0)
+
+
+class SwappedWarehouseBuyingWorld(GapModelWorld):
+	"""Shared formatting interchanges warehouse costs while retaining their total."""
+
+	def _format_groups(self, groups, filters):
+		if filters.group_by == "Warehouse" and len(groups) == 2:
+			left, right = groups
+			groups = {
+				left: {**groups[left], "buying_amount": groups[right]["buying_amount"]},
+				right: {**groups[right], "buying_amount": groups[left]["buying_amount"]},
+			}
+		return super()._format_groups(groups, filters)
+
+
 class IgnoresValuationDirtyWorld(GapModelWorld):
 	"""Defective world: valuation-affecting mutations record no dirty range."""
 
