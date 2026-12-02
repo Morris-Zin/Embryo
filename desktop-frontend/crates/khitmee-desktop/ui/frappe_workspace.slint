@@ -315,15 +315,18 @@ export component FrappeLoginView inherits Rectangle {
                 }
             }
 
-            DSButton {
-                width: parent.width;
+            Rectangle {
                 height: Theme.touch-target;
-                text: root.busy ? "Signing in" : "Login";
-                accessible-name: root.busy ? "Signing in" : "Login";
-                variant: "primary";
-                loading: root.busy;
-                enabled: !root.busy;
-                clicked => { root.login-submitted(); }
+                DSButton {
+                    width: parent.width;
+                    height: parent.height;
+                    text: root.busy ? "Signing in" : "Login";
+                    accessible-name: root.busy ? "Signing in" : "Login";
+                    variant: "primary";
+                    loading: root.busy;
+                    enabled: !root.busy;
+                    clicked => { root.login-submitted(); }
+                }
             }
         }
     }
