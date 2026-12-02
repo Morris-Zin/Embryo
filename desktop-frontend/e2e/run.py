@@ -104,7 +104,12 @@ def check_step(driver, bench, context, step, timeout, state=None):
         probe = partial(driver.control_shown, expected)
         expected = step.get("present", True)
     elif assertion == "server_state":
-        probe = partial(bench.check, context["document"], step["check"])
+        service_pending_requests = getattr(driver, "service_pending_requests", None)
+
+        def probe():
+            if service_pending_requests:
+                service_pending_requests()
+            return bench.check(context["document"], step["check"])
     elif assertion == "rpc_shape":
         def matching_calls():
             calls = driver.rpc_calls() if hasattr(driver, "rpc_calls") else []

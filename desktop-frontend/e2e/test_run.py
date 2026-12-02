@@ -265,6 +265,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_server_assertion_uses_readback_and_cleanup_runs_on_failure(self):
         bench, desk = FakeBench(), FakeDesk()
+        desk.service_pending_requests = lambda: bench.events.append("request dispatched")
         scenario = {"name": "save", "steps": [{
             "assert": "server_state", "check": {"kind": "description"}, "value": "{original}",
         }, {"action": "click_action", "action_name": "Save"}]}
@@ -272,7 +273,8 @@ class RunnerTests(unittest.TestCase):
                             "native", self.directory, {})
         self.assertEqual(result["status"], "FAIL")
         self.assertEqual(result["steps"][0]["status"], "PASS")
-        self.assertEqual(bench.events, ["created", (CONTEXT["document"], {"kind": "description"}), "deleted"])
+        self.assertEqual(bench.events, ["created", "request dispatched",
+                                       (CONTEXT["document"], {"kind": "description"}), "deleted"])
         self.assertTrue(desk.closed)
         self.assertEqual(bench.rows, {})
 

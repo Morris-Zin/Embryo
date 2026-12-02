@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::error::Error;
 use std::path::Path;
+use std::time::Duration;
 
 pub type WriteResult<T> = ErpResult<T>;
 
@@ -513,6 +514,9 @@ impl ErpClient {
             .http_client()
             .post(format!("{}/api/method/{endpoint}", self.base_url()))
             .form(args);
+        if matches!(endpoint, "frappe.desk.form.save.savedocs" | "frappe.desk.form.save.cancel") {
+            request = request.timeout(Duration::from_secs(90));
+        }
         if let Some(token) = self.csrf_token() {
             request = request.header("X-Frappe-CSRF-Token", token);
         }

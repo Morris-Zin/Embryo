@@ -438,6 +438,10 @@ class WebDriver:
     def press(self, keys):
         self.page.keyboard.press(keys)
 
+    def service_pending_requests(self):
+        # Calls into synchronous Playwright dispatch intercepted browser requests.
+        self.page.evaluate("() => undefined")
+
     def click_action(self, action_name):
         if action_name == "Save":
             self.page.locator(".page-head:visible").get_by_role("button", name="Save", exact=True).click()
@@ -445,7 +449,7 @@ class WebDriver:
             order = self.fixture.get("order", "")
             if not order.startswith("e2e-") or self.route() != f"/app/sales-order/{order}":
                 raise ActionError("Lifecycle actions require the disposable Sales Order")
-            self.page.locator(".page-head:visible").get_by_role("button", name=action_name, exact=True).click()
+            self.page.locator(".page-head:visible").get_by_role("button", name=action_name, exact=True).click(timeout=45000)
         elif action_name == "Remove tag":
             row = self.page.locator(".form-tags:visible .form-tag-row").filter(
                 has=self.page.get_by_text("e2e-test", exact=True)

@@ -583,7 +583,7 @@ class NativeDriver:
             order = self.context.get("order", "")
             if not order.startswith("e2e-") or self.route() != f"/app/sales-order/{order}":
                 raise ActionError("Lifecycle actions require the disposable Sales Order")
-            self.click(self.find(action_name + " document", "Button"))
+            self.click(self.find(action_name + " document", "Button", timeout=45))
             return
         labels = {
             "Save": "Save document", "Remove tag": "Remove tag e2e-test",
