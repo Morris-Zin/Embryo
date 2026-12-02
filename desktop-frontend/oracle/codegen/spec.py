@@ -92,6 +92,23 @@ def oklch(value: str) -> str | None:
     return oklch_to_hex(_oklch_token(parts[0]), _oklch_token(parts[1]), _oklch_token(parts[2]), alpha)
 
 
+def css_srgb(value: str) -> str | None:
+    match = re.fullmatch(r"color\(srgb\s+([^)]+)\)", value)
+    if not match:
+        return None
+    body, slash, alpha_text = match[1].partition("/")
+    parts = body.split()
+    if len(parts) < 3:
+        return None
+    channels = []
+    for part in parts[:3]:
+        channels.append(round((float(part[:-1]) / 100 if part.endswith("%") else float(part)) * 255))
+    if slash:
+        alpha = float(alpha_text.strip().removesuffix("%")) / (100 if alpha_text.strip().endswith("%") else 1)
+        channels.append(round(max(0, min(255, alpha * 255))))
+    return "#" + "".join(f"{max(0, min(255, channel)):02x}" for channel in channels)
+
+
 def color(value: str) -> str:
     if value == "transparent":
         return "#00000000"
@@ -102,7 +119,7 @@ def color(value: str) -> str:
         return "#" + "".join(f"{round(max(0, min(255, part))):02x}" for part in channels)
     if re.fullmatch(r"#[0-9a-fA-F]{8}", value):
         return value.lower()
-    normalized = oklch(value) or css_color_to_hex(value)
+    normalized = oklch(value) or css_srgb(value) or css_color_to_hex(value)
     if normalized is None:
         raise ValueError(f"unsupported computed CSS color {value!r}")
     return normalized
