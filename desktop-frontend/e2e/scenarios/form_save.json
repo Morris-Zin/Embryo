@@ -67,6 +67,7 @@
       "present": false
     },
     "set_field description {original}",
+    "feedback_shown Not Saved",
     "click_action Save",
     {
       "assert": "server_state",
