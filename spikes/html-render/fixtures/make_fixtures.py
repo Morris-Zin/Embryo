@@ -133,7 +133,7 @@ tr:nth-child(even) td {{ background:#f8f8f8; }}
 <div class="shortcuts"><div class="tile">Sales today<b>128</b></div><div class="tile">Outstanding<b>4.2M</b></div><div class="tile">Low stock<b>17</b></div></div>
 <div class="grid"><div>Counter</div><div>Warehouse</div><div>Accounts</div></div></div>
 <div class="card"><h3>HTML field: images and tables</h3>
-<p><img src="{logo}" width="160" alt="data url logo"> <img src="files/logo.png" width="120" alt="relative file logo">
+<p><img src="{logo}" width="160" alt="data url logo"> <img src="files/spike-logo.png" width="120" alt="relative file logo">
 <svg width="64" height="64" viewBox="0 0 16 16" fill="none" stroke="#1f272e" stroke-width="2"><path d="M2 9.7L5.3 13L14 3" stroke-linecap="round" stroke-linejoin="round"/></svg></p>
 <table><thead><tr><th>Item</th><th style="text-align:right">Qty</th><th style="text-align:right">Rate</th><th style="text-align:right">Amount</th></tr></thead>
 <tbody><tr><td>Premier Coffee 3in1 (30 sticks)</td><td style="text-align:right">12</td><td style="text-align:right">6,500</td><td style="text-align:right">78,000</td></tr>
@@ -145,12 +145,31 @@ tr:nth-child(even) td {{ background:#f8f8f8; }}
 
 def main() -> None:
     png = logo()
-    (HERE / "assets/files").mkdir(parents=True, exist_ok=True)
-    (HERE / "assets/files/logo.png").write_bytes(png)
+    (HERE / "private/assets/files").mkdir(parents=True, exist_ok=True)
+    (HERE / "private/assets/files/spike-logo.png").write_bytes(png)
     rich = RICH.format(inter="<!--inter-->", logo=data_url("image/png", png))
-    (HERE / "rich.html").write_text(rich, encoding="utf-8")
+    (HERE / "rich.html").write_text(rich, encoding="utf-8", newline="\r\n")
     (HERE / "private").mkdir(exist_ok=True)
     (HERE / "private/rich_inter.html").write_text(rich.replace("<!--inter-->", inter_face()), encoding="utf-8")
+    (HERE / "private/paged.html").write_text("""<!doctype html>
+<html><head><meta charset="utf-8"><style>
+@page { size: A4; margin: 16mm; }
+body { font: 16px 'Segoe UI', sans-serif; margin: 24px; color: #171717; }
+.letterhead { border-bottom: 3px solid #245ea8; }
+.page { margin-bottom: 24px; }
+.print-only { display: none; }
+@media print {
+    body { margin: 0; }
+    .page + .page { break-before: page; page-break-before: always; }
+    .print-only { display: block; }
+}
+</style></head><body>
+<div class="page"><div class="letterhead"><img src="files/spike-logo.png" width="120" height="60">
+<strong>Sample letterhead</strong></div><h1>First page</h1></div>
+<div class="page"><h1>Second page</h1><p class="print-only">Print media applied</p></div>
+<div class="page"><h1>Third page</h1></div>
+</body></html>
+""", encoding="utf-8")
     if len(sys.argv) > 1:
         private_invoice(Path(sys.argv[1]))
 

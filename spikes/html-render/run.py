@@ -10,20 +10,24 @@ from __future__ import annotations
 import argparse
 import ctypes
 import json
+import mimetypes
+import re
 import statistics
 import subprocess
 import sys
 import time
 from ctypes import wintypes
 from pathlib import Path
+from urllib.parse import urlsplit
 
+import psutil
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
 SSIM = HERE.parents[1] / "desktop-frontend/tools/oracle/ssim_compare.py"
-ASSETS = HERE / "fixtures/assets"
+ASSETS = HERE / "fixtures/private/assets"
 BASE = "http://erp.invalid/"
 WIDTHS = (1366, 1920)
 FIXTURES = {
@@ -34,6 +38,7 @@ FIXTURES = {
     "rich_inter": "fixtures/private/rich_inter.html",
     "invoice_shim": "fixtures/private/invoice_shim.html",
     "long_shim": "fixtures/private/long_shim.html",
+    "paged": "fixtures/private/paged.html",
 }
 # Pre-processed variants are scored against Edge's rendering of the original.
 REFERENCE = {"invoice_shim": "invoice", "long_shim": "long"}
@@ -57,58 +62,76 @@ def process_memory(pid: int) -> tuple[float, float]:
     k32.OpenProcess.restype = wintypes.HANDLE
     handle = k32.OpenProcess(0x1000, False, pid)
     if not handle:
-        return 0.0, 0.0
+        raise ctypes.WinError()
     c = MemCounters()
     c.cb = ctypes.sizeof(c)
     k32.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]
-    k32.K32GetProcessMemoryInfo(handle, ctypes.byref(c), c.cb)
-    k32.CloseHandle(wintypes.HANDLE(handle))
+    try:
+        if not k32.K32GetProcessMemoryInfo(handle, ctypes.byref(c), c.cb):
+            raise ctypes.WinError()
+    finally:
+        k32.CloseHandle(wintypes.HANDLE(handle))
     return c.PrivateUsage / 2**20, c.PrivateWorkingSetSize / 2**20
 
 
-def edge_references(results: dict) -> None:
+def edge_references(results: dict, fixtures: list[str]) -> None:
     (OUT / "edge").mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
-        for name, rel in FIXTURES.items():
-            if name in REFERENCE:
-                continue
-            html = (HERE / rel).read_text(encoding="utf-8")
+        for name in dict.fromkeys(REFERENCE.get(f, f) for f in fixtures):
+            html = (HERE / FIXTURES[name]).read_text(encoding="utf-8")
             for width in WIDTHS:
                 # A fresh browser per case so timing and memory are comparable.
                 browser = p.chromium.launch(channel="msedge", headless=True)
-                page = browser.new_page(viewport={"width": width, "height": 900}, device_scale_factor=1)
+                page = browser.new_page(
+                    viewport={"width": width, "height": 900},
+                    device_scale_factor=1,
+                    java_script_enabled=False,
+                )
+                hidden = False
+                selector = ".print-format *" if "print-format" in html else "body *"
+                hide = f"<style>{selector}{{visibility:hidden!important}}</style>"
 
                 def serve(route):
                     path = route.request.url.removeprefix(BASE)
                     if path == "page.html":
-                        return route.fulfill(body=html, content_type="text/html; charset=utf-8")
-                    asset = ASSETS / path
-                    if asset.is_file():
-                        return route.fulfill(body=asset.read_bytes(), content_type="image/png")
+                        body = html.replace("</head>", hide + "</head>", 1) if hidden else html
+                        return route.fulfill(body=body, content_type="text/html; charset=utf-8")
+                    asset = (ASSETS / urlsplit(path).path).resolve()
+                    if route.request.url.startswith(BASE) and asset.is_relative_to(ASSETS) and asset.is_file():
+                        return route.fulfill(path=asset, content_type=mimetypes.guess_type(asset)[0])
                     return route.fulfill(status=404, body="")
 
-                page.route(BASE + "**", serve)
+                page.route("**/*", serve)
                 start = time.perf_counter()
                 page.goto(BASE + "page.html", wait_until="load")
-                page.evaluate("document.fonts.ready.then(() => 0)")
+                fonts = page.evaluate("""async () => {
+                    await document.fonts.ready;
+                    return Array.from(document.fonts, ({family, status}) => ({family, status}));
+                }""")
                 loaded = time.perf_counter()
                 page.screenshot(path=str(OUT / f"edge/{name}_{width}.png"), full_page=True)
                 shot = time.perf_counter()
-                cdp = browser.new_browser_cdp_session()
-                procs = cdp.send("SystemInfo.getProcessInfo")["processInfo"]
-                mem = [process_memory(int(x["id"])) for x in procs]
+                procs = [p for p in psutil.Process().children(recursive=True) if p.name().lower() == "msedge.exe"]
+                mem = [process_memory(p.pid) for p in procs]
                 results["edge"][f"{name}_{width}"] = {
                     "load_ms": round((loaded - start) * 1000, 1),
                     "screenshot_ms": round((shot - loaded) * 1000, 1),
                     "private_mib": round(sum(m[0] for m in mem), 1),
                     "private_ws_mib": round(sum(m[1] for m in mem), 1),
                     "processes": len(procs),
+                    "fonts": fonts,
                     "size": Image.open(OUT / f"edge/{name}_{width}.png").size,
                 }
                 # Floor: the same page with all content hidden.
-                hide = ".print-format *{visibility:hidden!important}" if "print-format" in html else "body *{visibility:hidden!important}"
-                page.add_style_tag(content=hide)
+                hidden = True
+                page.reload(wait_until="load")
                 page.screenshot(path=str(OUT / f"edge/{name}_{width}_empty.png"), full_page=True)
+                if name == "paged":
+                    hidden = False
+                    page.reload(wait_until="load")
+                    pdf = page.pdf(path=str(OUT / f"edge/paged_{width}.pdf"), prefer_css_page_size=True)
+                    results["edge"][f"{name}_{width}"]["printed_pages"] = len(re.findall(rb"/Type /Page\b", pdf))
+                print("edge", name, width, results["edge"][f"{name}_{width}"], flush=True)
                 browser.close()
 
 
@@ -124,6 +147,54 @@ def run_exe(engine: str, fixture: str, width: int, *extra: str) -> dict:
     return out
 
 
+def weasy_render(
+    exe: Path, fixture: str, width: int, png: Path, height: int | None = None
+) -> dict:
+    """Screen approximation uses a single tall PDF page, sized from Edge."""
+    import pypdfium2 as pdfium
+
+    css = png.with_suffix(".css")
+    pdf_path = png.with_suffix(".pdf")
+    extra = []
+    if height is not None:
+        css.write_text(f"@page {{ size: {width}px {height}px; margin: 0; }}", encoding="utf-8")
+        extra = ["--media-type", "screen", "--stylesheet", str(css)]
+    cmd = [
+        str(exe), "--allowed-protocols", "file,data", "--base-url", ASSETS.as_uri() + "/",
+        *extra, str(HERE / FIXTURES[fixture]), str(pdf_path),
+    ]
+    start = time.perf_counter()
+    peak = 0.0
+    with subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
+        while proc.poll() is None:
+            try:
+                peak = max(peak, process_memory(proc.pid)[0])
+            except OSError:
+                pass  # process may exit between poll and OpenProcess
+            if time.perf_counter() - start > 90:
+                proc.kill()
+                raise TimeoutError("WeasyPrint exceeded 90 seconds")
+            time.sleep(0.02)
+        if proc.returncode:
+            raise RuntimeError(f"WeasyPrint exited with code {proc.returncode}")
+    with pdfium.PdfDocument(pdf_path) as pdf:
+        pages = len(pdf)
+        if height is None:
+            return {"printed_pages": pages, "peak_cli_private_mib": round(peak, 2)}
+        canvas = Image.new("RGBA", (width, height * pages), "white")
+        for i in range(pages):
+            page = pdf[i]
+            try:
+                bitmap = page.render(scale=96 / 72)
+                canvas.paste(bitmap.to_pil(), (0, height * i))
+                bitmap.close()
+            finally:
+                page.close()
+    elapsed = (time.perf_counter() - start) * 1000
+    canvas.save(png)
+    return {"cold_ms": round(elapsed, 1), "pages": pages, "peak_cli_private_mib": round(peak, 2)}
+
+
 def pad(path: Path, size: tuple[int, int], dest: Path, crop: tuple[int, int] | None = None) -> None:
     image = Image.open(path).convert("RGBA")
     canvas = Image.new("RGBA", size, (255, 255, 255, 255))
@@ -133,7 +204,7 @@ def pad(path: Path, size: tuple[int, int], dest: Path, crop: tuple[int, int] | N
     canvas.save(dest)
 
 
-def score(reference: Path, candidate: Path, tag: str, column: bool) -> dict:
+def score(reference: Path, candidate: Path, tag: str, column: bool, blur: bool) -> dict:
     a, b = Image.open(reference).size, Image.open(candidate).size
     size = (a[0], max(a[1], b[1]))
     result = {"edge_height": a[1], "height": b[1]}
@@ -145,12 +216,29 @@ def score(reference: Path, candidate: Path, tag: str, column: bool) -> dict:
         ref, cand = OUT / "cmp" / f"{tag}_{kind}_ref.png", OUT / "cmp" / f"{tag}_{kind}_cand.png"
         pad(reference, size, ref, crop)
         pad(candidate, size, cand, crop)
-        for blur in (0, 1):
-            report = OUT / "cmp" / f"{tag}_{kind}_b{blur}.json"
-            subprocess.run([sys.executable, str(SSIM), str(ref), str(cand), "--report", str(report), "--blur-sigma", str(blur)], capture_output=True, check=True)
+        for sigma in ((0, 1) if blur else (0,)):
+            report = OUT / "cmp" / f"{tag}_{kind}_b{sigma}.json"
+            subprocess.run([sys.executable, str(SSIM), str(ref), str(cand), "--report", str(report), "--blur-sigma", str(sigma)], capture_output=True, check=True)
             data = json.loads(report.read_text())
-            result[f"ssim_{kind}" + ("_blur1" if blur else "")] = round(data["meanSsim"], 4)
+            result[f"ssim_{kind}" + ("_blur1" if sigma else "")] = round(data["meanSsim"], 4)
     return result
+
+
+def memory_runs(engine: str, fixture: str, width: int, idle_ms: int, height: int | None = None) -> dict:
+    opts = ["--ui-ms", str(idle_ms)]
+    if height is not None:
+        opts += ["--height", str(height)]
+    snapshot = OUT / f"window_{engine}_{fixture}_{width}.png"
+    runs = [run_exe(engine, fixture, width, *opts, "--snapshot", str(snapshot))]
+    runs.extend(run_exe(engine, fixture, width, *opts) for _ in range(2))
+    good = [r for r in runs if r.get("ui_idle")]
+    if not good:
+        return runs[0]
+    summary = {key: round(statistics.median(r["ui_idle"][key] for r in good), 2) for key in good[0]["ui_idle"]}
+    for metric in ("peak_private_mib", "cold_ms", "after_render_private_mib"):
+        summary[metric] = round(statistics.median(r[metric] for r in good), 2)
+    summary["height"] = good[0]["height"]
+    return summary
 
 
 def main() -> None:
@@ -158,61 +246,82 @@ def main() -> None:
     parser.add_argument("--engines", nargs="+", default=["baseline", "blitz", "litehtml", "litehtml-stock"])
     parser.add_argument("--skip-memory", action="store_true")
     parser.add_argument("--skip-edge", action="store_true")
+    parser.add_argument("--edge-only", action="store_true")
+    parser.add_argument("--skip-render", action="store_true")
+    parser.add_argument("--fixtures", nargs="+", choices=FIXTURES, default=list(FIXTURES))
+    parser.add_argument("--weasyprint", type=Path, help="Optional WeasyPrint onedir executable")
+    parser.add_argument("--blur", action="store_true", help="Also score with blur sigma 1")
+    parser.add_argument("--idle-ms", type=int, default=3000)
+    parser.add_argument("--memory-fixtures", nargs="+", choices=FIXTURES, default=["invoice", "long"])
     args = parser.parse_args()
     (OUT / "cmp").mkdir(parents=True, exist_ok=True)
     path = OUT / "results.json"
     results = json.loads(path.read_text()) if path.exists() else {}
-    for key in ("edge", "render", "ssim", "memory", "size"):
+    for key in ("edge", "render", "ssim", "memory", "size", "pagination"):
         results.setdefault(key, {})
 
     if not args.skip_edge:
-        edge_references(results)
-    for name, rel in FIXTURES.items():
-        column = "print-format" in (HERE / rel).read_text(encoding="utf-8")
+        edge_references(results, args.fixtures)
+        path.write_text(json.dumps(results, indent=2))
+    if args.edge_only:
+        return
+    for name in [] if args.skip_render else args.fixtures:
+        column = "print-format" in (HERE / FIXTURES[name]).read_text(encoding="utf-8")
         for width in WIDTHS:
             tag = f"{name}_{width}"
             ref = f"{REFERENCE.get(name, name)}_{width}"
             if name not in REFERENCE:
-                results["ssim"][f"empty_{tag}"] = score(OUT / f"edge/{ref}.png", OUT / f"edge/{ref}_empty.png", f"empty_{tag}", column)
-            for engine in args.engines:
+                results["ssim"][f"empty_{tag}"] = score(OUT / f"edge/{ref}.png", OUT / f"edge/{ref}_empty.png", f"empty_{tag}", column, args.blur)
+            for engine in args.engines + (["weasyprint"] if args.weasyprint else []):
                 if engine == "baseline":
                     continue
                 png = OUT / f"{engine}_{tag}.png"
                 png.unlink(missing_ok=True)
-                run = run_exe(engine, name, width, "--repeat", "8", "--out", str(png))
+                if engine == "weasyprint":
+                    height = results["edge"][ref]["size"][1]
+                    run = weasy_render(args.weasyprint.resolve(), name, width, png, height)
+                else:
+                    run = run_exe(engine, name, width, "--repeat", "8", "--out", str(png))
                 results["render"][f"{engine}_{tag}"] = run
                 if png.exists():
-                    results["ssim"][f"{engine}_{tag}"] = score(OUT / f"edge/{ref}.png", png, f"{engine}_{tag}", column)
+                    results["ssim"][f"{engine}_{tag}"] = score(OUT / f"edge/{ref}.png", png, f"{engine}_{tag}", column, args.blur)
                 print(engine, tag, json.dumps(run)[:300], results["ssim"].get(f"{engine}_{tag}"), flush=True)
+                path.write_text(json.dumps(results, indent=2))
     path.write_text(json.dumps(results, indent=2))
 
     if not args.skip_memory:
-        for name in ("invoice", "long"):
+        for name in args.memory_fixtures:
             for width in WIDTHS:
-                heights = {}
-                for engine in sorted(args.engines, key=lambda e: e == "baseline"):
-                    variants = [engine] if engine != "baseline" else ["baseline"]
-                    for variant in variants:
-                        for retain in (False, True):
-                            extra = ["--ui-ms", "8000"] + (["--retain"] if retain else [])
-                            if engine == "baseline":
-                                extra += ["--height", str(heights.get(retain, 1400))]
-                            if not retain:
-                                extra += ["--snapshot", str(OUT / f"window_{engine}_{name}_{width}.png")]
-                            runs = [run_exe(variant, name, width, *extra) for _ in range(3)]
-                            good = [r for r in runs if r.get("ui_idle")]
-                            if not good:
-                                results["memory"][f"{engine}_{name}_{width}_{retain}"] = runs[0]
-                                continue
-                            summary = {k: round(statistics.median(r["ui_idle"][k] for r in good), 2) for k in good[0]["ui_idle"]}
-                            summary["peak_private_mib"] = round(statistics.median(r["peak_private_mib"] for r in good), 1)
-                            summary["cold_ms"] = round(statistics.median(r["cold_ms"] for r in good), 1)
-                            summary["height"] = good[0]["height"]
-                            heights[retain] = good[0]["height"]
-                            results["memory"][f"{engine}_{name}_{width}_{retain}"] = summary
-                            print(engine, name, width, "retain" if retain else "drop", summary, flush=True)
+                for engine in (e for e in args.engines if e != "baseline"):
+                    summary = memory_runs(engine, name, width, args.idle_ms)
+                    tag = f"{engine}_{name}_{width}"
+                    if "height" in summary:
+                        height = summary["height"]
+                        baseline_key = f"baseline_{width}x{height}"
+                        if baseline_key not in results["memory"]:
+                            results["memory"][baseline_key] = memory_runs("baseline", name, width, args.idle_ms, height)
+                        for metric in ("private_mib", "private_ws_mib", "peak_private_mib"):
+                            summary[f"delta_{metric}"] = round(summary[metric] - results["memory"][baseline_key][metric], 2)
+                    results["memory"][tag] = summary
+                    print(tag, summary, flush=True)
+                    path.write_text(json.dumps(results, indent=2))
     for exe in (OUT / "bin").glob("*.exe"):
         results["size"][exe.stem] = exe.stat().st_size
+    if args.weasyprint:
+        import pypdfium2_raw
+
+        dll = Path(pypdfium2_raw.__file__).with_name("pdfium.dll")
+        results["size"]["weasyprint_with_pdfium"] = dll.stat().st_size + sum(
+            path.stat().st_size for path in args.weasyprint.resolve().parent.rglob("*") if path.is_file()
+        )
+        if "paged" in args.fixtures:
+            results["pagination"]["weasyprint"] = weasy_render(
+                args.weasyprint.resolve(), "paged", WIDTHS[0], OUT / "weasyprint_paged_print.png"
+            )
+    if "paged" in args.fixtures and not args.skip_render:
+        for engine in (e for e in args.engines if e in ("blitz", "litehtml")):
+            png = OUT / f"{engine}_paged_print.png"
+            results["pagination"][engine] = run_exe(engine, "paged", WIDTHS[0], "--print-media", "--out", str(png))
     path.write_text(json.dumps(results, indent=2))
     for key, value in results["edge"].items():
         print("edge", key, value)

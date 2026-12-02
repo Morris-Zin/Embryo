@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use litehtml::{pixbuf::PixbufContainer as Stock, Document, DocumentContainer, DrawContext, Position};
+use litehtml::{pixbuf::PixbufContainer as Stock, Document, DocumentContainer, DrawContext, MediaType, Position};
 
 use crate::{lh_pixbuf::PixbufContainer as Patched, resources, Engine, Frame, Job, MAX_HEIGHT};
 
@@ -73,7 +73,11 @@ impl LiteHtml {
 impl Engine for LiteHtml {
     fn render(&mut self, job: &Job) -> Frame {
         if self.patched {
-            render(Patched::new(job.width, job.height), job)
+            let mut container = Patched::new(job.width, job.height);
+            if job.print_media {
+                container.set_media_type(MediaType::Print);
+            }
+            render(container, job)
         } else {
             render(Stock::new(job.width, job.height), job)
         }
@@ -93,7 +97,7 @@ fn render<C: Pixels + 'static>(mut container: C, job: &Job) -> Frame {
     for (url, _) in pending {
         match resources::load(&url, &job.assets) {
             Some(bytes) => container.image(&url, &bytes),
-            None => eprintln!("litehtml: unresolved image {}", &url[..url.len().min(80)]),
+            None => eprintln!("litehtml: unresolved fixture image"),
         }
     }
     let height = (content.ceil() as u32).clamp(job.height, MAX_HEIGHT);

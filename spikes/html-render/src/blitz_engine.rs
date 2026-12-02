@@ -2,7 +2,7 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use anyrender::{render_to_buffer, PaintScene as _};
 use anyrender_vello_cpu::VelloCpuImageRenderer;
-use blitz_dom::DocumentConfig;
+use blitz_dom::{DocumentConfig, MediaType};
 use blitz_html::HtmlDocument;
 use blitz_paint::paint_scene;
 use blitz_traits::{
@@ -21,7 +21,7 @@ impl NetProvider for LocalNet {
     fn fetch(&self, _doc_id: usize, request: Request, handler: Box<dyn NetHandler>) {
         let url = request.url.to_string();
         let body = resources::load(&url, &self.0).unwrap_or_else(|| {
-            eprintln!("blitz: unresolved resource {}", &url[..url.len().min(80)]);
+            eprintln!("blitz: unresolved fixture resource");
             Vec::new()
         });
         handler.bytes(url, Bytes::from(body));
@@ -45,6 +45,7 @@ impl Engine for Blitz {
                 net_provider: Some(Arc::new(LocalNet(job.assets.clone()))),
                 viewport: Some(Viewport::new(job.width, job.height, 1.0, ColorScheme::Light)),
                 font_ctx: Some(fonts),
+                media_type: job.print_media.then(MediaType::print),
                 ..Default::default()
             },
         );

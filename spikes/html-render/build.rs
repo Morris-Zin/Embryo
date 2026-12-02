@@ -1,12 +1,18 @@
 fn main() {
-    // litehtml-sys 0.2.5 unconditionally asks the linker for `stdc++` on every
-    // non-macOS target, which does not exist under MSVC. Provide an empty
-    // library of that name so the MSVC C++ runtime (linked by cc) is used.
+    // The MSVC objects link their own C++ runtime. litehtml-sys 0.2.5 also
+    // requests stdc++, so give the compatibility object that library name.
     #[cfg(feature = "litehtml")]
     {
-        let out = std::env::var("OUT_DIR").unwrap();
-        let stub = std::path::Path::new(&out).join("stdcxx_stub.c");
-        std::fs::write(&stub, "int khitmee_stdcxx_stub;\n").unwrap();
-        cc::Build::new().file(&stub).compile("stdc++");
+        let src = "msvc-compat/stylesheet.cpp";
+        println!("cargo:rerun-if-changed={src}");
+        println!("cargo:rerun-if-env-changed=LITEHTML_SPIKE_INCLUDE");
+        let include = std::env::var_os("LITEHTML_SPIKE_INCLUDE")
+            .expect("build litehtml with build.sh");
+        cc::Build::new()
+            .cpp(true)
+            .std("c++17")
+            .include(include)
+            .file(src)
+            .compile("stdc++");
     }
 }

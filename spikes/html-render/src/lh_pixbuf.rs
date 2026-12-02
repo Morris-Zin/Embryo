@@ -49,6 +49,7 @@ pub struct PixbufContainer {
     /// URL from being re-added to `pending_images` across document rebuilds.
     requested_images: std::collections::HashSet<String>,
     viewport: Position,
+    media_type: MediaType,
     base_url: String,
     caption: String,
     scale_factor: f32,
@@ -95,6 +96,7 @@ impl PixbufContainer {
                 width: width as f32,
                 height: height as f32,
             },
+            media_type: MediaType::Screen,
             base_url: String::new(),
             caption: String::new(),
             scale_factor,
@@ -103,6 +105,11 @@ impl PixbufContainer {
             aliases: HashMap::new(),
             current_cursor: String::new(),
         }
+    }
+
+    /// SPIKE PATCH: switch the CSS media query environment.
+    pub fn set_media_type(&mut self, media_type: MediaType) {
+        self.media_type = media_type;
     }
 
     /// SPIKE PATCH: register an @font-face payload under its CSS family name.
@@ -502,7 +509,7 @@ impl DocumentContainer for PixbufContainer {
             descr
                 .family()
                 .split(',')
-                .map(|f| f.trim().trim_matches(['"', ''']).to_string())
+                .map(|f| f.trim().trim_matches(['"', '\'']).to_string())
                 .find_map(|f| {
                     let lower = f.to_ascii_lowercase();
                     if let Some(real) = self.aliases.get(&lower) {
@@ -1177,7 +1184,7 @@ impl DocumentContainer for PixbufContainer {
 
     fn get_media_features(&self) -> MediaFeatures {
         MediaFeatures {
-            media_type: MediaType::Screen,
+            media_type: self.media_type,
             width: self.viewport.width,
             height: self.viewport.height,
             device_width: self.viewport.width * self.scale_factor,

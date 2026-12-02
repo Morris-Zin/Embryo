@@ -2,7 +2,7 @@
 //!
 //! usage: html-render-spike <baseline|blitz|litehtml|litehtml-stock> <html> <width>
 //!        [--out png] [--repeat N] [--height H] [--retain] [--ui-ms MS]
-//!        [--snapshot png] [--assets dir]
+//!        [--snapshot png] [--assets dir] [--print-media]
 
 #[cfg(feature = "blitz")]
 mod blitz_engine;
@@ -35,6 +35,8 @@ pub struct Job {
     pub width: u32,
     pub height: u32,
     pub assets: PathBuf,
+    #[cfg(any(feature = "blitz", feature = "litehtml"))]
+    pub print_media: bool,
 }
 
 trait Engine {
@@ -70,6 +72,7 @@ fn engine(name: &str) -> Box<dyn Engine> {
 }
 
 slint::slint! {
+    #[edition = "1.19"]
     import { ScrollView } from "std-widgets.slint";
     export component Viewer inherits Window {
         in property <image> page;
@@ -77,8 +80,8 @@ slint::slint! {
         preferred-width: 1000px;
         preferred-height: 800px;
         ScrollView {
-            viewport-width: page.width * 1px;
-            viewport-height: page.height * 1px;
+            content-width: root.page.width * 1px;
+            content-height: root.page.height * 1px;
             Image { x: 0; y: 0; width: root.page.width * 1px; height: root.page.height * 1px; source: root.page; }
         }
     }
@@ -110,6 +113,8 @@ fn main() {
         width: args[2].parse().expect("width"),
         height: opt("--height").map_or(VIEWPORT_HEIGHT, |v| v.parse().unwrap()),
         assets: opt("--assets").map(PathBuf::from).unwrap_or_default(),
+        #[cfg(any(feature = "blitz", feature = "litehtml"))]
+        print_media: args.iter().any(|a| a == "--print-media"),
     };
     let repeat: usize = opt("--repeat").map_or(1, |v| v.parse().unwrap());
     let retain = args.iter().any(|a| a == "--retain");
@@ -160,7 +165,7 @@ fn main() {
     if ui_ms > 0 {
         let viewer = Viewer::new().expect("window");
         // Pages are painted over an opaque white base, so premultiplied == straight.
-        viewer.set_page(slint::Image::from_rgba8_premultiplied(buffer.clone()));
+        viewer.set_page(slint::Image::from_rgba8(buffer));
         let result = std::rc::Rc::new(std::cell::RefCell::new(None));
         let out = result.clone();
         let weak = viewer.as_weak();
