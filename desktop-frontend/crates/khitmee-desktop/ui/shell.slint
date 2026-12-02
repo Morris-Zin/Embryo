@@ -34,7 +34,27 @@ component ShellBarButton inherits Rectangle {
     }
 }
 
-export component AppShell inherits Rectangle {
+component WorkspaceBreadcrumb inherits Text {
+    in property <bool> navigable;
+    callback activated();
+    font-family: Theme.font-family;
+    font-size: Theme.font-size-14;
+    font-weight: 500;
+    color: crumb-touch.has-hover ? Theme.primary : Theme.text;
+    vertical-alignment: center;
+    overflow: elide;
+    horizontal-stretch: 0;
+    accessible-role: button;
+    accessible-enabled: root.navigable;
+    accessible-label: root.text;
+    crumb-touch := TouchArea {
+        enabled: root.navigable;
+        mouse-cursor: pointer;
+        clicked => { root.activated(); }
+    }
+}
+
+export component AppShell inherits FocusScope {
     in property <[WorkspaceSidebarEntry]> sidebar-items;
     in property <string> user-initial: "A";
     in property <string> user-name: "Administrator";
@@ -59,7 +79,15 @@ export component AppShell inherits Rectangle {
     out property <length> content-x: root.sidebar-width;
     out property <length> content-y: 48px;
 
-    background: transparent;
+    focus-on-click: false;
+    focus-on-tab-navigation: false;
+    KeyBinding { keys: @keys(Control + G); activated => { root.open-awesomebar(); } }
+    KeyBinding { keys: @keys(Control + Shift + R); activated => { root.reload(); } }
+    KeyBinding {
+        keys: @keys(Escape);
+        enabled: root.user-menu-open;
+        activated => { root.user-menu-open = false; }
+    }
 
     if !root.sidebar-collapsed: Rectangle {
         x: 0px;
@@ -206,7 +234,12 @@ export component AppShell inherits Rectangle {
                 width: 198px;
                 height: 76px;
                 mouse-cursor: pointer;
-                clicked => { root.user-menu-open = !root.user-menu-open; }
+                clicked => {
+                    root.user-menu-open = !root.user-menu-open;
+                    if root.user-menu-open {
+                        root.focus();
+                    }
+                }
             }
             Text {
                 x: 210px; y: 16px; width: 30px; height: 30px;
@@ -291,6 +324,17 @@ export component AppShell inherits Rectangle {
         width: root.width - root.sidebar-width;
         height: 48px;
         background: Theme.surface;
+        TouchArea {
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    if event.button == PointerEventButton.back {
+                        root.navigate-back();
+                    } else if event.button == PointerEventButton.forward {
+                        root.navigate-forward();
+                    }
+                }
+            }
+        }
         Rectangle { x: 0px; y: 47px; width: parent.width; height: 1px; background: Theme.border; }
 
         ShellBarButton {
@@ -307,18 +351,28 @@ export component AppShell inherits Rectangle {
             enabled: root.can-go-forward;
             clicked => { root.navigate-forward(); }
         }
-        Text {
+        HorizontalLayout {
             x: 80px;
             y: 0px;
             width: max(120px, parent.width - 80px - 260px);
             height: 48px;
-            text: root.breadcrumb;
-            color: Theme.text;
-            font-family: Theme.font-family;
-            font-size: Theme.font-size-14;
-            font-weight: 500;
-            vertical-alignment: center;
-            overflow: elide;
+            spacing: 8px;
+            for item[index] in root.sidebar-items: WorkspaceBreadcrumb {
+                visible: item.active;
+                text: item.label + (root.breadcrumb != "" ? " /" : "");
+                navigable: root.breadcrumb != "";
+                activated => { root.sidebar-selected(index); }
+            }
+            Text {
+                visible: root.breadcrumb != "";
+                text: root.breadcrumb;
+                color: Theme.text;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-14;
+                font-weight: 500;
+                vertical-alignment: center;
+                overflow: elide;
+            }
         }
         Rectangle {
             x: parent.width - 244px;
