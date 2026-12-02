@@ -18,7 +18,7 @@ use crate::frappe_write::{
 use crate::*;
 use chrono::Local;
 use khitmee_erp::report::ReportBuilderRequest;
-use khitmee_erp::workspace::{SessionInfo, WorkspacePage, WorkspaceSidebarItem};
+use khitmee_erp::workspace::{parse_workspace_sidebar_items, SessionInfo, WorkspacePage, WorkspaceSidebarItem};
 use khitmee_erp::{friendly_message, is_session_expired_error, ErpClient};
 use slint::{ComponentHandle, SharedString};
 use std::cell::RefCell;
@@ -665,6 +665,8 @@ pub struct FullDeskControllers {
     /// Route requested at startup (KHITMEE_INITIAL_SCREEN) while auto-login is in flight;
     /// restored (with its data load) once the async login succeeds.
     pub(crate) pending_initial_route: Option<Route>,
+    pub(crate) sidebar_pending: bool,
+    sidebar_generation: RouteGeneration,
 }
 
 impl FullDeskControllers {
@@ -682,6 +684,8 @@ impl FullDeskControllers {
             router: Router::default(),
             list_route_filters: None,
             pending_initial_route: None,
+            sidebar_pending: false,
+            sidebar_generation: RouteGeneration::default(),
         }
     }
 }
@@ -764,7 +768,8 @@ fn start_sidebar_async(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>)
     let (client, generation) = {
         let mut desk_ref = desk.borrow_mut();
         let client = desk_ref.workspace.begin_load_sidebar()?;
-        let generation = desk_ref.workspace_generation.bump();
+        let generation = desk_ref.sidebar_generation.bump();
+        desk_ref.sidebar_pending = true;
         (client, generation)
     };
     sync_workspace_to_ui(app, &desk.borrow());
@@ -772,13 +777,16 @@ fn start_sidebar_async(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>)
         app.as_weak(),
         move || {
             ensure_authenticated_session(&client)?;
-            let items = client
-                .workspace_sidebar_items()
-                .map_err(|err| workspace_async_error(err.as_ref()))?;
-            let boot = client
-                .app_html()
+            let boot = khitmee_erp::views::retry_when_busy(|| client.app_html())
                 .ok()
                 .and_then(|html| crate::frappe_core::boot::frappe_extract_boot(&html));
+            let mut items = boot.as_ref().and_then(|boot| boot.get("workspaces"))
+                .map(parse_workspace_sidebar_items)
+                .unwrap_or_default();
+            if items.is_empty() {
+                items = khitmee_erp::views::retry_when_busy(|| client.workspace_sidebar_items())
+                    .map_err(|err| workspace_async_error(err.as_ref()))?;
+            }
             Ok((items, boot))
         },
         move |app, result| {
@@ -836,6 +844,8 @@ fn force_session_expired(
         desk_ref
             .workspace
             .expire_local_session("Session expired, please sign in again");
+        desk_ref.sidebar_pending = false;
+        desk_ref.sidebar_generation.bump();
         sync_login_to_ui(app, &desk_ref);
         sync_workspace_to_ui(app, &desk_ref);
     }
@@ -874,6 +884,7 @@ fn handle_workspace_async_message(
                 if let Some(client) = desk.borrow().workspace.client().cloned() {
                     state.borrow_mut().erp_client = Some(client);
                 }
+                let _ = start_sidebar_async(app, desk);
                 {
                     let mut state_ref = state.borrow_mut();
                     let mut desk_ref = desk.borrow_mut();
@@ -894,7 +905,6 @@ fn handle_workspace_async_message(
                         ),
                     }
                 }
-                let _ = start_sidebar_async(app, desk);
                 sync_workspace_to_ui(app, &desk.borrow());
             } else {
                 app.set_current_screen(8);
@@ -904,9 +914,10 @@ fn handle_workspace_async_message(
             let mut expired = false;
             let outcome = {
                 let mut desk_ref = desk.borrow_mut();
-                if !desk_ref.workspace_generation.is_current(generation) {
+                if !desk_ref.sidebar_generation.is_current(generation) {
                     return;
                 }
+                desk_ref.sidebar_pending = false;
                 let result = match result {
                     Ok((items, boot)) => {
                         if let Some(boot) = boot {
@@ -930,6 +941,9 @@ fn handle_workspace_async_message(
             if expired {
                 force_session_expired(app, state, desk);
                 return;
+            }
+            if let Route::Counter(screen) = desk.borrow().router.current() {
+                load_counter_route(app, &mut state.borrow_mut(), &desk.borrow(), *screen, false);
             }
             if outcome.is_some_and(|outcome| outcome.is_ok()) {
                 let target = {
@@ -1015,9 +1029,9 @@ pub(crate) fn restore_saved_counter(app: &AppWindow, client: ErpClient, user: St
             apply_router_route(app, &route, false, false);
             sync_login_to_ui(app, &desk);
             sync_workspace_to_ui(app, &desk);
-            enter_counter_route(app, &mut state, &desk, &route);
         }
         let _ = start_sidebar_async(app, desk);
+        enter_counter_route(app, &mut state.borrow_mut(), &desk.borrow(), &route);
         true
     })
 }
@@ -2335,6 +2349,8 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
             let _ = desk_ref.workspace.logout();
+            desk_ref.sidebar_pending = false;
+            desk_ref.sidebar_generation.bump();
             clear_counter_session(&app, &mut state.borrow_mut());
             state.borrow_mut().erp_client = None;
             sync_login_to_ui(&app, &desk_ref);

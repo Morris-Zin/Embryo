@@ -325,6 +325,10 @@ fn load_counter_route(
     screen: i32,
     refresh: bool,
 ) {
+    if desk.sidebar_pending {
+        app.set_shell_busy(true);
+        return;
+    }
     let Some(client) = desk.workspace.client().cloned() else {
         return;
     };
