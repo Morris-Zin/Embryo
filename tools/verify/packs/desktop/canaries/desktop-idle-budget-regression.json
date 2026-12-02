@@ -1,0 +1,6 @@
+{
+  "case_id": "desktop-idle-budget-regression",
+  "law_ids": ["desktop.idle_quiet"],
+  "world": "desktop.fake.idle_regression",
+  "description": "The native process exceeds the one-core idle CPU budget."
+}

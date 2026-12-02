@@ -1,0 +1,74 @@
+"""Observe native ERP request paths during a local HTTP idle probe."""
+
+import http.client
+import threading
+import time
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+HOP_HEADERS = frozenset({
+	"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
+	"transfer-encoding", "upgrade", "host", "content-length",
+})
+NOTIFICATIONS = "/api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs"
+
+
+@contextmanager
+def observe_erp_requests(base_url):
+	upstream = urlsplit(base_url)
+	if upstream.scheme != "http" or upstream.hostname not in {"127.0.0.1", "localhost"} or upstream.path:
+		raise ValueError("native idle observer requires a local HTTP Desk endpoint")
+	requests = []
+	lock = threading.Lock()
+
+	class Gateway(BaseHTTPRequestHandler):
+		def log_message(self, *_):
+			pass
+
+		def forward(self):
+			path = urlsplit(self.path).path
+			if not path.startswith("/") or self.path.startswith("//"):
+				self.send_error(400)
+				return
+			with lock:
+				requests.append((time.perf_counter(), path))
+			connection = http.client.HTTPConnection(upstream.hostname, upstream.port, timeout=15)
+			try:
+				length = int(self.headers.get("Content-Length", 0))
+				body = self.rfile.read(length) if length else None
+				headers = {key: value for key, value in self.headers.items() if key.lower() not in HOP_HEADERS}
+				connection.request(self.command, self.path, body=body, headers=headers)
+				result = connection.getresponse()
+				data = result.read()
+				self.send_response_only(result.status)
+				for key, value in result.getheaders():
+					if key.lower() not in HOP_HEADERS:
+						self.send_header(key, value)
+				self.send_header("Content-Length", str(len(data)))
+				self.end_headers()
+				self.wfile.write(data)
+			except (OSError, http.client.HTTPException):
+				self.close_connection = True
+			finally:
+				connection.close()
+
+		do_GET = do_POST = do_HEAD = do_PUT = do_DELETE = forward
+
+	def observed(start, end):
+		with lock:
+			if not any(t < start and path.startswith("/api/") for t, path in requests):
+				return None
+			return sorted({
+				"notification-poll" if path == NOTIFICATIONS else path
+				for t, path in requests if start <= t <= end
+			})
+
+	with ThreadingHTTPServer(("127.0.0.1", 0), Gateway) as gateway:
+		worker = threading.Thread(target=gateway.serve_forever, daemon=True)
+		worker.start()
+		try:
+			yield f"http://127.0.0.1:{gateway.server_port}", observed
+		finally:
+			gateway.shutdown()
+			worker.join()

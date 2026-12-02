@@ -139,6 +139,35 @@ class FakeDesktopPairWorld:
 		# captures never use it and must use the committed web-vs-web noise floor.
 		return 0.995
 
+	def perf_probe(self) -> dict[str, Any]:
+		mib = 1024 * 1024
+		native = {
+			"first_paint_ms": 18, "data_visible_ms": 130, "route_change_ms": 22,
+			"network_data_visible_ms": 60, "server_ms": 40, "input_latency_p95_ms": 4,
+			"journey_memory_bytes": 62 * mib, "repeat_memory_bytes": 62 * mib, "journey_cpu_seconds": 0.2,
+		}
+		web = {
+			"data_visible_ms": 420, "route_change_ms": 110, "network_data_visible_ms": 150,
+			"journey_memory_bytes": 310 * mib, "journey_cpu_seconds": 1.4,
+		}
+		if self.defect == "perf":
+			native["journey_memory_bytes"] = 220 * mib
+		return {"native": native, "web": web}
+
+	def navigation_probe(self, actions) -> dict[str, Any]:
+		def pair(web, native):
+			from dataclasses import asdict
+
+			return {"web": asdict(web), "native": asdict(native)}
+
+		initial = pair(*self.observe_navigation_pair())
+		steps = []
+		for action in actions:
+			if action["op"] not in self.navigation_capabilities():
+				return {"initial": initial, "steps": steps, "error": f"unsupported {action['op']}"}
+			steps.append(pair(*self.perform_navigation_pair(action)))
+		return {"initial": initial, "steps": steps}
+
 	def idle_probe(self, seconds: int = 60) -> dict[str, object]:
 		# Offline fixture shaped like the live probe's redacted JSON. The fake native
 		# process is quiet unless the idle defect is injected.
@@ -152,7 +181,7 @@ class FakeDesktopPairWorld:
 	def navigation_capabilities(self) -> frozenset[str]:
 		if self.defect == "nav_unsupported":
 			return frozenset({"key"})
-		return frozenset({"sidebar", "row", "breadcrumb", "back", "forward", "key"})
+		return frozenset({"sidebar", "row", "breadcrumb", "back", "forward", "key", "link"})
 
 	def observe_navigation_pair(self) -> tuple[NavObservation, NavObservation]:
 		observation = NavObservation(route=self._nav_route, title="Home", breadcrumb=("Home",))
@@ -375,74 +404,33 @@ class LiveDesktopPairWorld:
 			raise RuntimeError(f"desktop oracle capture output is malformed: {exc}") from exc
 		return CapturePair(web=web, native=native)
 
-	def navigation_capabilities(self) -> frozenset[str]:
-		script = ORACLE_DIR / "nav_probe.py"
-		if not script.exists():
-			return frozenset()
-		return frozenset({"sidebar", "row", "breadcrumb", "back", "forward", "key"})
-
-	def observe_navigation_pair(self) -> tuple[NavObservation, NavObservation]:
-		return self._run_nav_probe(())
-
-	def perform_navigation_pair(self, action: dict[str, Any]) -> tuple[NavObservation, NavObservation]:
-		return self._run_nav_probe((action,))
-
-	def _run_nav_probe(self, actions: tuple[dict[str, Any], ...]) -> tuple[NavObservation, NavObservation]:
-		script = ORACLE_DIR / "nav_probe.py"
-		if not script.exists():
-			raise RuntimeError(f"desktop navigation-probe glue is missing: {script}")
-		output = self.out_dir / f"nav-{len(actions)}.json"
-		command = [sys.executable, str(script), "--out", str(output)]
+	def _live_probe(self, mode: str, *, seconds: int = 60, actions=()) -> dict[str, Any]:
+		output = self.out_dir / f"{mode}-probe.json"
+		command = [
+			sys.executable, str(ORACLE_DIR / "live_probe.py"), mode,
+			"--base-url", self.web.base_url, "--out", str(output), "--seconds", str(seconds),
+		]
 		if actions:
-			action_file = self.out_dir / "nav-actions.json"
-			action_file.write_text(json.dumps(actions[-1]), encoding="utf-8")
+			action_file = output.with_suffix(".actions.json")
+			action_file.write_text(json.dumps(actions), encoding="utf-8")
 			command.extend(("--action-file", str(action_file)))
 		completed = subprocess.run(
-			command,
-			cwd=REPO_ROOT,
-			env=_oracle_env(include_session=True),
-			stdin=subprocess.DEVNULL,
-			capture_output=True,
-			text=True,
-			timeout=90,
-			check=False,
+			command, cwd=REPO_ROOT, env=_oracle_env(include_session=True), stdin=subprocess.DEVNULL,
+			capture_output=True, text=True, timeout=seconds + 190, check=False,
 		)
 		if completed.returncode != 0:
 			detail = (completed.stderr or completed.stdout).strip().splitlines()
-			raise RuntimeError(f"desktop navigation probe failed: {detail[-1] if detail else 'no output'}")
-		try:
-			payload = json.loads(output.read_text(encoding="utf-8"))
-			web = NavObservation(**payload["web"])
-			native = NavObservation(**payload["native"])
-		except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
-			raise RuntimeError(f"desktop navigation probe output is malformed: {exc}") from exc
-		return web, native
+			return {"error": f"{mode} probe failed: {detail[-1] if detail else 'no output'}"}
+		return json.loads(output.read_text(encoding="utf-8"))
 
-	def idle_probe(self, seconds: int = 60) -> dict[str, object]:
-		script = ORACLE_DIR / "idle_probe.py"
-		if not script.exists():
-			raise RuntimeError(f"desktop idle-probe glue is missing: {script}")
-		output = self.out_dir / "idle-probe.json"
-		completed = subprocess.run(
-			[sys.executable, str(script), "--seconds", str(seconds), "--out", str(output)],
-			cwd=REPO_ROOT,
-			env=_oracle_env(include_session=True),
-			stdin=subprocess.DEVNULL,
-			capture_output=True,
-			text=True,
-			timeout=seconds + 60,
-			check=False,
-		)
-		if completed.returncode != 0:
-			detail = (completed.stderr or completed.stdout).strip().splitlines()
-			raise RuntimeError(f"desktop idle probe failed: {detail[-1] if detail else 'no output'}")
-		try:
-			payload = json.loads(output.read_text(encoding="utf-8"))
-		except (OSError, json.JSONDecodeError) as exc:
-			raise RuntimeError(f"desktop idle probe output is malformed: {exc}") from exc
-		if not isinstance(payload, dict):
-			raise RuntimeError("desktop idle probe output must be a JSON object")
-		return payload
+	def navigation_probe(self, actions) -> dict[str, Any]:
+		return self._live_probe("navigation", actions=actions)
+
+	def perf_probe(self) -> dict[str, Any]:
+		return self._live_probe("perf")
+
+	def idle_probe(self, seconds: int = 60) -> dict[str, Any]:
+		return self._live_probe("idle", seconds=seconds)
 
 
 def _capture_from_json(payload: dict[str, Any]) -> CapturedScreen:

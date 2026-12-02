@@ -7,6 +7,7 @@ from hypothesis import strategies as st
 from verify.kernel.context import LawContext
 from verify.kernel.model import LawKind, Tier
 from verify.kernel.registry import Registry
+from verify.packs.desktop.laws.perf_budget import required_metric
 
 REQUIRED_CLASSES = frozenset({"idle:cpu", "idle:repaint", "idle:network", "idle:memory"})
 MIB = 1024 * 1024
@@ -16,25 +17,27 @@ _ALLOWED_NETWORK = frozenset({"notification-poll"})
 def idle_quiet(ctx: LawContext) -> None:
 	seconds = ctx.draw(st.sampled_from((60,)))
 	probe = ctx.world.idle_probe(seconds)
-	try:
-		native = probe["native"]
-		web = probe["web"]
-		cpu = float(native["cpu_percent"])
-		repaints = int(native["repaints"])
-		memory = int(native["memory_bytes"])
-		network = frozenset(str(item) for item in native.get("network_requests", ()))
-		web_cpu = float(web["cpu_percent"])
-	except (KeyError, TypeError, ValueError) as exc:
-		raise RuntimeError(f"idle probe is missing required measurements: {exc}") from exc
-	ctx.check(cpu <= 0.2, f"native idle CPU {cpu}% exceeds 0.2% of one core")
-	ctx.check(cpu <= web_cpu * 0.2, f"native idle CPU {cpu}% is not <= 0.2x web {web_cpu}%")
+	ctx.check("error" not in probe, probe.get("error", ""))
+	ctx.check(probe.get("seconds") == 60, "idle observation did not cover 60 seconds")
+	native, web = probe["native"], probe["web"]
+	cpu = required_metric(ctx, native, "cpu_percent")
+	web_cpu = required_metric(ctx, web, "cpu_percent")
+	ctx.check(cpu <= min(0.2, web_cpu * 0.2), f"idle CPU percent native={cpu:.4f} Edge={web_cpu:.4f}")
 	ctx.cover("idle:cpu")
+	memory = required_metric(ctx, native, "memory_bytes")
+	web_memory = required_metric(ctx, web, "memory_bytes")
+	ctx.check(memory <= min(90 * MIB, web_memory * 0.25), f"idle private bytes native={memory} Edge={web_memory}")
+	ctx.cover("idle:memory")
+	ctx.check(native.get("endpoint_frames_differ") is not True, "native idle endpoint frames differ")
+	repaints = required_metric(ctx, native, "repaints")
 	ctx.check(repaints == 0, f"native idle probe observed {repaints} repaints")
 	ctx.cover("idle:repaint")
-	ctx.check(network <= _ALLOWED_NETWORK, f"unexpected idle network requests: {sorted(network - _ALLOWED_NETWORK)}")
+	requests = native.get("network_requests")
+	ctx.check(isinstance(requests, (tuple, list)) and all(isinstance(item, str) for item in requests),
+		"missing native idle request telemetry")
+	unexpected = set(requests) - _ALLOWED_NETWORK
+	ctx.check(not unexpected, f"unexpected idle network requests: {sorted(unexpected)}")
 	ctx.cover("idle:network")
-	ctx.check(memory <= 90 * MIB, f"native idle memory {memory} exceeds 90MiB")
-	ctx.cover("idle:memory")
 
 
 def register(registry: Registry) -> None:
