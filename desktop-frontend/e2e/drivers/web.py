@@ -128,8 +128,7 @@ class WebDriver:
             row = self.page.locator(".form-tags:visible .form-tag-row").filter(
                 has=self.page.get_by_text("e2e-test", exact=True)
             )
-            row.hover()
-            row.locator(".remove-btn").click()
+            row.get_by_role("button", name="Remove", exact=True).click()
         elif action_name == "Delete comment":
             timeline = self.page.locator(".timeline-item").filter(has_text=self.fixture["comment"])
             try:
