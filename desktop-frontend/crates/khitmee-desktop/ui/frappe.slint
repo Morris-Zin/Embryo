@@ -146,6 +146,9 @@ export struct FrappeHeatmapMonth {
 
 export struct FrappeDashboardLink {
     text: string,
+    target: string,
+    filter-field: string,
+    report: bool,
     x: length,
     y: length,
     width: length,
@@ -155,6 +158,7 @@ export struct FrappeDashboardLink {
 
 export struct FrappeChildTable {
     key: string,
+    label: string,
     title: string,
     description: string,
     desc-height: length,
@@ -184,6 +188,7 @@ export struct FrappeChildRow {
     x: length,
     y: length,
     width: length,
+    reorderable: bool,
 }
 
 export struct FrappeChildCell {

@@ -1,3 +1,4 @@
+import { ComboBox } from "std-widgets.slint";
 import { Design } from "theme.slint";
 import { FrappeTokens } from "frappe.slint";
 
@@ -15,6 +16,8 @@ export struct FrappeDialogField {
     value: string,
     fieldtype: string,
     options: string,
+    select-options: [string],
+    select-index: int,
     required: bool,
     checked: bool,
     read-only: bool,
@@ -253,131 +256,166 @@ export component FrappeLinkAutocompletePopup inherits Rectangle {
             }
             return reject;
         }
-    }
-
-    VerticalLayout {
-        padding: 10px;
-        spacing: 8px;
-
-        HorizontalLayout {
+        VerticalLayout {
+            padding: 10px;
             spacing: 8px;
-            Text {
-                text: root.field-label != "" ? root.field-label + " (" + root.target-doctype + ")" : root.target-doctype;
-                color: FrappeTokens.text-strong;
-                font-family: Design.font-family;
-                font-size: 12px;
-                font-weight: 600;
-                vertical-alignment: center;
-                overflow: elide;
-                horizontal-stretch: 1;
-            }
-            Rectangle {
-                width: 22px;
-                height: 22px;
-                border-radius: 6px;
-                background: FrappeTokens.control-bg;
-                accessible-role: button;
-                accessible-label: "Close Link Search";
-                TouchArea { clicked => { root.dismissed(); } }
+
+            HorizontalLayout {
+                spacing: 8px;
                 Text {
-                    width: parent.width;
-                    height: parent.height;
-                    text: "×";
-                    color: FrappeTokens.text;
-                    font-size: 14px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-            }
-        }
-
-        search-field := DialogTextField {
-            text <=> root.query;
-            placeholder-text: "Search " + root.target-doctype + "...";
-            accessible-name: "Search " + root.target-doctype;
-            edited(val) => {
-                root.selected-index = 0;
-                root.query-edited(val);
-            }
-            accepted(_) => {
-                if (root.options.length > 0 && root.selected-index >= 0 && root.selected-index < root.options.length) {
-                    root.option-selected(root.options[root.selected-index].value);
-                }
-            }
-        }
-
-        if root.loading: Text {
-            height: 24px;
-            text: "Searching...";
-            color: FrappeTokens.placeholder;
-            font-family: Design.font-family;
-            font-size: 12px;
-            vertical-alignment: center;
-        }
-
-        if !root.loading && root.options.length == 0: Text {
-            height: 28px;
-            text: "No matching records";
-            color: FrappeTokens.placeholder;
-            font-family: Design.font-family;
-            font-size: 12px;
-            vertical-alignment: center;
-        }
-
-        Flickable {
-            vertical-stretch: 1;
-            content-width: self.width;
-            content-height: root.options.length * 46px;
-
-            for option[index] in root.options: Rectangle {
-                x: 0px;
-                y: index * 46px;
-                width: parent.width;
-                height: 44px;
-                border-radius: 6px;
-                background: index == root.selected-index ? FrappeTokens.info-banner-bg : transparent;
-                border-width: index == root.selected-index ? 1px : 0px;
-                border-color: FrappeTokens.info-banner-border;
-                accessible-role: list-item;
-                accessible-label: option.value;
-                accessible-enabled: true;
-
-                TouchArea {
-                    clicked => {
-                        root.selected-index = index;
-                        root.option-selected(option.value);
-                    }
-                }
-
-                Text {
-                    x: 8px;
-                    y: option.description != "" ? 4px : 12px;
-                    width: parent.width - 16px;
-                    height: 18px;
-                    text: option.value;
+                    text: root.field-label != "" ? root.field-label + " (" + root.target-doctype + ")" : root.target-doctype;
                     color: FrappeTokens.text-strong;
                     font-family: Design.font-family;
-                    font-size: 13px;
+                    font-size: 12px;
                     font-weight: 600;
+                    vertical-alignment: center;
                     overflow: elide;
+                    horizontal-stretch: 1;
                 }
-
-                if option.description != "": Text {
-                    x: 8px;
-                    y: 23px;
-                    width: parent.width - 16px;
-                    height: 16px;
-                    text: option.description;
-                    color: FrappeTokens.description-text;
-                    font-family: Design.font-family;
-                    font-size: 11px;
-                    overflow: elide;
+                Rectangle {
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 6px;
+                    background: FrappeTokens.control-bg;
+                    accessible-role: button;
+                    accessible-label: "Close Link Search";
+                    TouchArea { clicked => { root.dismissed(); } }
+                    Text {
+                        width: parent.width;
+                        height: parent.height;
+                        text: "×";
+                        color: FrappeTokens.text;
+                        font-size: 14px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
                 }
             }
+
+            search-field := DialogTextField {
+                text <=> root.query;
+                placeholder-text: "Search " + root.target-doctype + "...";
+                accessible-name: "Search " + root.target-doctype;
+                edited(val) => {
+                    root.selected-index = 0;
+                    root.query-edited(val);
+                }
+                accepted(_) => {
+                    if (root.options.length > 0 && root.selected-index >= 0 && root.selected-index < root.options.length) {
+                        root.option-selected(root.options[root.selected-index].value);
+                    }
+                }
+            }
+
+            if root.loading: Text {
+                height: 24px;
+                text: "Searching...";
+                color: FrappeTokens.placeholder;
+                font-family: Design.font-family;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+
+            if !root.loading && root.options.length == 0: Text {
+                height: 28px;
+                text: "No matching records";
+                color: FrappeTokens.placeholder;
+                font-family: Design.font-family;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+
+            Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: root.options.length * 46px;
+
+                for option[index] in root.options: Rectangle {
+                    x: 0px;
+                    y: index * 46px;
+                    width: parent.width;
+                    height: 44px;
+                    border-radius: 6px;
+                    background: index == root.selected-index ? FrappeTokens.info-banner-bg : transparent;
+                    border-width: index == root.selected-index ? 1px : 0px;
+                    border-color: FrappeTokens.info-banner-border;
+                    accessible-role: list-item;
+                    accessible-label: option.value;
+                    accessible-enabled: true;
+
+                    TouchArea {
+                        clicked => {
+                            root.selected-index = index;
+                            root.option-selected(option.value);
+                        }
+                    }
+
+                    Text {
+                        x: 8px;
+                        y: option.description != "" ? 4px : 12px;
+                        width: parent.width - 16px;
+                        height: 18px;
+                        text: option.value;
+                        color: FrappeTokens.text-strong;
+                        font-family: Design.font-family;
+                        font-size: 13px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+
+                    if option.description != "": Text {
+                        x: 8px;
+                        y: 23px;
+                        width: parent.width - 16px;
+                        height: 16px;
+                        text: option.description;
+                        color: FrappeTokens.description-text;
+                        font-family: Design.font-family;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+                }
+            }
+            if root.allow-create: DialogActionButton {
+                text: "Create a new " + root.target-doctype;
+                clicked => { root.create-requested(); }
+            }
         }
-        if root.allow-create: DialogActionButton {
-            text: "Create a new " + root.target-doctype;
-            clicked => { root.create-requested(); }
+    }
+}
+
+export component FrappeEmailDialog inherits Rectangle {
+    in property <bool> open;
+    in property <string> subject;
+    callback closed();
+    visible: open;
+    background: Design.text.with-alpha(0.35);
+    TouchArea { clicked => { root.closed(); } }
+
+    Rectangle {
+        width: min(560px, root.width - 48px);
+        height: panel.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: max(24px, (root.height - self.height) / 2);
+        border-radius: 12px;
+        background: FrappeTokens.surface;
+        accessible-role: groupbox;
+        accessible-label: "New Email";
+        TouchArea {}
+        panel := VerticalLayout {
+            padding: 18px;
+            spacing: 8px;
+            HorizontalLayout {
+                Text { text: "New Email"; vertical-alignment: center; horizontal-stretch: 1; }
+                DialogActionButton { width: 72px; text: "Close"; clicked => { root.closed(); } }
+            }
+            Text { text: "Recipients"; }
+            DialogTextField { accessible-name: "Recipients"; }
+            Text { text: "Subject"; }
+            DialogTextField { accessible-name: "Subject"; text: root.subject; }
+            Text { text: "Message"; }
+            DialogMultiLineField { accessible-name: "Message"; }
+            DialogActionButton { text: "Send"; primary: true; enabled: false; }
         }
     }
 }
@@ -538,7 +576,16 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                             edited(val) => { root.field-edited(field.key, val); }
                         }
 
-                        if field.fieldtype != "Check" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
+                        if field.fieldtype == "Select": ComboBox {
+                            model: field.select-options;
+                            current-index: field.select-index;
+                            current-value: field.value;
+                            accessible-label: field.label;
+                            enabled: !root.busy && !field.read-only;
+                            selected(value) => { root.field-edited(field.key, value); }
+                        }
+
+                        if field.fieldtype != "Select" && field.fieldtype != "Check" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
                             text: field.value;
                             placeholder-text: field.fieldtype == "Link" ? ("Select " + field.options) : field.description;
                             accessible-name: field.label;
@@ -641,17 +688,18 @@ export component FrappeChildRowModal inherits Rectangle {
                     text: "‹";
                     width: 32px;
                     enabled: root.row-index > 0;
-                    clicked => { root.navigate-row(root.row-index - 1); }
+                    clicked => { root.navigate-row(-1); }
                 }
                 DialogActionButton {
                     text: "›";
                     width: 32px;
                     enabled: root.row-index + 1 < root.total-rows;
-                    clicked => { root.navigate-row(root.row-index + 1); }
+                    clicked => { root.navigate-row(1); }
                 }
                 DialogActionButton {
                     text: "×";
                     width: 32px;
+                    accessible-name: "Close row editor";
                     clicked => { root.closed(); }
                 }
             }
@@ -758,7 +806,16 @@ export component FrappeChildRowModal inherits Rectangle {
                             edited(val) => { root.field-edited(field.key, val); }
                         }
 
-                        if field.fieldtype != "Check" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
+                        if field.fieldtype == "Select": ComboBox {
+                            model: field.select-options;
+                            current-index: field.select-index;
+                            current-value: field.value;
+                            accessible-label: field.label;
+                            enabled: !root.read-only && !field.read-only;
+                            selected(value) => { root.field-edited(field.key, value); }
+                        }
+
+                        if field.fieldtype != "Select" && field.fieldtype != "Check" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
                             text: field.value;
                             placeholder-text: field.fieldtype == "Link" ? ("Select " + field.options) : field.description;
                             accessible-name: field.label;

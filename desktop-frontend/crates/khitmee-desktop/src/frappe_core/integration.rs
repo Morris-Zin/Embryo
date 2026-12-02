@@ -423,6 +423,10 @@ pub(crate) fn navigate_route(
     if changed {
         app.set_shell_busy(false);
         desk.view_generation.bump();
+        desk.write.state.link_popup.dismiss();
+        desk.write.state.child_row_modal.close();
+        app.set_link_popup_open(false);
+        app.set_child_modal_open(false);
         snapshot_active_view(app, state, desk);
         clear_list_route_filters(state, desk);
         app.set_frappe_list_scroll_y(0.0);
@@ -1746,12 +1750,21 @@ pub fn sync_report_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
 }
 
 fn dialog_field_to_slint(spec: &DialogFieldSpec) -> FrappeDialogField {
+    let options: Vec<SharedString> = if spec.fieldtype == "Select" {
+        spec.options.split('\n').map(|option| option.trim().into()).collect()
+    } else {
+        Vec::new()
+    };
+    let select_index = options.iter().position(|option| option.as_str() == spec.value)
+        .map_or(-1, |index| index as i32);
     FrappeDialogField {
         key: spec.key.clone().into(),
         label: spec.label.clone().into(),
         value: spec.value.clone().into(),
         fieldtype: spec.fieldtype.clone().into(),
         options: spec.options.clone().into(),
+        select_options: slint_model(options),
+        select_index,
         required: spec.required,
         checked: spec.checked,
         read_only: spec.read_only,
@@ -2414,6 +2427,7 @@ pub fn bind_full_desk_callbacks(
     desk: &Rc<RefCell<FullDeskControllers>>,
 ) {
     desk_services::bind(app, state, desk);
+    desk_writes::bind_dashboard(app, state, desk);
     app.on_shell_navigate_back({
         let app = app.as_weak();
         let state = state.clone();
@@ -2590,22 +2604,26 @@ pub fn bind_full_desk_callbacks(
             match action.as_str() {
                 "Delete" => desk_ref.write.request_confirm(ConfirmActionKind::Delete, &doctype, &docname),
                 "Cancel" => desk_ref.write.request_confirm(ConfirmActionKind::Cancel, &doctype, &docname),
-                "Amend" => desk_ref.write.request_confirm(ConfirmActionKind::Amend, &doctype, &docname),
+                "Amend" => desk_writes::amend_form(&app, &state_ref, &desk_ref),
                 "Duplicate" => {
                     if let Some(document) = state_ref.frappe_current_document_payload.clone() {
-                        let meta = state_ref.frappe_metadata.get(&doctype).cloned();
+                        let meta = state_ref.frappe_metadata.get(&doctype)
+                            .and_then(|payload| frappe_root_meta(payload, &doctype));
                         let duplicate = desk_ref.write.prepare_duplicate_doc(&document, meta.as_ref());
-                        state_ref.frappe_current_document_payload = Some(duplicate);
-                        state_ref.frappe_current_document.clear();
-                        state_ref.frappe_form_dirty = true;
-                        refresh_frappe_form(&app, &mut state_ref, "");
-                        navigate_route(&app, &mut state_ref, &mut desk_ref, Route::NewForm { doctype });
+                        desk_writes::open_new_form(&app, &mut state_ref, &mut desk_ref, doctype, Some(duplicate));
                     }
                 }
                 "Print" => {
                     if !docname.is_empty() {
                         navigate_view_route(&app, &mut state_ref, &mut desk_ref,
                             Route::Print { doctype, name: docname, format: String::new() });
+                    }
+                }
+                "Reload" => desk_writes::reload_form(&app, &state_ref, &desk_ref),
+                "Copy to Clipboard" => {
+                    if let Some(document) = &state_ref.frappe_current_document_payload {
+                        app.invoke_copy_form_to_clipboard(document.to_string().into());
+                        show_alert("Copied to clipboard", "green");
                     }
                 }
                 _ => {}
@@ -3214,11 +3232,11 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let meta = state_ref.frappe_metadata.get(&doctype).cloned();
+            let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
+                .map(|(_, meta)| meta);
             if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
                 desk_ref.write.add_child_row_in_modal(doc, meta.as_ref());
-                state_ref.frappe_form_dirty = true;
+                desk_writes::refresh_grid(&app, &mut state_ref);
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
@@ -3231,13 +3249,13 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let meta = state_ref.frappe_metadata.get(&doctype).cloned();
+            let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
+                .map(|(_, meta)| meta);
             if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
                 desk_ref
                     .write
                     .duplicate_child_row_in_modal(doc, meta.as_ref());
-                state_ref.frappe_form_dirty = true;
+                desk_writes::refresh_grid(&app, &mut state_ref);
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
@@ -3250,11 +3268,11 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let meta = state_ref.frappe_metadata.get(&doctype).cloned();
+            let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
+                .map(|(_, meta)| meta);
             if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
                 desk_ref.write.delete_child_row_in_modal(doc, meta.as_ref());
-                state_ref.frappe_form_dirty = true;
+                desk_writes::refresh_grid(&app, &mut state_ref);
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
@@ -3267,13 +3285,13 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let meta = state_ref.frappe_metadata.get(&doctype).cloned();
+            let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
+                .map(|(_, meta)| meta);
             if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
                 desk_ref
                     .write
                     .move_child_row_in_modal(doc, -1, meta.as_ref());
-                state_ref.frappe_form_dirty = true;
+                desk_writes::refresh_grid(&app, &mut state_ref);
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
@@ -3286,13 +3304,13 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let meta = state_ref.frappe_metadata.get(&doctype).cloned();
+            let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
+                .map(|(_, meta)| meta);
             if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
                 desk_ref
                     .write
                     .move_child_row_in_modal(doc, 1, meta.as_ref());
-                state_ref.frappe_form_dirty = true;
+                desk_writes::refresh_grid(&app, &mut state_ref);
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
@@ -3305,14 +3323,14 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let state_ref = state.borrow();
             let mut desk_ref = desk.borrow_mut();
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let meta = state_ref.frappe_metadata.get(&doctype);
+            let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
+                .map(|(_, meta)| meta);
             if let Some(doc) = state_ref.frappe_current_document_payload.as_ref() {
                 let current = desk_ref.write.state.child_row_modal.row_index as i32;
                 let total = desk_ref.write.state.child_row_modal.total_rows as i32;
                 if total > 0 {
                     let target = (current + delta).clamp(0, total - 1) as usize;
-                    desk_ref.write.navigate_child_row_in_modal(doc, target, meta);
+                    desk_ref.write.navigate_child_row_in_modal(doc, target, meta.as_ref());
                 }
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
@@ -3351,6 +3369,7 @@ pub fn bind_full_desk_callbacks(
             let action = match kind {
                 ConfirmActionKind::Delete => "Delete",
                 ConfirmActionKind::Cancel => "Cancel",
+                ConfirmActionKind::Submit => "Submit",
                 ConfirmActionKind::Amend => "Amend",
             };
             let Some((client, doctype, _)) = saved_form_session(&app, &state, action) else {
@@ -3371,6 +3390,12 @@ pub fn bind_full_desk_callbacks(
                     desk.write.state.confirm_dialog.close();
                     sync_write_dialogs_to_ui(app, desk);
                     match result {
+                        Ok(ConfirmedActionOutcome::Submitted { doc }) => {
+                            state.frappe_form_dirty = false;
+                            let name = state.frappe_current_document.clone();
+                            crate::frappe_core::form::refresh_frappe_form_with_document(app, state, &name, Some(doc));
+                            show_alert("Submitted", "green");
+                        }
                         Ok(ConfirmedActionOutcome::Deleted { .. }) => {
                             navigate_frappe_browser(app, state, desk);
                             show_alert("Deleted", "green");

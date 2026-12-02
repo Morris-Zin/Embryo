@@ -1,11 +1,54 @@
 use super::*;
 use crate::frappe_report::export::ExportOutcome;
-use crate::frappe_write::child_table::{add_child_row, update_child_row_field};
+use crate::frappe_write::child_table::{add_child_row, child_row_count, reorder_child_row, update_child_row_field};
 use crate::runtime::services::alerts::show_alert;
 use khitmee_erp::write_path::{extract_doctype_meta, value_is_truthy};
 use serde_json::Value;
 
-fn grid_fields(state: &PilotState, key: &str) -> Option<(Value, Value)> {
+pub(super) fn bind_dashboard(
+    app: &AppWindow,
+    state: &Rc<RefCell<PilotState>>,
+    desk: &Rc<RefCell<FullDeskControllers>>,
+) {
+    app.on_frappe_dashboard_link({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |target, field, report| {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            let mut desk = desk.borrow_mut();
+            if report {
+                dispatch_navigation_target(&app, &mut state, &mut desk,
+                    WorkspaceNavigationTarget::Report { report_name: target.to_string() });
+                return;
+            }
+            let name = state.frappe_current_document.clone();
+            let filters = if field.is_empty() || name.is_empty() { Vec::new() } else {
+                vec![serde_json::json!([target.as_str(), field.as_str(), "=", name])]
+            };
+            open_filtered_list(&app, &mut state, &mut desk, target.as_str(), filters);
+        }
+    });
+    app.on_frappe_dashboard_create({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |target, field| {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            let name = state.frappe_current_document.clone();
+            let doctype = target.to_string();
+            let mut draft = serde_json::json!({"doctype": doctype, "docstatus": 0});
+            if !field.is_empty() && !name.is_empty() {
+                draft[field.as_str()] = name.into();
+            }
+            open_new_form(&app, &mut state, &mut desk.borrow_mut(), doctype, Some(draft));
+        }
+    });
+}
+
+pub(super) fn grid_fields(state: &PilotState, key: &str) -> Option<(Value, Value)> {
     let doctype = active_frappe_doctype(state);
     let payload = state.frappe_metadata.get(doctype)?;
     let parent = extract_doctype_meta(payload, doctype)?;
@@ -15,6 +58,12 @@ fn grid_fields(state: &PilotState, key: &str) -> Option<(Value, Value)> {
     )?.clone();
     let child = extract_doctype_meta(payload, table["options"].as_str()?)?;
     Some((table, child))
+}
+
+pub(super) fn refresh_grid(app: &AppWindow, state: &mut PilotState) {
+    state.frappe_form_dirty = true;
+    let name = state.frappe_current_document.clone();
+    refresh_frappe_form(app, state, &name);
 }
 
 fn grid_read_only(app: &AppWindow, doc: &Value, table: &Value) -> bool {
@@ -29,6 +78,25 @@ pub(super) fn bind_grid(
     state: &Rc<RefCell<PilotState>>,
     desk: &Rc<RefCell<FullDeskControllers>>,
 ) {
+    app.on_frappe_grid_move({
+        let app = app.as_weak();
+        let state = state.clone();
+        move |key, row, offset| {
+            let app = app.unwrap();
+            let Ok(row) = usize::try_from(row) else { return };
+            let mut state = state.borrow_mut();
+            let Some((table, _)) = grid_fields(&state, key.as_str()) else { return };
+            let Some(doc) = state.frappe_current_document_payload.as_mut() else { return };
+            if grid_read_only(&app, doc, &table) {
+                return;
+            }
+            let last = child_row_count(doc, key.as_str()).saturating_sub(1);
+            let target = row.saturating_add_signed(offset as isize).min(last);
+            if target != row && reorder_child_row(doc, key.as_str(), row, target) {
+                refresh_grid(&app, &mut state);
+            }
+        }
+    });
     app.on_frappe_grid_add({
         let app = app.as_weak();
         let state = state.clone();
@@ -101,6 +169,47 @@ fn active_session(
     let (state, desk) = WORKSPACE_ASYNC_CONTEXT.with(|slot| slot.borrow().clone())?;
     let current = desk.borrow().login_generation.is_current(generation);
     current.then_some((state, desk))
+}
+
+pub(super) fn reload_form(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers) {
+    let Some((client, doctype, name)) = saved_form_session(app, state, "Reload") else { return };
+    spawn_form_operation(
+        app,
+        desk,
+        move || khitmee_erp::views::retry_when_busy(|| client.get_document(&doctype, &name))
+            .map_err(|err| friendly_message(err.as_ref())),
+        move |app, state, _, result| match result {
+            Ok(document) => {
+                let name = state.frappe_current_document.clone();
+                state.frappe_form_dirty = false;
+                crate::frappe_core::form::refresh_frappe_form_with_document(app, state, &name, Some(document));
+            }
+            Err(error) => show_alert(error, "red"),
+        },
+    );
+}
+
+pub(crate) fn amend_form(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers) {
+    let Some((client, doctype, name)) = saved_form_session(app, state, "Amend") else { return };
+    let Some(document) = state.frappe_current_document_payload.clone() else { return };
+    spawn_form_operation(
+        app,
+        desk,
+        move || {
+            let result = khitmee_erp::views::retry_when_busy(|| client.post_method(
+                "frappe.client.is_document_amended",
+                &serde_json::json!({"doctype": doctype, "docname": name}),
+            )).map_err(|err| friendly_message(err.as_ref()))?;
+            if value_is_truthy(result.get("message")) {
+                return Err("This document is already amended, you cannot ammend it again".to_owned());
+            }
+            Ok((doctype, khitmee_erp::write_path::build_amended_doc(&document)))
+        },
+        move |app, state, desk, result| match result {
+            Ok((doctype, draft)) => open_new_form(app, state, desk, doctype, Some(draft)),
+            Err(error) => show_alert(error, "red"),
+        },
+    );
 }
 
 pub(super) fn start_link_search(

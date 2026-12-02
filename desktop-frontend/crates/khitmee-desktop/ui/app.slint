@@ -26,7 +26,18 @@ export component AppWindow inherits Window {
     callback frappe-grid-add(string);
     callback frappe-grid-open(string, int);
     callback frappe-grid-edit(string, int, string, string);
+    callback frappe-grid-move(string, int, int);
     callback frappe-link-search(string, string, string, string);
+    callback frappe-dashboard-link(string, string, bool);
+    callback frappe-dashboard-create(string, string);
+    in property <[string]> frappe-form-actions: [];
+    public function copy-form-to-clipboard(value: string) {
+        clipboard-input.text = value;
+        clipboard-input.select-all();
+        clipboard-input.copy();
+        clipboard-input.text = "";
+    }
+    clipboard-input := TextInput { visible: false; accessible-role: none; }
     title: root.shell-window-title;
     preferred-width: 1180px;
     preferred-height: 760px;
@@ -220,6 +231,8 @@ export component AppWindow inherits Window {
     in property <[FrappeLinkOption]> link-popup-options: [];
     in-out property <int> link-popup-selected-index: 0;
     in property <bool> link-popup-loading: false;
+    property <length> link-popup-anchor-x;
+    property <length> link-popup-anchor-y;
     in property <bool> link-popup-allow-create: false;
     in-out property <bool> quick-entry-open: false;
     in property <string> quick-entry-doctype: "";
@@ -697,6 +710,7 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 6: FrappeFormView {
+        actions: root.frappe-form-actions;
         x: root.shell-sidebar-collapsed ? 0px : 260px;
         y: 48px;
         width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px);
@@ -763,7 +777,13 @@ export component AppWindow inherits Window {
         back-to-list => { root.frappe-back-to-list(); }
         field-edited(key, value) => { root.frappe-field-edited(key, value); }
         link-opened(dt, name) => { root.frappe-link-opened(dt, name); }
-        link-search(key, label, dt, query) => { root.frappe-link-search(key, label, dt, query); }
+        link-search(key, label, dt, query, anchor-x, anchor-y) => {
+            root.link-popup-anchor-x = anchor-x;
+            root.link-popup-anchor-y = anchor-y;
+            root.frappe-link-search(key, label, dt, query);
+        }
+        dashboard-link(target, field, report) => { root.frappe-dashboard-link(target, field, report); }
+        dashboard-create(target, field) => { root.frappe-dashboard-create(target, field); }
         primary-action => { root.frappe-primary-action(); }
         previous-document => { root.frappe-previous-document(); }
         next-document => { root.frappe-next-document(); }
@@ -775,6 +795,7 @@ export component AppWindow inherits Window {
         grid-add(key) => { root.frappe-grid-add(key); }
         grid-open(key, row) => { root.frappe-grid-open(key, row); }
         grid-edit(table, row, field, value) => { root.frappe-grid-edit(table, row, field, value); }
+        grid-move(table, row, offset) => { root.frappe-grid-move(table, row, offset); }
         assignment-requested => { root.frappe-assignment-requested(); }
     }
 
@@ -1102,8 +1123,11 @@ export component AppWindow inherits Window {
     }
 
     FrappeLinkAutocompletePopup {
-        x: (parent.width - self.width) / 2;
-        y: max(16px, (parent.height - self.height) / 2);
+        property <bool> centered: root.quick-entry-open || root.child-modal-open;
+        x: self.centered ? (parent.width - self.width) / 2 : clamp(root.link-popup-anchor-x, 8px, parent.width - self.width - 8px);
+        y: self.centered ? max(16px, (parent.height - self.height) / 2)
+            : (root.link-popup-anchor-y + self.height < parent.height
+                ? root.link-popup-anchor-y : max(8px, root.link-popup-anchor-y - self.height - 32px));
         open: root.link-popup-open;
         target-doctype: root.link-popup-doctype;
         field-label: root.link-popup-label;

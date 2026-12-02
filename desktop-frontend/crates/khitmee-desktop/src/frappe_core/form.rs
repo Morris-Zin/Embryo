@@ -1063,6 +1063,7 @@ pub(crate) fn append_frappe_child_table(
                     x: child_x,
                     y,
                     width: child_width,
+                    reorderable: !table_read_only && items.len() > 1,
                 });
                 child_cells.push(FrappeChildCell {
                     row_index: row_index as i32,
@@ -1110,6 +1111,7 @@ pub(crate) fn append_frappe_child_table(
     let show_add_multiple = frappe_child_table_multiple_add(metadata_payload, table_fieldname);
     child_tables.push(FrappeChildTable {
         key: table_fieldname.into(),
+        label: table_title.into(),
         title: child_title.into(),
         description: frappe_html_description_text(description).into(),
         desc_height,
@@ -1383,7 +1385,15 @@ pub(crate) fn save_frappe_form(
     let name = state.frappe_current_document.clone();
     let action = app.get_frappe_primary_action_text();
     let (action, confirmation) = match action.as_str() {
-        "Submit" => ("Submit", "Submitted"),
+        "Submit" => {
+            desk.write.request_confirm(ConfirmActionKind::Submit, &doctype, &name);
+            crate::frappe_core::integration::sync_write_dialogs_to_ui(app, desk);
+            return;
+        }
+        "Amend" => {
+            crate::frappe_core::integration::desk_writes::amend_form(app, state, desk);
+            return;
+        }
         "Cancel" => {
             desk.write.request_confirm(ConfirmActionKind::Cancel, &doctype, &name);
             crate::frappe_core::integration::sync_write_dialogs_to_ui(app, desk);
@@ -1664,12 +1674,32 @@ pub(crate) fn refresh_frappe_form_with_document(
     app.set_frappe_banner_text(intro_text.clone().into());
     let show_cancel_action = frappe_boolish(meta.get("is_submittable"))
         && document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) == 1;
+    let docstatus = document["docstatus"].as_i64().unwrap_or(0);
+    let can = |permission| frappe_boot_user_can(boot.as_ref(), permission, &doctype);
+    let mut actions: Vec<SharedString> = Vec::new();
+    if !is_unsaved_new {
+        actions.push("Print".into());
+        if can("can_email") {
+            actions.push("Email".into());
+        }
+        actions.push("Reload".into());
+    }
+    if can("can_create") {
+        actions.push("Duplicate".into());
+    }
+    actions.push("Copy to Clipboard".into());
+    if !is_unsaved_new && docstatus != 1 && can("can_delete") {
+        actions.push("Delete".into());
+    }
+    app.set_frappe_form_actions(slint_model(actions));
     app.set_frappe_primary_action_text(
-        if show_cancel_action {
+        if docstatus == 2 {
+            "Amend"
+        } else if show_cancel_action {
             "Cancel"
         } else if is_unsaved_new || state.frappe_form_dirty {
             "Save"
-        } else if show_submit_banner {
+        } else if show_submit_banner && can("can_submit") {
             "Submit"
         } else {
             "Save"
@@ -1677,7 +1707,11 @@ pub(crate) fn refresh_frappe_form_with_document(
         .into(),
     );
     let form_js_save_disabled = frappe_form_js_save_disabled(&meta, &document);
-    app.set_frappe_show_primary_action(form_can_write && !form_js_disabled && (!form_js_save_disabled || show_cancel_action));
+    app.set_frappe_show_primary_action(match docstatus {
+        2 => can("can_amend"),
+        1 => show_cancel_action && can("can_cancel"),
+        _ => form_can_write && !form_js_disabled && !form_js_save_disabled,
+    });
     app.set_frappe_show_form_sidebar(!single_column_form);
     let mut tabs: Vec<FrappeFormTab> = Vec::new();
     let has_tabbed_layout = frappe_fields(&meta).iter().any(|field| {
@@ -1910,6 +1944,7 @@ pub(crate) fn refresh_frappe_form_with_document(
                         let fieldname = group.get("fieldnames")
                             .and_then(|value| value.get(target))
                             .and_then(|value| value.as_str())
+                            .or_else(|| dashboard["non_standard_fieldnames"][target].as_str())
                             .or_else(|| group.get("fieldname").and_then(|value| value.as_str()))
                             .or_else(|| dashboard.get("fieldname").and_then(|value| value.as_str()))
                             .unwrap_or_default()
@@ -1965,6 +2000,9 @@ pub(crate) fn refresh_frappe_form_with_document(
                             let height = 20.0 + estimated_lines * 19.5;
                             dashboard_links.push(FrappeDashboardLink {
                                 text: text.into(),
+                                target: target.clone().into(),
+                                filter_field: fieldname.into(),
+                                report: !transactional,
                                 x: x + 1.0,
                                 y: link_y,
                                 width: card_width,
@@ -2001,6 +2039,9 @@ pub(crate) fn refresh_frappe_form_with_document(
                         let height = 20.0 + estimated_lines * 19.5;
                         dashboard_links.push(FrappeDashboardLink {
                             text: text.into(),
+                            target: target.clone().into(),
+                            filter_field: fieldname.into(),
+                            report: !transactional,
                             x: x + 1.0,
                             y: link_y,
                             width: card_width,
@@ -2471,6 +2512,7 @@ pub(crate) fn show_form_pick_document_empty_state(
     app.set_frappe_document_title(format!("Pick a {doctype}").into());
     app.set_frappe_document_name("".into());
     app.set_frappe_status_text("".into());
+    app.set_frappe_form_actions(slint_model(Vec::<SharedString>::new()));
     app.set_frappe_banner_text("Open a document from the list, or create a new one.".into());
     app.set_frappe_show_submit_banner(false);
     app.set_frappe_show_primary_action(false);

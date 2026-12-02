@@ -16,6 +16,7 @@ pub enum WriteMode {
 pub enum ConfirmActionKind {
     Delete,
     Cancel,
+    Submit,
     Amend,
 }
 
@@ -24,6 +25,7 @@ impl ConfirmActionKind {
         match self {
             Self::Delete => "delete",
             Self::Cancel => "cancel",
+            Self::Submit => "submit",
             Self::Amend => "amend",
         }
     }
@@ -32,6 +34,7 @@ impl ConfirmActionKind {
         match raw.trim().to_ascii_lowercase().as_str() {
             "delete" => Some(Self::Delete),
             "cancel" => Some(Self::Cancel),
+            "submit" => Some(Self::Submit),
             "amend" => Some(Self::Amend),
             _ => None,
         }
@@ -50,6 +53,12 @@ impl ConfirmActionKind {
                 format!("Permanently cancel {doctype} {docname}?"),
                 "Cancel Doc".to_owned(),
                 true,
+            ),
+            Self::Submit => (
+                "Confirm".to_owned(),
+                format!("Permanently Submit {docname}?"),
+                "Yes".to_owned(),
+                false,
             ),
             Self::Amend => (
                 format!("Amend {doctype}"),

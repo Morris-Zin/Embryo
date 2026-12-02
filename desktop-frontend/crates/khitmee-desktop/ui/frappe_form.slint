@@ -2,7 +2,7 @@
 // frappe_core::form; this component owns responsive chrome and field widgets.
 import { Theme, FrappeTokens } from "theme.slint";
 import { Button, IconButton, Checkbox, Badge, EmptyState } from "design-system.slint";
-import { FrappeConfirmDialog } from "frappe_dialogs.slint";
+import { FrappeConfirmDialog, FrappeEmailDialog } from "frappe_dialogs.slint";
 import { ComboBox } from "std-widgets.slint";
 import { FrappeChildCell, FrappeChildColumn, FrappeChildRow, FrappeChildTable, FrappeCustomAction, FrappeDashboardGroup, FrappeDashboardLink, FrappeDescriptionBlock, FrappeField, FrappeFormTab, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeSectionBreak, FrappeTimelineEntry } from "frappe.slint";
 
@@ -15,6 +15,7 @@ component FormLineInput inherits Rectangle {
     in property <string> placeholder-text: "";
     callback edited(string);
     callback accepted(string);
+    callback choice-opened(string);
     out property <bool> has-focus: input.has-focus;
     height: Theme.control-height-sm;
     border-radius: Theme.radius-md;
@@ -58,6 +59,11 @@ component FormLineInput inherits Rectangle {
         height: 14px;
         source: @image-url("icons/chevron-down.svg");
         colorize: Theme.text-subtle;
+    }
+    if root.dropdown && !root.read-only: TouchArea {
+        x: parent.width - 26px; width: 26px; height: parent.height;
+        mouse-cursor: pointer;
+        clicked => { root.choice-opened(root.text); }
     }
 }
 
@@ -168,6 +174,9 @@ component FormFieldControl inherits Rectangle {
             }
         }
         accepted(value) => {
+            if field.link-doctype != "" { root.link-search(field.key, field.label, field.link-doctype, value); }
+        }
+        choice-opened(value) => {
             if field.link-doctype != "" { root.link-search(field.key, field.label, field.link-doctype, value); }
         }
     }
@@ -323,6 +332,8 @@ component FormHeaderAction inherits FocusScope {
 }
 
 export component FrappeFormView inherits Rectangle {
+    in property <[string]> actions;
+    property <bool> email-open: false;
     in property <bool> embedded: false;
     in property <string> module-title;
     in property <string> doctype-title;
@@ -410,10 +421,14 @@ export component FrappeFormView inherits Rectangle {
     callback grid-add(string);
     callback grid-open(string, int);
     callback grid-edit(string, int, string, string);
-    callback link-search(string, string, string, string);
+    callback grid-move(string, int, int);
+    callback link-search(string, string, string, string, length, length);
+    callback dashboard-link(string, string, bool);
+    callback dashboard-create(string, string);
 
     changed document-name => {
         root.actions-open = false;
+        root.email-open = false;
         root.tag-editor-open = false;
         root.comment-draft = "";
         root.comment-menu = "";
@@ -486,11 +501,6 @@ export component FrappeFormView inherits Rectangle {
                     }
                 }
                 Rectangle { min-width: 0px; horizontal-stretch: 1; }
-            }
-            if root.document-name != "": FormHeaderAction {
-                label: "Duplicate";
-                width: 81px;
-                clicked => { root.action-selected("Duplicate"); }
             }
             FormHeaderAction {
                 icon-only: true;
@@ -570,6 +580,14 @@ export component FrappeFormView inherits Rectangle {
             for link in root.dashboard-links: Rectangle {
                 x: link.x; y: link.y - root.content-top; width: link.width; height: link.height;
                 border-radius: Theme.radius-md; background: Theme.surface-muted; border-width: 1px; border-color: Theme.border;
+                TouchArea {
+                    width: parent.width - (link.show-add ? 24px : 0px);
+                    mouse-cursor: pointer;
+                    accessible-role: button;
+                    accessible-label: link.text;
+                    accessible-action-default => { root.dashboard-link(link.target, link.filter-field, link.report); }
+                    clicked => { root.dashboard-link(link.target, link.filter-field, link.report); }
+                }
                 Text {
                     x: Theme.spacing-2; y: 5px; width: parent.width - Theme.spacing-4 - (link.show-add ? 24px : 0px); height: parent.height - 10px;
                     text: link.text; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-12; wrap: word-wrap; overflow: elide;
@@ -577,6 +595,14 @@ export component FrappeFormView inherits Rectangle {
                 if link.show-add: Text {
                     x: parent.width - 24px; width: 20px; height: parent.height; text: "+"; color: Theme.text-muted;
                     font-family: Theme.font-family; font-size: Theme.font-size-14; horizontal-alignment: center; vertical-alignment: center;
+                }
+                if link.show-add: TouchArea {
+                    x: parent.width - 24px; width: 24px; height: parent.height;
+                    mouse-cursor: pointer;
+                    accessible-role: button;
+                    accessible-label: "Create " + link.target;
+                    accessible-action-default => { root.dashboard-create(link.target, link.filter-field); }
+                    clicked => { root.dashboard-create(link.target, link.filter-field); }
                 }
             }
             for month in root.heatmap-months: Text {
@@ -621,7 +647,9 @@ export component FrappeFormView inherits Rectangle {
                 busy: root.busy;
                 field-edited(key, value) => { root.field-edited(key, value); }
                 link-opened(dt, name) => { root.link-opened(dt, name); }
-                link-search(key, label, dt, query) => { root.link-search(key, label, dt, query); }
+                link-search(key, label, dt, query) => {
+                    root.link-search(key, label, dt, query, self.absolute-position.x, self.absolute-position.y + 56px);
+                }
             }
             for block in root.description-blocks: Text {
                 x: block.x; y: block.y - root.content-top; width: block.width; height: block.height; text: block.text;
@@ -647,7 +675,7 @@ export component FrappeFormView inherits Rectangle {
                 if table.show-add-row: Button {
                     x: 0px; y: parent.height + 6px; width: 80px; height: 25px;
                     text: "Add Row";
-                    accessible-name: (table.title == "" ? table.key : table.title) + " Add Row";
+                    accessible-name: table.label + " Add Row";
                     variant: "secondary";
                     enabled: !root.busy;
                     clicked => { root.grid-add(table.key); }
@@ -661,6 +689,21 @@ export component FrappeFormView inherits Rectangle {
             for row in root.child-rows: Rectangle {
                 x: row.x; y: row.y - root.content-top; width: row.width; height: 44px;
                 Rectangle { x: 0px; y: 43px; width: parent.width; height: 1px; background: Theme.border; }
+                if row.reorderable: TouchArea {
+                    x: 4px; width: 26px; height: parent.height;
+                    enabled: !root.busy;
+                    mouse-cursor: grab;
+                    pointer-event(event) => {
+                        if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
+                            let offset = round((self.mouse-y - self.pressed-y) / 44px);
+                            if offset != 0 { root.grid-move(row.table-key, row.row-index, offset); }
+                        }
+                    }
+                    Text {
+                        text: "⠿"; color: Theme.text-subtle;
+                        horizontal-alignment: center; vertical-alignment: center;
+                    }
+                }
             }
             for cell in root.child-cells: Rectangle {
                 x: cell.x + Theme.spacing-2; y: cell.y - root.content-top; width: cell.width - Theme.spacing-4; height: 44px;
@@ -862,13 +905,25 @@ export component FrappeFormView inherits Rectangle {
 
     if root.actions-open: Rectangle {
         x: header-chrome.x + header-row.x + menu-button.x + menu-button.width - self.width;
-        y: root.header-height; width: 176px; height: 130px;
+        y: root.header-height; width: 176px; height: 10px + root.actions.length * 30px;
         border-radius: Theme.radius-lg; border-width: 1px; border-color: Theme.border; background: Theme.surface;
         accessible-role: list; accessible-label: "Document actions";
-        ActionRow { x: 4px; y: 4px; width: parent.width - 8px; label: "Print"; activated(action) => { root.actions-open = false; root.action-selected(action); } }
-        ActionRow { x: 4px; y: 34px; width: parent.width - 8px; label: "Delete"; activated(action) => { root.actions-open = false; root.action-selected(action); } }
-        ActionRow { x: 4px; y: 64px; width: parent.width - 8px; label: "Cancel"; activated(action) => { root.actions-open = false; root.action-selected(action); } }
-        ActionRow { x: 4px; y: 94px; width: parent.width - 8px; label: "Amend"; activated(action) => { root.actions-open = false; root.action-selected(action); } }
+        for action[index] in root.actions: ActionRow {
+            x: 4px; y: 4px + index * 30px; width: parent.width - 8px;
+            label: action;
+            activated(name) => {
+                root.actions-open = false;
+                if name == "Email" { root.email-open = true; }
+                else { root.action-selected(name); }
+            }
+        }
+    }
+
+    FrappeEmailDialog {
+        width: root.width; height: root.height;
+        open: root.email-open;
+        subject: root.doctype-title + ": " + root.document-name;
+        closed => { root.email-open = false; }
     }
 
     FrappeConfirmDialog {
