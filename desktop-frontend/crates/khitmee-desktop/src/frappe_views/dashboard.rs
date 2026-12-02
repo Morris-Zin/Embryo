@@ -10,7 +10,7 @@ use crate::frappe_core::boot::frappe_extract_boot;
 use crate::frappe_views::tidy_error;
 use chrono::Datelike;
 use khitmee_erp::sysdefaults::SysDefaults;
-use khitmee_erp::views::parse_dashboard_chart_response;
+use khitmee_erp::views::{parse_dashboard_chart_response, retry_when_busy};
 use khitmee_erp::views::{DashboardChartData, NumberCardMeta};
 use khitmee_erp::ErpClient;
 use serde::{Deserialize, Serialize};
@@ -91,8 +91,7 @@ impl DynamicContext {
             .date_naive()
             .format("%Y-%m-%d")
             .to_string();
-        let boot = client
-            .app_html()
+        let boot = retry_when_busy(|| client.app_html())
             .ok()
             .and_then(|html| frappe_extract_boot(&html))
             .unwrap_or(Value::Null);
@@ -163,11 +162,9 @@ impl DashboardViewState {
         let failed = |what: &str, err: String| {
             tidy_error(&format!("Failed to load {what} for {doctype}: {err}"))
         };
-        let card_docs = client
-            .number_cards_for_doctype(doctype)
+        let card_docs = retry_when_busy(|| client.number_cards_for_doctype(doctype))
             .map_err(|err| failed("number cards", err.to_string()))?;
-        let chart_docs = client
-            .dashboard_chart_docs(doctype)
+        let chart_docs = retry_when_busy(|| client.dashboard_chart_docs(doctype))
             .map_err(|err| failed("dashboard charts", err.to_string()))?;
         let mut state = Self {
             doctype: doctype.to_owned(),
@@ -188,12 +185,11 @@ impl DashboardViewState {
         } else {
             DynamicContext::default()
         };
-        let meta = client.doctype_metadata(doctype).unwrap_or(Value::Null);
+        let meta = retry_when_busy(|| client.doctype_metadata(doctype)).unwrap_or(Value::Null);
 
         for (index, card) in card_docs.iter().enumerate() {
             let filters = merged_filters(&card.raw, &context);
-            let result = client
-                .number_card_get_result(&card.raw, Some(&filters))
+            let result = retry_when_busy(|| client.number_card_get_result(&card.raw, Some(&filters)))
                 .ok()
                 .map(|result| result.value);
             let wants_stats = card
@@ -203,8 +199,7 @@ impl DashboardViewState {
                 .unwrap_or(0)
                 != 0;
             let percentage = result.filter(|_| wants_stats).and_then(|value| {
-                client
-                    .number_card_percentage_difference(&card.raw, &filters, value)
+                retry_when_busy(|| client.number_card_percentage_difference(&card.raw, &filters, value))
                     .ok()
                     .flatten()
             });
@@ -221,9 +216,10 @@ impl DashboardViewState {
         for chart in &chart_docs {
             let name = text(chart, "name");
             let filters = merged_filters(chart, &context);
-            let data = client
-                .dashboard_chart_get_raw(name, Some(&filters), true, None, None, None, None)
-                .map(|payload| parse_dashboard_chart_response(name, text(chart, "type"), &payload));
+            let data = retry_when_busy(|| {
+                client.dashboard_chart_get_raw(name, Some(&filters), true, None, None, None, None)
+            })
+            .map(|payload| parse_dashboard_chart_response(name, text(chart, "type"), &payload));
             let currency = is_currency_field(&meta, doctype, text(chart, "value_based_on"));
             let mut vm = build_chart_card_vm(chart, data.as_ref().ok(), currency, &defaults);
             if let Err(err) = data {

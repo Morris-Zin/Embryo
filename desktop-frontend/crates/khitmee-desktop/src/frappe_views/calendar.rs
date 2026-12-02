@@ -8,7 +8,7 @@
 
 use crate::frappe_views::tidy_error;
 use chrono::{Datelike, Duration, NaiveDate, Weekday};
-use khitmee_erp::views::{parse_calendar_script, CalendarConfig, CalendarEvent};
+use khitmee_erp::views::{parse_calendar_script, retry_when_busy, CalendarConfig, CalendarEvent};
 use khitmee_erp::ErpClient;
 use serde_json::Value;
 
@@ -181,21 +181,15 @@ impl CalendarViewState {
         // The web shows the server's sentence alone.
         let failed = |err: String| tidy_error(&err);
         if self.config_doctype != self.doctype {
-            let metadata = client
-                .doctype_metadata(&self.doctype)
+            let metadata = retry_when_busy(|| client.doctype_metadata(&self.doctype))
                 .map_err(|err| failed(err.to_string()))?;
             self.config = calendar_config(&metadata, &self.doctype);
             self.config_doctype = self.doctype.clone();
         }
         let (start, end) = self.visible_range();
         let stamp = |date: NaiveDate| format!("{} 00:00:00", date.format("%Y-%m-%d"));
-        client
-            .get_calendar_events(
-                &self.doctype,
-                &stamp(start),
-                &stamp(end + Duration::days(1)),
-                &self.config,
-            )
+        let (from, to) = (stamp(start), stamp(end + Duration::days(1)));
+        retry_when_busy(|| client.get_calendar_events(&self.doctype, &from, &to, &self.config))
             .map_err(|err| failed(err.to_string()))
     }
 

@@ -1,6 +1,7 @@
 pub mod calendar;
 pub mod dashboard;
 pub mod kanban;
+pub mod print_layout;
 pub mod print_preview;
 pub mod windows_print;
 
@@ -16,7 +17,8 @@ pub use dashboard::{
     ChartCardViewModel, ChartPointViewModel, DashboardViewState, NumberCardViewModel,
 };
 pub use kanban::{KanbanCardViewModel, KanbanColumnViewModel, KanbanViewState};
-pub use print_preview::{parse_print_html_to_blocks, PrintBlockViewModel, PrintPreviewState};
+pub use print_layout::PrintBlockViewModel;
+pub use print_preview::PrintPreviewState;
 pub use windows_print::{
     build_windows_print_command, default_export_dir, default_pdf_filename, list_windows_printers,
     open_pdf_windows, print_pdf_windows, save_pdf_to_path, PrintCommandRunner,
@@ -117,7 +119,10 @@ impl FrappeViewsController {
                 ..KanbanViewState::default()
             },
             calendar: CalendarViewState::new(doctype, today),
-            print_preview: PrintPreviewState::new(doctype, ""),
+            print_preview: PrintPreviewState {
+                loading: true,
+                ..PrintPreviewState::new(doctype, "")
+            },
         }
     }
 
@@ -173,7 +178,11 @@ impl FrappeViewsController {
     ) -> Result<i32, String> {
         self.active_doctype = doctype.to_owned();
         self.active_view = FrappeViewMode::PrintPreview;
+        // Keep a requested format: the route sets it just before opening, and the
+        // web keeps the selection while the DocType still offers it.
+        let requested = std::mem::take(&mut self.print_preview.active_print_format);
         self.print_preview = PrintPreviewState::new(doctype, document_name);
+        self.print_preview.active_print_format = requested;
         if let Some(client) = client {
             self.print_preview.load_from_erp(client)?;
         }

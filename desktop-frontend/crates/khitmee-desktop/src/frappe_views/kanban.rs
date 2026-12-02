@@ -9,7 +9,7 @@ use crate::frappe_views::tidy_error;
 use crate::frappe_core::boot::frappe_tz_offset_secs;
 use chrono::NaiveDateTime;
 use khitmee_erp::sysdefaults::SysDefaults;
-use khitmee_erp::views::{KanbanBoard, KanbanCardField};
+use khitmee_erp::views::{retry_when_busy, KanbanBoard, KanbanCardField};
 use khitmee_erp::ErpClient;
 use serde_json::{json, Map, Value};
 
@@ -460,8 +460,7 @@ impl KanbanViewState {
         doctype: &str,
         preferred_board: Option<&str>,
     ) -> Result<Self, String> {
-        let boards = client
-            .get_kanban_boards(doctype)
+        let boards = retry_when_busy(|| client.get_kanban_boards(doctype))
             .map_err(|err| format!("Failed to load Kanban boards for {doctype}: {err}"))?;
         let mut state = Self {
             doctype: doctype.to_owned(),
@@ -475,8 +474,7 @@ impl KanbanViewState {
             .filter(|wanted| state.boards.iter().any(|board| board.name == *wanted))
             .unwrap_or(&first.name)
             .to_owned();
-        let metadata = client
-            .doctype_metadata(doctype)
+        let metadata = retry_when_busy(|| client.doctype_metadata(doctype))
             .map_err(|err| format!("Failed to load {doctype}: {err}"))?;
         let mut context = CardContext::from_meta(&metadata, doctype, client.system_defaults());
         context.site_now = site_now(client);
@@ -499,17 +497,10 @@ impl KanbanViewState {
     fn load_board(&mut self, name: &str) -> Result<(), String> {
         let source = self.source.as_ref().ok_or("Not signed in.")?;
         let failed = |err: String| tidy_error(&format!("Failed to load Kanban board {name}: {err}"));
-        let board = source
-            .client
-            .get_kanban_board(name)
+        let board = retry_when_busy(|| source.client.get_kanban_board(name))
             .map_err(|err| failed(err.to_string()))?;
-        let data = source
-            .client
-            .kanban_board_data(
-                &board,
-                &self.doctype,
-                &source.context.query_fields(&board),
-            )
+        let fields = source.context.query_fields(&board);
+        let data = retry_when_busy(|| source.client.kanban_board_data(&board, &self.doctype, &fields))
             .map_err(|err| failed(err.to_string()))?;
         self.columns = build_kanban_columns(&board, &data, &source.context);
         self.active_board_name = board.name.clone();

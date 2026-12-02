@@ -145,6 +145,10 @@ pub struct PrintFormatInfo {
     pub name: String,
     pub standard: bool,
     pub default_print_language: Option<String>,
+    /// Print Format Builder (beta) format, rendered by `/printpreview`.
+    pub builder: bool,
+    /// Raw-command or JavaScript format, which the web does not preview.
+    pub raw: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +161,20 @@ pub struct LetterHeadInfo {
 pub struct PrintHtmlAndStyle {
     pub html: String,
     pub style: String,
+}
+
+/// A small ERPNext stack admits few concurrent requests and answers `429` to
+/// the rest; waits briefly and asks again instead of showing an empty view.
+pub fn retry_when_busy<T>(mut request: impl FnMut() -> ErpResult<T>) -> ErpResult<T> {
+    for attempt in 1..8 {
+        match request() {
+            Err(error) if error.to_string().contains("429 Too Many Requests") => {
+                std::thread::sleep(std::time::Duration::from_millis(100 * attempt));
+            }
+            other => return other,
+        }
+    }
+    request()
 }
 
 impl ErpClient {
@@ -443,7 +461,16 @@ impl ErpClient {
             "frappe.client.get_list",
             &json!({
                 "doctype": "Print Format",
-                "fields": ["name", "standard", "default_print_language"],
+                "fields": [
+                    "name",
+                    "standard",
+                    "default_print_language",
+                    "print_format_builder_beta",
+                    "custom_format",
+                    "raw_printing",
+                    "print_format_type"
+                ],
+                "order_by": "name asc",
                 "filters": [
                     ["Print Format", "doc_type", "=", doctype],
                     ["Print Format", "disabled", "=", 0]
@@ -497,6 +524,35 @@ impl ErpClient {
         Ok(parse_print_html_and_style(&payload))
     }
 
+    /// The page the web Desk previews for builder print formats.
+    pub fn get_print_preview_page(
+        &self,
+        doctype: &str,
+        name: &str,
+        print_format: &str,
+        language: &str,
+        letterhead: &str,
+    ) -> ErpResult<String> {
+        let query = build_print_query(doctype, name, print_format, language, letterhead);
+        let bytes = self.get_bytes(&format!("printpreview?{query}"))?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// "Download PDF" of a builder print format.
+    pub fn download_builder_pdf(
+        &self,
+        doctype: &str,
+        name: &str,
+        print_format: &str,
+        language: &str,
+        letterhead: &str,
+    ) -> ErpResult<Vec<u8>> {
+        let query = build_print_query(doctype, name, print_format, language, letterhead);
+        self.get_bytes(&format!(
+            "api/method/frappe.utils.print_format_generator.download_pdf?{query}"
+        ))
+    }
+
     pub fn download_print_pdf(
         &self,
         doctype: &str,
@@ -529,6 +585,26 @@ impl ErpClient {
         }
         Ok(bytes)
     }
+}
+
+fn build_print_query(
+    doctype: &str,
+    name: &str,
+    print_format: &str,
+    language: &str,
+    letterhead: &str,
+) -> String {
+    [
+        ("doctype", doctype),
+        ("name", name),
+        ("print_format", print_format),
+        ("_lang", language),
+        ("letterhead", letterhead),
+    ]
+    .iter()
+    .map(|(key, value)| format!("{key}={}", percent_encode(value)))
+    .collect::<Vec<_>>()
+    .join("&")
 }
 
 pub fn build_download_pdf_url(
@@ -997,6 +1073,8 @@ pub fn parse_print_formats(payload: &Value) -> Vec<PrintFormatInfo> {
         name: "Standard".to_owned(),
         standard: true,
         default_print_language: None,
+        builder: false,
+        raw: false,
     }];
     if let Some(items) = payload.as_array() {
         for item in items {
@@ -1016,10 +1094,15 @@ pub fn parse_print_formats(payload: &Value) -> Vec<PrintFormatInfo> {
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
                 .map(ToOwned::to_owned);
+            let flag = |key: &str| value_to_bool(item.get(key));
             formats.push(PrintFormatInfo {
                 name: name.to_owned(),
                 standard,
                 default_print_language,
+                builder: flag("print_format_builder_beta")
+                    && !flag("custom_format")
+                    && !flag("raw_printing"),
+                raw: flag("raw_printing") || string_field(item, "print_format_type") == "JS",
             });
         }
     }
@@ -1104,6 +1187,28 @@ fn format_compact_number(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn busy_replies_are_retried_and_other_errors_are_not() {
+        let mut calls = 0;
+        let value = retry_when_busy(|| {
+            calls += 1;
+            if calls < 3 {
+                Err(Box::new(ErpError("HTTP 429 Too Many Requests: busy".to_owned()))
+                    as Box<dyn std::error::Error + Send + Sync>)
+            } else {
+                Ok(calls)
+            }
+        });
+        assert_eq!(value.unwrap(), 3);
+        let mut calls = 0;
+        let failed: ErpResult<()> = retry_when_busy(|| {
+            calls += 1;
+            Err(Box::new(ErpError("HTTP 403 Forbidden".to_owned())))
+        });
+        assert!(failed.is_err());
+        assert_eq!(calls, 1);
+    }
 
     #[test]
     fn parses_dashboard_chart_response_with_labels_and_datasets() {

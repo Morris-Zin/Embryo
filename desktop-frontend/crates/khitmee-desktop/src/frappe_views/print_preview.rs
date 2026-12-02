@@ -1,168 +1,32 @@
+//! Print view (`/app/print/<doctype>/<name>`), see `ORACLE.md` section 4.
+
+use crate::frappe_views::tidy_error;
+use crate::frappe_views::print_layout::{parse_print_html_to_blocks, PrintBlockViewModel};
 use crate::frappe_views::windows_print::{
     default_export_dir, default_pdf_filename, print_pdf_windows, save_pdf_to_path,
     PrintDispatchOutcome,
 };
-use khitmee_erp::views::{LetterHeadInfo, PrintFormatInfo, PrintHtmlAndStyle};
+use khitmee_erp::views::{retry_when_busy, LetterHeadInfo, PrintFormatInfo};
 use khitmee_erp::ErpClient;
-use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PrintBlockViewModel {
-    pub kind: String,
-    pub label: String,
-    pub text: String,
-    pub secondary: String,
-    pub col1: String,
-    pub col2: String,
-    pub col3: String,
-    pub col4: String,
-}
+pub const STANDARD: &str = "Standard";
+pub const NO_LETTERHEAD: &str = "No Letterhead";
 
-impl PrintBlockViewModel {
-    pub fn letterhead(title: impl Into<String>, subtitle: impl Into<String>) -> Self {
-        Self {
-            kind: "letterhead".to_owned(),
-            label: String::new(),
-            text: title.into(),
-            secondary: subtitle.into(),
-            col1: String::new(),
-            col2: String::new(),
-            col3: String::new(),
-            col4: String::new(),
-        }
-    }
-
-    pub fn heading(title: impl Into<String>, secondary: impl Into<String>) -> Self {
-        Self {
-            kind: "heading".to_owned(),
-            label: String::new(),
-            text: title.into(),
-            secondary: secondary.into(),
-            col1: String::new(),
-            col2: String::new(),
-            col3: String::new(),
-            col4: String::new(),
-        }
-    }
-
-    pub fn subheading(title: impl Into<String>) -> Self {
-        Self {
-            kind: "subheading".to_owned(),
-            label: String::new(),
-            text: title.into(),
-            secondary: String::new(),
-            col1: String::new(),
-            col2: String::new(),
-            col3: String::new(),
-            col4: String::new(),
-        }
-    }
-
-    pub fn meta_row(label: impl Into<String>, value: impl Into<String>) -> Self {
-        Self {
-            kind: "meta-row".to_owned(),
-            label: label.into(),
-            text: value.into(),
-            secondary: String::new(),
-            col1: String::new(),
-            col2: String::new(),
-            col3: String::new(),
-            col4: String::new(),
-        }
-    }
-
-    pub fn table_header(cols: &[String]) -> Self {
-        Self {
-            kind: "table-header".to_owned(),
-            label: String::new(),
-            text: String::new(),
-            secondary: String::new(),
-            col1: cols.first().cloned().unwrap_or_default(),
-            col2: cols.get(1).cloned().unwrap_or_default(),
-            col3: cols.get(2).cloned().unwrap_or_default(),
-            col4: cols.get(3).cloned().unwrap_or_default(),
-        }
-    }
-
-    pub fn table_row(cols: &[String]) -> Self {
-        Self {
-            kind: "table-row".to_owned(),
-            label: String::new(),
-            text: String::new(),
-            secondary: String::new(),
-            col1: cols.first().cloned().unwrap_or_default(),
-            col2: cols.get(1).cloned().unwrap_or_default(),
-            col3: cols.get(2).cloned().unwrap_or_default(),
-            col4: cols.get(3).cloned().unwrap_or_default(),
-        }
-    }
-
-    pub fn total_row(label: impl Into<String>, amount: impl Into<String>) -> Self {
-        Self {
-            kind: "total-row".to_owned(),
-            label: label.into(),
-            text: amount.into(),
-            secondary: String::new(),
-            col1: String::new(),
-            col2: String::new(),
-            col3: String::new(),
-            col4: String::new(),
-        }
-    }
-
-    pub fn paragraph(text: impl Into<String>) -> Self {
-        Self {
-            kind: "paragraph".to_owned(),
-            label: String::new(),
-            text: text.into(),
-            secondary: String::new(),
-            col1: String::new(),
-            col2: String::new(),
-            col3: String::new(),
-            col4: String::new(),
-        }
-    }
-
-    pub fn divider() -> Self {
-        Self {
-            kind: "divider".to_owned(),
-            label: String::new(),
-            text: String::new(),
-            secondary: String::new(),
-            col1: String::new(),
-            col2: String::new(),
-            col3: String::new(),
-            col4: String::new(),
-        }
-    }
-
-    pub fn footer(text: impl Into<String>) -> Self {
-        Self {
-            kind: "footer".to_owned(),
-            label: String::new(),
-            text: text.into(),
-            secondary: String::new(),
-            col1: String::new(),
-            col2: String::new(),
-            col3: String::new(),
-            col4: String::new(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PrintPreviewState {
     pub doctype: String,
     pub document_name: String,
     pub print_formats: Vec<PrintFormatInfo>,
+    /// Empty until a format is chosen: the DocType's default then applies.
     pub active_print_format: String,
     pub include_letterhead: bool,
     pub letterheads: Vec<LetterHeadInfo>,
     pub active_letterhead: String,
-    pub raw_html: String,
-    pub raw_style: String,
+    /// Page breadcrumb, e.g. `Sales Invoice / Khit Customer 0006 / Print`.
+    pub breadcrumb: String,
+    pub language: String,
     pub preview_blocks: Vec<PrintBlockViewModel>,
     pub last_saved_pdf: Option<PathBuf>,
     pub status_message: String,
@@ -170,148 +34,262 @@ pub struct PrintPreviewState {
     pub loading: bool,
 }
 
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+/// Most recently modified submitted document, else the most recent of any state.
+fn latest_printable(client: &ErpClient, doctype: &str) -> Result<Option<String>, String> {
+    for filters in [json!([[doctype, "docstatus", "=", 1]]), json!([])] {
+        let rows = retry_when_busy(|| {
+            client.document_list_raw(
+                doctype,
+                &["modified".to_owned()],
+                filters.clone(),
+                0,
+                1,
+                &format!("`tab{doctype}`.`modified` desc"),
+            )
+        })
+        .map_err(|err| err.to_string())?;
+        if let Some(name) = first_name(&rows) {
+            return Ok(Some(name));
+        }
+    }
+    Ok(None)
+}
+
+/// `name` of the first row of a compressed `reportview.get` reply.
+fn first_name(rows: &Value) -> Option<String> {
+    let column = rows.get("keys")?.as_array()?.iter().position(|key| {
+        key.as_str()
+            .is_some_and(|key| key.trim_matches('`') == "name" || key.ends_with(".`name`"))
+    })?;
+    rows.get("values")?
+        .get(0)?
+        .get(column)?
+        .as_str()
+        .map(str::to_owned)
+}
+
+/// The web's format list: `Standard` plus the enabled non-raw formats, with the
+/// DocType's default first.
+pub fn ordered_formats(formats: Vec<PrintFormatInfo>, default: &str) -> Vec<PrintFormatInfo> {
+    let mut formats: Vec<PrintFormatInfo> =
+        formats.into_iter().filter(|format| !format.raw).collect();
+    if let Some(position) = formats.iter().position(|format| format.name == default) {
+        if default != STANDARD {
+            let chosen = formats.remove(position);
+            formats.insert(0, chosen);
+        }
+    }
+    formats
+}
+
+/// The document's letter head when enabled, else the default one, else none.
+pub fn default_letterhead(letterheads: &[LetterHeadInfo], document: &str) -> String {
+    letterheads
+        .iter()
+        .find(|head| head.name == document)
+        .or_else(|| letterheads.iter().find(|head| head.is_default))
+        .map(|head| head.name.clone())
+        .unwrap_or_else(|| NO_LETTERHEAD.to_owned())
+}
+
 impl PrintPreviewState {
     pub fn new(doctype: &str, document_name: &str) -> Self {
         Self {
             doctype: doctype.to_owned(),
             document_name: document_name.to_owned(),
-            print_formats: vec![PrintFormatInfo {
-                name: "Standard".to_owned(),
-                standard: true,
-                default_print_language: None,
-            }],
-            active_print_format: "Standard".to_owned(),
             include_letterhead: true,
-            letterheads: Vec::new(),
-            active_letterhead: String::new(),
-            raw_html: String::new(),
-            raw_style: String::new(),
-            preview_blocks: Vec::new(),
-            last_saved_pdf: None,
-            status_message: String::new(),
-            status_is_error: false,
-            loading: false,
+            breadcrumb: format!("{doctype} / Print"),
+            ..Self::default()
         }
+    }
+
+    fn fail(&mut self, message: String) -> String {
+        let message = tidy_error(&message);
+        self.loading = false;
+        self.status_is_error = true;
+        self.status_message = message.clone();
+        message
     }
 
     pub fn load_from_erp(&mut self, client: &ErpClient) -> Result<(), String> {
-        self.loading = true;
-        if let Ok(formats) = client.list_print_formats(&self.doctype) {
-            if !formats.is_empty() {
-                if !formats.iter().any(|f| f.name == self.active_print_format) {
-                    self.active_print_format = formats[0].name.clone();
-                }
-                self.print_formats = formats;
-            }
-        }
-        if let Ok(letterheads) = client.list_letter_heads() {
-            if self.active_letterhead.is_empty() {
-                if let Some(default_lh) = letterheads
-                    .iter()
-                    .find(|lh| lh.is_default)
-                    .or_else(|| letterheads.first())
-                {
-                    self.active_letterhead = default_lh.name.clone();
+        if self.document_name.trim().is_empty() {
+            let latest = latest_printable(client, &self.doctype)
+                .map_err(|err| self.fail(format!("Could not list {}: {err}", self.doctype)))?;
+            match latest {
+                Some(name) => self.document_name = name,
+                None => {
+                    return Err(self.fail(format!("No {} documents to print.", self.doctype)));
                 }
             }
-            self.letterheads = letterheads;
         }
+        let document = retry_when_busy(|| client.get_document(&self.doctype, &self.document_name))
+            .map_err(|err| {
+                self.fail(format!("Could not open {}: {err}", self.document_name))
+            })?;
+        let metadata = retry_when_busy(|| client.doctype_metadata(&self.doctype))
+            .map_err(|err| self.fail(format!("Could not load {}: {err}", self.doctype)))?;
+        let meta = metadata
+            .get("docs")
+            .and_then(Value::as_array)
+            .and_then(|docs| docs.iter().find(|doc| text(doc, "name") == self.doctype))
+            .cloned()
+            .unwrap_or(Value::Null);
+        let title = Some(text(&document, text(&meta, "title_field")))
+            .filter(|title| !title.is_empty())
+            .unwrap_or(&self.document_name)
+            .to_owned();
+        self.breadcrumb = format!("{} / {title} / Print", self.doctype);
+
+        let default = match text(&meta, "default_print_format") {
+            "" => STANDARD,
+            name => name,
+        };
+        let formats = retry_when_busy(|| client.list_print_formats(&self.doctype))
+            .map_err(|err| self.fail(format!("Could not load print formats: {err}")))?;
+        self.print_formats = ordered_formats(formats, default);
+        let offered = |name: &str| self.print_formats.iter().any(|format| format.name == name);
+        if !offered(&self.active_print_format) {
+            self.active_print_format = if offered(default) { default } else { STANDARD }.to_owned();
+        }
+
+        let mut letterheads = retry_when_busy(|| client.list_letter_heads()).unwrap_or_default();
+        self.active_letterhead =
+            default_letterhead(&letterheads, text(&document, "letter_head"));
+        letterheads.push(LetterHeadInfo {
+            name: NO_LETTERHEAD.to_owned(),
+            is_default: false,
+        });
+        self.letterheads = letterheads;
+
+        let format_language = self
+            .format_info()
+            .and_then(|format| format.default_print_language.clone())
+            .unwrap_or_default();
+        self.language = [text(&document, "language"), format_language.as_str()]
+            .into_iter()
+            .find(|language| !language.is_empty())
+            .unwrap_or("en")
+            .to_owned();
         self.refresh_preview(client)
     }
 
-    pub fn refresh_preview(&mut self, client: &ErpClient) -> Result<(), String> {
-        self.loading = true;
-        let format = if self.active_print_format.is_empty() {
-            None
-        } else {
-            Some(self.active_print_format.as_str())
-        };
-        let letterhead = if self.include_letterhead && !self.active_letterhead.is_empty() {
-            Some(self.active_letterhead.as_str())
-        } else {
-            None
-        };
-
-        let rendered: PrintHtmlAndStyle = client
-            .get_print_html_and_style(
-                &self.doctype,
-                &self.document_name,
-                format,
-                !self.include_letterhead,
-                letterhead,
-            )
-            .map_err(|err| {
-                self.loading = false;
-                self.status_is_error = true;
-                self.status_message = format!("Print preview failed: {err}");
-                self.status_message.clone()
-            })?;
-
-        self.raw_html = rendered.html.clone();
-        self.raw_style = rendered.style;
-        let mut blocks = parse_print_html_to_blocks(
-            &rendered.html,
-            &self.doctype,
-            &self.document_name,
-            if self.include_letterhead {
-                letterhead
-            } else {
-                None
-            },
-        );
-        if blocks.is_empty() {
-            blocks.push(PrintBlockViewModel::heading(
-                &self.doctype,
-                &self.document_name,
-            ));
-            blocks.push(PrintBlockViewModel::paragraph(
-                "No printable content returned by ERPNext for this format.",
-            ));
-        }
-        self.preview_blocks = blocks;
-        self.loading = false;
-        self.status_is_error = false;
-        self.status_message = format!(
-            "Format: {} · Letterhead: {}",
-            self.active_print_format,
-            if self.include_letterhead { "On" } else { "Off" }
-        );
-        Ok(())
+    fn format_info(&self) -> Option<&PrintFormatInfo> {
+        self.print_formats
+            .iter()
+            .find(|format| format.name == self.active_print_format)
     }
 
-    pub fn save_pdf_to(&mut self, client: &ErpClient, target_path: Option<&Path>) -> Result<PathBuf, String> {
-        let format = if self.active_print_format.is_empty() {
-            None
-        } else {
-            Some(self.active_print_format.as_str())
-        };
-        let letterhead = if self.include_letterhead && !self.active_letterhead.is_empty() {
-            Some(self.active_letterhead.as_str())
-        } else {
-            None
-        };
-        let pdf_bytes = client
-            .download_print_pdf(
-                &self.doctype,
-                &self.document_name,
-                format,
-                !self.include_letterhead,
-                letterhead,
-            )
-            .map_err(|err| {
-                self.status_is_error = true;
-                self.status_message = format!("PDF download failed: {err}");
-                self.status_message.clone()
-            })?;
+    fn uses_generator(&self) -> bool {
+        self.format_info().is_some_and(|format| format.builder)
+    }
 
-        let output_path = target_path.map(Path::to_path_buf).unwrap_or_else(|| {
+    fn letterhead(&self) -> Option<&str> {
+        Some(self.active_letterhead.as_str())
+            .filter(|name| self.include_letterhead && !name.is_empty() && *name != NO_LETTERHEAD)
+    }
+
+    /// Re-renders with the calls the web uses: `/printpreview` for builder
+    /// formats, `get_html_and_style` for the others.
+    pub fn refresh_preview(&mut self, client: &ErpClient) -> Result<(), String> {
+        if self.document_name.is_empty() {
+            return self.load_from_erp(client);
+        }
+        let format = if self.active_print_format.is_empty() {
+            STANDARD
+        } else {
+            self.active_print_format.as_str()
+        };
+        let html = retry_when_busy(|| {
+            if self.uses_generator() {
+                client.get_print_preview_page(
+                    &self.doctype,
+                    &self.document_name,
+                    format,
+                    &self.language,
+                    self.letterhead().unwrap_or(NO_LETTERHEAD),
+                )
+            } else {
+                client
+                    .get_print_html_and_style(
+                        &self.doctype,
+                        &self.document_name,
+                        Some(format),
+                        self.letterhead().is_none(),
+                        self.letterhead(),
+                    )
+                    .map(|rendered| rendered.html)
+            }
+        });
+        self.loading = false;
+        match html {
+            Ok(html) => {
+                let mut rows = parse_print_html_to_blocks(&html);
+                if rows.is_empty() {
+                    rows.push(PrintBlockViewModel::new("paragraph", "No Preview Available"));
+                }
+                self.set_page(rows);
+                self.status_is_error = false;
+                self.status_message.clear();
+                Ok(())
+            }
+            Err(err) => {
+                self.set_page(Vec::new());
+                Err(self.fail(format!("Print preview failed: {err}")))
+            }
+        }
+    }
+
+    /// The page rows, preceded by the breadcrumb row the view's header reads.
+    fn set_page(&mut self, rows: Vec<PrintBlockViewModel>) {
+        self.preview_blocks = std::iter::once(PrintBlockViewModel::new(
+            "title",
+            self.breadcrumb.clone(),
+        ))
+        .chain(rows)
+        .collect();
+    }
+
+    pub fn save_pdf_to(
+        &mut self,
+        client: &ErpClient,
+        target_path: Option<&Path>,
+    ) -> Result<PathBuf, String> {
+        let pdf = retry_when_busy(|| {
+            if self.uses_generator() {
+                client.download_builder_pdf(
+                    &self.doctype,
+                    &self.document_name,
+                    &self.active_print_format,
+                    &self.language,
+                    self.letterhead().unwrap_or(NO_LETTERHEAD),
+                )
+            } else {
+                client.download_print_pdf(
+                    &self.doctype,
+                    &self.document_name,
+                    Some(self.active_print_format.as_str()),
+                    self.letterhead().is_none(),
+                    self.letterhead(),
+                )
+            }
+        })
+        .map_err(|err| {
+            let message = err.to_string();
+            self.fail(if message.starts_with("PDF download") {
+                message
+            } else {
+                format!("PDF download failed: {message}")
+            })
+        })?;
+
+        let output = target_path.map(Path::to_path_buf).unwrap_or_else(|| {
             default_export_dir().join(default_pdf_filename(&self.doctype, &self.document_name))
         });
-        let saved = save_pdf_to_path(&pdf_bytes, &output_path).map_err(|err| {
-            self.status_is_error = true;
-            self.status_message = err.clone();
-            err
-        })?;
+        let saved = save_pdf_to_path(&pdf, &output).map_err(|err| self.fail(err))?;
         self.last_saved_pdf = Some(saved.clone());
         self.status_is_error = false;
         self.status_message = format!("Saved PDF to {}", saved.display());
@@ -323,225 +301,72 @@ impl PrintPreviewState {
         client: &ErpClient,
         printer_name: Option<&str>,
     ) -> Result<PrintDispatchOutcome, String> {
-        let pdf_path = self.save_pdf_to(client, None)?;
-        let outcome = print_pdf_windows(&pdf_path, printer_name).map_err(|err| {
-            self.status_is_error = true;
-            self.status_message = err.clone();
-            err
-        })?;
+        let pdf = self.save_pdf_to(client, None)?;
+        let outcome = print_pdf_windows(&pdf, printer_name).map_err(|err| self.fail(err))?;
         self.status_is_error = false;
         self.status_message = outcome.summary.clone();
         Ok(outcome)
     }
 }
 
-pub fn parse_print_html_to_blocks(
-    html: &str,
-    doctype: &str,
-    document_name: &str,
-    letterhead_name: Option<&str>,
-) -> Vec<PrintBlockViewModel> {
-    let mut blocks = Vec::new();
-    if let Some(lh) = letterhead_name.filter(|s| !s.trim().is_empty()) {
-        blocks.push(PrintBlockViewModel::letterhead(
-            lh,
-            format!("{doctype} · {document_name}"),
-        ));
-    }
-
-    let cleaned = strip_style_and_script(html);
-    if cleaned.trim().is_empty() {
-        return blocks;
-    }
-
-    // Extract tables first in document order by splitting on <table>...</table> blocks.
-    let table_re = Regex::new(r"(?is)<table\b[^>]*>(.*?)</table>").expect("valid table regex");
-    let mut cursor = 0usize;
-    for cap in table_re.captures_iter(&cleaned) {
-        let m = cap.get(0).unwrap();
-        let before = &cleaned[cursor..m.start()];
-        append_non_table_blocks(before, &mut blocks);
-        append_table_blocks(&cap[1], &mut blocks);
-        cursor = m.end();
-    }
-    if cursor < cleaned.len() {
-        append_non_table_blocks(&cleaned[cursor..], &mut blocks);
-    }
-
-    // Ensure a document heading exists at the top if HTML didn't include one.
-    let has_heading = blocks.iter().any(|b| b.kind == "heading");
-    if !has_heading {
-        let insert_idx = usize::from(letterhead_name.is_some());
-        blocks.insert(
-            insert_idx.min(blocks.len()),
-            PrintBlockViewModel::heading(doctype, document_name),
-        );
-    }
-
-    blocks
-}
-
-fn strip_style_and_script(html: &str) -> String {
-    let style_re = Regex::new(r"(?is)<style\b[^>]*>.*?</style>").expect("valid style regex");
-    let script_re = Regex::new(r"(?is)<script\b[^>]*>.*?</script>").expect("valid script regex");
-    let no_style = style_re.replace_all(html, "");
-    script_re.replace_all(&no_style, "").into_owned()
-}
-
-fn append_non_table_blocks(fragment: &str, blocks: &mut Vec<PrintBlockViewModel>) {
-    let block_re = Regex::new(
-        r"(?is)<(h1|h2|h3|h4|p|div|li|hr)\b[^>]*>(.*?)</(?:h1|h2|h3|h4|p|div|li)>|<hr\b[^>]*/?>",
-    )
-    .expect("valid block regex");
-
-    let mut matched_any = false;
-    for cap in block_re.captures_iter(fragment) {
-        matched_any = true;
-        let Some(tag_match) = cap.get(1) else {
-            blocks.push(PrintBlockViewModel::divider());
-            continue;
-        };
-        let tag = tag_match.as_str().to_ascii_lowercase();
-        let inner = cap.get(2).map(|m| m.as_str()).unwrap_or("");
-        // Skip wrapper divs that contain nested block tags to avoid duplicating text.
-        if tag == "div"
-            && (inner.contains("<div")
-                || inner.contains("<h1")
-                || inner.contains("<h2")
-                || inner.contains("<h3")
-                || inner.contains("<p"))
-        {
-            append_non_table_blocks(inner, blocks);
-            continue;
-        }
-        let text = clean_html_text(inner);
-        if text.is_empty() {
-            continue;
-        }
-        match tag.as_str() {
-            "h1" | "h2" => blocks.push(PrintBlockViewModel::heading(text, "")),
-            "h3" | "h4" => blocks.push(PrintBlockViewModel::subheading(text)),
-            _ => {
-                if let Some((label, value)) = split_meta_pair(&text) {
-                    if is_total_label(label) {
-                        blocks.push(PrintBlockViewModel::total_row(label, value));
-                    } else {
-                        blocks.push(PrintBlockViewModel::meta_row(label, value));
-                    }
-                } else {
-                    blocks.push(PrintBlockViewModel::paragraph(text));
-                }
-            }
-        }
-    }
-
-    if !matched_any {
-        let plain = clean_html_text(fragment);
-        if !plain.is_empty() {
-            blocks.push(PrintBlockViewModel::paragraph(plain));
-        }
-    }
-}
-
-fn append_table_blocks(table_inner: &str, blocks: &mut Vec<PrintBlockViewModel>) {
-    let tr_re = Regex::new(r"(?is)<tr\b[^>]*>(.*?)</tr>").expect("valid tr regex");
-    let cell_re = Regex::new(r"(?is)<(th|td)\b[^>]*>(.*?)</(?:th|td)>").expect("valid cell regex");
-
-    for row_cap in tr_re.captures_iter(table_inner) {
-        let row_html = &row_cap[1];
-        let mut is_header = false;
-        let mut cells = Vec::new();
-        for cell_cap in cell_re.captures_iter(row_html) {
-            if cell_cap[1].eq_ignore_ascii_case("th") {
-                is_header = true;
-            }
-            cells.push(clean_html_text(&cell_cap[2]));
-        }
-        if cells.iter().all(|c| c.is_empty()) {
-            continue;
-        }
-        if is_header {
-            blocks.push(PrintBlockViewModel::table_header(&cells));
-        } else if cells.len() == 2 && is_total_label(&cells[0]) {
-            blocks.push(PrintBlockViewModel::total_row(&cells[0], &cells[1]));
-        } else {
-            blocks.push(PrintBlockViewModel::table_row(&cells));
-        }
-    }
-}
-
-fn split_meta_pair(text: &str) -> Option<(&str, &str)> {
-    let (left, right) = text.split_once(':')?;
-    let label = left.trim();
-    let value = right.trim();
-    if label.is_empty() || value.is_empty() || label.len() > 42 {
-        return None;
-    }
-    Some((label, value))
-}
-
-fn is_total_label(label: &str) -> bool {
-    let lower = label.to_ascii_lowercase();
-    lower.contains("grand total")
-        || lower.contains("net total")
-        || lower == "total"
-        || lower.contains("outstanding")
-}
-
-pub fn clean_html_text(raw: &str) -> String {
-    let tag_re = Regex::new(r"(?is)<[^>]+>").expect("valid tag regex");
-    let stripped = tag_re.replace_all(raw, " ");
-    let decoded = stripped
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'");
-    decoded
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn parses_frappe_print_html_into_native_structured_blocks() {
-        let html = r#"
-            <style>.print-format { font-size: 12px; }</style>
-            <div class="print-heading"><h2>Sales Invoice</h2></div>
-            <p>Customer: Acme Trading</p>
-            <p>Posting Date: 2026-12-01</p>
-            <table>
-                <tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr>
-                <tr><td>Widget A</td><td>2</td><td>150.00</td><td>300.00</td></tr>
-            </table>
-            <p>Grand Total: 300.00</p>
-        "#;
-        let blocks = parse_print_html_to_blocks(
-            html,
-            "Sales Invoice",
-            "ACC-SINV-001",
-            Some("Khitmee Main"),
-        );
+    fn format(name: &str, raw: bool) -> PrintFormatInfo {
+        PrintFormatInfo {
+            name: name.to_owned(),
+            standard: false,
+            default_print_language: None,
+            builder: false,
+            raw,
+        }
+    }
 
-        assert_eq!(blocks[0].kind, "letterhead");
-        assert_eq!(blocks[0].text, "Khitmee Main");
-        assert!(blocks.iter().any(|b| b.kind == "heading" && b.text == "Sales Invoice"));
-        assert!(blocks
-            .iter()
-            .any(|b| b.kind == "meta-row" && b.label == "Customer" && b.text == "Acme Trading"));
-        assert!(blocks
-            .iter()
-            .any(|b| b.kind == "table-header" && b.col1 == "Item" && b.col4 == "Amount"));
-        assert!(blocks
-            .iter()
-            .any(|b| b.kind == "table-row" && b.col1 == "Widget A" && b.col4 == "300.00"));
-        assert!(blocks
-            .iter()
-            .any(|b| b.kind == "total-row" && b.label == "Grand Total" && b.text == "300.00"));
+    #[test]
+    fn default_format_leads_and_raw_formats_are_dropped() {
+        let names: Vec<String> = ordered_formats(
+            vec![
+                format("Standard", false),
+                format("A", false),
+                format("Classic", false),
+                format("Receipt", true),
+            ],
+            "Classic",
+        )
+        .into_iter()
+        .map(|format| format.name)
+        .collect();
+        assert_eq!(names, ["Classic", "Standard", "A"]);
+    }
+
+    #[test]
+    fn reads_the_first_name_of_a_report_view_reply() {
+        let rows = json!({"keys": ["modified", "name"], "values": [["2026-12-01", "SI-9"]]});
+        assert_eq!(first_name(&rows).as_deref(), Some("SI-9"));
+        assert_eq!(first_name(&json!([])), None);
+        assert_eq!(first_name(&json!({"keys": ["name"], "values": []})), None);
+    }
+
+    #[test]
+    fn letterhead_follows_the_document_then_the_default() {
+        let heads = [
+            LetterHeadInfo {
+                name: "Plain".to_owned(),
+                is_default: false,
+            },
+            LetterHeadInfo {
+                name: "Grey".to_owned(),
+                is_default: true,
+            },
+        ];
+        assert_eq!(default_letterhead(&heads, "Plain"), "Plain");
+        assert_eq!(default_letterhead(&heads, "Gone"), "Grey");
+        assert_eq!(default_letterhead(&[], ""), NO_LETTERHEAD);
+        let mut state = PrintPreviewState::new("Sales Invoice", "SI-1");
+        state.active_letterhead = NO_LETTERHEAD.to_owned();
+        assert_eq!(state.letterhead(), None);
+        state.set_page(Vec::new());
+        assert_eq!(state.preview_blocks[0].text, "Sales Invoice / Print");
     }
 }
