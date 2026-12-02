@@ -132,6 +132,409 @@ pub struct AwesomebarResult {
     pub score: i32,
 }
 
+/// The permission-aware search catalog embedded in the authenticated Desk page.
+#[derive(Clone, Debug, Default)]
+pub struct AwesomebarCatalog {
+    entries: Vec<(String, AwesomebarResult)>,
+    recent: Vec<(String, AwesomebarResult)>,
+    frequent: Vec<AwesomebarResult>,
+    pub has_search_hook: bool,
+}
+
+impl AwesomebarCatalog {
+    pub fn from_boot(boot: &Value) -> Self {
+        let mut catalog = Self {
+            has_search_hook: boot["has_awesomebar_search"].as_bool().unwrap_or(false),
+            ..Self::default()
+        };
+        let user = &boot["user"];
+        let can_search = string_set(&user["can_search"]);
+        let can_report = string_set(&user["can_get_report"]);
+        let can_create = string_set(&user["can_create"]);
+        let singles = string_set(&boot["single_types"]);
+        let trees = string_set(&boot["tree_view_doctypes"]);
+        for name in strings(&user["can_read"]) {
+            if singles.contains(name) {
+                catalog.add(
+                    name,
+                    route_result(name, AwesomebarResultKind::Document, "Form", name, name, 5),
+                );
+                continue;
+            }
+            if !can_search.contains(name) {
+                continue;
+            }
+            if can_create.contains(name) {
+                catalog.add(
+                    name,
+                    route_result(
+                        format!("New {name}"),
+                        AwesomebarResultKind::DocType,
+                        "New",
+                        name,
+                        name,
+                        2,
+                    ),
+                );
+            }
+            let view = if trees.contains(name) { "Tree" } else { "List" };
+            let title = if view == "List" && name.ends_with("List") {
+                name.to_owned()
+            } else {
+                format!("{name} {view}")
+            };
+            catalog.add(
+                name,
+                route_result(title, AwesomebarResultKind::DocType, view, name, name, 5),
+            );
+            if can_report.contains(name) {
+                catalog.add(
+                    name,
+                    route_result(
+                        format!("{name} Report"),
+                        AwesomebarResultKind::DocType,
+                        "Report Builder",
+                        name,
+                        name,
+                        4,
+                    ),
+                );
+            }
+        }
+        if let Some(reports) = boot["allowed_reports"].as_object() {
+            for (name, report) in reports {
+                let doctype = report["ref_doctype"].as_str().unwrap_or_default();
+                let (kind, route) = if report["report_type"] == "Report Builder" {
+                    (AwesomebarResultKind::DocType, "Report Builder")
+                } else {
+                    (AwesomebarResultKind::Report, "Report")
+                };
+                catalog.add(
+                    name,
+                    route_result(format!("Report {name}"), kind, route, doctype, name, 0),
+                );
+            }
+        }
+        if let Some(pages) = boot["page_info"].as_object() {
+            for (name, page) in pages {
+                if page["system_page"] == true || page["system_page"] == 1 {
+                    continue;
+                }
+                let title = page["title"].as_str().unwrap_or(name);
+                let route = page["route"]
+                    .as_str()
+                    .filter(|r| !r.is_empty())
+                    .unwrap_or(name);
+                catalog.add(
+                    title,
+                    route_result(
+                        format!("Open {title}"),
+                        AwesomebarResultKind::Page,
+                        "Page",
+                        "",
+                        route,
+                        0,
+                    ),
+                );
+            }
+        }
+        for dashboard in boot["dashboards"].as_array().into_iter().flatten() {
+            if let Some(name) = dashboard["name"].as_str() {
+                catalog.add(
+                    name,
+                    route_result(
+                        format!("{name} Dashboard"),
+                        AwesomebarResultKind::Action,
+                        "Dashboard",
+                        "",
+                        name,
+                        0,
+                    ),
+                );
+            }
+        }
+        if let Some(raw) = user["recent"].as_str() {
+            if let Ok(forms) = serde_json::from_str::<Vec<[String; 2]>>(raw) {
+                for [doctype, name] in forms {
+                    catalog.recent.push((
+                        name.replace('-', " ").to_lowercase(),
+                        route_result(
+                            format!("{doctype} {name}"),
+                            AwesomebarResultKind::Document,
+                            "Form",
+                            &doctype,
+                            &name,
+                            8_000,
+                        ),
+                    ));
+                }
+            }
+        }
+        for link in boot["frequently_visited_links"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            if let Some(mut result) = result_from_desk_route(&link["route"]) {
+                result.score = link["count"]
+                    .as_i64()
+                    .unwrap_or_default()
+                    .clamp(0, i32::MAX as i64) as i32;
+                catalog.frequent.push(result);
+            }
+        }
+        catalog
+    }
+
+    pub fn set_workspaces(&mut self, workspaces: &[WorkspaceSidebarItem]) {
+        self.entries
+            .retain(|(_, row)| row.kind != AwesomebarResultKind::Workspace);
+        for workspace in workspaces {
+            let label = &workspace.label;
+            self.add(
+                label,
+                route_result(
+                    format!("Open {label} Workspace"),
+                    AwesomebarResultKind::Workspace,
+                    "Workspace",
+                    "",
+                    &workspace.name,
+                    0,
+                ),
+            );
+        }
+    }
+
+    pub fn record_recent(&mut self, route: &Value) {
+        if let Some(mut row) = result_from_desk_route(route) {
+            let key = row.target.replace('-', " ").to_lowercase();
+            row.score = 8_000;
+            self.recent
+                .retain(|(_, previous)| !same_search_route(previous, &row));
+            self.recent.insert(0, (key, row));
+            self.recent.truncate(100);
+        }
+    }
+
+    pub fn search(&self, query: &str, hook_results: &[AwesomebarResult]) -> Vec<AwesomebarResult> {
+        let query = normalize_awesomebar_query(query);
+        let mut rows = Vec::new();
+        let lowercase = query.to_lowercase();
+        if query.chars().count() > 1 {
+            if let Some((prefix, suffix)) = query.rsplit_once(' ') {
+                self.add_matching(&mut rows, prefix, Some(suffix));
+            }
+            if !query.starts_with('#') {
+                rows.push(route_result(
+                    format!("Search for {query}"),
+                    AwesomebarResultKind::Action,
+                    "Global Search",
+                    "",
+                    &query,
+                    10_000,
+                ));
+                if lowercase.starts_with("new ") {
+                    self.add_matching(&mut rows, &query[4..], Some("New"));
+                }
+                self.add_matching(&mut rows, &query, None);
+                self.add_recent(&mut rows, &lowercase);
+            }
+            rows.extend(hook_results.iter().cloned());
+        } else {
+            self.add_recent(&mut rows, &lowercase);
+            rows.extend(self.frequent.iter().cloned());
+        }
+        rows.sort_by_key(|row| std::cmp::Reverse(row.score));
+        let mut seen = HashSet::new();
+        rows.retain(|row| {
+            seen.insert((
+                row.route_type.clone(),
+                row.doctype.clone(),
+                row.target.clone(),
+            ))
+        });
+        rows.truncate(99);
+        rows
+    }
+
+    fn add(&mut self, name: &str, row: AwesomebarResult) {
+        self.entries.push((name.to_owned(), row));
+    }
+
+    fn add_recent(&self, rows: &mut Vec<AwesomebarResult>, query: &str) {
+        rows.extend(
+            self.recent
+                .iter()
+                .filter(|(key, _)| key.contains(query))
+                .map(|(_, row)| row.clone()),
+        );
+    }
+
+    fn add_matching(
+        &self,
+        rows: &mut Vec<AwesomebarResult>,
+        query: &str,
+        type_prefix: Option<&str>,
+    ) {
+        let needle: Vec<char> = query.to_lowercase().chars().collect();
+        for (name, row) in &self.entries {
+            let group = if row.route_type == "Report Builder" {
+                "Report"
+            } else {
+                &row.route_type
+            };
+            if type_prefix
+                .is_some_and(|prefix| !group.to_lowercase().starts_with(&prefix.to_lowercase()))
+            {
+                continue;
+            }
+            let score = desk_match_score(&needle, name);
+            if score > 0 {
+                let mut matching = row.clone();
+                matching.score += score * 100;
+                rows.push(matching);
+            }
+        }
+    }
+}
+
+pub fn normalize_awesomebar_query(query: &str) -> String {
+    query.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn strings(value: &Value) -> impl Iterator<Item = &str> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+}
+
+fn string_set(value: &Value) -> HashSet<&str> {
+    strings(value).collect()
+}
+
+fn same_search_route(a: &AwesomebarResult, b: &AwesomebarResult) -> bool {
+    a.route_type == b.route_type && a.doctype == b.doctype && a.target == b.target
+}
+
+fn route_result(
+    title: impl Into<String>,
+    kind: AwesomebarResultKind,
+    view: &str,
+    doctype: &str,
+    target: &str,
+    score: i32,
+) -> AwesomebarResult {
+    AwesomebarResult {
+        title: title.into(),
+        subtitle: String::new(),
+        kind,
+        route_type: view.to_owned(),
+        doctype: doctype.to_owned(),
+        target: target.to_owned(),
+        score,
+    }
+}
+
+fn result_from_desk_route(route: &Value) -> Option<AwesomebarResult> {
+    use AwesomebarResultKind::{Action, DocType, Document, Page, Report, Workspace};
+    let parts: Vec<_> = strings(route).collect();
+    let first = parts.first().copied().or_else(|| route.as_str())?;
+    let name = parts.get(1).copied().unwrap_or_default();
+    let detail = parts.get(2).copied().unwrap_or_default();
+    let row = match first {
+        "List" if detail == "Report" => route_result(
+            format!("{name} Report"),
+            DocType,
+            "Report Builder",
+            name,
+            parts.get(3).copied().unwrap_or(name),
+            0,
+        ),
+        "List" | "Tree" if !name.is_empty() => {
+            route_result(format!("{name} {first}"), DocType, first, name, name, 0)
+        }
+        "Form" if !name.is_empty() => {
+            let target = if detail.is_empty() { name } else { detail };
+            let title = if name == target {
+                name.to_owned()
+            } else {
+                format!("{name} {target}")
+            };
+            route_result(title, Document, "Form", name, target, 0)
+        }
+        "Workspaces" | "Workspace" => route_result(
+            format!("{name} Workspace"),
+            Workspace,
+            "Workspace",
+            "",
+            name,
+            0,
+        ),
+        "query-report" => route_result(format!("{name} Report"), Report, "Report", "", name, 0),
+        "dashboard-view" => route_result(
+            format!("{name} Dashboard"),
+            Action,
+            "Dashboard",
+            "",
+            name,
+            0,
+        ),
+        path if path.starts_with('/')
+            || path.starts_with("https://")
+            || path.starts_with("http://") =>
+        {
+            route_result(path, Page, "URL", "", path, 0)
+        }
+        page if !page.is_empty() => route_result(page, Page, "Page", "", page, 0),
+        _ => return None,
+    };
+    Some(row)
+}
+
+// Frappe's fuzzy matcher scores ordered character matches. The rolling rows
+// retain the best adjacent and non-adjacent predecessor for each position.
+fn desk_match_score(needle: &[char], title: &str) -> i32 {
+    let letters: Vec<_> = title.chars().collect();
+    if needle.is_empty() || needle.len() > letters.len() {
+        return 0;
+    }
+    let missing = i32::MIN / 2;
+    let mut prev = vec![missing; letters.len()];
+    let mut curr = prev.clone();
+    for (offset, &letter) in needle.iter().enumerate() {
+        let mut non_adjacent = missing;
+        for (i, &candidate) in letters.iter().enumerate() {
+            if i >= 2 {
+                non_adjacent = non_adjacent.max(prev[i - 2]);
+            }
+            curr[i] = missing;
+            if candidate.to_lowercase().next() != Some(letter) {
+                continue;
+            }
+            let bonus = match i.checked_sub(1).map(|p| letters[p]) {
+                None => 15,
+                Some(' ' | '_') => 30,
+                Some(previous) if previous.is_lowercase() && candidate.is_uppercase() => 30,
+                _ => 0,
+            };
+            let predecessor = if offset == 0 {
+                -(i.min(3) as i32 * 5)
+            } else if i == 0 {
+                missing
+            } else {
+                (prev[i - 1] + 25).max(non_adjacent)
+            };
+            if predecessor > missing / 2 {
+                curr[i] = predecessor + bonus;
+            }
+        }
+        std::mem::swap(&mut curr, &mut prev);
+    }
+    (100 - (letters.len() - needle.len()) as i32 + prev.into_iter().max().unwrap_or(missing)).max(0)
+}
+
 pub fn normalize_server_url(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim().trim_end_matches('/');
     if trimmed.is_empty() {
@@ -366,23 +769,74 @@ impl ErpClient {
         Ok(parse_search_link_results(doctype, &payload))
     }
 
+    pub fn awesomebar_catalog(&self) -> ErpResult<AwesomebarCatalog> {
+        let html = self.app_html()?;
+        let assignment = html
+            .split_once("frappe.boot =")
+            .map(|(_, value)| value)
+            .ok_or_else(|| ErpError("Desk boot data unavailable".to_owned()))?;
+        let boot = serde_json::Deserializer::from_str(assignment.trim_start())
+            .into_iter::<Value>()
+            .next()
+            .transpose()?
+            .ok_or_else(|| ErpError("Desk boot data was empty".to_owned()))?;
+        Ok(AwesomebarCatalog::from_boot(&boot))
+    }
+
+    pub fn awesomebar_hook_results(&self, query: &str) -> ErpResult<Vec<AwesomebarResult>> {
+        let payload = self.post_method(
+            "frappe.desk.search.awesomebar_search",
+            &json!({ "txt": query }),
+        )?;
+        Ok(payload
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| {
+                let title = item["label"].as_str().or_else(|| item["value"].as_str())?;
+                let mut row = result_from_desk_route(&item["route"])?;
+                row.title = title.to_owned();
+                row.subtitle = json_str(item, "description");
+                row.score = (item["index"].as_f64().unwrap_or_default() * 100.0) as i32;
+                Some(row)
+            })
+            .collect())
+    }
+
     pub fn global_search(
         &self,
         text: &str,
         start: usize,
         limit: usize,
     ) -> ErpResult<Vec<AwesomebarResult>> {
-        let payload = self.post_method(
-            "frappe.utils.global_search.search",
-            &json!({
-                "text": text,
-                "start": start,
-                "limit": limit.clamp(1, 50),
-                "doctype": "",
-            }),
-        )?;
-        Ok(parse_global_search_results(&payload))
+        let args = if start == 0 {
+            json!({ "text": text })
+        } else {
+            json!({ "text": text, "start": start, "limit": limit.clamp(1, 50) })
+        };
+        let payload = self.post_method("frappe.utils.global_search.search", &args)?;
+        Ok(group_global_search_results(parse_global_search_results(
+            &payload,
+        )))
     }
+}
+
+fn group_global_search_results(rows: Vec<AwesomebarResult>) -> Vec<AwesomebarResult> {
+    let mut groups: Vec<Vec<AwesomebarResult>> = Vec::new();
+    for mut row in rows {
+        // Global Search links to each record as a Form, including configuration DocTypes.
+        row.kind = AwesomebarResultKind::Document;
+        row.route_type = "Form".into();
+        if let Some(group) = groups
+            .iter_mut()
+            .find(|group| group[0].doctype == row.doctype)
+        {
+            group.push(row);
+        } else {
+            groups.push(vec![row]);
+        }
+    }
+    groups.into_iter().flatten().collect()
 }
 
 pub fn parse_workspace_sidebar_items(payload: &Value) -> Vec<WorkspaceSidebarItem> {
@@ -954,6 +1408,87 @@ fn format_integer_with_commas(value: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desk_catalog_orders_commands_like_the_web_oracle() {
+        let catalog = AwesomebarCatalog::from_boot(&json!({
+            "user": {
+                "can_read": ["Sales Invoice", "Item", "Item Price", "Item Group", "Private Item"],
+                "can_search": ["Sales Invoice", "Item", "Item Price", "Item Group"],
+                "can_create": ["Sales Invoice", "Item", "Item Price", "Item Group"],
+                "can_get_report": ["Sales Invoice", "Item", "Item Price", "Item Group"],
+                "recent": "[[\"Sales Invoice\",\"NEWEST\"],[\"Item\",\"OLDER\"]]"
+            },
+            "tree_view_doctypes": ["Item Group"],
+            "allowed_reports": {
+                "Sales Invoice Trends": {"ref_doctype": "Sales Invoice"},
+                "General Ledger": {},
+                "General and Payment Ledger Comparison": {},
+                "Item Prices": {}
+            }
+        }));
+        let titles = |query: &str| {
+            catalog
+                .search(query, &[])
+                .into_iter()
+                .map(|row| row.title)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            titles(" sales   inv "),
+            [
+                "Sales Invoice List",
+                "Sales Invoice Report",
+                "New Sales Invoice",
+                "Report Sales Invoice Trends",
+                "Search for sales inv",
+            ]
+        );
+        assert_eq!(
+            &titles("item")[..10],
+            [
+                "Item List",
+                "Item Report",
+                "New Item",
+                "Item Price List",
+                "Item Group Tree",
+                "Item Price Report",
+                "Item Group Report",
+                "New Item Price",
+                "New Item Group",
+                "Report Item Prices",
+            ]
+        );
+        assert_eq!(
+            titles("general ledger"),
+            [
+                "Report General Ledger",
+                "Report General and Payment Ledger Comparison",
+                "Search for general ledger",
+            ]
+        );
+        assert_eq!(titles("KM-BUNDLE"), ["Search for KM-BUNDLE"]);
+        assert_eq!(titles(""), ["Sales Invoice NEWEST", "Item OLDER"]);
+        assert!(!titles("item").iter().any(|row| row.contains("Private")));
+    }
+
+    #[test]
+    fn global_search_preserves_first_seen_doctype_order_and_uses_forms() {
+        let rows = group_global_search_results(parse_global_search_results(&json!([
+            {"doctype": "Item", "name": "one"},
+            {"doctype": "Report", "name": "two"},
+            {"doctype": "Item", "name": "three"}
+        ])));
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.target.as_str())
+                .collect::<Vec<_>>(),
+            ["one", "three", "two"]
+        );
+        assert!(rows
+            .iter()
+            .all(|row| row.kind == AwesomebarResultKind::Document));
+    }
 
     #[test]
     fn normalize_server_url_trims_slashes_and_rejects_invalid_schemes() {

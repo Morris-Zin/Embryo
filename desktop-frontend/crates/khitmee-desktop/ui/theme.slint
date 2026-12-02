@@ -1,8 +1,46 @@
 // Unified ERPNext/Frappe design tokens for the native Slint desktop app.
 // Screens consume Theme (directly or through the legacy aliases below); they do
 // not declare their own color, type, spacing, or radius scales.
+export struct DeskAlertRow {
+    id: int,
+    kind: string,
+    text: string,
+}
+
+export struct DeskNotificationRow {
+    id: string,
+    title: string,
+    timestamp: string,
+    unread: bool,
+    sender: string,
+    doctype: string,
+    docname: string,
+    link: string,
+}
+
 export global Theme {
     in-out property <bool> dark: false;
+    in-out property <[DeskAlertRow]> desk-alerts;
+    in-out property <int> erp-requests-in-flight: 0;
+    callback dismiss-desk-alert(int);
+    callback pause-desk-alert(int, bool);
+    in-out property <[DeskNotificationRow]> desk-notification-rows;
+    in-out property <int> desk-notification-unread: 0;
+    in-out property <bool> desk-notifications-open: false;
+    in-out property <bool> desk-notifications-loading: false;
+    in-out property <bool> desk-notifications-error: false;
+    callback refresh-desk-notifications();
+    callback mark-desk-notification-read(string);
+    callback mark-desk-notifications-read();
+    callback navigate-desk-notification(string, string, string);
+    callback open-desk-notification-settings();
+
+    out property <color> desk-alert-surface: #383838;
+    out property <color> desk-alert-text: #ffffff;
+    out property <color> desk-alert-success: #7edaa1;
+    out property <color> desk-alert-error: #f8a3a3;
+    out property <color> desk-alert-warning: #ffd38a;
+    out property <color> desk-alert-info: #a5d2ff;
 
     // Semantic surfaces and text.
     out property <color> bg: dark ? #17191d : #f4f6f8;

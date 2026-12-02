@@ -2,7 +2,10 @@ use crate::frappe_workspace::state::{
     default_config_path, load_remembered_server, save_remembered_server, AwesomebarState,
     LoginFormState, RememberedServerConfig, WorkspaceNavigationTarget, WorkspaceState,
 };
-use khitmee_erp::workspace::{AwesomebarResult, SessionInfo, WorkspacePage, WorkspaceSidebarItem};
+use khitmee_erp::workspace::{
+    normalize_awesomebar_query, AwesomebarCatalog, AwesomebarResult, SessionInfo, WorkspacePage,
+    WorkspaceSidebarItem,
+};
 use khitmee_erp::ErpClient;
 use std::path::PathBuf;
 
@@ -160,6 +163,7 @@ impl WorkspaceController {
     }
 
     pub fn attach_authenticated_client(&mut self, client: ErpClient, session: SessionInfo) {
+        self.awesomebar.clear_session();
         self.login.mark_authenticated(&session);
         crate::format::set_site_sysdefaults(client.system_defaults());
         self.client = Some(client);
@@ -188,6 +192,7 @@ impl WorkspaceController {
     ) -> Result<SessionInfo, String> {
         match result {
             Ok((client, session)) => {
+                self.awesomebar.clear_session();
                 self.login.mark_authenticated(&session);
                 crate::format::set_site_sysdefaults(client.system_defaults());
                 self.client = Some(client);
@@ -252,7 +257,7 @@ impl WorkspaceController {
         };
         self.login.mark_logged_out();
         self.workspace = WorkspaceState::default();
-        self.awesomebar.close_palette();
+        self.awesomebar.clear_session();
         result
     }
 
@@ -262,7 +267,7 @@ impl WorkspaceController {
         self.login.error_message = message.to_owned();
         self.workspace = WorkspaceState::default();
         self.workspace.error_message = message.to_owned();
-        self.awesomebar.close_palette();
+        self.awesomebar.clear_session();
     }
 
     pub fn begin_load_sidebar(&mut self) -> Result<ErpClient, String> {
@@ -447,24 +452,63 @@ impl WorkspaceController {
 
     pub fn query_awesomebar(&mut self, query: &str) -> Vec<AwesomebarResult> {
         self.awesomebar.set_query(query);
-        let trimmed = query.trim();
-        if trimmed.len() >= 2 {
-            if let Some(client) = self.client.as_ref() {
-                self.awesomebar.searching = true;
-                let mut remote = Vec::new();
-                if let Ok(doctypes) = client.awesomebar_search_link("DocType", trimmed, 8) {
-                    remote.extend(doctypes);
-                }
-                if let Ok(reports) = client.awesomebar_search_link("Report", trimmed, 6) {
-                    remote.extend(reports);
-                }
-                if let Ok(global) = client.global_search(trimmed, 0, 8) {
-                    remote.extend(global);
-                }
-                self.awesomebar.set_remote_results(remote);
-            }
-        }
         self.awesomebar.visible_results.clone()
+    }
+
+    pub fn install_awesomebar_catalog(&mut self, catalog: AwesomebarCatalog) {
+        self.awesomebar.catalog = Some(catalog);
+        self.awesomebar.rebuild_catalog_from_workspace(
+            &self.workspace.sidebar_items,
+            self.workspace.current_page.as_ref(),
+        );
+    }
+
+    pub fn record_awesomebar_recent_route(&mut self, route: &serde_json::Value) {
+        if let Some(catalog) = &mut self.awesomebar.catalog {
+            catalog.record_recent(route);
+        }
+    }
+
+    /// Returns a hook job only on sites that advertise the optional search hook.
+    /// Start this after the same short debounce as Desk.
+    pub fn begin_awesomebar_hook(&mut self) -> Option<(ErpClient, u64, String)> {
+        let search = &mut self.awesomebar;
+        let query = normalize_awesomebar_query(&search.query);
+        if !search.open
+            || search.global_mode
+            || query.chars().count() < 2
+            || !search
+                .catalog
+                .as_ref()
+                .is_some_and(|catalog| catalog.has_search_hook)
+        {
+            return None;
+        }
+        let client = self.client.clone()?;
+        search.searching = true;
+        Some((client, search.revision, query))
+    }
+
+    /// Enters the Global Search view. Typing alone only edits the field.
+    pub fn begin_global_search(&mut self, query: &str) -> Option<(ErpClient, u64, String)> {
+        let search = &mut self.awesomebar;
+        search.open = true;
+        search.global_mode = true;
+        search.set_query(query);
+        let query = normalize_awesomebar_query(query);
+        if query.is_empty() {
+            return None;
+        }
+        let client = self.client.clone()?;
+        search.searching = true;
+        Some((client, search.revision, query))
+    }
+
+    /// Applies hook or Global Search results only to the request that owns the view.
+    pub fn finish_awesomebar_results(&mut self, revision: u64, results: Vec<AwesomebarResult>) {
+        if self.awesomebar.open && self.awesomebar.revision == revision {
+            self.awesomebar.set_remote_results(results);
+        }
     }
 
     pub fn move_awesomebar_selection(&mut self, delta: i32) {
@@ -603,24 +647,24 @@ impl WorkspaceController {
                     })
                     .collect();
 
-                let mut link_groups = Vec::with_capacity(page.link_cards.len());
-                let mut links = Vec::new();
-                for (group_idx, card) in page.link_cards.iter().enumerate() {
-                    link_groups.push(WorkspaceLinkCardGroupViewModel {
-                        title: card.label.clone(),
-                        item_count: card.links.len() as i32,
+            let mut link_groups = Vec::with_capacity(page.link_cards.len());
+            let mut links = Vec::new();
+            for (group_idx, card) in page.link_cards.iter().enumerate() {
+                link_groups.push(WorkspaceLinkCardGroupViewModel {
+                    title: card.label.clone(),
+                    item_count: card.links.len() as i32,
+                });
+                for (row_idx, link) in card.links.iter().enumerate() {
+                    links.push(WorkspaceLinkEntryViewModel {
+                        group_index: group_idx as i32,
+                        row_index: row_idx as i32,
+                        label: link.label.clone(),
+                        link_to: link.link_to.clone(),
+                        link_type: link.link_type.clone(),
+                        description: link.description.clone(),
                     });
-                    for (row_idx, link) in card.links.iter().enumerate() {
-                        links.push(WorkspaceLinkEntryViewModel {
-                            group_index: group_idx as i32,
-                            row_index: row_idx as i32,
-                            label: link.label.clone(),
-                            link_to: link.link_to.clone(),
-                            link_type: link.link_type.clone(),
-                            description: link.description.clone(),
-                        });
-                    }
                 }
+            }
 
                 let charts = page
                     .charts

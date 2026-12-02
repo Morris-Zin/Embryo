@@ -1,0 +1,146 @@
+import { createRequire } from 'node:module';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const require = createRequire(new URL('../../../perf-suite/browser/package.json', import.meta.url));
+export const { chromium } = require('@playwright/test');
+
+export async function serializeDeskReads(context, baseUrl) {
+  const origin = new URL(baseUrl).origin;
+  let previous = Promise.resolve();
+  // The perf bench admits one request at a time through its general Desk pool.
+  // Leave static assets and sockets on their normal paths.
+  await context.route((url) => url.origin === origin &&
+    /^\/(?:app|desk|api|files|private\/files)(?:\/|$)/.test(url.pathname), async (route) => {
+    const serve = previous.then(async () => {
+      const report = new URL(route.request().url()).pathname.endsWith('/frappe.desk.query_report.run');
+      const response = await route.fetch({ maxRedirects: 0, timeout: report ? 55000 : 25000 });
+      try { await route.fulfill({ response }); } finally { await response.dispose(); }
+    });
+    previous = serve.catch(() => {});
+    try { await serve; } catch { await route.abort().catch(() => {}); }
+  });
+}
+
+export async function authenticate(context, baseUrl) {
+  const expectedUser = process.env.KHITMEE_ERP_USER || process.env.ERPNEXT_USERNAME || process.env.KHITMEE_ERP_USERNAME;
+  const password = process.env.KHITMEE_ERP_PASS || process.env.ERPNEXT_PASSWORD || process.env.ADMIN_PASSWORD || process.env.KHITMEE_ERP_PASSWORD;
+  const options = { timeout: 10000, maxRedirects: 0 };
+  const sid = process.env.KHITMEE_VERIFY_SID;
+  if (sid) {
+    // The verifier mints this credential for an explicit origin.
+    if (new URL(process.env.KHITMEE_VERIFY_DESK_URL || process.env.KHITMEE_ERP_URL || 'http://127.0.0.1:18086').origin !== new URL(baseUrl).origin) {
+      throw new Error('web oracle SID origin does not match the capture origin');
+    }
+    await context.addCookies([{ name: 'sid', value: sid, url: baseUrl }]);
+  } else {
+    if (!expectedUser || !password) throw new Error('web oracle credentials are missing');
+    const login = await context.request.post(`${baseUrl}/api/method/login`, {
+      ...options,
+      form: { usr: expectedUser, pwd: password },
+    });
+    if (!login.ok()) throw new Error(`web oracle login failed with HTTP ${login.status()}`);
+  }
+  const identityUrl = `${baseUrl}/api/method/frappe.auth.get_logged_user`;
+  let response = await context.request.get(identityUrl, options);
+  for (const backoff of [500, 1500]) {
+    if (response.status() !== 429) break;
+    await response.dispose();
+    await delay(backoff);
+    response = await context.request.get(identityUrl, options);
+  }
+  if (!response.ok()) throw new Error(`web oracle identity endpoint returned HTTP ${response.status()}`);
+  const { message: activeUser } = await response.json();
+  if (!activeUser || activeUser === 'Guest' || (expectedUser && activeUser.toLowerCase() !== expectedUser.toLowerCase())) {
+    throw new Error('web oracle did not authenticate the configured user');
+  }
+}
+
+export async function openDesk(page, baseUrl, route) {
+  const expected = new URL(route, baseUrl);
+  if (expected.origin !== new URL(baseUrl).origin || !/^\/app(?:\/|$)/.test(expected.pathname)) {
+    throw new Error('web oracle requires a Desk route on the configured origin');
+  }
+  const response = await page.goto(expected.href, { waitUntil: 'commit', timeout: 35000 });
+  if (!response?.ok()) throw new Error(`web oracle Desk returned HTTP ${response?.status()}`);
+  await page.locator('.page-head:visible').first().waitFor({ timeout: 20000 });
+  const actual = new URL(page.url());
+  const expectedPath = expected.pathname.replace(/\/$/, '');
+  const observed = await deskRoute(page);
+  if (actual.origin !== expected.origin || (observed !== expectedPath &&
+      !(expectedPath === '/app' && observed === '/app/home'))) {
+    throw new Error(`web oracle reached ${actual.pathname} instead of ${expected.pathname}`);
+  }
+  if (await page.locator('.msgprint:visible').count()) throw new Error('web oracle rendered a Desk error dialog');
+}
+
+export function deskRoute(page) {
+  return page.evaluate(() => {
+    // Desk may redirect /app URLs to /desk and add a workspace prefix.
+    if (!/^\/(app|desk)(\/|$)/.test(location.pathname)) throw new Error('Edge is outside Desk');
+    const route = window.frappe?.get_route?.();
+    if (!Array.isArray(route) || !route.length) throw new Error('Edge did not expose a routed Desk page');
+    const [kind, name, detail] = route;
+    const slug = (value) => encodeURIComponent(value.toLowerCase().replaceAll(' ', '-'));
+    if (kind === 'Workspaces' && route.length === 2) return `/app/${slug(name)}`;
+    if (kind === 'Form') return `/app/${slug(name)}/${encodeURIComponent(detail)}`;
+    if (kind === 'Tree') return `/app/${slug(name)}/view/tree`;
+    if (kind === 'List') return `/app/${slug(name)}${detail && detail !== 'List' ? `/view/${slug(detail)}` : ''}`;
+    if (kind === 'query-report') return `/app/query-report/${encodeURIComponent(name)}`;
+    throw new Error(`Edge route type ${kind} has no oracle mapping`);
+  });
+}
+
+export async function setDeskTheme(page, theme) {
+  // Set the document's mode as well as its effective theme. Frappe's own
+  // media-change listener recomputes the effective theme from the mode.
+  await page.evaluate(async (value) => {
+    document.documentElement.setAttribute('data-theme-mode', value);
+    window.frappe.ui.set_theme(value);
+    await document.fonts.ready;
+  }, theme);
+  await page.locator(`html[data-theme-mode="${theme}"][data-theme="${theme}"]`).waitFor();
+}
+
+export async function assertDeskRendered(page) {
+  if (await page.locator('.modal.show:visible, .msgprint:visible').count()) {
+    throw new Error('Edge displayed a Desk dialog over the reference surface');
+  }
+}
+
+export async function openCaptureRoute(page, baseUrl, route) {
+  const report = route.startsWith('/app/query-report/');
+  const reportRun = report ? page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith('/frappe.desk.query_report.run'), { timeout: 60000 }) : null;
+  const [run] = await Promise.all([reportRun, openDesk(page, baseUrl, route)]);
+  if (report) {
+    if (!run.ok()) throw new Error(`calibration report returned HTTP ${run.status()}`);
+    const body = await run.json();
+    if (body.exc || !Array.isArray(body.message?.result) || !body.message.result.length || body.message.prepared_report) {
+      throw new Error('Edge General Ledger did not return populated synchronous report rows');
+    }
+    await page.locator('.dt-row:visible').first().waitFor({ timeout: 15000 });
+    const query = new URL(route, baseUrl).searchParams;
+    const fields = ['company', 'from_date', 'to_date'];
+    const filters = Object.fromEntries(fields.map((field) => [field, query.get(field)]));
+    await page.waitForFunction((expected) => {
+      const actual = window.frappe?.query_report?.get_filter_values?.();
+      return actual && Object.entries(expected).every(([key, value]) => actual[key] === value);
+    }, filters, { timeout: 5000 });
+  } else if (route === '/app/sales-invoice') {
+    await page.locator('.list-row a[data-doctype="Sales Invoice"]:visible').first().waitFor({ timeout: 15000 });
+  } else if (route.startsWith('/app/sales-invoice/')) {
+    await page.locator('.form-layout:visible').first().waitFor({ timeout: 20000 });
+  } else if (route === '/app/account/view/tree') {
+    await page.locator('.tree-node:visible').first().waitFor({ timeout: 10000 });
+  } else {
+    await page.locator('.standard-sidebar-item:visible').first().waitFor({ timeout: 10000 });
+    if (route === '/app/home') {
+      await page.getByText('Sales Invoiced', { exact: true }).first().waitFor({ timeout: 15000 });
+      await Promise.race([
+        page.getByText('Loading...', { exact: true }).first().waitFor({ state: 'hidden', timeout: 15000 }),
+        page.locator('.modal.show:visible, .msgprint:visible').first().waitFor({ timeout: 15000 }),
+      ]);
+    }
+  }
+  await assertDeskRendered(page);
+}
