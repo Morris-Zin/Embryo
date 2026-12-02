@@ -144,14 +144,18 @@ class NativeDriver:
         )["elements"]
 
     def find(self, pattern, role=None, timeout=7):
+        candidates = []
+
         def matches():
-            return next((element for element in self.tree()
-                         if (role is None or element.get("accessibleRole") == role)
-                         and re.fullmatch(pattern, label(element))), None)
+            candidates[:] = [element for element in self.tree() if re.fullmatch(pattern, label(element))]
+            return next((element for element in candidates
+                         if role is None or element.get("accessibleRole") == role), None)
 
         element = until(matches, timeout=timeout)
         if element is None:
-            raise ActionError(f"No {role or 'element'} matching {pattern!r} in native window")
+            roles = sorted({element.get("accessibleRole", "unlabelled role") for element in candidates})
+            raise ActionError(f"No {role or 'element'} matching {pattern!r} in native window"
+                              + (f" (matching labels exposed as {', '.join(roles)})" if roles else ""))
         return element
 
     def click(self, element):
@@ -248,26 +252,47 @@ class NativeDriver:
         if "Back to list" in labels:
             codes = [element.get("accessibleValue") for element in tree if label(element) == "Item Code"]
             code = next((code for code in codes if code), None)
-            return f"/app/item/{code}" if code else "Item form (Item Code not visible)"
+            if not code:
+                code = self.form_title(tree)
+            return f"/app/item/{code}" if code else "Item form (title not visible)"
         if "Refresh list" in labels and ("Add Item" in labels or "+ Add Item" in labels):
             return "/app/item"
         if any("FrappeWorkspaceView" in element_types(element) for element in tree):
-            title = next((label(element) for element in tree
-                          if element.get("accessibleRole") in {"Text", "Heading"} and label(element) == "Selling"), None)
-            if title:
-                return "/app/selling"
-            return "/app"
+            crumbs = self.shell_breadcrumb(tree)
+            return "/app/" + crumbs[-1].lower().replace(" ", "-") if len(crumbs) > 1 else "/app"
         return "unidentified native view"
 
     def title(self):
-        route = self.route()
-        return route.rsplit("/", 1)[-1] if route.startswith("/app/") else route
+        tree = self.tree()
+        return self.form_title(tree) or " / ".join(self.shell_breadcrumb(tree))
+
+    @staticmethod
+    def form_title(tree):
+        back = next((element for element in tree if label(element) == "Back to list"), None)
+        if back is None:
+            return ""
+        origin = back["absolutePosition"]
+        header = next((element for element in tree
+                       if element.get("accessibleRole") == "Text"
+                       and element["absolutePosition"]["x"] == origin["x"] + 40
+                       and element["absolutePosition"]["y"] == origin["y"] - 4), None)
+        return label(header) if header else ""
+
+    @staticmethod
+    def shell_breadcrumb(tree):
+        back = next((element for element in tree
+                     if label(element) == "Back" and element.get("accessibleRole") == "Button"), None)
+        if not back:
+            return []
+        text = next((label(element) for element in tree
+                     if element.get("accessibleRole") == "Text"
+                     and element.get("absolutePosition", {}).get("y") == 0
+                     and element["absolutePosition"]["x"] == back["absolutePosition"]["x"] + 72
+                     and element.get("size", {}).get("height") == 48), "")
+        return text.split(" / ") if text else []
 
     def breadcrumb(self):
-        shortcuts = [label(element) for element in self.tree()
-                     if element.get("accessibleRole") == "Link"
-                     and element.get("absolutePosition", {}).get("y", 99) < 48]
-        return shortcuts
+        return self.shell_breadcrumb(self.tree())
 
     def feedback(self, value):
         labels = {label(element).strip() for element in self.tree()}

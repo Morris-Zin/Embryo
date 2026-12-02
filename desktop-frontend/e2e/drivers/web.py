@@ -1,15 +1,27 @@
 """Drive stock ERPNext Desk in Microsoft Edge through Playwright."""
 
 import re
+import time
 from urllib.parse import unquote, urlsplit
 
 from drivers import ActionError
 
 
+def desk_route(url):
+    path = unquote(urlsplit(url).path).rstrip("/")
+    parts = path.split("/")[1:]
+    if parts and parts[0] == "desk":
+        parts[0] = "app"
+        if parts[1:3] == ["stock", "item"]:
+            parts.pop(1)
+    return "/" + "/".join(parts)
+
+
 class WebDriver:
     def __init__(self, credentials, context, viewport, headed=False):
-        from playwright.sync_api import sync_playwright
+        from playwright.sync_api import TimeoutError, sync_playwright
 
+        self.timeout_error = TimeoutError
         self.credentials = credentials
         self.fixture = context
         self.playwright = sync_playwright().start()
@@ -20,16 +32,21 @@ class WebDriver:
                 viewport={"width": viewport[0], "height": viewport[1]},
                 device_scale_factor=1, color_scheme="light", reduced_motion="reduce",
             )
-            try:
-                response = session.request.post("/api/method/login", form={
-                    "usr": credentials.user, "pwd": credentials.password,
-                }, timeout=15000)
-            except Exception as error:
-                raise ActionError(f"Desk login request failed ({type(error).__name__})") from None
+            for attempt in range(3):
+                try:
+                    response = session.request.post("/api/method/login", form={
+                        "usr": credentials.user, "pwd": credentials.password,
+                    }, timeout=15000)
+                except Exception as error:
+                    raise ActionError(f"Desk login request failed ({type(error).__name__})") from None
+                if response.status != 429:
+                    break
+                time.sleep(2 * (attempt + 1))
             if not response.ok:
                 raise ActionError(f"Desk login returned HTTP {response.status}")
             self.page = session.new_page()
             self.page.set_default_timeout(7000)
+            self.page.route(credentials.url + "/api/method/**", self.retry_busy_request)
         except BaseException:
             self.close()
             raise
@@ -37,11 +54,30 @@ class WebDriver:
     def close(self):
         self.playwright.stop()
 
+    @staticmethod
+    def retry_busy_request(route):
+        # Retry the bench proxy's admission rejection. Keep the original
+        # method, headers and body, and forward the real response to Desk.
+        for attempt in range(6):
+            response = route.fetch(timeout=15000, max_redirects=0)
+            if response.status != 429 or attempt == 5:
+                route.fulfill(response=response)
+                return
+            response.dispose()
+            time.sleep(0.16 * (attempt + 1))
+
     def open_route(self, route):
-        response = self.page.goto(route, wait_until="domcontentloaded", timeout=20000)
-        if response is not None and not response.ok:
-            raise ActionError(f"Desk navigation returned HTTP {response.status}")
-        self.page.locator(".page-head:visible").first.wait_for()
+        for attempt in range(3):
+            response = self.page.goto(route, wait_until="domcontentloaded", timeout=20000)
+            if response is not None and not response.ok and response.status != 429:
+                raise ActionError(f"Desk navigation returned HTTP {response.status}")
+            try:
+                self.page.locator(".page-head:visible").first.wait_for(timeout=12000)
+                return
+            except self.timeout_error:
+                if attempt == 2:
+                    raise
+                time.sleep(0.35)
 
     def click_sidebar(self, label):
         sidebar = self.page.locator(".desk-sidebar:visible, .standard-sidebar:visible, .body-sidebar:visible, .desktop-sidebar:visible")
@@ -129,11 +165,11 @@ class WebDriver:
         self.page.go_forward()
 
     def route(self):
-        return unquote(urlsplit(self.page.url).path).rstrip("/")
+        return desk_route(self.page.url)
 
     def title(self):
         title = self.page.locator(".page-head:visible .title-text:visible").first
-        return title.inner_text() if title.count() else ""
+        return title.inner_text() if title.count() else self.page.title()
 
     def breadcrumb(self):
         return self.page.locator("#navbar-breadcrumbs a:visible").all_inner_texts()

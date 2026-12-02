@@ -9,6 +9,7 @@ from http.cookiejar import CookieJar
 import json
 from pathlib import Path
 import re
+import time
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 from urllib.request import HTTPCookieProcessor, Request, build_opener
@@ -75,19 +76,27 @@ class Bench:
             headers["Content-Type"] = "application/x-www-form-urlencoded"
             body = urlencode(form).encode()
         url = self.url + path + ("?" + urlencode(query) if query else "")
-        try:
-            with self.session.open(Request(url, body, headers, method=method), timeout=15) as response:
-                content = response.read().decode()
-        except HTTPError as error:
-            # Report only the exception type. Responses can contain request data.
+        # The perf nginx pool rejects concurrent general requests before
+        # forwarding them. Retry explicit 429 responses only.
+        for attempt in range(8):
             try:
-                reason = json.loads(error.read()).get("exc_type")
-                if not isinstance(reason, str) or not re.fullmatch(r"[\w.]+", reason):
+                with self.session.open(Request(url, body, headers, method=method), timeout=15) as response:
+                    content = response.read().decode()
+                return content if raw else json.loads(content)
+            except HTTPError as error:
+                if error.code == 429 and attempt < 7:
+                    error.close()
+                    time.sleep(min(0.2 * (attempt + 1), 1))
+                    continue
+                # Report only the exception type. Responses can contain request data.
+                try:
+                    with error:
+                        reason = json.loads(error.read()).get("exc_type")
+                    if not isinstance(reason, str) or not re.fullmatch(r"[\w.]+", reason):
+                        reason = None
+                except (ValueError, AttributeError):
                     reason = None
-            except (ValueError, AttributeError):
-                reason = None
-            raise BenchError(method, path, error.code, reason) from None
-        return content if raw else json.loads(content)
+                raise BenchError(method, path, error.code, reason) from None
 
     @staticmethod
     def resource(doctype, name=None):

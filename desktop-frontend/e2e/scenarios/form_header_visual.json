@@ -5,6 +5,11 @@
     "open_route /app/item/{document}",
     "route_is /app/item/{document}",
     "title_contains {document}",
+    {
+      "assert": "feedback_shown",
+      "value": "Not Saved",
+      "present": false
+    },
     "set_field description e2e-{run}-visual",
     {
       "assert": "feedback_shown",
