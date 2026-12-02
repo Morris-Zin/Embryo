@@ -1405,6 +1405,14 @@ console.log(JSON.stringify({
 
 
 class SeasonalStaticContractTests(unittest.TestCase):
+    def test_seasonal_duration_materialization_uses_trend_aggregations(self):
+        scenario = (ROOT / "scenarios/seasonal.js").read_text(encoding="utf-8")
+        self.assertIn("corePhase ? ['p(95)<=1500'] : ['max>=0']", scenario)
+        self.assertIn("corePhase ? ['p(95)<=10000'] : ['max>=0']", scenario)
+        self.assertRegex(scenario, r"settings\.adr0006LargeSaleAmendment\s*\? \['max>=0'\] : \['p\(95\)<1500'\]")
+        self.assertIn("thresholds[`http_reqs{endpoint_class:${endpointClass}}`] = ['count>=0']", scenario)
+        self.assertIn("'p(95)', 'count'", scenario)
+
     def test_constant_arrival_scenarios_use_canonical_k6_option_casing(self):
         scenario_dir = ROOT / "scenarios"
         bad_key = re.compile(r"(?:^|[{\s])(preAllocatedVus|maxVus|timeunit|time_unit|gracefulstop|graceful_stop|starttime|start_time|maxduration|max_duration)\s*:")

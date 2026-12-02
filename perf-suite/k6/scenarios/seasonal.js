@@ -151,8 +151,9 @@ function largeSaleLatencyThresholds() {
   plan.segments.forEach((segment) => {
     const largeSaleTags = largeSaleMetricTags(segment);
     const corePhase = ['baseline', 'margin', 'recovery'].includes(segment.phase);
-    thresholds[`acceptance_latency{${largeSaleTags}}`] = corePhase ? ['p(95)<=1500'] : ['count>=0'];
-    thresholds[`confirmation_latency{${largeSaleTags}}`] = corePhase ? ['p(95)<=10000'] : ['count>=0'];
+    // Materialize overload duration submetrics with a supported Trend aggregation.
+    thresholds[`acceptance_latency{${largeSaleTags}}`] = corePhase ? ['p(95)<=1500'] : ['max>=0'];
+    thresholds[`confirmation_latency{${largeSaleTags}}`] = corePhase ? ['p(95)<=10000'] : ['max>=0'];
   });
   return thresholds;
 }
@@ -164,7 +165,7 @@ function phaseThresholds() {
     // The scorecard checks the two confirmation clocks for each basket size
     // when ADR 0006 applies. A pooled sale threshold would mix those budgets.
     thresholds[`submit_duration{phase:${phase},voucher_type:sale}`] = settings.adr0006LargeSaleAmendment
-      ? ['count>=0'] : ['p(95)<1500'];
+      ? ['max>=0'] : ['p(95)<1500'];
     thresholds[`submit_duration{phase:${phase},voucher_type:transfer}`] = ['p(95)<1500'];
     thresholds[`submit_duration{phase:${phase},voucher_type:purchase_receipt}`] = ['p(95)<1500'];
     thresholds[`submit_duration{phase:${phase},voucher_type:purchase_invoice}`] = ['p(95)<1500'];
