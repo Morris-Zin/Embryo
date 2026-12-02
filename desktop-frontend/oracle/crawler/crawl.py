@@ -13,6 +13,7 @@ from artifacts import Corpus
 from behavior import SHORTCUTS, action_name, delta, identity, route_example, safe_action
 from discovery import Target, plan
 from disposable import EDIT, RESOURCE, SAVE_RPC, disposable_uom, fixture_document, permits_save
+from fixture_probes import observe_disposable_fixtures, record_dialog_state
 from transport import Credentials, CrawlError, Desk
 
 
@@ -98,6 +99,7 @@ def priority(candidate, corpus, archetype, last_action=False):
     kind = element["kind"]
     tier = {
         "filter": 0, "sort": 0, "paging": 0, "field": 0, "grid-action": 0, "tree-node": 0,
+        "kanban-card": 0,
         "menu": 1, "menu-item": 1, "button": 1, "section": 1,
         "shortcut": 2, "list-row": 3, "breadcrumb": 3, "sidebar": 3, "link": 4,
     }.get(kind, 2)
@@ -238,6 +240,10 @@ def main():
     parser.add_argument("--actions-per-route", type=int, default=10, choices=range(1, 61))
     parser.add_argument("--headed", action="store_true")
     parser.add_argument("--exercise-write", action="store_true", help="Save and clean up a disabled disposable UOM")
+    parser.add_argument("--exercise-fixtures", action="store_true",
+                        help="Probe disposable Kanban/grid/keyboard/dialog behaviour and clean it up")
+    parser.add_argument("--fixtures-only", action="store_true",
+                        help="Skip the route expansion crawl; requires --exercise-fixtures")
     parser.add_argument("--diagnostics", action="store_true", help="Print redacted navigation diagnostics")
     parser.add_argument("--retry-unavailable", nargs="+", choices=(
         "list", "form", "report", "tree", "kanban", "calendar", "dashboard", "print", "query-report",
@@ -248,6 +254,8 @@ def main():
     args = parser.parse_args()
     if args.revisit_route and not args.retry_unavailable:
         parser.error("--revisit-route requires --retry-unavailable")
+    if args.fixtures_only and not args.exercise_fixtures:
+        parser.error("--fixtures-only requires --exercise-fixtures")
     try:
         # Playwright debug traffic may include authentication headers.
         for key in ("DEBUG", "PWDEBUG"):
@@ -258,12 +266,15 @@ def main():
             page.goto("/app", wait_until="domcontentloaded", timeout=25000)
             page.wait_for_function("Boolean(window.frappe?.set_route && window.frappe?.get_route?.())", timeout=25000)
             corpus = Corpus.read(ROOT) if args.retry_unavailable else Corpus()
-            sample, targets = plan(
-                oracle, args.sample_size, args.related_per_doctype,
-                sample=corpus.sample if args.retry_unavailable and corpus.sample else None,
-            )
-            corpus.sample = list(sample)
-            print("Sample: " + ", ".join(sample), flush=True)
+            if args.fixtures_only:
+                sample, targets = [], []
+            else:
+                sample, targets = plan(
+                    oracle, args.sample_size, args.related_per_doctype,
+                    sample=corpus.sample if args.retry_unavailable and corpus.sample else None,
+                )
+                corpus.sample = list(sample)
+                print("Sample: " + ", ".join(sample), flush=True)
             stable_pages = {target.route for target in targets if target.stable_route}
             if args.retry_unavailable:
                 targets = [target for target in targets if target.route in args.revisit_route or (
@@ -290,6 +301,7 @@ def main():
                     print("  blocked RPCs: " + ", ".join(sorted(oracle.blocked)), flush=True)
                 if state:
                     corpus.shortcuts[target.archetype].update(inspect_shortcuts(state))
+                    record_dialog_state(target, state, corpus)
                     source, result = runner_route(state, stable_pages)
                     if source and result:
                         corpus.add_scenario(target, result, source=source)
@@ -299,11 +311,14 @@ def main():
             print("Blocked RPCs: " + ", ".join(sorted(oracle.blocked)), flush=True)
             shortcuts = set().union(*corpus.shortcuts.values())
             print("Shortcut registrations: " + ", ".join(sorted(shortcuts)), flush=True)
-            if sum(outcome == "observed" for outcome in corpus.visits["list"].values()) < 6:
+            if not args.fixtures_only and sum(outcome == "observed" for outcome in corpus.visits["list"].values()) < 6:
                 raise CrawlError("Fewer than six DocType lists rendered. Corpus left untouched.")
             corpus.write(ROOT)
             if args.exercise_write:
                 observe_disposable_save(oracle, corpus)
+                corpus.write(ROOT)
+            if args.exercise_fixtures:
+                observe_disposable_fixtures(oracle, corpus, Error, navigate, observe)
                 corpus.write(ROOT)
             print(f"Wrote {len(corpus.entries)} corpus entries and {len(corpus.scenarios)} scenarios.", flush=True)
     except CrawlError as error:

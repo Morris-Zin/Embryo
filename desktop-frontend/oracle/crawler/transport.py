@@ -31,9 +31,12 @@ READ_METHODS = frozenset("""
     frappe.desk.doctype.kanban_board.kanban_board.get_kanban_board
     frappe.desk.doctype.kanban_board.kanban_board.get_kanban_boards
     frappe.desk.doctype.kanban_board.kanban_board.get_cards
+    frappe.desk.doctype.kanban_board.kanban_board.get_kanban_board_data
+    frappe.desk.doctype.kanban_board.kanban_board.get_kanban_column_page
     frappe.desk.form.load.getdoctype
     frappe.desk.form.load.getdoc
     frappe.desk.form.load.get_docinfo
+    frappe.desk.form.load.get_user_info_for_viewers
     frappe.desk.form.utils.get_link_options
     frappe.desk.form.utils.get_next
     frappe.desk.form.utils.get_pdf_link

@@ -25,7 +25,7 @@ The default sample is the top 30 non-single, non-child DocTypes ranked using liv
 
 Use `--retry-unavailable form print` to fill coverage gaps for selected archetypes on the same bench. The crawler preserves the existing observations and skips routes already marked observed.
 
-The default crawl is read-only. A UI deny-list and same-origin request allowlist constrain clicks and their RPCs. Desk assets load normally, while app and API requests are paced and explicit HTTP 429 responses trigger bounded retries. `--exercise-write` adds a Save probe on one disabled UOM with a unique `e2e-crawler-` name. It checks the outgoing Save payload, verifies the edit by REST readback, and verifies deletion during cleanup. Unknown RPCs remain blocked.
+The default crawl is read-only. A UI deny-list and same-origin request allowlist constrain clicks and their RPCs. Desk assets load normally, while app and API requests are paced and explicit HTTP 429 responses trigger bounded retries. `--exercise-write` adds a Save probe on one disabled UOM with a unique `e2e-crawler-` name. `--exercise-fixtures` adds disposable Kanban-board and child-grid probes: it creates only prefixed ToDo/Kanban Board fixtures, records card selection/opening, the unconfirmed bulk-delete dialog, row expand/edit/add/delete, scoped Saves, keyboard-help and Escape behaviour, verifies each write by REST readback, and deletes every fixture. `--fixtures-only` runs just those probes for a checkpointed first pass. Unknown RPCs remain blocked.
 
 Automatic query-report runs require a date span of at most 31 days. The crawler can still inspect the report controls when a default report query is blocked.
 

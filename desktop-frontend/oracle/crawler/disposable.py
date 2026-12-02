@@ -1,7 +1,8 @@
-"""Single-document write probe for a disabled UOM created by this process."""
+"""Scoped disposable-document write probes created and removed by this process."""
 
 from contextlib import contextmanager
 import re
+from urllib.parse import quote
 from uuid import uuid4
 
 from transport import CrawlError
@@ -13,6 +14,14 @@ PREFIX = "e2e-crawler-"
 MARKER = "Desk crawler disposable fixture"
 EDIT = "Desk crawler disposable edit"
 SYNC_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z")
+KANBAN_DOCTYPE = "Kanban Board"
+KANBAN_RESOURCE = "/api/resource/" + quote(KANBAN_DOCTYPE, safe="")
+TODO_RESOURCE = "/api/resource/ToDo"
+CONTROLLED_COLUMNS = {"Open", "Closed", "Open Edited", "e2e-crawler-row"}
+CHILD_ROW_KEYS = {
+    "name", "doctype", "parent", "parentfield", "parenttype", "docstatus", "idx",
+    "column_name", "status", "indicator", "order", "creation", "modified", "modified_by", "owner", "__unsaved",
+}
 
 
 def permits_save(name, baseline, method, path, query, body):
@@ -37,6 +46,70 @@ def permits_save(name, baseline, method, path, query, body):
     )
 
 
+def _valid_child_row(row, parent, baseline_columns):
+    if not isinstance(row, dict) or not set(row) <= CHILD_ROW_KEYS:
+        return False
+    fixed = {
+        "doctype": "Kanban Board Column", "parent": parent, "parentfield": "columns",
+        "parenttype": KANBAN_DOCTYPE, "docstatus": 0,
+    }
+    if any(row.get(key) != value for key, value in fixed.items()):
+        return False
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", str(row.get("name", ""))):
+        return False
+    if type(row.get("idx")) is not int or not 1 <= row["idx"] <= 6:
+        return False
+    if row.get("status", "Active") not in {"Active", "Archived"}:
+        return False
+    indicators = {"Blue", "Cyan", "Gray", "Green", "Light Blue", "Orange", "Pink", "Purple", "Red", "Yellow"}
+    if row.get("indicator", "Gray") not in indicators:
+        return False
+    if not re.fullmatch(r"[A-Za-z0-9_,.\[\]\" -]{0,200}", str(row.get("order", ""))):
+        return False
+    allowed_columns = set(baseline_columns) | CONTROLLED_COLUMNS
+    return row.get("column_name") in allowed_columns
+
+
+def permits_kanban_save(name, baseline, method, path, query, body):
+    """Permit only child-column edits on one owned Kanban Board fixture."""
+    if not re.fullmatch(PREFIX + r"(?:kanban|grid)-[0-9a-f]{32}", name):
+        return False
+    if method != "POST" or path != SAVE_RPC or query or not isinstance(body, dict):
+        return False
+    if set(body) != {"action", "doc"} or body["action"] != "Save":
+        return False
+    doc = body["doc"]
+    if not isinstance(doc, dict):
+        return False
+    fixed = {
+        "name": name, "doctype": KANBAN_DOCTYPE, "kanban_board_name": name,
+        "reference_doctype": "ToDo", "field_name": "status", "docstatus": 0,
+    }
+    if any(doc.get(key) != value for key, value in fixed.items()):
+        return False
+    baseline_columns = {row.get("column_name") for row in baseline.get("columns", [])
+                        if isinstance(row, dict)}
+    for key, value in doc.items():
+        if key == "columns":
+            if not isinstance(value, list) or len(value) > 6:
+                return False
+            if not all(_valid_child_row(row, name, baseline_columns) for row in value):
+                return False
+        elif key in fixed:
+            continue
+        elif (key == "__unsaved" and value in (0, 1)) or (
+                key == "__last_sync_on" and isinstance(value, str) and SYNC_TIME.fullmatch(value)):
+            continue
+        elif key.startswith("__") or key not in baseline or baseline[key] != value:
+            return False
+    return True
+
+
+def resource_path(doctype, name=None):
+    path = "/api/resource/" + quote(doctype, safe="")
+    return path + ("/" + quote(name, safe="") if name else "")
+
+
 def fixture_document(oracle, method, path, **options):
     response = oracle.pacer.run(lambda: oracle.context.request.fetch(
         path, method=method, max_redirects=0, timeout=15000, **options,
@@ -58,14 +131,26 @@ def owned(doc, name):
             and doc.get("enabled") == 0 and doc.get("docstatus") == 0)
 
 
-def remove_fixture(oracle, path, name, headers):
+def owned_todo(doc, token):
+    text = doc.get("description") or ""
+    return (token in text and len(text) <= 180 and doc.get("docstatus") == 0
+            and doc.get("status") in {"Open", "Closed"})
+
+
+def owned_kanban_board(doc, name):
+    return (doc.get("name") == name == doc.get("kanban_board_name")
+            and doc.get("reference_doctype") == "ToDo" and doc.get("field_name") == "status"
+            and doc.get("docstatus") == 0)
+
+
+def remove_owned_document(oracle, path, headers, owned_current):
     # A response can be lost after the server commits. Check ownership again
     # before a retry and require an absent record even after a successful call.
     for _ in range(2):
         current = fixture_document(oracle, "GET", path)
         if current is None:
             return
-        if not owned(current, name):
+        if not owned_current(current):
             raise CrawlError("Disposable cleanup refused an identity mismatch")
         try:
             fixture_document(oracle, "DELETE", path, headers=headers)
@@ -73,6 +158,10 @@ def remove_fixture(oracle, path, name, headers):
             pass
     if fixture_document(oracle, "GET", path) is not None:
         raise CrawlError("Disposable cleanup readback still found the document")
+
+
+def remove_fixture(oracle, path, name, headers):
+    remove_owned_document(oracle, path, headers, lambda current: owned(current, name))
 
 
 @contextmanager
@@ -92,3 +181,47 @@ def disposable_uom(oracle):
         yield name, doc
     finally:
         remove_fixture(oracle, path, name, headers)
+
+
+@contextmanager
+def disposable_kanban(oracle, *, grid=False):
+    token = uuid4().hex
+    kind = "grid" if grid else "kanban"
+    board_name = PREFIX + kind + "-" + token
+    card_token = PREFIX + "card-" + token
+    board_path = KANBAN_RESOURCE + "/" + quote(board_name, safe="")
+    csrf = oracle.page.evaluate("window.frappe.csrf_token")
+    if not csrf or fixture_document(oracle, "GET", board_path) is not None:
+        raise CrawlError("Could not establish a unique disposable Kanban Board")
+    headers = {"X-Frappe-CSRF-Token": csrf}
+    cards = []
+    board = None
+    try:
+        if not grid:
+            for status in ("Open", "Closed"):
+                title = card_token + "-" + status.lower()
+                card = fixture_document(oracle, "POST", TODO_RESOURCE, headers=headers, data={
+                    "description": title, "status": status, "priority": "Medium",
+                })
+                if not owned_todo(card, card_token):
+                    raise CrawlError("Bench did not preserve a disposable ToDo identity")
+                cards.append(card)
+        board = fixture_document(oracle, "POST", KANBAN_RESOURCE, headers=headers, data={
+            "kanban_board_name": board_name, "reference_doctype": "ToDo", "field_name": "status",
+            "private": 0, "use_kanban_v2": 1,
+            "columns": [{"column_name": "Open"}, {"column_name": "Closed"}],
+        })
+        if not owned_kanban_board(board, board_name):
+            raise CrawlError("Bench did not preserve the disposable Kanban Board identity")
+        yield {"board_name": board_name, "board": board, "cards": cards, "headers": headers}
+    finally:
+        if board is not None:
+            remove_owned_document(
+                oracle, board_path, headers, lambda current: owned_kanban_board(current, board_name),
+            )
+        for card in reversed(cards):
+            name = card.get("name", "")
+            remove_owned_document(
+                oracle, TODO_RESOURCE + "/" + quote(name, safe=""), headers,
+                lambda current, token=card_token: owned_todo(current, token),
+            )

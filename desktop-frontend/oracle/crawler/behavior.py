@@ -17,9 +17,22 @@ LABELS = {
     "list view", "load more", "menu", "more", "next", "next page", "previous",
     "previous page", "refresh", "report view", "reset filters", "select fields", "month",
     "show filters", "sort", "sort by", "today", "toggle dropdown", "view", "view list", "week",
+    "add row", "reload",
 }
-SHORTCUTS = {"escape": "Escape", "ctrl+k": "Control+k", "ctrl+g": "Control+g"}
+SHORTCUTS = {
+    "escape": "Escape", "ctrl+k": "Control+k", "ctrl+g": "Control+g",
+    "shift+/": "Shift+/", "ctrl+up": "Control+ArrowUp", "ctrl+down": "Control+ArrowDown",
+}
 FEEDBACK_LABELS = LABELS | {"saved", "keyboard shortcuts", "search", "global search"}
+DIALOG_BUTTON_LABELS = LABELS | {"save", "yes", "no", "cancel", "confirm", "update", "add"}
+FIXTURE_NAME = re.compile(r"e2e-crawler-(?:[0-9a-f-]{8,}|row)\b")
+SAFE_MESSAGES = tuple(re.compile(pattern, re.I) for pattern in (
+    r"saved", r"filters saved", r"no rows selected",
+    r"no editable fields available for bulk edit\.",
+    r"are you sure you want to delete all \d+ rows\?",
+    r"delete \d+ items? permanently\?",
+    r"press alt key to trigger additional shortcuts in menu and sidebar",
+))
 STATUS_LABELS = {"draft", "submitted", "cancelled", "not saved", "enabled", "disabled",
                  "active", "inactive", "open", "closed", "paid", "unpaid", "overdue"}
 FIELD_IDENTIFIER = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -30,6 +43,24 @@ CONTROL_TYPES = frozenset("""
     Phone|Rating|Read Only|Section Break|Select|Signature|Small Text|Tab Break|Table|
     Table MultiSelect|Text|Text Editor|Time
 """.strip().replace("\n", "").replace("|    ", "|").split("|"))
+
+
+def public_text(text):
+    normalized = re.sub(r"\s+", " ", text or "").strip()
+    normalized = FIXTURE_NAME.sub("{disposable}", normalized)
+    if normalized.casefold() in FEEDBACK_LABELS or any(pattern.fullmatch(normalized) for pattern in SAFE_MESSAGES):
+        return normalized
+    return "{message}"
+
+
+def dialog_title(text):
+    normalized = re.sub(r"\s+", " ", text or "").strip()
+    normalized = FIXTURE_NAME.sub("{disposable}", normalized)
+    if normalized.casefold() in FEEDBACK_LABELS | {"confirm", "configure columns", "move to"}:
+        return normalized
+    if re.fullmatch(r"(?:New|Edit) [A-Z][A-Za-z0-9 ]{1,50}", normalized):
+        return normalized
+    return "{dialog}"
 
 
 def safe_action(element):
@@ -50,6 +81,8 @@ def safe_action(element):
         return "click"
     if kind in {"grid-action", "tree-node"}:
         return "click" if element["expandable"] else None
+    if kind == "kanban-card":
+        return "click"
     if kind == "menu" and not element["modal"]:
         return "click"
     if label in LABELS or kind == "sort" or (kind == "paging" and label in {"20", "100", "500"}):
@@ -112,7 +145,7 @@ def action_name(element, action):
         return slug(label).replace("-", "_")
     return {
         "grid-action": "expand_row", "list-row": "open_row", "tree-node": "toggle_node",
-        "breadcrumb": "navigate", "sidebar": "navigate", "link": "navigate", "sort": "toggle_sort",
+        "kanban-card": "open_card", "breadcrumb": "navigate", "sidebar": "navigate", "link": "navigate", "sort": "toggle_sort",
         "paging": "page_size", "menu": "open_menu", "section": "toggle_section",
     }.get(element["kind"], "click")
 
@@ -122,17 +155,24 @@ def delta(before, after):
         return sorted({value if value.casefold() in permitted else placeholder for value in values if value})
 
     def dialog(row):
-        return {
-            "title": row["title"] if row["title"].casefold() in FEEDBACK_LABELS else "{dialog}",
-            "fields": sorted([name, kind] for name, kind in row["fields"]
+        result = {
+            "title": dialog_title(row.get("title", "")),
+            "fields": sorted([name, kind] for name, kind in row.get("fields", [])
                              if isinstance(name, str) and FIELD_IDENTIFIER.fullmatch(name)
                              and kind in CONTROL_TYPES),
         }
+        if row.get("body"):
+            result["body"] = public_text(row["body"])
+        buttons = [button for button in row.get("buttons", [])
+                   if isinstance(button, str) and button.casefold() in DIALOG_BUTTON_LABELS]
+        if buttons:
+            result["buttons"] = buttons
+        return result
 
     return {
         "dom": {key: count - before["counts"].get(key, 0) for key, count in after["counts"].items()
                 if count != before["counts"].get(key, 0)},
-        "alerts": categories(after["alerts"], FEEDBACK_LABELS, "{message}"),
+        "alerts": sorted({public_text(value) for value in after["alerts"] if value}),
         "indicators_before": categories(before["indicators"], STATUS_LABELS, "{status}"),
         "indicators_after": categories(after["indicators"], STATUS_LABELS, "{status}"),
         "dialogs_opened": [dialog(row) for row in after["dialogFields"] if row not in before["dialogFields"]],

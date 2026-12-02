@@ -10,7 +10,7 @@ from artifacts import Corpus, entry_name
 from behavior import action_name, delta, identity, route_example, safe_action
 from crawl import action_candidates, probe, reached, runner_route
 from discovery import Target, plan
-from disposable import EDIT, PREFIX, SAVE_RPC, permits_save
+from disposable import EDIT, PREFIX, SAVE_RPC, permits_kanban_save, permits_save
 from transport import Desk, Pacer, request_allowed, request_arguments
 
 
@@ -60,6 +60,31 @@ class SafetyTests(unittest.TestCase):
                                           {**body, "doc": {**doc, **changes}}))
         for action in ("Submit", "Cancel", "Update", "Delete"):
             self.assertFalse(permits_save(name, {}, "POST", SAVE_RPC, {}, {**body, "action": action}))
+
+    def test_kanban_save_capability_is_limited_to_owned_child_columns(self):
+        name = PREFIX + "grid-" + "1" * 32
+        row = {"name": "row123", "doctype": "Kanban Board Column", "parent": name,
+               "parentfield": "columns", "parenttype": "Kanban Board", "docstatus": 0,
+               "idx": 1, "column_name": "Open", "status": "Active", "indicator": "Gray"}
+        baseline = {"name": name, "doctype": "Kanban Board", "kanban_board_name": name,
+                    "reference_doctype": "ToDo", "field_name": "status", "docstatus": 0,
+                    "private": 0, "use_kanban_v2": 1, "columns": [row]}
+        doc = {key: value for key, value in baseline.items() if key != "columns"}
+        doc["columns"] = [{**row, "column_name": "Open Edited"},
+                          {**row, "name": "newrow1", "idx": 2, "column_name": "e2e-crawler-row"}]
+        body = {"action": "Save", "doc": doc}
+        self.assertTrue(permits_kanban_save(name, baseline, "POST", SAVE_RPC, {}, body))
+        for column in ("", "status'); DROP TABLE", "Unexpected"):
+            changed = {**doc, "columns": [{**row, "column_name": column}]}
+            self.assertFalse(permits_kanban_save(name, baseline, "POST", SAVE_RPC, {},
+                                                 {**body, "doc": changed}), column)
+        for changes in ({"reference_doctype": "Item"}, {"field_name": "priority"},
+                        {"owner": "attacker"}, {"docstatus": 1}):
+            self.assertFalse(permits_kanban_save(name, baseline, "POST", SAVE_RPC, {},
+                                                 {**body, "doc": {**doc, **changes}}))
+        changed_row = {**row, "order": "1); malicious"}
+        self.assertFalse(permits_kanban_save(name, baseline, "POST", SAVE_RPC, {},
+                                             {**body, "doc": {**doc, "columns": [changed_row]}}))
 
     def test_deny_list_applies_even_to_elements_with_safe_roles(self):
         for label in ("Submit", "Cancel", "Save", "Delete", "Amend", "Email", "Send",
@@ -184,6 +209,24 @@ class PageTests(unittest.TestCase):
             "dom": {"dialogs": 1}, "dialogs_opened": [{"title": "{dialog}", "fields": [["customer", "Link"]]}],
             "alerts": ["{message}"], "indicators_before": ["Draft"], "indicators_after": ["Not Saved"],
         })
+
+    def test_dialog_and_alert_delta_preserves_standard_texts(self):
+        before = {"counts": {"dialogs": 0}, "dialogFields": [], "indicators": []}
+        after = {"counts": {"dialogs": 1}, "alerts": ["Saved"], "indicators": [],
+                 "dialogFields": [{"title": "Confirm", "body": "Are you sure you want to delete all 1 rows?",
+                                    "buttons": ["Cancel", "Yes"], "fields": []}]}
+        result = delta(before, after)
+        self.assertEqual(result["alerts"], ["Saved"])
+        self.assertEqual(result["dialogs_opened"], [{
+            "title": "Confirm", "fields": [], "body": "Are you sure you want to delete all 1 rows?",
+            "buttons": ["Cancel", "Yes"],
+        }])
+
+    def test_kanban_card_open_is_a_safe_read_only_probe(self):
+        card = element(kind="kanban-card", label="private card title", role="link")
+        self.assertEqual(safe_action(card), "click")
+        self.assertEqual(action_name(identity(card), "click"), "open_card")
+        self.assertIsNone(identity(card)["label"])
 
 
 class ArtifactTests(unittest.TestCase):

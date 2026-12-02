@@ -14,6 +14,7 @@
         "input:not([type=hidden])", "select", "textarea", "[contenteditable=true]",
         ".section-head.collapsible", gridOpen, ".grid-row-check",
         ".sort-selector .btn", ".list-row-head .list-row-col", ".filter-button", ".tree-link", ".node-parent",
+        ".kn-card-title",
     ].join(",");
     let sequence = 0;
     window.__deskCrawlerInspect = () => {
@@ -24,7 +25,8 @@
             const tag = element.tagName.toLowerCase();
             const editable = ["input", "textarea", "select"].includes(tag) || element.isContentEditable;
             let kind = field && editable ? "field" : tag === "a" ? "link" : "button";
-            if (element.closest("#navbar-breadcrumbs, .es-breadcrumbs")) kind = "breadcrumb";
+            if (element.matches(".kn-card-title")) kind = "kanban-card";
+            else if (element.closest("#navbar-breadcrumbs, .es-breadcrumbs")) kind = "breadcrumb";
             else if (kind !== "field" && element.closest("#desk-dock, .desk-sidebar, .layout-side-section")) kind = "sidebar";
             else if (element.matches(".list-row-container a[data-name], .list-row-container a[data-doctype]")) kind = "list-row";
             else if (element.closest(".grid-row") && !editable) kind = "grid-action";
@@ -62,13 +64,32 @@
         for (const group of keyboard?.get_shortcut_groups?.() || []) {
             for (const entry of group.shortcuts) shortcuts.add(entry.shortcut);
         }
+        const shortcutDetails = [];
+        for (const entry of keyboard?.standard_shortcuts || []) {
+            if (!entry?.shortcut) continue;
+            let enabled = true;
+            try {
+                enabled = entry.condition ? Boolean(entry.condition()) : true;
+            } catch (_error) {
+                enabled = false;
+            }
+            if (enabled) {
+                shortcuts.add(entry.shortcut);
+                shortcutDetails.push({
+                    keys: entry.shortcut,
+                    description: entry.description || "",
+                    scope: entry.page ? "page" : "global",
+                });
+            }
+        }
         const counts = Object.fromEntries(Object.entries({
             rows: ".list-row-container, .dt-row, .grid-row",
             controls,
             buttons: "button",
             menu_items: ".dropdown-menu a, [role=menuitem]",
             tree_nodes: ".tree-node",
-            kanban_columns: ".kanban-column",
+            kanban_columns: ".kanban-column, .kn-column",
+            kanban_cards: ".kanban-card, .kn-card",
             dialogs: ".modal.show, .modal.in, .modal[aria-modal=true]",
         }).map(([key, pattern]) => [key, select(document, pattern).length]));
         return {
@@ -88,7 +109,7 @@
                 report: ".report-wrapper, .frappe-report, .datatable, .report-view",
                 "query-report": ".query-report, .report-wrapper, .report-summary, .datatable",
                 print: ".print-preview, .print-format, .print-wrapper, .print-preview-wrapper, .preview-beta-wrapper, .print-preview-sidebar",
-                kanban: ".kanban-board, .kanban-column",
+                kanban: ".kanban-board, .kanban-column, .kanban-v2-container, .kn-board, .kn-column",
                 calendar: ".fc, .calendar",
                 dashboard: ".dashboard-view, .dashboard-charts",
                 tree: ".tree, .tree-node",
@@ -98,11 +119,14 @@
             counts,
             dialogFields: dialogs.map((dialog) => ({
                 title: dialog.querySelector(".modal-title")?.textContent?.trim() || "",
+                body: (dialog.querySelector(".modal-body")?.textContent || "").trim().replace(/\s+/g, " ").slice(0, 500),
+                buttons: select(dialog, ".modal-footer button, .modal-header button").map(label).filter(Boolean).slice(0, 8),
                 fields: select(dialog, controls).map((field) => [field.dataset.fieldname, field.dataset.fieldtype]),
             })),
             alerts: select(document, ".es-toast__message, .desk-alert, .alert-message, .toast, [role=alert]").map(label),
             indicators: select(document, ".page-head .indicator-pill, .page-head .indicator").map(label),
             shortcuts: [...shortcuts].map((keys) => ({keys})),
+            shortcutDetails,
         };
     };
 })();
