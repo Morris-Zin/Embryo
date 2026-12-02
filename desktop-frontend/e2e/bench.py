@@ -52,7 +52,8 @@ class BenchError(RuntimeError):
 
 
 def rate_limit_delay(error, attempt, *, login=False):
-    retry_after = error.headers.get("Retry-After") if error.headers else None
+    headers = getattr(error, "headers", None)
+    retry_after = headers.get("Retry-After") if headers else None
     if retry_after:
         try:
             return min(float(retry_after), 20.0)
@@ -96,7 +97,7 @@ class Bench:
         attempts = 8 if login else 12
         for attempt in range(attempts):
             try:
-                with self.session.open(Request(url, body, headers, method=method), timeout=15) as response:
+                with self.session.open(Request(url, body, headers, method=method), timeout=30) as response:
                     content = response.read().decode()
                 return content if raw else json.loads(content)
             except HTTPError as error:
@@ -114,6 +115,9 @@ class Bench:
                     reason = None
                 raise BenchError(method, path, error.code, reason) from None
             except (TimeoutError, URLError) as error:
+                if login and attempt + 1 < attempts:
+                    time.sleep(rate_limit_delay(error, attempt, login=True))
+                    continue
                 if method != "GET" or attempt >= 2:
                     raise
                 if isinstance(error, URLError) and not isinstance(error.reason, TimeoutError):
