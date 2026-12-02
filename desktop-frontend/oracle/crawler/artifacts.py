@@ -45,8 +45,10 @@ class Corpus:
         for path in root.glob("scenarios/oracle_*.json"):
             row = json.loads(path.read_text(encoding="utf-8"))
             opener = row["steps"][0]
-            if opener.get("route") == "/desk/stock/item":
+            if row["name"] == "oracle_app_item" or row["name"].startswith("oracle_app_item_sidebar_"):
                 opener["route"] = "/app/item"
+                if len(row["steps"]) == 2:
+                    row["steps"][-1]["route"] = "/app/item"
             corpus.scenarios[row["name"]] = row
         return corpus
 
@@ -72,6 +74,11 @@ class Corpus:
             return
         source = unquote(source or target.route)
         result = unquote(result)
+        if target.route == "/app/item":
+            # Both current drivers support the canonical Item list opener.
+            source = target.route
+            if element is None:
+                result = target.route
         steps = [{"action": "open_route", "route": source}]
         if element is not None:
             if element["kind"] != "sidebar" or element["label"] not in {"Selling", "Stock", "Buying", "Accounting"}:

@@ -203,7 +203,7 @@ class ArtifactTests(unittest.TestCase):
     def test_scenario_uses_runner_vocabulary_and_drops_private_routes(self):
         corpus = Corpus()
         item = Target("Item", "list", "/app/item", ("List", "Item", "List"))
-        corpus.add_scenario(item, "/app/item")
+        corpus.add_scenario(item, "/app/selling/item", source="/desk/selling/item")
         corpus.add_scenario(item, "/app/selling", {"kind": "sidebar", "label": "Selling"})
         corpus.add_scenario(item, "/app/item/{document}")
         recent = Target("Item", "form", "/app/item/{latest}", ("Form", "Item", "private"), False)
@@ -213,6 +213,9 @@ class ArtifactTests(unittest.TestCase):
             corpus.write(root)
             scenarios = runner.load_scenarios(root / "scenarios")
         self.assertCountEqual(scenarios, ["oracle_app_item", "oracle_app_item_sidebar_selling"])
+        self.assertEqual(scenarios["oracle_app_item"]["steps"], [
+            {"action": "open_route", "route": "/app/item"}, {"assert": "route_is", "route": "/app/item"},
+        ])
         self.assertEqual(scenarios["oracle_app_item_sidebar_selling"]["steps"][1],
                          {"action": "click_sidebar", "label": "Selling"})
 
