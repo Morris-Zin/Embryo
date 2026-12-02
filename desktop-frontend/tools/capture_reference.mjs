@@ -16,7 +16,7 @@ function arg(name, fallback = '') {
   return index >= 0 ? process.argv[index + 1] : fallback;
 }
 
-const baseUrl = arg('base-url', 'http://127.0.0.1:18086').replace(/\/$/, '');
+const baseUrl = arg('base-url', 'http://127.0.0.1:18087').replace(/\/$/, '');
 const outDir = path.resolve(arg('out', 'desktop-frontend/evidence/web-reference'));
 const routes = arg('routes', '/khitmee_sales,/khitmee_transfer').split(',').map((route) => route.trim()).filter(Boolean);
 const username = arg('username', process.env.ERPNEXT_USERNAME || 'Administrator');

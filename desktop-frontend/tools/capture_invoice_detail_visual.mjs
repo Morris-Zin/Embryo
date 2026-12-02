@@ -3,7 +3,7 @@
 import {createRequire} from 'node:module';import {spawn} from 'node:child_process';import fs from 'node:fs/promises';import path from 'node:path';import {existsSync} from 'node:fs';
 const require=createRequire(new URL('../../perf-suite/browser/package.json',import.meta.url));const {chromium}=require('@playwright/test');
 const arg=(n,f='')=>{const i=process.argv.indexOf('--'+n);return i>=0?process.argv[i+1]:f};
-const baseUrl=arg('base-url','http://127.0.0.1:18086').replace(/\/$/,''),username=arg('username','Administrator'),password=arg('password',process.env.ERPNEXT_PASSWORD||''),invoice=arg('invoice','ACC-SINV-2026-04937'),outDir=path.resolve(arg('out-dir','desktop-frontend/evidence/visual'));
+const baseUrl=arg('base-url','http://127.0.0.1:18087').replace(/\/$/,''),username=arg('username','Administrator'),password=arg('password',process.env.ERPNEXT_PASSWORD||''),invoice=arg('invoice','ACC-SINV-2026-04937'),outDir=path.resolve(arg('out-dir','desktop-frontend/evidence/visual'));
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));let id=1;const port=49441;
 async function rpc(method,params={}){const r=await fetch(`http://127.0.0.1:${port}/mcp`,{method:'POST',headers:{'content-type':'application/json',accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:id++,method,params})});const text=await r.text();const data=text.startsWith('data:')||text.startsWith('event:')?text.split('\n').filter(l=>l.startsWith('data:')).map(l=>l.slice(5).trim()).join('\n'):text;const parsed=JSON.parse(data);if(parsed.error)throw Error(JSON.stringify(parsed.error));return parsed.result}
 const structured=x=>x.structuredContent||(x.content?.find(y=>y.type==='text')?JSON.parse(x.content.find(y=>y.type==='text').text):x);

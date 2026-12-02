@@ -326,7 +326,7 @@ def main() -> int:
 	parser.add_argument("--out", required=True)
 	parser.add_argument(
 		"--base-url",
-		default=os.environ.get("KHITMEE_VERIFY_DESK_URL") or os.environ.get("KHITMEE_ERP_URL") or "http://127.0.0.1:18086",
+		default=os.environ.get("KHITMEE_VERIFY_DESK_URL") or os.environ.get("KHITMEE_ERP_URL") or "http://127.0.0.1:18087",
 	)
 	parser.add_argument("--browser", default=os.environ.get("KHITMEE_VERIFY_WEB_BROWSER", "msedge"))
 	parser.add_argument("--data-parity", action="store_true")

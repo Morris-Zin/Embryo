@@ -25,19 +25,19 @@ mod tests {
 
     #[test]
     fn login_form_validation_and_session_lifecycle() {
-        let mut form = LoginFormState::new("http://127.0.0.1:18086/");
+        let mut form = LoginFormState::new("http://127.0.0.1:18087/");
         assert!(form.validate().is_err());
 
         form.username = "Administrator".to_owned();
         form.password = "admin".to_owned();
         let (url, user) = form.validate().expect("valid credentials");
-        assert_eq!(url, "http://127.0.0.1:18086");
+        assert_eq!(url, "http://127.0.0.1:18087");
         assert_eq!(user, "Administrator");
 
         form.mark_authenticated(&SessionInfo {
             user: "Administrator".to_owned(),
             full_name: Some("System Admin".to_owned()),
-            base_url: "http://127.0.0.1:18086".to_owned(),
+            base_url: "http://127.0.0.1:18087".to_owned(),
             authenticated: true,
         });
         assert!(form.authenticated);
@@ -54,7 +54,7 @@ mod tests {
         let dir = std::env::temp_dir().join("khitmee_workspace_test_cfg");
         let path = dir.join("server_config.json");
         let cfg = RememberedServerConfig {
-            server_url: "http://127.0.0.1:18086".to_owned(),
+            server_url: "http://127.0.0.1:18087".to_owned(),
             last_username: "Administrator".to_owned(),
             remember_server: true,
             dark_mode: true,
@@ -64,13 +64,13 @@ mod tests {
         assert_eq!(loaded, cfg);
         assert!(loaded.dark_mode);
         let legacy: RememberedServerConfig = serde_json::from_str(
-            r#"{"server_url":"http://127.0.0.1:18086","last_username":"Administrator","remember_server":true}"#,
+            r#"{"server_url":"http://127.0.0.1:18087","last_username":"Administrator","remember_server":true}"#,
         )
         .expect("legacy config without dark_mode deserializes");
         assert!(!legacy.dark_mode);
 
         let controller = WorkspaceController::with_config_path("http://localhost:8000", path.clone());
-        assert_eq!(controller.login.server_url, "http://127.0.0.1:18086");
+        assert_eq!(controller.login.server_url, "http://127.0.0.1:18087");
         assert_eq!(controller.login.username, "Administrator");
         let _ = std::fs::remove_file(&path);
     }
@@ -81,7 +81,7 @@ mod tests {
         let path = std::env::temp_dir().join("khitmee_workspace_dark_mode_cfg.json");
         let _ = std::fs::remove_file(&path);
         let mut controller = WorkspaceController::with_config_path(
-            "http://127.0.0.1:18086",
+            "http://127.0.0.1:18087",
             path.clone(),
         );
         assert!(!controller.dark_mode());
@@ -90,7 +90,7 @@ mod tests {
         let loaded = load_remembered_server(&path).expect("load dark mode config");
         assert!(loaded.dark_mode);
         let controller = WorkspaceController::with_config_path(
-            "http://127.0.0.1:18086",
+            "http://127.0.0.1:18087",
             path.clone(),
         );
         assert!(controller.dark_mode());
@@ -100,7 +100,7 @@ mod tests {
     #[test]
     fn workspace_snapshot_and_navigation_targets_project_cleanly() {
         let mut controller = WorkspaceController::with_config_path(
-            "http://127.0.0.1:18086",
+            "http://127.0.0.1:18087",
             std::env::temp_dir().join("khitmee_nonexistent_cfg.json"),
         );
         let sidebar = parse_workspace_sidebar_items(&json!({
@@ -229,7 +229,7 @@ mod tests {
     #[test]
     fn awesomebar_keyboard_navigation_wraps_and_activates_target() {
         let mut controller = WorkspaceController::with_config_path(
-            "http://127.0.0.1:18086",
+            "http://127.0.0.1:18087",
             std::env::temp_dir().join("khitmee_nonexistent_cfg2.json"),
         );
         controller.workspace.set_sidebar_items(parse_workspace_sidebar_items(&json!({

@@ -4,7 +4,7 @@ The JSON scenarios drive live ERPNext Desk in Microsoft Edge and the Windows des
 
 ## Run
 
-Use a seeded test bench at `http://127.0.0.1:18086` and acquire the `khitmee-perf` lease when sharing the bench with other shards. The default credential file and desktop executable are in `E:/Khitmee-ERPNext/desktop-frontend/dist/Khitmee-Desktop-win64`. Use the packaged app or pass `--native-exe` for a newer build with Slint MCP enabled. The runner terminates only the process it starts.
+Use a seeded test bench at `http://127.0.0.1:18087` and acquire the `khitmee-perf` lease when sharing the bench with other shards. The default credential file and desktop executable are in `E:/Khitmee-ERPNext/desktop-frontend/dist/Khitmee-Desktop-win64`. Use the packaged app or pass `--native-exe` for a newer build with Slint MCP enabled. The runner terminates only the process it starts.
 
 ```powershell
 python -m pip install playwright pillow numpy scipy

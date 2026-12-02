@@ -6,7 +6,7 @@ use khitmee_erp::workspace::{
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-pub const DEFAULT_SERVER_URL: &str = "http://127.0.0.1:18086";
+pub const DEFAULT_SERVER_URL: &str = "http://127.0.0.1:18087";
 pub const AWESOMEBAR_MAX_RESULTS: usize = 99;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

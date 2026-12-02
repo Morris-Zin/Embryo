@@ -114,7 +114,7 @@ export component WorkspaceIcon inherits Rectangle {
 }
 
 export component FrappeLoginView inherits Rectangle {
-    in-out property <string> server-url: "http://127.0.0.1:18086";
+    in-out property <string> server-url: "http://127.0.0.1:18087";
     in-out property <string> username: "";
     in-out property <string> password: "";
     in-out property <bool> remember-server: true;
@@ -217,7 +217,7 @@ export component FrappeLoginView inherits Rectangle {
                 DSTextInput {
                     width: parent.width;
                     text <=> root.server-url;
-                    placeholder-text: "http://127.0.0.1:18086";
+                    placeholder-text: "http://127.0.0.1:18087";
                     accessible-name: "Server URL";
                     enabled: !root.busy;
                     edited(value) => { root.server-url-edited(value); }
