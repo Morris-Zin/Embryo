@@ -175,18 +175,14 @@ component LineRow inherits Rectangle {
     callback remove-line(string);
     callback increase-line(string);
     callback decrease-line(string);
-    callback quantity-edited(string, string);
+    // The web applies a typed quantity on commit, not on every keystroke. The
+    // page holds the typed text so a submit can commit it first.
+    callback quantity-typed(string, string);
+    callback commit-quantity();
     // A line action rebuilds the rows, so the page moves focus back to search.
     callback release-focus();
     height: 52px;
     columns := LineColumns { total: root.width; }
-
-    // The web applies a typed quantity on commit, not on every keystroke.
-    function commit-quantity() {
-        if (qty-input.text != root.line.qty-text) {
-            root.quantity-edited(root.line.item-code, qty-input.text);
-        }
-    }
 
     Rectangle {
         x: 0px;
@@ -240,9 +236,10 @@ component LineRow inherits Rectangle {
         height: 32px;
         text: root.line.qty-text;
         accessible-name: "Quantity of " + root.line.item-code;
+        edited(text) => { root.quantity-typed(root.line.item-code, text); }
         accepted(text) => {
-            root.commit-quantity();
             root.release-focus();
+            root.commit-quantity();
         }
         changed has-focus => {
             if (!self.has-focus) { root.commit-quantity(); }
@@ -341,6 +338,8 @@ export component CounterScreen inherits FocusScope {
     in-out property <string> customer-query: "";
     in-out property <string> outgoing-stock-entry: "";
     in-out property <string> print-format: "voucher";
+    // False while submission ignores the choice for this mode.
+    in property <bool> a4-available: true;
     in-out property <bool> search-open: false;
     in-out property <int> active-search-index: 0;
 
@@ -362,6 +361,12 @@ export component CounterScreen inherits FocusScope {
     callback line-quantity-edited(string, string);
     callback clear-lines();
     callback submit-print();
+
+    // Bump to submit from outside the page (F9 while the shell has focus).
+    in property <int> submit-request;
+    // A quantity typed into a line but not yet applied.
+    property <string> pending-quantity-code: "";
+    property <string> pending-quantity: "";
 
     // The customer list is drawn on the page, not in a popup window, so the
     // input keeps keyboard focus while the user types.
@@ -416,8 +421,36 @@ export component CounterScreen inherits FocusScope {
         root.customer-list-hovered = false;
     }
 
+    // Applies the typed quantity. False when it was not a positive number, which
+    // removes the line or restores it: the cashier must see that before posting.
+    function flush-quantity() -> bool {
+        if (root.pending-quantity-code == "") {
+            return true;
+        }
+        if (!root.pending-quantity.is-float() || root.pending-quantity.to-float() <= 0) {
+            root.apply-pending-quantity();
+            return false;
+        }
+        root.apply-pending-quantity();
+        return true;
+    }
+    function apply-pending-quantity() {
+        if (root.pending-quantity-code != "") {
+            root.line-quantity-edited(root.pending-quantity-code, root.pending-quantity);
+            root.pending-quantity-code = "";
+        }
+    }
+    function submit-voucher() {
+        if (root.flush-quantity()) {
+            root.submit-print();
+        }
+    }
+
     init => {
         item-search.focus-input();
+    }
+    changed submit-request => {
+        root.submit-voucher();
     }
     changed focus-search-request => {
         item-search.focus-input();
@@ -437,7 +470,7 @@ export component CounterScreen inherits FocusScope {
             item-search.focus-input();
             accept
         } else if (event.text == Key.F9) {
-            root.submit-print();
+            root.submit-voucher();
             accept
         } else if (root.search-open && root.search-results.length > 0 && event.text == Key.DownArrow) {
             root.active-search-index = root.active-search-index + 1 >= root.search-results.length ? 0 : root.active-search-index + 1;
@@ -641,7 +674,7 @@ export component CounterScreen inherits FocusScope {
                     root.print-format-selected("voucher");
                 }
             }
-            PrintRadio {
+            if root.a4-available: PrintRadio {
                 x: root.print-x + (root.print-stacked ? 0px : 144px);
                 y: root.print-y + 20px + (root.print-stacked ? 38px : 0px);
                 width: 104px;
@@ -721,6 +754,7 @@ export component CounterScreen inherits FocusScope {
                     text: "Clear";
                     variant: "secondary";
                     clicked => {
+                        root.pending-quantity-code = "";
                         root.clear-lines();
                         item-search.focus-input();
                     }
@@ -749,10 +783,23 @@ export component CounterScreen inherits FocusScope {
                         y: index * 52px;
                         width: parent.width;
                         line: line;
-                        remove-line(code) => { root.remove-line(code); }
-                        increase-line(code) => { root.increase-line(code); }
-                        decrease-line(code) => { root.decrease-line(code); }
-                        quantity-edited(code, value) => { root.line-quantity-edited(code, value); }
+                        remove-line(code) => {
+                            root.apply-pending-quantity();
+                            root.remove-line(code);
+                        }
+                        increase-line(code) => {
+                            root.apply-pending-quantity();
+                            root.increase-line(code);
+                        }
+                        decrease-line(code) => {
+                            root.apply-pending-quantity();
+                            root.decrease-line(code);
+                        }
+                        quantity-typed(code, value) => {
+                            root.pending-quantity-code = code;
+                            root.pending-quantity = value;
+                        }
+                        commit-quantity => { root.apply-pending-quantity(); }
                         release-focus => { item-search.focus-input(); }
                     }
                 }
@@ -897,7 +944,7 @@ export component CounterScreen inherits FocusScope {
             text: "Submit & Print   F9";
             accessible-name: "Submit & Print";
             enabled: root.voucher-lines.length > 0;
-            clicked => { root.submit-print(); }
+            clicked => { root.submit-voucher(); }
         }
     }
 }

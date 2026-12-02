@@ -416,6 +416,7 @@ export component AppWindow inherits Window {
     in-out property <string> counter-customer-query: "";
     in-out property <string> counter-outgoing-entry: "";
     property <int> counter-focus-request: 0;
+    property <int> counter-submit-request: 0;
     property <bool> counter-screen: root.current-screen <= 4;
     out property <bool> shell-visible: root.current-screen != 8 && !(root.counter-screen && root.counter-focus-mode);
     out property <length> content-left: !root.shell-visible || root.shell-sidebar-collapsed ? 0px : 260px;
@@ -455,7 +456,7 @@ export component AppWindow inherits Window {
         KeyBinding { keys: @keys(Control + B); activated => { root.shell-sidebar-collapsed = !root.shell-sidebar-collapsed; } }
         KeyBinding { keys: @keys(F11); activated => { if root.counter-screen { root.counter-focus-mode = !root.counter-focus-mode; } } }
         KeyBinding { keys: @keys(F2); activated => { if root.counter-screen { root.counter-focus-request += 1; } } }
-        KeyBinding { keys: @keys(F9); activated => { if root.current-screen == 0 || root.current-screen == 1 || root.current-screen == 4 { root.submit-print(); } } }
+        KeyBinding { keys: @keys(F9); activated => { if root.current-screen == 0 || root.current-screen == 1 || root.current-screen == 4 { root.counter-submit-request += 1; } } }
         KeyBinding { keys: @keys(Control + S); activated => { if root.current-screen == 6 { root.frappe-primary-action(); } } }
 
     if current-screen == 0 || current-screen == 4: CounterScreen {
@@ -473,6 +474,7 @@ export component AppWindow inherits Window {
         customer-filter-edited(text) => { root.customer-filter-text = text; root.customer-filter-edited(text); }
         payment-selected(value) => { root.payment-selected(value); }
         print-format-selected(value) => { root.print-format-selected(value); }
+        submit-request: root.counter-submit-request;
         focus-search-request: root.counter-focus-request;
         search-results: root.search-results;
         voucher-lines: root.voucher-lines;
@@ -505,6 +507,9 @@ export component AppWindow inherits Window {
         target-warehouse-index <=> root.counter-target-index;
         transfer-mode-index <=> root.counter-mode-index;
         outgoing-stock-entry <=> root.counter-outgoing-entry;
+        submit-request: root.counter-submit-request;
+        // main.rs always submits transfers as "voucher"; offer A4 once it passes the choice.
+        a4-available: false;
         target-warehouse-selected(value) => { root.target-warehouse-selected(value); }
         transfer-mode-selected(value) => { root.transfer-mode-selected(value); }
         outgoing-stock-entry-edited(text) => { root.outgoing-stock-entry-edited(text); }
