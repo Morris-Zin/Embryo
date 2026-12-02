@@ -384,6 +384,7 @@ impl ReportController {
     }
 
     pub(crate) fn begin_route_load(&mut self, name: String, builder: bool) {
+        self.builder_metadata = None;
         self.state = ReportViewState {
             report_name: name,
             report_type: if builder { "Report Builder" } else { "Query Report" }.into(),
@@ -396,6 +397,7 @@ impl ReportController {
 
     pub(crate) fn for_run(&self) -> Self {
         Self {
+            builder_metadata: self.builder_metadata.clone(),
             state: ReportViewState {
                 report_name: self.state.report_name.clone(),
                 report_type: self.state.report_type.clone(),

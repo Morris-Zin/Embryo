@@ -2527,7 +2527,7 @@ fn apply_frappe_form(
     let module = frappe_shell_for_doctype(boot.as_ref(), &doctype, metadata_module);
     app.set_frappe_module_title(frappe_sidebar_title(boot.as_ref(), &module).into());
     app.set_frappe_doctype_title(doctype.clone().into());
-    app.set_frappe_document_doctype(doctype.as_str().into());
+    app.set_frappe_document_doctype(doctype.into());
     app.set_frappe_document_title(title.clone().into());
     app.set_frappe_document_name(document_name.into());
     app.set_frappe_status_text(status.into());
