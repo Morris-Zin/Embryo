@@ -231,7 +231,7 @@ component FormHeaderAction inherits FocusScope {
     callback clicked();
 
     width: root.icon-only ? Theme.control-height-sm : min(140px, caption.preferred-width)
-        + (root.breadcrumb ? 0px : 20px);
+        + (root.breadcrumb ? 0px : 17px);
     height: Theme.control-height-sm;
     accessible-role: button;
     accessible-label: root.accessible-name;
@@ -417,19 +417,24 @@ export component FrappeFormView inherits Rectangle {
                     overflow: elide;
                 }
                 if root.dirty || root.status-text != "": Rectangle { width: Theme.spacing-1; }
-                if root.dirty || root.status-text != "": Badge {
-                    text: root.dirty ? "Not Saved" : root.status-text;
-                    show-dot: false;
-                    border-width: 0px;
-                    indicator: root.dirty || root.status-text == "Draft" || root.status-text == "Unpaid" ? "orange"
-                        : root.status-text == "Cancelled" || root.status-text == "Overdue" || root.status-text == "Return" ? "red"
-                        : root.status-text == "Paid" || root.status-text == "Completed" || root.status-text == "Active" ? "green"
-                        : "blue";
+                if root.dirty || root.status-text != "": Rectangle {
+                    width: status-badge.width;
+                    status-badge := Badge {
+                        y: (parent.height - self.height) / 2;
+                        text: root.dirty ? "Not Saved" : root.status-text;
+                        show-dot: false;
+                        border-width: 0px;
+                        indicator: root.dirty || root.status-text == "Draft" || root.status-text == "Unpaid" ? "orange"
+                            : root.status-text == "Cancelled" || root.status-text == "Overdue" || root.status-text == "Return" ? "red"
+                            : root.status-text == "Paid" || root.status-text == "Completed" || root.status-text == "Active" ? "green"
+                            : "blue";
+                    }
                 }
                 Rectangle { min-width: 0px; horizontal-stretch: 1; }
             }
             if root.document-name != "": FormHeaderAction {
                 label: "Duplicate";
+                width: 81px;
                 clicked => { root.action-selected("Duplicate"); }
             }
             FormHeaderAction {
