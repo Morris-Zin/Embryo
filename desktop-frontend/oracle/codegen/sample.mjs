@@ -96,7 +96,7 @@ export async function sample(page, element, evidence, id, state, provenance, fie
       })),
       surface,
       preview: {
-        text: input && !checkbox ? (input.selectedOptions?.[0]?.textContent ?? input.value ?? '') || text(input) : text(node) || text(label),
+        text: input && !checkbox ? (input.selectedOptions?.[0]?.textContent ?? input.value ?? '') || text(input) : text(label) || text(node),
         label: text(label), placeholder: input?.placeholder ?? input?.getAttribute?.('data-placeholder') ?? '',
         checked: input?.checked ?? false,
         readOnly: Boolean(input?.matches(':disabled, [readonly], .control-value, .like-disabled-input')),

@@ -104,6 +104,7 @@ def normalize_sample(raw: dict) -> dict:
         "label": normalize_box(raw["label"]), "inputOffset": geometry(raw["inputOffset"]),
         "labelOffset": geometry(raw.get("labelOffset")),
         "labelGap": number(raw["labelGap"]) if raw["labelGap"] is not None else None,
+        "required": bool(raw["preview"].get("required")),
         "icons": [geometry(icon) for icon in raw["icons"]],
         "surfaces": [color(paint) for paint in raw["surface"] if color(paint) != "#00000000"],
     }

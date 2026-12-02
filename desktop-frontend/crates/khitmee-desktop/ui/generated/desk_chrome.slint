@@ -11,6 +11,9 @@ export component DeskSurface inherits Rectangle {
     in property <string> text;
     in property <DeskAdjustment> adjustment: DeskTokens.adjust(kind, visual-state, dark);
     property <DeskStyle> appearance: DeskTokens.style(kind, visual-state, dark);
+    property <bool> leading-icon: (kind == "alert-toast" || kind == "form-sidebar-block") && appearance.icon-count > 0;
+    property <length> leading-text-x: leading-icon ? appearance.icon-x + appearance.icon-size + 8px : appearance.left;
+    property <length> trailing-icon-reserve: kind == "alert-toast" && appearance.icon-count > 1 ? appearance.icon-size + 10px : 0px;
     preferred-width: appearance.outer-width;
     preferred-height: appearance.outer-height;
     DeskPaint {
@@ -21,9 +24,9 @@ export component DeskSurface inherits Rectangle {
         opacity: appearance.opacity;
     }
     if root.text != "": Text {
-        x: max(0px, appearance.left + adjustment.left);
+        x: max(0px, root.leading-text-x + adjustment.left);
         y: max(0px, appearance.top + adjustment.top);
-        width: max(0px, parent.width - self.x - max(0px, appearance.right + adjustment.right));
+        width: max(0px, parent.width - self.x - max(0px, appearance.right + adjustment.right) - root.trailing-icon-reserve);
         height: max(0px, parent.height - max(0px, appearance.top + adjustment.top) -
             max(0px, appearance.bottom + adjustment.bottom));
         text: root.text;
@@ -37,6 +40,38 @@ export component DeskSurface inherits Rectangle {
         vertical-alignment: center;
         wrap: word-wrap;
         overflow: elide;
+    }
+    if root.kind == "alert-toast" && appearance.icon-count > 0: Image {
+        x: appearance.icon-x + adjustment.icon-x;
+        y: appearance.icon-y + adjustment.icon-y;
+        width: max(0px, appearance.icon-size + adjustment.icon-size);
+        height: self.width;
+        source: @image-url("../icons/circle-check.svg");
+        colorize: root.dark ? #57ab5a : #2da44e;
+    }
+    if root.kind == "alert-toast" && appearance.icon-count > 1: Image {
+        x: parent.width - appearance.right - max(0px, appearance.icon-size + adjustment.icon-size) + adjustment.icon-x;
+        y: appearance.top + 4px + adjustment.icon-y;
+        width: max(0px, appearance.icon-size + adjustment.icon-size);
+        height: self.width;
+        source: @image-url("../icons/x.svg");
+        colorize: appearance.ink;
+    }
+    if root.kind == "form-sidebar-block" && appearance.icon-count > 0: Image {
+        x: appearance.icon-x + adjustment.icon-x;
+        y: appearance.icon-y + adjustment.icon-y;
+        width: max(0px, appearance.icon-size + adjustment.icon-size);
+        height: self.width;
+        source: @image-url("../icons/user.svg");
+        colorize: appearance.ink;
+    }
+    if root.kind == "dropdown-menu" && appearance.icon-count > 0: Image {
+        x: appearance.icon-x + adjustment.icon-x;
+        y: appearance.icon-y + adjustment.icon-y;
+        width: max(0px, appearance.icon-size + adjustment.icon-size);
+        height: self.width;
+        source: @image-url("../icons/external-link.svg");
+        colorize: appearance.ink;
     }
     @children
 }
@@ -57,7 +92,7 @@ export component DeskButton inherits FocusScope {
         root.has-focus ? "focus" : hit.has-hover ? "hover" : "default";
     property <DeskStyle> appearance: DeskTokens.style(kind, state, dark);
     property <length> button-icon-size: max(0px, appearance.icon-size + adjustment.icon-size);
-    property <bool> has-leading-icon: kind == "primary-button" && appearance.icon-count > 0 && button-icon-size > 0px;
+    property <bool> has-leading-icon: (kind == "primary-button" || kind == "secondary-button") && appearance.icon-count > 0 && button-icon-size > 0px;
     preferred-width: max(appearance.outer-width, caption.preferred-width + appearance.left + appearance.right);
     preferred-height: size == "sm" ? min(28px, appearance.inner-height) : appearance.inner-height;
     accessible-role: button;
@@ -82,7 +117,7 @@ export component DeskButton inherits FocusScope {
         y: (appearance.icon-count > 0 ? appearance.icon-y : (parent.height - root.button-icon-size) / 2) + adjustment.icon-y;
         width: root.button-icon-size;
         height: root.button-icon-size;
-        source: @image-url("../icons/plus.svg");
+        source: kind == "secondary-button" ? @image-url("../icons/chevron-left.svg") : @image-url("../icons/plus.svg");
         colorize: appearance.ink;
     }
     caption := Text {
