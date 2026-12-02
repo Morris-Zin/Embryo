@@ -293,15 +293,19 @@ class NativeDriver:
         self.input(re.escape({"description": "Description"}[field]), value, body=True)
 
     def click_action(self, action_name):
+        if action_name == "Delete comment":
+            for label in ("Comment actions", "Delete comment", "Yes"):
+                self.click(self.find(label, "Button"))
+            return
         labels = {
-            "Save": "Save document", "Remove tag": "Remove tag",
-            "Delete comment": "Delete comment", "Remove assignment": "Remove Administrator",
+            "Save": "Save document", "Remove tag": "Remove tag e2e-test",
+            "Remove assignment": "Remove Administrator",
         }
         self.click(self.find(labels[action_name], "Button"))
 
     def add_tag(self, tag):
-        self.click(self.find("Add Tag|Tags", "Button"))
-        self.input("Add Tag|Tag", tag)
+        self.click(self.find("Add Tags", "Button"))
+        self.input("Tag", tag)
         self.press("Enter")
 
     def add_comment(self, text):
@@ -309,9 +313,9 @@ class NativeDriver:
         self.press("Enter")
 
     def assign_to(self, user):
-        self.click(self.find("Assign|Assign To", "Button"))
-        self.input("Assign User|Assign To", user)
-        self.click(self.find("Assign|Add", "Button"))
+        self.click(self.find("Assign To", "Button"))
+        self.input("Assign User", user)
+        self.click(self.find("Add", "Button"))
 
     def back(self):
         self.click(self.find("Back", "Button"))
@@ -345,14 +349,8 @@ class NativeDriver:
 
     @staticmethod
     def form_title(tree):
-        back = next((element for element in tree if label(element) == "Back to list"), None)
-        if back is None:
-            return ""
-        origin = back["absolutePosition"]
         header = next((element for element in tree
-                       if element.get("accessibleRole") == "Text"
-                       and element["absolutePosition"]["x"] == origin["x"] + 40
-                       and element["absolutePosition"]["y"] == origin["y"] - 4), None)
+                       if "document-title" in element_types(element)), None)
         return label(header) if header else ""
 
     @staticmethod
@@ -387,16 +385,9 @@ class NativeDriver:
 
     def header(self, path):
         self.screenshot(path)
-        tree = self.tree()
-        back = next(element for element in tree if label(element) == "Back to list")
-        origin = back["absolutePosition"]
-        x, y = origin["x"] - 12, origin["y"] - 12
-        header = next((element for element in tree
-                       if element["absolutePosition"] == {"x": x, "y": y}
-                       and element["size"]["height"] == 56 and element["size"]["width"] >= 300), None)
-        if header is None:
-            raise ActionError("No visible native form header bounds")
-        return (x, y, x + header["size"]["width"], y + 56)
+        header = self.find("Form header")
+        point, size = header["absolutePosition"], header["size"]
+        return (point["x"], point["y"], point["x"] + size["width"], point["y"] + size["height"])
 
     def header_geometry(self):
         labels = {"Not Saved", "Previous document", "Next document"}
