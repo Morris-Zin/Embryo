@@ -57,6 +57,8 @@ pub struct WorkspaceLink {
     pub description: String,
     pub onboard: bool,
     pub is_query_report: bool,
+    #[serde(default)]
+    pub report_filters: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1031,6 +1033,9 @@ pub fn parse_workspace_page(page_name: &str, payload: &Value) -> WorkspacePage {
                                 description: json_str(entry, "description"),
                                 onboard: json_bool(entry, "onboard", false),
                                 is_query_report: json_bool(entry, "is_query_report", false),
+                                report_filters: entry.get("report_filters").or_else(|| entry.get("filters"))
+                                    .map(|value| value.as_str().map(str::to_owned).unwrap_or_else(|| value.to_string()))
+                                    .unwrap_or_default(),
                             })
                         })
                         .collect()

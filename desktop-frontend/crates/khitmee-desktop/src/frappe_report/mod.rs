@@ -419,6 +419,15 @@ impl ReportController {
         client: &ErpClient,
         report_name: &str,
     ) -> Result<(), String> {
+        self.open_query_report_with_filters(client, report_name, &Map::new())
+    }
+
+    pub fn open_query_report_with_filters(
+        &mut self,
+        client: &ErpClient,
+        report_name: &str,
+        route_filters: &Map<String, Value>,
+    ) -> Result<(), String> {
         self.state.is_loading = true;
         self.state.error_message = None;
         self.state.status_message = None;
@@ -441,6 +450,7 @@ impl ReportController {
             apply_report_filter_overrides(&mut self.state.filters, &overrides);
         }
 
+        apply_report_filter_overrides(&mut self.state.filters, route_filters);
         let missing = self.missing_mandatory_filters();
         if !missing.is_empty() {
             self.state.is_loading = false;

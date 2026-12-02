@@ -123,7 +123,7 @@ impl FrappeWriteController {
         self.state.quick_entry.busy = true;
         let result = client
             .save_new_doc(&self.state.quick_entry.draft_doc)
-            .map_err(|err| err.to_string());
+            .map_err(|err| khitmee_erp::friendly_message(err.as_ref()));
         self.state.quick_entry.busy = false;
         match result {
             Ok(saved) => {
@@ -396,14 +396,14 @@ impl FrappeWriteController {
                     doctype: doctype.clone(),
                     name: docname.clone(),
                 })
-                .map_err(|err| err.to_string()),
+                .map_err(|err| khitmee_erp::friendly_message(err.as_ref())),
             ConfirmActionKind::Cancel => client
                 .cancel_document(&doctype, &docname)
                 .map(|_| ConfirmedActionOutcome::Cancelled {
                     doctype: doctype.clone(),
                     name: docname.clone(),
                 })
-                .map_err(|err| err.to_string()),
+                .map_err(|err| khitmee_erp::friendly_message(err.as_ref())),
             ConfirmActionKind::Amend => {
                 let source = current_doc.ok_or_else(|| {
                     "Current document is required to create an amendment".to_owned()

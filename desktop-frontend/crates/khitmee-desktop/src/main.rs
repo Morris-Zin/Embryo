@@ -325,13 +325,27 @@ fn main() -> Result<(), slint::PlatformError> {
             eprintln!("khitmee-desktop: {error}");
             std::process::exit(2);
         });
-    let primary_instance = match crate::app_state::acquire_single_instance(launch_args.route.as_deref())
-        .map_err(|error| slint::PlatformError::Other(format!("Khitmee instance unavailable: {error}")))?
-    {
-        crate::app_state::InstanceAcquisition::Primary(primary) => primary,
-        crate::app_state::InstanceAcquisition::Secondary => return Ok(()),
+    // Automated runs (Slint MCP E2E/verifier probes, or an explicit opt-out) must not hand their
+    // launch to the owner's running window, nor read/overwrite the owner's persisted state.
+    let automation_instance = env::var_os("SLINT_MCP_PORT").is_some()
+        || env::var_os("KHITMEE_ALLOW_MULTIPLE_INSTANCES").is_some();
+    let primary_instance = if automation_instance {
+        None
+    } else {
+        match crate::app_state::acquire_single_instance(launch_args.route.as_deref())
+            .map_err(|error| slint::PlatformError::Other(format!("Khitmee instance unavailable: {error}")))?
+        {
+            crate::app_state::InstanceAcquisition::Primary(primary) => Some(primary),
+            crate::app_state::InstanceAcquisition::Secondary => return Ok(()),
+        }
     };
-    let desktop_state_path = crate::app_state::default_state_path();
+    let desktop_state_path = match env::var_os("KHITMEE_STATE_DIR") {
+        Some(dir) => std::path::PathBuf::from(dir).join("desktop-state.json"),
+        None if automation_instance => env::temp_dir()
+            .join(format!("khitmee-automation-{}", std::process::id()))
+            .join("desktop-state.json"),
+        None => crate::app_state::default_state_path(),
+    };
     let persisted_state = crate::app_state::load_state(&desktop_state_path).ok();
     let desktop_state = persisted_state.clone().unwrap_or_default();
     let show_initial_settings = launch_args.route.as_deref() == Some(SETTINGS_ROUTE);
@@ -460,6 +474,9 @@ fn main() -> Result<(), slint::PlatformError> {
         frappe_filter: String::new(),
         frappe_filters: HashMap::new(),
         frappe_filter_signature: String::new(),
+        frappe_list_preferences_doctype: String::new(),
+        frappe_list_saved_filters: None,
+        frappe_list_route_filters: None,
         frappe_sort_field: String::new(),
         frappe_sort_ascending: false,
         frappe_active_tab: 0,
@@ -487,6 +504,34 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     let app = AppWindow::new()?;
+    {
+        use slint::winit_030::{
+            winit::event::{ElementState, MouseButton, WindowEvent},
+            EventResult, WinitWindowAccessor,
+        };
+
+        let app_handle = app.as_weak();
+        app.window().on_winit_window_event(move |_, event| {
+            let WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button,
+                ..
+            } = event
+            else {
+                return EventResult::Propagate;
+            };
+            let Some(app) = app_handle.upgrade().filter(|app| app.get_shell_visible()) else {
+                return EventResult::Propagate;
+            };
+            match button {
+                MouseButton::Back => app.invoke_shell_navigate_back(),
+                MouseButton::Forward => app.invoke_shell_navigate_forward(),
+                _ => return EventResult::Propagate,
+            }
+            EventResult::PreventDefault
+        });
+    }
+    crate::runtime::services::alerts::install(&app);
     app.set_shell_sidebar_collapsed(desktop_state.sidebar_collapsed);
     app.window().set_size(PhysicalSize::new(
         desktop_state.window.width,
@@ -547,9 +592,11 @@ fn main() -> Result<(), slint::PlatformError> {
             desk: desk.clone(),
         });
     });
-    primary_instance.start_listener(move |forwarded_path| {
-        let _ = slint::invoke_from_event_loop(move || handle_forwarded_route(forwarded_path));
-    });
+    if let Some(primary_instance) = primary_instance {
+        primary_instance.start_listener(move |forwarded_path| {
+            let _ = slint::invoke_from_event_loop(move || handle_forwarded_route(forwarded_path));
+        });
+    }
     if initial_screen == 2 {
         let mut state_ref = state.borrow_mut();
         refresh_invoice_rows(&app, &mut state_ref);
@@ -1251,11 +1298,6 @@ fn main() -> Result<(), slint::PlatformError> {
                     state.frappe_doctypes.push(target);
                     state.frappe_active_doctype = state.frappe_doctypes.len() - 1;
                 }
-                state.frappe_filter.clear();
-                state.frappe_filters.clear();
-                state.frappe_sort_field.clear();
-                state.frappe_sort_ascending = false;
-                state.frappe_limit = 20;
                 let mut desk_ref = desk.borrow_mut();
                 navigate_frappe_browser(&app, &mut state, &mut desk_ref);
             }
@@ -1269,7 +1311,8 @@ fn main() -> Result<(), slint::PlatformError> {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             state.frappe_filter = text.to_string();
-            state.frappe_limit = 20;
+            state.frappe_limit = state.frappe_page_size;
+            app.set_frappe_list_scroll_y(0.0);
             refresh_frappe_list(&app, &mut state);
         }
     });
@@ -1280,14 +1323,11 @@ fn main() -> Result<(), slint::PlatformError> {
         move |key, text| {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
-            if text.is_empty() {
-                state.frappe_filters.remove(key.as_str());
-            } else {
-                state
-                    .frappe_filters
-                    .insert(key.to_string(), text.to_string());
-            }
-            state.frappe_limit = 20;
+            // An empty edit explicitly clears the matching saved filter.
+            state.frappe_filters.insert(key.to_string(), text.to_string());
+            state.frappe_limit = state.frappe_page_size;
+            app.set_frappe_list_scroll_y(0.0);
+            frappe_core::list::save_list_preferences(&app, &mut state, true);
             refresh_frappe_list(&app, &mut state);
         }
     });
@@ -1310,6 +1350,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 state.frappe_sort_field = fieldname;
                 state.frappe_sort_ascending = true;
             }
+            frappe_core::list::save_list_preferences(&app, &mut state, false);
+            app.set_frappe_list_scroll_y(0.0);
             refresh_frappe_list(&app, &mut state);
         }
     });
@@ -1430,7 +1472,7 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             let app = app.unwrap();
             if app.get_frappe_show_primary_action() {
-                save_frappe_form(&app, &mut state.borrow_mut(), &desk.borrow());
+                save_frappe_form(&app, &mut state.borrow_mut(), &mut desk.borrow_mut());
             }
         }
     });
@@ -1466,6 +1508,8 @@ fn main() -> Result<(), slint::PlatformError> {
             let size = size.max(20) as usize;
             state.frappe_page_size = size;
             state.frappe_limit = size;
+            frappe_core::list::save_list_preferences(&app, &mut state, false);
+            app.set_frappe_list_scroll_y(0.0);
             refresh_frappe_list(&app, &mut state);
         }
     });

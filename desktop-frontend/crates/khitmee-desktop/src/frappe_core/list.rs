@@ -1079,13 +1079,12 @@ pub(super) struct ListRequest {
     doctype: String,
     route_filters: Option<Vec<serde_json::Value>>,
     filters: HashMap<String, String>,
-    limit: usize,
-    sort_field: String,
-    sort_ascending: bool,
+    preferences: Option<ListPreferences>,
 }
 
 #[derive(PartialEq)]
 struct LoadedList {
+    preferences: ListPreferences,
     definition: ListDefinition,
     list_js: FrappeListJsConfig,
     keys: Vec<serde_json::Value>,
@@ -1130,6 +1129,127 @@ enum BrowserData {
     Tree(super::tree::LoadedTree),
 }
 
+#[derive(Clone, PartialEq)]
+struct ListPreferences {
+    saved_filters: Option<Vec<serde_json::Value>>,
+    sort_field: String,
+    sort_ascending: bool,
+    page_size: usize,
+    limit: usize,
+}
+
+impl ListPreferences {
+    fn restore(
+        client: &ErpClient,
+        doctype: &str,
+        metadata: &serde_json::Value,
+        meta: &serde_json::Value,
+    ) -> Self {
+        let user_settings = client.get_user_settings(doctype).ok()
+            .map(serde_json::Value::Object)
+            .or_else(|| frappe_user_settings(metadata));
+        let settings = user_settings.as_ref().and_then(|settings| settings.get("List"));
+        let page_size = settings.and_then(|list| list["page_length"].as_u64())
+            .filter(|size| (20..=500).contains(size))
+            .unwrap_or(20) as usize;
+        Self {
+            saved_filters: settings.and_then(|list| list["filters"].as_array()).cloned(),
+            sort_field: settings.and_then(|list| list["sort_by"].as_str())
+                .or_else(|| meta["sort_field"].as_str())
+                .filter(|field| !field.is_empty())
+                .unwrap_or("creation").to_owned(),
+            sort_ascending: settings.and_then(|list| list["sort_order"].as_str())
+                .or_else(|| meta["sort_order"].as_str())
+                .is_some_and(|order| order.eq_ignore_ascii_case("asc")),
+            page_size,
+            limit: page_size,
+        }
+    }
+
+    fn apply(&self, state: &mut PilotState, doctype: &str) {
+        state.frappe_list_preferences_doctype = doctype.to_owned();
+        state.frappe_list_saved_filters.clone_from(&self.saved_filters);
+        state.frappe_sort_field.clone_from(&self.sort_field);
+        state.frappe_sort_ascending = self.sort_ascending;
+        state.frappe_page_size = self.page_size;
+        state.frappe_limit = self.limit;
+    }
+}
+
+pub(crate) fn save_list_preferences(app: &AppWindow, state: &mut PilotState, update_filters: bool) {
+    let doctype = active_frappe_doctype(state).to_owned();
+    if state.frappe_list_preferences_doctype != doctype || app.get_current_screen() != 5 {
+        return;
+    }
+    let filters = if update_filters && state.frappe_list_route_filters.is_none() {
+        state.frappe_metadata.get(&doctype).and_then(|metadata| {
+            let meta = frappe_root_meta(metadata, &doctype)?;
+            let list_js = frappe_parse_list_js(&meta);
+            Some(list_query_filters(
+                &doctype,
+                &meta,
+                &list_js,
+                state.frappe_list_saved_filters.as_ref(),
+                &state.frappe_filters,
+            ).0)
+        })
+    } else {
+        None
+    };
+    let Some(client) = live_erp_client(state) else { return };
+    let result = client.get_user_settings(&doctype).and_then(|mut settings| {
+        let mut list = settings.remove("List").and_then(|value| value.as_object().cloned())
+            .unwrap_or_default();
+        list.insert("sort_by".into(), serde_json::json!(state.frappe_sort_field));
+        list.insert("sort_order".into(), serde_json::json!(if state.frappe_sort_ascending { "asc" } else { "desc" }));
+        list.insert("page_length".into(), serde_json::json!(state.frappe_page_size));
+        if let Some(filters) = &filters {
+            list.insert("filters".into(), serde_json::json!(filters));
+        }
+        client.save_user_settings(&doctype, &serde_json::Map::from_iter([
+            ("List".to_owned(), serde_json::Value::Object(list)),
+        ]))
+    });
+    if let Err(error) = result {
+        app.set_status_text(format!("Could not save {doctype} list preferences: {error}").into());
+    } else {
+        // Saved changes supersede cached pages loaded from the shared defaults.
+        state.desk_loads.list_pages.clear();
+        if filters.is_some() {
+            state.frappe_list_saved_filters = filters;
+        }
+    }
+}
+
+fn list_query_filters(
+    doctype: &str,
+    meta: &serde_json::Value,
+    list_js: &FrappeListJsConfig,
+    defaults: Option<&Vec<serde_json::Value>>,
+    edits: &HashMap<String, String>,
+) -> (Vec<serde_json::Value>, usize) {
+    let mut filters = defaults
+        .cloned().unwrap_or_else(|| list_js.filters.iter()
+            .map(|(field, operator, value)| serde_json::json!([doctype, field, operator, value]))
+            .collect());
+    filters.retain(|row| {
+        row[0].as_str() != Some(doctype)
+            || !row[1].as_str().is_some_and(|key| edits.contains_key(key))
+    });
+    let base_count = filters.len();
+    for (key, _, kind) in frappe_filter_definition(meta) {
+        let Some(value) = edits.get(&key).map(|value| value.trim()).filter(|value| !value.is_empty()) else {
+            continue;
+        };
+        if kind == "Check" {
+            filters.push(serde_json::json!([doctype, key, "=", if value == "1" { 1 } else { 0 }]));
+        } else {
+            filters.push(serde_json::json!([doctype, key, "like", format!("%{value}%")]));
+        }
+    }
+    (filters, base_count)
+}
+
 pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     let doctype = active_frappe_doctype(state).to_owned();
     let screen = app.get_current_screen();
@@ -1144,7 +1264,7 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         app.set_frappe_tree_title(format!("{doctype} Tree").into());
     }
     app.set_frappe_list_error_message("".into());
-    app.set_frappe_tree_loading(true);
+    app.set_frappe_tree_loading(screen == 7);
     app.set_frappe_tree_error_message("".into());
     let Some(client) = state.erp_client.clone() else {
         show_browser_error(app, "ERP login failed while loading list data.");
@@ -1156,13 +1276,25 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     let expanded = state.frappe_tree_expanded.clone();
     let request = ListRequest {
         doctype: doctype.clone(),
-        route_filters: state.desk_loads.list_route_filters.clone(),
+        route_filters: state.frappe_list_route_filters.clone(),
         filters: state.frappe_filters.clone(),
-        limit: state.frappe_limit,
-        sort_field: state.frappe_sort_field.clone(),
-        sort_ascending: state.frappe_sort_ascending,
+        preferences: (state.frappe_list_preferences_doctype == doctype).then(|| ListPreferences {
+            saved_filters: state.frappe_list_saved_filters.clone(),
+            sort_field: state.frappe_sort_field.clone(),
+            sort_ascending: state.frappe_sort_ascending,
+            page_size: state.frappe_page_size,
+            limit: state.frappe_limit,
+        }),
     };
-    let cached = (screen == 5).then(|| state.desk_loads.list_pages.iter().find(|page| page.request == request)).flatten()
+    let cached = (screen == 5).then(|| state.desk_loads.list_pages.iter().rev().find(|entry| {
+        entry.request.doctype == request.doctype
+            && entry.request.route_filters == request.route_filters
+            && entry.request.filters == request.filters
+            && match &request.preferences {
+                Some(preferences) => preferences == &entry.page.preferences,
+                None => entry.request.preferences.is_none(),
+            }
+    })).flatten()
         .map(|page| (page.page.clone(), page.loaded));
     let mut shown = None;
     if let Some((page, loaded)) = cached {
@@ -1172,6 +1304,7 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                 apply_frappe_list(app, state, &doctype, &meta, boot.as_ref(), page.clone());
             }
             state.desk_loads.rendered_list = Some(request.clone());
+            restore_list_scroll(app, state);
             app.set_frappe_list_loading(false);
             if loaded.elapsed() < std::time::Duration::from_secs(10) {
                 state.desk_loads.list.bump();
@@ -1208,6 +1341,9 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         },
         move |app, state, desk, result: Result<_, String>| match result {
             Ok((metadata, meta, boot, sprites, data, stale_metadata)) => {
+                if stale_metadata {
+                    super::route_cache::revalidate_metadata(app, state, doctype.clone(), metadata.clone());
+                }
                 state.frappe_metadata.insert(doctype.clone(), metadata);
                 if state.frappe_boot.is_none() {
                     state.frappe_boot = boot;
@@ -1236,6 +1372,7 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                                 page
                             }
                         };
+                        restore_list_scroll(app, state);
                         state.desk_loads.rendered_list = Some(request.clone());
                         let pages = &mut state.desk_loads.list_pages;
                         pages.retain(|item| item.request != request);
@@ -1252,6 +1389,12 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
             Err(error) => show_browser_error(app, &error),
         },
     );
+}
+
+fn restore_list_scroll(app: &AppWindow, state: &mut PilotState) {
+    if let Some(scroll_y) = state.desk_loads.list_scroll_to_restore.take() {
+        app.set_frappe_list_scroll_y(scroll_y as f32);
+    }
 }
 
 fn show_browser_error(app: &AppWindow, error: &str) {
@@ -1339,76 +1482,25 @@ fn load_frappe_list(
             query_fieldnames.push(options.to_owned());
         }
     }
-    let user_settings_for_filters = frappe_user_settings(&metadata_payload);
-    let saved_user_filters = user_settings_for_filters
-        .as_ref()
-        .and_then(|settings| settings.get("List"))
-        .and_then(|settings| settings.get("filters"))
-        .and_then(|filters| filters.as_array())
-        .cloned();
-    let mut query_filters = if let Some(filters) = &request.route_filters {
-        filters.clone()
-    } else if let Some(filters) = saved_user_filters.as_ref().filter(|filters| !filters.is_empty()) {
-        filters.clone()
-    } else if saved_user_filters.is_some() {
-        Vec::new()
-    } else {
-        list_js
-            .filters
-            .iter()
-            .map(|(field, operator, value)| serde_json::json!([doctype, field, operator, value]))
-            .collect::<Vec<_>>()
-    };
-    let base_filter_count = query_filters.len();
-    let check_filter_fields = frappe_filter_definition(&meta)
-        .into_iter()
-        .filter(|(_, _, fieldtype)| fieldtype == "Check")
-        .map(|(fieldname, _, _)| fieldname)
-        .collect::<std::collections::HashSet<_>>();
-    for (field, value) in &request.filters {
-        if !value.trim().is_empty() {
-            if check_filter_fields.contains(field) {
-                query_filters.push(serde_json::json!([doctype, field, "=", if value == "1" { 1 } else { 0 }]));
-            } else {
-                query_filters.push(serde_json::json!([doctype, field, "like", format!("%{}%", value.trim())]));
-            }
-        }
-    }
-    let query_filters = serde_json::Value::Array(query_filters);
+    let preferences = request.preferences.clone().unwrap_or_else(|| {
+        ListPreferences::restore(client, doctype, metadata_payload, meta)
+    });
+    let (filters, base_filter_count) = list_query_filters(
+        doctype,
+        meta,
+        &list_js,
+        request.route_filters.as_ref().or(preferences.saved_filters.as_ref()),
+        &request.filters,
+    );
+    let query_filters = serde_json::Value::Array(filters);
+    let order = if preferences.sort_ascending { "asc" } else { "desc" };
     let payload = client.document_list_raw(
         &doctype,
         &query_fieldnames,
         query_filters.clone(),
         0,
-        request.limit,
-        &if request.sort_field.is_empty() {
-            let user_settings = frappe_user_settings(&metadata_payload);
-            let user_list_settings = user_settings
-                .as_ref()
-                .and_then(|settings| settings.get("List"));
-            let sort_field = user_list_settings
-                .and_then(|settings| settings.get("sort_by"))
-                .and_then(|value| value.as_str())
-                .or_else(|| meta.get("sort_field").and_then(|value| value.as_str()))
-                .unwrap_or("creation");
-            let sort_order = user_list_settings
-                .and_then(|settings| settings.get("sort_order"))
-                .and_then(|value| value.as_str())
-                .or_else(|| meta.get("sort_order").and_then(|value| value.as_str()))
-                .unwrap_or("desc")
-                .to_ascii_lowercase();
-            format!("{} {}", sort_field, if sort_order == "asc" { "asc" } else { "desc" })
-        } else {
-            format!(
-                "{} {}",
-                request.sort_field,
-                if request.sort_ascending {
-                    "asc"
-                } else {
-                    "desc"
-                }
-            )
-        },
+        preferences.limit,
+        &format!("{} {order}", preferences.sort_field),
     ).map_err(|error| format!("List query failed: {error}"))?;
     let keys = payload
         .get("keys")
@@ -1502,7 +1594,7 @@ fn load_frappe_list(
     }
     // Desk requests a count separately. A short first page already establishes
     // the count without another request.
-    let total_count = if request.limit <= 1000 && values.len() < request.limit {
+    let total_count = if preferences.limit <= 1000 && values.len() < preferences.limit {
         Some(values.len() as i64)
     } else {
         client.document_count_raw(doctype, query_filters).ok()
@@ -1512,7 +1604,7 @@ fn load_frappe_list(
     } else {
         values.clear();
     }
-    Ok(LoadedList { definition, list_js, keys, values, link_titles, base_filter_count, total_count })
+    Ok(LoadedList { preferences, definition, list_js, keys, values, link_titles, base_filter_count, total_count })
 }
 
 fn apply_browser_chrome(
@@ -1581,6 +1673,7 @@ fn apply_frappe_list(
     boot: Option<&serde_json::Value>,
     list: std::sync::Arc<LoadedList>,
 ) {
+    list.preferences.apply(state, doctype);
     let LoadedList { definition, values, base_filter_count, total_count, .. } = list.as_ref();
     state.frappe_list_fields = definition.iter().map(|(name, ..)| name.clone()).collect();
     let columns = definition
@@ -1601,7 +1694,6 @@ fn apply_frappe_list(
     let mut filter_y = 62.0;
     let mut filter_bottom: f32 = 84.0;
     let filter_definition = frappe_filter_definition(&meta);
-    let standard_filter_count = filter_definition.len();
     let filter_fields = filter_definition
         .iter()
         .map(|(key, label, fieldtype)| {

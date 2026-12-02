@@ -51,6 +51,7 @@ pub struct WorkspaceLinkCardGroupViewModel {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceLinkEntryViewModel {
+    pub report_filters: String,
     pub group_index: i32,
     pub row_index: i32,
     pub label: String,
@@ -510,9 +511,13 @@ impl WorkspaceController {
 
     /// Applies hook or Global Search results only to the request that owns the view.
     pub fn finish_awesomebar_results(&mut self, revision: u64, results: Vec<AwesomebarResult>) {
-        if self.awesomebar.open && self.awesomebar.revision == revision {
+        if self.is_current_awesomebar_request(revision) {
             self.awesomebar.set_remote_results(results);
         }
+    }
+
+    pub fn is_current_awesomebar_request(&self, revision: u64) -> bool {
+        self.awesomebar.open && self.awesomebar.revision == revision
     }
 
     pub fn move_awesomebar_selection(&mut self, delta: i32) {
@@ -660,6 +665,7 @@ impl WorkspaceController {
                 });
                 for (row_idx, link) in card.links.iter().enumerate() {
                     links.push(WorkspaceLinkEntryViewModel {
+                        report_filters: link.report_filters.clone(),
                         group_index: group_idx as i32,
                         row_index: row_idx as i32,
                         label: link.label.clone(),
