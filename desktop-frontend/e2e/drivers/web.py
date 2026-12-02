@@ -39,7 +39,7 @@ class WebDriver:
                 try:
                     response = session.request.post("/api/method/login", form={
                         "usr": credentials.user, "pwd": credentials.password,
-                    }, timeout=15000)
+                    }, timeout=30000)
                 except Exception as error:
                     raise ActionError(f"Desk login request failed ({type(error).__name__})") from None
                 if response.status != 429:
@@ -256,6 +256,11 @@ class WebDriver:
         elif action_name in {"Duplicate", "Delete", "Print", "Reload", "Email", "Copy to Clipboard"}:
             if self.route() != f"/app/item/{self.fixture['document']}":
                 raise ActionError("Document actions require the disposable Item")
+            if action_name == "Print":
+                icon = self.page.locator('.page-head:visible :is(button, a)[title="Print"]:visible').first
+                if icon.count():
+                    icon.click()
+                    return
             self.click_control("Document actions")
             menu = self.page.locator(".page-head:visible .menu-btn-group .dropdown-menu:visible")
             menu.get_by_text(re.compile("^" + re.escape(action_name) + r"(?:\s|$)")).last.click()

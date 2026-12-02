@@ -80,9 +80,10 @@ class Bench:
         url = self.url + path + ("?" + urlencode(query) if query else "")
         # The perf nginx pool rejects concurrent general requests before
         # forwarding them. Retry explicit 429 responses only.
+        timeout = 30 if path == "/api/method/login" else 15
         for attempt in range(12):
             try:
-                with self.session.open(Request(url, body, headers, method=method), timeout=15) as response:
+                with self.session.open(Request(url, body, headers, method=method), timeout=timeout) as response:
                     content = response.read().decode()
                 return content if raw else json.loads(content)
             except HTTPError as error:

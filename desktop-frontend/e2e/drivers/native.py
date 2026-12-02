@@ -120,7 +120,7 @@ class NativeDriver:
         for attempt in range(3):
             try:
                 self.launch(screen, document, doctype)
-                if not until(self.desk_ready, timeout=15):
+                if not until(self.desk_ready, timeout=25):
                     raise SetupError("Native Desk did not become visible after sign-in")
                 return
             except SetupError as error:
@@ -312,6 +312,9 @@ class NativeDriver:
         return any(element.get("accessibleLabel") == label for element in self.tree())
 
     def click_control(self, label):
+        if label == "Close Email":
+            self.click(self.find("Close", "Button"))
+            return
         self.click(self.find(re.escape(label)))
 
     def select_field(self, field, label, value):
