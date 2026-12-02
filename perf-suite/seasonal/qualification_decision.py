@@ -241,7 +241,8 @@ def acceptance_config_ok(k6_config):
             problems.append('steady acceptance schedule must contain exactly 6000 or 7500 vouchers')
         if k6_config.get('export_enabled') is not True:
             problems.append('steady acceptance requires a cold full-year export')
-        if k6_config.get('background_sale_min_lines') != 0:
+        cutoff = k6_config.get('background_sale_min_lines')
+        if type(cutoff) is not int or cutoff != 0:
             problems.append('steady acceptance requires synchronous voucher posting')
         if k6_config.get('preauthenticated_actors') is not False:
             problems.append('steady acceptance requires evidence of independent client sessions')
@@ -366,12 +367,20 @@ def decide(
     if not oracle_ok:
         evidence_problems.append(oracle_problem)
     steady_voucher_ok = None
+    steady_posting_mode_ok = None
     if steady:
         steady_voucher_ok, voucher_problem = steady_voucher_evidence_ok(
             verification, k6_config, run_id, steady_rate if steady_rate is not None else k6_config.get('steady_target_rate'),
         )
         if not steady_voucher_ok:
             evidence_problems.append(voucher_problem)
+        posting_mode = candidate.get('posting_mode')
+        steady_posting_mode_ok = isinstance(posting_mode, dict) and all(
+            type(posting_mode.get(key)) is int and posting_mode[key] == 0
+            for key in ('background_sale_min_lines', 'khitmee_background_sales')
+        )
+        if not steady_posting_mode_ok:
+            evidence_problems.append('steady qualification requires verified synchronous posting on the deployed site')
     if csv_parity_ok is False:
         evidence_problems.append(csv_problem)
     if guest_resource_problem:
@@ -471,6 +480,7 @@ def decide(
         'guest_attestation_ok': guest_attestation_ok,
         'oracle_evidence_ok': oracle_ok,
         'steady_voucher_reconciliation_ok': steady_voucher_ok,
+        'steady_deployed_posting_mode_ok': steady_posting_mode_ok,
         'cold_export_parity_ok': csv_parity_ok,
         'guest_resources': guest_resources,
         'load_generator_ok': load_generator_ok,

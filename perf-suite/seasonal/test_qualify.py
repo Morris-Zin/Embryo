@@ -1044,6 +1044,29 @@ class QualifyEntryPointTests(unittest.TestCase):
                 missing = {key: value for key, value in config.items() if key != field}
                 self.assertEqual(module.acceptance_config_ok(missing), (False, [reason]))
 
+    def test_steady_decision_requires_deployed_synchronous_posting_receipt(self):
+        module = self.decision_module()
+        with tempfile.TemporaryDirectory() as td:
+            self.write_decision_artifact(td)
+            path = Path(td) / "candidate-deployment.json"
+            deployment = json.loads(path.read_text())
+            for mode, accepted in (
+                (None, False),
+                ({"background_sale_min_lines": 0, "khitmee_background_sales": 1}, False),
+                ({"background_sale_min_lines": 100, "khitmee_background_sales": 0}, False),
+                ({"background_sale_min_lines": 0, "khitmee_background_sales": False}, False),
+                ({"background_sale_min_lines": 0, "khitmee_background_sales": 0}, True),
+            ):
+                with self.subTest(mode=mode):
+                    path.write_text(json.dumps({**deployment, "posting_mode": mode}))
+                    result = module.decide(td, 0, "run-1", "acceptance", steady_rate=100)
+                    self.assertIs(result["steady_deployed_posting_mode_ok"], accepted)
+                    self.assertEqual(
+                        "steady qualification requires verified synchronous posting on the deployed site"
+                        in result["qualification_evidence_problems"],
+                        not accepted,
+                    )
+
     def test_steady_guest_resources_cover_entire_window_and_check_counter_deltas(self):
         import guest_resources
 
