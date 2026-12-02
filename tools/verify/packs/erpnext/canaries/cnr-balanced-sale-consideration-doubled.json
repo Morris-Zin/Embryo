@@ -1,0 +1,6 @@
+{
+  "case_id": "cnr-balanced-sale-consideration-doubled",
+  "description": "Sale postings double receivables and income while preserving journal balance and the correct profit report.",
+  "law_ids": ["erpnext.constant_cost_profit_reference"],
+  "world": "erpnext.model.doubles_sale_consideration"
+}
