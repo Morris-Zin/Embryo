@@ -102,7 +102,10 @@ impl ErpClient {
         if let Some(token) = self.csrf_token() {
             request = request.header("X-Frappe-CSRF-Token", token);
         }
-        let response = request.send()?;
+        Self::decode_method_response(request.send()?)
+    }
+
+    fn decode_method_response(response: reqwest::blocking::Response) -> ErpResult<Value> {
         let status = response.status();
         let body = response
             .json::<Value>()
@@ -338,11 +341,11 @@ impl ErpClient {
     }
 
     pub fn save_document(&self, doc: &Value) -> ErpResult<Value> {
-        self.post_method("frappe.client.save", &json!({ "doc": doc.to_string() }))
+        self.savedocs(doc, "Save")
     }
 
     pub fn submit_document(&self, doc: &Value) -> ErpResult<Value> {
-        self.post_method("frappe.client.submit", &json!({ "doc": doc.to_string() }))
+        self.savedocs(doc, "Submit")
     }
 
     pub fn cancel_document(&self, doctype: &str, name: &str) -> ErpResult<Value> {

@@ -504,6 +504,21 @@ pub fn build_multipart_upload_body(
 }
 
 impl ErpClient {
+    fn post_form_method(
+        &self,
+        endpoint: &str,
+        args: &[(&str, &str)],
+    ) -> WriteResult<Value> {
+        let mut request = self
+            .http_client()
+            .post(format!("{}/api/method/{endpoint}", self.base_url()))
+            .form(args);
+        if let Some(token) = self.csrf_token() {
+            request = request.header("X-Frappe-CSRF-Token", token);
+        }
+        Self::decode_method_response(request.send()?)
+    }
+
     pub fn load_doc_with_info(&self, doctype: &str, name: &str) -> WriteResult<DocInfoBundle> {
         let payload = self.post_method(
             "frappe.desk.form.load.getdoc",
@@ -520,12 +535,13 @@ impl ErpClient {
     }
 
     pub fn save_docs(&self, doc: &Value, action: &str) -> WriteResult<Value> {
-        let payload = self.post_method(
+        self.savedocs(doc, action)
+    }
+
+    pub fn savedocs(&self, doc: &Value, action: &str) -> WriteResult<Value> {
+        let payload = self.post_form_method(
             "frappe.desk.form.save.savedocs",
-            &json!({
-                "doc": doc.to_string(),
-                "action": action,
-            }),
+            &[("doc", &doc.to_string()), ("action", action)],
         )?;
         Ok(payload
             .get("docs")
@@ -625,15 +641,29 @@ impl ErpClient {
         comment_email: &str,
         comment_by: &str,
     ) -> WriteResult<Value> {
-        self.post_method(
+        self.post_form_method(
             "frappe.desk.form.utils.add_comment",
-            &json!({
-                "reference_doctype": reference_doctype,
-                "reference_name": reference_name,
-                "content": content,
-                "comment_email": comment_email,
-                "comment_by": comment_by,
-            }),
+            &[
+                ("reference_doctype", reference_doctype),
+                ("reference_name", reference_name),
+                ("content", content),
+                ("comment_email", comment_email),
+                ("comment_by", comment_by),
+            ],
+        )
+    }
+
+    pub fn add_tag(&self, doctype: &str, name: &str, tag: &str) -> WriteResult<Value> {
+        self.post_form_method(
+            "frappe.desk.doctype.tag.tag.add_tag",
+            &[("tag", tag), ("dt", doctype), ("dn", name)],
+        )
+    }
+
+    pub fn remove_tag(&self, doctype: &str, name: &str, tag: &str) -> WriteResult<Value> {
+        self.post_form_method(
+            "frappe.desk.doctype.tag.tag.remove_tag",
+            &[("tag", tag), ("dt", doctype), ("dn", name)],
         )
     }
 
@@ -644,15 +674,29 @@ impl ErpClient {
         assign_to: &[String],
         description: &str,
     ) -> WriteResult<Value> {
+        self.assign_to(doctype, name, assign_to, description, false)
+    }
+
+    pub fn assign_to(
+        &self,
+        doctype: &str,
+        name: &str,
+        assign_to: &[String],
+        description: &str,
+        assign_to_me: bool,
+    ) -> WriteResult<Value> {
         let serialized_users = serde_json::to_string(assign_to)?;
-        self.post_method(
+        self.post_form_method(
             "frappe.desk.form.assign_to.add",
-            &json!({
-                "doctype": doctype,
-                "name": name,
-                "assign_to": serialized_users,
-                "description": description,
-            }),
+            &[
+                ("assign_to_me", if assign_to_me { "1" } else { "0" }),
+                ("assign_to", &serialized_users),
+                ("description", description),
+                ("doctype", doctype),
+                ("name", name),
+                ("bulk_assign", "false"),
+                ("re_assign", "false"),
+            ],
         )
     }
 
@@ -764,6 +808,121 @@ impl ErpClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, RwLock};
+    use std::time::Duration;
+
+    fn capture_form_post(
+        endpoint: &str,
+        response: Value,
+        send: impl FnOnce(&ErpClient) -> WriteResult<Value>,
+    ) -> (Map<String, Value>, Value) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let request_line = format!("POST /api/method/{endpoint} HTTP/1.1\r\n");
+        let server = std::thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader = BufReader::new(socket);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(line, request_line);
+            let mut headers = String::new();
+            loop {
+                line.clear();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                headers.push_str(&line.to_ascii_lowercase());
+            }
+            assert!(headers.contains("content-type: application/x-www-form-urlencoded"));
+            assert!(headers.contains("x-frappe-csrf-token: test-csrf"));
+            let length: usize = headers.lines().find_map(|line| {
+                line.strip_prefix("content-length: ").and_then(|length| length.parse().ok())
+            }).unwrap();
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let body = String::from_utf8(body).unwrap();
+            let parsed = reqwest::Url::parse(&format!("http://localhost/?{body}")).unwrap();
+            let args = parsed.query_pairs().map(|(key, value)| {
+                (key.into_owned(), Value::String(value.into_owned()))
+            }).collect();
+            let response = response.to_string();
+            write!(
+                reader.get_mut(),
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+                response.len()
+            ).unwrap();
+            args
+        });
+        let client = ErpClient {
+            base_url,
+            client: reqwest::blocking::Client::builder().no_proxy()
+                .timeout(Duration::from_secs(5)).build().unwrap(),
+            csrf_token: Arc::new(RwLock::new(Some("test-csrf".to_owned()))),
+            sysdefaults_cache: Arc::new(RwLock::new(None)),
+        };
+        let result = send(&client);
+        (server.join().unwrap(), result.unwrap())
+    }
+
+    #[test]
+    fn desk_savedocs_posts_serialized_document_and_action() {
+        let doc = json!({"doctype":"Item","name":"A+B","description":"Blue & white"});
+        let saved = json!({"doctype":"Item","name":"A+B","modified":"2026-12-02"});
+        for action in ["Save", "Submit", "Cancel"] {
+            let (args, response) = capture_form_post(
+                "frappe.desk.form.save.savedocs",
+                json!({"docs":[saved]}),
+                |client| client.savedocs(&doc, action),
+            );
+            assert_eq!(Value::Object(args), json!({"doc":doc.to_string(),"action":action}));
+            assert_eq!(response, saved);
+        }
+    }
+
+    #[test]
+    fn desk_tags_use_tag_dt_and_dn() {
+        for (method, add) in [("add_tag", true), ("remove_tag", false)] {
+            let (args, _) = capture_form_post(
+                &format!("frappe.desk.doctype.tag.tag.{method}"), json!({}),
+                |client| if add {
+                    client.add_tag("Item", "A+B", "Blue & white")
+                } else {
+                    client.remove_tag("Item", "A+B", "Blue & white")
+                },
+            );
+            assert_eq!(Value::Object(args), json!({"tag":"Blue & white","dt":"Item","dn":"A+B"}));
+        }
+    }
+
+    #[test]
+    fn desk_comment_posts_editor_html_and_author() {
+        let content = r#"<div class="ql-editor read-mode"><p>Blue &amp; white</p></div>"#;
+        let (args, response) = capture_form_post(
+            "frappe.desk.form.utils.add_comment", json!({"message":{"name":"probe"}}),
+            |client| client.add_comment("Item", "A+B", content, "user@example.com", "User Name"),
+        );
+        assert_eq!(Value::Object(args), json!({
+            "reference_doctype":"Item","reference_name":"A+B","content":content,
+            "comment_email":"user@example.com","comment_by":"User Name"
+        }));
+        assert_eq!(response["name"], "probe");
+    }
+
+    #[test]
+    fn desk_assignment_posts_json_user_array_and_dialog_flags() {
+        let (args, _) = capture_form_post(
+            "frappe.desk.form.assign_to.add", json!({"message":[]}),
+            |client| client.assign_to("Item", "A+B", &["user@example.com".to_owned()], "Follow up", true),
+        );
+        assert_eq!(Value::Object(args), json!({
+            "assign_to_me":"1","assign_to":"[\"user@example.com\"]","description":"Follow up",
+            "doctype":"Item","name":"A+B","bulk_assign":"false","re_assign":"false"
+        }));
+    }
 
     #[test]
     fn single_doctype_detection_handles_nested_and_flat_meta() {
