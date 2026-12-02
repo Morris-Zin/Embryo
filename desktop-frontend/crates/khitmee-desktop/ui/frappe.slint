@@ -400,7 +400,7 @@ export component FrappeShell inherits Rectangle {
         TouchArea { clicked => { root.nav-selected(index); } }
         Image { x: 8px; y: 6px; width: 16px; height: 16px; source: item.icon; }
         Text { x: item.level == 1 ? 39px : 32px; width: item.level == 1 ? 165px : 176px; height: 28px; text: item.label; color: item.active ? FrappeTokens.text-strong : FrappeTokens.text; font-family: "Inter"; font-size: 14px; font-weight: item.active || item.section ? 500 : 420; vertical-alignment: center; overflow: elide; }
-        if item.section: Text { x: 190px; width: 14px; height: 28px; text: "+"; color: FrappeTokens.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+        if item.section: Text { x: 190px; width: 14px; height: 28px; text: "›"; color: FrappeTokens.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
     }
     Rectangle { x: 281px; y: 0px; width: root.width - 281px; height: 49px; background: FrappeTokens.surface; }
     Rectangle { x: 281px; y: 48px; width: root.width - 281px; height: 1px; background: FrappeTokens.border; }
