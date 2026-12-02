@@ -390,6 +390,9 @@ def asset_for_node(node: dict, assets: dict[str, str]) -> str | None:
 
 def render_text(node: dict, keys: list[tuple[str, str]], indent: str, bind_text: bool) -> list[str]:
     text = node.get("text") or ""
+    classes = set((node.get("className") or "").split())
+    if classes & {"visually-hidden", "sr-only", "screen-reader-only"}:
+        return []
     if node.get("tag") in ("input", "textarea", "select") and not bind_text:
         return []
     if not text and not bind_text:
@@ -586,8 +589,7 @@ def component_name(kind: str) -> str:
 
 
 def structural_kinds(inventory_fields, inventory_chrome) -> tuple[str, ...]:
-    panels = ("section-break", "column-break", "tab-break", "table-grid", "html", "field-button")
-    return tuple(dict.fromkeys((*inventory_chrome, *panels, *sorted(EXTRA_STRUCTURAL_FIELDS))))
+    return tuple(dict.fromkeys((*inventory_chrome, *inventory_fields)))
 
 
 def structure_components(specs: dict, inventory_fields, inventory_chrome) -> tuple[str, dict[str, str], tuple[str, ...]]:

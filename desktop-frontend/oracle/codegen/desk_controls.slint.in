@@ -138,7 +138,7 @@ export component DeskField inherits Rectangle {
             edited => { root.edited(self.text); }
             accepted => { root.accepted(self.text); }
         }
-        if (root.readonly-view || (root.text == "" && root.placeholder-text != "")) && !root.structured: Text {
+        if ((root.readonly-view && !root.static-content) || (root.text == "" && root.placeholder-text != "")): Text {
             x: edit.x;
             y: edit.y;
             width: edit.width;
