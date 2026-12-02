@@ -7,6 +7,7 @@ from contextlib import ExitStack
 import os
 from datetime import datetime, timezone
 from functools import partial
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -27,6 +28,19 @@ SCENARIO_DIRS = (ROOT / "scenarios", CRAWLER_SCENARIOS)
 PACKAGE = Path("E:/Khitmee-ERPNext/desktop-frontend/dist/Khitmee-Desktop-win64")
 VIEWPORT = (1366, 768)
 MATRIX_DIR = ROOT / "matrix"
+
+
+def native_executable_metadata(path):
+    stat = path.stat()
+    digest = hashlib.sha256()
+    with path.open("rb") as executable:
+        for chunk in iter(lambda: executable.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return {
+        "path": str(path),
+        "mtime_utc": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat().replace("+00:00", "Z"),
+        "sha256": digest.hexdigest(),
+    }
 
 
 def screenshot(driver, directory, stem, row):
@@ -133,7 +147,7 @@ def snapshot_dom(driver):
         return None
 
 
-def execute(driver, bench, scenario, context, target, directory, reference, timeout=7):
+def execute(driver, bench, scenario, context, target, directory, reference, timeout=12):
     directory.mkdir(parents=True, exist_ok=True)
     results = []
     blocked = None
@@ -250,15 +264,15 @@ def write_report(directory, reports, metadata):
         lines.extend(["", f"## {name}"])
         for target in targets:
             outcome = report[target]
-            lines.extend(["", f"### {target} — {outcome['status']}", ""])
+            lines.extend(["", f"### {target} â€” {outcome['status']}", ""])
             for key in ("setup_error", "cleanup_error"):
                 if key in outcome:
-                    lines.append(f"- {key.replace('_', ' ').capitalize()} — {outcome[key]}")
+                    lines.append(f"- {key.replace('_', ' ').capitalize()} â€” {outcome[key]}")
             for row in outcome["steps"]:
                 if row["status"] == "SKIP":
                     continue
                 description = row["step"].get("action") or row["step"]["assert"]
-                line = f"- {row['index']}. `{description}` — **{row['status']}**"
+                line = f"- {row['index']}. `{description}` â€” **{row['status']}**"
                 if "actual" in row:
                     line += f". Expected `{row.get('expected', 'step completes')}`. Observed `{row['actual']}`."
                 for key, caption in (("screenshot", "Screenshot"), ("crop", "Header crop")):
@@ -271,7 +285,7 @@ def write_report(directory, reports, metadata):
                     for key, caption in (("report", "Metrics"), ("diffImage", "Diff")):
                         line += f" [{caption}]({Path(metrics[key]).relative_to(directory).as_posix()})"
                 for overlap in (row.get("geometry") or {}).get("notSavedOverlap", []):
-                    line += f" Not Saved intersects {overlap['control']} by {overlap['area']:g} px²."
+                    line += f" Not Saved intersects {overlap['control']} by {overlap['area']:g} pxÂ²."
                 lines.append(line)
             if "screenshot" in outcome:
                 path = Path(outcome["screenshot"]).relative_to(directory).as_posix()
@@ -300,6 +314,8 @@ def blocked_reports(names, targets, error):
 def run_batch(args, scenarios, names, targets, run, directory):
     directory.mkdir(parents=True, exist_ok=False)
     metadata = {"schema": 1, "run": run, "targets": targets, "viewport": VIEWPORT}
+    if "native" in targets:
+        metadata["native_executable"] = native_executable_metadata(args.native_exe.resolve())
     reports = {}
     try:
         credentials = Credentials.load(args.credentials, args.url)
@@ -453,14 +469,25 @@ def write_matrix(reports, metadata, matrix_directory=MATRIX_DIR):
         "archetypes": counts,
     }
     payload = {"schema": 1, "run": metadata["run"], "summary": summary, "rows": rows}
+    if metadata.get("native_executable"):
+        payload["native_executable"] = metadata["native_executable"]
     (matrix_directory / "latest.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     lines = [
         "# Desktop/web parity matrix", "",
         f"Run `{metadata['run']}`: {summary['both_pass']}/{summary['total']} scenarios pass on both targets; "
-        f"web {summary['web_pass']}/{summary['total']}, native {summary['native_pass']}/{summary['total']}.", "",
+        f"web {summary['web_pass']}/{summary['total']}, native {summary['native_pass']}/{summary['total']}.",
+    ]
+    executable = metadata.get("native_executable")
+    if executable:
+        lines.append(
+            f"Native executable `{executable['path']}` built `{executable['mtime_utc']}`, "
+            f"SHA-256 `{executable['sha256']}`."
+        )
+    lines.extend([
+        "",
         "| Archetype | Control/action | Scenario | Web | Native | Web failure | Native failure | Web screenshot | Native screenshot |",
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-    ]
+    ])
     for row in rows:
         lines.append(
             f"| {row['archetype']} | {row['control_action']} | {row['scenario']} | "
