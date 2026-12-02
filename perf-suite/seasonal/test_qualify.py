@@ -1202,11 +1202,12 @@ class QualifyEntryPointTests(unittest.TestCase):
             info["RestartCount"] = restart_count
         return info
 
-    def collect_fake_resource_proof(self, module, restart_count=0, omit_restart=False):
+    def collect_fake_resource_proof(self, module, restart_count=0, omit_restart=False, extra_containers=()):
         containers = [
             self.fake_guest_inspect(module, service, restart_count, not (omit_restart and service == "backend"))
             for service in module.SERVICES
         ]
+        containers.extend(extra_containers)
         original_inspect = module.inspect_containers
         original_cgroup = module.cgroup_limits
 
@@ -1226,6 +1227,31 @@ class QualifyEntryPointTests(unittest.TestCase):
         finally:
             module.inspect_containers = original_inspect
             module.cgroup_limits = original_cgroup
+
+    def test_resource_proof_requires_one_running_container_per_profile_service(self):
+        resource = self.resource_module()
+        extra = self.fake_guest_inspect(resource, "backend")
+        extra.update(Id="f" * 64, Name="/khitmee-perf-backend-extra", Created="2025-12-31T23:59:59Z")
+        for service, problem in (
+            ("backend", "multiple running containers for service backend"),
+            ("counter-read", "unexpected running project service counter-read"),
+            ("configurator", "unexpected running project service configurator"),
+        ):
+            with self.subTest(service=service):
+                extra["Config"]["Labels"]["com.docker.compose.service"] = service
+                measured = self.collect_fake_resource_proof(resource, extra_containers=(extra,))
+                self.assertFalse(measured["measurement_passed"], measured["problems"])
+                self.assertIn(problem, " ".join(measured["measurement_problems"]))
+
+    def test_resource_proof_accepts_older_stopped_copy_of_running_service(self):
+        resource = self.resource_module()
+        stale = self.fake_guest_inspect(resource, "backend")
+        stale.update(Id="f" * 64, Created="2025-12-31T23:59:59Z")
+        stale["State"].update(Running=False, Pid=0)
+        measured = self.collect_fake_resource_proof(resource, extra_containers=(stale,))
+        self.assertTrue(measured["measurement_passed"], measured["problems"])
+        backend = next(row for row in measured["services"] if row["service"] == "backend")
+        self.assertNotEqual(backend["id"], stale["Id"])
 
     def test_restart_counter_is_collected_from_top_level_and_drives_no_go(self):
         resource = self.resource_module()
