@@ -354,6 +354,9 @@ class WebDriver:
             editor = entry.locator(f'input[data-fieldname="{field}"]:visible').first
             editor.fill(value)
             editor.press("Tab")
+            if editor_title.is_visible():
+                self.page.keyboard.press("Escape")
+                editor_title.wait_for(state="hidden")
         elif operation == "move_up":
             previous = grid.locator(f'.grid-row[data-idx="{row - 1}"]:visible').first
             entry.locator(".row-index").first.drag_to(previous.locator(".row-index").first)
