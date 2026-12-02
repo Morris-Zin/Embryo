@@ -53,13 +53,27 @@ pub struct KanbanColumn {
     pub order: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KanbanCardField {
+    pub fieldname: String,
+    pub label: String,
+    pub icon: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KanbanBoard {
     pub name: String,
     pub reference_doctype: String,
     pub field_name: String,
     pub private: bool,
     pub columns: Vec<KanbanColumn>,
+    pub title_field: String,
+    pub card_fields: Vec<KanbanCardField>,
+    /// Saved board filters, a JSON list as stored on the board.
+    pub filters: String,
+    pub use_kanban_v2: bool,
+    pub show_assigned_to: bool,
+    pub footer_date_field: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,7 +82,7 @@ pub struct CalendarFieldMap {
     pub end: String,
     pub id: String,
     pub title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "allDay", skip_serializing_if = "Option::is_none")]
     pub all_day: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
@@ -90,6 +104,31 @@ impl Default for CalendarFieldMap {
     }
 }
 
+/// A DocType's `frappe.views.calendar[...]` settings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarConfig {
+    pub field_map: CalendarFieldMap,
+    pub events_method: String,
+}
+
+impl Default for CalendarConfig {
+    /// What the web assumes for a DocType without a calendar script.
+    fn default() -> Self {
+        Self {
+            field_map: CalendarFieldMap {
+                start: "start".to_owned(),
+                end: "end".to_owned(),
+                id: "name".to_owned(),
+                title: "name".to_owned(),
+                all_day: Some("allDay".to_owned()),
+                status: None,
+                color: None,
+            },
+            events_method: "frappe.desk.calendar.get_events".to_owned(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CalendarEvent {
     pub id: String,
@@ -106,6 +145,10 @@ pub struct PrintFormatInfo {
     pub name: String,
     pub standard: bool,
     pub default_print_language: Option<String>,
+    /// Print Format Builder (beta) format, rendered by `/printpreview`.
+    pub builder: bool,
+    /// Raw-command or JavaScript format, which the web does not preview.
+    pub raw: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,18 +163,70 @@ pub struct PrintHtmlAndStyle {
     pub style: String,
 }
 
+/// A small ERPNext stack admits few concurrent requests and answers `429` to
+/// the rest; waits briefly and asks again instead of showing an empty view.
+pub fn retry_when_busy<T>(mut request: impl FnMut() -> ErpResult<T>) -> ErpResult<T> {
+    for attempt in 1..8 {
+        match request() {
+            Err(error) if error.to_string().contains("429 Too Many Requests") => {
+                std::thread::sleep(std::time::Duration::from_millis(100 * attempt));
+            }
+            other => return other,
+        }
+    }
+    request()
+}
+
 impl ErpClient {
     pub fn dashboard_charts_for_doctype(&self, doctype: &str) -> ErpResult<Vec<DashboardChartMeta>> {
-        let payload = self.post_method(
-            "frappe.client.get_list",
+        Ok(parse_dashboard_chart_metas(&Value::Array(
+            self.dashboard_chart_docs(doctype)?,
+        )))
+    }
+
+    /// The Dashboard Chart documents the web Desk shows on a DocType dashboard.
+    pub fn dashboard_chart_docs(&self, doctype: &str) -> ErpResult<Vec<Value>> {
+        self.desk_list(
+            "Dashboard Chart",
             &json!({
-                "doctype": "Dashboard Chart",
-                "fields": ["name", "chart_name", "type", "document_type", "color"],
-                "filters": [["Dashboard Chart", "document_type", "=", doctype]],
-                "limit_page_length": 20,
+                "chart_type": ["in", ["Count", "Sum", "Group By"]],
+                "document_type": doctype,
+                "is_public": 1,
+            }),
+        )
+    }
+
+    fn desk_list(&self, doctype: &str, filters: &Value) -> ErpResult<Vec<Value>> {
+        let filters = filters.to_string();
+        let payload = self.get_method(
+            "frappe.desk.reportview.get_list",
+            &[
+                ("doctype", doctype),
+                ("filters", filters.as_str()),
+                ("fields", r#"["*"]"#),
+                ("limit", "20"),
+            ],
+        )?;
+        Ok(payload.as_array().cloned().unwrap_or_default())
+    }
+
+    /// Percentage change shown under a number card; `None` when the server
+    /// has no comparison (the web then hides the line).
+    pub fn number_card_percentage_difference(
+        &self,
+        doc: &Value,
+        filters: &Value,
+        result: f64,
+    ) -> ErpResult<Option<f64>> {
+        let payload = self.post_method(
+            "frappe.desk.doctype.number_card.number_card.get_percentage_difference",
+            &json!({
+                "doc": doc.to_string(),
+                "filters": filters.to_string(),
+                "result": result,
             }),
         )?;
-        Ok(parse_dashboard_chart_metas(&payload))
+        Ok(payload.as_f64())
     }
 
     pub fn dashboard_chart_get_raw(
@@ -192,28 +287,11 @@ impl ErpClient {
     }
 
     pub fn number_cards_for_doctype(&self, doctype: &str) -> ErpResult<Vec<NumberCardMeta>> {
-        let payload = self.post_method(
-            "frappe.client.get_list",
-            &json!({
-                "doctype": "Number Card",
-                "fields": [
-                    "name",
-                    "label",
-                    "document_type",
-                    "function",
-                    "aggregate_function_based_on",
-                    "filters_json",
-                    "dynamic_filters_json",
-                    "color",
-                    "type",
-                    "stats_time_interval",
-                    "show_percentage_stats"
-                ],
-                "filters": [["Number Card", "document_type", "=", doctype]],
-                "limit_page_length": 20,
-            }),
+        let cards = self.desk_list(
+            "Number Card",
+            &json!({ "document_type": doctype, "is_public": 1 }),
         )?;
-        Ok(parse_number_card_metas(&payload))
+        Ok(parse_number_card_metas(&Value::Array(cards)))
     }
 
     pub fn number_card_get_result(
@@ -240,6 +318,82 @@ impl ErpClient {
             &json!({ "doctype": doctype }),
         )?;
         Ok(parse_kanban_boards(&payload))
+    }
+
+    /// The board definition (`get_kanban_boards` only lists names).
+    pub fn get_kanban_board(&self, board_name: &str) -> ErpResult<KanbanBoard> {
+        let payload = self.post_method(
+            "frappe.client.get",
+            &json!({ "doctype": "Kanban Board", "name": board_name }),
+        )?;
+        parse_kanban_boards(&Value::Array(vec![payload]))
+            .pop()
+            .ok_or_else(|| {
+                Box::new(ErpError(format!("Kanban Board {board_name} not found")))
+                    as Box<dyn std::error::Error + Send + Sync>
+            })
+    }
+
+    fn kanban_query(board: &KanbanBoard, doctype: &str, fields: &[String]) -> Value {
+        json!({
+            "board_name": board.name,
+            "doctype": doctype,
+            "fields": json!(fields).to_string(),
+            "order_by": "modified desc",
+            "filters": if board.filters.trim().is_empty() { "[]" } else { board.filters.as_str() },
+            "with_comment_count": 1,
+        })
+    }
+
+    /// First page of every column: `columns[name] = {total, cards: {keys, values}}`.
+    pub fn kanban_board_data(
+        &self,
+        board: &KanbanBoard,
+        doctype: &str,
+        fields: &[String],
+    ) -> ErpResult<Value> {
+        self.post_method(
+            "frappe.desk.doctype.kanban_board.kanban_board.get_kanban_board_data",
+            &Self::kanban_query(board, doctype, fields),
+        )
+    }
+
+    pub fn kanban_column_page(
+        &self,
+        board: &KanbanBoard,
+        doctype: &str,
+        fields: &[String],
+        column_name: &str,
+        start: usize,
+        length: usize,
+    ) -> ErpResult<Value> {
+        let mut query = Self::kanban_query(board, doctype, fields);
+        query["column_name"] = json!(column_name);
+        query["kanban_start"] = json!(start);
+        query["kanban_page_length"] = json!(length);
+        self.post_method(
+            "frappe.desk.doctype.kanban_board.kanban_board.get_kanban_column_page",
+            &query,
+        )
+    }
+
+    /// The write the web Desk makes when a card is dragged to another column.
+    pub fn set_field_value(
+        &self,
+        doctype: &str,
+        name: &str,
+        fieldname: &str,
+        value: &str,
+    ) -> ErpResult<Value> {
+        self.post_method(
+            "frappe.client.set_value",
+            &json!({
+                "doctype": doctype,
+                "name": name,
+                "fieldname": fieldname,
+                "value": value,
+            }),
+        )
     }
 
     pub fn update_kanban_order(
@@ -285,21 +439,21 @@ impl ErpClient {
         doctype: &str,
         start: &str,
         end: &str,
-        field_map: &CalendarFieldMap,
-        filters: Option<&Value>,
+        config: &CalendarConfig,
     ) -> ErpResult<Vec<CalendarEvent>> {
-        let field_map_json = serde_json::to_string(field_map)
+        let field_map = serde_json::to_string(&config.field_map)
             .map_err(|err| Box::new(ErpError(format!("invalid calendar field_map: {err}"))))?;
-        let mut body = serde_json::Map::new();
-        body.insert("doctype".to_owned(), json!(doctype));
-        body.insert("start".to_owned(), json!(start));
-        body.insert("end".to_owned(), json!(end));
-        body.insert("field_map".to_owned(), json!(field_map_json));
-        if let Some(filters) = filters {
-            body.insert("filters".to_owned(), json!(filters.to_string()));
-        }
-        let payload = self.post_method("frappe.desk.calendar.get_events", &Value::Object(body))?;
-        Ok(parse_calendar_events(&payload, field_map))
+        let payload = self.get_method(
+            &config.events_method,
+            &[
+                ("doctype", doctype),
+                ("start", start),
+                ("end", end),
+                ("filters", "[]"),
+                ("field_map", field_map.as_str()),
+            ],
+        )?;
+        Ok(parse_calendar_events(&payload, &config.field_map))
     }
 
     pub fn list_print_formats(&self, doctype: &str) -> ErpResult<Vec<PrintFormatInfo>> {
@@ -307,7 +461,16 @@ impl ErpClient {
             "frappe.client.get_list",
             &json!({
                 "doctype": "Print Format",
-                "fields": ["name", "standard", "default_print_language"],
+                "fields": [
+                    "name",
+                    "standard",
+                    "default_print_language",
+                    "print_format_builder_beta",
+                    "custom_format",
+                    "raw_printing",
+                    "print_format_type"
+                ],
+                "order_by": "name asc",
                 "filters": [
                     ["Print Format", "doc_type", "=", doctype],
                     ["Print Format", "disabled", "=", 0]
@@ -361,6 +524,35 @@ impl ErpClient {
         Ok(parse_print_html_and_style(&payload))
     }
 
+    /// The page the web Desk previews for builder print formats.
+    pub fn get_print_preview_page(
+        &self,
+        doctype: &str,
+        name: &str,
+        print_format: &str,
+        language: &str,
+        letterhead: &str,
+    ) -> ErpResult<String> {
+        let query = build_print_query(doctype, name, print_format, language, letterhead);
+        let bytes = self.get_bytes(&format!("printpreview?{query}"))?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// "Download PDF" of a builder print format.
+    pub fn download_builder_pdf(
+        &self,
+        doctype: &str,
+        name: &str,
+        print_format: &str,
+        language: &str,
+        letterhead: &str,
+    ) -> ErpResult<Vec<u8>> {
+        let query = build_print_query(doctype, name, print_format, language, letterhead);
+        self.get_bytes(&format!(
+            "api/method/frappe.utils.print_format_generator.download_pdf?{query}"
+        ))
+    }
+
     pub fn download_print_pdf(
         &self,
         doctype: &str,
@@ -393,6 +585,26 @@ impl ErpClient {
         }
         Ok(bytes)
     }
+}
+
+fn build_print_query(
+    doctype: &str,
+    name: &str,
+    print_format: &str,
+    language: &str,
+    letterhead: &str,
+) -> String {
+    [
+        ("doctype", doctype),
+        ("name", name),
+        ("print_format", print_format),
+        ("_lang", language),
+        ("letterhead", letterhead),
+    ]
+    .iter()
+    .map(|(key, value)| format!("{key}={}", percent_encode(value)))
+    .collect::<Vec<_>>()
+    .join("&")
 }
 
 pub fn build_download_pdf_url(
@@ -647,12 +859,36 @@ pub fn parse_kanban_boards(payload: &Value) -> Vec<KanbanBoard> {
                 .and_then(Value::as_array)
                 .map(|cols| cols.iter().filter_map(parse_kanban_column).collect())
                 .unwrap_or_default();
+            let card_fields = item
+                .get("card_fields")
+                .and_then(Value::as_array)
+                .map(|fields| {
+                    fields
+                        .iter()
+                        .map(|field| KanbanCardField {
+                            fieldname: string_field(field, "fieldname"),
+                            label: string_field(field, "label"),
+                            icon: string_field(field, "icon"),
+                        })
+                        .filter(|field| !field.fieldname.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
             Some(KanbanBoard {
                 name,
                 reference_doctype,
                 field_name,
                 private,
                 columns,
+                title_field: string_field(item, "title_field"),
+                card_fields,
+                filters: string_field(item, "filters"),
+                use_kanban_v2: value_to_bool(item.get("use_kanban_v2")),
+                show_assigned_to: item
+                    .get("show_assigned_to")
+                    .map(|value| value_to_bool(Some(value)))
+                    .unwrap_or(true),
+                footer_date_field: string_field(item, "footer_date_field"),
             })
         })
         .collect()
@@ -686,6 +922,78 @@ fn parse_kanban_column(item: &Value) -> Option<KanbanColumn> {
     })
 }
 
+/// Reads the field mapping and events method out of a DocType's
+/// `__calendar_js`; `None` when the script does not configure `doctype`.
+pub fn parse_calendar_script(script: &str, doctype: &str) -> Option<CalendarConfig> {
+    let start = ['"', '\'']
+        .iter()
+        .find_map(|quote| script.find(&format!("frappe.views.calendar[{quote}{doctype}{quote}]")))
+        .or_else(|| script.find(&format!("frappe.views.calendar.{doctype} ")))?;
+    let script = &script[start..];
+    let map_start = script.find("field_map")?;
+    let open = map_start + script[map_start..].find('{')?;
+    let close = open + script[open..].find('}')?;
+    let quoted = |source: &str| -> Option<String> {
+        let source = source.trim_start();
+        let quote = source.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let body = &source[1..];
+        Some(body[..body.find(quote)?].to_owned())
+    };
+    let mut entries = std::collections::HashMap::new();
+    for entry in script[open + 1..close].split([',', '\n']) {
+        if let Some((key, value)) = entry.split_once(':') {
+            if let Some(value) = quoted(value) {
+                entries.insert(key.trim().trim_matches(['"', '\'']).to_owned(), value);
+            }
+        }
+    }
+    let events_method = script
+        .find("get_events_method")
+        .and_then(|at| script[at..].split_once(':'))
+        .and_then(|(_, rest)| quoted(rest));
+    let mut config = CalendarConfig::default();
+    let map = &mut config.field_map;
+    for (key, slot) in [
+        ("start", &mut map.start),
+        ("end", &mut map.end),
+        ("id", &mut map.id),
+        ("title", &mut map.title),
+    ] {
+        if let Some(value) = entries.remove(key) {
+            *slot = value;
+        }
+    }
+    map.all_day = entries.remove("allDay");
+    map.status = entries.remove("status");
+    map.color = entries.remove("color");
+    if let Some(method) = events_method {
+        config.events_method = method;
+    }
+    Some(config)
+}
+
+/// Visible text of a title that may be Text Editor HTML.
+fn plain_title(raw: &str) -> String {
+    let mut text = String::new();
+    let mut in_tag = false;
+    for character in raw.chars() {
+        match character {
+            '<' => in_tag = true,
+            '>' if in_tag => {
+                in_tag = false;
+                text.push(' ');
+            }
+            _ if !in_tag => text.push(character),
+            _ => {}
+        }
+    }
+    text.replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub fn parse_calendar_events(payload: &Value, field_map: &CalendarFieldMap) -> Vec<CalendarEvent> {
     let Some(items) = payload.as_array() else {
         return Vec::new();
@@ -703,9 +1011,9 @@ pub fn parse_calendar_events(payload: &Value, field_map: &CalendarFieldMap) -> V
                 .or_else(|| item.get("title"))
                 .or_else(|| item.get("subject"))
                 .and_then(Value::as_str)
+                .map(plain_title)
                 .filter(|s| !s.is_empty())
-                .unwrap_or(&id)
-                .to_owned();
+                .unwrap_or_else(|| id.clone());
             let start = item
                 .get(&field_map.start)
                 .or_else(|| item.get("starts_on"))
@@ -728,7 +1036,9 @@ pub fn parse_calendar_events(payload: &Value, field_map: &CalendarFieldMap) -> V
                 .or_else(|| item.get("allDay"))
                 .or_else(|| item.get("all_day"))
                 .map(|v| value_to_bool(Some(v)))
-                .unwrap_or(false);
+                .unwrap_or(false)
+                // A date without a time is an all-day event on the web.
+                || start.len() == 10;
             let status = field_map
                 .status
                 .as_deref()
@@ -743,7 +1053,7 @@ pub fn parse_calendar_events(payload: &Value, field_map: &CalendarFieldMap) -> V
                 .and_then(|key| item.get(key))
                 .or_else(|| item.get("color"))
                 .and_then(Value::as_str)
-                .unwrap_or("blue")
+                .unwrap_or_default()
                 .to_owned();
             Some(CalendarEvent {
                 id,
@@ -763,6 +1073,8 @@ pub fn parse_print_formats(payload: &Value) -> Vec<PrintFormatInfo> {
         name: "Standard".to_owned(),
         standard: true,
         default_print_language: None,
+        builder: false,
+        raw: false,
     }];
     if let Some(items) = payload.as_array() {
         for item in items {
@@ -782,10 +1094,15 @@ pub fn parse_print_formats(payload: &Value) -> Vec<PrintFormatInfo> {
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
                 .map(ToOwned::to_owned);
+            let flag = |key: &str| value_to_bool(item.get(key));
             formats.push(PrintFormatInfo {
                 name: name.to_owned(),
                 standard,
                 default_print_language,
+                builder: flag("print_format_builder_beta")
+                    && !flag("custom_format")
+                    && !flag("raw_printing"),
+                raw: flag("raw_printing") || string_field(item, "print_format_type") == "JS",
             });
         }
     }
@@ -818,6 +1135,14 @@ pub fn parse_print_html_and_style(payload: &Value) -> PrintHtmlAndStyle {
         .unwrap_or_default()
         .to_owned();
     PrintHtmlAndStyle { html, style }
+}
+
+fn string_field(value: &Value, key: &str) -> String {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
 }
 
 fn value_to_f64(value: &Value) -> f64 {
@@ -862,6 +1187,28 @@ fn format_compact_number(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn busy_replies_are_retried_and_other_errors_are_not() {
+        let mut calls = 0;
+        let value = retry_when_busy(|| {
+            calls += 1;
+            if calls < 3 {
+                Err(Box::new(ErpError("HTTP 429 Too Many Requests: busy".to_owned()))
+                    as Box<dyn std::error::Error + Send + Sync>)
+            } else {
+                Ok(calls)
+            }
+        });
+        assert_eq!(value.unwrap(), 3);
+        let mut calls = 0;
+        let failed: ErpResult<()> = retry_when_busy(|| {
+            calls += 1;
+            Err(Box::new(ErpError("HTTP 403 Forbidden".to_owned())))
+        });
+        assert!(failed.is_err());
+        assert_eq!(calls, 1);
+    }
 
     #[test]
     fn parses_dashboard_chart_response_with_labels_and_datasets() {

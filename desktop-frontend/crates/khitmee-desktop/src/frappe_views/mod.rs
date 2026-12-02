@@ -1,6 +1,7 @@
 pub mod calendar;
 pub mod dashboard;
 pub mod kanban;
+pub mod print_layout;
 pub mod print_preview;
 pub mod windows_print;
 
@@ -16,12 +17,34 @@ pub use dashboard::{
     ChartCardViewModel, ChartPointViewModel, DashboardViewState, NumberCardViewModel,
 };
 pub use kanban::{KanbanCardViewModel, KanbanColumnViewModel, KanbanViewState};
-pub use print_preview::{parse_print_html_to_blocks, PrintBlockViewModel, PrintPreviewState};
+pub use print_layout::PrintBlockViewModel;
+pub use print_preview::PrintPreviewState;
 pub use windows_print::{
     build_windows_print_command, default_export_dir, default_pdf_filename, list_windows_printers,
     open_pdf_windows, print_pdf_windows, save_pdf_to_path, PrintCommandRunner,
     PrintDispatchOutcome,
 };
+
+/// Drops transport noise from an ERP error so the sentence the web's message
+/// dialog shows remains.
+pub fn tidy_error(message: &str) -> String {
+    if let Some(start) = message.find("HTTP ") {
+        let rest = &message[start..];
+        if let Some(at) = rest.find("frappe.exceptions.") {
+            if let Some((_, sentence)) = rest[at..].split_once(": ") {
+                return format!("{}{sentence}", &message[..start]);
+            }
+        }
+    }
+    // Raw downloads quote the response body (HTML or a traceback).
+    if let Some(start) = message.find("ERP request ") {
+        if let Some((_, status)) = message[start..].split_once("failed with ") {
+            let status = status.split(':').next().unwrap_or(status);
+            return format!("{}the server answered {status}", &message[..start]);
+        }
+    }
+    message.to_owned()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FrappeViewMode {
@@ -84,16 +107,22 @@ impl FrappeViewsController {
         Self {
             active_doctype: doctype.to_owned(),
             active_view: FrappeViewMode::List,
+            // Until the first load answers, "empty" would be a false statement.
             dashboard: DashboardViewState {
                 doctype: doctype.to_owned(),
+                loading: true,
                 ..DashboardViewState::default()
             },
             kanban: KanbanViewState {
                 doctype: doctype.to_owned(),
+                loading: true,
                 ..KanbanViewState::default()
             },
             calendar: CalendarViewState::new(doctype, today),
-            print_preview: PrintPreviewState::new(doctype, ""),
+            print_preview: PrintPreviewState {
+                loading: true,
+                ..PrintPreviewState::new(doctype, "")
+            },
         }
     }
 
@@ -108,17 +137,26 @@ impl FrappeViewsController {
         if let Some(client) = client {
             match view {
                 FrappeViewMode::Dashboard => {
-                    self.dashboard = DashboardViewState::load_from_erp(client, doctype)?;
+                    // Callers ignore the error, so it must also reach the view.
+                    match DashboardViewState::load_from_erp(client, doctype) {
+                        Ok(dashboard) => self.dashboard = dashboard,
+                        Err(message) => {
+                            self.dashboard = DashboardViewState::failed(doctype, &message);
+                            return Err(message);
+                        }
+                    }
                 }
                 FrappeViewMode::Kanban => {
-                    let preferred = if self.kanban.doctype == doctype
-                        && !self.kanban.active_board_name.is_empty()
-                    {
-                        Some(self.kanban.active_board_name.as_str())
-                    } else {
-                        None
-                    };
-                    self.kanban = KanbanViewState::load_from_erp(client, doctype, preferred)?;
+                    // A route may preselect a board; the loader ignores unknown names.
+                    let preferred = Some(self.kanban.active_board_name.as_str())
+                        .filter(|name| !name.is_empty());
+                    match KanbanViewState::load_from_erp(client, doctype, preferred) {
+                        Ok(kanban) => self.kanban = kanban,
+                        Err(message) => {
+                            self.kanban = KanbanViewState::failed(doctype, &message);
+                            return Err(message);
+                        }
+                    }
                 }
                 FrappeViewMode::Calendar => {
                     if self.calendar.doctype != doctype {
@@ -140,7 +178,11 @@ impl FrappeViewsController {
     ) -> Result<i32, String> {
         self.active_doctype = doctype.to_owned();
         self.active_view = FrappeViewMode::PrintPreview;
+        // Keep a requested format: the route sets it just before opening, and the
+        // web keeps the selection while the DocType still offers it.
+        let requested = std::mem::take(&mut self.print_preview.active_print_format);
         self.print_preview = PrintPreviewState::new(doctype, document_name);
+        self.print_preview.active_print_format = requested;
         if let Some(client) = client {
             self.print_preview.load_from_erp(client)?;
         }
@@ -154,6 +196,10 @@ impl FrappeViewsController {
         from_column: &str,
         to_column: &str,
     ) -> Result<(), String> {
+        // The view asks for a column's next page through the same callback.
+        if card_name == kanban::LOAD_MORE_CARD && from_column == to_column {
+            return self.kanban.load_more(from_column);
+        }
         match client {
             Some(client) => {
                 self.kanban
@@ -187,6 +233,19 @@ impl FrappeViewsController {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tidies_transport_noise_out_of_errors() {
+        assert_eq!(
+            tidy_error("HTTP 417 Expectation Failed: frappe.exceptions.ValidationError: start is not a valid field of Sales Invoice"),
+            "start is not a valid field of Sales Invoice"
+        );
+        assert_eq!(
+            tidy_error("PDF download failed: ERP request api/x?y=1 failed with HTTP 502 Bad Gateway: <html>"),
+            "PDF download failed: the server answered HTTP 502 Bad Gateway"
+        );
+        assert_eq!(tidy_error("Not signed in."), "Not signed in.");
+    }
 
     #[test]
     fn maps_view_modes_to_scaffold_screen_ids() {
