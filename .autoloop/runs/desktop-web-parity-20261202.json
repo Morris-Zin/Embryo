@@ -228,19 +228,23 @@
     "astra_automation_session_isolation": {
       "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
       "finding_id": "astra_automation_session_isolation",
+      "fix_summary": "PR #148: per-process credential store for automation; live-verified operator session survives automation launch+logout with shared APPDATA",
       "opened_at": "2026-12-02T18:50:20Z",
+      "resolved_at": "2026-12-02T19:10:35Z",
       "severity": "P1",
       "source": "review",
-      "status": "open",
+      "status": "fixed_pending_review",
       "summary": "Automation launch with separate state dir can restore or delete the operator's Credential Manager session (local_state.rs:117 namespace from default path)"
     },
     "astra_ci_tape_bootstrap": {
       "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
       "finding_id": "astra_ci_tape_bootstrap",
+      "fix_summary": "PR #147 merged into main: trusted corpus (82 tapes, 665 objects) + freshness workflow on main; integration PR replays against it",
       "opened_at": "2026-12-02T18:50:21Z",
+      "resolved_at": "2026-12-02T19:37:15Z",
       "severity": "P1",
       "source": "review",
-      "status": "open",
+      "status": "fixed_pending_review",
       "summary": "Replay CI cannot bootstrap on the first PR into main: main has no trusted corpus or freshness run (desktop-oracle-tapes.yml:65)"
     },
     "astra_counter_large_sales": {
@@ -282,19 +286,23 @@
     "astra_replay_stale_read": {
       "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
       "finding_id": "astra_replay_stale_read",
+      "fix_summary": "PR #145: replay server invalidates/projects reads after matched writes; GET->Save->GET test",
       "opened_at": "2026-12-02T18:50:21Z",
+      "resolved_at": "2026-12-02T19:37:15Z",
       "severity": "P2",
       "source": "review",
-      "status": "open",
+      "status": "fixed_pending_review",
       "summary": "Replay server serves cached pre-save read after a matched write (replay_server.py:101)"
     },
     "astra_single_instance_stall": {
       "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
       "finding_id": "astra_single_instance_stall",
+      "fix_summary": "PR #148: pipe exchange cancelled after 2 s; next launch forwarded /app/item in 2.19 s with stalled client open",
       "opened_at": "2026-12-02T18:50:22Z",
+      "resolved_at": "2026-12-02T19:10:36Z",
       "severity": "P2",
       "source": "review",
-      "status": "open",
+      "status": "fixed_pending_review",
       "summary": "Stalled secondary launch can occupy the single-instance pipe indefinitely (single_instance.rs:252,269)"
     },
     "astra_stale_form_completion": {
@@ -309,10 +317,12 @@
     "astra_vacuous_ratchet": {
       "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
       "finding_id": "astra_vacuous_ratchet",
+      "fix_summary": "PR #145: ratchet freezes base-selected IDs, requires one result per expected ID, reviewed removal records, baseline identity always checked; tests for deletion/empty/rename/no-impact",
       "opened_at": "2026-12-02T18:50:20Z",
+      "resolved_at": "2026-12-02T19:37:15Z",
       "severity": "P1",
       "source": "review",
-      "status": "open",
+      "status": "fixed_pending_review",
       "summary": "Replay ratchet only iterates candidate scenarios; deleting a passing scenario or an empty inventory yields zero regressions (ratchet.py:34,70)"
     },
     "cold_start_first_launch": {
@@ -1108,6 +1118,31 @@
       "fixed_by": null,
       "source": "review",
       "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T19:10:35Z",
+      "event": "resolve-finding",
+      "finding_id": "astra_automation_session_isolation"
+    },
+    {
+      "at": "2026-12-02T19:10:36Z",
+      "event": "resolve-finding",
+      "finding_id": "astra_single_instance_stall"
+    },
+    {
+      "at": "2026-12-02T19:37:15Z",
+      "event": "resolve-finding",
+      "finding_id": "astra_vacuous_ratchet"
+    },
+    {
+      "at": "2026-12-02T19:37:15Z",
+      "event": "resolve-finding",
+      "finding_id": "astra_replay_stale_read"
+    },
+    {
+      "at": "2026-12-02T19:37:15Z",
+      "event": "resolve-finding",
+      "finding_id": "astra_ci_tape_bootstrap"
     }
   ],
   "issue_number": 64,
@@ -1385,7 +1420,7 @@
   },
   "status": "in_progress",
   "total_attempts": 0,
-  "updated_at": "2026-12-02T18:50:22Z",
+  "updated_at": "2026-12-02T19:37:15Z",
   "verification": {
     "integrated": {
       "decisions": {
