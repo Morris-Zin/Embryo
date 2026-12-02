@@ -92,6 +92,7 @@ pub struct WorkspaceController {
     pub awesomebar: AwesomebarState,
     client: Option<ErpClient>,
     config_path: PathBuf,
+    dark_mode: bool,
 }
 
 impl WorkspaceController {
@@ -101,7 +102,9 @@ impl WorkspaceController {
 
     pub fn with_config_path(default_server_url: impl Into<String>, config_path: PathBuf) -> Self {
         let mut login = LoginFormState::new(default_server_url);
-        if let Some(saved) = load_remembered_server(&config_path) {
+        let saved = load_remembered_server(&config_path);
+        let dark_mode = saved.as_ref().map(|config| config.dark_mode).unwrap_or(false);
+        if let Some(saved) = saved {
             if saved.remember_server && !saved.server_url.trim().is_empty() {
                 login.server_url = saved.server_url;
                 login.username = saved.last_username;
@@ -114,7 +117,26 @@ impl WorkspaceController {
             awesomebar: AwesomebarState::default(),
             client: None,
             config_path,
+            dark_mode,
         }
+    }
+
+    pub fn dark_mode(&self) -> bool {
+        self.dark_mode
+    }
+
+    pub fn toggle_dark_mode(&mut self) -> Result<bool, String> {
+        let dark_mode = !self.dark_mode;
+        let mut config = load_remembered_server(&self.config_path).unwrap_or(RememberedServerConfig {
+            server_url: self.login.server_url.clone(),
+            last_username: self.login.username.clone(),
+            remember_server: self.login.remember_server,
+            dark_mode: false,
+        });
+        config.dark_mode = dark_mode;
+        save_remembered_server(&self.config_path, &config)?;
+        self.dark_mode = dark_mode;
+        Ok(dark_mode)
     }
 
     pub fn client(&self) -> Option<&ErpClient> {
@@ -160,6 +182,7 @@ impl WorkspaceController {
                             server_url: session.base_url.clone(),
                             last_username: username.to_owned(),
                             remember_server: true,
+                            dark_mode: self.dark_mode,
                         },
                     );
                 }
