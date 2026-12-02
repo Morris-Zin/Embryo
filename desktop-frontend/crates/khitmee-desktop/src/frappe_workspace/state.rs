@@ -1,12 +1,13 @@
 use khitmee_erp::workspace::{
-    merge_awesomebar_results, normalize_server_url, AwesomebarResult, AwesomebarResultKind,
-    SessionInfo, WorkspaceLink, WorkspacePage, WorkspaceShortcut, WorkspaceSidebarItem,
+    merge_awesomebar_results, normalize_server_url, AwesomebarCatalog, AwesomebarResult,
+    AwesomebarResultKind, SessionInfo, WorkspaceLink, WorkspacePage, WorkspaceShortcut,
+    WorkspaceSidebarItem,
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_SERVER_URL: &str = "http://127.0.0.1:18086";
-pub const AWESOMEBAR_MAX_RESULTS: usize = 20;
+pub const AWESOMEBAR_MAX_RESULTS: usize = 99;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RememberedServerConfig {
@@ -123,14 +124,37 @@ pub fn save_remembered_server(path: &Path, config: &RememberedServerConfig) -> R
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceNavigationTarget {
-    Workspace { name: String },
-    DocTypeList { doctype: String, view: Option<String> },
-    DocTypeTree { doctype: String },
-    DocumentForm { doctype: String, name: String },
-    Report { report_name: String },
-    Dashboard { dashboard_name: String },
-    Page { page_name: String },
-    ExternalUrl { url: String },
+    Workspace {
+        name: String,
+    },
+    DocTypeList {
+        doctype: String,
+        view: Option<String>,
+    },
+    DocTypeTree {
+        doctype: String,
+    },
+    DocumentForm {
+        doctype: String,
+        name: String,
+    },
+    Report {
+        report_name: String,
+    },
+    Dashboard {
+        dashboard_name: String,
+    },
+    Page {
+        page_name: String,
+    },
+    ExternalUrl {
+        url: String,
+    },
+}
+
+pub enum AwesomebarActivation {
+    Navigate(WorkspaceNavigationTarget),
+    GlobalSearch(String),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -230,17 +254,30 @@ impl WorkspaceState {
 #[derive(Clone, Debug, Default)]
 pub struct AwesomebarState {
     pub open: bool,
+    pub global_mode: bool,
     pub query: String,
     pub searching: bool,
     pub selected_index: usize,
     pub local_catalog: Vec<AwesomebarResult>,
     pub remote_results: Vec<AwesomebarResult>,
     pub visible_results: Vec<AwesomebarResult>,
+    pub(super) catalog: Option<AwesomebarCatalog>,
+    pub(super) revision: u64,
 }
 
 impl AwesomebarState {
+    pub(super) fn clear_session(&mut self) {
+        *self = Self {
+            revision: self.revision + 1,
+            ..Self::default()
+        };
+    }
+
     pub fn open_palette(&mut self) {
         self.open = true;
+        self.global_mode = false;
+        self.searching = false;
+        self.revision += 1;
         self.query.clear();
         self.remote_results.clear();
         self.selected_index = 0;
@@ -250,13 +287,14 @@ impl AwesomebarState {
     pub fn close_palette(&mut self) {
         self.open = false;
         self.searching = false;
+        self.revision += 1;
     }
 
     pub fn set_query(&mut self, query: &str) {
         self.query = query.to_owned();
-        if self.query.trim().is_empty() {
-            self.remote_results.clear();
-        }
+        self.revision += 1;
+        self.searching = false;
+        self.remote_results.clear();
         self.selected_index = 0;
         self.recompute_visible();
     }
@@ -285,9 +323,22 @@ impl AwesomebarState {
     }
 
     pub fn activate_index(&mut self, index: usize) -> Option<WorkspaceNavigationTarget> {
+        match self.activate_action(Some(index))? {
+            AwesomebarActivation::Navigate(target) => Some(target),
+            AwesomebarActivation::GlobalSearch(_) => None,
+        }
+    }
+
+    pub fn activate_action(&mut self, index: Option<usize>) -> Option<AwesomebarActivation> {
+        let index = index.unwrap_or(self.selected_index);
         let item = self.visible_results.get(index)?.clone();
+        if item.route_type == "Global Search" {
+            return Some(AwesomebarActivation::GlobalSearch(item.target));
+        }
         self.close_palette();
-        Some(awesomebar_result_to_target(&item))
+        Some(AwesomebarActivation::Navigate(awesomebar_result_to_target(
+            &item,
+        )))
     }
 
     pub fn rebuild_catalog_from_workspace(
@@ -295,6 +346,11 @@ impl AwesomebarState {
         sidebar: &[WorkspaceSidebarItem],
         page: Option<&WorkspacePage>,
     ) {
+        if let Some(catalog) = &mut self.catalog {
+            catalog.set_workspaces(sidebar);
+            self.recompute_visible();
+            return;
+        }
         let mut catalog = Vec::new();
         for ws in sidebar {
             catalog.push(AwesomebarResult {
@@ -345,13 +401,19 @@ impl AwesomebarState {
         self.recompute_visible();
     }
 
-    fn recompute_visible(&mut self) {
-        self.visible_results = merge_awesomebar_results(
-            &self.query,
-            &self.local_catalog,
-            &self.remote_results,
-            AWESOMEBAR_MAX_RESULTS,
-        );
+    pub(super) fn recompute_visible(&mut self) {
+        self.visible_results = if self.global_mode {
+            self.remote_results.clone()
+        } else if let Some(catalog) = &self.catalog {
+            catalog.search(&self.query, &self.remote_results)
+        } else {
+            merge_awesomebar_results(
+                &self.query,
+                &self.local_catalog,
+                &self.remote_results,
+                AWESOMEBAR_MAX_RESULTS,
+            )
+        };
         if self.selected_index >= self.visible_results.len() {
             self.selected_index = 0;
         }
@@ -369,6 +431,32 @@ fn shortcut_kind(raw_type: &str) -> AwesomebarResultKind {
 }
 
 pub fn awesomebar_result_to_target(item: &AwesomebarResult) -> WorkspaceNavigationTarget {
+    match item.route_type.as_str() {
+        "New" | "Report Builder" => {
+            return WorkspaceNavigationTarget::DocTypeList {
+                doctype: item.doctype.clone(),
+                view: Some(
+                    if item.route_type == "New" {
+                        "new"
+                    } else {
+                        "report"
+                    }
+                    .to_owned(),
+                ),
+            };
+        }
+        "Tree" => {
+            return WorkspaceNavigationTarget::DocTypeTree {
+                doctype: item.doctype.clone(),
+            }
+        }
+        "URL" => {
+            return WorkspaceNavigationTarget::ExternalUrl {
+                url: item.target.clone(),
+            }
+        }
+        _ => {}
+    }
     match item.kind {
         AwesomebarResultKind::Workspace => WorkspaceNavigationTarget::Workspace {
             name: item.target.clone(),

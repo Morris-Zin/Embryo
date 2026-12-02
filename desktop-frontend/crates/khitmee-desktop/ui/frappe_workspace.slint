@@ -1144,6 +1144,7 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
     in property <bool> open: false;
     in-out property <string> query: "";
     in property <bool> searching: false;
+    in property <bool> global-mode: false;
     in property <int> selected-index: 0;
     in property <[AwesomebarItem]> items;
 
@@ -1152,10 +1153,22 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
     callback activate-selected();
     callback item-activated(int);
     callback close-requested();
+    callback global-search-requested(string);
 
     public function focus-search() {
         search-input.focus();
     }
+
+    changed selected-index => {
+        let top = root.selected-index * 48px;
+        if (top < -results-scroll.viewport-y) {
+            results-scroll.viewport-y = -top;
+        } else if (top + 48px > -results-scroll.viewport-y + results-scroll.height) {
+            results-scroll.viewport-y = results-scroll.height - top - 48px;
+        }
+    }
+
+    changed query => { results-scroll.viewport-y = 0px; }
 
     visible: root.open;
     background: Theme.overlay;
@@ -1166,10 +1179,10 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
     }
 
     modal := Rectangle {
-        width: min(640px, root.width - 48px);
-        height: min(460px, root.height - 96px);
+        width: min(575px, root.width - 48px);
+        height: max(106px, min(106px + root.items.length * 48px, root.height - 56px));
         x: (root.width - self.width) / 2;
-        y: max(48px, root.height * 0.12);
+        y: 28px;
         border-radius: Theme.radius-xl;
         background: Theme.surface;
         border-width: 1px;
@@ -1183,6 +1196,14 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
             height: parent.height;
 
             key-pressed(event) => {
+                if (event.modifiers.control && (event.text == "k" || event.text == "K")) {
+                    root.close-requested();
+                    return accept;
+                }
+                if (event.modifiers.control && (event.text == "g" || event.text == "G")) {
+                    root.global-search-requested(root.query);
+                    return accept;
+                }
                 if (event.text == Key.UpArrow) {
                     root.move-selection(-1);
                     return accept;
@@ -1192,7 +1213,11 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
                     return accept;
                 }
                 if (event.text == Key.Return) {
-                    root.activate-selected();
+                    if (root.global-mode && root.items.length == 0) {
+                        root.global-search-requested(root.query);
+                    } else {
+                        root.activate-selected();
+                    }
                     return accept;
                 }
                 if (event.text == Key.Escape) {
@@ -1237,7 +1262,13 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
                     accessible-role: text-input;
                     accessible-label: "Awesomebar search";
                     edited => { root.query-edited(self.text); }
-                    accepted => { root.activate-selected(); }
+                    accepted => {
+                        if (root.global-mode && root.items.length == 0) {
+                            root.global-search-requested(root.query);
+                        } else {
+                            root.activate-selected();
+                        }
+                    }
                 }
 
                 if root.query == "": Text {
@@ -1245,7 +1276,7 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
                     y: 0px;
                     width: parent.width - 116px;
                     height: 54px;
-                    text: "Jump to DocType, Document, Report, or Workspace...";
+                    text: root.global-mode ? "Global Search" : "Search or type a command";
                     color: Theme.text-subtle;
                     font-family: Theme.font-family;
                     font-size: Theme.font-size-14;
@@ -1295,10 +1326,10 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
 
                 if root.items.length == 0: Text {
                     x: 16px;
-                    y: 28px;
+                    y: 0px;
                     width: parent.width - 32px;
                     height: 24px;
-                    text: root.searching ? "Searching Frappe Desk..." : "No matching DocTypes, Reports, or Workspaces";
+                    text: root.searching ? "Searching…" : root.global-mode && root.query != "" ? "No results" : "";
                     color: Theme.text-muted;
                     font-family: Theme.font-family;
                     font-size: Theme.font-size-13;
@@ -1318,7 +1349,7 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
                     border-width: (idx == root.selected-index || item.selected) ? 1px : 0px;
                     border-color: Theme.info-border;
                     accessible-role: list-item;
-                    accessible-label: item.title;
+                    accessible-label: root.global-mode ? item.doctype + " " + item.title : item.title;
                     accessible-enabled: true;
 
                     row-touch := TouchArea {
@@ -1327,21 +1358,22 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
 
                     Text {
                         x: 12px;
-                        y: 6px;
-                        width: parent.width - 108px;
-                        height: 18px;
+                        y: item.subtitle == "" ? 0px : 6px;
+                        width: parent.width - (root.global-mode ? 108px : 24px);
+                        height: item.subtitle == "" ? parent.height : 18px;
                         text: item.title;
                         color: Theme.text;
                         font-family: Theme.font-family;
                         font-size: Theme.font-size-13;
-                        font-weight: 600;
+                        font-weight: Theme.font-weight-regular;
+                        vertical-alignment: center;
                         overflow: elide;
                     }
 
                     Text {
                         x: 12px;
                         y: 24px;
-                        width: parent.width - 108px;
+                        width: parent.width - (root.global-mode ? 108px : 24px);
                         height: 15px;
                         text: item.subtitle;
                         color: Theme.text-muted;
@@ -1350,27 +1382,22 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
                         overflow: elide;
                     }
 
-                    Rectangle {
+                    if root.global-mode: Rectangle {
                         x: parent.width - 88px;
                         y: 11px;
                         width: 76px;
                         height: 22px;
                         border-radius: 6px;
-                        background: item.route-type == "Report" ? Theme.warning-soft
-                            : item.route-type == "Workspace" ? Theme.success-soft
-                            : item.route-type == "Form" ? Theme.info-soft
-                            : Theme.surface-muted;
+                        background: Theme.surface-muted;
                         Text {
-                            text: item.kind-label;
-                            color: item.route-type == "Report" ? Theme.warning
-                                : item.route-type == "Workspace" ? Theme.success
-                                : item.route-type == "Form" ? Theme.info
-                                : Theme.text-muted;
+                            text: item.doctype;
+                            color: Theme.text-muted;
                             font-family: Theme.font-family;
                             font-size: Theme.font-size-11;
                             font-weight: 500;
                             horizontal-alignment: center;
                             vertical-alignment: center;
+                            overflow: elide;
                         }
                     }
                 }
@@ -1398,7 +1425,7 @@ export component FrappeAwesomebarOverlay inherits Rectangle {
                     x: 16px;
                     width: parent.width - 32px;
                     height: parent.height;
-                    text: "↑↓ Navigate   ·   Enter Open   ·   Esc Close";
+                    text: "↑↓ to navigate   ·   ↵ to select   ·   Ctrl+K to close   ·   Ctrl+G to open Global Search";
                     color: Theme.text-muted;
                     font-family: Theme.font-family;
                     font-size: Theme.font-size-11;
