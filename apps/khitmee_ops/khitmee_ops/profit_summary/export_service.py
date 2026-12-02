@@ -1197,7 +1197,8 @@ def _begin_repeatable_read_snapshot():
 def _export_ledger_snapshot(filters, path, invoice_ids, heartbeat):
 	if invoice_ids is not None:
 		return None
-	if getattr(frappe, "conf", {}).get("khitmee_export_ledger_snapshot") is not True:
+	config = getattr(frappe, "conf", {})
+	if config.get("khitmee_export_ledger_snapshot") is not True:
 		return None
 	if filters.get("group_by", "Invoice") != "Invoice" or not filters.get("company"):
 		return None
@@ -1209,7 +1210,10 @@ def _export_ledger_snapshot(filters, path, invoice_ids, heartbeat):
 		return None
 	from khitmee_ops.khitmee_ops.report.fast_gross_profit.ledger_snapshot import ExportLedgerSnapshot
 
-	return ExportLedgerSnapshot(frappe.db, filters["company"], f"{path}.ledger.sqlite", heartbeat)
+	return ExportLedgerSnapshot(
+		frappe.db, filters["company"], f"{path}.ledger.sqlite", heartbeat,
+		certify_detail_row_limit=config.get("khitmee_export_ledger_detail_certificate") is True,
+	)
 
 
 def run_profit_csv_export(export_log_name):

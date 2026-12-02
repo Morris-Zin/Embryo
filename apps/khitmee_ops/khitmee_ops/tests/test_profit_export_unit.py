@@ -12,7 +12,7 @@ import types
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 APP_ROOT = Path(__file__).resolve().parents[2]
 if str(APP_ROOT) not in sys.path:
@@ -20,6 +20,7 @@ if str(APP_ROOT) not in sys.path:
 
 from khitmee_ops.api import profit_export
 from khitmee_ops.khitmee_ops.report.fast_gross_profit import fast_gross_profit, invoice_batches
+from khitmee_ops.khitmee_ops.report.fast_gross_profit.ledger_snapshot import ExportLedgerSnapshot
 from khitmee_ops.profit_summary import budget, eligibility, export_service
 
 
@@ -1460,6 +1461,63 @@ class TestDownloadPrecedence(ExportServiceTestCase):
 		self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
 		self.assertTrue(response.direct_passthrough)
 		self.assertEqual(response.get_data(), b"invoice,amount\nSI-1,10\n")
+
+
+class TestExportLedgerDetailRowLimit(unittest.TestCase):
+	def setUp(self):
+		self.db = types.SimpleNamespace(sql=Mock(), transaction_writes=0)
+		self.snapshot = ExportLedgerSnapshot(self.db, "Company", "unused", certify_detail_row_limit=True)
+		self.keys = tuple(("sku", "warehouse", "Sales Invoice", "invoice", f"detail-{i}") for i in range(100))
+
+	def test_single_certificate_preserves_the_bound_for_multiple_lookup_chunks(self):
+		self.db.sql.side_effect = [[("utf8mb4", "utf8mb4_unicode_ci")], []]
+		self.assertTrue(self.snapshot._matches_fit_row_limit(self.keys, 2000))
+		another_chunk = tuple((*key[:-1], f"other-{key[-1]}") for key in self.keys)
+		self.assertTrue(self.snapshot._matches_fit_row_limit(another_chunk, 2000))
+		query, params = self.db.sql.call_args.args
+		self.assertEqual(self.db.sql.call_count, 2)
+		self.assertIn("GROUP BY voucher_detail_no HAVING COUNT(*) > %s", query)
+		self.assertNotIn("company", query)
+		self.assertNotIn("is_cancelled", query)
+		self.assertEqual(params, (20,))
+
+	def test_overfull_group_or_insufficient_bound_keeps_original_counts(self):
+		self.db.sql.side_effect = [[("utf8mb4", "utf8mb4_unicode_ci")], [], [(2000,)], [(2001,)]]
+		self.assertTrue(self.snapshot._matches_fit_row_limit(self.keys, 2000))
+		# The low cap includes SQLite misses as well as hits. A valid certificate
+		# cannot replace the existing bound when its worst case exceeds this cap.
+		self.assertFalse(self.snapshot._matches_fit_row_limit(self.keys, 1999))
+		self.db.transaction_writes = 1
+		self.assertFalse(self.snapshot._matches_fit_row_limit(self.keys, 2000))
+
+		uncertified = ExportLedgerSnapshot(self.db, "Company", "unused", certify_detail_row_limit=True)
+		self.db.transaction_writes = 0
+		self.db.sql.reset_mock()
+		self.db.sql.side_effect = [[("utf8mb4", "utf8mb4_unicode_ci")], [(1,)], [(2001,)], [(100,)]]
+		self.assertFalse(uncertified._matches_fit_row_limit(self.keys, 2000))
+		self.assertTrue(uncertified._matches_fit_row_limit(self.keys, 2000))
+		queries = [call.args[0] for call in self.db.sql.call_args_list]
+		self.assertEqual(sum("GROUP BY" in query for query in queries), 1)
+		self.assertEqual(sum("AS candidate_rows" in query for query in queries), 2)
+
+	def test_different_detail_collation_keeps_original_counts(self):
+		self.db.sql.side_effect = [[("latin1", "latin1_swedish_ci")], [(2001,)], [(2000,)]]
+		self.assertFalse(self.snapshot._matches_fit_row_limit(self.keys, 2000))
+		self.assertTrue(self.snapshot._matches_fit_row_limit(self.keys, 2000))
+		queries = [call.args[0] for call in self.db.sql.call_args_list]
+		self.assertFalse(any("GROUP BY" in query for query in queries))
+		self.assertEqual(sum("AS candidate_rows" in query for query in queries), 2)
+
+	def test_worker_enables_the_candidate_only_on_explicit_opt_in(self):
+		filters = {
+			"company": "Company", "group_by": "Invoice", "from_date": "2026-01-01", "to_date": "2026-12-31",
+		}
+		frappe_stub = types.SimpleNamespace(db=self.db, conf={"khitmee_export_ledger_snapshot": True})
+		with patch.object(export_service, "frappe", frappe_stub):
+			self.assertFalse(export_service._export_ledger_snapshot(filters, "unused", None, None).certify_detail_row_limit)
+			frappe_stub.conf["khitmee_export_ledger_detail_certificate"] = True
+			self.assertTrue(export_service._export_ledger_snapshot(filters, "unused", None, None).certify_detail_row_limit)
+			self.assertIsNone(export_service._export_ledger_snapshot(filters, "unused", ["PI-1"], None))
 
 
 class TestDetailBudgetIntegration(ExportServiceTestCase):

@@ -23,12 +23,24 @@ _SCAN = """
 	ORDER BY item_code, warehouse, posting_datetime, creation
 """
 _INSERT = "INSERT OR REPLACE INTO movement VALUES (?, ?, ?, ?, ?, ?, ?)"
+# A lookup chunk of 100 details at this bound fits the usual 2,000-row limit.
+_DETAIL_ROWS_PER_GROUP = 20
+_DETAIL_COLUMN = """
+	SELECT character_set_name, collation_name
+	FROM information_schema.columns
+	WHERE table_schema = DATABASE() AND table_name = 'tabStock Ledger Entry'
+		AND column_name = 'voucher_detail_no'
+"""
+_DETAIL_GROUP_OVERFLOW = """
+	SELECT 1 FROM `tabStock Ledger Entry` FORCE INDEX (voucher_detail_no)
+	WHERE voucher_detail_no IS NOT NULL
+	GROUP BY voucher_detail_no HAVING COUNT(*) > %s LIMIT 1
+"""
 
 
-def _detail_rows_fit(db, keys, row_limit):
+def _detail_rows_fit(db, details, row_limit):
 	# The SQL match limit includes collation aliases. Its result is a subset of
 	# all SLEs with these detail IDs, including other companies and cancellations.
-	details = list(dict.fromkeys(key[4] for key in keys))
 	for chunk in batched(details, 100):
 		placeholders = ", ".join(["%s"] * len(chunk))
 		(count,) = db.sql(
@@ -48,7 +60,7 @@ def _detail_rows_fit(db, keys, row_limit):
 
 
 class ExportLedgerSnapshot:
-	def __init__(self, db, company, path, heartbeat=None):
+	def __init__(self, db, company, path, heartbeat=None, *, certify_detail_row_limit=False):
 		self.db = db
 		self.company = company
 		self.path = path
@@ -59,6 +71,8 @@ class ExportLedgerSnapshot:
 		self.owns_path = False
 		self.hits = 0
 		self.native_keys = 0
+		self.certify_detail_row_limit = certify_detail_row_limit
+		self._detail_groups_fit = None
 
 	def close(self):
 		try:
@@ -158,6 +172,25 @@ class ExportLedgerSnapshot:
 				args,
 			)
 
+	def _matches_fit_row_limit(self, keys, row_limit):
+		details = tuple(dict.fromkeys(key[4] for key in keys))
+		# GROUP BY uses the same column collation as the original IN predicate.
+		# Even if different inputs match one group, counting each input separately
+		# is an upper bound. Include cancelled rows and rows from every company.
+		if (
+			self.certify_detail_row_limit and not self.db.transaction_writes
+			and len(details) * _DETAIL_ROWS_PER_GROUP <= row_limit
+			and all(isinstance(detail, str) for detail in details)
+		):
+			if self._detail_groups_fit is None:
+				collations = set(self.db.sql(_DETAIL_COLUMN))
+				self._detail_groups_fit = collations == {("utf8mb4", "utf8mb4_unicode_ci")} and not self.db.sql(
+					_DETAIL_GROUP_OVERFLOW, (_DETAIL_ROWS_PER_GROUP,)
+				)
+			if self._detail_groups_fit:
+				return True
+		return _detail_rows_fit(self.db, details, row_limit)
+
 	def fetch(self, generator, keys, fetch_native):
 		keys = tuple(dict.fromkeys(keys))
 		if not keys:
@@ -172,7 +205,7 @@ class ExportLedgerSnapshot:
 			self.close()
 			matches = []
 		row_limit = generator._invoice_row_limit
-		if not matches or (row_limit is not None and not _detail_rows_fit(self.db, keys, row_limit)):
+		if not matches or (row_limit is not None and not self._matches_fit_row_limit(keys, row_limit)):
 			self.native_keys += len(keys)
 			fetch_native(keys)
 			return
