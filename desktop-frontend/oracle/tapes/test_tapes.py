@@ -336,6 +336,27 @@ class ReplayTests(unittest.TestCase):
         self.assertTrue(diff["passed"])
         self.assertEqual((diff["missing"], diff["extra"], diff["unmatched"]), ([], [], []))
 
+    def test_identical_resource_get_sees_the_matched_save(self):
+        read = request_key("GET", "/api/resource/Item/X")
+        write = request_key("POST", "/api/method/frappe.desk.form.save.savedocs")
+        draft = {"doctype": "Item", "name": "X", "description": "draft"}
+        saved = {**draft, "description": "saved"}
+        replay = Replay(self.store, {"bootstrap": [], "steps": [
+            {"traffic": [{"request": read, "response": self.response(data=draft)}]},
+            {"traffic": [{"request": write, "response": self.response(docs=[saved])}]},
+            {"traffic": []},
+        ]})
+        replay.begin(0)
+        self.assertEqual(json.loads(replay.dispatch(read)[2])["data"], draft)
+        self.assertEqual(replay.dispatch(write)[0], 404)
+        self.assertEqual(json.loads(replay.dispatch(read)[2])["data"], draft)
+        replay.begin(1)
+        self.assertEqual(replay.dispatch(write)[0], 200)
+        self.assertEqual(json.loads(replay.dispatch(read)[2])["data"], saved)
+        replay.begin(2)
+        self.assertEqual(json.loads(replay.dispatch(read)[2])["data"], saved)
+        self.assertEqual(replay.requests(2)[-1]["match"], "write_readback")
+
     def test_hybrid_read_is_cached_and_cannot_satisfy_a_write(self):
         read = request_key("POST", "/api/method/frappe.client.get_list")
         write = request_key("POST", "/api/method/frappe.client.delete")
