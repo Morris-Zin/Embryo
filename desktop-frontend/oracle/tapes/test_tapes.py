@@ -2,6 +2,7 @@ from contextlib import redirect_stderr
 from io import BytesIO, StringIO
 import json
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -355,6 +356,58 @@ class CorpusArtifactTests(unittest.TestCase):
                 self.assertTrue(ci_artifact.copy_committed_corpus(out))
                 self.assertTrue((out / "manifest.json").is_file())
                 self.assertTrue(ci_artifact.corpus_digest_current("example/repo", out))
+
+    def test_exported_corpus_comes_from_exact_base_revision(self):
+        with TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            repo = root / "repo"
+            repo.mkdir()
+
+            def git(*args):
+                return subprocess.run(
+                    ["git", *args], cwd=repo, check=True,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                ).stdout.strip()
+
+            git("init")
+            source = repo / ci_artifact.COMMITTED_CORPUS_PATH
+            (source / "tapes").mkdir(parents=True)
+            oracle = {"erpnext": "16.60.0", "frappe": "16.60.2", "site": "a" * 64}
+            Store(source).write_manifest(oracle, {}, {})
+            (source / "tapes" / ("b" * 64 + ".json")).write_text("{}", encoding="utf-8")
+            git("add", ".")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "base")
+            base = git("rev-parse", "HEAD")
+            Store(source).write_manifest({**oracle, "site": "c" * 64}, {}, {})
+            git("add", ".")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "head")
+
+            out = root / "out"
+            self.assertTrue(ci_artifact.export_committed_corpus(base, out, repo))
+            self.assertEqual(Store(out).manifest()["oracle"], oracle)
+            self.assertTrue((out / "tapes" / ("b" * 64 + ".json")).is_file())
+
+    def test_corpus_uses_base_branch_then_committed_base_fallback(self):
+        with TemporaryDirectory() as scratch:
+            out = Path(scratch) / "out"
+            with (patch.object(ci_artifact, "workflow_runs", return_value=[]) as runs,
+                  patch.object(ci_artifact, "export_committed_corpus", return_value=True) as export):
+                self.assertTrue(ci_artifact.corpus("example/repo", out, "feat/desktop-polish", "base-sha"))
+            runs.assert_called_once_with(
+                "example/repo", "desktop-oracle-tapes.yml", branch="feat/desktop-polish",
+                status="completed", per_page=30,
+            )
+            export.assert_called_once_with("base-sha", out)
+
+    def test_published_base_branch_corpus_is_preferred(self):
+        run = {"id": 7, "event": "schedule", "head_repository": {"full_name": "example/repo"}}
+        with TemporaryDirectory() as scratch:
+            out = Path(scratch) / "out"
+            with (patch.object(ci_artifact, "workflow_runs", return_value=[run]),
+                  patch.object(ci_artifact, "download", return_value=True),
+                  patch.object(ci_artifact, "export_committed_corpus") as export):
+                self.assertTrue(ci_artifact.corpus("example/repo", out, "feat/desktop-polish", "base-sha"))
+            export.assert_not_called()
 
     def test_corrupt_manifest_oracle_digest_is_rejected(self):
         with TemporaryDirectory() as scratch:

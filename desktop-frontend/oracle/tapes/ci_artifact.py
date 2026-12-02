@@ -3,11 +3,13 @@
 import argparse
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
+from tempfile import TemporaryDirectory
 import time
 from urllib.parse import urlencode
 
@@ -15,6 +17,7 @@ from ratchet import FORMAT
 from tape import Store
 
 COMMITTED_CORPUS = Path("desktop-frontend/oracle/tapes/corpus")
+COMMITTED_CORPUS_PATH = COMMITTED_CORPUS.as_posix()
 ORACLE_VARIABLES = {
     "erpnext": "KHITMEE_ORACLE_ERPNEXT_VERSION",
     "frappe": "KHITMEE_ORACLE_FRAPPE_VERSION",
@@ -44,6 +47,45 @@ def copy_committed_corpus(out):
         return False
     shutil.copytree(COMMITTED_CORPUS, out, dirs_exist_ok=True)
     return True
+
+
+def export_committed_corpus(revision, out, repo_root=None):
+    if not revision:
+        return copy_committed_corpus(out)
+    prefix = COMMITTED_CORPUS_PATH + "/"
+    with TemporaryDirectory() as scratch:
+        archive = Path(scratch) / "corpus.tar"
+        result = subprocess.run(
+            ["git", "archive", "--format=tar", f"--output={archive}", revision, "--", COMMITTED_CORPUS_PATH],
+            cwd=repo_root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        if result.returncode != 0 or not archive.is_file():
+            return False
+        stage = Path(scratch) / "stage"
+        found = False
+        try:
+            with tarfile.open(archive) as bundle:
+                for member in bundle:
+                    if not member.name.startswith(prefix):
+                        continue
+                    relative = PurePosixPath(member.name[len(prefix):])
+                    if not relative.parts or any(part in ("", ".", "..") for part in relative.parts):
+                        continue
+                    if member.isreg():
+                        target = stage.joinpath(*relative.parts)
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        source = bundle.extractfile(member)
+                        if source is None:
+                            return False
+                        with source, target.open("wb") as stream:
+                            shutil.copyfileobj(source, stream)
+                        found = True
+        except (OSError, tarfile.TarError, ValueError):
+            return False
+        if not found or not (stage / "manifest.json").is_file():
+            return False
+        shutil.copytree(stage, out, dirs_exist_ok=True)
+        return True
 
 
 def oracle_variable(repo, name):
@@ -104,19 +146,19 @@ def corpus_digest_current(repo, out):
     return True
 
 
-def corpus(repo, out, branch):
-    if copy_committed_corpus(out):
-        return True
+def corpus(repo, out, branch, base_revision=None):
     runs = workflow_runs(repo, "desktop-oracle-tapes.yml", branch=branch, status="completed", per_page=30)
     for run in runs:
         if run["event"] in ("schedule", "workflow_dispatch") and run["head_repository"]["full_name"] == repo:
             if download(repo, run["id"], "synthetic-oracle-tapes", out):
                 return True
-    return False
+    return export_committed_corpus(base_revision, out)
 
 
-def baseline(repo, out, branch, head):
-    oracle = variable_oracle(repo)
+def baseline(repo, out, branch, head, corpus=None):
+    oracle = variable_oracle(repo) if corpus is None else manifest_oracle(corpus)
+    if corpus is not None and oracle is None:
+        return False
     runs = workflow_runs(repo, "desktop-oracle-tapes.yml", branch=branch, head_sha=head,
                          event="push", status="completed", per_page=12)
     for run in runs:
@@ -159,18 +201,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("kind", choices=("corpus", "desktop", "baseline"))
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--branch")
     parser.add_argument("--default-branch")
+    parser.add_argument("--base-revision")
+    parser.add_argument("--corpus", type=Path)
     parser.add_argument("--head")
     parser.add_argument("--base")
     parser.add_argument("--pr")
     parser.add_argument("--wait", type=int, default=0)
     args = parser.parse_args()
     repo = os.environ["GITHUB_REPOSITORY"]
+    branch = args.branch or args.default_branch
     try:
         if args.kind == "corpus":
-            found = corpus(repo, args.out, args.default_branch)
+            found = corpus(repo, args.out, branch, args.base_revision)
         elif args.kind == "baseline":
-            found = baseline(repo, args.out, args.default_branch, args.head)
+            found = baseline(repo, args.out, branch, args.head, args.corpus)
         else:
             found = desktop(repo, args.out, args.head, args.base, args.pr, args.wait)
         if found and args.kind == "corpus" and not corpus_digest_current(repo, args.out):
