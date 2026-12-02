@@ -601,10 +601,10 @@ impl ReportController {
             Ok(outcome) => {
                 self.state.error_message = None;
                 self.state.status_message = Some(format!(
-                    "Exported {} rows ({}) to {}",
+                    "Saved to {} ({} rows, {})",
+                    outcome.path.display(),
                     outcome.rows_written,
-                    outcome.format.display_name(),
-                    outcome.path.display()
+                    outcome.format.display_name()
                 ));
                 Ok(outcome)
             }
@@ -1014,12 +1014,15 @@ mod tests {
             .expect("export succeeds");
         assert_eq!(outcome.rows_written, 1);
         assert!(outcome.path.exists());
-        assert!(ctrl
-            .state()
-            .status_message
-            .as_deref()
-            .unwrap_or_default()
-            .contains("Exported 1 rows"));
+        let status = ctrl.state().status_message.as_deref().unwrap_or_default();
+        assert!(status.starts_with("Saved to "));
+        assert!(status.contains("(1 rows, CSV)"));
+
+        ctrl.export_current(ExportFormat::ExcelTsv, Some(&dir))
+            .expect("excel export succeeds");
+        let status = ctrl.state().status_message.as_deref().unwrap_or_default();
+        assert!(status.starts_with("Saved to "));
+        assert!(status.contains("(1 rows, Excel TSV)"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
