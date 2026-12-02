@@ -2665,6 +2665,7 @@ pub(crate) fn show_form_pick_document_empty_state(
     state.frappe_current_document_payload = None;
     state.frappe_form_dirty = false;
     app.set_frappe_form_tags(slint_model(Vec::<SharedString>::new()));
+    app.set_frappe_doctype_title(doctype.into());
     app.set_frappe_document_title(format!("Pick a {doctype}").into());
     app.set_frappe_document_name("".into());
     app.set_frappe_status_text("".into());

@@ -271,6 +271,8 @@ class NativeDriver:
                 self.key(text, "Release")
 
     def form_control(self, pattern, role):
+        # Form routes expose their shell before the async document load completes.
+        self.find("Duplicate", "Button")
         back = self.find("Back to list", "Button")
         cursor = {"x": back["absolutePosition"]["x"] + 200, "y": self.viewport[1] // 2}
         for _ in range(14):

@@ -1,5 +1,6 @@
 use super::{frappe_root_meta, integration::with_desk_state, PilotState};
 use crate::{runtime::spawn_erp_background, AppWindow};
+use khitmee_erp::views::retry_when_busy;
 use khitmee_erp::{ErpClient, ErpResult};
 use serde_json::Value;
 use slint::ComponentHandle;
@@ -17,7 +18,7 @@ fn metadata_path(client: &ErpClient, doctype: &str) -> Option<PathBuf> {
 }
 
 fn fetch_metadata(client: &ErpClient, doctype: &str) -> ErpResult<Value> {
-    let value = client.doctype_metadata(doctype)?;
+    let value = retry_when_busy(|| client.doctype_metadata(doctype))?;
     if frappe_root_meta(&value, doctype).is_some() {
         if let Some(path) = metadata_path(client, doctype) {
             // One writer per route or a harmless race over identical schema. Rename

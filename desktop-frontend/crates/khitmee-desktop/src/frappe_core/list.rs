@@ -4,6 +4,7 @@ use crate::*;
 #[cfg(feature = "encrypted-catalog")]
 use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
 use khitmee_catalog::{CatalogIndex, CatalogItem};
+use khitmee_erp::views::retry_when_busy;
 use khitmee_erp::{ErpClient, SaleItem};
 use slint::{Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -1145,7 +1146,7 @@ impl ListPreferences {
         metadata: &serde_json::Value,
         meta: &serde_json::Value,
     ) -> Self {
-        let user_settings = client.get_user_settings(doctype).ok()
+        let user_settings = retry_when_busy(|| client.get_user_settings(doctype)).ok()
             .map(serde_json::Value::Object)
             .or_else(|| frappe_user_settings(metadata));
         let settings = user_settings.as_ref().and_then(|settings| settings.get("List"));
@@ -1494,14 +1495,17 @@ fn load_frappe_list(
     );
     let query_filters = serde_json::Value::Array(filters);
     let order = if preferences.sort_ascending { "asc" } else { "desc" };
-    let payload = client.document_list_raw(
-        &doctype,
-        &query_fieldnames,
-        query_filters.clone(),
-        0,
-        preferences.limit,
-        &format!("{} {order}", preferences.sort_field),
-    ).map_err(|error| format!("List query failed: {error}"))?;
+    let order_by = format!("{} {order}", preferences.sort_field);
+    let payload = retry_when_busy(|| {
+        client.document_list_raw(
+            doctype,
+            &query_fieldnames,
+            query_filters.clone(),
+            0,
+            preferences.limit,
+            &order_by,
+        )
+    }).map_err(|error| format!("List query failed: {error}"))?;
     let keys = payload
         .get("keys")
         .and_then(|value| value.as_array())
