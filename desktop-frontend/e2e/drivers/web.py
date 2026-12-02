@@ -14,13 +14,16 @@ def desk_route(url):
         parts[0] = "app"
         if parts[1:3] == ["stock", "item"]:
             parts.pop(1)
+        if parts[1:] == ["selling", "home"]:
+            parts.pop()
     return "/" + "/".join(parts)
 
 
 class WebDriver:
     def __init__(self, credentials, context, viewport, headed=False):
-        from playwright.sync_api import TimeoutError, sync_playwright
+        from playwright.sync_api import Error, TimeoutError, sync_playwright
 
+        self.playwright_error = Error
         self.timeout_error = TimeoutError
         self.credentials = credentials
         self.fixture = context
@@ -52,7 +55,11 @@ class WebDriver:
             raise
 
     def close(self):
-        self.playwright.stop()
+        try:
+            if hasattr(self, "browser"):
+                self.browser.close()
+        finally:
+            self.playwright.stop()
 
     @staticmethod
     def retry_busy_request(route):
@@ -68,24 +75,23 @@ class WebDriver:
 
     def open_route(self, route):
         for attempt in range(3):
-            response = self.page.goto(route, wait_until="domcontentloaded", timeout=20000)
-            if response is not None and not response.ok and response.status != 429:
-                raise ActionError(f"Desk navigation returned HTTP {response.status}")
             try:
+                response = self.page.goto(route, wait_until="commit", timeout=20000)
+                if response is not None and not response.ok and response.status != 429:
+                    raise ActionError(f"Desk navigation returned HTTP {response.status}")
                 self.page.locator(".page-head:visible").first.wait_for(timeout=12000)
                 return
-            except self.timeout_error:
-                if attempt == 2:
+            except self.playwright_error as error:
+                if attempt == 2 or not (isinstance(error, self.timeout_error) or "net::ERR_ABORTED" in str(error)):
                     raise
                 time.sleep(0.35)
 
     def click_sidebar(self, label):
-        sidebar = self.page.locator(".desk-sidebar:visible, .standard-sidebar:visible, .body-sidebar:visible, .desktop-sidebar:visible")
-        workspace_link = self.page.locator(f'a[href="/app/{label.lower().replace(" ", "-")}"]:visible')
-        sidebar.get_by_text(label, exact=True).or_(workspace_link).first.click()
+        sidebar = self.page.locator("#desk-dock:visible")
+        sidebar.get_by_role("button", name=label, exact=True).click()
 
     def click_breadcrumb(self, index):
-        self.page.locator("#navbar-breadcrumbs a:visible").nth(index).click()
+        self.page.locator(".page-head:visible a.es-breadcrumbs__item, #navbar-breadcrumbs a:visible").nth(index).click()
 
     def open_list_row(self, index, name=None):
         rows = self.page.locator(".list-row-container:visible a[data-doctype='Item']")
@@ -99,7 +105,11 @@ class WebDriver:
     def set_field(self, field, value):
         if self.route() != f"/app/item/{self.fixture['document']}":
             raise ActionError("Field edits require the disposable Item")
-        control = self.page.locator(f'.frappe-control[data-fieldname="{field}"]:visible')
+        control = self.page.locator(f'.form-layout .frappe-control[data-fieldname="{field}"]').first
+        control.wait_for(state="attached")
+        if not control.is_visible():
+            section = control.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' form-section ')][1]")
+            section.locator(".section-head.collapsed").click()
         editor = control.locator('[contenteditable="true"], textarea, input:not([type="hidden"])').first
         editor.click()
         editor.press("Control+a")
@@ -109,22 +119,22 @@ class WebDriver:
     def press(self, keys):
         self.page.keyboard.press(keys)
 
-    def click_action(self, action):
-        if action == "Save":
+    def click_action(self, action_name):
+        if action_name == "Save":
             self.page.locator(".page-head:visible").get_by_role("button", name="Save", exact=True).click()
-        elif action == "Remove tag":
+        elif action_name == "Remove tag":
             row = self.page.locator(".form-tags:visible .form-tag-row").filter(
                 has=self.page.get_by_text("e2e-test", exact=True)
             )
             row.hover()
-            row.locator(".pill-remove").click()
-        elif action == "Delete comment":
+            row.locator(".remove-btn").click()
+        elif action_name == "Delete comment":
             timeline = self.page.locator(".timeline-item:visible").filter(has_text=self.fixture["comment"])
             timeline.hover()
             timeline.locator(".dropdown-toggle, [data-toggle='dropdown']").first.click()
             timeline.get_by_text("Delete", exact=True).click()
             self.page.locator(".modal:visible").get_by_role("button", name="Yes", exact=True).click()
-        elif action == "Remove assignment":
+        elif action_name == "Remove assignment":
             section = self.page.locator(".form-assignments:visible")
             row = section.locator('[data-user="Administrator"]:visible')
             if row.count():
@@ -134,7 +144,7 @@ class WebDriver:
                 section.locator(".assignments .avatar-group").first.click()
                 self.page.locator('.modal:visible [data-user="Administrator"] .remove-btn').click()
         else:
-            raise ActionError(f"No Desk action mapped to {action}")
+            raise ActionError(f"No Desk action mapped to {action_name}")
 
     def add_tag(self, tag):
         section = self.page.locator(".form-tags:visible")
@@ -172,10 +182,10 @@ class WebDriver:
         return title.inner_text() if title.count() else self.page.title()
 
     def breadcrumb(self):
-        return self.page.locator("#navbar-breadcrumbs a:visible").all_inner_texts()
+        return self.page.locator(".page-head:visible a.es-breadcrumbs__item, #navbar-breadcrumbs a:visible").all_inner_texts()
 
     def feedback(self, value):
-        scope = ".page-head:visible" if value == "Not Saved" else ".desk-alert, .toast, .alert-message"
+        scope = ".page-head:visible" if value == "Not Saved" else ".es-toast__message"
         return self.page.locator(scope).get_by_text(value, exact=True).first.is_visible()
 
     def screenshot(self, path):

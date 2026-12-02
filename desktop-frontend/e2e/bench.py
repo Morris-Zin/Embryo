@@ -78,15 +78,15 @@ class Bench:
         url = self.url + path + ("?" + urlencode(query) if query else "")
         # The perf nginx pool rejects concurrent general requests before
         # forwarding them. Retry explicit 429 responses only.
-        for attempt in range(8):
+        for attempt in range(12):
             try:
                 with self.session.open(Request(url, body, headers, method=method), timeout=15) as response:
                     content = response.read().decode()
                 return content if raw else json.loads(content)
             except HTTPError as error:
-                if error.code == 429 and attempt < 7:
+                if error.code == 429 and attempt < 11:
                     error.close()
-                    time.sleep(min(0.2 * (attempt + 1), 1))
+                    time.sleep(min(0.25 * (attempt + 1), 1.5))
                     continue
                 # Report only the exception type. Responses can contain request data.
                 try:

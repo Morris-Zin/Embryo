@@ -21,6 +21,7 @@ from visual import capture_header, compare
 
 ROOT = Path(__file__).resolve().parent
 PACKAGE = Path("E:/Khitmee-ERPNext/desktop-frontend/dist/Khitmee-Desktop-win64")
+VIEWPORT = (1366, 768)
 
 
 def screenshot(driver, directory, stem, row):
@@ -146,6 +147,7 @@ def run_target(factory, bench, scenario, context, target, directory, reference):
     except Exception as error:
         key = "cleanup_error" if started_fixture and report["steps"] else "setup_error"
         report.update(status="BLOCKED", **{key: str(error)})
+    report["fixture"] = context["document"]
     return report
 
 
@@ -205,7 +207,7 @@ def main(argv=None):
     run = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
     directory = (args.out or ROOT / "artifacts" / f"{run}-{uuid4().hex[:6]}").resolve()
     directory.mkdir(parents=True, exist_ok=False)
-    metadata = {"schema": 1, "run": run, "targets": targets}
+    metadata = {"schema": 1, "run": run, "targets": targets, "viewport": VIEWPORT}
     reports = {}
     try:
         credentials = Credentials.load(args.credentials, args.url)
@@ -218,8 +220,8 @@ def main(argv=None):
         return 2
 
     factories = {
-        "web": lambda context: WebDriver(credentials, context, (1180, 760), args.headed),
-        "native": lambda context: NativeDriver(credentials, args.native_exe.resolve(), context),
+        "web": lambda context: WebDriver(credentials, context, VIEWPORT, args.headed),
+        "native": lambda context: NativeDriver(credentials, args.native_exe.resolve(), context, VIEWPORT),
     }
     for name in names:
         nonce = uuid4().hex[:12]

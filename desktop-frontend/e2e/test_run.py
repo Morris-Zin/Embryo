@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from drivers import ActionError
+from drivers.web import desk_route
 from run import ROOT, execute, run_target
 from scenario import ScenarioError, interpolate, load_scenarios, parse_step
 
@@ -78,6 +79,18 @@ class ScenarioTests(unittest.TestCase):
     def test_missing_ssim_margin_fails_validation(self):
         with self.assertRaises(ScenarioError):
             parse_step({"assert": "ssim_vs_web", "region": "form_header"}, 1)
+
+    def test_action_label_preserves_the_action_verb(self):
+        self.assertEqual(parse_step("click_action Remove assignment", 1), {
+            "action": "click_action", "action_name": "Remove assignment",
+        })
+
+    def test_desk_stock_route_normalizes_to_shared_item_path(self):
+        self.assertEqual(
+            desk_route("http://localhost/desk/stock/item/E2E-000000000001#details"),
+            "/app/item/E2E-000000000001",
+        )
+        self.assertEqual(desk_route("http://localhost/login?redirect_to=/desk/item"), "/login")
 
 
 class RunnerTests(unittest.TestCase):

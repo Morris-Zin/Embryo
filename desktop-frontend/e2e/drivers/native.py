@@ -1,6 +1,8 @@
 """Drive the native Desk through the Slint MCP server in our child process."""
 
 import base64
+import ctypes
+from ctypes import wintypes
 import json
 import os
 import re
@@ -81,10 +83,11 @@ def element_types(element):
 
 
 class NativeDriver:
-    def __init__(self, credentials, executable, context):
+    def __init__(self, credentials, executable, context, viewport=(1366, 768)):
         self.credentials = credentials
         self.executable = executable
         self.context = context
+        self.viewport = viewport
         self.process = None
 
     def close(self):
@@ -136,9 +139,44 @@ class NativeDriver:
         if not windows:
             raise ActionError("Native app did not expose a window via Slint MCP")
         self.window = windows[0]
+        self.resize()
+
+    def window_properties(self):
+        return self.mcp.data("get_window_properties", windowHandle=self.window)
+
+    def resize(self):
+        if os.name != "nt":
+            raise ActionError("The Slint test executable requires Windows")
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        handles = []
+
+        @callback_type
+        def window_for_child(hwnd, _unused):
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value == self.process.pid and user32.IsWindowVisible(hwnd):
+                handles.append(hwnd)
+            return True
+
+        user32.EnumWindows(window_for_child, 0)
+        if len(handles) != 1:
+            raise ActionError(f"Expected one visible window owned by the test process, found {len(handles)}")
+        hwnd = wintypes.HWND(handles[0])
+        outer, client = wintypes.RECT(), wintypes.RECT()
+        if not user32.GetWindowRect(hwnd, ctypes.byref(outer)) or not user32.GetClientRect(hwnd, ctypes.byref(client)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        width = self.viewport[0] + outer.right - outer.left - client.right
+        height = self.viewport[1] + outer.bottom - outer.top - client.bottom
+        if not user32.SetWindowPos(hwnd, None, 0, 0, width, height, 0x0016):
+            raise ctypes.WinError(ctypes.get_last_error())
+        actual = until(lambda: self.window_properties()["size"],
+                       lambda size: (size["width"], size["height"]) == self.viewport, timeout=4)
+        if (actual["width"], actual["height"]) != self.viewport:
+            raise ActionError(f"Native viewport is {actual}, expected {self.viewport}")
 
     def tree(self):
-        properties = self.mcp.data("get_window_properties", windowHandle=self.window)
+        properties = self.window_properties()
         return self.mcp.data(
             "get_element_tree", elementHandle=properties["rootElementHandle"], maxElements=3000,
         )["elements"]
@@ -195,18 +233,25 @@ class NativeDriver:
             for text in reversed(pressed):
                 self.key(text, "Release")
 
+    def form_input(self, pattern):
+        back = self.find("Back to list", "Button")
+        cursor = {"x": back["absolutePosition"]["x"] + 200, "y": self.viewport[1] // 2}
+        for _ in range(14):
+            try:
+                element = self.find(pattern, "TextInput", timeout=0)
+            except ActionError:
+                delta = -420
+            else:
+                center = element["absolutePosition"]["y"] + element["size"]["height"] / 2
+                if 145 <= center <= self.viewport[1] - 20:
+                    return element
+                delta = cursor["y"] - center
+            self.mcp.call("dispatch_pointer_scroll", windowHandle=self.window,
+                          position=cursor, deltaX=0, deltaY=delta)
+        raise ActionError(f"No visible native form input matching {pattern!r} after scrolling")
+
     def input(self, pattern, value, *, body=False):
-        element = self.find(pattern, "TextInput")
-        if body:
-            position, size = element["absolutePosition"], element["size"]
-            properties = self.mcp.data("get_window_properties", windowHandle=self.window)
-            bottom = properties["size"]["height"]
-            center_y = position["y"] + size["height"] // 2
-            if not 120 <= center_y < bottom - 20:
-                self.mcp.call("dispatch_pointer_scroll", windowHandle=self.window,
-                              x=position["x"] + 20, y=bottom // 2,
-                              deltaX=0, deltaY=bottom // 2 - center_y)
-                element = self.find(pattern, "TextInput")
+        element = self.form_input(pattern) if body else self.find(pattern, "TextInput")
         self.click(element)
         # The accessibility value setter does not run custom Slint field edited
         # callbacks on wrapper rectangles. Send the same keys as a Desk user.
@@ -219,12 +264,12 @@ class NativeDriver:
     def set_field(self, field, value):
         self.input(re.escape({"description": "Description"}[field]), value, body=True)
 
-    def click_action(self, action):
+    def click_action(self, action_name):
         labels = {
             "Save": "Save document", "Remove tag": "Remove tag",
             "Delete comment": "Delete comment", "Remove assignment": "Remove Administrator",
         }
-        self.click(self.find(labels[action], "Button"))
+        self.click(self.find(labels[action_name], "Button"))
 
     def add_tag(self, tag):
         self.click(self.find("Add Tag|Tags", "Button"))
@@ -305,9 +350,13 @@ class NativeDriver:
 
     def header(self, path):
         self.screenshot(path)
-        back = self.find("Back to list", "Button", timeout=0)
-        save = self.find("Save document", "Button", timeout=0)
-        x = back["absolutePosition"]["x"] - 12
-        y = back["absolutePosition"]["y"] - 12
-        right = save["absolutePosition"]["x"] + save["size"]["width"] + 16
-        return (x, y, right, y + 56)
+        tree = self.tree()
+        back = next(element for element in tree if label(element) == "Back to list")
+        origin = back["absolutePosition"]
+        x, y = origin["x"] - 12, origin["y"] - 12
+        header = next((element for element in tree
+                       if element["absolutePosition"] == {"x": x, "y": y}
+                       and element["size"]["height"] == 56 and element["size"]["width"] >= 300), None)
+        if header is None:
+            raise ActionError("No visible native form header bounds")
+        return (x, y, x + header["size"]["width"], y + 56)
