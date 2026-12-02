@@ -1,0 +1,97 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+// Reuse the existing extractor's pure DOM callback. Its CLI owns login,
+// actions and traces, so executing the whole CLI here would create a second
+// authentication flow and include data that a visual spec does not need.
+const reference = await fs.readFile(new URL('../../tools/capture_reference.mjs', import.meta.url), 'utf8');
+const callback = reference.match(/const dom = await page\.evaluate\((\(\) => \{[\s\S]*?\n    \})\);/u)?.[1];
+if (!callback) throw new Error('capture_reference.mjs DOM extractor changed');
+
+export async function captureTokens(page, evidence, theme) {
+  const { designTokens: tokens } = await page.evaluate('(' + callback + ')()');
+  // Resolve active inherited custom properties on this theme rather than
+  // treating the last stylesheet declaration as the effective theme.
+  tokens.cssVariables = await page.evaluate((names) => {
+    const style = getComputedStyle(document.body);
+    return Object.fromEntries(names.map((name) => [name, style.getPropertyValue(name).trim()])
+      .filter(([, value]) => value));
+  }, Object.keys(tokens.cssVariables));
+  await fs.writeFile(path.join(evidence, theme + '-tokens.json'), JSON.stringify({
+    route: '/app/home', state: theme, tokens,
+  }));
+}
+
+export const inputSelector = [
+  'input:not([type=hidden])', 'textarea', 'select', '[contenteditable=true]',
+  '.ace_editor', 'button', '.control-value .like-disabled-input',
+].join(', ');
+
+export async function sample(page, element, evidence, id, state, provenance, field) {
+  await page.mouse.move(0, 0);
+  await page.evaluate(() => document.activeElement?.blur?.());
+  await element.scrollIntoViewIfNeeded();
+  const target = field ? element.locator(inputSelector).filter({ visible: true }).first() : element;
+  const hasTarget = Boolean(await target.count());
+  if (state === 'hover') {
+    await (hasTarget ? target : element).hover({ timeout: 2500 });
+  }
+  if (state === 'focus') {
+    const focus = hasTarget ? target : element;
+    await focus.focus({ timeout: 2500 });
+    if (!(await element.evaluate((node) => node.contains(document.activeElement)))) return null;
+  }
+  const observed = await element.evaluate((node, { inputSelector, field }) => {
+    const visible = (child) => child.getClientRects().length && getComputedStyle(child).visibility !== 'hidden';
+    const geometry = (rect) => ({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+    const box = (item) => {
+      const rect = item.getBoundingClientRect();
+      const parent = item.parentElement?.getBoundingClientRect() ?? rect;
+      const style = getComputedStyle(item);
+      const sides = (prefix, suffix = '') => ['Top', 'Right', 'Bottom', 'Left'].map((side) => style[prefix + side + suffix]);
+      return {
+        geometry: geometry({ x: rect.x - parent.x, y: rect.y - parent.y, width: rect.width, height: rect.height }),
+        padding: sides('padding'), margin: sides('margin'), borderWidths: sides('border', 'Width'),
+        borderColors: sides('border', 'Color'), borderStyles: sides('border', 'Style'),
+        radii: ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map((corner) => style['border' + corner + 'Radius']),
+        color: style.color, background: style.backgroundColor, fontFamily: style.fontFamily,
+        fontSize: style.fontSize, fontWeight: style.fontWeight, lineHeight: style.lineHeight,
+        letterSpacing: style.letterSpacing, textAlign: style.textAlign, boxShadow: style.boxShadow,
+        opacity: style.opacity, outline: [style.outlineWidth, style.outlineStyle, style.outlineColor, style.outlineOffset],
+      };
+    };
+    const rect = node.getBoundingClientRect();
+    const input = field && [...node.querySelectorAll(inputSelector)].find(visible);
+    const label = field && [...node.querySelectorAll('.control-label, .section-head, .grid-heading')].find(visible);
+    let ancestor = node.parentElement;
+    const surface = [];
+    while (ancestor) {
+      surface.push(getComputedStyle(ancestor).backgroundColor);
+      ancestor = ancestor.parentElement;
+    }
+    const icons = [...node.querySelectorAll('svg, img, .icon')].filter(visible).slice(0, 16);
+    const text = (item) => (item?.innerText || '').trim().slice(0, 350);
+    return {
+      kind: node.tagName.toLowerCase(),
+      box: box(node), input: input ? box(input) : null, label: label ? box(label) : null,
+      inputOffset: input ? {
+        x: input.getBoundingClientRect().x - rect.x, y: input.getBoundingClientRect().y - rect.y,
+      } : null,
+      labelGap: input && label ? input.getBoundingClientRect().top - label.getBoundingClientRect().bottom : null,
+      icons: icons.map((icon) => geometry({
+        x: icon.getBoundingClientRect().x - rect.x, y: icon.getBoundingClientRect().y - rect.y,
+        width: icon.getBoundingClientRect().width, height: icon.getBoundingClientRect().height,
+      })),
+      surface,
+      preview: {
+        text: input ? (input.selectedOptions?.[0]?.textContent ?? input.value ?? text(input)) : text(node),
+        label: text(label), placeholder: input?.placeholder ?? '', checked: input?.checked ?? false,
+      },
+    };
+  }, { inputSelector, field });
+  const rect = await element.boundingBox();
+  if (!rect || rect.width < 1 || rect.height < 1) return null;
+  const filename = id + '--' + state + '.png';
+  await element.screenshot({ path: path.join(evidence, filename), animations: 'disabled', caret: 'hide', timeout: 4000 });
+  return { ...observed, provenance, screenshot: filename };
+}

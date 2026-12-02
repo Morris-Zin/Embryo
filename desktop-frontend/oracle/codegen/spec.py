@@ -1,0 +1,147 @@
+"""Normalize computed Desk styles into versioned, credential-free specs."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+FRONTEND = HERE.parents[1]
+THEMES = ("light", "dark")
+INVENTORY = json.loads((HERE / "inventory.json").read_text(encoding="utf-8"))
+STATES = tuple(INVENTORY["states"])
+
+sys.path.insert(0, str(FRONTEND / "tools"))
+from extract_design_tokens import css_color_to_hex, extract  # noqa: E402
+
+
+def read_json(path: Path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":"), sort_keys=True) + "\n",
+                    encoding="utf-8", newline="\n")
+
+
+def number(value) -> float:
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise ValueError("non-finite computed style value")
+    return round(parsed, 2) or 0
+
+
+def pixels(value: str) -> float | None:
+    if value in ("normal", "auto"):
+        return None
+    if value == "0":
+        return 0
+    if not value.endswith("px"):
+        raise ValueError(f"expected computed CSS pixels, received {value!r}")
+    return number(value[:-2])
+
+
+def color(value: str) -> str:
+    if value == "transparent":
+        return "#00000000"
+    rgba = re.fullmatch(r"rgba\(([^)]+)\)", value)
+    if rgba:
+        red, green, blue, alpha = (float(part.strip()) for part in rgba[1].split(","))
+        channels = (red, green, blue, alpha * 255)
+        return "#" + "".join(f"{round(max(0, min(255, part))):02x}" for part in channels)
+    if re.fullmatch(r"#[0-9a-fA-F]{8}", value):
+        return value.lower()
+    normalized = css_color_to_hex(value)
+    if normalized is None:
+        raise ValueError(f"unsupported computed CSS color {value!r}")
+    return normalized
+
+
+def geometry(raw: dict | None) -> list | None:
+    if raw is None:
+        return None
+    return [number(raw[key]) for key in ("x", "y", "width", "height") if key in raw]
+
+
+def radius(value: str, width: float, height: float) -> list:
+    parts = value.split()
+    return [
+        number(float(part[:-1]) * length / 100) if part.endswith("%") else pixels(part)
+        for part, length in zip((parts[0], parts[-1]), (width, height), strict=True)
+    ]
+
+
+def normalize_box(raw: dict | None) -> dict | None:
+    if raw is None:
+        return None
+    rect = geometry(raw["geometry"])
+    width, height = rect[2:]
+    outline_width, outline_style, outline_color, outline_offset = raw["outline"]
+    return {
+        "rect": rect, "padding": [pixels(value) for value in raw["padding"]],
+        "margin": [pixels(value) for value in raw["margin"]],
+        "border": [[pixels(size), style, color(paint)] for size, style, paint in
+                   zip(raw["borderWidths"], raw["borderStyles"], raw["borderColors"], strict=True)],
+        "radius": [radius(value, width, height) for value in raw["radii"]],
+        "foreground": color(raw["color"]), "background": color(raw["background"]),
+        "font": [name.strip().strip("\"'") for name in raw["fontFamily"].split(",")],
+        "fontSize": pixels(raw["fontSize"]), "fontWeight": int(raw["fontWeight"]),
+        "lineHeight": pixels(raw["lineHeight"]), "letterSpacing": pixels(raw["letterSpacing"]),
+        "align": raw["textAlign"], "opacity": number(raw["opacity"]), "shadow": raw["boxShadow"],
+        "outline": [pixels(outline_width), outline_style, color(outline_color), pixels(outline_offset)],
+    }
+
+
+def normalize_sample(raw: dict) -> dict:
+    return {
+        "tag": raw["kind"], "source": raw["provenance"],
+        "box": normalize_box(raw["box"]), "input": normalize_box(raw["input"]),
+        "label": normalize_box(raw["label"]), "inputOffset": geometry(raw["inputOffset"]),
+        "labelGap": number(raw["labelGap"]) if raw["labelGap"] is not None else None,
+        "icons": [geometry(icon) for icon in raw["icons"]],
+        "surfaces": [color(paint) for paint in raw["surface"] if color(paint) != "#00000000"],
+    }
+
+
+TOKEN_KEYS = (
+    "--bg-color", "--card-bg", "--control-bg", "--control-bg-on-gray", "--fg-color",
+    "--heading-color", "--text-color", "--text-muted", "--border-color",
+    "--primary", "--primary-color", "--subtle-fg", "--disabled-text-color",
+)
+
+
+def normalize_theme(evidence: Path, theme: str) -> dict:
+    observed = read_json(evidence / f"{theme}-samples.json")
+    token_file = evidence / f"{theme}-tokens.json"
+    extracted = extract([token_file])
+    variables = extracted["cssVariables"]
+    components = {}
+    for name in (*INVENTORY["fields"].values(), *INVENTORY["chrome"]):
+        states = observed.get(name, {})
+        components[name] = {state: normalize_sample(states[state]) for state in STATES if state in states}
+    return {
+        "schema": 1, "theme": theme, "browser": "Microsoft Edge (Playwright msedge)",
+        "components": components,
+        "tokens": {
+            "body": read_json(token_file)["tokens"]["body"],
+            "css": {key: variables[key][0]["value"] for key in TOKEN_KEYS if key in variables},
+        },
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--evidence", type=Path, required=True)
+    parser.add_argument("--specs", type=Path, default=HERE / "specs")
+    args = parser.parse_args()
+    for theme in THEMES:
+        write_json(args.specs / f"{theme}.json", normalize_theme(args.evidence, theme))
+
+
+if __name__ == "__main__":
+    main()
