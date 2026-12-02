@@ -225,6 +225,96 @@
   "created_at": "2026-12-02T04:30:48Z",
   "dead_ends": [],
   "findings": {
+    "astra_automation_session_isolation": {
+      "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
+      "finding_id": "astra_automation_session_isolation",
+      "opened_at": "2026-12-02T18:50:20Z",
+      "severity": "P1",
+      "source": "review",
+      "status": "open",
+      "summary": "Automation launch with separate state dir can restore or delete the operator's Credential Manager session (local_state.rs:117 namespace from default path)"
+    },
+    "astra_ci_tape_bootstrap": {
+      "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
+      "finding_id": "astra_ci_tape_bootstrap",
+      "opened_at": "2026-12-02T18:50:21Z",
+      "severity": "P1",
+      "source": "review",
+      "status": "open",
+      "summary": "Replay CI cannot bootstrap on the first PR into main: main has no trusted corpus or freshness run (desktop-oracle-tapes.yml:65)"
+    },
+    "astra_counter_large_sales": {
+      "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
+      "finding_id": "astra_counter_large_sales",
+      "opened_at": "2026-12-02T18:50:19Z",
+      "severity": "P1",
+      "source": "review",
+      "status": "open",
+      "summary": "Counter sales with >=100 items fail background acceptance: displayed_terms missing; accepted-sale request status/URL and nested receipt not reconciled (lib.rs:459, main.rs:1494)"
+    },
+    "astra_invoice_detail_totals": {
+      "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
+      "finding_id": "astra_invoice_detail_totals",
+      "opened_at": "2026-12-02T18:50:20Z",
+      "severity": "P1",
+      "source": "review",
+      "status": "open",
+      "summary": "Invoice detail qty/rate edits copy line subtotal into grand/rounded/outstanding totals, omitting taxes and payments (counter.rs:1061,1119; main.rs:1619,1632)"
+    },
+    "astra_invoice_ui_blocking": {
+      "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
+      "finding_id": "astra_invoice_ui_blocking",
+      "opened_at": "2026-12-02T18:50:21Z",
+      "severity": "P2",
+      "source": "review",
+      "status": "open",
+      "summary": "Invoice save/submit/cancel run blocking HTTP on the UI thread under a state borrow (main.rs:1731)"
+    },
+    "astra_missing_kernel_laws": {
+      "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
+      "finding_id": "astra_missing_kernel_laws",
+      "opened_at": "2026-12-02T18:50:21Z",
+      "severity": "P2",
+      "source": "review",
+      "status": "open",
+      "summary": "desktop.user_settings_shared and desktop.a11y_tree laws required by the spec are not implemented/registered"
+    },
+    "astra_replay_stale_read": {
+      "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
+      "finding_id": "astra_replay_stale_read",
+      "opened_at": "2026-12-02T18:50:21Z",
+      "severity": "P2",
+      "source": "review",
+      "status": "open",
+      "summary": "Replay server serves cached pre-save read after a matched write (replay_server.py:101)"
+    },
+    "astra_single_instance_stall": {
+      "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
+      "finding_id": "astra_single_instance_stall",
+      "opened_at": "2026-12-02T18:50:22Z",
+      "severity": "P2",
+      "source": "review",
+      "status": "open",
+      "summary": "Stalled secondary launch can occupy the single-instance pipe indefinitely (single_instance.rs:252,269)"
+    },
+    "astra_stale_form_completion": {
+      "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
+      "finding_id": "astra_stale_form_completion",
+      "opened_at": "2026-12-02T18:50:20Z",
+      "severity": "P1",
+      "source": "review",
+      "status": "open",
+      "summary": "Late save completion of draft A can clear/replace draft B on the same NewForm route; cache invalidation dropped when navigated away (integration.rs:1527, form.rs:1462)"
+    },
+    "astra_vacuous_ratchet": {
+      "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
+      "finding_id": "astra_vacuous_ratchet",
+      "opened_at": "2026-12-02T18:50:20Z",
+      "severity": "P1",
+      "source": "review",
+      "status": "open",
+      "summary": "Replay ratchet only iterates candidate scenarios; deleting a passing scenario or an empty inventory yields zero regressions (ratchet.py:34,70)"
+    },
     "cold_start_first_launch": {
       "evidence": "PR #82 perf table",
       "finding_id": "cold_start_first_launch",
@@ -938,6 +1028,86 @@
       "shard": null,
       "signature": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
       "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T18:50:19Z",
+      "event": "record-finding",
+      "finding_id": "astra_counter_large_sales",
+      "fixed_by": null,
+      "source": "review",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T18:50:20Z",
+      "event": "record-finding",
+      "finding_id": "astra_invoice_detail_totals",
+      "fixed_by": null,
+      "source": "review",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T18:50:20Z",
+      "event": "record-finding",
+      "finding_id": "astra_automation_session_isolation",
+      "fixed_by": null,
+      "source": "review",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T18:50:20Z",
+      "event": "record-finding",
+      "finding_id": "astra_stale_form_completion",
+      "fixed_by": null,
+      "source": "review",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T18:50:20Z",
+      "event": "record-finding",
+      "finding_id": "astra_vacuous_ratchet",
+      "fixed_by": null,
+      "source": "review",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T18:50:21Z",
+      "event": "record-finding",
+      "finding_id": "astra_ci_tape_bootstrap",
+      "fixed_by": null,
+      "source": "review",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T18:50:21Z",
+      "event": "record-finding",
+      "finding_id": "astra_invoice_ui_blocking",
+      "fixed_by": null,
+      "source": "review",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T18:50:21Z",
+      "event": "record-finding",
+      "finding_id": "astra_replay_stale_read",
+      "fixed_by": null,
+      "source": "review",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T18:50:21Z",
+      "event": "record-finding",
+      "finding_id": "astra_missing_kernel_laws",
+      "fixed_by": null,
+      "source": "review",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T18:50:22Z",
+      "event": "record-finding",
+      "finding_id": "astra_single_instance_stall",
+      "fixed_by": null,
+      "source": "review",
+      "status": "in_progress"
     }
   ],
   "issue_number": 64,
@@ -1215,7 +1385,7 @@
   },
   "status": "in_progress",
   "total_attempts": 0,
-  "updated_at": "2026-12-02T18:44:55Z",
+  "updated_at": "2026-12-02T18:50:22Z",
   "verification": {
     "integrated": {
       "decisions": {
