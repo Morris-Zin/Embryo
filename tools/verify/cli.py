@@ -18,10 +18,12 @@ from verify.launcher import (
 	judge_main,
 	manifest_digest,
 	replay_law,
+	report_main,
 	report_markdown,
 	run_verification,
 	save_proposed_fixtures,
 )
+from verify.project import load_project
 
 
 def _emit_verdict(verdict, duration_s: float) -> int:
@@ -43,6 +45,7 @@ def _write_json(path: str, text: str) -> None:
 
 
 def _cmd_run(args) -> int:
+	project = load_project(args.project) if args.project is not None else None
 	verdict, duration = run_verification(
 		packs=tuple(args.pack),
 		tier=Tier(args.tier),
@@ -63,6 +66,7 @@ def _cmd_run(args) -> int:
 		obligation=args.obligation,
 		review_identity=args.review_identity,
 		parent_pins=tuple(args.parent_pin),
+		project=project,
 	)
 	if args.json:
 		from verify.kernel.verdict import to_json
@@ -79,23 +83,27 @@ def _cmd_run(args) -> int:
 
 
 def _cmd_replay(args) -> int:
+	project = load_project(args.project) if args.project is not None else None
 	verdict, duration = replay_law(
 		pack=args.pack,
 		law_id=args.law,
 		tier=Tier(args.tier),
 		seed=args.seed,
 		budget_s=args.budget_s,
+		project=project,
 	)
 	return _emit_verdict(verdict, duration)
 
 
 def _cmd_report(args) -> int:
-	print(report_markdown(args.verdict, tuple(args.pack), tuple(args.assumption)), end="")
+	project = load_project(args.project) if args.project is not None else None
+	print(report_markdown(args.verdict, tuple(args.pack), tuple(args.assumption), project=project), end="")
 	return 0
 
 
 def _cmd_manifest(args) -> int:
-	print(manifest_digest(args.rev))
+	project = load_project(args.project) if args.project is not None else None
+	print(manifest_digest(args.rev, project=project))
 	return 0
 
 
@@ -269,12 +277,13 @@ def _cmd_rule_edit(args) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-	parser = argparse.ArgumentParser(prog="python tools/verify")
+	parser = argparse.ArgumentParser(prog="embryo-verify")
+	parser.add_argument("--project", type=Path, help="tracked portable project descriptor in its Git checkout")
 	subparsers = parser.add_subparsers(dest="command", required=True)
 
 	run = subparsers.add_parser("run", help="run the trusted verification launcher")
 	run.add_argument("--tier", required=True, choices=[tier.value for tier in Tier])
-	run.add_argument("--pack", action="append", required=True)
+	run.add_argument("--pack", action="append", default=[])
 	run.add_argument("--candidate-pack", action="append", default=[])
 	run.add_argument("--candidate-label")
 	run.add_argument("--manifest-digest")
@@ -306,7 +315,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 	report = subparsers.add_parser("report", help="render an assurance report")
 	report.add_argument("--verdict", required=True)
-	report.add_argument("--pack", action="append", required=True)
+	report.add_argument("--pack", action="append", default=[])
 	report.add_argument("--assumption", action="append", default=[])
 	report.set_defaults(func=_cmd_report)
 
@@ -340,6 +349,8 @@ def build_parser() -> argparse.ArgumentParser:
 	judge.add_argument("--budget-s", type=float)
 	judge.add_argument("--fixtures", required=True)
 	judge.add_argument("--out", required=True)
+	judge.add_argument("--replay-law")
+	judge.add_argument("--replay-project")
 	judge.set_defaults(func=judge_main)
 
 	candidate = subparsers.add_parser("_candidate", help=argparse.SUPPRESS)
@@ -351,7 +362,15 @@ def build_parser() -> argparse.ArgumentParser:
 	candidate.add_argument("--budget-s", type=float)
 	candidate.add_argument("--fixtures", required=True)
 	candidate.add_argument("--out", required=True)
+	candidate.add_argument("--replay-project")
 	candidate.set_defaults(func=candidate_main)
+
+	report_worker = subparsers.add_parser("_report", help=argparse.SUPPRESS)
+	report_worker.add_argument("--pack", action="append", required=True)
+	report_worker.add_argument("--verdict", required=True)
+	report_worker.add_argument("--out", required=True)
+	report_worker.add_argument("--assumption", action="append", default=[])
+	report_worker.set_defaults(func=report_main)
 
 	return parser
 
@@ -359,6 +378,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
 	parser = build_parser()
 	args = parser.parse_args(argv)
+	if args.command in {"run", "report"} and args.project is None and not args.pack:
+		parser.error(f"{args.command} requires --pack when --project is absent")
+	if args.command == "rule-edit-check" and args.project is not None:
+		parser.error("rule-edit-check requires the Embryo repository adapter")
 	try:
 		return int(args.func(args))
 	except KernelError as exc:

@@ -166,7 +166,7 @@ def manifest_from_worktree(root: str | Path, globs: Iterable[str] | str = DEFAUL
 def _git_bytes(repo: str | Path, args: list[str]) -> bytes:
 	try:
 		result = subprocess.run(
-			["git", *args],
+			["git", "--no-replace-objects", *args],
 			cwd=repo,
 			stdin=subprocess.DEVNULL,
 			capture_output=True,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from dataclasses import replace
+from pathlib import Path
 from types import ModuleType
 
 from verify.kernel.model import (
@@ -100,12 +101,16 @@ class Registry:
 		except KeyError as exc:
 			raise KernelError(f"missing world: {name}") from exc
 
-	def load_pack(self, module_name: str) -> None:
+	def load_pack(self, module_name: str, *, expected_origin: Path | None = None) -> None:
 		"""Import a domain pack and invoke its register(registry) hook."""
 		try:
 			module = importlib.import_module(module_name)
 		except ImportError as exc:
 			raise KernelError(f"cannot import pack: {module_name}") from exc
+		if expected_origin is not None:
+			origin = getattr(module.__spec__, "origin", None)
+			if origin is None or Path(origin).resolve() != expected_origin:
+				raise KernelError(f"pack {module_name!r} did not load from its declared source {expected_origin}")
 		self._register_pack(module, module_name)
 
 	def _register_pack(self, module: ModuleType, module_name: str) -> None:

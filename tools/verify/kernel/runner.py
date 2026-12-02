@@ -375,6 +375,7 @@ def run_law(
 	*,
 	tier: Tier,
 	pack: str | None = None,
+	replay_prefix: Sequence[str] | None = None,
 	seed: int = 0,
 	max_examples: int | None = None,
 	phases: Sequence[Phase] | None = None,
@@ -470,7 +471,10 @@ def run_law(
 		replay = None
 		if pack is not None:
 			replay = shlex.join(
-				["python", "tools/verify", "replay", "--pack", pack, "--tier", tier.value, "--law", spec.id, "--seed", str(seed)]
+				[
+					*(replay_prefix or ("python", "tools/verify")),
+					"replay", "--pack", pack, "--tier", tier.value, "--law", spec.id, "--seed", str(seed),
+				]
 			)
 		return _result(
 			spec,
@@ -509,6 +513,7 @@ def run_laws(
 	tier: Tier,
 	*,
 	packs_by_law: Mapping[str, str] | None = None,
+	replay_prefix: Sequence[str] | None = None,
 	seed: int = 0,
 	fixtures: Sequence[Any] = (),
 	budget_s: float | None = None,
@@ -564,6 +569,7 @@ def run_laws(
 				world_factory,
 				tier=tier,
 				pack=None if packs_by_law is None else packs_by_law.get(law_id),
+				replay_prefix=replay_prefix,
 				seed=seed,
 				budget_s=remaining_budget,
 				fixtures=fixtures,
