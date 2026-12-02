@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NumberCardViewModel {
     pub name: String,
-    pub doctype: String,
+    pub id: String,
     pub filters: Value,
     pub label: String,
     pub value: String,
@@ -357,8 +357,8 @@ pub fn build_number_card_vm(
         })
         .unwrap_or_default();
     NumberCardViewModel {
-        name: meta.name.clone(),
-        doctype: meta.document_type.clone(),
+        name: meta.document_type.clone(),
+        id: meta.name.clone(),
         filters: json!([]),
         label: meta.label.clone(),
         value,

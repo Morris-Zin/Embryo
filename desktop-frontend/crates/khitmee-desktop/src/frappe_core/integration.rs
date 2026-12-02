@@ -1425,7 +1425,7 @@ pub fn sync_views_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
             .number_cards
             .iter()
             .map(|c| FrappeNumberCard {
-                name: c.name.clone().into(),
+                name: c.id.clone().into(),
                 label: c.label.clone().into(),
                 value: c.value.clone().into(),
                 subtitle: c.subtitle.clone().into(),
@@ -3118,8 +3118,8 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             let mut desk = desk.borrow_mut();
-            let Some(card) = desk.views.dashboard.number_cards.iter().find(|card| card.name == name.as_str()) else { return };
-            let doctype = card.doctype.clone();
+            let Some(card) = desk.views.dashboard.number_cards.iter().find(|card| card.id == name.as_str()) else { return };
+            let doctype = card.name.clone();
             if doctype.is_empty() { return; }
             let filters = parse_route_filters(&doctype, &card.filters.to_string()).unwrap_or_default();
             open_filtered_list(&app, &mut state, &mut desk, &doctype, filters);
