@@ -72,7 +72,10 @@ class ExportLedgerSnapshot:
 		self.hits = 0
 		self.native_keys = 0
 		self.certify_detail_row_limit = certify_detail_row_limit
-		self._detail_groups_fit = None
+		self.detail_certificate_status = "unchecked" if certify_detail_row_limit else "disabled"
+		self.certified_detail_chunks = 0
+		self.counted_detail_chunks = 0
+		self.unmatched_ledger_chunks = 0
 
 	def close(self):
 		try:
@@ -182,13 +185,18 @@ class ExportLedgerSnapshot:
 			and len(details) * _DETAIL_ROWS_PER_GROUP <= row_limit
 			and all(isinstance(detail, str) for detail in details)
 		):
-			if self._detail_groups_fit is None:
+			if self.detail_certificate_status == "unchecked":
 				collations = set(self.db.sql(_DETAIL_COLUMN))
-				self._detail_groups_fit = collations == {("utf8mb4", "utf8mb4_unicode_ci")} and not self.db.sql(
-					_DETAIL_GROUP_OVERFLOW, (_DETAIL_ROWS_PER_GROUP,)
-				)
-			if self._detail_groups_fit:
+				if collations != {("utf8mb4", "utf8mb4_unicode_ci")}:
+					self.detail_certificate_status = "unsupported_collation"
+				elif self.db.sql(_DETAIL_GROUP_OVERFLOW, (_DETAIL_ROWS_PER_GROUP,)):
+					self.detail_certificate_status = "overflow"
+				else:
+					self.detail_certificate_status = "active"
+			if self.detail_certificate_status == "active":
+				self.certified_detail_chunks += 1
 				return True
+		self.counted_detail_chunks += 1
 		return _detail_rows_fit(self.db, details, row_limit)
 
 	def fetch(self, generator, keys, fetch_native):
@@ -204,6 +212,8 @@ class ExportLedgerSnapshot:
 		except (OSError, sqlite3.Error):
 			self.close()
 			matches = []
+		if not matches:
+			self.unmatched_ledger_chunks += 1
 		row_limit = generator._invoice_row_limit
 		if not matches or (row_limit is not None and not self._matches_fit_row_limit(keys, row_limit)):
 			self.native_keys += len(keys)

@@ -1480,6 +1480,8 @@ class TestExportLedgerDetailRowLimit(unittest.TestCase):
 		self.assertNotIn("company", query)
 		self.assertNotIn("is_cancelled", query)
 		self.assertEqual(params, (20,))
+		self.assertEqual(self.snapshot.detail_certificate_status, "active")
+		self.assertEqual((self.snapshot.certified_detail_chunks, self.snapshot.counted_detail_chunks), (2, 0))
 
 	def test_overfull_group_or_insufficient_bound_keeps_original_counts(self):
 		self.db.sql.side_effect = [[("utf8mb4", "utf8mb4_unicode_ci")], [], [(2000,)], [(2001,)]]
@@ -1489,6 +1491,7 @@ class TestExportLedgerDetailRowLimit(unittest.TestCase):
 		self.assertFalse(self.snapshot._matches_fit_row_limit(self.keys, 1999))
 		self.db.transaction_writes = 1
 		self.assertFalse(self.snapshot._matches_fit_row_limit(self.keys, 2000))
+		self.assertEqual((self.snapshot.certified_detail_chunks, self.snapshot.counted_detail_chunks), (1, 2))
 
 		uncertified = ExportLedgerSnapshot(self.db, "Company", "unused", certify_detail_row_limit=True)
 		self.db.transaction_writes = 0
@@ -1499,6 +1502,8 @@ class TestExportLedgerDetailRowLimit(unittest.TestCase):
 		queries = [call.args[0] for call in self.db.sql.call_args_list]
 		self.assertEqual(sum("GROUP BY" in query for query in queries), 1)
 		self.assertEqual(sum("AS candidate_rows" in query for query in queries), 2)
+		self.assertEqual(uncertified.detail_certificate_status, "overflow")
+		self.assertEqual((uncertified.certified_detail_chunks, uncertified.counted_detail_chunks), (0, 2))
 
 	def test_different_detail_collation_keeps_original_counts(self):
 		self.db.sql.side_effect = [[("latin1", "latin1_swedish_ci")], [(2001,)], [(2000,)]]
@@ -1507,6 +1512,18 @@ class TestExportLedgerDetailRowLimit(unittest.TestCase):
 		queries = [call.args[0] for call in self.db.sql.call_args_list]
 		self.assertFalse(any("GROUP BY" in query for query in queries))
 		self.assertEqual(sum("AS candidate_rows" in query for query in queries), 2)
+		self.assertEqual(self.snapshot.detail_certificate_status, "unsupported_collation")
+
+	def test_no_sqlite_match_skips_certificate_and_counts_the_native_chunk(self):
+		self.snapshot.attempted = True
+		generator = types.SimpleNamespace(filters=types.SimpleNamespace(company="Company"), _invoice_row_limit=2000)
+		fetch_native = Mock()
+		self.snapshot.fetch(generator, self.keys, fetch_native)
+		fetch_native.assert_called_once_with(self.keys)
+		self.db.sql.assert_not_called()
+		self.assertEqual(self.snapshot.detail_certificate_status, "unchecked")
+		self.assertEqual(self.snapshot.unmatched_ledger_chunks, 1)
+		self.assertEqual(self.snapshot.native_keys, len(self.keys))
 
 	def test_worker_enables_the_candidate_only_on_explicit_opt_in(self):
 		filters = {

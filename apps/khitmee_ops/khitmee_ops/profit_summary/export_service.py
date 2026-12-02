@@ -1269,7 +1269,11 @@ def run_profit_csv_export(export_log_name):
 					snapshot.close()
 					print(
 						f"Profit export ledger snapshot matched {snapshot.hits} keys, "
-						f"native lookup for {snapshot.native_keys} keys, job {export_log_name}",
+						f"native lookup for {snapshot.native_keys} keys, job {export_log_name}, "
+						f"detail_certificate={snapshot.detail_certificate_status}, "
+						f"certified_detail_chunks={snapshot.certified_detail_chunks}, "
+						f"counted_detail_chunks={snapshot.counted_detail_chunks}, "
+						f"unmatched_ledger_chunks={snapshot.unmatched_ledger_chunks}",
 						flush=True,
 					)
 			with timing.measure("final", "publish") if timing else nullcontext():
