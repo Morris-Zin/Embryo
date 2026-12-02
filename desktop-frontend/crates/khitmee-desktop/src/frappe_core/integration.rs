@@ -4095,7 +4095,8 @@ mod tests {
     use super::*;
 
     fn test_desk(route: Route) -> FullDeskControllers {
-        let mut desk = FullDeskControllers::new("http://127.0.0.1");
+        let store = crate::app_state::session_store(std::path::Path::new("test-state.json"), true);
+        let mut desk = FullDeskControllers::new("http://127.0.0.1", store);
         desk.router = Router::new(route);
         desk.form_draft.open();
         desk
