@@ -5,14 +5,14 @@
     const select = (root, selector) => [...root.querySelectorAll(selector)].filter(visible);
     const label = (element) => (
         element.getAttribute("aria-label") || element.getAttribute("data-label")
-        || element.getAttribute("title") || element.textContent || ""
+        || element.getAttribute("title") || element.getAttribute("data-original-title") || element.textContent || ""
     ).trim().replace(/\s+/g, " ").slice(0, 96);
     const controls = ".frappe-control[data-fieldtype], .frappe-control[data-fieldname]";
     const selector = [
         "button", "a[href]", "[role=button]", "[role=menuitem]", "[role=tab]", "summary",
         "input:not([type=hidden])", "select", "textarea", "[contenteditable=true]",
         ".section-head.collapsible", ".grid-row-open", ".grid-row-check",
-        ".sort-selector .btn", ".list-row-head .list-row-col", ".filter-button",
+        ".sort-selector .btn", ".list-row-head .list-row-col", ".filter-button", ".tree-link", ".node-parent",
     ].join(",");
     let sequence = 0;
     window.__deskCrawlerInspect = () => {
@@ -72,6 +72,7 @@
         return {
             elements,
             route,
+            path: location.pathname,
             pageName: page.closest("[data-page-route]")?.dataset.pageRoute || "",
             formType: active?.doctype || "",
             formName: active?.docname || "",
@@ -95,7 +96,7 @@
                 title: dialog.querySelector(".modal-title")?.textContent?.trim() || "",
                 fields: select(dialog, controls).map((field) => [field.dataset.fieldname, field.dataset.fieldtype]),
             })),
-            alerts: select(document, ".desk-alert, .alert-message, .toast, [role=alert]").map(label),
+            alerts: select(document, ".es-toast__message, .desk-alert, .alert-message, .toast, [role=alert]").map(label),
             indicators: select(document, ".page-head .indicator-pill, .page-head .indicator").map(label),
             shortcuts: [...shortcuts].map((keys) => ({keys})),
         };

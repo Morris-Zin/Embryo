@@ -7,9 +7,10 @@ import re
 import sys
 import time
 import traceback
+from urllib.parse import unquote
 
 from artifacts import Corpus
-from behavior import SHORTCUTS, delta, identity, route_example, safe_action
+from behavior import SHORTCUTS, action_name, delta, identity, route_example, safe_action
 from discovery import CORE, RANK_CANDIDATES, Target, plan
 from disposable import EDIT, RESOURCE, SAVE_RPC, disposable_uom, fixture_document, permits_save
 from transport import Credentials, CrawlError, Desk
@@ -84,6 +85,31 @@ def inspect_shortcuts(state):
                    if re.fullmatch(r"[a-zA-Z0-9_+ -]{1,32}", shortcut["keys"])})
 
 
+def runner_route(state, stable_pages):
+    # Preserve the shell spelling expected by the current web driver. Only
+    # standard public routes seen in the crawl plan can enter scenarios.
+    semantic = route_example(state["route"], stable_pages)
+    if semantic not in stable_pages or semantic.endswith("/new"):
+        return None, None
+    path = state["path"].rstrip("/")
+    suffix = unquote(semantic.removeprefix("/app"))
+    actual = unquote(path)
+    if semantic == "/app/selling" and actual == "/desk/selling/home":
+        return path, semantic
+    if not actual.endswith(suffix) or not actual.startswith(("/desk/", "/app/")):
+        return None, None
+    shell = actual[5:-len(suffix)].strip("/") if actual.startswith("/desk/") else ""
+    if shell and not re.fullmatch(r"[a-z0-9-]+", shell):
+        return None, None
+    if actual.startswith("/desk/"):
+        result = "/app" + actual.removeprefix("/desk")
+        if result.startswith("/app/stock/item"):
+            result = "/app" + result.removeprefix("/app/stock")
+    else:
+        result = actual
+    return path, result
+
+
 def observe(oracle, target, state, corpus, stable_pages, limit, playwright_error):
     page = oracle.page
     tried = set()
@@ -119,12 +145,15 @@ def observe(oracle, target, state, corpus, stable_pages, limit, playwright_error
             oracle.calls = None
         changed = after["route"] != state["route"]
         result = route_example(after["route"], stable_pages) if changed else target.route
-        corpus.record(target, category, action, {
+        corpus.record(target, category, action_name(label, action), {
             "element": label, "calls": calls, "result_route": result, "route_changed": changed,
             "feedback": delta(state, after),
         })
         if changed:
-            corpus.add_scenario(target, result, element)
+            source, _ = runner_route(state, stable_pages)
+            _, destination = runner_route(after, stable_pages)
+            if source and destination:
+                corpus.add_scenario(target, destination, element, source=source)
             state = navigate(page, target)
             if state is None:
                 return
@@ -200,7 +229,9 @@ def main():
                 print(f"{'Observed' if state else 'Unavailable'} {target.route}", flush=True)
                 if state:
                     shortcuts.update(inspect_shortcuts(state))
-                    corpus.add_scenario(target, route_example(state["route"], stable_pages))
+                    source, result = runner_route(state, stable_pages)
+                    if source and result:
+                        corpus.add_scenario(target, result, source=source)
                     observe(oracle, target, state, corpus, stable_pages, args.actions_per_route, Error)
                 if getattr(oracle, "cooldown", False):
                     raise CrawlError("Server requested a longer cooldown during the crawl")

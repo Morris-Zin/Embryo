@@ -16,9 +16,10 @@ LABELS = {
     "columns", "expand", "filter", "filter by", "filters", "group by", "hide filters",
     "list view", "load more", "menu", "more", "next", "next page", "previous",
     "previous page", "refresh", "report view", "reset filters", "select fields",
-    "show filters", "sort", "sort by", "toggle dropdown", "view",
+    "show filters", "sort", "sort by", "toggle dropdown", "view", "view list",
 }
 SHORTCUTS = {"escape": "Escape", "ctrl+k": "Control+k", "ctrl+g": "Control+g"}
+FEEDBACK_LABELS = LABELS | {"saved", "keyboard shortcuts", "search", "global search"}
 STATUS_LABELS = {"draft", "submitted", "cancelled", "not saved", "enabled", "disabled",
                  "active", "inactive", "open", "closed", "paid", "unpaid", "overdue"}
 FIELD_IDENTIFIER = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -41,7 +42,7 @@ def safe_action(element):
         return None
     if kind == "field":
         return "focus" if element["type"] in CONTROL_TYPES and element["type"] != "Password" else None
-    if kind in {"breadcrumb", "sidebar", "list-row"}:
+    if kind in {"breadcrumb", "sidebar", "list-row", "link"}:
         return "click" if href.startswith(("/app/", "/desk/")) or (
             kind == "sidebar" and label in {"selling", "stock", "buying", "accounting", "home"}
         ) else None
@@ -51,7 +52,7 @@ def safe_action(element):
         return "click" if element["expandable"] else None
     if kind == "menu" and not element["modal"]:
         return "click"
-    if label in LABELS or (kind == "paging" and label in {"20", "100", "500"}):
+    if label in LABELS or kind == "sort" or (kind == "paging" and label in {"20", "100", "500"}):
         return "click"
     return None
 
@@ -94,11 +95,26 @@ def identity(element):
             "link", "button", "tab", "menuitem", "input", "select", "textarea", "summary",
         } else "control",
         "kind": element["kind"],
-        "label": label if label.casefold() in permitted and not DENY.search(label) else None,
+        "label": (label if label.casefold() in permitted else
+                  element.get("fieldLabel") if field and field.replace("_", " ") ==
+                  (element.get("fieldLabel") or "").casefold() else None),
         "data_label": data_label if data_label.casefold() in permitted else None,
         "fieldname": field if FIELD_IDENTIFIER.fullmatch(field) else None,
         "control_type": element["type"] if element["type"] in CONTROL_TYPES else element["kind"],
     }
+
+
+def action_name(element, action):
+    if action != "click":
+        return action
+    label = (element.get("label") or "").casefold()
+    if label in LABELS and label not in {"20", "100", "500"}:
+        return slug(label).replace("-", "_")
+    return {
+        "grid-action": "expand_row", "list-row": "open_row", "tree-node": "toggle_node",
+        "breadcrumb": "navigate", "sidebar": "navigate", "link": "navigate", "sort": "toggle_sort",
+        "paging": "page_size", "menu": "open_menu", "section": "toggle_section",
+    }.get(element["kind"], "click")
 
 
 def delta(before, after):
@@ -107,7 +123,7 @@ def delta(before, after):
 
     def dialog(row):
         return {
-            "title": row["title"] if row["title"].casefold() in LABELS else "{dialog}",
+            "title": row["title"] if row["title"].casefold() in FEEDBACK_LABELS else "{dialog}",
             "fields": sorted([name, kind] for name, kind in row["fields"]
                              if isinstance(name, str) and FIELD_IDENTIFIER.fullmatch(name)
                              and kind in CONTROL_TYPES),
@@ -116,7 +132,7 @@ def delta(before, after):
     return {
         "dom": {key: count - before["counts"].get(key, 0) for key, count in after["counts"].items()
                 if count != before["counts"].get(key, 0)},
-        "alerts": categories(after["alerts"], LABELS, "{message}"),
+        "alerts": categories(after["alerts"], FEEDBACK_LABELS, "{message}"),
         "indicators_before": categories(before["indicators"], STATUS_LABELS, "{status}"),
         "indicators_after": categories(after["indicators"], STATUS_LABELS, "{status}"),
         "dialogs_opened": [dialog(row) for row in after["dialogFields"] if row not in before["dialogFields"]],

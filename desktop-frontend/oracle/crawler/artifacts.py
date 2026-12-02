@@ -35,10 +35,10 @@ class Corpus:
         if previous is None or canonical(example) < canonical(previous):
             entry["examples"][shape] = example
 
-    def add_scenario(self, target, result, element=None):
+    def add_scenario(self, target, result, element=None, *, source=None):
         if not target.stable_route or not result or "{" in result or "{" in target.route:
             return
-        source = unquote(target.route)
+        source = unquote(source or target.route)
         result = unquote(result)
         steps = [{"action": "open_route", "route": source}]
         if element is not None:
@@ -48,7 +48,7 @@ class Corpus:
                 return
             steps.append({"action": "click_sidebar", "label": element["label"]})
         steps.append({"assert": "route_is", "route": result})
-        name = "oracle_" + slug(source).replace("-", "_")
+        name = "oracle_" + slug(target.route).replace("-", "_")
         if element:
             name += "_sidebar_" + slug(element["label"]).replace("-", "_")
         self.scenarios[name] = {"schema": 1, "name": name, "steps": steps}
