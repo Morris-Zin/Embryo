@@ -570,6 +570,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     let app = AppWindow::new()?;
+    crate::runtime::services::alerts::install(&app);
     app.set_shell_sidebar_collapsed(desktop_state.sidebar_collapsed);
     app.window().set_size(PhysicalSize::new(
         desktop_state.window.width,
