@@ -20,6 +20,10 @@ from the bottom. The newest appeared at the bottom. Both were present after
 yellow/blue to success/error/warning/info. `ui/components/toast.js` pauses
 expiration on hover or focus and starts the full duration again on exit. The
 capture invoked the alert API directly with the save text and error text.
+The installed form toolbar also has separate “Not Saved” and “Saved” header
+states. The “Not Saved” state is orange and follows the dirty flag. A
+follow-up browser-only save probe timed out at login before testing the
+transition.
 
 `frappe.confirm` displayed “Confirm”, the supplied cancellation question,
 then “No” and “Yes” in that order. The dialog was top-centered, about 575 px
@@ -30,8 +34,8 @@ The installed implementation binds Enter to the primary action.
 
 A `frappe.call` to the logged-user endpoint, held open for 1.2 seconds by
 Playwright, produced no visible top-edge progress bar or freeze overlay on
-the captured build. Form calls that explicitly set `freeze` can show a
-blocking overlay. The thin native top-edge indicator follows the desktop
+the captured build. The installed form Save wrapper passes `freeze: true`
+for its blocking overlay. The thin native top-edge indicator follows the desktop
 specification. Its lifecycle must follow outstanding work, with no idle
 animation or repeated timer.
 
