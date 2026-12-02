@@ -13,10 +13,10 @@ DENY = re.compile(
 )
 LABELS = {
     "actions", "add filter", "apply filters", "clear filters", "close", "collapse",
-    "columns", "expand", "filter", "filter by", "filters", "group by", "hide filters",
+    "columns", "day", "expand", "filter", "filter by", "filters", "group by", "hide filters",
     "list view", "load more", "menu", "more", "next", "next page", "previous",
-    "previous page", "refresh", "report view", "reset filters", "select fields",
-    "show filters", "sort", "sort by", "toggle dropdown", "view", "view list",
+    "previous page", "refresh", "report view", "reset filters", "select fields", "month",
+    "show filters", "sort", "sort by", "today", "toggle dropdown", "view", "view list", "week",
 }
 SHORTCUTS = {"escape": "Escape", "ctrl+k": "Control+k", "ctrl+g": "Control+g"}
 FEEDBACK_LABELS = LABELS | {"saved", "keyboard shortcuts", "search", "global search"}

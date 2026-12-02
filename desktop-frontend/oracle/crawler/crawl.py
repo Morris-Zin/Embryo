@@ -51,6 +51,8 @@ def navigate(page, target, diagnostics=False):
     if target.desk[-1] == "@new":
         # The JS wrapper deliberately discards the promise. Rendering is checked below.
         page.evaluate("(parts) => { window.frappe.new_doc(parts[1]); }", target.desk)
+    elif target.archetype == "workspace":
+        page.evaluate(NAVIGATE, [target.route.removeprefix("/app/")])
     else:
         page.evaluate(NAVIGATE, target.desk)
     deadline = time.monotonic() + 3.5

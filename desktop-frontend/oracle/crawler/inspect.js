@@ -24,7 +24,7 @@
             const editable = ["input", "textarea", "select"].includes(tag) || element.isContentEditable;
             let kind = field && editable ? "field" : tag === "a" ? "link" : "button";
             if (element.closest("#navbar-breadcrumbs, .es-breadcrumbs")) kind = "breadcrumb";
-            else if (element.closest("#desk-dock, .desk-sidebar, .layout-side-section")) kind = "sidebar";
+            else if (kind !== "field" && element.closest("#desk-dock, .desk-sidebar, .layout-side-section")) kind = "sidebar";
             else if (element.matches(".list-row-container a[data-name], .list-row-container a[data-doctype]")) kind = "list-row";
             else if (element.closest(".grid-row") && !editable) kind = "grid-action";
             else if (element.matches(".tree-link, .node-parent")) kind = "tree-node";
@@ -85,7 +85,7 @@
                 form: ".form-layout",
                 report: ".report-wrapper, .frappe-report, .datatable, .report-view",
                 "query-report": ".query-report, .report-wrapper, .report-summary, .datatable",
-                print: ".print-preview, .print-format, .print-wrapper, iframe.print-preview",
+                print: ".print-preview, .print-format, .print-wrapper, .print-preview-wrapper, .preview-beta-wrapper, .print-preview-sidebar",
                 kanban: ".kanban-board, .kanban-column",
                 calendar: ".fc, .calendar",
                 dashboard: ".dashboard-view, .dashboard-charts",
