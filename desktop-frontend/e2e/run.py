@@ -149,9 +149,15 @@ def run_target(factory, bench, scenario, context, target, directory, reference):
                 cleanup.enter_context(bench.test_tag())
             if scenario["name"] in {"form_select_link", "form_grid"}:
                 cleanup.enter_context(bench.fixture(context["document"], context["original"], context["comment"], stock=True))
-                context["item_group"] = bench.item_defaults["item_group"]
             else:
                 cleanup.enter_context(bench.fixture(context["document"], context["original"], context["comment"]))
+            if scenario["name"] == "form_select_link":
+                alternatives = bench.rows("Item Group", [
+                    ["is_group", "=", 0], ["name", "!=", bench.item_defaults["item_group"]],
+                ], limit=1)
+                if not alternatives:
+                    raise SetupError("The Link scenario needs a second leaf Item Group")
+                context["item_group"] = alternatives[0]["name"]
             if scenario["name"] == "form_quick_entry":
                 context["stock_uom"] = bench.item_defaults["stock_uom"]
             if scenario["name"] in {"form_connections", "form_lifecycle"}:
