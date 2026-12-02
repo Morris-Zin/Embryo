@@ -509,7 +509,11 @@ async function main() {
       complete: false,
       results,
     };
-    const writeOutput = () => fs.writeFileSync(outputFile, `${JSON.stringify(output, null, 2)}\n`);
+    const writeOutput = () => {
+      const temporary = `${outputFile}.tmp`;
+      fs.writeFileSync(temporary, `${JSON.stringify(output, null, 2)}\n`);
+      fs.renameSync(temporary, outputFile);
+    };
 
     for (const profile of profiles) {
       for (let iteration = 1; iteration <= repeat; iteration += 1) {
