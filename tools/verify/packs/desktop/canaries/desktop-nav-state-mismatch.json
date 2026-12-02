@@ -1,0 +1,8 @@
+{
+  "case_id": "desktop-nav-state-mismatch",
+  "description": "The native navigation title diverges from the web oracle, so nav differential must reject it.",
+  "law_ids": [
+    "desktop.nav_differential"
+  ],
+  "world": "desktop.fake.nav_mismatch"
+}
