@@ -1,0 +1,608 @@
+"""Render captured Desk DOM structure as deterministic nested Slint."""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import re
+from pathlib import Path
+
+from spec import STATES, THEMES
+
+# Simple single-line controls already converge with the pass-3 geometry. The
+# structural renderer is used where child layout or auxiliary chrome is the
+# dominant error: composite chrome, layout breaks, rich editor chrome, and the
+# field chrome that currently omits help text or embedded controls.
+EXTRA_STRUCTURAL_FIELDS = {
+    "float", "currency", "date", "datetime", "time", "check", "text-editor",
+}
+TEXT_BINDING_KINDS = {"primary-button", "secondary-button", "ghost-button", "field-button", "check"}
+
+MAX_NODES = 170
+
+
+def slint_string(value: str) -> str:
+    return json.dumps("".join(char for char in value if char.isprintable()), ensure_ascii=False)
+
+
+def length(value: float | int | None) -> str:
+    return f"{(value or 0):g}px"
+
+
+def color_literal(value: str) -> str:
+    return value
+
+
+def number(value) -> float:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return 0
+    return round(parsed, 3) or 0
+
+
+def native_font(name: str) -> str:
+    return {"InterVariable": "Inter", "system-ui": "", "-apple-system": ""}.get(name, name)
+
+
+def shadow(css: str) -> tuple[str, float, float, float, float]:
+    first = re.match(r"^(rgba?\([^)]+\)) (-?[\d.]+px) (-?[\d.]+px) ([\d.]+px)(?: (-?[\d.]+px))?(?=,|$)", css or "")
+    if not first:
+        return "#00000000", 0, 0, 0, 0
+    paint, x, y, blur, spread = first.groups()
+    rgba = re.fullmatch(r"rgba\(([^)]+)\)", paint)
+    if rgba:
+        red, green, blue, alpha = (float(part.strip()) for part in rgba[1].split(","))
+        paint = "#" + "".join(f"{round(max(0, min(255, part))):02x}" for part in (red, green, blue, alpha * 255))
+    elif re.fullmatch(r"rgb\(([^)]+)\)", paint):
+        red, green, blue = (float(part.strip()) for part in paint[4:-1].split(","))
+        paint = "#" + "".join(f"{round(max(0, min(255, part))):02x}" for part in (red, green, blue))
+    else:
+        paint = "#00000000"
+    def px(value):
+        return float(value[:-2]) if value.endswith("px") else 0
+    return paint, px(x), px(y), px(blur), px(spread or "0px")
+
+
+def node_count(node: dict) -> int:
+    return 1 + sum(node_count(child) for child in node.get("children", []))
+
+
+def prune(node: dict, budget: list[int], depth: int = 0) -> dict | None:
+    if budget[0] <= 0 or depth > 12:
+        return None
+    rect = node.get("rect") or [0, 0, 0, 0]
+    if rect[2] < 0.25 or rect[3] < 0.25:
+        return None
+    budget[0] -= 1
+    result = copy.deepcopy(node)
+    result["children"] = []
+    for child in node.get("children", []):
+        built = prune(child, budget, depth + 1)
+        if built is not None:
+            result["children"].append(built)
+    return result
+
+
+def annotate(node: dict, key: tuple[str, str], path: tuple[int, ...] = ()) -> None:
+    node["_path"] = path
+    node["_presence"] = {key}
+    node["_variants"] = {key: node}
+    for index, child in enumerate(node.get("children", [])):
+        annotate(child, key, (*path, index))
+
+
+def copy_for_variant(node: dict, key: tuple[str, str], path: tuple[int, ...] = ()) -> dict:
+    result = copy.deepcopy(node)
+    result["_path"] = path
+    result["_presence"] = {key}
+    result["_variants"] = {key: result}
+    result["children"] = [
+        copy_for_variant(child, key, (*path, index)) for index, child in enumerate(node.get("children", []))
+    ]
+    return result
+
+
+def node_similarity(left: dict, right: dict) -> float:
+    if left.get("tag") != right.get("tag"):
+        return -1
+    score = 0
+    if left.get("className") == right.get("className"):
+        score += 8
+    elif left.get("className") and right.get("className"):
+        left_classes = set(left["className"].split())
+        right_classes = set(right["className"].split())
+        score += 3 * len(left_classes & right_classes)
+    lr = left.get("rect") or [0, 0, 0, 0]
+    rr = right.get("rect") or [0, 0, 0, 0]
+    distance = abs(lr[0] - rr[0]) + abs(lr[1] - rr[1])
+    size = abs(lr[2] - rr[2]) + abs(lr[3] - rr[3])
+    if distance < 2 and size < 2:
+        score += 8
+    elif distance < 8 and size < 8:
+        score += 4
+    elif distance > 30 or size > 20:
+        return -1
+    if left.get("text") and left.get("text") == right.get("text"):
+        score += 4
+    return score
+
+
+def merge_node(base: dict, variant: dict, key: tuple[str, str]) -> None:
+    base["_presence"].add(key)
+    base["_variants"][key] = variant
+    used = set()
+    for index, variable_child in enumerate(variant.get("children", [])):
+        best_index = None
+        best_score = -1
+        for candidate_index, candidate in enumerate(base.get("children", [])):
+            if candidate_index in used:
+                continue
+            score = node_similarity(candidate, variable_child)
+            if candidate_index == index:
+                score += 2
+            if score > best_score:
+                best_index, best_score = candidate_index, score
+        if best_index is not None and best_score >= 3:
+            used.add(best_index)
+            merge_node(base["children"][best_index], variable_child, key)
+        else:
+            insertion = copy_for_variant(variable_child, key, (*base["_path"], len(base["children"])))
+            base.setdefault("children", []).append(insertion)
+
+
+def ordered_children(node: dict) -> None:
+    node["children"] = sorted(node.get("children", []), key=lambda child: (
+        (child.get("rect") or [0, 0])[1], (child.get("rect") or [0, 0])[0], child.get("tag", ""),
+    ))
+    for child in node["children"]:
+        ordered_children(child)
+
+
+def prepare_tree(samples: dict[tuple[str, str], dict]) -> tuple[dict | None, list[tuple[str, str]]]:
+    keys = [(theme, state) for theme in THEMES for state in STATES if (theme, state) in samples]
+    if not keys:
+        return None, []
+    preferred = ("light", "default") if ("light", "default") in samples else keys[0]
+    base = copy.deepcopy(samples[preferred])
+    annotate(base, preferred)
+    for key in keys:
+        if key != preferred:
+            merge_node(base, samples[key], key)
+    ordered_children(base)
+    return base, keys
+
+
+def value_expression(node: dict, keys: list[tuple[str, str]], getter, formatter, default=None):
+    values = {}
+    fallback = default
+    for theme in THEMES:
+        key = (theme, "default")
+        if key in node["_variants"]:
+            fallback = getter(node["_variants"][key])
+            break
+    if fallback is None:
+        first = next(iter(node["_variants"].values()))
+        fallback = getter(first)
+    for key in keys:
+        theme, _state = key
+        variant = node["_variants"].get(key) or node["_variants"].get((theme, "default")) or next(iter(node["_variants"].values()))
+        values[key] = getter(variant)
+    if fallback is None:
+        fallback = values[keys[0]] if keys else default
+    if all(value == fallback for value in values.values()):
+        return formatter(fallback)
+
+    def branch(theme: str) -> str:
+        base_value = values.get((theme, "default"), fallback)
+        expr = formatter(base_value)
+        for state in reversed(STATES):
+            if state == "default":
+                continue
+            key = (theme, state)
+            if key not in values:
+                continue
+            value = values[key]
+            if value != base_value:
+                expr = f'(root.state == "{state}" ? {formatter(value)} : {expr})'
+        return expr
+
+    light = branch("light")
+    dark = branch("dark")
+    light_values = {state: values.get(("light", state), fallback) for state in STATES if ("light", state) in values}
+    dark_values = {state: values.get(("dark", state), fallback) for state in STATES if ("dark", state) in values}
+    if light_values == dark_values:
+        return light
+    return f"(root.dark ? {dark} : {light})"
+
+
+def presence_expression(node: dict, keys: list[tuple[str, str]]) -> str | None:
+    presence = node.get("_presence", set())
+    if not presence or all(key in presence for key in keys):
+        return None
+    by_theme = {theme: sorted(state for item_theme, state in presence if item_theme == theme) for theme in THEMES}
+    light_states, dark_states = by_theme["light"], by_theme["dark"]
+    if light_states == dark_states:
+        if not light_states:
+            return "false"
+        if len(light_states) == 1:
+            return f'root.state == "{light_states[0]}"'
+        return " || ".join(f'root.state == "{state}"' for state in light_states)
+    parts = []
+    for theme, states, inverse in (("light", light_states, "!root.dark"), ("dark", dark_states, "root.dark")):
+        if not states:
+            continue
+        state_expr = " || ".join(f'root.state == "{state}"' for state in states)
+        if len(states) > 1:
+            state_expr = "(" + state_expr + ")"
+        parts.append(f"({inverse} && {state_expr})")
+    return " || ".join(parts) if parts else "false"
+
+
+def display_layout(node: dict) -> str | None:
+    box = node.get("box") or {}
+    display = box.get("display", "")
+    if not node.get("children"):
+        return None
+    if display == "flex" or display.startswith("flex"):
+        direction = (box.get("flex") or {}).get("direction", "row")
+        return "horizontal" if direction.startswith("row") else "vertical"
+    if display == "grid" or display.startswith("grid"):
+        return "grid"
+    return None
+
+
+def alignment(value: str, cross: bool = False) -> str:
+    mapping = {
+        "normal": "stretch" if cross else "start", "stretch": "stretch",
+        "start": "start", "flex-start": "start", "self-start": "start",
+        "end": "end", "flex-end": "end", "self-end": "end",
+        "center": "center", "baseline": "start",
+        "space-between": "space-between", "space-around": "space-around", "space-evenly": "space-evenly",
+    }
+    return mapping.get((value or "").split()[0], "stretch" if cross else "start")
+
+
+def layout_properties(node: dict, kind: str, indent: str) -> list[str]:
+    box = node.get("box") or {}
+    flex = box.get("flex") or {}
+    padding = box.get("padding") or [0, 0, 0, 0]
+    gap = flex.get("gap") or [0, 0]
+    lines = [
+        f"{indent}x: 0px;", f"{indent}y: 0px;",
+        f"{indent}width: parent.width;", f"{indent}height: parent.height;",
+        f"{indent}padding-top: {length(padding[0])};", f"{indent}padding-right: {length(padding[1])};",
+        f"{indent}padding-bottom: {length(padding[2])};", f"{indent}padding-left: {length(padding[3])};",
+    ]
+    if kind in ("horizontal", "vertical"):
+        spacing = gap[1] if kind == "horizontal" else gap[0]
+        if isinstance(spacing, (int, float)) and spacing:
+            lines.append(f"{indent}spacing: {length(spacing)};")
+        lines.append(f"{indent}alignment: {alignment(flex.get('justify'))};")
+        lines.append(f"{indent}cross-axis-alignment: {alignment(flex.get('alignItems'), True)};")
+    else:
+        row_gap, column_gap = gap
+        if isinstance(column_gap, (int, float)) and column_gap:
+            lines.append(f"{indent}spacing-horizontal: {length(column_gap)};")
+        if isinstance(row_gap, (int, float)) and row_gap:
+            lines.append(f"{indent}spacing-vertical: {length(row_gap)};")
+    return lines
+
+
+def radius_values(box: dict) -> list[float]:
+    return [min(corner) if isinstance(corner, list) else number(corner) for corner in box.get("radius", [[0, 0]] * 4)]
+
+
+def border_parts(node: dict, keys: list[tuple[str, str]]) -> tuple[list[float], list[str], list[str]]:
+    def width_at(index):
+        return lambda variant: number((variant.get("box") or {}).get("border", [[0, "none", "#00000000"]] * 4)[index][0])
+    def color_at(index):
+        return lambda variant: ((variant.get("box") or {}).get("border", [[0, "none", "#00000000"]] * 4)[index][2])
+    widths = [number((node.get("box") or {}).get("border", [[0, "none", "#00000000"]] * 4)[index][0]) for index in range(4)]
+    colors = [((node.get("box") or {}).get("border", [[0, "none", "#00000000"]] * 4)[index][2]) for index in range(4)]
+    width_exprs = [value_expression(node, keys, width_at(index), length, widths[index]) for index in range(4)]
+    color_exprs = [value_expression(node, keys, color_at(index), color_literal, colors[index]) for index in range(4)]
+    return widths, width_exprs, color_exprs
+
+
+def border_strips(node: dict, keys: list[tuple[str, str]], indent: str) -> list[str]:
+    widths, width_exprs, color_exprs = border_parts(node, keys)
+    if not any(widths) and all(expr in ("0px", "0.0px") for expr in width_exprs):
+        return []
+    # Slint has one border width. Uniform borders use the native border; side
+    # strips preserve the common CSS pattern of a single bottom/top hairline.
+    if len({round(width, 3) for width in widths}) == 1 and widths[0] and width_exprs[0] == width_exprs[1] == width_exprs[2] == width_exprs[3]:
+        return []
+    strips = []
+    sides = (
+        ("top", "x: 0px; y: 0px; width: parent.width;", width_exprs[0], color_exprs[0]),
+        ("right", "y: 0px; x: parent.width - self.width; height: parent.height;", width_exprs[1], color_exprs[1]),
+        ("bottom", "x: 0px; y: parent.height - self.height; width: parent.width;", width_exprs[2], color_exprs[2]),
+        ("left", "x: 0px; y: 0px; height: parent.height;", width_exprs[3], color_exprs[3]),
+    )
+    for _name, geometry, width_expr, color_expr in sides:
+        strips += [
+            f"{indent}Rectangle {{",
+            f"{indent}    {geometry}",
+            f"{indent}    {'height' if 'width: parent' in geometry else 'width'}: max(0px, {width_expr});",
+            f"{indent}    background: {color_expr};",
+            f"{indent}}}",
+        ]
+    return strips
+
+
+def first_font(box: dict) -> str:
+    fonts = box.get("font") or ["Inter"]
+    return native_font(fonts[0] if fonts else "Inter")
+
+
+def line_height_factor(box: dict) -> float:
+    measured = box.get("lineHeight")
+    font_size = box.get("fontSize") or 14
+    if not measured:
+        return 1
+    return round(max(0.5, min(2, measured / (font_size * 1.2))), 3)
+
+
+def asset_for_node(node: dict, assets: dict[str, str]) -> str | None:
+    icon = node.get("icon") or {}
+    svg = icon.get("svg")
+    if not svg:
+        return None
+    digest = hashlib.sha256(svg.encode("utf-8")).hexdigest()[:16]
+    filename = f"icon-{digest}.svg"
+    assets[filename] = svg
+    return filename
+
+
+def render_text(node: dict, keys: list[tuple[str, str]], indent: str, bind_text: bool) -> list[str]:
+    text = node.get("text") or ""
+    if not text and not bind_text:
+        return []
+    box = node.get("box") or {}
+    rect = node.get("rect") or [0, 0, 0, 0]
+    text_rect = node.get("textRect") or [
+        rect[0] + (box.get("padding") or [0, 0, 0, 0])[3], rect[1] + (box.get("padding") or [0, 0, 0, 0])[0],
+        max(1, rect[2] - (box.get("padding") or [0, 0, 0, 0])[1] - (box.get("padding") or [0, 0, 0, 0])[3]),
+        max(1, box.get("lineHeight") or box.get("fontSize") or 14),
+    ]
+    x = number(text_rect[0] - rect[0])
+    y = number(text_rect[1] - rect[1])
+    width = max(1, number(text_rect[2]))
+    height = max(1, number(text_rect[3]))
+    font_size = value_expression(
+        node, keys, lambda variant: number((variant.get("box") or {}).get("fontSize")) or 14,
+        length, number(box.get("fontSize")) or 14,
+    )
+    letter_spacing = value_expression(
+        node, keys, lambda variant: number((variant.get("box") or {}).get("letterSpacing")),
+        length, number(box.get("letterSpacing")),
+    )
+    color_expression = value_expression(
+        node, keys, lambda variant: (variant.get("box") or {}).get("foreground", "#000000"),
+        color_literal, box.get("foreground", "#000000"),
+    )
+    weight = number(box.get("fontWeight")) or 400
+    family = first_font(box)
+    alignment_name = {"start": "left", "end": "right"}.get(box.get("align"), box.get("align", "left"))
+    if alignment_name not in ("left", "right", "center"):
+        alignment_name = "left"
+    wrap = "no-wrap" if box.get("whiteSpace") in ("nowrap", "pre") else "word-wrap"
+    overflow = "elide" if box.get("textOverflow") == "ellipsis" else "clip"
+    lines = [
+        f"{indent}Text {{",
+        f"{indent}    x: {length(x)} + root.adjustment.left;",
+        f"{indent}    y: {length(y)} + root.adjustment.top;",
+        f"{indent}    width: max(1px, {length(width)});",
+        f"{indent}    height: max(1px, {length(height)});",
+        f"{indent}    text: {('root.text' if bind_text else slint_string(text))};",
+        f"{indent}    color: {color_expression};",
+    ]
+    if family:
+        lines.append(f"{indent}    font-family: {slint_string(family)};")
+    lines += [
+        f"{indent}    font-size: max(1px, ({font_size}) + root.adjustment.font-size);",
+        f"{indent}    font-weight: {int(weight)};",
+        f"{indent}    letter-spacing: ({letter_spacing}) + root.adjustment.letter-spacing;",
+        f"{indent}    line-height-factor: max(0.5, {line_height_factor(box)} + root.adjustment.line-height);",
+        f"{indent}    horizontal-alignment: {alignment_name};",
+        f"{indent}    vertical-alignment: center;",
+        f"{indent}    wrap: {wrap};",
+        f"{indent}    overflow: {overflow};",
+        f"{indent}    accessible-role: none;",
+        f"{indent}}}",
+    ]
+    return lines
+
+
+def render_icon(node: dict, keys: list[tuple[str, str]], assets: dict[str, str], indent: str) -> list[str]:
+    filename = asset_for_node(node, assets)
+    if not filename:
+        return []
+    color_expression = value_expression(
+        node, keys, lambda variant: (variant.get("box") or {}).get("foreground", "#000000"),
+        color_literal, (node.get("box") or {}).get("foreground", "#000000"),
+    )
+    lines = [
+        f"{indent}Image {{",
+        f"{indent}    x: root.adjustment.icon-x;",
+        f"{indent}    y: root.adjustment.icon-y;",
+        f"{indent}    width: max(0px, parent.width + root.adjustment.icon-size);",
+        f"{indent}    height: max(0px, parent.height + root.adjustment.icon-size);",
+        f"{indent}    source: @image-url(\"oracle-icons/{filename}\");",
+    ]
+    if (node.get("icon") or {}).get("usesCurrentColor"):
+        lines.append(f"{indent}    colorize: {color_expression};")
+    lines.append(f"{indent}}}")
+    return lines
+
+
+def render_node(node: dict, keys: list[tuple[str, str]], assets: dict[str, str], indent: str,
+                parent_rect: list[float], bind_path: tuple[int, ...] | None) -> list[str]:
+    rect = node.get("rect") or [0, 0, 0, 0]
+    x = number(rect[0] - parent_rect[0])
+    y = number(rect[1] - parent_rect[1])
+    width = max(0.25, number(rect[2]))
+    height = max(0.25, number(rect[3]))
+    box = node.get("box") or {}
+    lines = [f"{indent}Rectangle {{"]
+    lines += [
+        f"{indent}    x: {length(x)};", f"{indent}    y: {length(y)};",
+        f"{indent}    width: {length(width)};", f"{indent}    height: {length(height)};",
+    ]
+    visible = presence_expression(node, keys)
+    if visible:
+        lines.append(f"{indent}    visible: {visible};")
+    background = value_expression(
+        node, keys, lambda variant: (variant.get("box") or {}).get("background", "#00000000"),
+        color_literal, box.get("background", "#00000000"),
+    )
+    lines.append(f"{indent}    background: {background};")
+    radii = radius_values(box)
+    radius_names = ("border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius")
+    for name, radius in zip(radius_names, radii, strict=True):
+        if radius:
+            lines.append(f"{indent}    {name}: max(0px, {length(radius)} + root.adjustment.radius);")
+    widths, width_exprs, color_exprs = border_parts(node, keys)
+    if widths and len({round(width, 3) for width in widths}) == 1 and widths[0] and width_exprs[0] == width_exprs[1] == width_exprs[2] == width_exprs[3]:
+        lines.append(f"{indent}    border-width: max(0px, ({width_exprs[0]}) + root.adjustment.stroke-width);")
+        lines.append(f"{indent}    border-color: {color_exprs[0]};")
+    shadow_color, shadow_x, shadow_y, shadow_blur, shadow_spread = shadow(box.get("shadow"))
+    if shadow_color != "#00000000":
+        lines += [
+            f"{indent}    drop-shadow-color: {shadow_color};",
+            f"{indent}    drop-shadow-offset-x: {length(shadow_x)};",
+            f"{indent}    drop-shadow-offset-y: {length(shadow_y)};",
+            f"{indent}    drop-shadow-blur: {length(shadow_blur)};",
+            f"{indent}    drop-shadow-spread: {length(shadow_spread)};",
+        ]
+    opacity = number(box.get("opacity"))
+    if opacity < 1:
+        lines.append(f"{indent}    opacity: {opacity:g};")
+    overflow = box.get("overflow") or ["visible", "visible"]
+    if any(value in ("hidden", "clip") for value in overflow):
+        lines.append(f"{indent}    clip: true;")
+    lines.extend(border_strips(node, keys, indent + "    "))
+    bind_text = bind_path is not None and node.get("_path") == bind_path
+    lines.extend(render_text(node, keys, indent + "    ", bind_text))
+    lines.extend(render_icon(node, keys, assets, indent + "    "))
+
+    children = node.get("children", [])
+    layout_kind = display_layout(node)
+    if children and layout_kind:
+        layout_name = {"horizontal": "HorizontalLayout", "vertical": "VerticalLayout", "grid": "GridLayout"}[layout_kind]
+        lines.append(f"{indent}    {layout_name} {{")
+        lines.extend(layout_properties(node, layout_kind, indent + "        "))
+        for child in children:
+            lines.extend(render_node(child, keys, assets, indent + "        ", rect, bind_path))
+        lines.append(f"{indent}    }}")
+    else:
+        for child in children:
+            lines.extend(render_node(child, keys, assets, indent + "    ", rect, bind_path))
+    lines.append(f"{indent}}}")
+    return lines
+
+
+def find_text_binding_path(node: dict) -> tuple[int, ...] | None:
+    best = None
+    best_length = 0
+
+    def visit(item):
+        nonlocal best, best_length
+        text = item.get("text") or ""
+        if len(text) > best_length:
+            best, best_length = item.get("_path"), len(text)
+        for child in item.get("children", []):
+            visit(child)
+
+    visit(node)
+    return best
+
+
+def component_name(kind: str) -> str:
+    return "DeskStructure" + "".join(part.capitalize() for part in kind.split("-"))
+
+
+def structural_kinds(inventory_fields, inventory_chrome) -> tuple[str, ...]:
+    panels = ("section-break", "column-break", "tab-break", "table-grid", "html", "field-button")
+    return tuple(dict.fromkeys((*inventory_chrome, *panels, *sorted(EXTRA_STRUCTURAL_FIELDS))))
+
+
+def structure_components(specs: dict, inventory_fields, inventory_chrome) -> tuple[str, dict[str, str], tuple[str, ...]]:
+    kinds = structural_kinds(inventory_fields, inventory_chrome)
+    parts = [
+        'import { DeskAdjustment } from "desk_tokens.slint";',
+        "",
+        "export global DeskStructureCatalog {",
+        "    public pure function has(kind: string) -> bool {",
+        "        return false;",
+    ]
+    components = []
+    assets: dict[str, str] = {}
+    usable = []
+    for kind in kinds:
+        samples = {}
+        for theme in THEMES:
+            for state, sample in (specs.get(theme, {}).get("components", {}).get(kind, {}) or {}).items():
+                if sample.get("structure"):
+                    budget = [MAX_NODES]
+                    tree = prune(sample["structure"], budget)
+                    if tree is not None:
+                        samples[(theme, state)] = tree
+        tree, keys = prepare_tree(samples)
+        if tree is None:
+            continue
+        usable.append(kind)
+        bind_path = find_text_binding_path(tree) if kind in TEXT_BINDING_KINDS else None
+        lines = [
+            f"export component {component_name(kind)} inherits Rectangle {{",
+            "    in property <bool> dark: false;",
+            "    in property <string> state: \"default\";",
+            "    in property <string> text;",
+            "    in property <DeskAdjustment> adjustment;",
+        ]
+        # The root node is the captured component itself. Render it as a child
+        # rectangle occupying the full component surface so inheriting callers
+        # can control the outer geometry.
+        root_rect = tree.get("rect") or [0, 0, 1, 1]
+        root_copy = copy.deepcopy(tree)
+        root_copy["rect"] = [0, 0, root_rect[2], root_rect[3]]
+        for child in root_copy.get("children", []):
+            # Child coordinates are already root-relative. Moving the root to
+            # the origin keeps those coordinates unchanged.
+            pass
+        lines.extend(render_node(root_copy, keys, assets, "    ", [0, 0], bind_path))
+        lines.append("}")
+        components.append("\n".join(lines))
+    if usable:
+        parts[-1] = "        return " + " || ".join(f'kind == "{kind}"' for kind in usable) + ";"
+    parts += ["    }", "}", ""]
+    cases = [
+        "export component DeskOracleStructure inherits Rectangle {",
+        "    in property <string> kind;",
+        "    in property <bool> dark: false;",
+        "    in property <string> state: \"default\";",
+        "    in property <string> text;",
+        "    in property <DeskAdjustment> adjustment;",
+    ]
+    for kind in usable:
+        cases += [
+            f'    if root.kind == "{kind}": {component_name(kind)} {{',
+            "        width: parent.width;", "        height: parent.height;",
+            "        dark: root.dark;", "        state: root.state;", "        text: root.text;",
+            "        adjustment: root.adjustment;",
+            "    }",
+        ]
+    cases.append("}")
+    return "\n".join([*parts, *components, "", *cases, ""]), assets, tuple(usable)
+
+
+def write_icon_assets(output_dir: Path, assets: dict[str, str]) -> None:
+    folder = output_dir / "oracle-icons"
+    folder.mkdir(parents=True, exist_ok=True)
+    for stale in folder.glob("icon-*.svg"):
+        if stale.name not in assets:
+            stale.unlink()
+    for filename, svg in sorted(assets.items()):
+        (folder / filename).write_text(svg, encoding="utf-8", newline="\n")

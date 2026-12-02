@@ -146,6 +146,7 @@ def normalize_structure(raw: dict | None) -> dict | None:
         "textRect": geometry(raw.get("textRect")),
         "icon": {
             "svg": icon.get("svg"), "src": icon.get("src") or "", "alt": icon.get("alt") or "",
+            "usesCurrentColor": bool(icon.get("usesCurrentColor")),
         } if icon.get("svg") or icon.get("src") or icon.get("alt") else None,
         "children": [child for child in (normalize_structure(item) for item in raw.get("children", [])) if child],
     }

@@ -134,7 +134,11 @@ export async function sample(page, element, evidence, id, state, provenance, fie
         clone.setAttribute('viewBox', `0 0 ${Math.max(1, rect.width)} ${Math.max(1, rect.height)}`);
       }
       clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-      return clone.outerHTML.replaceAll('currentColor', style.color).slice(0, 20000);
+      const serialized = clone.outerHTML;
+      return {
+        svg: serialized.replaceAll('currentColor', '#000000').slice(0, 20000),
+        usesCurrentColor: serialized.includes('currentColor'),
+      };
     };
     const structure = (() => {
       const limit = 180;
@@ -156,8 +160,10 @@ export async function sample(page, element, evidence, id, state, provenance, fie
           children: [],
         };
         if (item instanceof SVGElement || item instanceof HTMLImageElement || className.split(/\s+/).includes('icon')) {
+          const serialized = serializeSvg(item, style);
           result.icon = {
-            svg: serializeSvg(item, style),
+            svg: serialized?.svg || null,
+            usesCurrentColor: Boolean(serialized?.usesCurrentColor),
             src: item instanceof HTMLImageElement ? item.currentSrc || item.src : '',
             alt: item instanceof HTMLImageElement ? item.alt || '' : item.getAttribute('aria-label') || '',
           };

@@ -1,5 +1,6 @@
 import { DeskStyle, DeskAdjustment, DeskTokens } from "desk_tokens.slint";
 import { DeskPaint } from "desk_controls.slint";
+import { DeskOracleStructure, DeskStructureCatalog } from "desk_structures.slint";
 
 // For compound chrome, the screen supplies its native children and actions.
 export component DeskSurface inherits Rectangle {
@@ -9,19 +10,32 @@ export component DeskSurface inherits Rectangle {
     in property <string> text;
     in property <DeskAdjustment> adjustment: DeskTokens.adjust(kind, visual-state, dark);
     property <DeskStyle> appearance: DeskTokens.style(kind, visual-state, dark);
-    property <bool> leading-icon: (kind == "alert-toast" || kind == "form-sidebar-block") && appearance.icon-count > 0;
+    property <bool> structured: DeskStructureCatalog.has(kind);
+    property <bool> leading-icon: !structured && (kind == "alert-toast" || kind == "form-sidebar-block") && appearance.icon-count > 0;
     property <length> leading-text-x: leading-icon ? appearance.icon-x + appearance.icon-size + 8px : appearance.left;
     property <length> trailing-icon-reserve: kind == "alert-toast" && appearance.icon-count > 1 ? appearance.icon-size + 10px : 0px;
     preferred-width: appearance.outer-width;
     preferred-height: appearance.outer-height;
     DeskPaint {
+        transparent: root.structured;
         width: parent.width;
         height: parent.height;
         appearance: root.appearance;
         adjustment: root.adjustment;
         opacity: appearance.opacity;
     }
-    if root.text != "": Text {
+    if root.structured: DeskOracleStructure {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        kind: root.kind;
+        dark: root.dark;
+        state: root.visual-state;
+        text: root.text;
+        adjustment: root.adjustment;
+    }
+    if root.text != "" && !root.structured: Text {
         x: max(0px, root.leading-text-x + adjustment.left);
         y: max(0px, appearance.top + adjustment.top);
         width: max(0px, parent.width - self.x - max(0px, appearance.right + adjustment.right) - root.trailing-icon-reserve);
@@ -39,7 +53,7 @@ export component DeskSurface inherits Rectangle {
         wrap: word-wrap;
         overflow: elide;
     }
-    if root.kind == "alert-toast" && appearance.icon-count > 0: Image {
+    if !root.structured && root.kind == "alert-toast" && appearance.icon-count > 0: Image {
         x: appearance.icon-x + adjustment.icon-x;
         y: appearance.icon-y + adjustment.icon-y;
         width: max(0px, appearance.icon-size + adjustment.icon-size);
@@ -47,7 +61,7 @@ export component DeskSurface inherits Rectangle {
         source: @image-url("../icons/circle-check.svg");
         colorize: root.dark ? #57ab5a : #2da44e;
     }
-    if root.kind == "alert-toast" && appearance.icon-count > 1: Image {
+    if !root.structured && root.kind == "alert-toast" && appearance.icon-count > 1: Image {
         x: parent.width - appearance.right - max(0px, appearance.icon-size + adjustment.icon-size) + adjustment.icon-x;
         y: appearance.top + 4px + adjustment.icon-y;
         width: max(0px, appearance.icon-size + adjustment.icon-size);
@@ -55,7 +69,7 @@ export component DeskSurface inherits Rectangle {
         source: @image-url("../icons/x.svg");
         colorize: appearance.ink;
     }
-    if root.kind == "form-sidebar-block" && appearance.icon-count > 0: Image {
+    if !root.structured && root.kind == "form-sidebar-block" && appearance.icon-count > 0: Image {
         x: appearance.icon-x + adjustment.icon-x;
         y: appearance.icon-y + adjustment.icon-y;
         width: max(0px, appearance.icon-size + adjustment.icon-size);
@@ -63,7 +77,7 @@ export component DeskSurface inherits Rectangle {
         source: @image-url("../icons/user.svg");
         colorize: appearance.ink;
     }
-    if root.kind == "dropdown-menu" && appearance.icon-count > 0: Image {
+    if !root.structured && root.kind == "dropdown-menu" && appearance.icon-count > 0: Image {
         x: appearance.icon-x + adjustment.icon-x;
         y: appearance.icon-y + adjustment.icon-y;
         width: max(0px, appearance.icon-size + adjustment.icon-size);
@@ -89,6 +103,7 @@ export component DeskButton inherits FocusScope {
     property <string> state: visual-state != "" ? visual-state : !root.enabled || loading ? "disabled" :
         root.has-focus ? "focus" : hit.has-hover ? "hover" : "default";
     property <DeskStyle> appearance: DeskTokens.style(kind, state, dark);
+    property <bool> structured: DeskStructureCatalog.has(kind);
     property <length> button-icon-size: max(0px, appearance.icon-size + adjustment.icon-size);
     property <bool> has-leading-icon: (kind == "primary-button" || kind == "secondary-button") && appearance.icon-count > 0 && button-icon-size > 0px;
     preferred-width: max(appearance.outer-width, caption.preferred-width + appearance.left + appearance.right);
@@ -104,13 +119,25 @@ export component DeskButton inherits FocusScope {
         } else { reject }
     }
     DeskPaint {
+        transparent: root.structured;
         width: parent.width;
         height: parent.height;
         appearance: root.appearance;
         adjustment: root.adjustment;
         opacity: appearance.opacity;
     }
-    if root.has-leading-icon: Image {
+    if root.structured: DeskOracleStructure {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        kind: root.kind;
+        dark: root.dark;
+        state: root.state;
+        text: root.text;
+        adjustment: root.adjustment;
+    }
+    if root.has-leading-icon && !root.structured: Image {
         x: (appearance.icon-count > 0 ? appearance.icon-x : appearance.left) + adjustment.icon-x;
         y: (appearance.icon-count > 0 ? appearance.icon-y : (parent.height - root.button-icon-size) / 2) + adjustment.icon-y;
         width: root.button-icon-size;
@@ -119,6 +146,7 @@ export component DeskButton inherits FocusScope {
         colorize: appearance.ink;
     }
     caption := Text {
+        visible: !root.structured;
         x: (root.has-leading-icon ? appearance.icon-x + root.button-icon-size + 4px : 0px) + adjustment.left;
         y: adjustment.top;
         width: max(0px, parent.width - self.x);
@@ -135,7 +163,7 @@ export component DeskButton inherits FocusScope {
         overflow: elide;
         accessible-role: none;
     }
-    if root.kind == "ghost-button" && root.text == "": Rectangle {
+    if root.kind == "ghost-button" && root.text == "" && !root.structured: Rectangle {
         width: max(12px, appearance.icon-size + adjustment.icon-size);
         height: self.width;
         x: (parent.width - self.width) / 2;
