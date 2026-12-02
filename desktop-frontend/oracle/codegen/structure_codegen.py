@@ -152,6 +152,45 @@ def merge_node(base: dict, variant: dict, key: tuple[str, str]) -> None:
             base.setdefault("children", []).append(insertion)
 
 
+def visually_significant(node: dict) -> bool:
+    box = node.get("box") or {}
+    if node.get("text") or node.get("icon"):
+        return True
+    if box.get("background") not in (None, "#00000000"):
+        return True
+    if any((side or [0])[0] for side in box.get("border", [])):
+        return True
+    if box.get("shadow") not in (None, "none"):
+        return True
+    if number(box.get("opacity", 1)) < 1:
+        return True
+    if box.get("display") in ("flex", "grid"):
+        return True
+    if any(value in ("hidden", "clip") for value in box.get("overflow", [])):
+        return True
+    return node.get("tag") in ("input", "select", "textarea", "button", "svg", "img")
+
+
+def compact_node(node: dict, root: bool = False) -> dict | None:
+    children = []
+    for child in node.get("children", []):
+        compacted = compact_node(child)
+        if compacted is not None:
+            children.append(compacted)
+    node["children"] = children
+    if root or visually_significant(node) or len(children) > 1:
+        return node
+    if len(children) == 1:
+        return children[0]
+    return node if node.get("text") or node.get("icon") else None
+
+
+def update_paths(node: dict, path: tuple[int, ...] = ()) -> None:
+    node["_path"] = path
+    for index, child in enumerate(node.get("children", [])):
+        update_paths(child, (*path, index))
+
+
 def prepare_tree(samples: dict[tuple[str, str], dict]) -> tuple[dict | None, list[tuple[str, str]]]:
     keys = [(theme, state) for theme in THEMES for state in STATES if (theme, state) in samples]
     if not keys:
@@ -162,7 +201,9 @@ def prepare_tree(samples: dict[tuple[str, str], dict]) -> tuple[dict | None, lis
     for key in keys:
         if key != preferred:
             merge_node(base, samples[key], key)
-    return base, keys
+    compacted = compact_node(base, True) or base
+    update_paths(compacted)
+    return compacted, keys
 
 
 def value_expression(node: dict, keys: list[tuple[str, str]], getter, formatter, default=None):
@@ -459,18 +500,32 @@ def render_node(node: dict, keys: list[tuple[str, str]], assets: dict[str, str],
     if widths and len({round(width, 3) for width in widths}) == 1 and widths[0] and width_exprs[0] == width_exprs[1] == width_exprs[2] == width_exprs[3]:
         lines.append(f"{indent}    border-width: max(0px, ({width_exprs[0]}) + root.adjustment.stroke-width);")
         lines.append(f"{indent}    border-color: {color_exprs[0]};")
-    shadow_color, shadow_x, shadow_y, shadow_blur, shadow_spread = shadow(box.get("shadow"))
-    if shadow_color != "#00000000":
+    shadow_values = shadow(box.get("shadow"))
+    shadow_color = value_expression(
+        node, keys, lambda variant: shadow((variant.get("box") or {}).get("shadow"))[0],
+        color_literal, shadow_values[0],
+    )
+    shadow_parts = [
+        value_expression(
+            node, keys, lambda variant, index=index: shadow((variant.get("box") or {}).get("shadow"))[index],
+            length, shadow_values[index],
+        )
+        for index in range(1, 5)
+    ]
+    if shadow_values[0] != "#00000000" or "root.state" in shadow_color:
         lines += [
             f"{indent}    drop-shadow-color: {shadow_color};",
-            f"{indent}    drop-shadow-offset-x: {length(shadow_x)};",
-            f"{indent}    drop-shadow-offset-y: {length(shadow_y)};",
-            f"{indent}    drop-shadow-blur: {length(shadow_blur)};",
-            f"{indent}    drop-shadow-spread: {length(shadow_spread)};",
+            f"{indent}    drop-shadow-offset-x: {shadow_parts[0]};",
+            f"{indent}    drop-shadow-offset-y: {shadow_parts[1]};",
+            f"{indent}    drop-shadow-blur: {shadow_parts[2]};",
+            f"{indent}    drop-shadow-spread: {shadow_parts[3]};",
         ]
-    opacity = number(box.get("opacity"))
-    if opacity < 1:
-        lines.append(f"{indent}    opacity: {opacity:g};")
+    opacity = value_expression(
+        node, keys, lambda variant: number((variant.get("box") or {}).get("opacity", 1)),
+        lambda value: f"{value:g}", number(box.get("opacity", 1)),
+    )
+    if opacity != "1":
+        lines.append(f"{indent}    opacity: {opacity};")
     overflow = box.get("overflow") or ["visible", "visible"]
     if any(value in ("hidden", "clip") for value in overflow):
         lines.append(f"{indent}    clip: true;")

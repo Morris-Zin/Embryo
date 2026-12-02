@@ -146,6 +146,7 @@ export async function sample(page, element, evidence, id, state, provenance, fie
       let count = 0;
       const build = (item, depth) => {
         if (count >= limit || depth > maximumDepth || !visible(item)) return null;
+        if (item instanceof SVGElement && item.tagName.toLowerCase() !== 'svg') return null;
         const rect = item.getBoundingClientRect();
         if (rect.width < 0.25 || rect.height < 0.25) return null;
         count += 1;
@@ -168,9 +169,11 @@ export async function sample(page, element, evidence, id, state, provenance, fie
             alt: item instanceof HTMLImageElement ? item.alt || '' : item.getAttribute('aria-label') || '',
           };
         }
-        for (const child of item.children) {
-          const built = build(child, depth + 1);
-          if (built) result.children.push(built);
+        if (!(item instanceof SVGElement)) {
+          for (const child of item.children) {
+            const built = build(child, depth + 1);
+            if (built) result.children.push(built);
+          }
         }
         return result;
       };
