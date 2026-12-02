@@ -1561,11 +1561,18 @@ pub(crate) fn invoice_error_text(error: &dyn std::error::Error) -> String {
     {
         "Not Permitted\n\nYou are not permitted to access this page.".into()
     } else if message.starts_with("HTTP 429") {
+        error_summary(&message)
+    } else {
+        format!("Sales Invoice request failed: {}", error_summary(&message))
+    }
+}
+
+/// One line for the status bar: the response body (raw JSON) is never shown.
+pub(crate) fn error_summary(message: &str) -> String {
+    if message.starts_with("HTTP 429") {
         "The server is busy (too many requests). Try again in a moment.".into()
     } else {
-        // Drop the response body: raw JSON is never shown to the user.
-        let summary = message.split(": {").next().unwrap_or(&message);
-        format!("Sales Invoice request failed: {summary}")
+        message.split(": {").next().unwrap_or(message).to_owned()
     }
 }
 
@@ -1937,14 +1944,14 @@ pub(crate) fn fetch_counter_boot_data(
     let client = match session_client {
         Some(client) => client,
         None => ErpClient::login(&config.base_url, &config.username, &config.password)
-            .map_err(|error| error.to_string())?,
+            .map_err(|error| error_summary(&error.to_string()))?,
     };
     let context = client
         .post_method(
             "khitmee_ops.api.search.get_counter_context",
             &serde_json::json!({"mode":"sales"}),
         )
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error_summary(&error.to_string()))?;
     let pos_profile_payload = client
         .post_method(
             "frappe.client.get_list",
@@ -1969,7 +1976,8 @@ pub(crate) fn fetch_counter_boot_data(
     let catalog = if default_warehouse.trim().is_empty() {
         Err("no accessible warehouse".to_owned())
     } else {
-        sync_boot_catalog(&client, config, &default_warehouse).map_err(|error| error.to_string())
+        sync_boot_catalog(&client, config, &default_warehouse)
+            .map_err(|error| error_summary(&error.to_string()))
     };
     #[cfg(not(feature = "encrypted-catalog"))]
     let catalog = Err("this build has no live item catalog".to_owned());

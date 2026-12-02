@@ -435,6 +435,7 @@ export component AppWindow inherits Window {
             root.counter-customer-query = "";
             root.counter-outgoing-entry = "";
             root.search-open = false;
+            if (root.warehouse-options.length > 0) { root.status-text = "Ready. Scan a barcode or press F2 to search."; }
             root.current-screen = screen;
             root.screen-navigated(screen);
         }

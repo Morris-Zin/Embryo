@@ -86,126 +86,6 @@ component PageTab inherits FocusScope {
     }
 }
 
-component CustomerPicker inherits FocusScope {
-    in property <[string]> model;
-    in-out property <string> query: "";
-    property <int> active-index: 0;
-    out property <bool> open: popup.is-open;
-    callback selected(string);
-    callback filter-edited(string);
-
-    height: Theme.control-height-md;
-    accessible-role: combobox;
-    accessible-label: "Customer";
-
-    customer-input := SearchInput {
-        width: parent.width;
-        height: parent.height;
-        text <=> root.query;
-        placeholder-text: "Choose customer";
-        accessible-name: "Customer";
-        edited(text) => {
-            root.filter-edited(text);
-            root.active-index = 0;
-            if (!popup.is-open) { popup.show(); }
-        }
-        accepted(text) => {
-            root.choose-index(root.active-index);
-        }
-        cleared => {
-            root.filter-edited("");
-            root.selected("Choose customer");
-        }
-    }
-
-    public function choose-index(index: int) {
-        if (index >= 0 && index < root.model.length) {
-            root.query = root.model[index];
-            root.selected(root.model[index]);
-            root.filter-edited("");
-            popup.close();
-        }
-    }
-
-    capture-key-pressed(event) => {
-        if (event.text == Key.DownArrow || event.text == Key.UpArrow) {
-            if (!popup.is-open) {
-                popup.show();
-            } else if (event.text == Key.DownArrow) {
-                root.active-index = root.active-index + 1 >= root.model.length ? 0 : root.active-index + 1;
-            } else {
-                root.active-index = root.active-index <= 0 ? root.model.length - 1 : root.active-index - 1;
-            }
-            accept
-        } else if (popup.is-open && event.text == Key.Escape) {
-            popup.close();
-            accept
-        } else {
-            reject
-        }
-    }
-
-    popup := PopupWindow {
-        x: 0px;
-        y: root.height + Theme.spacing-1;
-        width: root.width;
-        height: root.model.length == 0 ? 40px : (root.model.length < 6 ? root.model.length : 6) * 32px + Theme.spacing-2;
-        close-policy: close-on-click-outside;
-        Rectangle {
-            width: parent.width;
-            height: parent.height;
-            border-radius: Theme.radius-md;
-            border-width: 1px;
-            border-color: Theme.border-strong;
-            background: Theme.surface;
-            clip: true;
-            if root.model.length == 0: Text {
-                width: parent.width;
-                height: parent.height;
-                text: "No customers";
-                color: Theme.text-subtle;
-                font-family: Theme.font-family;
-                font-size: Theme.font-size-12;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-            Flickable {
-                width: parent.width;
-                height: parent.height;
-                content-height: root.model.length * 32px + Theme.spacing-2;
-                content-y: root.active-index > 4 ? (4 - root.active-index) * 32px : 0px;
-                for item[index] in root.model: Rectangle {
-                    x: Theme.spacing-1;
-                    y: Theme.spacing-1 + index * 32px;
-                    width: parent.width - Theme.spacing-2;
-                    height: 30px;
-                    border-radius: Theme.radius-sm;
-                    background: index == root.active-index ? Theme.primary-soft : (touch.has-hover ? Theme.surface-hover : transparent);
-                    accessible-role: list-item;
-                    accessible-label: item;
-                    touch := TouchArea {
-                        width: parent.width;
-                        height: parent.height;
-                        mouse-cursor: pointer;
-                        clicked => { root.choose-index(index); }
-                    }
-                    Text {
-                        x: Theme.spacing-3;
-                        width: parent.width - Theme.spacing-4;
-                        height: parent.height;
-                        text: item;
-                        color: Theme.text;
-                        font-family: Theme.font-family;
-                        font-size: Theme.font-size-13;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                }
-            }
-        }
-    }
-}
-
 component ResultRow inherits Rectangle {
     in property <CatalogChoice> item;
     in property <bool> active;
@@ -483,14 +363,20 @@ export component CounterScreen inherits FocusScope {
     callback clear-lines();
     callback submit-print();
 
+    // The customer list is drawn on the page, not in a popup window, so the
+    // input keeps keyboard focus while the user types.
+    property <bool> customer-open: false;
+    property <bool> customer-list-hovered: false;
+    property <int> customer-active: 0;
+
     out property <string> page-title: root.sales-mode ? "Sales Counter" : "Stock Transfer";
 
     property <length> pad: Theme.spacing-4;
     property <length> head-height: 64px;
     property <length> footer-height: 60px;
     property <length> body-height: root.height - root.head-height - root.footer-height;
-    property <bool> two-panels: root.width >= 760px;
-    property <length> details-width: root.two-panels ? max(320px, (root.width - root.pad * 3) * 0.42) : root.width - root.pad * 2;
+    property <bool> two-panels: root.width >= 832px;
+    property <length> details-width: root.two-panels ? max(430px, (root.width - root.pad * 3) * 0.42) : root.width - root.pad * 2;
     property <length> details-inner: root.details-width - root.pad * 2;
     property <bool> two-fields: root.details-inner >= 280px;
     property <length> field-width: root.two-fields ? (root.details-inner - Theme.spacing-3) / 2 : root.details-inner;
@@ -520,6 +406,16 @@ export component CounterScreen inherits FocusScope {
         item-search.focus-input();
     }
 
+    function choose-customer(index: int) {
+        if (index >= 0 && index < root.customer-options.length) {
+            root.customer-query = root.customer-options[index];
+            root.customer-selected(root.customer-query);
+            root.customer-filter-edited("");
+        }
+        root.customer-open = false;
+        root.customer-list-hovered = false;
+    }
+
     init => {
         item-search.focus-input();
     }
@@ -528,7 +424,16 @@ export component CounterScreen inherits FocusScope {
     }
 
     capture-key-pressed(event) => {
-        if (event.text == Key.F2) {
+        if (root.customer-open && event.text == Key.DownArrow) {
+            root.customer-active = root.customer-active + 1 >= root.customer-options.length ? 0 : root.customer-active + 1;
+            accept
+        } else if (root.customer-open && event.text == Key.UpArrow) {
+            root.customer-active = root.customer-active <= 0 ? root.customer-options.length - 1 : root.customer-active - 1;
+            accept
+        } else if (root.customer-open && event.text == Key.Escape) {
+            root.customer-open = false;
+            accept
+        } else if (event.text == Key.F2) {
             item-search.focus-input();
             accept
         } else if (event.text == Key.F9) {
@@ -646,14 +551,34 @@ export component CounterScreen inherits FocusScope {
             }
 
             if root.sales-mode: FieldLabel { x: root.field-x(1); y: root.field-y(1); width: root.field-width; label: "Customer"; }
-            if root.sales-mode: CustomerPicker {
+            if root.sales-mode: SearchInput {
                 x: root.field-x(1);
                 y: root.field-y(1) + 20px;
                 width: root.field-width;
-                model: root.customer-options;
-                query <=> root.customer-query;
-                selected(value) => { root.customer-selected(value); }
-                filter-edited(text) => { root.customer-filter-edited(text); }
+                text <=> root.customer-query;
+                placeholder-text: "Choose customer";
+                accessible-name: "Customer";
+                edited(text) => {
+                    root.search-open = false;
+                    root.customer-active = 0;
+                    root.customer-open = true;
+                    root.customer-filter-edited(text);
+                }
+                accepted(text) => {
+                    if (root.customer-open) {
+                        root.choose-customer(root.customer-active);
+                    } else {
+                        root.customer-open = true;
+                    }
+                }
+                cleared => {
+                    root.customer-open = false;
+                    root.customer-filter-edited("");
+                    root.customer-selected("Choose customer");
+                }
+                changed has-focus => {
+                    if (!self.has-focus && !root.customer-list-hovered) { root.customer-open = false; }
+                }
             }
             if root.sales-mode: FieldLabel { x: root.field-x(2); y: root.field-y(2); width: root.field-width; label: "Payment mode"; }
             if root.sales-mode: Select {
@@ -749,6 +674,7 @@ export component CounterScreen inherits FocusScope {
                 placeholder-text: "Scan barcode or type item name…";
                 accessible-name: "Barcode / item search";
                 edited(text) => {
+                    root.customer-open = false;
                     root.search-edited(text);
                     root.search-open = text != "";
                 }
@@ -828,6 +754,67 @@ export component CounterScreen inherits FocusScope {
                         decrease-line(code) => { root.decrease-line(code); }
                         quantity-edited(code, value) => { root.line-quantity-edited(code, value); }
                         release-focus => { item-search.focus-input(); }
+                    }
+                }
+            }
+        }
+
+        if root.customer-open && root.sales-mode: Rectangle {
+            x: root.pad * 2 + root.field-x(1);
+            y: root.pad + 40px + root.field-y(1) + 56px;
+            width: max(root.field-width, 220px);
+            height: root.customer-options.length == 0 ? 40px : min(root.customer-options.length, 6) * 32px + Theme.spacing-2;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            background: Theme.surface;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: Theme.shadow;
+            accessible-role: list;
+            accessible-label: "Customers";
+            if root.customer-options.length == 0: Text {
+                width: parent.width;
+                height: parent.height;
+                text: "No customers";
+                color: Theme.text-subtle;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-12;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            Flickable {
+                x: 0px;
+                y: Theme.spacing-1;
+                width: parent.width;
+                height: parent.height - Theme.spacing-2;
+                content-height: root.customer-options.length * 32px;
+                content-y: root.customer-active > 5 ? (5 - root.customer-active) * 32px : 0px;
+                for option[index] in root.customer-options: Rectangle {
+                    x: Theme.spacing-1;
+                    y: index * 32px + 1px;
+                    width: parent.width - Theme.spacing-2;
+                    height: 30px;
+                    border-radius: Theme.radius-sm;
+                    background: index == root.customer-active ? Theme.primary-soft : (customer-touch.has-hover ? Theme.surface-hover : transparent);
+                    accessible-role: list-item;
+                    accessible-label: option;
+                    customer-touch := TouchArea {
+                        width: parent.width;
+                        height: parent.height;
+                        mouse-cursor: pointer;
+                        changed has-hover => { root.customer-list-hovered = self.has-hover; }
+                        clicked => { root.choose-customer(index); }
+                    }
+                    Text {
+                        x: Theme.spacing-2;
+                        width: parent.width - Theme.spacing-4;
+                        height: parent.height;
+                        text: option;
+                        color: Theme.text;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-size-13;
+                        vertical-alignment: center;
+                        overflow: elide;
                     }
                 }
             }
