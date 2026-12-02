@@ -590,6 +590,45 @@ class LiveDesktopPairWorld:
 			return error
 		return json.loads(output.read_text(encoding="utf-8"))
 
+	def e2e_matrix_evidence(self) -> MatrixEvidence:
+		"""Run the external matrix once per input fingerprint and reuse it for Hypothesis replays."""
+
+		credentials = _first_existing_env_file()
+		if credentials is None:
+			return MatrixEvidence(
+				None,
+				None,
+				runner_errors=("no khitmee.env credential file is available for the E2E matrix",),
+			)
+		try:
+			key = _e2e_matrix_cache_key(self.web.base_url, self.native.executable)
+		except Exception as exc:
+			detail = " ".join(str(exc).splitlines())
+			return MatrixEvidence(None, None, runner_errors=(f"cannot fingerprint E2E matrix inputs: {detail}",))
+		if key not in _E2E_MATRIX_CACHE:
+			_E2E_MATRIX_CACHE[key] = run_matrix_subprocess(
+				REPO_ROOT / "desktop-frontend",
+				credentials=credentials,
+				native_exe=self.native.executable,
+				base_url=self.web.base_url,
+				artifact_root=self.out_dir,
+				env=_oracle_env(),
+			)
+		return _E2E_MATRIX_CACHE[key]
+
+	def crawler_coverage_payload(self) -> dict[str, Any]:
+		"""Read the crawler's committed coverage artifact without executing the crawler."""
+
+		path = REPO_ROOT / "desktop-frontend" / "oracle" / "crawler" / "coverage.json"
+		try:
+			payload = json.loads(path.read_text(encoding="utf-8"))
+		except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+			detail = " ".join(str(exc).splitlines())
+			raise RuntimeError(f"crawler coverage artifact is unavailable or invalid JSON: {detail}") from exc
+		if not isinstance(payload, dict):
+			raise RuntimeError("crawler coverage artifact top level is not an object")
+		return payload
+
 	def navigation_probe(self, actions) -> dict[str, Any]:
 		return self._live_probe("navigation", actions=actions)
 
