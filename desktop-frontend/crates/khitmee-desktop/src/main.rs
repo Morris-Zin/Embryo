@@ -325,13 +325,27 @@ fn main() -> Result<(), slint::PlatformError> {
             eprintln!("khitmee-desktop: {error}");
             std::process::exit(2);
         });
-    let primary_instance = match crate::app_state::acquire_single_instance(launch_args.route.as_deref())
-        .map_err(|error| slint::PlatformError::Other(format!("Khitmee instance unavailable: {error}")))?
-    {
-        crate::app_state::InstanceAcquisition::Primary(primary) => primary,
-        crate::app_state::InstanceAcquisition::Secondary => return Ok(()),
+    // Automated runs (Slint MCP E2E/verifier probes, or an explicit opt-out) must not hand their
+    // launch to the owner's running window, nor read/overwrite the owner's persisted state.
+    let automation_instance = env::var_os("SLINT_MCP_PORT").is_some()
+        || env::var_os("KHITMEE_ALLOW_MULTIPLE_INSTANCES").is_some();
+    let primary_instance = if automation_instance {
+        None
+    } else {
+        match crate::app_state::acquire_single_instance(launch_args.route.as_deref())
+            .map_err(|error| slint::PlatformError::Other(format!("Khitmee instance unavailable: {error}")))?
+        {
+            crate::app_state::InstanceAcquisition::Primary(primary) => Some(primary),
+            crate::app_state::InstanceAcquisition::Secondary => return Ok(()),
+        }
     };
-    let desktop_state_path = crate::app_state::default_state_path();
+    let desktop_state_path = match env::var_os("KHITMEE_STATE_DIR") {
+        Some(dir) => std::path::PathBuf::from(dir).join("desktop-state.json"),
+        None if automation_instance => env::temp_dir()
+            .join(format!("khitmee-automation-{}", std::process::id()))
+            .join("desktop-state.json"),
+        None => crate::app_state::default_state_path(),
+    };
     let persisted_state = crate::app_state::load_state(&desktop_state_path).ok();
     let desktop_state = persisted_state.clone().unwrap_or_default();
     let show_initial_settings = launch_args.route.as_deref() == Some(SETTINGS_ROUTE);
@@ -546,9 +560,11 @@ fn main() -> Result<(), slint::PlatformError> {
             desk: desk.clone(),
         });
     });
-    primary_instance.start_listener(move |forwarded_path| {
-        let _ = slint::invoke_from_event_loop(move || handle_forwarded_route(forwarded_path));
-    });
+    if let Some(primary_instance) = primary_instance {
+        primary_instance.start_listener(move |forwarded_path| {
+            let _ = slint::invoke_from_event_loop(move || handle_forwarded_route(forwarded_path));
+        });
+    }
     if initial_screen == 2 {
         let mut state_ref = state.borrow_mut();
         refresh_invoice_rows(&app, &mut state_ref);
