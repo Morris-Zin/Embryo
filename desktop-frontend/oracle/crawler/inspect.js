@@ -11,7 +11,7 @@
     const selector = [
         "button", "a[href]", "[role=button]", "[role=menuitem]", "[role=tab]", "summary",
         "input:not([type=hidden])", "select", "textarea", "[contenteditable=true]",
-        ".section-head.collapsible", ".grid-row-open", ".grid-row-check",
+        ".section-head.collapsible", ".btn-open-row", ".grid-row-check",
         ".sort-selector .btn", ".list-row-head .list-row-col", ".filter-button", ".tree-link", ".node-parent",
     ].join(",");
     let sequence = 0;
@@ -34,7 +34,7 @@
             else if (element.matches(".section-head.collapsible, [role=tab], [data-toggle=tab], summary")) kind = "section";
             else if (element.closest(".dropdown-menu")) kind = "menu-item";
             else if (element.matches(".dropdown-toggle, [data-toggle=dropdown]")) kind = "menu";
-            const rawLabel = label(element);
+            const rawLabel = element.matches(".btn-open-row") ? "Expand row" : label(element);
             const fieldLabel = field?.querySelector(".control-label");
             if (!element.dataset.crawlerId) element.dataset.crawlerId = String(++sequence);
             return {

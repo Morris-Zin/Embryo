@@ -93,7 +93,7 @@ def action_candidates(state):
             yield {"kind": "shortcut", "keys": keys}, "press"
 
 
-def priority(candidate, corpus, archetype):
+def priority(candidate, corpus, archetype, last_action=False):
     element, action = candidate
     kind = element["kind"]
     tier = {
@@ -101,6 +101,8 @@ def priority(candidate, corpus, archetype):
         "menu": 1, "menu-item": 1, "button": 1, "section": 1,
         "shortcut": 2, "list-row": 3, "breadcrumb": 3, "sidebar": 3, "link": 4,
     }.get(kind, 2)
+    if kind == "grid-action" or (kind == "list-row" and last_action):
+        tier = -1
     label = identity(element) if action != "press" else element
     category = label.get("control_type", kind)
     seen = corpus.entries.get((archetype, category, action_name(label, action)), {}).get("count", 0)
@@ -142,11 +144,13 @@ def runner_route(state, stable_pages):
 def observe(oracle, target, state, corpus, stable_pages, limit, playwright_error):
     page = oracle.page
     tried = set()
-    for _ in range(limit):
+    for index in range(limit):
         # Refresh the inventory after every interaction. New menu and dialog
         # controls are eligible once visible, within the same page budget.
         choice = None
-        candidates = sorted(action_candidates(state), key=lambda item: priority(item, corpus, target.archetype))
+        candidates = sorted(action_candidates(state), key=lambda item: priority(
+            item, corpus, target.archetype, last_action=index == limit - 1,
+        ))
         for element, action in candidates:
             label = identity(element) if action != "press" else {"kind": "shortcut", "keys": element["keys"]}
             category = label.get("control_type", "shortcut")
@@ -239,7 +243,11 @@ def main():
         "list", "form", "report", "tree", "kanban", "calendar", "dashboard", "print", "query-report",
         "workspace", "page",
     ), help="Retry previously unavailable routes of these archetypes on the same bench")
+    parser.add_argument("--revisit-route", action="append", default=[],
+                        help="Include an already observed route in a retry run")
     args = parser.parse_args()
+    if args.revisit_route and not args.retry_unavailable:
+        parser.error("--revisit-route requires --retry-unavailable")
     try:
         # Playwright debug traffic may include authentication headers.
         for key in ("DEBUG", "PWDEBUG"):
@@ -258,8 +266,10 @@ def main():
             print("Sample: " + ", ".join(sample), flush=True)
             stable_pages = {target.route for target in targets if target.stable_route}
             if args.retry_unavailable:
-                targets = [target for target in targets if target.archetype in args.retry_unavailable
-                           and corpus.visits[target.archetype].get(target.route) != "observed"]
+                targets = [target for target in targets if target.route in args.revisit_route or (
+                    target.archetype in args.retry_unavailable
+                    and corpus.visits[target.archetype].get(target.route) != "observed"
+                )]
             for target in targets:
                 if args.diagnostics:
                     oracle.calls = []
@@ -272,7 +282,8 @@ def main():
                 finally:
                     calls = oracle.calls
                     oracle.calls = None
-                corpus.visit(target, "observed" if state else "unavailable")
+                if state or corpus.visits[target.archetype].get(target.route) != "observed":
+                    corpus.visit(target, "observed" if state else "unavailable")
                 print(f"{'Observed' if state else 'Unavailable'} {target.route}", flush=True)
                 if args.diagnostics and not state and calls:
                     print("  " + ", ".join(f"{call['path']} [{call['status']}]" for call in calls), flush=True)

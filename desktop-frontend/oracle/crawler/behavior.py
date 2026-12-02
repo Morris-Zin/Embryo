@@ -88,7 +88,7 @@ def identity(element):
     label = element["label"]
     data_label = unquote(element["dataLabel"])
     permitted = LABELS | {"selling", "stock", "buying", "accounting", "home"} | {
-        "20", "100", "500",
+        "20", "100", "500", "expand row",
     }
     return {
         "role": element["role"] if element["role"] in {
