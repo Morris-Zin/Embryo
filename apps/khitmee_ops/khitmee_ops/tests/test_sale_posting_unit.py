@@ -252,12 +252,13 @@ class TestSalePosting(unittest.TestCase):
 			rollback.assert_called_once()
 			update.assert_not_called()
 
-	def test_terms_failure_rolls_back_native_number_even_with_independent_series_enabled(self):
+	def test_worker_checks_current_scope_and_terms_before_committing_a_queued_sale(self):
 		payload = {
 			"client_voucher_id": "sale-key", "warehouse": "W", "customer": "C", "price_list": "PL",
-			"company": "Company",
+			"company": "Company", "currency": "MMK",
 			"items": [{"item_code": "SKU", "qty": 1, "uom": "Nos"}], "payment_mode": None,
 			"override_rate": False,
+			"displayed_terms": {"rates": ["10"], "amounts": ["10"], "total": "10"},
 		}
 		request = SimpleNamespace(name="request", site="test", cashier="cashier", payload=json.dumps(payload))
 		business_date = datetime(2026, 11, 29)
@@ -265,44 +266,121 @@ class TestSalePosting(unittest.TestCase):
 			status="posting", claim_token="token", idempotency_key="key", cashier="cashier",
 			business_date=business_date,
 		)
-		doc = test_vouchers_unit.FakeSalesInvoice()
-		meta = dict(company="Company", company_currency=None, customer_currency=None,
-		            price_list_currency=None, stock_pairs=())
+		doc = test_vouchers_unit.FakeSalesInvoice(payable_total=10)
+		meta = dict(company="Company", company_currency="MMK", customer_currency=None,
+			price_list_currency="MMK", stock_pairs=())
+		session = SimpleNamespace(user="worker")
 		pending, committed, inserted = {}, {"series": 41}, []
+		commit_batches = []
+		actor_contexts = []
+		transaction_ends = 0
+		fault = None
+		request_locked = False
+		stock_locked = False
+
+		def end_transaction():
+			nonlocal transaction_ends, request_locked, stock_locked
+			transaction_ends += 1
+			pending.clear()
+			request_locked = False
+			stock_locked = False
+
+		def commit():
+			commit_batches.append(pending.copy())
+			committed.update(pending)
+			end_transaction()
+
+		def set_user(user):
+			actor_contexts.append((user, transaction_ends, request_locked, stock_locked))
+			session.user = user
+
+		def invoke_worker():
+			start = len(actor_contexts)
+			preflight = transaction_ends
+			sale_posting.post_next_sale("request")
+			# The worker reinstalls the cashier in the new transaction before locked reads.
+			self.assertEqual(actor_contexts[start:], [
+				("cashier", preflight, False, False),
+				("cashier", preflight + 1, False, False),
+				("worker", transaction_ends, False, False),
+			], "cashier context must be reinstalled after preflight and released after posting")
+
+		def lock_request(name):
+			nonlocal request_locked
+			self.assertEqual(name, request.name)
+			request_locked = True
+			return row
+
+		def lock_stock(_pairs):
+			nonlocal stock_locked
+			self.assertTrue(request_locked)
+			self.assertFalse(stock_locked)
+			stock_locked = True
+			return {"pairs": (), "bins": ()}
+
+		def posting_date():
+			self.assertTrue(stock_locked, "the business date must be resolved after stock locking")
+			current_date = business_date + timedelta(days=1) if fault == "day_changed" else business_date
+			return str(current_date.date())
+
+		def user_enabled(doctype, user, field):
+			self.assertTrue(stock_locked, "cashier status must be resolved after stock locking")
+			self.assertEqual((doctype, user, field, session.user), ("User", "cashier", "enabled", "cashier"))
+			return int(fault != "actor_disabled")
+
+		def has_permission(doctype, *, ptype, throw):
+			self.assertTrue(stock_locked, "posting permissions must be resolved after stock locking")
+			self.assertEqual((doctype, throw, session.user), ("Sales Invoice", True, "cashier"))
+			if fault == "submit_revoked" and ptype == "submit":
+				raise vouchers.frappe.PermissionError("submit revoked after acceptance")
+			return True
 
 		def insert():
+			self.assertTrue(stock_locked)
+			self.assertEqual(session.user, "cashier")
 			pending["series"] = committed["series"] + 1
 			doc.name = inserted_name = f"ACC-SINV-2026-{pending['series']:05d}"
 			pending["invoice"] = inserted_name
 			inserted.append(inserted_name)
+			doc.currency = "USD" if fault == "currency_changed" else "MMK"
+			doc.items = [SimpleNamespace(
+				item_code="SKU", qty=1, uom="Nos", rate=11 if fault == "rate_changed" else 10, amount=10,
+			)]
 
-		record_failure = Mock(return_value=0)
+		def update_request(_row, status, **fields):
+			pending["request"] = {"status": status, **fields}
+
+		record_failure = Mock(wraps=sale_posting._record_failure)
 		reserve = Mock(wraps=invoice_series.counter_series_reservation)
+		bind = Mock(side_effect=lambda key, doctype, name: pending.update(binding=name))
+		update = Mock(side_effect=update_request)
 		doubles = (
 			patch.object(vouchers.frappe, "conf", {invoice_series.FLAG: True}, create=True),
 			patch.object(vouchers.frappe, "local", SimpleNamespace(site="test"), create=True),
-			patch.object(vouchers.frappe, "set_user", create=True),
+			patch.object(vouchers.frappe, "session", session),
+			patch.object(vouchers.frappe, "set_user", side_effect=set_user, create=True),
 			patch.object(vouchers.frappe, "logger", create=True),
+			patch.object(vouchers.frappe, "has_permission", side_effect=has_permission),
 			patch.object(vouchers.frappe.db, "db_type", "mariadb", create=True),
-			patch.object(vouchers.frappe.db, "rollback", side_effect=pending.clear, create=True),
-			patch.object(vouchers.frappe.db, "commit", side_effect=lambda: committed.update(pending), create=True),
+			patch.object(vouchers.frappe.db, "get_value", side_effect=user_enabled),
+			patch.object(vouchers.frappe.db, "rollback", side_effect=end_transaction, create=True),
+			patch.object(vouchers.frappe.db, "commit", side_effect=commit, create=True),
+			# Each scenario begins with a separate, already-durable worker claim.
 			patch.object(sale_posting, "_claim", return_value=(request, "token")),
-			patch.object(sale_posting, "_locked", return_value=row),
+			patch.object(sale_posting, "_locked", side_effect=lock_request),
 			patch.object(sale_posting, "_ready", return_value=False),
 			patch.object(sale_posting, "_binding", return_value=None),
 			patch.object(sale_posting, "_unbound", return_value=True),
 			patch.object(sale_posting, "_record_failure", record_failure),
-			patch.object(sale_posting, "_update"),
+			patch.object(sale_posting, "_update", update),
 			patch.object(sale_posting, "dispatch_pending_sales"),
-			patch.object(sale_posting, "_verify_actor"),
 			patch.object(sale_posting, "get_datetime", side_effect=lambda value: value),
-			patch.object(vouchers, "nowdate", return_value=str(business_date.date())),
-			patch.object(vouchers, "_check_sale_permissions"),
+			patch.object(vouchers, "nowdate", side_effect=posting_date),
 			patch.object(vouchers, "_validate_items"),
 			patch.object(vouchers, "_validate_warehouse", return_value=SimpleNamespace(company="Company")),
 			patch.object(vouchers, "_validate_sale_inputs"),
 			patch.object(vouchers, "_prepare_sale_metadata", return_value=meta),
-			patch.object(vouchers, "lock_stock_coordinates", return_value={"pairs": (), "bins": ()}),
+			patch.object(vouchers, "lock_stock_coordinates", side_effect=lock_stock),
 			patch.object(vouchers, "cache_locked_item_links", return_value=nullcontext()),
 			patch.object(vouchers, "voucher_transaction_read_cache", return_value=nullcontext()),
 			patch.object(vouchers, "proven_empty_future_sle_fastpath", return_value=nullcontext()),
@@ -310,21 +388,50 @@ class TestSalePosting(unittest.TestCase):
 			patch.object(invoice_series, "install_series_dispatchers"),
 			patch.object(vouchers.frappe, "get_doc", return_value=doc),
 			patch.object(doc, "insert", side_effect=insert),
-			patch.object(vouchers, "_bind_reservation"),
-			patch.object(sale_posting, "_validate_terms", side_effect=[sale_posting.PostingFailed("terms_changed"), None]),
+			patch.object(vouchers, "_bind_reservation", bind),
 		)
 		with ExitStack() as stack:
 			for double in doubles:
 				stack.enter_context(double)
-			sale_posting.post_next_sale("request")
-			reserve.assert_not_called()
-			record_failure.assert_called_once_with("request", "token", "terms_changed")
-			self.assertEqual(pending, {})
-			self.assertEqual(committed, {"series": 41})
-			sale_posting.post_next_sale("request")
+			for fault, expected_error, should_insert in (
+				("actor_disabled", "access_denied", False),
+				("submit_revoked", "access_denied", False),
+				("day_changed", "period_closed", False),
+				("currency_changed", "terms_changed", True),
+				("rate_changed", "terms_changed", True),
+			):
+				with self.subTest(fault=fault):
+					previous_inserts = len(inserted)
+					previous_commits = len(commit_batches)
+					record_failure.reset_mock()
+					invoke_worker()
+					record_failure.assert_called_once_with("request", "token", expected_error)
+					failure = {"status": "failed", "error_code": expected_error, "claim_token": None, "claim_until": None}
+					self.assertEqual(commit_batches[previous_commits:], [{"request": failure}])
+					self.assertEqual(len(inserted) - previous_inserts, int(should_insert))
+					self.assertEqual(pending, {})
+					self.assertEqual(committed, {"series": 41, "request": failure})
+					self.assertEqual(session.user, "worker")
+					bind.assert_not_called()
 
-		self.assertEqual(inserted, ["ACC-SINV-2026-00042"] * 2)
-		self.assertEqual(committed, {"series": 42, "invoice": inserted[-1]})
+			fault = None
+			record_failure.reset_mock()
+			update.reset_mock()
+			previous_commits = len(commit_batches)
+			with self.subTest(fault="accepted"):
+				invoke_worker()
+				record_failure.assert_not_called()
+				reserve.assert_not_called()
+				invoice = "ACC-SINV-2026-00042"
+				self.assertEqual(inserted, [invoice] * 3)
+				posted = {"status": "posted", "invoice": invoice, "claim_token": None, "claim_until": None}
+				sale = {"series": 42, "invoice": invoice, "binding": invoice, "request": posted}
+				self.assertEqual(committed, sale)
+				self.assertEqual(commit_batches[previous_commits:], [sale], "invoice and posted request must commit together")
+				self.assertEqual(pending, {})
+				self.assertEqual(session.user, "worker")
+				bind.assert_called_once_with("key", "Sales Invoice", invoice)
+				update.assert_called_once_with(row, "posted", invoice=invoice, claim_token=None, claim_until=None)
 
 	def test_terms_fingerprint_preserves_row_order_and_normalizes_decimal_display(self):
 		sale = {

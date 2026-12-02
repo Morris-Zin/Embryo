@@ -94,8 +94,10 @@ def observe(project):
         snap["digest"]["rows"] = [r for r in snap["digest"]["rows"] if r["SCHEMA_NAME"] == schema]
         return snap
     sql_before = sql_snapshot()
-    if not sql_before["digest"]["supported"]:
+    if sql_before["digest"]["supported"] is not True:
         raise ValueError("no starting statement digest snapshot")
+    if problem := telemetry.digest_integrity_problem((("start", sql_before),), []):
+        raise ValueError(problem)
     collector.observe()
     paths = {k: Path(t["samples"][0]["cgroup_path"]) for k, t in collector.targets.items()}
     groups_start = {k:cgroup_identity(p) for k,p in paths.items()}
@@ -131,7 +133,7 @@ def observe(project):
     raw = {"project": project, "target_scope": list(paths), "targets": collector.targets, "started_at": started,
            "ended_at": ended, "duration_seconds": duration, "measured_duration_seconds": duration,
            "sql": {"enabled": True, "start": sql_before, "end": sql_after}}
-    report = telemetry.build_report(raw)
+    report = telemetry.build_report(raw, require_digest_integrity=True)
     report["cgroup_first_io"] = first_io
     report["kernel"] = {"before": host_start, "after": host_end, "clock_ticks_per_second": os.sysconf("SC_CLK_TCK"),
                         "memory_peak_sampled_bytes": max(*samples, host_end["memory_bytes"]),
@@ -139,4 +141,8 @@ def observe(project):
     report["sql"]["boundary_utc"] = [sql_before["collected_at"], sql_after["collected_at"]]
     # Retain actual digest deltas and boundary counters for an independent calculation.
     report["sql"]["boundary_status"] = [sql_before["status"], sql_after["status"]]
+    report["sql"]["digest_integrity_boundaries"] = [
+        {key: snapshot["digest"].get(key) for key in ("digest_lost_after", "overflow_before", "overflow_after")}
+        for snapshot in (sql_before, sql_after)
+    ]
     print(json.dumps(report, allow_nan=False), flush=True)
