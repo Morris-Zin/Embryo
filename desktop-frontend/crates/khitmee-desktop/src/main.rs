@@ -471,6 +471,48 @@ fn resume_counter_after_submit(app: &AppWindow, state: &mut PilotState) {
     });
 }
 
+fn finish_counter_post(
+    app: &AppWindow,
+    state: &mut PilotState,
+    id: &str,
+    result: khitmee_erp::ErpResult<serde_json::Value>,
+    endpoint: String,
+    token: String,
+) {
+    let voucher = |response: &serde_json::Value| {
+        response["voucher_no"].as_str().filter(|name| !name.is_empty()).map(str::to_owned)
+    };
+    if !state.finish_counter_submission(id, result.as_ref().is_ok_and(|response| voucher(response).is_some())) {
+        return;
+    }
+    app.set_counter_submit_busy(false);
+    refresh_voucher(app, state);
+    resume_counter_after_submit(app, state);
+    let response = match result {
+        Ok(response) => response,
+        Err(error) => {
+            app.set_status_text(khitmee_erp::friendly_message(error.as_ref()).into());
+            return;
+        }
+    };
+    let Some(voucher_no) = voucher(&response) else {
+        app.set_status_text("ERPNext did not confirm a posted voucher.".into());
+        return;
+    };
+    if let Some(payload) = response.get("receipt_payload") {
+        let receipt = PendingCounterPrint { voucher_no, endpoint, token, payload: payload.clone() };
+        state.pending_counter_prints.push_back(receipt.clone());
+        app.set_counter_print_retry(true);
+        if app.get_counter_print_busy() {
+            app.set_status_text(format!("Submitted {} — receipt queued for Retry Print.", receipt.voucher_no).into());
+        } else {
+            start_counter_print(app, state, receipt);
+        }
+    } else {
+        app.set_status_text(format!("Submitted {voucher_no} — receipt payload missing.").into());
+    }
+}
+
 fn refresh_invoice_rows(app: &AppWindow, state: &mut PilotState) {
     let Some(client) = state.erp_client.clone() else { return };
     let filter = state.invoice_filter.clone();
@@ -767,6 +809,8 @@ fn main() -> Result<(), slint::PlatformError> {
         counter_submit_generation: Default::default(),
         counter_print_generation: Default::default(),
         counter_submission: None,
+        pending_sale: None,
+        corrects_sale: None,
         pending_counter_prints: Default::default(),
         invoice_filter: String::new(),
         invoice_limit: 20,
@@ -1448,21 +1492,24 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             app.set_counter_submit_busy(true);
             app.set_status_text("Submitting voucher…".into());
+            if sales_mode {
+                let mut state = state.borrow_mut();
+                let submission = khitmee_erp::counter_sale::SaleSubmission::new(
+                    &client_voucher_id, &warehouse, &customer, &price_list, &items,
+                    (!payment_mode.is_empty()).then_some(payment_mode.as_str()), &print_format,
+                    state.corrects_sale.as_deref(),
+                );
+                frappe_core::sale_posting::start_sale(&app, &mut state, client, submission, (endpoint, token), generation);
+                return;
+            }
             crate::runtime::spawn_erp(
                 app.as_weak(),
                 move || {
-                    let result = if sales_mode {
-                        client.submit_sale(
-                            &client_voucher_id, &warehouse, &customer, &price_list, &items,
-                            (!payment_mode.is_empty()).then_some(payment_mode.as_str()), &print_format,
-                        )
-                    } else {
-                        client.submit_transfer(
-                            &client_voucher_id, &warehouse, &target_warehouse, &transfer_mode,
-                            (!outgoing_stock_entry.trim().is_empty()).then_some(outgoing_stock_entry.trim()),
-                            &items, &print_format,
-                        )
-                    };
+                    let result = client.submit_transfer(
+                        &client_voucher_id, &warehouse, &target_warehouse, &transfer_mode,
+                        (!outgoing_stock_entry.trim().is_empty()).then_some(outgoing_stock_entry.trim()),
+                        &items, &print_format,
+                    );
                     if let (Ok(response), Ok(path)) = (&result, env::var("KHITMEE_NATIVE_OUTCOME")) {
                         write_native_outcome(&path, &client_voucher_id, response);
                     }
@@ -1473,39 +1520,8 @@ fn main() -> Result<(), slint::PlatformError> {
                         let slot = slot.borrow();
                         let Some(state) = slot.as_ref() else { return };
                         let mut state = state.borrow_mut();
-                        if !state.counter_submit_generation.is_current(generation)
-                            || !state.finish_counter_submission(&client_voucher_id, result.as_ref().is_ok_and(|response| {
-                                response["voucher_no"].as_str().is_some_and(|name| !name.is_empty())
-                            }))
-                        {
-                            return;
-                        }
-                        app.set_counter_submit_busy(false);
-                        refresh_voucher(&app, &state);
-                        let response = match result {
-                            Ok(response) => response,
-                            Err(error) => {
-                                resume_counter_after_submit(&app, &mut state);
-                                app.set_status_text(khitmee_erp::friendly_message(error.as_ref()).into());
-                                return;
-                            }
-                        };
-                        resume_counter_after_submit(&app, &mut state);
-                        let Some(voucher_no) = response["voucher_no"].as_str().filter(|name| !name.is_empty()) else {
-                            app.set_status_text("ERPNext did not confirm a posted voucher.".into());
-                            return;
-                        };
-                        if let Some(payload) = response.get("receipt_payload") {
-                            let receipt = PendingCounterPrint { voucher_no: voucher_no.to_owned(), endpoint, token, payload: payload.clone() };
-                            state.pending_counter_prints.push_back(receipt.clone());
-                            app.set_counter_print_retry(true);
-                            if app.get_counter_print_busy() {
-                                app.set_status_text(format!("Submitted {} — receipt queued for Retry Print.", receipt.voucher_no).into());
-                            } else {
-                                start_counter_print(&app, &state, receipt);
-                            }
-                        } else {
-                            app.set_status_text(format!("Submitted {voucher_no} — receipt payload missing.").into());
+                        if state.counter_submit_generation.is_current(generation) {
+                            finish_counter_post(&app, &mut state, &client_voucher_id, result, endpoint, token);
                         }
                     });
                 },

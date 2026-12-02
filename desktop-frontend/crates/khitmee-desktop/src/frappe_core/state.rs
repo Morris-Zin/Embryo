@@ -33,6 +33,8 @@ pub(crate) struct PilotState {
     pub(crate) counter_submit_generation: crate::runtime::RouteGeneration,
     pub(crate) counter_print_generation: crate::runtime::RouteGeneration,
     pub(crate) counter_submission: Option<String>,
+    pub(crate) pending_sale: Option<super::sale_posting::PendingSale>,
+    pub(crate) corrects_sale: Option<String>,
     pub(crate) pending_counter_prints: std::collections::VecDeque<crate::PendingCounterPrint>,
     pub(crate) invoice_filter: String,
     pub(crate) invoice_limit: usize,
@@ -165,6 +167,8 @@ impl PilotState {
 
     pub(crate) fn clear_counter_submission(&mut self) {
         self.counter_submission = None;
+        self.pending_sale = None;
+        self.corrects_sale = None;
     }
 
     pub(crate) fn invoice_detail_is_current(&self, screen: i32) -> bool {

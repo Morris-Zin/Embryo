@@ -1,5 +1,6 @@
 pub mod boot;
 pub mod counter;
+pub(crate) mod sale_posting;
 pub mod form;
 pub mod integration;
 pub mod list;
