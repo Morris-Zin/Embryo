@@ -1652,6 +1652,65 @@ class TestReturnedInvoiceContractFixes(unittest.TestCase):
 			self.assertEqual(generator._iter_stock_linked_returns.call_count, 4)
 
 
+class TestInvoiceExportRoundingReuse(unittest.TestCase):
+	def test_explicit_policy_matches_current_warm_settings_on_each_export_batch(self):
+		settings = AttrDict(rounding_method="")
+		get_settings = unittest.mock.Mock(side_effect=settings.get)
+		frappe_stub = types.SimpleNamespace(
+			conf={"khitmee_export_reuse_rounding_method": True},
+			local=types.SimpleNamespace(system_settings=settings),
+			get_system_settings=get_settings,
+		)
+		with (
+			patch.object(fast_gross_profit, "frappe", frappe_stub),
+			patch.object(export_service, "frappe", frappe_stub),
+			patch.dict(os.environ, {"KHITMEE_PROFIT_EXPORT_TIMING": "0"}),
+			patch.object(fast_gross_profit, "flt") as native_flt,
+		):
+			with export_service._invoice_export_execution({"group_by": "Invoice"}, "test-export"):
+				for method, expected in (
+					("", "Banker's Rounding (legacy)"),
+					(None, "Banker's Rounding (legacy)"),
+					("Banker's Rounding", "Banker's Rounding"),
+					("Commercial Rounding", "Commercial Rounding"),
+					("custom", "custom"),
+				):
+					settings["rounding_method"] = method
+					before = get_settings.call_count
+					round_value = fast_gross_profit._invoice_export_rounder()
+					for amount in (Decimal("-1.25"), "invalid", None):
+						self.assertIs(round_value(amount, 1), native_flt.return_value)
+						native_flt.assert_called_with(amount, 1, rounding_method=expected)
+					self.assertEqual(get_settings.call_count, before + 1)
+			self.assertIs(fast_gross_profit._invoice_export_rounder(), native_flt)
+
+	def test_native_lookup_is_retained_when_disabled_cold_or_unavailable(self):
+		get_settings = unittest.mock.Mock(return_value="Commercial Rounding")
+		frappe_stub = types.SimpleNamespace(
+			conf={}, local=types.SimpleNamespace(), get_system_settings=get_settings,
+		)
+		with (
+			patch.object(fast_gross_profit, "frappe", frappe_stub),
+			patch.object(export_service, "frappe", frappe_stub),
+			patch.dict(os.environ, {"KHITMEE_PROFIT_EXPORT_TIMING": "0"}),
+		):
+			for flag, group in ((False, "Invoice"), ("true", "Invoice"), (True, "Monthly")):
+				frappe_stub.conf["khitmee_export_reuse_rounding_method"] = flag
+				frappe_stub.local.system_settings = {"rounding_method": "Commercial Rounding"}
+				with export_service._invoice_export_execution({"group_by": group}, "test-export"):
+					self.assertIs(fast_gross_profit._invoice_export_rounder(), fast_gross_profit.flt)
+			with fast_gross_profit.invoice_export_preloads(reuse_rounding_method=True):
+				for cold in (None, {}):
+					frappe_stub.local.system_settings = cold
+					self.assertIs(fast_gross_profit._invoice_export_rounder(), fast_gross_profit.flt)
+				get_settings.assert_not_called()
+				frappe_stub.local.system_settings = {"rounding_method": "Commercial Rounding"}
+				get_settings.return_value = False
+				self.assertIs(fast_gross_profit._invoice_export_rounder(), fast_gross_profit.flt)
+				get_settings.side_effect = RuntimeError("unexpected setting lookup failure")
+				self.assertIs(fast_gross_profit._invoice_export_rounder(), fast_gross_profit.flt)
+
+
 class TestPass3ChunkedVoucherSleProcessing(unittest.TestCase):
 	def test_cross_chunk_ordering_tie_matches_all_keys_processing_and_drops_partial_matches(self):
 		voucher_count = 1001

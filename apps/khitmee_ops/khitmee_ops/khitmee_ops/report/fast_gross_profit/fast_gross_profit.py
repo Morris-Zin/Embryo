@@ -10,6 +10,7 @@ import sys
 from collections import OrderedDict
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
+from functools import partial
 from typing import Literal, TypedDict
 
 try:
@@ -1579,12 +1580,29 @@ _EXPORT_RETURN_CACHE_ROWS = 32_768
 
 
 @contextmanager
-def invoice_export_preloads():
-	token = _EXPORT_PRELOADS.set({})
+def invoice_export_preloads(*, reuse_rounding_method=False):
+	token = _EXPORT_PRELOADS.set({"reuse_rounding_method": reuse_rounding_method})
 	try:
 		yield
 	finally:
 		_EXPORT_PRELOADS.reset(token)
+
+
+def _invoice_export_rounder():
+	preloads = _EXPORT_PRELOADS.get()
+	if preloads is None or not preloads["reuse_rounding_method"]:
+		return flt
+	# Frappe reuses this document in the current job. Leave its cold lookup and
+	# exception handling to flt, and read the warm rounding policy per batch.
+	try:
+		if not getattr(frappe.local, "system_settings", None):
+			return flt
+		method = frappe.get_system_settings("rounding_method")
+	except Exception:
+		return flt
+	if method is not None and type(method) is not str:
+		return flt
+	return partial(flt, rounding_method=method or _default_rounding_method())
 
 
 class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
@@ -1634,6 +1652,7 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 		self._restricted_group_keys = set()
 
 		grouped_by_invoice = self.filters.get("group_by") == "Invoice"
+		round_value = _invoice_export_rounder() if grouped_by_invoice else flt
 		grouped_by_month = self.filters.get("group_by") == "Monthly"
 		month_labels = {}
 		track_grouped_amounts = not grouped_by_invoice
@@ -1654,7 +1673,7 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 			if self.skip_row(row):
 				continue
 
-			row.base_amount = flt(row.base_net_amount, self.currency_precision)
+			row.base_amount = round_value(row.base_net_amount, self.currency_precision)
 
 			product_bundles = []
 			if row.update_stock:
@@ -1689,24 +1708,24 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 				row.buying_amount = 0
 				self._remember_valuation_source(row, "missing_detail_zero")
 			elif row.item_code in product_bundles:
-				row.buying_amount = flt(
+				row.buying_amount = round_value(
 					self.get_buying_amount_from_product_bundle(row, product_bundles[row.item_code]),
 					self.currency_precision,
 				)
 			elif row.item_row in self.bundle_deliveries:
-				row.buying_amount = flt(
+				row.buying_amount = round_value(
 					self.get_buying_amount_from_delivered_bundles(row), self.currency_precision
 				)
 			else:
-				row.buying_amount = flt(self.get_buying_amount(row, row.item_code), self.currency_precision)
+				row.buying_amount = round_value(self.get_buying_amount(row, row.item_code), self.currency_precision)
 
 			if flt(row.qty):
 				row.buying_rate = (
-					flt(row.buying_amount / flt(row.qty), self.float_precision)
+					round_value(row.buying_amount / flt(row.qty), self.float_precision)
 					if not row.delivered_by_supplier
 					else None
 				)
-				row.base_rate = flt(row.base_amount / flt(row.qty), self.float_precision)
+				row.base_rate = round_value(row.base_amount / flt(row.qty), self.float_precision)
 			else:
 				if self.is_not_invoice_row(row):
 					row.buying_rate, row.base_rate = 0.0, 0.0
@@ -1721,14 +1740,14 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 				buying_amount += row.buying_amount
 				base_amount += row.base_amount
 
-			row.gross_profit = flt(
+			row.gross_profit = round_value(
 				row.base_amount + abs(row.buying_amount)
 				if row.buying_amount < 0
 				else row.base_amount - row.buying_amount,
 				self.currency_precision,
 			)
 			if row.base_amount:
-				row.gross_profit_percent = flt(
+				row.gross_profit_percent = round_value(
 					(row.gross_profit / abs(row.base_amount)) * 100.0,
 					self.currency_precision,
 				)

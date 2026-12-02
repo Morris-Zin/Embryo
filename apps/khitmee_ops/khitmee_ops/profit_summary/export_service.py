@@ -1074,10 +1074,11 @@ def _invoice_export_execution(filters, export_uuid):
 	if (filters.get("group_by") or "Invoice") != "Invoice":
 		yield None
 		return
+	config = getattr(frappe, "conf", {})
 	timing = _InvoiceExportTiming(frappe.db) if os.environ.get("KHITMEE_PROFIT_EXPORT_TIMING") == "1" else None
 	token = EXPORT_TIMING.set(timing)
 	try:
-		with invoice_export_preloads():
+		with invoice_export_preloads(reuse_rounding_method=config.get("khitmee_export_reuse_rounding_method") is True):
 			yield timing
 	finally:
 		EXPORT_TIMING.reset(token)
