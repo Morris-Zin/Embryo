@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
 
@@ -183,6 +184,57 @@ class QualifyEntryPointTests(unittest.TestCase):
         self.assertLess(block.index("khitmee-ops-guest.yaml"), block.index("khitmee-sale-posting-guest.yaml"))
         self.assertLess(block.index("khitmee-sale-posting-guest.yaml"), block.index("khitmee-write-admission-guest.yaml"))
         self.assertLess(block.index("khitmee-write-admission-guest.yaml"), block.index("compose-observability.yaml"))
+
+    def test_supervisor_shares_posting_cutoff_between_deployment_and_k6(self):
+        import shutil
+
+        bash = shutil.which("bash")
+        if bash is None:
+            self.skipTest("requires bash")
+        source = (ROOT / "qualify_2gb.sh").read_text(encoding="utf-8")
+        block = source[source.index("SEASONAL_STEADY_TARGET_RATE=0"):source.index("export KHITMEE_VOUCHER_WRITE_CAP")]
+        driver = (
+            'set -eu\nRUNTIME_PROFILE="$1"\nSTEADY_RATE="$2"\n'
+            'SEASONAL_BACKGROUND_SALE_MIN_LINES="$3"\nSEASONAL_STEADY_TARGET_RATE=125\n'
+            + block
+            + '''sh -c 'printf "%s %s" "$SEASONAL_STEADY_TARGET_RATE" "$SEASONAL_BACKGROUND_SALE_MIN_LINES"'\n'''
+        )
+        for profile, steady, cutoff, expected in (
+            ("adr0009-control", "", "100", "0 100"),
+            ("adr0009-write-admission", "", "100", "0 100"),
+            ("adr0009-write-admission", "100", "100", "100 0"),
+            ("adr-2gb-guest", "", "", "0 0"),
+            ("adr-2gb-guest", "", "100", None),
+            ("adr0009-control", "", "50", None),
+        ):
+            with self.subTest(profile=profile, steady=steady, cutoff=cutoff):
+                result = subprocess.run(
+                    [bash, "-c", driver, "posting-mode", profile, steady, cutoff],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, 2 if expected is None else 0, result.stderr)
+                if expected is not None:
+                    self.assertEqual(result.stdout, expected)
+        self.assertIn('--background-sale-min-lines "$SEASONAL_BACKGROUND_SALE_MIN_LINES"', source)
+
+    def test_deployer_fails_closed_on_mismatched_background_flag(self):
+        import deploy_candidate
+
+        for cutoff, flag, matches in (
+            (0, 0, True), (100, 1, True), (0, 1, False),
+            (100, 0, False), (100, None, False), (100, True, False),
+        ):
+            with self.subTest(cutoff=cutoff, flag=flag):
+                response = subprocess.CompletedProcess(
+                    [], 0, stdout="POSTING_MODE_EVIDENCE " + json.dumps(flag), stderr="",
+                )
+                with patch.object(deploy_candidate, "run", return_value=response):
+                    if matches:
+                        evidence = deploy_candidate.verify_posting_mode(["docker", "compose"], "bench-site", cutoff)
+                        self.assertEqual(evidence, {"background_sale_min_lines": cutoff, "khitmee_background_sales": flag})
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "background posting flag does not match"):
+                            deploy_candidate.verify_posting_mode(["docker", "compose"], "bench-site", cutoff)
 
     def test_fixture_repin_manifest_and_final_result_evidence(self):
         source = (ROOT / "qualify_2gb.sh").read_text(encoding="utf-8")

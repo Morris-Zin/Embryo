@@ -66,6 +66,9 @@ Options:
   --cgroup-parent PATH                          ADR parent cgroup to attest (default /sys/fs/cgroup/khitmeeperf.slice)
   --environment-attestation PATH                Owner-attested host environment JSON
 
+Set SEASONAL_BACKGROUND_SALE_MIN_LINES=100 for a queued ADR 0009 comparison.
+The default and all --steady-rate runs use synchronous posting.
+
 Owner environment attestation procedure:
   1. Copy perf-suite/seasonal/environment-attestation.example.json outside the repo.
   2. The environment owner fills guest.host_identity and guest.vm_identity from
@@ -137,6 +140,8 @@ if [[ "$ADR0006_LARGE_SALE_AMENDMENT" == 1 && ( -z "$STEADY_RATE" || "$PREFLIGHT
   exit 2
 fi
 export SEASONAL_ADR0006_LARGE_SALE_AMENDMENT="$ADR0006_LARGE_SALE_AMENDMENT"
+SEASONAL_STEADY_TARGET_RATE=0
+SEASONAL_BACKGROUND_SALE_MIN_LINES="${SEASONAL_BACKGROUND_SALE_MIN_LINES:-0}"
 if [[ -n "$STEADY_RATE" ]]; then
   case "$STEADY_RATE" in
     100) SEASONAL_REGULAR_VOUCHERS_PER_MINUTE=88 ;;
@@ -145,10 +150,17 @@ if [[ -n "$STEADY_RATE" ]]; then
   esac
   SEASONAL_PROFILE_VALUE=acceptance
   export SEASONAL_REGULAR_VOUCHERS_PER_MINUTE SEASONAL_BASELINE_DURATION=60m SEASONAL_BASELINE_ONLY=1
-  export SEASONAL_STEADY_TARGET_RATE="$STEADY_RATE"
+  SEASONAL_STEADY_TARGET_RATE="$STEADY_RATE"
+  SEASONAL_BACKGROUND_SALE_MIN_LINES=0
   export SEASONAL_PREAUTHENTICATE_ACTORS=1
   export SEASONAL_EXPORT_TIMEOUT_SECONDS=3500
 fi
+case "$SEASONAL_BACKGROUND_SALE_MIN_LINES" in
+  0) ;;
+  100) [[ "$RUNTIME_PROFILE" == adr0009-* ]] || { echo "queued posting requires an ADR 0009 runtime profile" >&2; exit 2; } ;;
+  *) echo "SEASONAL_BACKGROUND_SALE_MIN_LINES must be 0 or 100" >&2; exit 2 ;;
+esac
+export SEASONAL_STEADY_TARGET_RATE SEASONAL_BACKGROUND_SALE_MIN_LINES
 export KHITMEE_VOUCHER_WRITE_CAP="$WRITE_CAP"
 case "$SEASONAL_PROFILE_VALUE" in smoke|acceptance) ;; *) echo "invalid seasonal profile" >&2; exit 2 ;; esac
 [[ -f "$FIXTURE" ]] || { echo "pinned fixture missing: $FIXTURE" >&2; exit 2; }
@@ -406,6 +418,7 @@ python3 -B "$SCRIPT_DIR/deploy_candidate.py" \
   --artifact-dir "$ARTIFACT_DIR" \
   --site "$SITE_NAME_VALUE" \
   --compose-project "$PROJECT" \
+  --background-sale-min-lines "$SEASONAL_BACKGROUND_SALE_MIN_LINES" \
   "${DEPLOY_COMPOSE_ARGS[@]}" "${DEPLOY_SERVICES[@]}" \
   >"$ARTIFACT_DIR/candidate-deployment.stdout" 2>"$ARTIFACT_DIR/candidate-deployment.stderr" || {
     cat "$ARTIFACT_DIR/candidate-deployment.stderr" >&2
