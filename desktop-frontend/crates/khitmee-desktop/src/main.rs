@@ -5,7 +5,7 @@ use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
 use khitmee_catalog::{CatalogIndex, CatalogItem};
 use khitmee_erp::sysdefaults::SysDefaults;
 use khitmee_erp::{ErpClient, SaleItem};
-use slint::{Model, ModelRc, SharedString, VecModel};
+use slint::{Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::env;
@@ -153,6 +153,52 @@ pub(crate) fn frappe_should_hide_empty_read_only_fields(
 }
 // END GENERIC FRAPPE RENDERER
 
+fn start_counter_boot_loader(
+    app: &AppWindow,
+    state: &Rc<RefCell<PilotState>>,
+    desk: &Rc<RefCell<FullDeskControllers>>,
+) -> Option<Timer> {
+    let config = state.borrow().runtime_config.clone()?;
+    let session_client = desk.borrow().workspace.client().cloned();
+    let (tx, rx) = std::sync::mpsc::channel();
+    crate::runtime::spawn_erp(
+        app.as_weak(),
+        move || fetch_counter_boot_data(&config, session_client),
+        move |_app, result| {
+            let _ = tx.send(result);
+        },
+    );
+
+    let timer = Timer::default();
+    timer.start(
+        TimerMode::Repeated,
+        std::time::Duration::from_millis(30),
+        {
+            let app = app.as_weak();
+            let state = state.clone();
+            move || {
+                while let Ok(result) = rx.try_recv() {
+                    let Some(app) = app.upgrade() else {
+                        return;
+                    };
+                    match result {
+                        Ok(data) => {
+                            let mut state_ref = state.borrow_mut();
+                            apply_counter_boot_data(&app, &mut state_ref, data);
+                        }
+                        Err(error) => {
+                            app.set_status_text(
+                                format!("Counter boot data failed: {error}").into(),
+                            );
+                        }
+                    }
+                }
+            }
+        },
+    );
+    Some(timer)
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let catalog_rows = env::var("KHITMEE_CATALOG_ROWS")
         .ok()
@@ -172,7 +218,11 @@ fn main() -> Result<(), slint::PlatformError> {
     let catalog = CatalogIndex::rebuild(stored_rows);
     let runtime_config = ErpRuntimeConfig::from_env();
     let (warehouses, customers, payment_modes, price_list, print_endpoint, print_token) =
-        load_counter_context(runtime_config.as_ref());
+        if runtime_config.is_some() {
+            empty_counter_context()
+        } else {
+            fallback_counter_context()
+        };
     let warehouse = warehouses
         .first()
         .map(|(_, value)| value.clone())
@@ -190,6 +240,7 @@ fn main() -> Result<(), slint::PlatformError> {
         warehouses,
         customers,
         payment_modes,
+        print_formats: Vec::new(),
         warehouse,
         target_warehouse: String::new(),
         transfer_mode: "direct".into(),
@@ -264,12 +315,7 @@ fn main() -> Result<(), slint::PlatformError> {
     );
     {
         let state_ref = state.borrow();
-        app.set_warehouse_options(label_model(&state_ref.warehouses));
-        app.set_customer_options(label_model(&state_ref.customers));
-        app.set_payment_options(label_model(&state_ref.payment_modes));
-        let mut target_rows = vec![("Choose target warehouse".to_owned(), String::new())];
-        target_rows.extend(state_ref.warehouses.iter().cloned());
-        app.set_target_warehouse_options(label_model(&target_rows));
+        sync_counter_choice_models(&app, &state_ref);
         app.set_transfer_mode_options(label_model(&[
             ("Direct transfer".to_owned(), "direct".to_owned()),
             ("Dispatch to transit".to_owned(), "dispatch".to_owned()),
@@ -1268,6 +1314,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    let _counter_boot_timer = start_counter_boot_loader(&app, &state, &desk);
     app.run()
 }
 

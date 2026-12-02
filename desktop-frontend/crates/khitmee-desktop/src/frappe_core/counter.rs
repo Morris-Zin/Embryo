@@ -1554,13 +1554,29 @@ pub(crate) fn load_live_catalog_scoped(
     );
     let prior_token = store.sync_token(&scope)?;
     let client = ErpClient::login(&config.base_url, &config.username, &config.password)?;
+    sync_live_catalog_with_client(&client, config, warehouse, customer, &store, &prior_token)
+}
+
+#[cfg(feature = "encrypted-catalog")]
+fn sync_live_catalog_with_client(
+    client: &ErpClient,
+    config: &ErpRuntimeConfig,
+    warehouse: &str,
+    customer: Option<&str>,
+    store: &EncryptedStore,
+    prior_token: &str,
+) -> Result<Vec<CatalogItem>, Box<dyn std::error::Error + Send + Sync>> {
+    let scope = format!(
+        "erp:{}:{}:{}:{}:{}",
+        config.base_url, config.username, warehouse, config.price_list, customer.unwrap_or("")
+    );
     let payload = client.sync_catalog(
         warehouse,
         &config.price_list,
         if prior_token.is_empty() {
             None
         } else {
-            Some(prior_token.as_str())
+            Some(prior_token)
         },
         customer,
     )?;
@@ -1624,7 +1640,9 @@ pub(crate) fn load_catalog(
     catalog_rows: usize,
 ) -> Result<Vec<CatalogItem>, Box<dyn std::error::Error + Send + Sync>> {
     if let Some(config) = ErpRuntimeConfig::from_env() {
-        return load_live_catalog(&config);
+        if !config.warehouse.trim().is_empty() {
+            return load_live_catalog(&config);
+        }
     }
     load_fixture_catalog(catalog_rows)
 }
@@ -1669,67 +1687,59 @@ pub(crate) fn choice_rows(
     rows
 }
 
-pub(crate) fn load_counter_context(
-    config: Option<&ErpRuntimeConfig>,
-) -> (
+pub(crate) type CounterContextChoices = (
     Vec<(String, String)>,
     Vec<(String, String)>,
     Vec<(String, String)>,
     String,
     String,
     String,
-) {
-    let fallback_warehouses = vec![("Dist Hub 1".into(), "Dist Hub 1 - KMD".into())];
-    let fallback_customers = vec![
-        ("Choose customer".into(), String::new()),
-        ("Khit Customer 0001".into(), "KM-CUST-0001".into()),
-    ];
-    let fallback_payments = vec![
-        ("No payment / credit".into(), String::new()),
-        ("Cash".into(), "Cash".into()),
-    ];
-    let fallback_price = "Standard Selling".to_owned();
-    let Some(config) = config else {
-        return (
-            fallback_warehouses,
-            fallback_customers,
-            fallback_payments,
-            fallback_price,
-            "http://127.0.0.1:18421/print".into(),
-            String::new(),
-        );
-    };
-    let result =
-        ErpClient::login(&config.base_url, &config.username, &config.password).and_then(|client| {
-            client.post_method(
-                "khitmee_ops.api.search.get_counter_context",
-                &serde_json::json!({"mode":"sales"}),
-            )
-        });
-    let Ok(context) = result else {
-        return (
-            fallback_warehouses,
-            fallback_customers,
-            fallback_payments,
-            fallback_price,
-            "http://127.0.0.1:18421/print".into(),
-            String::new(),
-        );
-    };
-    let warehouses = choice_rows(
-        context
-            .get("warehouses")
-            .unwrap_or(&serde_json::Value::Null),
-        "name",
-        "warehouse_name",
-        None,
-    );
-    let mut customers = choice_rows(
-        context.get("customers").unwrap_or(&serde_json::Value::Null),
-        "name",
-        "customer_name",
-        Some("Choose customer"),
-    );
+);
+
+pub(crate) fn fallback_counter_context() -> CounterContextChoices {
+    (
+        vec![("Dist Hub 1".into(), "Dist Hub 1 - KMD".into())],
+        vec![
+            ("Choose customer".into(), String::new()),
+            ("Khit Customer 0001".into(), "KM-CUST-0001".into()),
+        ],
+        vec![
+            ("No payment / credit".into(), String::new()),
+            ("Cash".into(), "Cash".into()),
+        ],
+        "Standard Selling".into(),
+        "http://127.0.0.1:18421/print".into(),
+        String::new(),
+    )
+}
+
+pub(crate) fn empty_counter_context() -> CounterContextChoices {
+    (
+        Vec::new(),
+        vec![("Choose customer".into(), String::new())],
+        vec![("No payment / credit".into(), String::new())],
+        "Standard Selling".into(),
+        "http://127.0.0.1:18421/print".into(),
+        String::new(),
+    )
+}
+
+#[derive(Clone)]
+pub(crate) struct CounterBootData {
+    pub(crate) client: ErpClient,
+    pub(crate) sysdefaults: SysDefaults,
+    pub(crate) warehouses: Vec<(String, String)>,
+    pub(crate) customers: Vec<(String, String)>,
+    pub(crate) payment_modes: Vec<(String, String)>,
+    pub(crate) print_formats: Vec<String>,
+    pub(crate) default_warehouse: String,
+    pub(crate) price_list: String,
+    pub(crate) print_endpoint: String,
+    pub(crate) print_token: String,
+    pub(crate) catalog_rows: Option<Vec<CatalogItem>>,
+}
+
+pub(crate) fn disambiguate_customer_labels(mut customers: Vec<(String, String)>) -> Vec<(String, String)> {
     let duplicate_names = customers
         .iter()
         .filter(|(_, value)| !value.is_empty())
@@ -1742,7 +1752,43 @@ pub(crate) fn load_counter_context(
             *label = format!("{} ({})", label, value);
         }
     }
-    let payments = choice_rows(
+    customers
+}
+
+pub(crate) fn pos_profile_warehouse(payload: Option<&serde_json::Value>) -> String {
+    payload
+        .and_then(|value| value.as_array())
+        .and_then(|rows| rows.first())
+        .and_then(|row| row.get("warehouse"))
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .to_owned()
+}
+
+pub(crate) struct CounterBootDataParts {
+    pub(crate) warehouses: Vec<(String, String)>,
+    pub(crate) customers: Vec<(String, String)>,
+    pub(crate) payment_modes: Vec<(String, String)>,
+    pub(crate) context_default_warehouse: String,
+    pub(crate) price_list: String,
+    pub(crate) print_endpoint: String,
+    pub(crate) print_token: String,
+}
+
+pub(crate) fn parse_counter_context(context: &serde_json::Value) -> CounterBootDataParts {
+    let warehouses = choice_rows(
+        context.get("warehouses").unwrap_or(&serde_json::Value::Null),
+        "name",
+        "warehouse_name",
+        None,
+    );
+    let customers = disambiguate_customer_labels(choice_rows(
+        context.get("customers").unwrap_or(&serde_json::Value::Null),
+        "name",
+        "customer_name",
+        Some("Choose customer"),
+    ));
+    let payment_modes = choice_rows(
         context
             .get("modes_of_payment")
             .unwrap_or(&serde_json::Value::Null),
@@ -1750,38 +1796,194 @@ pub(crate) fn load_counter_context(
         "name",
         Some("No payment / credit"),
     );
-    let price_list = context
-        .get("default_price_list")
-        .and_then(|value| value.as_str())
-        .unwrap_or("Standard Selling")
-        .to_owned();
-    (
-        if warehouses.is_empty() {
-            fallback_warehouses
-        } else {
-            warehouses
-        },
-        if customers.len() > 1 {
-            customers
-        } else {
-            fallback_customers
-        },
-        if payments.len() > 1 {
-            payments
-        } else {
-            fallback_payments
-        },
-        price_list,
-        context
+    CounterBootDataParts {
+        warehouses,
+        customers,
+        payment_modes,
+        context_default_warehouse: context
+            .get("default_warehouse")
+            .and_then(|value| value.as_str())
+            .unwrap_or("")
+            .to_owned(),
+        price_list: context
+            .get("default_price_list")
+            .and_then(|value| value.as_str())
+            .unwrap_or("Standard Selling")
+            .to_owned(),
+        print_endpoint: context
             .get("print_endpoint")
             .and_then(|value| value.as_str())
             .unwrap_or("http://127.0.0.1:18421/print")
             .to_owned(),
-        context
+        print_token: context
             .get("print_token")
             .and_then(|value| value.as_str())
             .unwrap_or("")
             .to_owned(),
-    )
+    }
 }
 
+pub(crate) fn fetch_counter_boot_data(
+    config: &ErpRuntimeConfig,
+    session_client: Option<ErpClient>,
+) -> Result<CounterBootData, String> {
+    let client = match session_client {
+        Some(client) => client,
+        None => ErpClient::login(&config.base_url, &config.username, &config.password)
+            .map_err(|error| error.to_string())?,
+    };
+    let context = client
+        .post_method(
+            "khitmee_ops.api.search.get_counter_context",
+            &serde_json::json!({"mode":"sales"}),
+        )
+        .map_err(|error| error.to_string())?;
+    let pos_profile_payload = client
+        .post_method(
+            "frappe.client.get_list",
+            &serde_json::json!({
+                "doctype": "POS Profile",
+                "fields": ["name", "warehouse"],
+                "limit_page_length": 1,
+                "order_by": "modified desc"
+            }),
+        )
+        .ok();
+    let parts = parse_counter_context(&context);
+    let default_warehouse = choose_default_warehouse(
+        &config.warehouse,
+        &pos_profile_warehouse(pos_profile_payload.as_ref()),
+        &parts.context_default_warehouse,
+        &parts.warehouses,
+    );
+    let print_formats = client
+        .list_print_formats("Sales Invoice")
+        .map(|formats| formats.into_iter().map(|format| format.name).collect())
+        .unwrap_or_else(|_| vec!["Standard".into()]);
+    let sysdefaults = client.system_defaults();
+
+    #[cfg(feature = "encrypted-catalog")]
+    let catalog_rows = if default_warehouse.trim().is_empty() {
+        None
+    } else {
+        let data_dir = env::var("KHITMEE_NATIVE_DATA_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| env::temp_dir().join("khitmee-native-pilot"));
+        let key_path = data_dir.join("catalog.key");
+        let db_path = data_dir.join("catalog-live.sqlite");
+        load_or_create_key(&key_path)
+            .and_then(|key| EncryptedStore::open(&db_path, &hex_key(&key)))
+            .ok()
+            .and_then(|store| {
+                let scope = format!(
+                    "erp:{}:{}:{}:{}:",
+                    config.base_url, config.username, default_warehouse, config.price_list
+                );
+                let prior_token = store.sync_token(&scope).unwrap_or_default();
+                sync_live_catalog_with_client(
+                    &client,
+                    config,
+                    &default_warehouse,
+                    None,
+                    &store,
+                    &prior_token,
+                )
+                .ok()
+            })
+    };
+    #[cfg(not(feature = "encrypted-catalog"))]
+    let catalog_rows = None;
+
+    Ok(CounterBootData {
+        client,
+        sysdefaults,
+        warehouses: parts.warehouses,
+        customers: parts.customers,
+        payment_modes: parts.payment_modes,
+        print_formats,
+        default_warehouse,
+        price_list: parts.price_list,
+        print_endpoint: parts.print_endpoint,
+        print_token: parts.print_token,
+        catalog_rows,
+    })
+}
+
+pub(crate) fn sync_counter_choice_models(app: &AppWindow, state: &PilotState) {
+    app.set_warehouse_options(label_model(&state.warehouses));
+    app.set_customer_options(label_model(&state.customers));
+    app.set_payment_options(label_model(&state.payment_modes));
+    let mut target_rows = vec![("Choose target warehouse".to_owned(), String::new())];
+    target_rows.extend(state.warehouses.iter().cloned());
+    app.set_target_warehouse_options(label_model(&target_rows));
+}
+
+pub(crate) fn apply_counter_boot_data(app: &AppWindow, state: &mut PilotState, data: CounterBootData) {
+    state.erp_client = Some(data.client);
+    state.sysdefaults = data.sysdefaults;
+    crate::format::set_site_sysdefaults(state.sysdefaults.clone());
+    state.warehouses = data.warehouses;
+    state.customers = data.customers;
+    state.payment_modes = data.payment_modes;
+    state.print_formats = data.print_formats;
+    state.price_list = data.price_list;
+    state.print_endpoint = data.print_endpoint;
+    state.print_token = data.print_token;
+    state.warehouse = data.default_warehouse;
+    if let Some(rows) = data.catalog_rows {
+        state.by_code = rows
+            .iter()
+            .map(|row| (row.item_code.clone(), row.clone()))
+            .collect();
+        state.catalog_size = rows.len();
+        state.catalog = CatalogIndex::rebuild(rows);
+    }
+    sync_counter_choice_models(app, state);
+    if state.warehouse.is_empty() {
+        app.set_status_text("Counter data loaded, but no accessible warehouse was found.".into());
+    } else {
+        app.set_status_text("Counter data loaded.".into());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_counter_context, pos_profile_warehouse};
+    use serde_json::json;
+
+    #[test]
+    fn counter_context_preserves_live_rows_and_defaults() {
+        let parts = parse_counter_context(&json!({
+            "warehouses": [{"name":"Shop - KMD","warehouse_name":"Shop"}],
+            "customers": [{"name":"KM-CUST-0001","customer_name":"Khit Customer 0001"}],
+            "modes_of_payment": [{"name":"Cash"}],
+            "default_warehouse": "Shop - KMD",
+            "default_price_list": "Standard Selling",
+            "print_endpoint": "http://printer/print",
+            "print_token": "token"
+        }));
+        assert_eq!(parts.warehouses, vec![("Shop".to_owned(), "Shop - KMD".to_owned())]);
+        assert_eq!(parts.customers.len(), 2);
+        assert_eq!(parts.payment_modes.len(), 2);
+        assert_eq!(parts.context_default_warehouse, "Shop - KMD");
+    }
+
+    #[test]
+    fn counter_context_tolerates_missing_sections() {
+        let parts = parse_counter_context(&json!({}));
+        assert!(parts.warehouses.is_empty());
+        assert_eq!(parts.customers.len(), 1);
+        assert_eq!(parts.payment_modes.len(), 1);
+        assert_eq!(parts.price_list, "Standard Selling");
+    }
+
+    #[test]
+    fn pos_profile_warehouse_reads_first_row() {
+        assert_eq!(
+            pos_profile_warehouse(Some(&json!([{"warehouse":"Shop - KMD"}]))),
+            "Shop - KMD"
+        );
+        assert_eq!(pos_profile_warehouse(Some(&json!([]))), "");
+        assert_eq!(pos_profile_warehouse(None), "");
+    }
+}
