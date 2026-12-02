@@ -120,7 +120,16 @@
 
 		// The grid tracks reproduce Chromium's fixed table rounding.
 		if (window.navigator?.userAgentData?.brands?.some(({ brand }) => brand === "Chromium")) {
-			els.linesBody.closest(".lines-table")?.classList.add("has-chromium-grid");
+			const table = els.linesBody.closest(".lines-table");
+			if (table) {
+				function updateLayout() {
+					const probe = window.getComputedStyle(table, "::before");
+					const matchesGridRounding = probe.borderInlineStartWidth === "1px" && probe.borderInlineEndWidth === "1px";
+					table.classList.toggle("has-chromium-grid", matchesGridRounding);
+				}
+				updateLayout();
+				window.addEventListener("resize", updateLayout);
+			}
 		}
 
 		const state = {
