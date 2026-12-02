@@ -1293,6 +1293,9 @@ def run_profit_csv_export(export_log_name):
 					_surface_fenced_completion(export_log_name)
 					frappe.db.commit()
 					return
+				# Closing the read view or waiting for this lock can outlast liveness.
+				if heartbeat is not None:
+					heartbeat.raise_if_failed()
 				if export_scope is not None:
 					os.replace(scope_tmp, scope_path)
 					renamed_paths.append(scope_path)

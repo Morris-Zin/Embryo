@@ -1272,6 +1272,42 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 		self.assertIn(export_service.FENCED_COMPLETION_DIAGNOSTIC, doc["error"])
 		self.assertFalse(any(os.path.exists(path) for path in export_service.get_export_paths(doc["export_uuid"])))
 
+	def test_heartbeat_failure_while_waiting_for_publication_lock_stops_renames(self):
+		doc = self.make_log(status="Queued", artifact_published=0)
+		self.restricted.return_value = True
+		heartbeat = self.start_heartbeat.return_value = Mock()
+		failure = export_service.ProfitExportHeartbeatError(export_service.EXPORT_HEARTBEAT_FAILURE_REASON)
+
+		def write(filters, path, **kwargs):
+			Path(path).write_bytes(b"Invoice\nSI-1\n")
+			kwargs["export_scope"].include(["SI-1"])
+			return 1
+
+		original_sql = self.fake.db.sql
+
+		def sql(query, *args, **kwargs):
+			result = original_sql(query, *args, **kwargs)
+			if "FOR UPDATE" in query and self.fake.db.commit_count == 2:
+				self.assertEqual(doc["status"], "Running")
+				heartbeat.raise_if_failed.side_effect = failure
+			return result
+
+		with patch.object(export_service, "write_profit_csv", side_effect=write), patch.object(
+			self.fake.db, "sql", side_effect=sql
+		), patch.object(export_service.os, "replace") as replace, self.assertRaises(
+			export_service.ProfitExportHeartbeatError
+		):
+			export_service.run_profit_csv_export(doc["name"])
+
+		replace.assert_not_called()
+		self.assertEqual(heartbeat.raise_if_failed.call_count, 2)
+		heartbeat.close.assert_called_once_with()
+		self.assertEqual(doc["status"], "Failed")
+		self.assertEqual(doc["artifact_published"], 0)
+		export_uuid = doc["export_uuid"]
+		paths = (*export_service.get_export_paths(export_uuid), *export_service._export_scope_paths(export_uuid))
+		self.assertFalse(any(os.path.exists(path) for path in paths))
+
 	def test_lost_completion_commit_reply_preserves_completed_artifact(self):
 		doc = self.make_log(status="Queued", artifact_published=0)
 		self.restricted.return_value = True
@@ -1300,6 +1336,39 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 		scope_tmp, scope_path = export_service._export_scope_paths(doc["export_uuid"])
 		self.assertFalse(os.path.exists(temporary_path))
 		self.assertFalse(os.path.exists(scope_tmp))
+		self.assertEqual(Path(final_path).read_bytes(), content)
+		self.assertTrue(Path(scope_path).is_file())
+
+	def test_lost_commit_reply_and_disconnected_rollback_preserve_renamed_files(self):
+		doc = self.make_log(status="Queued", artifact_published=0)
+		self.restricted.return_value = True
+		content = b"Invoice\nSI-1\n"
+
+		def write(filters, path, **kwargs):
+			Path(path).write_bytes(content)
+			kwargs["export_scope"].include(["SI-1"])
+			return 1
+
+		original_commit = self.fake.db.commit
+
+		def commit():
+			original_commit()
+			if doc["status"] == "Completed":
+				raise OSError("lost commit acknowledgement")
+
+		with patch.object(export_service, "write_profit_csv", side_effect=write), patch.object(
+			self.fake.db, "commit", side_effect=commit
+		), patch.object(self.fake.db, "rollback", side_effect=OSError("connection lost")) as rollback, patch.object(
+			export_service, "_mark_export_failed"
+		) as mark_failed, self.assertRaises(OSError):
+			export_service.run_profit_csv_export(doc["name"])
+
+		rollback.assert_called_once_with()
+		mark_failed.assert_not_called()
+		self.assertEqual(doc["status"], "Completed")
+		self.assertEqual(doc["artifact_published"], 1)
+		_, final_path = export_service.get_export_paths(doc["export_uuid"])
+		_, scope_path = export_service._export_scope_paths(doc["export_uuid"])
 		self.assertEqual(Path(final_path).read_bytes(), content)
 		self.assertTrue(Path(scope_path).is_file())
 
