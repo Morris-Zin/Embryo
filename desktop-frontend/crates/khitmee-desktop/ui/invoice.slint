@@ -356,6 +356,7 @@ component DetailItemRow inherits Rectangle {
 export component InvoiceDetailScreen inherits Rectangle {
     in property <string> detail-title: "Sales Invoice";
     in property <string> detail-name: "";
+    in property <bool> detail-ready: false;
     in property <string> detail-customer-title: "";
     in property <string> detail-status: "";
     in property <[DetailField]> detail-fields: [];
@@ -440,7 +441,7 @@ export component InvoiceDetailScreen inherits Rectangle {
             width: 82px;
             text: "Cancel";
             variant: "secondary";
-            visible: root.detail-name != "" && root.detail-status != "Draft" && root.detail-status != "Cancelled";
+            visible: root.detail-ready && root.detail-status != "Draft" && root.detail-status != "Cancelled";
             clicked => { root.detail-cancel(); }
         }
         Button {
@@ -449,7 +450,7 @@ export component InvoiceDetailScreen inherits Rectangle {
             width: 74px;
             text: "Save";
             variant: "primary";
-            visible: root.detail-status == "Draft" && root.detail-dirty;
+            visible: root.detail-ready && root.detail-status == "Draft" && root.detail-dirty;
             clicked => { root.detail-save(); }
         }
         Button {
@@ -458,7 +459,7 @@ export component InvoiceDetailScreen inherits Rectangle {
             width: 76px;
             text: "Submit";
             variant: "primary";
-            visible: root.detail-status == "Draft" && !root.detail-dirty;
+            visible: root.detail-ready && root.detail-status == "Draft" && !root.detail-dirty;
             clicked => { root.detail-submit(); }
         }
     }
@@ -473,7 +474,7 @@ export component InvoiceDetailScreen inherits Rectangle {
         description: root.detail-error-text;
     }
 
-    if root.detail-error-text == "": Flickable {
+    if root.detail-ready && root.detail-error-text == "": Flickable {
         x: Theme.spacing-4;
         y: 76px;
         width: parent.width - Theme.spacing-6;

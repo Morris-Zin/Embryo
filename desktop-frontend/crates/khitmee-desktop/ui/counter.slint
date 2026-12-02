@@ -368,6 +368,7 @@ export component CounterScreen inherits FocusScope {
     in property <bool> submit-busy: false;
     in property <bool> pricing-ready: false;
     in property <bool> print-retry: false;
+    in property <bool> print-busy: false;
     // A quantity typed into a line but not yet applied.
     property <string> pending-quantity-code: "";
     property <string> pending-quantity: "";
@@ -419,7 +420,6 @@ export component CounterScreen inherits FocusScope {
         if (index >= 0 && index < root.customer-options.length) {
             root.customer-query = root.customer-options[index];
             root.customer-selected(root.customer-query);
-            root.customer-filter-edited("");
         }
         root.customer-open = false;
         root.customer-list-hovered = false;
@@ -586,6 +586,7 @@ export component CounterScreen inherits FocusScope {
                 y: root.field-y(0) + 20px;
                 width: root.field-width;
                 model: root.warehouse-options;
+                enabled: !root.submit-busy;
                 placeholder-text: "Loading warehouses…";
                 accessible-name: root.sales-mode ? "Shop warehouse" : "Source warehouse";
                 selected-index <=> root.warehouse-index;
@@ -628,6 +629,7 @@ export component CounterScreen inherits FocusScope {
                 y: root.field-y(2) + 20px;
                 width: root.field-width;
                 model: root.payment-options;
+                enabled: !root.submit-busy;
                 placeholder-text: "No payment / credit";
                 accessible-name: "Payment mode";
                 selected-index <=> root.payment-index;
@@ -640,6 +642,7 @@ export component CounterScreen inherits FocusScope {
                 y: root.field-y(1) + 20px;
                 width: root.field-width;
                 model: root.target-warehouse-options;
+                enabled: !root.submit-busy;
                 placeholder-text: "Choose target warehouse";
                 accessible-name: "Target warehouse";
                 selected-index <=> root.target-warehouse-index;
@@ -651,6 +654,7 @@ export component CounterScreen inherits FocusScope {
                 y: root.field-y(2) + 20px;
                 width: root.field-width;
                 model: root.transfer-mode-options;
+                enabled: !root.submit-busy;
                 placeholder-text: "Direct transfer";
                 accessible-name: "Transfer mode";
                 selected-index <=> root.transfer-mode-index;
@@ -662,7 +666,7 @@ export component CounterScreen inherits FocusScope {
                 y: root.field-y(3) + 20px;
                 width: root.field-width;
                 // Index 2 is "Receive from transit", the only mode that takes a reference.
-                enabled: root.transfer-mode-index == 2;
+                enabled: !root.submit-busy && root.transfer-mode-index == 2;
                 text <=> root.outgoing-stock-entry;
                 placeholder-text: "Required in receive mode";
                 accessible-name: "Outgoing stock entry";
@@ -962,7 +966,7 @@ export component CounterScreen inherits FocusScope {
             height: submit.height;
             text: "Retry Print";
             visible: root.print-retry;
-            enabled: !root.submit-busy;
+            enabled: !root.submit-busy && !root.print-busy;
             clicked => { root.retry-print-clicked(); }
         }
     }

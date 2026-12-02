@@ -439,25 +439,21 @@ pub(crate) fn invoice_model(rows: &[InvoiceSeed], filter: &str, defaults: &SysDe
 }
 
 pub(crate) fn add_item_to_draft(state: &mut PilotState, item: CatalogItem) {
-    if let Some(existing) = state
-        .lines
+    let Some(lines) = state.counter_lines_mut() else { return };
+    if let Some(existing) = lines
         .iter_mut()
         .find(|line| line.item.item_code == item.item_code)
     {
         existing.qty += 1.0;
     } else {
-        state.lines.push(LineState { item, qty: 1.0 });
+        lines.push(LineState { item, qty: 1.0 });
     }
 }
 
 pub(crate) fn refresh_voucher(app: &AppWindow, state: &PilotState) {
     app.set_voucher_lines(voucher_model(&state.lines, app.get_current_screen() != 1));
-    let total_qty: f64 = state.lines.iter().map(|line| line.qty).sum();
-    let subtotal: f64 = state
-        .lines
-        .iter()
-        .map(|line| line.qty * line.item.rate)
-        .sum();
+    sync_counter_submit_ready(app, state);
+    let (total_qty, subtotal) = state.counter_totals();
     let defaults = crate::format::site_sysdefaults();
     let total_qty_text = grouped_qty(total_qty, &defaults);
     let subtotal_text = if app.get_current_screen() == 1 {
@@ -469,6 +465,11 @@ pub(crate) fn refresh_voucher(app: &AppWindow, state: &PilotState) {
     app.set_subtotal_width(tabular_bold_width_px(&subtotal_text));
     app.set_total_qty_text(total_qty_text.into());
     app.set_subtotal_text(subtotal_text.into());
+}
+
+pub(crate) fn sync_counter_submit_ready(app: &AppWindow, state: &PilotState) {
+    app.set_counter_pricing_ready(counter_mode(app.get_current_screen())
+        .is_some_and(|mode| state.counter_can_submit(mode)));
 }
 
 pub(crate) fn parse_invoice_rows(payload: &serde_json::Value) -> Vec<InvoiceSeed> {
@@ -1697,10 +1698,13 @@ fn sync_live_catalog_with_client(
     store.rows(&scope)
 }
 
-#[cfg(feature = "encrypted-catalog")]
 pub(crate) fn apply_context_catalog(state: &mut PilotState, rows: Vec<CatalogItem>) {
+    if state.counter_submission_pending() {
+        return;
+    }
     state.by_code = rows
         .iter()
+        .filter(|row| !row.deleted)
         .map(|row| (row.item_code.clone(), row.clone()))
         .collect();
     state.catalog_size = rows.len();
@@ -1799,7 +1803,7 @@ pub(crate) struct CounterBootData {
     pub(crate) warehouses: Vec<(String, String)>,
     pub(crate) customers: Vec<(String, String)>,
     pub(crate) payment_modes: Vec<(String, String)>,
-    pub(crate) default_warehouse: String,
+    pub(crate) warehouse: String,
     pub(crate) price_list: String,
     pub(crate) print_endpoint: String,
     pub(crate) print_token: String,
@@ -1894,6 +1898,7 @@ pub(crate) fn fetch_counter_boot_data(
     config: &ErpRuntimeConfig,
     client: ErpClient,
     mode: &str,
+    selected_warehouse: &str,
     customer: &str,
 ) -> Result<CounterBootData, String> {
     let context = khitmee_erp::views::retry_when_busy(|| {
@@ -1914,7 +1919,8 @@ pub(crate) fn fetch_counter_boot_data(
         )
     }).ok();
     let parts = parse_counter_context(&context);
-    let default_warehouse = choose_default_warehouse(
+    let warehouse = counter_warehouse_for_boot(
+        selected_warehouse,
         &config.warehouse,
         &pos_profile_warehouse(pos_profile_payload.as_ref()),
         &parts.context_default_warehouse,
@@ -1924,13 +1930,15 @@ pub(crate) fn fetch_counter_boot_data(
         .map_err(|error| error_summary(&error.to_string()))?;
 
     #[cfg(feature = "encrypted-catalog")]
-    let catalog = if default_warehouse.trim().is_empty() {
+    let catalog = if warehouse.is_empty() {
         Err("no accessible warehouse".to_owned())
     } else {
-        let customer = (mode == "sales" && default_warehouse == config.warehouse && !customer.is_empty())
+        let customer = (mode == "sales" && warehouse == selected_warehouse && !customer.is_empty())
             .then_some(customer);
+        let mut config = config.clone();
+        config.price_list.clone_from(&parts.price_list);
         khitmee_erp::views::retry_when_busy(|| {
-            load_live_catalog_scoped(&client, config, &default_warehouse, customer)
+            load_live_catalog_scoped(&client, &config, &warehouse, customer)
         }).map_err(|error| error_summary(&error.to_string()))
     };
     #[cfg(not(feature = "encrypted-catalog"))]
@@ -1942,12 +1950,30 @@ pub(crate) fn fetch_counter_boot_data(
         warehouses: parts.warehouses,
         customers: parts.customers,
         payment_modes: parts.payment_modes,
-        default_warehouse,
+        warehouse,
         price_list: parts.price_list,
         print_endpoint: parts.print_endpoint,
         print_token: parts.print_token,
         catalog,
     })
+}
+
+fn counter_warehouse_for_boot(
+    selected: &str,
+    configured: &str,
+    pos_profile: &str,
+    user_default: &str,
+    warehouses: &[(String, String)],
+) -> String {
+    if !selected.is_empty() && warehouse_choice_index(warehouses, selected).is_some() {
+        selected.to_owned()
+    } else {
+        choose_default_warehouse(configured, pos_profile, user_default, warehouses)
+    }
+}
+
+fn warehouse_choice_index(warehouses: &[(String, String)], warehouse: &str) -> Option<usize> {
+    warehouses.iter().position(|(_, value)| value == warehouse)
 }
 
 pub(crate) fn filter_customer_rows(rows: &[(String, String)], filter: &str) -> Vec<(String, String)> {
@@ -1979,7 +2005,11 @@ pub(crate) fn sync_counter_choice_models(app: &AppWindow, state: &PilotState) {
     app.set_target_warehouse_options(label_model(&target_rows));
 }
 
-pub(crate) fn apply_counter_boot_data(app: &AppWindow, state: &mut PilotState, data: CounterBootData) {
+pub(crate) fn apply_counter_boot_data(
+    app: &AppWindow,
+    state: &mut PilotState,
+    data: CounterBootData,
+) -> Option<String> {
     state.erp_client = Some(data.client);
     state.sysdefaults = data.sysdefaults;
     crate::format::set_site_sysdefaults(state.sysdefaults.clone());
@@ -1989,52 +2019,144 @@ pub(crate) fn apply_counter_boot_data(app: &AppWindow, state: &mut PilotState, d
     state.price_list = data.price_list;
     state.print_endpoint = data.print_endpoint;
     state.print_token = data.print_token;
-    state.warehouse = data.default_warehouse;
-    if !state.warehouse.is_empty() {
-        if let Some(position) = state.warehouses.iter().position(|(_, value)| value == &state.warehouse) {
-            let selected = state.warehouses.remove(position);
-            state.warehouses.insert(0, selected);
-        }
-    }
+    state.warehouse = data.warehouse;
     let (rows, catalog_error) = match data.catalog {
         Ok(rows) => (rows, None),
         Err(error) => (Vec::new(), Some(error)),
     };
-    state.by_code = rows
-        .iter()
-        .map(|row| (row.item_code.clone(), row.clone()))
-        .collect();
-    state.catalog_size = rows.len();
-    state.catalog = CatalogIndex::rebuild(rows);
+    apply_context_catalog(state, rows);
     sync_counter_choice_models(app, state);
-    app.set_counter_warehouse_index(0);
-    let target = state.warehouses.iter()
-        .position(|(_, value)| value == &state.target_warehouse);
+    let source = warehouse_choice_index(&state.warehouses, &state.warehouse);
+    app.set_counter_warehouse_index(source.map_or(0, |index| index as i32));
+    let target = warehouse_choice_index(&state.warehouses, &state.target_warehouse);
     if target.is_none() {
         state.target_warehouse.clear();
     }
     app.set_counter_target_index(target.map_or(0, |index| index as i32 + 1));
+    let payment = state.payment_modes.iter().position(|(_, value)| value == &state.payment_mode);
+    if payment.is_none() {
+        state.payment_mode.clear();
+    }
+    app.set_counter_payment_index(payment.map_or(0, |index| index as i32));
     app.set_search_results(search_model(&state.catalog, ""));
     // Totals drawn before boot had no site currency yet.
     refresh_voucher(app, state);
-    let status = if state.warehouse.is_empty() {
-        "Counter data loaded, but no accessible warehouse was found.".to_owned()
-    } else if let Some(error) = catalog_error {
-        format!("Item catalog unavailable: {error}")
-    } else {
-        "Ready. Scan a barcode or press F2 to search.".to_owned()
-    };
-    app.set_status_text(status.into());
+    catalog_error
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        filter_customer_rows, fixture_invoice_detail_doc, fixture_invoices, grouped_qty,
-        invoice_error_text, money_text, parse_counter_context, pos_profile_warehouse,
+        add_item_to_draft, apply_context_catalog, counter_warehouse_for_boot, filter_customer_rows,
+        fixture_invoice_detail_doc, fixture_invoices, grouped_qty, invoice_error_text, money_text,
+        parse_counter_context, pos_profile_warehouse, warehouse_choice_index,
     };
+    use crate::PilotState;
+    use khitmee_catalog::CatalogItem;
     use khitmee_erp::sysdefaults::SysDefaults;
     use serde_json::json;
+
+    fn priced_item(rate: f64) -> CatalogItem {
+        serde_json::from_value(json!({"item_code": "ITEM-1", "rate": rate})).unwrap()
+    }
+
+    fn sale_with_priced_line() -> PilotState {
+        let mut state = PilotState {
+            warehouse: "Shop - KMD".into(),
+            customer: "Customer A".into(),
+            price_list: "Standard Selling".into(),
+            counter_draft_mode: Some("sales"),
+            counter_boot_mode: Some("sales"),
+            client_voucher_id: "original-voucher".into(),
+            ..PilotState::default()
+        };
+        apply_context_catalog(&mut state, vec![priced_item(12.50)]);
+        add_item_to_draft(&mut state, priced_item(12.50));
+        state
+    }
+
+    #[test]
+    fn submitting_draft_keeps_lines_and_totals_stable_until_erp_replies() {
+        let mut state = sale_with_priced_line();
+        let id = state.start_counter_submission("sales").unwrap();
+        assert!(state.counter_lines_mut().is_none());
+        assert!(!state.switch_counter_mode("transfer"));
+        add_item_to_draft(&mut state, priced_item(12.50));
+        apply_context_catalog(&mut state, vec![priced_item(25.00)]);
+        assert_eq!(state.counter_totals(), (1.0, 12.50));
+        assert!(state.start_counter_submission("sales").is_none());
+        assert!(!state.finish_counter_submission("stale-reply", true));
+        assert!(state.finish_counter_submission(&id, false));
+        assert_eq!(state.start_counter_submission("sales").as_deref(), Some(id.as_str()));
+    }
+
+    #[test]
+    fn posted_voucher_can_never_be_reopened_by_a_late_completion() {
+        let mut state = sale_with_priced_line();
+        let posted = state.start_counter_submission("sales").unwrap();
+        assert!(state.finish_counter_submission(&posted, true));
+        assert_eq!(state.counter_totals(), (0.0, 0.0));
+        assert!(state.start_counter_submission("sales").is_none());
+        add_item_to_draft(&mut state, priced_item(12.50));
+        let next = state.start_counter_submission("sales").unwrap();
+        assert_ne!(next, posted);
+        assert!(!state.finish_counter_submission(&posted, true));
+        assert_eq!(state.counter_totals(), (1.0, 12.50));
+    }
+
+    #[test]
+    fn selected_warehouse_survives_route_changes_and_reordered_boot_choices() {
+        let mut state = sale_with_priced_line();
+        let warehouses = vec![
+            ("Default".into(), "Default - KMD".into()),
+            ("Shop".into(), "Shop - KMD".into()),
+        ];
+        for mode in ["transfer", "sales"] {
+            assert!(state.switch_counter_mode(mode));
+            let from_boot = counter_warehouse_for_boot(
+                &state.warehouse, "Default - KMD", "Default - KMD", "Default - KMD", &warehouses,
+            );
+            assert_eq!(from_boot, "Shop - KMD");
+            assert_eq!(warehouse_choice_index(&warehouses, &from_boot), Some(1));
+            state.warehouse = from_boot;
+        }
+    }
+
+    #[test]
+    fn catalog_refresh_reprices_draft_and_keeps_submission_closed_until_complete() {
+        let mut state = sale_with_priced_line();
+        state.counter_boot_pending = Some("sales");
+        assert!(!state.counter_can_submit("sales"));
+        apply_context_catalog(&mut state, vec![priced_item(17.25)]);
+        state.counter_boot_pending = None;
+        assert_eq!(state.counter_totals(), (1.0, 17.25));
+        assert!(state.counter_can_submit("sales"));
+        apply_context_catalog(&mut state, Vec::new());
+        assert!(!state.counter_can_submit("sales"));
+    }
+
+    #[test]
+    fn invoice_b_load_blocks_edits_and_cancel_on_invoice_a() {
+        let mut state = PilotState {
+            invoice_detail_name: "INV-A".into(),
+            invoice_detail_doc: Some(json!({"name": "INV-A", "docstatus": 0})),
+            ..PilotState::default()
+        };
+        let a = state.invoice_generation.current();
+        assert!(state.invoice_detail_can_edit(3));
+        assert!(!state.invoice_detail_can_edit(2));
+        state.invoice_detail_name = "INV-B".into();
+        assert!(!state.invoice_detail_can_edit(3));
+        let b = state.invalidate_invoice_detail();
+        assert!(state.invoice_detail_doc.is_none());
+        assert!(!state.is_current_invoice_load(3, a));
+        assert!(state.is_current_invoice_load(3, b));
+        assert!(!state.invoice_detail_can_edit(3));
+        assert!(!state.invoice_detail_can_cancel(3));
+        state.invoice_detail_doc = Some(json!({"name": "INV-B", "docstatus": 1}));
+        assert!(!state.invoice_detail_can_edit(3));
+        assert!(state.invoice_detail_can_cancel(3));
+    }
 
     #[test]
     fn counter_money_uses_the_site_currency_and_symbol() {

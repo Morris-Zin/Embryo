@@ -450,9 +450,6 @@ fn enter_counter_route(
 ) {
     app.set_shell_busy(false);
     if let Route::Counter(screen) = route {
-        if matches!(screen, 0 | 1 | 4) {
-            reset_counter_draft(app, state);
-        }
         load_counter_route(app, state, desk, *screen, false);
     }
 }
@@ -844,6 +841,9 @@ pub(crate) fn open_desk_path(
     if desk.workspace.client().is_none() {
         desk.pending_desk_path = Some(path);
     } else if let Some(route) = resolve_desk_path(&path, state, desk) {
+        if route == Route::Counter(3) {
+            state.invoice_detail_name = env::var("KHITMEE_INVOICE_NAME").unwrap_or_default().trim().to_owned();
+        }
         load_desk_route(app, state, desk, route, true);
     }
 }
@@ -863,8 +863,12 @@ fn load_desk_route(
             state.frappe_current_document.clear();
         }
     }
+    let reenter_counter = matches!(route, Route::Counter(_)) && desk.router.current() == &route;
     navigate_route(app, state, desk, route);
     let route = desk.router.current().clone();
+    if reenter_counter {
+        enter_counter_route(app, state, desk, &route);
+    }
     if load_workspace || !matches!(route, Route::Home { .. }) {
         restore_route_context(app, state, desk, &route);
     }

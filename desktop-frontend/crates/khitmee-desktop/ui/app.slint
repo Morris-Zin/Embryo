@@ -83,6 +83,7 @@ export component AppWindow inherits Window {
     in property <bool> counter-submit-busy: false;
     in property <bool> counter-pricing-ready: false;
     in property <bool> counter-print-retry: false;
+    in property <bool> counter-print-busy: false;
     in property <string> frappe-module-title: "";
     in property <string> frappe-active-workspace: "";
     in property <string> frappe-doctype-title: "";
@@ -488,6 +489,7 @@ export component AppWindow inherits Window {
         submit-busy: root.counter-submit-busy || root.shell-busy;
         pricing-ready: root.counter-pricing-ready;
         print-retry: root.counter-print-retry;
+        print-busy: root.counter-print-busy;
         focus-search-request: root.counter-focus-request;
         search-results: root.search-results;
         voucher-lines: root.voucher-lines;
@@ -525,6 +527,7 @@ export component AppWindow inherits Window {
         submit-busy: root.counter-submit-busy || root.shell-busy;
         pricing-ready: root.counter-pricing-ready;
         print-retry: root.counter-print-retry;
+        print-busy: root.counter-print-busy;
         print-format <=> root.print-format;
         print-format-selected(value) => { root.print-format-selected(value); }
         target-warehouse-selected(value) => { root.target-warehouse-selected(value); }
@@ -714,6 +717,7 @@ export component AppWindow inherits Window {
         width: parent.width - root.content-left; height: parent.height - root.content-top;
         detail-title: root.invoice-detail-title;
         detail-name: root.invoice-detail-name;
+        detail-ready: !root.shell-busy && root.invoice-detail-name != "";
         detail-customer-title: root.invoice-detail-customer-title;
         detail-status: root.invoice-detail-status;
         detail-fields: root.invoice-detail-fields;

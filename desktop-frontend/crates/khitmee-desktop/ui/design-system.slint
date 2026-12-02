@@ -482,6 +482,12 @@ export component Select inherits FocusScope {
     accessible-enabled: root.enabled;
     accessible-value: root.current-value;
 
+    changed enabled => {
+        if !root.enabled {
+            popup.close();
+        }
+    }
+
     key-pressed(event) => {
         if (!root.enabled) {
             reject
@@ -589,6 +595,7 @@ export component Select inherits FocusScope {
                     row-touch := TouchArea {
                         width: parent.width;
                         height: parent.height;
+                        enabled: root.enabled;
                         mouse-cursor: pointer;
                         clicked => {
                             root.selected-index = index;

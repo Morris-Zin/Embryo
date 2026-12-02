@@ -18,6 +18,7 @@ pub(crate) struct LineState {
     pub(crate) qty: f64,
 }
 
+#[derive(Default)]
 pub(crate) struct PilotState {
     pub(crate) catalog: CatalogIndex,
     pub(crate) by_code: HashMap<String, CatalogItem>,
@@ -26,10 +27,12 @@ pub(crate) struct PilotState {
     pub(crate) invoices: Vec<InvoiceSeed>,
     pub(crate) counter_boot_pending: Option<&'static str>,
     pub(crate) counter_boot_mode: Option<&'static str>,
+    pub(crate) counter_draft_mode: Option<&'static str>,
     pub(crate) counter_boot_generation: crate::runtime::RouteGeneration,
     pub(crate) invoice_generation: crate::runtime::RouteGeneration,
-    pub(crate) catalog_generation: crate::runtime::RouteGeneration,
     pub(crate) counter_submit_generation: crate::runtime::RouteGeneration,
+    pub(crate) counter_print_generation: crate::runtime::RouteGeneration,
+    pub(crate) counter_submission: Option<String>,
     pub(crate) pending_counter_prints: std::collections::VecDeque<crate::PendingCounterPrint>,
     pub(crate) invoice_filter: String,
     pub(crate) invoice_limit: usize,
@@ -82,6 +85,112 @@ pub(crate) struct PilotState {
     pub(crate) frappe_tree_expanded: Vec<String>,
     pub(crate) frappe_limit: usize,
     pub(crate) frappe_page_size: usize,
+}
+
+impl PilotState {
+    pub(crate) fn switch_counter_mode(&mut self, mode: &'static str) -> bool {
+        if self.counter_submission_pending() || self.counter_draft_mode == Some(mode) {
+            return false;
+        }
+        self.counter_boot_generation.bump();
+        self.counter_boot_pending = None;
+        self.counter_boot_mode = None;
+        self.counter_draft_mode = Some(mode);
+        true
+    }
+
+    pub(crate) fn counter_draft_locked(&self) -> bool {
+        self.counter_submission.is_some() || self.counter_boot_pending.is_some()
+    }
+
+    pub(crate) fn counter_can_submit(&self, mode: &str) -> bool {
+        !self.counter_draft_locked()
+            && self.counter_boot_mode == Some(mode)
+            && !self.lines.is_empty()
+            && self.lines.iter().all(|line| self.by_code.contains_key(&line.item.item_code))
+            && !self.warehouse.is_empty()
+            && match mode {
+                "sales" => !self.customer.is_empty() && !self.price_list.is_empty(),
+                "transfer" => !self.target_warehouse.is_empty()
+                    && self.warehouse != self.target_warehouse
+                    && (self.transfer_mode != "receive" || !self.outgoing_stock_entry.trim().is_empty()),
+                _ => false,
+            }
+    }
+
+    pub(crate) fn start_counter_submission(&mut self, mode: &str) -> Option<String> {
+        if !self.counter_can_submit(mode) {
+            return None;
+        }
+        let id = self.client_voucher_id.clone();
+        self.counter_submission = Some(id.clone());
+        Some(id)
+    }
+
+    pub(crate) fn finish_counter_submission(&mut self, id: &str, posted: bool) -> bool {
+        if self.counter_submission.as_deref() != Some(id) {
+            return false;
+        }
+        self.counter_submission = None;
+        if posted {
+            self.clear_counter_lines();
+        }
+        true
+    }
+
+    pub(crate) fn counter_submission_pending(&self) -> bool {
+        self.counter_submission.is_some()
+    }
+
+    pub(crate) fn counter_lines_mut(&mut self) -> Option<&mut Vec<LineState>> {
+        (!self.counter_draft_locked()).then_some(&mut self.lines)
+    }
+
+    pub(crate) fn clear_counter_lines(&mut self) {
+        self.lines.clear();
+        self.client_voucher_id = new_client_voucher_id();
+    }
+
+    pub(crate) fn counter_totals(&self) -> (f64, f64) {
+        (
+            self.lines.iter().map(|line| line.qty).sum(),
+            self.lines.iter().map(|line| line.qty * line.item.rate).sum(),
+        )
+    }
+
+    pub(crate) fn clear_counter_submission(&mut self) {
+        self.counter_submission = None;
+    }
+
+    pub(crate) fn invoice_detail_is_current(&self, screen: i32) -> bool {
+        screen == 3
+            && !self.invoice_detail_name.is_empty()
+            && self.invoice_detail_doc.as_ref().and_then(|doc| doc["name"].as_str())
+                == Some(self.invoice_detail_name.as_str())
+    }
+
+    pub(crate) fn invoice_detail_can_edit(&self, screen: i32) -> bool {
+        self.invoice_detail_is_current(screen)
+            && self.invoice_detail_doc.as_ref().is_some_and(|doc| doc["docstatus"].as_i64() == Some(0))
+    }
+
+    pub(crate) fn invoice_detail_can_cancel(&self, screen: i32) -> bool {
+        self.invoice_detail_is_current(screen)
+            && self.invoice_detail_doc.as_ref().is_some_and(|doc| doc["docstatus"].as_i64() == Some(1))
+    }
+
+    pub(crate) fn invalidate_invoice_detail(&mut self) -> u64 {
+        self.invoice_detail_doc = None;
+        self.invoice_detail_fields.clear();
+        self.invoice_detail_items.clear();
+        self.invoice_detail_dirty = false;
+        self.invoice_detail_editing_index = -1;
+        self.invoice_generation.bump()
+    }
+
+    pub(crate) fn is_current_invoice_load(&self, screen: i32, generation: u64) -> bool {
+        screen == 3 && self.invoice_generation.is_current(generation)
+    }
 }
 
 #[derive(Clone)]
