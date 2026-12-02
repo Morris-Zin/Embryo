@@ -15,6 +15,7 @@ import time
 import urllib.parse
 import urllib.request
 from bisect import bisect_right
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -86,6 +87,10 @@ def pace_native_login() -> None:
 	# Pace sequential cold profiles before starting the measured process.
 	clock = os.environ.get("KHITMEE_VERIFY_NATIVE_LOGIN_CLOCK")
 	if not clock:
+		return
+	scheduled = os.environ.get("KHITMEE_VERIFY_NATIVE_START_AT")
+	if scheduled:
+		time.sleep(max(0, float(scheduled) - time.monotonic()))
 		return
 	marker = Path(clock)
 	if marker.exists():
@@ -217,6 +222,7 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 		env["KHITMEE_INITIAL_SCREEN"] = "frappe-list"
 		env.pop("KHITMEE_FRAPPE_DOCUMENT", None)
 	env.update({
+		"KHITMEE_ALLOW_MULTIPLE_INSTANCES": "1",
 		"SLINT_MCP_PORT": str(port),
 		"SLINT_EMIT_DEBUG_INFO": "1",
 		"KHITMEE_ERP_URL": native_url,
@@ -232,7 +238,6 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 	native_dir = work / "native"
 	native_dir.mkdir(parents=True, exist_ok=True)
 	pace_native_login()
-	require_native_slot()
 	started = time.perf_counter()
 	process = subprocess.Popen([str(exe)], cwd=FRONTEND, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 	try:
@@ -343,12 +348,16 @@ def main() -> int:
 				raise RuntimeError("General Ledger is missing the calibrated one-day filters")
 			route += "?" + query
 		fixed_page = args.data_parity and route == "/app/sales-invoice"
-		web = capture_web(
-			args.base_url, route, args.width, args.height, args.theme, work, args.browser, fixed_invoice_page=fixed_page,
-		)
-		native = capture_native(
-			route, args.width, args.height, args.theme, work, args.base_url, fixed_invoice_page=fixed_page,
-		)
+		with ThreadPoolExecutor(max_workers=2) as pool:
+			web_future = pool.submit(
+				capture_web, args.base_url, route, args.width, args.height, args.theme, work, args.browser,
+				fixed_invoice_page=fixed_page,
+			)
+			native_future = pool.submit(
+				capture_native, route, args.width, args.height, args.theme, work, args.base_url,
+				fixed_invoice_page=fixed_page,
+			)
+			web, native = web_future.result(), native_future.result()
 	except Exception as exc:
 		print(f"capture failed: {exc}", file=sys.stderr)
 		return 1

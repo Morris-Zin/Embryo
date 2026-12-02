@@ -4,6 +4,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 const require = createRequire(new URL('../../../perf-suite/browser/package.json', import.meta.url));
 export const { chromium } = require('@playwright/test');
 
+export async function connectEdge(port = process.env.KHITMEE_VERIFY_EDGE_PORT, channel = 'msedge') {
+  return port
+    ? chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 8000 })
+    : chromium.launch({ channel, headless: true, timeout: 12000 });
+}
+
 export async function serializeDeskReads(context, baseUrl, { fixedInvoicePage = false } = {}) {
   const origin = new URL(baseUrl).origin;
   let previous = Promise.resolve();
@@ -154,9 +160,9 @@ export async function assertDeskRendered(page) {
   }
 }
 
-// Idle samples the quiescent Home shell after acknowledging the known upstream
-// widget error. Visual calibration and cold Home data still require intact Home.
-export async function openIdleHome(page, baseUrl) {
+// Compare and sample the Home shell after acknowledging this one upstream widget
+// error. Cold Home data timing still requires intact Home.
+export async function openHomeShell(page, baseUrl) {
   try {
     await openCaptureRoute(page, baseUrl, '/app/home');
     return {};

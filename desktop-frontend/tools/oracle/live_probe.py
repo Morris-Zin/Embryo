@@ -10,11 +10,30 @@ import sys
 import tempfile
 import threading
 import time
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from capture_pair import ROOT, executable, free_port, native_environment, pace_native_login
 from idle_gateway import observe_erp_requests
+
+
+DRIVER_BUDGETS = {"navigation": 110, "perf": 170, "settings": 95, "a11y": 70}
+
+
+@contextmanager
+def timing_lease():
+	sys.path.insert(0, str(ROOT))
+	from tools.autoloop.desktop_checks import require_perf_lease_purpose
+	from tools.autoloop.leases import acquire_lease, release_lease
+
+	resource = "khitmee-perf"
+	owner = f"desktop-live-timing:{os.getpid()}"
+	require_perf_lease_purpose(resource, "perf")
+	lease = acquire_lease(resource, owner, holder_pid=os.getpid(), ttl_s=360)
+	try:
+		yield
+	finally:
+		release_lease(resource, owner, token=lease["token"])
 
 
 def main() -> int:
@@ -27,6 +46,11 @@ def main() -> int:
 	args = parser.parse_args()
 	args.out = args.out.resolve()
 	args.out.parent.mkdir(parents=True, exist_ok=True)
+	with timing_lease() if args.mode in {"idle", "perf"} else nullcontext():
+		return run_probe(args)
+
+
+def run_probe(args) -> int:
 	startup = measure_native_startup(args) if args.mode == "perf" else {}
 	if args.mode in {"idle", "perf"}:
 		observer = observe_erp_requests(args.base_url, time_documents=args.mode == "perf")
@@ -171,10 +195,14 @@ def frame_evidence(samples, start, end):
 def run_driver(config, timeout, env=None):
 	config_path = Path(config["output"]).with_suffix(".config.json")
 	config_path.write_text(json.dumps(config), encoding="utf-8")
-	return subprocess.run(
-		["node", str(Path(__file__).with_suffix(".mjs")), str(config_path)], cwd=ROOT,
-		stdin=subprocess.DEVNULL, timeout=timeout, env=env,
-	).returncode
+	try:
+		return subprocess.run(
+			["node", str(Path(__file__).with_suffix(".mjs")), str(config_path)], cwd=ROOT,
+			stdin=subprocess.DEVNULL, timeout=timeout, env=env,
+		).returncode
+	except subprocess.TimeoutExpired:
+		print(f"{config['mode']} driver exceeded {timeout}s", file=sys.stderr)
+		return 1
 
 
 def measure_native_startup(args):
@@ -210,6 +238,8 @@ def run(args, native_url, frames):
 	if idle:
 		env["SLINT_DEBUG_PERFORMANCE"] = "refresh_lazy,console"
 	actions = json.loads(args.action_file.read_text(encoding="utf-8")) if args.action_file else []
+	timeout = args.seconds + 70 if idle else DRIVER_BUDGETS[args.mode]
+	settings_probe = prepare_user_settings_probe(args.base_url) if args.mode == "settings" else None
 	with subprocess.Popen(
 		[str(executable())], cwd=ROOT / "desktop-frontend", env=env,
 		stdin=subprocess.DEVNULL,
@@ -224,29 +254,36 @@ def run(args, native_url, frames):
 				"mode": args.mode, "port": port, "pid": process.pid, "output": str(args.out),
 				"python": sys.executable, "baseUrl": args.base_url, "seconds": args.seconds, "actions": actions,
 			}
-			settings_probe = prepare_user_settings_probe(args.base_url) if args.mode == "settings" else None
 			if settings_probe:
 				config["settingsSeeded"] = settings_probe["seeded"]
+			shared_port = os.environ.get("KHITMEE_VERIFY_EDGE_PORT")
+			if shared_port:
+				config.update(edgePort=int(shared_port), edgeJob=os.environ["KHITMEE_VERIFY_EDGE_JOB"])
 			if args.mode == "perf":
+				config["nativeTrace"] = str(trace)
+			if args.mode == "perf" and not shared_port:
 				sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "perf"))
 				from edge_job import EdgeJob
 
 				edge_port = free_port()
 				with tempfile.TemporaryDirectory(prefix="khitmee-edge-perf-", ignore_cleanup_errors=True) as profile:
 					with EdgeJob(profile, edge_port) as edge:
-						config.update(edgePort=edge_port, edgeJob=edge.name, nativeTrace=str(trace))
-						return run_driver(config, timeout=args.seconds + 180)
-			status = run_driver(config, timeout=args.seconds + 180)
-			if settings_probe and args.out.exists():
-				output = json.loads(args.out.read_text(encoding="utf-8"))
-				output["restore"] = restore_user_settings_probe(args.base_url, settings_probe["original"])
-				args.out.write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
-			return status
+						config.update(edgePort=edge_port, edgeJob=edge.name)
+						return run_driver(config, timeout=timeout)
+			return run_driver(config, timeout=timeout)
 		finally:
 			if process.poll() is None:
 				process.kill()
 			if collector:
 				collector.join(timeout=3)
+			if settings_probe:
+				restore = restore_user_settings_probe(args.base_url, settings_probe["original"])
+				if args.out.exists():
+					output = json.loads(args.out.read_text(encoding="utf-8"))
+					output["restore"] = restore
+					args.out.write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
+				elif not restore["restored_exactly"]:
+					print("settings probe failed to restore the original preferences", file=sys.stderr)
 
 
 if __name__ == "__main__":
