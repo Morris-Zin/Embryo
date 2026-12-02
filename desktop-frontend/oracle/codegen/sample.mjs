@@ -169,7 +169,9 @@ export async function sample(page, element, evidence, id, state, provenance, fie
           };
         }
         if (!(item instanceof SVGElement)) {
-          for (const child of item.children) {
+          const childElements = [...item.children];
+          if (item.shadowRoot) childElements.push(...item.shadowRoot.children);
+          for (const child of childElements) {
             const built = build(child, depth + 1);
             if (built) result.children.push(built);
           }

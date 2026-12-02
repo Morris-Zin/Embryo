@@ -178,11 +178,9 @@ def compact_node(node: dict, root: bool = False) -> dict | None:
         if compacted is not None:
             children.append(compacted)
     node["children"] = children
-    if root or visually_significant(node) or len(children) > 1:
+    if root or visually_significant(node) or children or node.get("text") or node.get("icon"):
         return node
-    if len(children) == 1:
-        return children[0]
-    return node if node.get("text") or node.get("icon") else None
+    return None
 
 
 def update_paths(node: dict, path: tuple[int, ...] = ()) -> None:
@@ -300,6 +298,8 @@ def layout_properties(node: dict, kind: str, indent: str) -> list[str]:
     box = node.get("box") or {}
     flex = box.get("flex") or {}
     padding = box.get("padding") or [0, 0, 0, 0]
+    borders = box.get("border") or [[0, "none", "#00000000"]] * 4
+    padding = [number(padding[index]) + number((borders[index] or [0])[0]) for index in range(4)]
     gap = flex.get("gap") or [0, 0]
     lines = [
         f"{indent}x: 0px;", f"{indent}y: 0px;",
@@ -542,8 +542,21 @@ def render_node(node: dict, keys: list[tuple[str, str]], assets: dict[str, str],
         layout_name = {"horizontal": "HorizontalLayout", "vertical": "VerticalLayout", "grid": "GridLayout"}[layout_kind]
         lines.append(f"{indent}    {layout_name} {{")
         lines.extend(layout_properties(node, layout_kind, indent + "        "))
+        lines += [
+            f"{indent}        Rectangle {{",
+            f"{indent}            width: parent.width;",
+            f"{indent}            height: parent.height;",
+            f"{indent}            background: #00000000;",
+        ]
+        padding = box.get("padding") or [0, 0, 0, 0]
+        borders = box.get("border") or [[0, "none", "#00000000"]] * 4
+        content_origin = [
+            rect[0] + number(padding[3]) + number((borders[3] or [0])[0]),
+            rect[1] + number(padding[0]) + number((borders[0] or [0])[0]),
+        ]
         for child in children:
-            lines.extend(render_node(child, keys, assets, indent + "        ", rect, bind_path))
+            lines.extend(render_node(child, keys, assets, indent + "            ", content_origin, bind_path))
+        lines.append(f"{indent}        }}")
         lines.append(f"{indent}    }}")
     else:
         for child in children:
