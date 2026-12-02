@@ -1,25 +1,39 @@
-import { Design } from "theme.slint";
-import { FrappeDockItem, FrappeNavItem, FrappeShell, FrappeTokens } from "frappe.slint";
+import { Theme } from "theme.slint";
+import { Button, EmptyState, IconButton, Skeleton } from "design-system.slint";
+import { FrappeDockItem, FrappeNavItem } from "frappe.slint";
 
 // Centralized visual tokens for Dashboard, Kanban, Calendar, and Print Preview views.
 export global ViewTokens {
-    out property <color> chart-series-0: #175cd3;
-    out property <color> chart-series-1: #146c43;
-    out property <color> chart-series-2: #d97706;
-    out property <color> chart-series-3: #7c3aed;
-    out property <color> chart-series-4: #c01048;
-    out property <color> chart-series-5: #0891b2;
-    out property <color> chart-grid: #e9eef3;
-    out property <color> chart-area-soft: #e6f4ff;
-    out property <color> kanban-lane-bg: #f4f6f8;
-    out property <color> kanban-card-shadow: #e4e7ec;
-    out property <color> calendar-today-bg: #175cd3;
-    out property <color> calendar-weekend-bg: #fafbfc;
-    out property <color> print-canvas-bg: #eef1f5;
-    out property <color> print-paper-border: #d0d5dd;
-    out property <color> print-table-header-bg: #f3f5f8;
-    out property <color> status-purple-bg: #f3e8ff;
-    out property <color> status-purple-text: #6d28d9;
+    // The app shell paints its sidebar over the left of every embedded view.
+    out property <length> chrome-inset: 281px;
+    out property <color> chart-primary: Theme.info;
+    pure public function series(index: int) -> color {
+        if index == 0 { return Theme.info; }
+        if index == 1 { return Theme.success; }
+        if index == 2 { return Theme.warning; }
+        if index == 3 { return Theme.danger; }
+        if index == 4 { return Theme.primary; }
+        return Theme.heatmap-level-4;
+    }
+    out property <color> kanban-lane-bg: Theme.surface-muted;
+    pure public function indicator(name: string) -> color {
+        if name == "red" || name == "pink" { return Theme.danger; }
+        if name == "orange" || name == "yellow" { return Theme.warning; }
+        if name == "green" { return Theme.success; }
+        if name == "blue" { return Theme.primary; }
+        if name == "purple" || name == "cyan" || name == "light blue" { return Theme.info; }
+        return Theme.text-subtle;
+    }
+    out property <color> calendar-today-bg: Theme.text;
+    out property <color> calendar-weekend-bg: Theme.surface-muted;
+    out property <color> print-canvas-bg: Theme.surface-muted;
+    out property <color> print-paper-border: Theme.border-strong;
+    // The printed page stays light in the dark theme.
+    out property <color> paper: Theme.dark ? Theme.text : Theme.surface;
+    out property <color> paper-text: Theme.dark ? Theme.bg : Theme.text;
+    out property <color> paper-muted: Theme.dark ? Theme.border-strong : Theme.text-muted;
+    out property <color> paper-line: Theme.dark ? Theme.text-muted : Theme.border;
+    out property <color> paper-header: Theme.dark ? Theme.text-muted : Theme.surface-muted;
 }
 
 export struct FrappeNumberCard {
@@ -99,71 +113,117 @@ export struct FrappePrintBlock {
     col4: string,
 }
 
-component ViewActionButton inherits Rectangle {
+// ------------------------------------------------ chrome shared by the views
+
+component ViewLabel inherits Text {
+    color: Theme.text;
+    font-family: Theme.font-family;
+    font-size: Theme.font-size-13;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// A button showing `text` that opens a menu of `items`.
+component MenuButton inherits Rectangle {
     in property <string> text;
-    in property <bool> primary: false;
-    in property <bool> active: false;
-    in property <bool> enabled: true;
-    callback clicked;
+    in property <[string]> items;
+    in property <string> accessible-name;
+    in property <string> selected;
+    // Minimum menu width; the menu never gets narrower than its button.
+    in property <length> menu-width: 260px;
+    callback picked(int, string);
 
-    height: 28px;
-    border-radius: 7px;
-    border-width: primary ? 0px : 1px;
-    border-color: active ? FrappeTokens.brand : FrappeTokens.border;
-    background: primary ? FrappeTokens.text-strong : (active ? FrappeTokens.status-blue-bg : FrappeTokens.surface);
-    opacity: enabled ? 1.0 : 0.5;
-    accessible-role: button;
-    accessible-label: text;
-    accessible-enabled: enabled;
+    height: Theme.control-height-md;
+    min-width: 96px;
+    preferred-width: row.preferred-width;
+    horizontal-stretch: 0;
+    border-radius: Theme.radius-lg;
+    background: touch.has-hover || focus.has-focus ? Theme.surface-hover : Theme.surface-muted;
+    border-width: focus.has-focus ? 1px : 0px;
+    border-color: Theme.focus-ring;
+    accessible-role: combobox;
+    accessible-label: root.accessible-name;
+    accessible-value: root.text;
+    accessible-action-default => { popup.show(); }
 
-    TouchArea {
-        enabled: root.enabled;
-        clicked => { root.clicked(); }
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                popup.show();
+                return accept;
+            }
+            reject
+        }
     }
-    Text {
-        x: 10px;
-        width: parent.width - 20px;
-        height: parent.height;
-        text: root.text;
-        color: primary ? FrappeTokens.surface : (active ? FrappeTokens.status-blue-text : FrappeTokens.text-strong);
-        font-family: "Inter";
-        font-size: 13px;
-        font-weight: primary || active ? 600 : 500;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        overflow: elide;
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { popup.show(); }
+    }
+    row := HorizontalLayout {
+        padding-left: Theme.spacing-3;
+        padding-right: Theme.spacing-2;
+        spacing: Theme.spacing-2;
+        ViewLabel {
+            text: root.text;
+            horizontal-stretch: 1;
+        }
+        Image {
+            width: 12px;
+            source: @image-url("icons/chevron-down.svg");
+            colorize: Theme.text-muted;
+            image-fit: contain;
+        }
+    }
+    popup := PopupWindow {
+        x: root.width - self.width;
+        y: root.height + Theme.spacing-1;
+        width: max(root.width, root.menu-width);
+        height: max(1, min(root.items.length, 10)) * 30px + Theme.spacing-2;
+        close-policy: close-on-click;
+        Rectangle {
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            border-radius: Theme.radius-lg;
+            clip: true;
+            Flickable {
+                content-height: root.items.length * 30px + Theme.spacing-2;
+                for item[index] in root.items: Rectangle {
+                    x: Theme.spacing-1;
+                    y: Theme.spacing-1 + index * 30px;
+                    width: parent.width - Theme.spacing-2;
+                    height: 30px;
+                    border-radius: Theme.radius-md;
+                    background: item-touch.has-hover || item == root.selected ? Theme.surface-hover : transparent;
+                    accessible-role: button;
+                    accessible-label: item;
+                    accessible-action-default => { root.picked(index, item); }
+                    item-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.picked(index, item); }
+                    }
+                    ViewLabel {
+                        x: Theme.spacing-2;
+                        width: parent.width - Theme.spacing-4;
+                        text: item;
+                        font-weight: item == root.selected ? Theme.font-weight-semibold : Theme.font-weight-regular;
+                    }
+                }
+            }
+        }
     }
 }
 
-component SwitcherTab inherits Rectangle {
-    in property <string> label;
-    in property <bool> active;
-    callback clicked;
-
-    height: 28px;
-    border-radius: 6px;
-    background: active ? FrappeTokens.surface : transparent;
-    border-width: active ? 1px : 0px;
-    border-color: FrappeTokens.border;
-    accessible-role: button;
-    accessible-label: label + " View";
-    accessible-enabled: true;
-
-    TouchArea {
-        clicked => { root.clicked(); }
-    }
-    Text {
-        x: 8px;
-        width: parent.width - 16px;
-        height: parent.height;
-        text: root.label;
-        color: active ? FrappeTokens.text-strong : FrappeTokens.text;
-        font-family: "Inter";
-        font-size: 12.5px;
-        font-weight: active ? 600 : 500;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
+component ViewSwitcher inherits MenuButton {
+    in property <string> view;
+    callback view-selected(string);
+    property <[string]> views: ["list", "report", "dashboard", "kanban", "calendar"];
+    text: root.view == "dashboard" ? "Dashboard View" : (root.view == "kanban" ? "Kanban View" : "Calendar View");
+    selected: self.text;
+    accessible-name: "Switch view";
+    items: ["List View", "Report View", "Dashboard View", "Kanban View", "Calendar View"];
+    width: 150px;
+    picked(index) => { root.view-selected(root.views[index]); }
 }
 
 export component FrappeViewSwitcherBar inherits Rectangle {
@@ -171,65 +231,354 @@ export component FrappeViewSwitcherBar inherits Rectangle {
     in property <bool> show-print-button: false;
     callback view-selected(string);
     callback print-clicked();
+    ViewSwitcher {
+        view: root.active-view;
+        view-selected(v) => { root.view-selected(v); }
+    }
+}
 
-    height: 34px;
-    border-radius: 8px;
-    background: FrappeTokens.control-bg;
-
+component PageHead inherits Rectangle {
+    in property <string> title;
+    height: 48px;
+    background: Theme.surface;
     HorizontalLayout {
-        padding: 3px;
-        spacing: 2px;
+        padding-left: Theme.spacing-4;
+        padding-right: Theme.spacing-4;
+        padding-top: Theme.spacing-2;
+        padding-bottom: Theme.spacing-2;
+        spacing: Theme.spacing-2;
+        ViewLabel {
+            text: root.title;
+            font-size: Theme.font-size-16;
+            font-weight: Theme.font-weight-semibold;
+            horizontal-stretch: 1;
+            min-width: 80px;
+        }
+        @children
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+}
 
-        SwitcherTab {
-            width: 58px;
-            label: "List";
-            active: root.active-view == "list";
-            clicked => { root.view-selected("list"); }
+component ErrorBanner inherits Rectangle {
+    in property <string> message;
+    in property <bool> is-error: true;
+    callback retry;
+    height: Theme.control-height-lg + Theme.spacing-2;
+    background: root.is-error ? Theme.danger-soft : Theme.info-soft;
+    accessible-role: text;
+    accessible-label: root.message;
+    HorizontalLayout {
+        padding-left: Theme.spacing-4;
+        padding-right: Theme.spacing-4;
+        padding-top: Theme.spacing-2;
+        padding-bottom: Theme.spacing-2;
+        spacing: Theme.spacing-3;
+        ViewLabel {
+            text: root.message;
+            color: root.is-error ? Theme.danger : Theme.info;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
         }
-        SwitcherTab {
-            width: 70px;
-            label: "Report";
-            active: root.active-view == "report";
-            clicked => { root.view-selected("report"); }
-        }
-        SwitcherTab {
-            width: 92px;
-            label: "Dashboard";
-            active: root.active-view == "dashboard";
-            clicked => { root.view-selected("dashboard"); }
-        }
-        SwitcherTab {
-            width: 74px;
-            label: "Kanban";
-            active: root.active-view == "kanban";
-            clicked => { root.view-selected("kanban"); }
-        }
-        SwitcherTab {
-            width: 82px;
-            label: "Calendar";
-            active: root.active-view == "calendar";
-            clicked => { root.view-selected("calendar"); }
-        }
-        if root.show-print-button: SwitcherTab {
-            width: 64px;
-            label: "Print";
-            active: root.active-view == "print";
-            clicked => { root.print-clicked(); }
+        if root.is-error: Button {
+            text: "Retry";
+            size: "sm";
+            variant: "secondary";
+            clicked => { root.retry(); }
         }
     }
 }
 
-component ChartSeriesSwatch inherits Rectangle {
-    in property <int> color-index;
-    function series-color(idx: int) -> color {
-        if idx == 0 { return ViewTokens.chart-series-0; }
-        if idx == 1 { return ViewTokens.chart-series-1; }
-        if idx == 2 { return ViewTokens.chart-series-2; }
-        if idx == 3 { return ViewTokens.chart-series-3; }
-        if idx == 4 { return ViewTokens.chart-series-4; }
-        return ViewTokens.chart-series-5;
+component CenteredState inherits Rectangle {
+    in property <string> title;
+    in property <string> description;
+    in property <image> icon;
+    EmptyState {
+        x: (parent.width - self.width) / 2;
+        y: max(Theme.spacing-5, (parent.height - self.height) / 3);
+        width: min(460px, parent.width - Theme.spacing-6);
+        height: 130px;
+        title: root.title;
+        description: root.description;
+        icon: root.icon;
     }
-    background: series-color(color-index);
+}
+
+// ---------------------------------------------------------------- dashboard
+
+component NumberCardTile inherits Rectangle {
+    in property <FrappeNumberCard> card;
+    callback open(string);
+    border-radius: Theme.radius-xl;
+    border-width: 1px;
+    border-color: touch.has-hover ? Theme.border-strong : Theme.border;
+    background: Theme.surface;
+    accessible-role: button;
+    accessible-label: root.card.label + " " + root.card.value;
+    accessible-action-default => { root.open(root.card.name); }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.open(root.card.name); }
+    }
+    ViewLabel {
+        x: Theme.spacing-4;
+        y: Theme.spacing-3;
+        width: parent.width - Theme.spacing-6;
+        height: 18px;
+        text: root.card.label;
+        color: Theme.text-muted;
+    }
+    ViewLabel {
+        x: Theme.spacing-4;
+        y: 36px;
+        width: parent.width - Theme.spacing-6;
+        height: 28px;
+        text: root.card.value;
+        font-size: Theme.font-size-20;
+        font-weight: Theme.font-weight-semibold;
+    }
+    if root.card.trend != "": ViewLabel {
+        x: Theme.spacing-4;
+        y: 66px;
+        width: parent.width - Theme.spacing-6;
+        height: 18px;
+        text: root.card.trend + " " + root.card.subtitle;
+        font-size: Theme.font-size-12;
+        color: root.card.trend-positive ? Theme.success : Theme.danger;
+    }
+}
+
+component BarLinePlot inherits Rectangle {
+    in property <FrappeChartCard> card;
+    // Leading points are y-axis ticks (see frappe_views/dashboard.rs).
+    property <int> ticks: root.card.points.length > 0 && root.card.points[0].color-index < 0 ? -root.card.points[0].color-index : 0;
+    property <int> count: root.card.points.length - root.ticks;
+    property <float> zero: root.ticks > 0 ? root.card.points[0].value-text.to-float() : 0;
+    property <length> axis-width: 76px;
+    property <length> plot-width: root.width - root.axis-width;
+    property <length> plot-height: root.height - 28px;
+    property <length> slot: root.count > 0 ? root.plot-width / root.count : 0px;
+    property <string> hovered;
+
+    for point[index] in root.card.points: Rectangle {
+        if index < root.ticks: ViewLabel {
+            x: 0px;
+            y: Theme.spacing-2 + root.plot-height * (1 - point.ratio) - 8px;
+            width: root.axis-width - Theme.spacing-2;
+            height: 16px;
+            text: point.label;
+            color: Theme.text-subtle;
+            font-size: Theme.font-size-11;
+            horizontal-alignment: right;
+        }
+        if index < root.ticks: Rectangle {
+            x: root.axis-width;
+            y: Theme.spacing-2 + root.plot-height * (1 - point.ratio);
+            width: root.plot-width;
+            height: 1px;
+            background: Theme.border;
+        }
+        if index >= root.ticks && root.card.chart-type != "Line": Rectangle {
+            x: root.axis-width + root.slot * (index - root.ticks + 0.5) - self.width / 2;
+            y: Theme.spacing-2 + root.plot-height * (1 - max(point.ratio, root.zero));
+            width: max(2px, min(24px, root.slot * 0.6));
+            height: root.plot-height * abs(point.ratio - root.zero);
+            border-top-left-radius: Theme.radius-sm;
+            border-top-right-radius: Theme.radius-sm;
+            background: ViewTokens.chart-primary;
+        }
+        if index >= root.ticks && root.card.chart-type == "Line": Rectangle {
+            x: root.axis-width + root.slot * (index - root.ticks + 0.5) - 3px;
+            y: Theme.spacing-2 + root.plot-height * (1 - point.ratio) - 3px;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: ViewTokens.chart-primary;
+        }
+        if index >= root.ticks && point.label != "": ViewLabel {
+            x: root.axis-width + root.slot * (index - root.ticks + 0.5) - self.width / 2;
+            y: Theme.spacing-2 + root.plot-height + Theme.spacing-1;
+            width: max(root.slot * 1.8, 40px);
+            height: 16px;
+            text: point.label;
+            color: Theme.text-subtle;
+            font-size: Theme.font-size-11;
+            horizontal-alignment: center;
+        }
+        if index >= root.ticks: TouchArea {
+            x: root.axis-width + root.slot * (index - root.ticks);
+            y: Theme.spacing-2;
+            width: root.slot;
+            height: root.plot-height;
+            changed has-hover => {
+                if (self.has-hover) {
+                    root.hovered = point.value-text;
+                } else if (root.hovered == point.value-text) {
+                    root.hovered = "";
+                }
+            }
+        }
+    }
+    if root.card.chart-type == "Line": Path {
+        x: root.axis-width;
+        y: Theme.spacing-2;
+        width: root.plot-width;
+        height: root.plot-height;
+        viewbox-width: 1000;
+        viewbox-height: 1000;
+        fill: transparent;
+        stroke: ViewTokens.chart-primary;
+        stroke-width: 2px;
+        commands: root.card.name;
+    }
+    if root.hovered != "": Rectangle {
+        x: root.axis-width;
+        y: 0px;
+        width: root.plot-width;
+        height: 24px;
+        border-radius: Theme.radius-md;
+        background: Theme.text;
+        ViewLabel {
+            x: Theme.spacing-2;
+            width: parent.width - Theme.spacing-4;
+            text: root.hovered;
+            color: Theme.surface;
+            font-size: Theme.font-size-12;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+component PieSlice inherits Path {
+    in property <float> from;
+    in property <float> to;
+    viewbox-width: 100;
+    viewbox-height: 100;
+    stroke-width: 0px;
+    MoveTo { x: 50; y: 50; }
+    LineTo {
+        x: 50 + 50 * sin(root.from * 360deg);
+        y: 50 - 50 * cos(root.from * 360deg);
+    }
+    ArcTo {
+        radius-x: 50;
+        radius-y: 50;
+        large-arc: root.to - root.from > 0.5;
+        sweep: true;
+        x: 50 + 50 * sin(root.to * 360deg);
+        y: 50 - 50 * cos(root.to * 360deg);
+    }
+    Close { }
+}
+
+component PiePlot inherits Rectangle {
+    in property <FrappeChartCard> card;
+    property <length> size: min(root.height, root.width / 2);
+    property <length> row-height: 22px;
+
+    for point[index] in root.card.points: PieSlice {
+        x: 0px;
+        y: (root.height - root.size) / 2;
+        width: root.size;
+        height: root.size;
+        fill: ViewTokens.series(point.color-index);
+        from: index > 0 ? root.card.points[index - 1].ratio : 0;
+        to: max(self.from, min(point.ratio, self.from + 0.9999));
+    }
+    if root.card.chart-type == "Donut": Rectangle {
+        x: root.size * 0.22;
+        y: (root.height - root.size) / 2 + root.size * 0.22;
+        width: root.size * 0.56;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: Theme.surface;
+    }
+    Flickable {
+        x: root.size + Theme.spacing-4;
+        width: root.width - self.x;
+        content-height: root.card.points.length * root.row-height;
+        for point[index] in root.card.points: Rectangle {
+            y: index * root.row-height;
+            height: root.row-height;
+            Rectangle {
+                x: 0px;
+                y: 7px;
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: ViewTokens.series(point.color-index);
+            }
+            ViewLabel {
+                x: Theme.spacing-4;
+                width: parent.width - self.x;
+                height: parent.height;
+                text: point.value-text;
+                font-size: Theme.font-size-12;
+            }
+        }
+    }
+}
+
+component ChartTile inherits Rectangle {
+    in property <FrappeChartCard> card;
+    property <bool> cartesian: root.card.chart-type == "Bar" || root.card.chart-type == "Line";
+    border-radius: Theme.radius-xl;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.surface;
+    accessible-role: groupbox;
+    accessible-label: root.card.title;
+    ViewLabel {
+        x: Theme.spacing-4;
+        y: Theme.spacing-3;
+        width: parent.width - Theme.spacing-6 - range.width - Theme.spacing-2;
+        height: 20px;
+        text: root.card.title;
+        font-size: Theme.font-size-14;
+        font-weight: Theme.font-weight-medium;
+    }
+    range := ViewLabel {
+        x: parent.width - self.width - Theme.spacing-4;
+        y: Theme.spacing-3;
+        width: min(self.preferred-width, parent.width / 2);
+        height: 20px;
+        text: root.card.total-text;
+        color: Theme.text-muted;
+        font-size: Theme.font-size-12;
+    }
+    ViewLabel {
+        x: Theme.spacing-4;
+        y: 34px;
+        width: parent.width - Theme.spacing-6;
+        height: 18px;
+        text: root.card.subtitle;
+        color: Theme.text-subtle;
+        font-size: Theme.font-size-12;
+    }
+    if root.card.points.length == 0: ViewLabel {
+        y: 64px;
+        height: parent.height - 80px;
+        text: "No Data";
+        color: Theme.text-subtle;
+        horizontal-alignment: center;
+    }
+    if root.card.points.length > 0 && root.cartesian: BarLinePlot {
+        x: Theme.spacing-3;
+        y: 64px;
+        width: parent.width - Theme.spacing-5;
+        height: parent.height - 76px;
+        card: root.card;
+    }
+    if root.card.points.length > 0 && !root.cartesian: PiePlot {
+        x: Theme.spacing-4;
+        y: 68px;
+        width: parent.width - Theme.spacing-6;
+        height: parent.height - 84px;
+        card: root.card;
+    }
 }
 
 export component FrappeDashboardView inherits Rectangle {
@@ -248,443 +597,209 @@ export component FrappeDashboardView inherits Rectangle {
     callback refresh-clicked();
     callback card-clicked(string);
 
-    property <length> content-width: max(600px, root.width - 320px);
-    property <int> card-cols: content-width >= 960px ? 4 : (content-width >= 680px ? 3 : 2);
-    property <length> card-gap: 14px;
-    property <length> card-width: (root.content-width - root.card-gap * (root.card-cols - 1)) / root.card-cols;
-    property <int> number-card-rows: root.number-cards.length == 0 ? 0 : ((root.number-cards.length + root.card-cols - 1) / root.card-cols);
-    property <length> charts-top: root.number-card-rows * 116px + (root.number-card-rows > 0 ? 20px : 0px);
+    background: Theme.surface;
 
-    function series-color(idx: int) -> color {
-        if idx == 0 { return ViewTokens.chart-series-0; }
-        if idx == 1 { return ViewTokens.chart-series-1; }
-        if idx == 2 { return ViewTokens.chart-series-2; }
-        if idx == 3 { return ViewTokens.chart-series-3; }
-        if idx == 4 { return ViewTokens.chart-series-4; }
-        return ViewTokens.chart-series-5;
-    }
-
-    shell := FrappeShell {
-        embedded: root.embedded;
-        width: root.width;
-        height: root.height;
-        module-title: root.module-title;
-        title-prefix: root.doctype-title != "" ? root.doctype-title + " / " : "";
-        title: "Dashboard";
-        nav-items: root.nav-items;
-        dock-items: root.dock-items;
-        nav-selected(index) => { root.nav-selected(index); }
-
-        refresh-btn := ViewActionButton {
-            x: parent.width - 104px;
-            y: 10px;
-            width: 80px;
-            text: root.loading ? "Loading..." : "↻ Refresh";
-            enabled: !root.loading;
-            clicked => { root.refresh-clicked(); }
+    VerticalLayout {
+        // The app shell draws its sidebar over the first `chrome-inset` pixels.
+        padding-left: ViewTokens.chrome-inset;
+        PageHead {
+            title: root.doctype-title == "" ? "Dashboard" : root.doctype-title + " Dashboard";
+            ViewSwitcher {
+                view: "dashboard";
+                view-selected(v) => { root.view-selected(v); }
+            }
+            IconButton {
+                icon: @image-url("icons/refresh-cw.svg");
+                accessible-name: "Refresh dashboard";
+                variant: "secondary";
+                loading: root.loading;
+                clicked => { root.refresh-clicked(); }
+            }
         }
-
-        FrappeViewSwitcherBar {
-            x: refresh-btn.x - 404px;
-            y: 7px;
-            width: 392px;
-            active-view: "dashboard";
-            view-selected(v) => { root.view-selected(v); }
+        if root.status-message != "": ErrorBanner {
+            message: root.status-message;
+            retry => { root.refresh-clicked(); }
         }
+        body := Rectangle {
+            vertical-stretch: 1;
+            property <length> inner: self.width - 2 * Theme.spacing-4;
+            property <int> card-columns: self.inner >= 840px ? 3 : (self.inner >= 520px ? 2 : 1);
+            property <int> chart-columns: self.inner >= 760px ? 2 : 1;
+            property <length> card-width: (self.inner - (self.card-columns - 1) * Theme.spacing-4) / self.card-columns;
+            property <length> chart-width: (self.inner - (self.chart-columns - 1) * Theme.spacing-4) / self.chart-columns;
+            property <length> card-height: 92px;
+            property <length> chart-height: 320px;
+            property <int> card-rows: ceil(root.number-cards.length / self.card-columns);
+            property <int> chart-rows: ceil(root.chart-cards.length / self.chart-columns);
+            property <length> charts-top: Theme.spacing-4 + self.card-rows * (self.card-height + Theme.spacing-4) + (self.card-rows > 0 ? Theme.spacing-4 : 0px);
 
-        if root.status-message != "": Rectangle {
-            x: 298px;
-            y: 58px;
-            width: root.content-width;
-            height: 32px;
-            border-radius: 6px;
-            background: FrappeTokens.info-banner-bg;
-            border-width: 1px;
-            border-color: FrappeTokens.info-banner-border;
-            Text {
-                x: 12px;
-                width: parent.width - 24px;
+            if !root.loading && root.status-message == "" && root.number-cards.length == 0 && root.chart-cards.length == 0: CenteredState {
+                width: parent.width;
                 height: parent.height;
-                text: root.status-message;
-                color: FrappeTokens.info-banner-text;
-                font-family: "Inter";
-                font-size: 12.5px;
-                vertical-alignment: center;
-                overflow: elide;
+                icon: @image-url("icons/chart-column.svg");
+                title: "No charts or cards yet";
+                description: "Click Customize in the web Desk to add your first widget.";
+            }
+            if root.loading: Skeleton {
+                x: Theme.spacing-4;
+                y: Theme.spacing-4;
+                width: body.card-width;
+                height: body.card-height;
+            }
+            if !root.loading: Flickable {
+                width: parent.width;
+                height: parent.height;
+                content-width: self.width;
+                content-height: max(self.height, body.charts-top + body.chart-rows * (body.chart-height + Theme.spacing-4));
+
+                for card[index] in root.number-cards: NumberCardTile {
+                    x: Theme.spacing-4 + mod(index, body.card-columns) * (body.card-width + Theme.spacing-4);
+                    y: Theme.spacing-4 + floor(index / body.card-columns) * (body.card-height + Theme.spacing-4);
+                    width: body.card-width;
+                    height: body.card-height;
+                    card: card;
+                    open(doctype) => { root.card-clicked(doctype); }
+                }
+                for chart[index] in root.chart-cards: ChartTile {
+                    x: Theme.spacing-4 + mod(index, body.chart-columns) * (body.chart-width + Theme.spacing-4);
+                    y: body.charts-top + floor(index / body.chart-columns) * (body.chart-height + Theme.spacing-4);
+                    width: body.chart-width;
+                    height: body.chart-height;
+                    card: chart;
+                }
             }
         }
+    }
+}
 
-        dashboard-scroll := Flickable {
-            x: 298px;
-            y: root.status-message != "" ? 100px : 62px;
-            width: root.content-width;
-            height: root.height - (root.status-message != "" ? 114px : 76px);
-            content-width: self.width;
-            content-height: max(self.height, root.charts-top + root.chart-cards.length * 296px + 32px);
+// ------------------------------------------------------------------- kanban
 
-            for card[idx] in root.number-cards: Rectangle {
-                property <int> grid-col: mod(idx, root.card-cols);
-                property <int> grid-row: idx / root.card-cols;
-                x: grid-col * (root.card-width + root.card-gap);
-                y: grid-row * 116px;
-                width: root.card-width;
-                height: 102px;
+component KanbanCardTile inherits Rectangle {
+    in property <FrappeKanbanCard> card;
+    in property <string> left-name;
+    in property <string> right-name;
+    callback open(string);
+    callback drag-to(length, length);
+    callback drop();
+    callback move-to(string);
+
+    property <bool> dragging;
+    property <bool> was-drag;
+
+    height: content.preferred-height;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: focus.has-focus ? Theme.focus-ring : (touch.has-hover ? Theme.border-strong : Theme.border);
+    background: Theme.surface;
+    opacity: root.dragging ? 0.4 : 1.0;
+    accessible-role: button;
+    accessible-label: root.card.title;
+    accessible-description: "Drag, or press Control with Left or Right, to change column";
+    accessible-action-default => { root.open(root.card.name); }
+
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Return) {
+                root.open(root.card.name);
+                return accept;
+            }
+            if (event.modifiers.control && event.text == Key.LeftArrow && root.card.can-move-left) {
+                root.move-to(root.left-name);
+                return accept;
+            }
+            if (event.modifiers.control && event.text == Key.RightArrow && root.card.can-move-right) {
+                root.move-to(root.right-name);
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.pointer;
+        moved => {
+            if (self.pressed) {
+                if (abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px) {
+                    root.dragging = true;
+                    root.was-drag = true;
+                }
+                if (root.dragging) {
+                    root.drag-to(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+        }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                root.was-drag = false;
+                focus.focus();
+            } else if (root.dragging && (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel)) {
+                root.dragging = false;
+                root.drop();
+            }
+        }
+        clicked => {
+            if (!root.was-drag) {
+                root.open(root.card.name);
+            }
+        }
+    }
+    content := VerticalLayout {
+        padding: Theme.spacing-3;
+        spacing: Theme.spacing-2;
+        ViewLabel {
+            text: root.card.title;
+            font-weight: Theme.font-weight-medium;
+            wrap: word-wrap;
+        }
+        if root.card.subtitle != "": ViewLabel {
+            text: root.card.subtitle;
+            color: Theme.text-muted;
+            font-size: Theme.font-size-12;
+        }
+        if root.card.badge != "": HorizontalLayout {
+            alignment: start;
+            Rectangle {
+                height: 20px;
                 border-radius: 10px;
-                background: FrappeTokens.surface;
-                border-width: 1px;
-                border-color: FrappeTokens.border;
-                accessible-role: button;
-                accessible-label: card.label + " " + card.value;
-                accessible-enabled: true;
-
-                TouchArea {
-                    clicked => { root.card-clicked(card.name); }
-                }
-
-                Rectangle {
-                    x: 0px;
-                    y: 14px;
-                    width: 4px;
-                    height: 36px;
-                    border-top-right-radius: 3px;
-                    border-bottom-right-radius: 3px;
-                    background: root.series-color(card.accent-index);
-                }
-
-                Text {
-                    x: 16px;
-                    y: 12px;
-                    width: parent.width - 32px;
-                    height: 18px;
-                    text: card.label;
-                    color: FrappeTokens.text;
-                    font-family: "Inter";
-                    font-size: 12.5px;
-                    font-weight: 500;
-                    overflow: elide;
-                }
-
-                Text {
-                    x: 16px;
-                    y: 36px;
-                    width: parent.width - 32px;
-                    height: 32px;
-                    text: card.value;
-                    color: FrappeTokens.text-strong;
-                    font-family: "Inter";
-                    font-size: 24px;
-                    font-weight: 700;
-                    overflow: elide;
-                }
-
-                Text {
-                    x: 16px;
-                    y: 74px;
-                    width: parent.width - 110px;
-                    height: 16px;
-                    text: card.subtitle;
-                    color: FrappeTokens.description-text;
-                    font-family: "Inter";
-                    font-size: 11.5px;
-                    overflow: elide;
-                }
-
-                if card.trend != "": Rectangle {
-                    x: parent.width - 88px;
-                    y: 71px;
-                    width: 74px;
-                    height: 20px;
-                    border-radius: 10px;
-                    background: card.trend-positive ? FrappeTokens.status-green-bg : FrappeTokens.status-red-bg;
-                    Text {
-                        width: parent.width;
-                        height: parent.height;
-                        text: card.trend;
-                        color: card.trend-positive ? FrappeTokens.status-green-text : FrappeTokens.status-red-text;
-                        font-family: "Inter";
-                        font-size: 11px;
-                        font-weight: 600;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                background: root.card.badge-theme == "red" ? Theme.danger-soft : (root.card.badge-theme == "amber" ? Theme.warning-soft : Theme.surface-muted);
+                HorizontalLayout {
+                    padding-left: Theme.spacing-2;
+                    padding-right: Theme.spacing-2;
+                    ViewLabel {
+                        text: root.card.badge;
+                        font-size: Theme.font-size-12;
+                        color: root.card.badge-theme == "red" ? Theme.danger : (root.card.badge-theme == "amber" ? Theme.warning : Theme.text-muted);
                     }
                 }
             }
-
-            for chart[chart-idx] in root.chart-cards: Rectangle {
-                x: 0px;
-                y: root.charts-top + chart-idx * 296px;
-                width: root.content-width;
-                height: 280px;
-                border-radius: 10px;
-                background: FrappeTokens.surface;
-                border-width: 1px;
-                border-color: FrappeTokens.border;
-
-                Text {
-                    x: 18px;
-                    y: 14px;
-                    width: parent.width - 200px;
-                    height: 22px;
-                    text: chart.title;
-                    color: FrappeTokens.text-strong;
-                    font-family: "Inter";
-                    font-size: 15px;
-                    font-weight: 600;
-                    overflow: elide;
+        }
+        HorizontalLayout {
+            spacing: Theme.spacing-2;
+            if root.card.left-column != "": Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
+                background: Theme.warning-soft;
+                ViewLabel {
+                    text: root.card.left-column;
+                    color: Theme.warning;
+                    font-size: Theme.font-size-12;
+                    horizontal-alignment: center;
                 }
-
-                Text {
-                    x: 18px;
-                    y: 36px;
-                    width: parent.width - 200px;
-                    height: 16px;
-                    text: chart.subtitle;
-                    color: FrappeTokens.description-text;
-                    font-family: "Inter";
-                    font-size: 12px;
-                    overflow: elide;
-                }
-
-                Rectangle {
-                    x: parent.width - 160px;
-                    y: 14px;
-                    width: 142px;
-                    height: 24px;
-                    border-radius: 12px;
-                    background: FrappeTokens.control-bg;
-                    Text {
-                        width: parent.width;
-                        height: parent.height;
-                        text: chart.chart-type + (chart.total-text != "" ? " · " + chart.total-text : "");
-                        color: FrappeTokens.text;
-                        font-family: "Inter";
-                        font-size: 11.5px;
-                        font-weight: 500;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                }
-
-                // Subtle horizontal reference gridlines for bar and line charts.
-                if chart.chart-type != "Donut" && chart.chart-type != "Pie" && chart.chart-type != "Percentage": Rectangle {
-                    x: 18px; y: 74px; width: parent.width - 36px; height: 1px; background: ViewTokens.chart-grid;
-                }
-                if chart.chart-type != "Donut" && chart.chart-type != "Pie" && chart.chart-type != "Percentage": Rectangle {
-                    x: 18px; y: 128px; width: parent.width - 36px; height: 1px; background: ViewTokens.chart-grid;
-                }
-                if chart.chart-type != "Donut" && chart.chart-type != "Pie" && chart.chart-type != "Percentage": Rectangle {
-                    x: 18px; y: 182px; width: parent.width - 36px; height: 1px; background: ViewTokens.chart-grid;
-                }
-                if chart.chart-type != "Donut" && chart.chart-type != "Pie" && chart.chart-type != "Percentage": Rectangle {
-                    x: 18px; y: 236px; width: parent.width - 36px; height: 1px; background: FrappeTokens.border;
-                }
-
-                // Native Bar Chart
-                if chart.chart-type != "Line" && chart.chart-type != "Donut" && chart.chart-type != "Pie" && chart.chart-type != "Percentage": HorizontalLayout {
-                    x: 24px;
-                    y: 74px;
-                    width: parent.width - 48px;
-                    height: 186px;
-                    spacing: 10px;
-                    for pt in chart.points: Rectangle {
-                        horizontal-stretch: 1;
-                        property <length> bar-h: max(4px, min(148px, pt.ratio * 148px));
-                        Text {
-                            x: 0px;
-                            y: 158px - bar-h - 18px;
-                            width: parent.width;
-                            height: 16px;
-                            text: pt.value-text;
-                            color: FrappeTokens.text;
-                            font-family: "Inter";
-                            font-size: 11px;
-                            horizontal-alignment: center;
-                            overflow: elide;
-                        }
-                        Rectangle {
-                            x: max(4px, (parent.width - 38px) / 2);
-                            y: 162px - bar-h;
-                            width: min(38px, max(10px, parent.width - 8px));
-                            height: bar-h;
-                            border-top-left-radius: 5px;
-                            border-top-right-radius: 5px;
-                            background: root.series-color(pt.color-index);
-                        }
-                        Text {
-                            x: 0px;
-                            y: 166px;
-                            width: parent.width;
-                            height: 18px;
-                            text: pt.label;
-                            color: FrappeTokens.description-text;
-                            font-family: "Inter";
-                            font-size: 11px;
-                            horizontal-alignment: center;
-                            overflow: elide;
-                        }
-                    }
-                }
-
-                // Native Line / Area Chart
-                if chart.chart-type == "Line": HorizontalLayout {
-                    x: 24px;
-                    y: 74px;
-                    width: parent.width - 48px;
-                    height: 186px;
-                    spacing: 8px;
-                    for pt in chart.points: Rectangle {
-                        horizontal-stretch: 1;
-                        property <length> plot-h: max(6px, min(144px, pt.ratio * 144px));
-                        Rectangle {
-                            x: 2px;
-                            y: 162px - plot-h;
-                            width: max(6px, parent.width - 4px);
-                            height: plot-h;
-                            background: ViewTokens.chart-area-soft;
-                            border-top-left-radius: 3px;
-                            border-top-right-radius: 3px;
-                        }
-                        Rectangle {
-                            x: 2px;
-                            y: 162px - plot-h;
-                            width: max(6px, parent.width - 4px);
-                            height: 3px;
-                            background: ViewTokens.chart-series-0;
-                        }
-                        Rectangle {
-                            x: (parent.width - 10px) / 2;
-                            y: 158px - plot-h;
-                            width: 10px;
-                            height: 10px;
-                            border-radius: 5px;
-                            background: FrappeTokens.surface;
-                            border-width: 2.5px;
-                            border-color: ViewTokens.chart-series-0;
-                        }
-                        Text {
-                            x: 0px;
-                            y: 138px - plot-h;
-                            width: parent.width;
-                            height: 16px;
-                            text: pt.value-text;
-                            color: FrappeTokens.text-strong;
-                            font-family: "Inter";
-                            font-size: 10.5px;
-                            font-weight: 600;
-                            horizontal-alignment: center;
-                            overflow: elide;
-                        }
-                        Text {
-                            x: 0px;
-                            y: 166px;
-                            width: parent.width;
-                            height: 18px;
-                            text: pt.label;
-                            color: FrappeTokens.description-text;
-                            font-family: "Inter";
-                            font-size: 11px;
-                            horizontal-alignment: center;
-                            overflow: elide;
-                        }
-                    }
-                }
-
-                // Native Donut / Percentage Summary Chart
-                if chart.chart-type == "Donut" || chart.chart-type == "Pie" || chart.chart-type == "Percentage": Rectangle {
-                    x: 18px;
-                    y: 68px;
-                    width: parent.width - 36px;
-                    height: 192px;
-
-                    // Center ring badge
-                    Rectangle {
-                        x: 16px;
-                        y: 18px;
-                        width: 140px;
-                        height: 140px;
-                        border-radius: 70px;
-                        border-width: 18px;
-                        border-color: ViewTokens.chart-series-0;
-                        background: FrappeTokens.surface;
-                        Text {
-                            y: 34px;
-                            width: parent.width;
-                            height: 24px;
-                            text: chart.total-text != "" ? chart.total-text : "Total";
-                            color: FrappeTokens.text-strong;
-                            font-family: "Inter";
-                            font-size: 16px;
-                            font-weight: 700;
-                            horizontal-alignment: center;
-                        }
-                        Text {
-                            y: 62px;
-                            width: parent.width;
-                            height: 18px;
-                            text: chart.chart-type;
-                            color: FrappeTokens.description-text;
-                            font-family: "Inter";
-                            font-size: 11.5px;
-                            horizontal-alignment: center;
-                        }
-                    }
-
-                    // Stacked proportional bar + legend
-                    Rectangle {
-                        x: 184px;
-                        y: 16px;
-                        width: parent.width - 196px;
-                        height: 16px;
-                        border-radius: 8px;
-                        clip: true;
-                        background: FrappeTokens.control-bg;
-                        HorizontalLayout {
-                            spacing: 1px;
-                            for pt in chart.points: Rectangle {
-                                horizontal-stretch: max(0.05, pt.ratio);
-                                background: root.series-color(pt.color-index);
-                            }
-                        }
-                    }
-
-                    VerticalLayout {
-                        x: 184px;
-                        y: 44px;
-                        width: parent.width - 196px;
-                        spacing: 8px;
-                        for pt in chart.points: HorizontalLayout {
-                            height: 22px;
-                            spacing: 8px;
-                            ChartSeriesSwatch {
-                                y: 5px;
-                                width: 12px;
-                                height: 12px;
-                                border-radius: 3px;
-                                color-index: pt.color-index;
-                            }
-                            Text {
-                                horizontal-stretch: 1;
-                                text: pt.label;
-                                color: FrappeTokens.text-strong;
-                                font-family: "Inter";
-                                font-size: 12.5px;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            Text {
-                                width: 96px;
-                                text: pt.value-text;
-                                color: FrappeTokens.text;
-                                font-family: "Inter";
-                                font-size: 12.5px;
-                                font-weight: 600;
-                                horizontal-alignment: right;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
-                }
+            }
+            if root.card.right-column != "": ViewLabel {
+                text: root.card.right-column;
+                color: Theme.text-muted;
+                font-size: Theme.font-size-12;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            ViewLabel {
+                text: root.card.meta;
+                color: Theme.text-subtle;
+                font-size: Theme.font-size-12;
+                horizontal-alignment: right;
+                height: 22px;
             }
         }
     }
@@ -697,7 +812,7 @@ export component FrappeKanbanView inherits Rectangle {
     in property <[FrappeNavItem]> nav-items;
     in property <[FrappeDockItem]> dock-items;
     in property <[string]> boards;
-    in property <string> active-board;
+    in property <string> active-board: "";
     in property <[FrappeKanbanColumn]> columns;
     in property <string> status-message: "";
     in property <bool> loading: false;
@@ -709,303 +824,491 @@ export component FrappeKanbanView inherits Rectangle {
     callback card-moved(string, string, string);
     callback refresh-clicked();
 
-    function indicator-color(indicator: string) -> color {
-        if indicator == "Green" || indicator == "green" { return FrappeTokens.status-green-text; }
-        if indicator == "Blue" || indicator == "blue" { return FrappeTokens.status-blue-text; }
-        if indicator == "Red" || indicator == "red" { return FrappeTokens.status-red-text; }
-        if indicator == "Orange" || indicator == "Amber" || indicator == "Yellow" || indicator == "amber" { return FrappeTokens.status-amber-text; }
-        if indicator == "Purple" || indicator == "purple" { return ViewTokens.status-purple-text; }
-        return FrappeTokens.text;
-    }
+    property <length> column-width: 320px;
+    property <length> column-pitch: self.column-width + Theme.spacing-3;
+    property <bool> drag-active;
+    property <FrappeKanbanCard> drag-card;
+    property <length> drag-x;
+    property <length> drag-y;
 
-    function pill-bg(theme: string) -> color {
-        if theme == "green" { return FrappeTokens.status-green-bg; }
-        if theme == "blue" { return FrappeTokens.status-blue-bg; }
-        if theme == "red" { return FrappeTokens.status-red-bg; }
-        if theme == "amber" { return FrappeTokens.status-amber-bg; }
-        if theme == "purple" { return ViewTokens.status-purple-bg; }
-        return FrappeTokens.control-bg;
-    }
+    background: Theme.surface;
 
-    function pill-fg(theme: string) -> color {
-        if theme == "green" { return FrappeTokens.status-green-text; }
-        if theme == "blue" { return FrappeTokens.status-blue-text; }
-        if theme == "red" { return FrappeTokens.status-red-text; }
-        if theme == "amber" { return FrappeTokens.status-amber-text; }
-        if theme == "purple" { return ViewTokens.status-purple-text; }
-        return FrappeTokens.text;
-    }
-
-    shell := FrappeShell {
-        embedded: root.embedded;
-        width: root.width;
-        height: root.height;
-        module-title: root.module-title;
-        title-prefix: root.doctype-title != "" ? root.doctype-title + " / " : "";
-        title: root.active-board != "" ? root.active-board : "Kanban";
-        nav-items: root.nav-items;
-        dock-items: root.dock-items;
-        nav-selected(index) => { root.nav-selected(index); }
-
-        refresh-btn := ViewActionButton {
-            x: parent.width - 104px;
-            y: 10px;
-            width: 80px;
-            text: root.loading ? "Loading..." : "↻ Refresh";
-            enabled: !root.loading;
-            clicked => { root.refresh-clicked(); }
-        }
-
-        FrappeViewSwitcherBar {
-            x: refresh-btn.x - 404px;
-            y: 7px;
-            width: 392px;
-            active-view: "kanban";
-            view-selected(v) => { root.view-selected(v); }
-        }
-
-        // Board selector strip
-        HorizontalLayout {
-            x: 298px;
-            y: 58px;
-            width: parent.width - 322px;
-            height: 30px;
-            spacing: 8px;
-            Text {
-                width: 52px;
-                text: "Boards:";
-                color: FrappeTokens.description-text;
-                font-family: "Inter";
-                font-size: 12.5px;
-                vertical-alignment: center;
+    VerticalLayout {
+        padding-left: ViewTokens.chrome-inset;
+        PageHead {
+            title: root.active-board == "" ? root.doctype-title + " Kanban" : root.active-board;
+            if root.boards.length > 0: MenuButton {
+                text: root.active-board;
+                selected: root.active-board;
+                items: root.boards;
+                accessible-name: "Kanban board";
+                width: 220px;
+                picked(index, board) => { root.board-selected(board); }
             }
-            for board-name in root.boards: ViewActionButton {
-                width: max(92px, board-name.character-count * 8px + 24px);
-                text: board-name;
-                active: board-name == root.active-board;
-                clicked => { root.board-selected(board-name); }
+            ViewSwitcher {
+                view: "kanban";
+                view-selected(v) => { root.view-selected(v); }
             }
-            if root.status-message != "": Text {
-                horizontal-stretch: 1;
-                text: root.status-message;
-                color: FrappeTokens.info-banner-text;
-                font-family: "Inter";
-                font-size: 12px;
-                horizontal-alignment: right;
-                vertical-alignment: center;
-                overflow: elide;
+            IconButton {
+                icon: @image-url("icons/refresh-cw.svg");
+                accessible-name: "Refresh board";
+                variant: "secondary";
+                loading: root.loading;
+                clicked => { root.refresh-clicked(); }
             }
         }
+        if root.status-message != "": ErrorBanner {
+            message: root.status-message;
+            retry => { root.refresh-clicked(); }
+        }
+        board := Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+            property <length> content-length: Theme.spacing-4 * 2 + root.columns.length * root.column-pitch - Theme.spacing-3;
+            property <int> drop-target: !root.drag-active ? -1 : floor((root.drag-x - self.absolute-position.x - lanes.content-x - Theme.spacing-4) / root.column-pitch);
 
-        // Horizontally scrollable Kanban lanes
-        kanban-scroll := Flickable {
-            x: 298px;
-            y: 98px;
-            width: parent.width - 318px;
-            height: root.height - 112px;
-            content-width: max(self.width, root.columns.length * 296px + 16px);
-            content-height: self.height;
-
-            for col[col-idx] in root.columns: Rectangle {
-                x: col-idx * 296px;
-                y: 0px;
-                width: 282px;
-                height: parent.height - 8px;
-                border-radius: 10px;
-                background: ViewTokens.kanban-lane-bg;
-                border-width: 1px;
-                border-color: FrappeTokens.border;
-
-                // Column header
-                Rectangle {
-                    x: 12px;
-                    y: 14px;
-                    width: 10px;
-                    height: 10px;
-                    border-radius: 5px;
-                    background: root.indicator-color(col.indicator);
+            function drop() {
+                // `drop-target` is only defined while the drag is active.
+                if (self.drop-target >= 0 && self.drop-target < root.columns.length && root.columns[self.drop-target].name != root.drag-card.column-name) {
+                    root.card-moved(root.drag-card.name, root.drag-card.column-name, root.columns[self.drop-target].name);
                 }
-                Text {
-                    x: 28px;
-                    y: 8px;
-                    width: 196px;
-                    height: 22px;
-                    text: col.title;
-                    color: FrappeTokens.text-strong;
-                    font-family: "Inter";
-                    font-size: 13.5px;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                Rectangle {
-                    x: parent.width - 44px;
-                    y: 9px;
-                    width: 32px;
-                    height: 20px;
-                    border-radius: 10px;
-                    background: FrappeTokens.surface;
-                    border-width: 1px;
-                    border-color: FrappeTokens.border;
-                    Text {
+                root.drag-active = false;
+            }
+
+            if !root.loading && root.boards.length == 0 && root.status-message == "": CenteredState {
+                width: parent.width;
+                height: parent.height;
+                icon: @image-url("icons/clipboard-list.svg");
+                title: "No Kanban boards";
+                description: "Create a board for this DocType from the list view in the web Desk.";
+            }
+            lanes := Flickable {
+                // Mouse drags move cards; the wheel and the scrollbar pan.
+                interactive: false;
+                width: parent.width;
+                height: parent.height - (scrollbar.visible ? Theme.spacing-3 : 0px);
+                content-width: max(self.width, board.content-length);
+                content-height: self.height;
+
+                for column[index] in root.columns: Rectangle {
+                    x: Theme.spacing-4 + index * root.column-pitch;
+                    y: Theme.spacing-2;
+                    width: root.column-width;
+                    height: parent.height - Theme.spacing-4;
+                    border-radius: Theme.radius-lg;
+                    background: ViewTokens.kanban-lane-bg;
+                    border-width: board.drop-target == index ? 1px : 0px;
+                    border-color: Theme.focus-ring;
+                    accessible-role: groupbox;
+                    accessible-label: column.title + " " + column.count-text;
+
+                    HorizontalLayout {
+                        y: 0px;
+                        height: 36px;
+                        padding-left: Theme.spacing-4;
+                        padding-right: Theme.spacing-4;
+                        spacing: Theme.spacing-2;
+                        Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            y: 14px;
+                            border-radius: 4px;
+                            background: ViewTokens.indicator(column.indicator);
+                        }
+                        ViewLabel {
+                            text: column.title;
+                            font-weight: Theme.font-weight-medium;
+                        }
+                        ViewLabel {
+                            text: column.count-text;
+                            color: Theme.text-subtle;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    cards := Flickable {
+                        interactive: false;
+                        x: 0px;
+                        y: 36px;
                         width: parent.width;
-                        height: parent.height;
-                        text: col.count-text;
-                        color: FrappeTokens.text;
-                        font-family: "Inter";
-                        font-size: 11px;
-                        font-weight: 600;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                        height: parent.height - 36px;
+                        content-height: max(self.height, stack.preferred-height);
+                        stack := VerticalLayout {
+                            width: cards.width;
+                            padding: Theme.spacing-3;
+                            spacing: Theme.spacing-2;
+                            alignment: start;
+                            for card in column.cards: KanbanCardTile {
+                                card: card;
+                                left-name: index > 0 ? root.columns[index - 1].name : "";
+                                right-name: index + 1 < root.columns.length ? root.columns[index + 1].name : "";
+                                open(name) => { root.card-opened(name); }
+                                drag-to(x, y) => {
+                                    root.drag-card = card;
+                                    root.drag-x = x;
+                                    root.drag-y = y;
+                                    root.drag-active = true;
+                                }
+                                drop() => { board.drop(); }
+                                move-to(target) => { root.card-moved(card.name, column.name, target); }
+                            }
+                            if column.cards.length < column.count-text.to-float(): HorizontalLayout {
+                                alignment: center;
+                                Button {
+                                    width: 120px;
+                                    text: "Load more";
+                                    size: "sm";
+                                    variant: "secondary";
+                                    // `__more__` is handled by the views controller.
+                                    clicked => { root.card-moved("__more__", column.name, column.name); }
+                                }
+                            }
+                        }
                     }
                 }
-
-                // Vertical card stack
-                Flickable {
-                    x: 8px;
-                    y: 38px;
-                    width: parent.width - 16px;
-                    height: parent.height - 46px;
-                    content-width: self.width;
-                    content-height: max(self.height, col.cards.length * 116px + 12px);
-
-                    for card[card-idx] in col.cards: Rectangle {
-                        x: 0px;
-                        y: card-idx * 116px;
-                        width: parent.width;
-                        height: 106px;
-                        border-radius: 8px;
-                        background: FrappeTokens.surface;
-                        border-width: 1px;
-                        border-color: ViewTokens.kanban-card-shadow;
-                        accessible-role: list-item;
-                        accessible-label: card.title;
-                        accessible-enabled: true;
-
-                        TouchArea {
-                            y: 0px;
-                            width: parent.width;
-                            height: 70px;
-                            clicked => { root.card-opened(card.name); }
-                        }
-
-                        Text {
-                            x: 10px;
-                            y: 8px;
-                            width: parent.width - 20px;
-                            height: 20px;
-                            text: card.title;
-                            color: FrappeTokens.text-strong;
-                            font-family: "Inter";
-                            font-size: 13px;
-                            font-weight: 600;
-                            overflow: elide;
-                        }
-
-                        Text {
-                            x: 10px;
-                            y: 28px;
-                            width: parent.width - 20px;
-                            height: 16px;
-                            text: card.subtitle;
-                            color: FrappeTokens.text;
-                            font-family: "Inter";
-                            font-size: 11.5px;
-                            overflow: elide;
-                        }
-
-                        Text {
-                            x: 10px;
-                            y: 47px;
-                            width: parent.width - 104px;
-                            height: 16px;
-                            text: card.meta;
-                            color: FrappeTokens.description-text;
-                            font-family: "Inter";
-                            font-size: 11px;
-                            overflow: elide;
-                        }
-
-                        if card.badge != "": Rectangle {
-                            x: parent.width - 88px;
-                            y: 45px;
-                            width: 78px;
-                            height: 20px;
-                            border-radius: 6px;
-                            background: root.pill-bg(card.badge-theme);
-                            Text {
-                                x: 6px;
-                                width: parent.width - 12px;
-                                height: parent.height;
-                                text: card.badge;
-                                color: root.pill-fg(card.badge-theme);
-                                font-family: "Inter";
-                                font-size: 10.5px;
-                                font-weight: 500;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                                overflow: elide;
+            }
+            scrollbar := Rectangle {
+                visible: board.content-length > board.width;
+                x: Theme.spacing-4;
+                y: parent.height - Theme.spacing-3;
+                width: parent.width - 2 * Theme.spacing-4;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.surface-muted;
+                accessible-role: slider;
+                accessible-label: "Scroll columns";
+                property <length> travel: max(0px, board.content-length - lanes.width);
+                Rectangle {
+                    width: max(40px, parent.width * lanes.width / max(1px, board.content-length));
+                    x: (parent.width - self.width) * min(1, -lanes.content-x / max(1px, scrollbar.travel));
+                    border-radius: 3px;
+                    background: thumb.has-hover || thumb.pressed ? Theme.text-subtle : Theme.border-strong;
+                    thumb := TouchArea {
+                        property <length> start;
+                        mouse-cursor: pointer;
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.down) {
+                                self.start = lanes.content-x;
                             }
                         }
+                        moved => {
+                            if (self.pressed) {
+                                lanes.content-x = clamp(lanes.content-x - (self.mouse-x - self.pressed-x) * scrollbar.travel / max(1px, scrollbar.width - parent.width), -scrollbar.travel, 0px);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if root.drag-active: Rectangle {
+        x: root.drag-x - root.absolute-position.x - self.width / 2;
+        y: root.drag-y - root.absolute-position.y - Theme.spacing-4;
+        width: root.column-width - 2 * Theme.spacing-3;
+        height: 44px;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: Theme.focus-ring;
+        background: Theme.surface;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: Theme.shadow;
+        ViewLabel {
+            x: Theme.spacing-3;
+            width: parent.width - Theme.spacing-5;
+            text: root.drag-card.title;
+        }
+    }
+}
 
-                        // Card move footer
-                        Rectangle {
-                            x: 8px;
-                            y: 72px;
-                            width: parent.width - 16px;
-                            height: 1px;
-                            background: FrappeTokens.subtle-line;
-                        }
-                        if card.can-move-left: Rectangle {
-                            x: 8px;
-                            y: 77px;
-                            width: 82px;
-                            height: 22px;
-                            border-radius: 5px;
-                            background: FrappeTokens.control-bg;
-                            accessible-role: button;
-                            accessible-label: "Move " + card.name + " to " + card.left-column;
-                            accessible-enabled: true;
-                            TouchArea {
-                                clicked => { root.card-moved(card.name, card.column-name, card.left-column); }
-                            }
-                            Text {
-                                width: parent.width;
-                                height: parent.height;
-                                text: "← Move";
-                                color: FrappeTokens.text-strong;
-                                font-family: "Inter";
-                                font-size: 11px;
-                                font-weight: 500;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                        }
-                        if card.can-move-right: Rectangle {
-                            x: parent.width - 90px;
-                            y: 77px;
-                            width: 82px;
-                            height: 22px;
-                            border-radius: 5px;
-                            background: FrappeTokens.control-bg;
-                            accessible-role: button;
-                            accessible-label: "Move " + card.name + " to " + card.right-column;
-                            accessible-enabled: true;
-                            TouchArea {
-                                clicked => { root.card-moved(card.name, card.column-name, card.right-column); }
-                            }
-                            Text {
-                                width: parent.width;
-                                height: parent.height;
-                                text: "Move →";
-                                color: FrappeTokens.text-strong;
-                                font-family: "Inter";
-                                font-size: 11px;
-                                font-weight: 500;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                        }
+// ----------------------------------------------------------------- calendar
+
+component EventPill inherits Rectangle {
+    in property <FrappeCalendarEventPill> event;
+    callback open(string);
+    property <color> tone: root.event.color-theme == "green" ? Theme.success : (root.event.color-theme == "red" ? Theme.danger : (root.event.color-theme == "amber" ? Theme.warning : Theme.info));
+    height: 22px;
+    min-width: 0px;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius-md;
+    background: root.event.color-theme == "green" ? Theme.success-soft : (root.event.color-theme == "red" ? Theme.danger-soft : (root.event.color-theme == "amber" ? Theme.warning-soft : Theme.info-soft));
+    border-width: touch.has-hover ? 1px : 0px;
+    border-color: root.tone;
+    accessible-role: button;
+    accessible-label: root.event.time-label + " " + root.event.title;
+    accessible-action-default => { root.open(root.event.id); }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.open(root.event.id); }
+    }
+    ViewLabel {
+        x: Theme.spacing-2;
+        width: max(0px, parent.width - Theme.spacing-3);
+        text: root.event.time-label == "" ? root.event.title : root.event.time-label + " " + root.event.title;
+        color: root.tone;
+        font-size: Theme.font-size-12;
+    }
+}
+
+component Segment inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+    width: 56px;
+    border-radius: Theme.radius-md;
+    background: root.active ? Theme.surface : (touch.has-hover ? Theme.surface-hover : transparent);
+    border-width: root.active || focus.has-focus ? 1px : 0px;
+    border-color: focus.has-focus ? Theme.focus-ring : Theme.border;
+    accessible-role: button;
+    accessible-label: root.text + " view";
+    accessible-action-default => { root.clicked(); }
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    ViewLabel {
+        text: root.text;
+        horizontal-alignment: center;
+        color: root.active ? Theme.text : Theme.text-muted;
+    }
+}
+
+component CellBorders inherits Rectangle {
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: Theme.border;
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+component MonthCell inherits Rectangle {
+    in property <FrappeCalendarCell> cell;
+    callback open(string);
+    clip: true;
+    background: root.cell.col == 0 ? ViewTokens.calendar-weekend-bg : Theme.surface;
+    accessible-role: text;
+    accessible-label: root.cell.date-iso;
+    CellBorders { }
+    if root.cell.is-today: Rectangle {
+        x: Theme.spacing-2;
+        y: Theme.spacing-1;
+        width: 24px;
+        height: 22px;
+        border-radius: Theme.radius-md;
+        background: ViewTokens.calendar-today-bg;
+    }
+    ViewLabel {
+        x: Theme.spacing-2;
+        y: Theme.spacing-1;
+        width: 24px;
+        height: 22px;
+        text: root.cell.day-number;
+        horizontal-alignment: center;
+        color: root.cell.is-today ? Theme.surface : (root.cell.in-current-month ? Theme.text : Theme.text-subtle);
+    }
+    VerticalLayout {
+        y: 30px;
+        height: self.preferred-height;
+        padding-left: Theme.spacing-1;
+        padding-right: Theme.spacing-2;
+        spacing: Theme.spacing-1;
+        for event in root.cell.events: EventPill {
+            event: event;
+            open(id) => { root.open(id); }
+        }
+    }
+}
+
+component MonthGrid inherits Rectangle {
+    in property <[FrappeCalendarCell]> cells;
+    in property <bool> hide-weekends;
+    callback open(string);
+
+    pure function day-width(col: int) -> length {
+        if (root.hide-weekends && (col == 0 || col == 6)) {
+            return 0px;
+        }
+        return root.width / (root.hide-weekends ? 5 : 7);
+    }
+    pure function week-height(week: int) -> length {
+        return 36px + 26px * max(
+            root.cells[week * 7].events.length, root.cells[week * 7 + 1].events.length,
+            root.cells[week * 7 + 2].events.length, root.cells[week * 7 + 3].events.length,
+            root.cells[week * 7 + 4].events.length, root.cells[week * 7 + 5].events.length,
+            root.cells[week * 7 + 6].events.length);
+    }
+    property <[string]> weekdays: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+    for name[col] in root.weekdays: Rectangle {
+        x: root.hide-weekends ? max(0, col - 1) * root.day-width(1) : col * root.day-width(1);
+        y: 0px;
+        width: root.day-width(col);
+        height: 36px;
+        visible: self.width > 0px;
+        CellBorders { }
+        ViewLabel {
+            text: name;
+            horizontal-alignment: center;
+        }
+    }
+    rows := Flickable {
+        y: 36px;
+        height: parent.height - 36px;
+        content-height: max(self.height, weeks.min-height);
+        weeks := VerticalLayout {
+            width: rows.width;
+            height: rows.content-height;
+            for week in 6: Rectangle {
+                min-height: root.week-height(week);
+                preferred-height: root.week-height(week);
+                vertical-stretch: 1;
+                for col in 7: MonthCell {
+                    x: root.hide-weekends ? max(0, col - 1) * root.day-width(1) : col * root.day-width(1);
+                    y: 0px;
+                    width: root.day-width(col);
+                    height: parent.height;
+                    visible: self.width > 0px;
+                    cell: root.cells[week * 7 + col];
+                    open(id) => { root.open(id); }
+                }
+            }
+        }
+    }
+}
+
+component TimeGrid inherits Rectangle {
+    in property <[FrappeCalendarCell]> cells;
+    in property <int> days: 7;
+    in property <bool> hide-weekends;
+    callback open(string);
+
+    property <length> axis: 56px;
+    property <length> hour-height: 48px;
+    property <int> shown-days: root.days == 7 && root.hide-weekends ? 5 : root.days;
+    pure function day-width(col: int) -> length {
+        if (root.days == 7 && root.hide-weekends && (col == 0 || col == 6)) {
+            return 0px;
+        }
+        return (root.width - root.axis) / root.shown-days;
+    }
+    pure function day-x(col: int) -> length {
+        return root.axis + (root.days == 7 && root.hide-weekends ? max(0, col - 1) : col) * (root.width - root.axis) / root.shown-days;
+    }
+    property <length> all-day-height: 16px + 26px * max(1,
+        root.cells[0].events.length, root.days > 1 ? root.cells[1].events.length : 0,
+        root.days > 1 ? root.cells[2].events.length : 0, root.days > 1 ? root.cells[3].events.length : 0,
+        root.days > 1 ? root.cells[4].events.length : 0, root.days > 1 ? root.cells[5].events.length : 0,
+        root.days > 1 ? root.cells[6].events.length : 0);
+
+    CellBorders {
+        width: root.axis;
+        height: 36px;
+        x: 0px;
+        y: 0px;
+    }
+    for col in root.days: Rectangle {
+        x: root.day-x(col);
+        y: 0px;
+        width: root.day-width(col);
+        height: 36px;
+        visible: self.width > 0px;
+        CellBorders { }
+        ViewLabel {
+            text: root.cells[col].day-number;
+            horizontal-alignment: center;
+            font-weight: root.cells[col].is-today ? Theme.font-weight-semibold : Theme.font-weight-regular;
+        }
+    }
+    CellBorders {
+        x: 0px;
+        y: 36px;
+        width: root.axis;
+        height: root.all-day-height;
+    }
+    ViewLabel {
+        x: 0px;
+        y: 36px;
+        width: root.axis - Theme.spacing-2;
+        height: root.all-day-height;
+        text: "all-day";
+        color: Theme.text-muted;
+        font-size: Theme.font-size-12;
+        horizontal-alignment: right;
+    }
+    for col in root.days: Rectangle {
+        x: root.day-x(col);
+        y: 36px;
+        width: root.day-width(col);
+        height: root.all-day-height;
+        visible: self.width > 0px;
+        clip: true;
+        CellBorders { }
+        VerticalLayout {
+            y: Theme.spacing-2;
+            height: self.preferred-height;
+            padding-left: Theme.spacing-1;
+            padding-right: Theme.spacing-2;
+            spacing: Theme.spacing-1;
+            for event in root.cells[col].events: EventPill {
+                event: event;
+                open(id) => { root.open(id); }
+            }
+        }
+    }
+    hours := Flickable {
+        y: 36px + root.all-day-height;
+        height: parent.height - self.y;
+        content-height: 24 * root.hour-height;
+        init => {
+            // The web opens week and day views at 6am.
+            self.content-y = -6 * root.hour-height;
+        }
+        for hour in 24: Rectangle {
+            y: hour * root.hour-height;
+            width: root.width;
+            height: root.hour-height;
+            CellBorders {
+                x: 0px;
+                width: root.axis;
+            }
+            ViewLabel {
+                x: 0px;
+                y: Theme.spacing-1;
+                width: root.axis - Theme.spacing-2;
+                height: 16px;
+                text: root.cells[root.days + hour * root.days].day-number;
+                color: Theme.text-muted;
+                font-size: Theme.font-size-12;
+                horizontal-alignment: right;
+            }
+            for col in root.days: Rectangle {
+                property <FrappeCalendarCell> cell: root.cells[root.days + hour * root.days + col];
+                x: root.day-x(col);
+                width: root.day-width(col);
+                visible: self.width > 0px;
+                clip: true;
+                CellBorders { }
+                HorizontalLayout {
+                    y: 2px;
+                    height: 22px;
+                    padding-left: Theme.spacing-1;
+                    padding-right: Theme.spacing-2;
+                    spacing: 2px;
+                    for event in cell.events: EventPill {
+                        event: event;
+                        open(id) => { root.open(id); }
                     }
                 }
             }
@@ -1019,7 +1322,7 @@ export component FrappeCalendarView inherits Rectangle {
     in property <string> doctype-title;
     in property <[FrappeNavItem]> nav-items;
     in property <[FrappeDockItem]> dock-items;
-    in property <string> period-label: "";
+    in property <string> period-label;
     in property <string> view-mode: "month";
     in property <[FrappeCalendarCell]> cells;
     in property <string> status-message: "";
@@ -1035,221 +1338,348 @@ export component FrappeCalendarView inherits Rectangle {
     callback date-clicked(string);
     callback refresh-clicked();
 
-    property <length> grid-width: max(630px, root.width - 322px);
-    property <length> cell-width: root.grid-width / 7;
-    property <int> row-count: root.view-mode == "week" ? 1 : 6;
-    property <length> grid-height: max(320px, root.height - 156px);
-    property <length> cell-height: root.grid-height / root.row-count;
+    property <bool> hide-weekends;
 
-    function event-bg(theme: string) -> color {
-        if theme == "green" { return FrappeTokens.status-green-bg; }
-        if theme == "red" { return FrappeTokens.status-red-bg; }
-        if theme == "amber" { return FrappeTokens.status-amber-bg; }
-        if theme == "purple" { return ViewTokens.status-purple-bg; }
-        return FrappeTokens.status-blue-bg;
-    }
+    background: Theme.surface;
 
-    function event-fg(theme: string) -> color {
-        if theme == "green" { return FrappeTokens.status-green-text; }
-        if theme == "red" { return FrappeTokens.status-red-text; }
-        if theme == "amber" { return FrappeTokens.status-amber-text; }
-        if theme == "purple" { return ViewTokens.status-purple-text; }
-        return FrappeTokens.status-blue-text;
-    }
-
-    shell := FrappeShell {
-        embedded: root.embedded;
-        width: root.width;
-        height: root.height;
-        module-title: root.module-title;
-        title-prefix: root.doctype-title != "" ? root.doctype-title + " / " : "";
-        title: "Calendar";
-        nav-items: root.nav-items;
-        dock-items: root.dock-items;
-        nav-selected(index) => { root.nav-selected(index); }
-
-        refresh-btn := ViewActionButton {
-            x: parent.width - 104px;
-            y: 10px;
-            width: 80px;
-            text: root.loading ? "Loading..." : "↻ Refresh";
-            enabled: !root.loading;
-            clicked => { root.refresh-clicked(); }
+    VerticalLayout {
+        padding-left: ViewTokens.chrome-inset;
+        PageHead {
+            title: root.doctype-title == "" ? "Calendar" : root.doctype-title + " Calendar";
+            ViewSwitcher {
+                view: "calendar";
+                view-selected(v) => { root.view-selected(v); }
+            }
+            IconButton {
+                icon: @image-url("icons/refresh-cw.svg");
+                accessible-name: "Refresh calendar";
+                variant: "secondary";
+                loading: root.loading;
+                clicked => { root.refresh-clicked(); }
+            }
         }
-
-        FrappeViewSwitcherBar {
-            x: refresh-btn.x - 404px;
-            y: 7px;
-            width: 392px;
-            active-view: "calendar";
-            view-selected(v) => { root.view-selected(v); }
+        if root.status-message != "": ErrorBanner {
+            message: root.status-message;
+            retry => { root.refresh-clicked(); }
         }
-
-        // Calendar navigation bar
         HorizontalLayout {
-            x: 298px;
-            y: 58px;
-            width: root.grid-width;
-            height: 30px;
-            spacing: 8px;
-
-            ViewActionButton {
-                width: 34px;
-                text: "‹";
+            height: 48px;
+            padding-left: Theme.spacing-4;
+            padding-right: Theme.spacing-4;
+            padding-top: Theme.spacing-2;
+            padding-bottom: Theme.spacing-2;
+            spacing: Theme.spacing-2;
+            IconButton {
+                icon: @image-url("icons/chevron-left.svg");
+                accessible-name: "Previous period";
                 clicked => { root.prev-period(); }
             }
-            ViewActionButton {
-                width: 68px;
-                text: "Today";
-                clicked => { root.today-clicked(); }
+            ViewLabel {
+                text: root.period-label;
+                font-size: Theme.font-size-14;
+                horizontal-alignment: center;
+                min-width: 170px;
             }
-            ViewActionButton {
-                width: 34px;
-                text: "›";
+            IconButton {
+                icon: @image-url("icons/chevron-right.svg");
+                accessible-name: "Next period";
                 clicked => { root.next-period(); }
             }
-            Text {
+            Rectangle {
                 horizontal-stretch: 1;
-                text: root.period-label;
-                color: FrappeTokens.text-strong;
-                font-family: "Inter";
-                font-size: 15px;
-                font-weight: 600;
-                vertical-alignment: center;
-                overflow: elide;
             }
-            if root.status-message != "": Text {
-                width: 180px;
-                text: root.status-message;
-                color: FrappeTokens.info-banner-text;
-                font-family: "Inter";
-                font-size: 12px;
-                horizontal-alignment: right;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            ViewActionButton {
+            Button {
+                text: "Today";
+                variant: "secondary";
                 width: 72px;
-                text: "Month";
-                active: root.view-mode == "month";
-                clicked => { root.mode-changed("month"); }
+                // The views controller marks a range that contains today.
+                enabled: !(root.cells.length > 0 && root.cells[0].overflow-text == "current");
+                clicked => { root.today-clicked(); }
             }
-            ViewActionButton {
-                width: 72px;
-                text: "Week";
-                active: root.view-mode == "week";
-                clicked => { root.mode-changed("week"); }
+            Rectangle {
+                width: 176px;
+                border-radius: Theme.radius-lg;
+                background: Theme.surface-muted;
+                HorizontalLayout {
+                    padding: 2px;
+                    spacing: 2px;
+                    Segment {
+                        text: "Month";
+                        active: root.view-mode == "month";
+                        clicked => { root.mode-changed("month"); }
+                    }
+                    Segment {
+                        text: "Week";
+                        active: root.view-mode == "week";
+                        clicked => { root.mode-changed("week"); }
+                    }
+                    Segment {
+                        text: "Day";
+                        active: root.view-mode == "day";
+                        clicked => { root.mode-changed("day"); }
+                    }
+                }
             }
         }
-
-        // Weekday headers
         HorizontalLayout {
-            x: 298px;
-            y: 96px;
-            width: root.grid-width;
-            height: 28px;
-            for day-name in ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]: Rectangle {
-                horizontal-stretch: 1;
-                background: FrappeTokens.control-bg;
+            vertical-stretch: 1;
+            padding-left: Theme.spacing-4;
+            padding-right: Theme.spacing-4;
+            Rectangle {
                 border-width: 1px;
-                border-color: FrappeTokens.border;
-                Text {
-                    width: parent.width;
-                    height: parent.height;
-                    text: day-name;
-                    color: FrappeTokens.text;
-                    font-family: "Inter";
-                    font-size: 12px;
-                    font-weight: 600;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                border-color: Theme.border;
+                clip: true;
+                if root.view-mode == "month": MonthGrid {
+                    cells: root.cells;
+                    hide-weekends: root.hide-weekends;
+                    open(id) => { root.event-clicked(id); }
+                }
+                if root.view-mode == "week": TimeGrid {
+                    cells: root.cells;
+                    days: 7;
+                    hide-weekends: root.hide-weekends;
+                    open(id) => { root.event-clicked(id); }
+                }
+                if root.view-mode == "day": TimeGrid {
+                    cells: root.cells;
+                    days: 1;
+                    open(id) => { root.event-clicked(id); }
                 }
             }
         }
-
-        // Calendar date cells grid
-        Rectangle {
-            x: 298px;
-            y: 124px;
-            width: root.grid-width;
-            height: root.grid-height;
-            border-width: 1px;
-            border-color: FrappeTokens.border;
-            background: FrappeTokens.surface;
-            clip: true;
-
-            for cell in root.cells: Rectangle {
-                x: cell.col * root.cell-width;
-                y: cell.row * root.cell-height;
-                width: root.cell-width;
-                height: root.cell-height;
-                border-width: 0.5px;
-                border-color: FrappeTokens.border;
-                background: (cell.col == 0 || cell.col == 6) ? ViewTokens.calendar-weekend-bg : FrappeTokens.surface;
-                clip: true;
-
-                TouchArea {
-                    clicked => { root.date-clicked(cell.date-iso); }
-                }
-
-                Rectangle {
-                    x: 6px;
-                    y: 5px;
-                    width: 22px;
-                    height: 22px;
-                    border-radius: 11px;
-                    background: cell.is-today ? ViewTokens.calendar-today-bg : transparent;
-                    Text {
-                        width: parent.width;
-                        height: parent.height;
-                        text: cell.day-number;
-                        color: cell.is-today ? FrappeTokens.surface : (cell.in-current-month ? FrappeTokens.text-strong : FrappeTokens.placeholder);
-                        font-family: "Inter";
-                        font-size: 11.5px;
-                        font-weight: cell.is-today ? 700 : 500;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
-
-                VerticalLayout {
-                    x: 4px;
-                    y: 30px;
-                    width: parent.width - 8px;
-                    spacing: 3px;
-                    for ev in cell.events: Rectangle {
-                        height: 20px;
-                        border-radius: 4px;
-                        background: root.event-bg(ev.color-theme);
-                        accessible-role: button;
-                        accessible-label: ev.title;
-                        accessible-enabled: true;
-                        TouchArea {
-                            clicked => { root.event-clicked(ev.id); }
-                        }
-                        Text {
-                            x: 5px;
-                            width: parent.width - 10px;
-                            height: parent.height;
-                            text: ev.time-label != "" ? ev.time-label + " " + ev.title : ev.title;
-                            color: root.event-fg(ev.color-theme);
-                            font-family: "Inter";
-                            font-size: 11px;
-                            font-weight: 500;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                    }
-                    if cell.overflow-text != "": Text {
-                        height: 15px;
-                        text: cell.overflow-text;
-                        color: FrappeTokens.description-text;
-                        font-family: "Inter";
-                        font-size: 10.5px;
-                        font-weight: 500;
-                    }
-                }
+        HorizontalLayout {
+            height: 44px;
+            padding-left: Theme.spacing-4;
+            padding-right: Theme.spacing-4;
+            padding-top: Theme.spacing-2;
+            padding-bottom: Theme.spacing-2;
+            alignment: end;
+            Button {
+                width: 128px;
+                size: "sm";
+                variant: "secondary";
+                text: root.hide-weekends ? "Show Weekends" : "Hide Weekends";
+                clicked => { root.hide-weekends = !root.hide-weekends; }
             }
+        }
+    }
+}
+
+// -------------------------------------------------------------------- print
+
+component PaperText inherits ViewLabel {
+    in property <float> zoom: 1;
+    in property <bool> muted;
+    in property <bool> strong;
+    color: root.muted ? ViewTokens.paper-muted : ViewTokens.paper-text;
+    font-size: Theme.font-size-13 * root.zoom;
+    font-weight: root.strong ? Theme.font-weight-semibold : Theme.font-weight-regular;
+    vertical-alignment: top;
+    wrap: word-wrap;
+    min-width: 0px;
+}
+
+// One row of the paper page; see frappe_views/print_layout.rs for the slots.
+component PrintRow inherits VerticalLayout {
+    in property <FrappePrintBlock> block;
+    in property <float> zoom: 1;
+    in property <length> row-width;
+    property <bool> header: root.block.kind == "table-header";
+
+    if root.block.kind == "letterhead": HorizontalLayout {
+        padding-bottom: Theme.spacing-4 * root.zoom;
+        spacing: Theme.spacing-4;
+        VerticalLayout {
+            alignment: start;
+            width: root.row-width * 0.55;
+            PaperText {
+                zoom: root.zoom;
+                text: root.block.text;
+                strong: true;
+                font-size: Theme.font-size-16 * root.zoom;
+            }
+            if root.block.label != "": PaperText {
+                zoom: root.zoom;
+                muted: true;
+                text: root.block.label;
+            }
+        }
+        VerticalLayout {
+            alignment: start;
+            PaperText {
+                zoom: root.zoom;
+                text: root.block.secondary;
+                strong: true;
+                horizontal-alignment: right;
+            }
+            PaperText {
+                zoom: root.zoom;
+                muted: true;
+                text: root.block.col1;
+                horizontal-alignment: right;
+            }
+            if root.block.col2 != "": PaperText {
+                zoom: root.zoom;
+                muted: true;
+                text: root.block.col2;
+                horizontal-alignment: right;
+            }
+        }
+    }
+    if root.block.kind == "heading": VerticalLayout {
+        padding-bottom: Theme.spacing-3 * root.zoom;
+        PaperText {
+            zoom: root.zoom;
+            text: root.block.text;
+            strong: true;
+            font-size: Theme.font-size-20 * root.zoom;
+        }
+        if root.block.secondary != "": PaperText {
+            zoom: root.zoom;
+            muted: true;
+            text: root.block.secondary;
+        }
+    }
+    if root.block.kind == "subheading" || root.block.kind == "paragraph": VerticalLayout {
+        padding-bottom: Theme.spacing-1 * root.zoom;
+        PaperText {
+            zoom: root.zoom;
+            text: root.block.text;
+            strong: root.block.kind == "subheading";
+        }
+    }
+    if root.block.kind == "divider": VerticalLayout {
+        padding-top: Theme.spacing-2 * root.zoom;
+        padding-bottom: Theme.spacing-2 * root.zoom;
+        Rectangle {
+            height: 1px;
+            background: ViewTokens.paper-line;
+        }
+    }
+    if root.block.kind == "split": split := HorizontalLayout {
+        padding-top: Theme.spacing-1 * root.zoom;
+        padding-bottom: Theme.spacing-1 * root.zoom;
+        spacing: Theme.spacing-5 * root.zoom;
+        property <bool> two: root.block.col4 == "two";
+        property <length> half: self.two ? (root.row-width - self.spacing) / 2 : root.row-width;
+        HorizontalLayout {
+            width: split.half;
+            spacing: Theme.spacing-2 * root.zoom;
+            if root.block.label != "": PaperText {
+                zoom: root.zoom;
+                muted: true;
+                text: root.block.label;
+                width: split.two ? parent.width * 0.35 : 140px * root.zoom;
+            }
+            PaperText {
+                zoom: root.zoom;
+                text: root.block.text;
+                strong: root.block.col2 == "bold";
+                muted: root.block.col2 == "muted";
+                horizontal-stretch: 1;
+            }
+        }
+        if split.two: HorizontalLayout {
+            width: split.half;
+            spacing: Theme.spacing-2 * root.zoom;
+            PaperText {
+                zoom: root.zoom;
+                muted: root.block.col3 != "bold";
+                strong: root.block.col3 == "bold";
+                text: root.block.secondary;
+                width: parent.width * 0.45;
+            }
+            PaperText {
+                zoom: root.zoom;
+                text: root.block.col1;
+                strong: root.block.col3 == "bold";
+                horizontal-alignment: right;
+                horizontal-stretch: 1;
+            }
+        }
+    }
+    if root.block.kind == "fields": HorizontalLayout {
+        padding-top: Theme.spacing-1 * root.zoom;
+        padding-bottom: Theme.spacing-1 * root.zoom;
+        spacing: Theme.spacing-3 * root.zoom;
+        property <length> third: (root.row-width - 2 * self.spacing) / 3;
+        VerticalLayout {
+            width: parent.third;
+            alignment: start;
+            PaperText { zoom: root.zoom; muted: true; text: root.block.label; }
+            PaperText { zoom: root.zoom; text: root.block.text; }
+        }
+        VerticalLayout {
+            width: parent.third;
+            alignment: start;
+            PaperText { zoom: root.zoom; muted: true; text: root.block.secondary; }
+            PaperText { zoom: root.zoom; text: root.block.col1; }
+        }
+        VerticalLayout {
+            width: parent.third;
+            alignment: start;
+            PaperText { zoom: root.zoom; muted: true; text: root.block.col2; }
+            PaperText { zoom: root.zoom; text: root.block.col3; }
+        }
+    }
+    if root.block.kind == "table-header" || root.block.kind == "table-row": Rectangle {
+        height: table-row.preferred-height;
+        background: root.header ? ViewTokens.paper-header : transparent;
+        table-row := HorizontalLayout {
+            width: root.row-width;
+            padding: Theme.spacing-2 * root.zoom;
+            spacing: Theme.spacing-2 * root.zoom;
+            if root.block.label != "": PaperText {
+                zoom: root.zoom;
+                muted: root.header;
+                text: root.block.label;
+                width: 28px * root.zoom;
+            }
+            PaperText {
+                zoom: root.zoom;
+                muted: root.header;
+                text: root.block.text;
+                horizontal-stretch: 1;
+            }
+            if root.block.secondary != "": PaperText {
+                zoom: root.zoom;
+                muted: root.header;
+                text: root.block.secondary;
+                width: 104px * root.zoom;
+            }
+            if root.block.col1 != "": PaperText {
+                zoom: root.zoom;
+                muted: root.header;
+                text: root.block.col1;
+                width: 76px * root.zoom;
+                horizontal-alignment: right;
+            }
+            if root.block.col2 != "": PaperText {
+                zoom: root.zoom;
+                muted: root.header;
+                text: root.block.col2;
+                width: 76px * root.zoom;
+                horizontal-alignment: right;
+            }
+            if root.block.col3 != "": PaperText {
+                zoom: root.zoom;
+                muted: root.header;
+                text: root.block.col3;
+                width: 76px * root.zoom;
+                horizontal-alignment: right;
+            }
+            if root.block.col4 != "": PaperText {
+                zoom: root.zoom;
+                muted: root.header;
+                text: root.block.col4;
+                width: 76px * root.zoom;
+                horizontal-alignment: right;
+            }
+        }
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: ViewTokens.paper-line;
         }
     }
 }
@@ -1280,349 +1710,171 @@ export component FrappePrintPreviewView inherits Rectangle {
     callback print-clicked();
     callback refresh-clicked();
 
-    property <length> content-width: max(620px, root.width - 316px);
-    property <length> paper-width: min(760px, root.content-width - 48px);
+    // 0 means "fit the page to the window".
+    property <float> zoom-level: 0;
+    // The first block carries the page breadcrumb.
+    property <bool> has-page: root.preview-blocks.length > 1;
 
-    shell := FrappeShell {
-        embedded: root.embedded;
-        width: root.width;
-        height: root.height;
-        module-title: root.module-title;
-        title-prefix: root.doctype-title != "" ? root.doctype-title + " / " : "";
-        title: "Print Preview · " + root.document-name;
-        nav-items: root.nav-items;
-        dock-items: root.dock-items;
-        nav-selected(index) => { root.nav-selected(index); }
+    background: Theme.surface;
 
-        print-btn := ViewActionButton {
-            x: parent.width - 116px;
-            y: 10px;
-            width: 92px;
-            text: "Print";
-            primary: true;
-            enabled: !root.loading;
-            clicked => { root.print-clicked(); }
+    VerticalLayout {
+        padding-left: ViewTokens.chrome-inset;
+        PageHead {
+            title: root.preview-blocks.length > 0 && root.preview-blocks[0].kind == "title" ? root.preview-blocks[0].text : "Print";
+            IconButton {
+                icon: @image-url("icons/download.svg");
+                accessible-name: "Download PDF";
+                variant: "secondary";
+                enabled: root.has-page;
+                clicked => { root.save-pdf-clicked(); }
+            }
+            IconButton {
+                icon: @image-url("icons/file-text.svg");
+                accessible-name: "Form";
+                variant: "secondary";
+                clicked => { root.close-clicked(); }
+            }
+            IconButton {
+                icon: @image-url("icons/refresh-cw.svg");
+                accessible-name: "Refresh preview";
+                variant: "secondary";
+                loading: root.loading;
+                clicked => { root.refresh-clicked(); }
+            }
+            Button {
+                text: "Print";
+                width: 80px;
+                enabled: root.has-page;
+                clicked => { root.print-clicked(); }
+            }
         }
-
-        pdf-btn := ViewActionButton {
-            x: print-btn.x - 102px;
-            y: 10px;
-            width: 94px;
-            text: "Save PDF";
-            enabled: !root.loading;
-            clicked => { root.save-pdf-clicked(); }
+        if root.status-message != "": ErrorBanner {
+            message: root.status-message;
+            is-error: root.status-is-error;
+            retry => { root.refresh-clicked(); }
         }
-
-        back-btn := ViewActionButton {
-            x: pdf-btn.x - 86px;
-            y: 10px;
-            width: 78px;
-            text: "← Back";
-            clicked => { root.close-clicked(); }
-        }
-
-        // Format & Letterhead controls bar
-        Rectangle {
-            x: 296px;
-            y: 54px;
-            width: root.content-width;
-            height: 44px;
-            border-radius: 8px;
-            background: FrappeTokens.muted-bg;
-            border-width: 1px;
-            border-color: FrappeTokens.border;
-
-            HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 12px;
-                padding-top: 8px;
-                padding-bottom: 8px;
-                spacing: 8px;
-
-                Text {
-                    width: 52px;
-                    text: "Format:";
-                    color: FrappeTokens.description-text;
-                    font-family: "Inter";
-                    font-size: 12.5px;
-                    vertical-alignment: center;
-                }
-
-                for fmt in root.print-formats: ViewActionButton {
-                    width: max(84px, fmt.character-count * 7.5px + 22px);
-                    text: fmt;
-                    active: fmt == root.active-print-format;
-                    clicked => { root.print-format-selected(fmt); }
-                }
-
-                Rectangle { horizontal-stretch: 1; background: transparent; }
-
-                // Letterhead toggle
-                Rectangle {
-                    width: 138px;
-                    height: 28px;
-                    accessible-role: checkbox;
-                    accessible-label: "Include Letterhead";
-                    accessible-enabled: true;
-                    TouchArea {
-                        clicked => {
-                            root.include-letterhead = !root.include-letterhead;
-                            root.letterhead-toggled(root.include-letterhead);
-                        }
+        HorizontalLayout {
+            vertical-stretch: 1;
+            Rectangle {
+                width: root.width - ViewTokens.chrome-inset >= 900px ? 264px : 220px;
+                VerticalLayout {
+                    padding: Theme.spacing-4;
+                    spacing: Theme.spacing-2;
+                    alignment: start;
+                    ViewLabel {
+                        text: "Format";
+                        color: Theme.text-subtle;
                     }
-                    Rectangle {
-                        x: 4px;
-                        y: 7px;
-                        width: 14px;
-                        height: 14px;
-                        border-radius: 3px;
+                    ViewLabel {
+                        text: "Print Format";
+                        color: Theme.text-muted;
+                    }
+                    MenuButton {
+                        text: root.active-print-format;
+                        selected: root.active-print-format;
+                        items: root.print-formats;
+                        menu-width: 0px;
+                        accessible-name: "Print Format";
+                        picked(index, name) => { root.print-format-selected(name); }
+                    }
+                    ViewLabel {
+                        text: "Letter Head";
+                        color: Theme.text-muted;
+                    }
+                    MenuButton {
+                        text: root.active-letterhead == "" ? "No Letterhead" : root.active-letterhead;
+                        selected: self.text;
+                        items: root.letterheads;
+                        menu-width: 0px;
+                        accessible-name: "Letter Head";
+                        picked(index, name) => { root.letterhead-selected(name); }
+                    }
+                }
+                Rectangle {
+                    x: parent.width - 1px;
+                    width: 1px;
+                    background: Theme.border;
+                }
+            }
+            canvas := Rectangle {
+                horizontal-stretch: 1;
+                background: ViewTokens.print-canvas-bg;
+                clip: true;
+                property <float> fit: min(1.0, max(0.4, (self.width - 2 * Theme.spacing-4) / 794px));
+                property <float> zoom: root.zoom-level == 0 ? self.fit : root.zoom-level;
+
+                if !root.loading && !root.has-page && root.status-message == "": CenteredState {
+                    width: parent.width;
+                    height: parent.height;
+                    icon: @image-url("icons/printer.svg");
+                    title: "Nothing to print";
+                    description: "Open a document and choose Print.";
+                }
+                if root.has-page: pages := Flickable {
+                    width: parent.width;
+                    height: parent.height;
+                    content-width: max(self.width, paper.width + 2 * Theme.spacing-4);
+                    content-height: max(self.height, paper.height + 80px);
+
+                    paper := Rectangle {
+                        x: max(Theme.spacing-4, (pages.width - self.width) / 2);
+                        y: Theme.spacing-4;
+                        // A4 at 96 dpi.
+                        width: 794px * canvas.zoom;
+                        height: max(1000px * canvas.zoom, sheet.preferred-height);
+                        background: ViewTokens.paper;
                         border-width: 1px;
-                        border-color: FrappeTokens.checkbox-border;
-                        background: root.include-letterhead ? FrappeTokens.checkbox-checked-bg : FrappeTokens.surface;
-                        Text {
-                            width: parent.width;
-                            height: parent.height;
-                            text: root.include-letterhead ? "✓" : "";
-                            color: FrappeTokens.surface;
-                            font-family: "Inter";
-                            font-size: 10.5px;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
+                        border-color: ViewTokens.print-paper-border;
+                        accessible-role: groupbox;
+                        accessible-label: "Print preview of " + root.document-name;
+                        sheet := VerticalLayout {
+                            width: paper.width;
+                            padding: 48px * canvas.zoom;
+                            alignment: start;
+                            for block in root.preview-blocks: PrintRow {
+                                block: block;
+                                zoom: canvas.zoom;
+                                row-width: paper.width - 96px * canvas.zoom;
+                            }
                         }
                     }
-                    Text {
-                        x: 24px;
-                        width: 112px;
-                        height: 28px;
-                        text: "Letterhead";
-                        color: FrappeTokens.text-strong;
-                        font-family: "Inter";
-                        font-size: 12.5px;
-                        font-weight: 500;
-                        vertical-alignment: center;
-                    }
                 }
-
-                if root.include-letterhead && root.letterheads.length > 0: HorizontalLayout {
-                    spacing: 6px;
-                    for lh in root.letterheads: ViewActionButton {
-                        width: max(80px, lh.character-count * 7.5px + 20px);
-                        text: lh;
-                        active: lh == root.active-letterhead;
-                        clicked => { root.letterhead-selected(lh); }
-                    }
-                }
-            }
-        }
-
-        if root.status-message != "": Rectangle {
-            x: 296px;
-            y: 104px;
-            width: root.content-width;
-            height: 30px;
-            border-radius: 6px;
-            background: root.status-is-error ? FrappeTokens.status-red-bg : FrappeTokens.info-banner-bg;
-            border-width: 1px;
-            border-color: root.status-is-error ? FrappeTokens.status-red-border : FrappeTokens.info-banner-border;
-            Text {
-                x: 12px;
-                width: parent.width - 24px;
-                height: parent.height;
-                text: root.status-message;
-                color: root.status-is-error ? FrappeTokens.status-red-text : FrappeTokens.info-banner-text;
-                font-family: "Inter";
-                font-size: 12px;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-        }
-
-        // Scrollable A4 Print Sheet Canvas
-        Rectangle {
-            x: 296px;
-            y: root.status-message != "" ? 142px : 108px;
-            width: root.content-width;
-            height: root.height - (root.status-message != "" ? 156px : 122px);
-            border-radius: 10px;
-            background: ViewTokens.print-canvas-bg;
-            clip: true;
-
-            Flickable {
-                width: parent.width;
-                height: parent.height;
-                content-width: self.width;
-                content-height: max(self.height, sheet-content.preferred-height + 64px);
-
-                Rectangle {
-                    x: (parent.width - root.paper-width) / 2;
-                    y: 22px;
-                    width: root.paper-width;
-                    height: max(680px, sheet-content.preferred-height + 40px);
-                    border-radius: 4px;
-                    background: FrappeTokens.surface;
+                if root.has-page: Rectangle {
+                    x: (parent.width - self.width) / 2;
+                    y: parent.height - self.height - Theme.spacing-3;
+                    width: zoom-row.preferred-width;
+                    height: 40px;
+                    border-radius: Theme.radius-lg;
                     border-width: 1px;
-                    border-color: ViewTokens.print-paper-border;
-
-                    sheet-content := VerticalLayout {
-                        x: 28px;
-                        y: 24px;
-                        width: parent.width - 56px;
-                        spacing: 8px;
-
-                        for block in root.preview-blocks: Rectangle {
-                            // Letterhead banner
-                            if block.kind == "letterhead": VerticalLayout {
-                                spacing: 4px;
-                                Text {
-                                    text: block.text;
-                                    color: FrappeTokens.text-strong;
-                                    font-family: "Inter";
-                                    font-size: 16px;
-                                    font-weight: 700;
-                                    wrap: word-wrap;
-                                }
-                                if block.secondary != "": Text {
-                                    text: block.secondary;
-                                    color: FrappeTokens.text;
-                                    font-family: "Inter";
-                                    font-size: 11.5px;
-                                    wrap: word-wrap;
-                                }
-                                Rectangle { height: 2px; background: FrappeTokens.text-strong; }
-                            }
-
-                            // Document heading
-                            if block.kind == "heading": HorizontalLayout {
-                                spacing: 12px;
-                                Text {
-                                    horizontal-stretch: 1;
-                                    text: block.text;
-                                    color: FrappeTokens.text-strong;
-                                    font-family: "Inter";
-                                    font-size: 20px;
-                                    font-weight: 700;
-                                    wrap: word-wrap;
-                                }
-                                if block.secondary != "": Text {
-                                    text: block.secondary;
-                                    color: FrappeTokens.text;
-                                    font-family: "Inter";
-                                    font-size: 13px;
-                                    font-weight: 500;
-                                    vertical-alignment: center;
-                                }
-                            }
-
-                            // Section subheading
-                            if block.kind == "subheading": VerticalLayout {
-                                padding-top: 6px;
-                                spacing: 4px;
-                                Text {
-                                    text: block.text;
-                                    color: FrappeTokens.text-strong;
-                                    font-family: "Inter";
-                                    font-size: 13.5px;
-                                    font-weight: 600;
-                                }
-                                Rectangle { height: 1px; background: FrappeTokens.border; }
-                            }
-
-                            // Key-Value metadata row
-                            if block.kind == "meta-row": HorizontalLayout {
-                                spacing: 12px;
-                                Text {
-                                    width: 180px;
-                                    text: block.label;
-                                    color: FrappeTokens.description-text;
-                                    font-family: "Inter";
-                                    font-size: 12.5px;
-                                    font-weight: 500;
-                                    overflow: elide;
-                                }
-                                Text {
-                                    horizontal-stretch: 1;
-                                    text: block.text;
-                                    color: FrappeTokens.text-strong;
-                                    font-family: "Inter";
-                                    font-size: 12.5px;
-                                    font-weight: 500;
-                                    wrap: word-wrap;
-                                }
-                            }
-
-                            // Table header
-                            if block.kind == "table-header": Rectangle {
-                                height: 28px;
-                                background: ViewTokens.print-table-header-bg;
-                                border-width: 1px;
-                                border-color: FrappeTokens.border;
-                                HorizontalLayout {
-                                    padding-left: 8px;
-                                    padding-right: 8px;
-                                    spacing: 8px;
-                                    Text { horizontal-stretch: 3; text: block.col1; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 11.5px; font-weight: 600; vertical-alignment: center; overflow: elide; }
-                                    Text { horizontal-stretch: 1; text: block.col2; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 11.5px; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
-                                    Text { horizontal-stretch: 1; text: block.col3; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 11.5px; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
-                                    Text { horizontal-stretch: 1; text: block.col4; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 11.5px; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
-                                }
-                            }
-
-                            // Table row
-                            if block.kind == "table-row": Rectangle {
-                                min-height: 26px;
-                                border-width: 0.5px;
-                                border-color: FrappeTokens.border;
-                                HorizontalLayout {
-                                    padding-left: 8px;
-                                    padding-right: 8px;
-                                    padding-top: 4px;
-                                    padding-bottom: 4px;
-                                    spacing: 8px;
-                                    Text { horizontal-stretch: 3; text: block.col1; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 12px; wrap: word-wrap; }
-                                    Text { horizontal-stretch: 1; text: block.col2; color: FrappeTokens.text; font-family: "Inter"; font-size: 12px; horizontal-alignment: right; overflow: elide; }
-                                    Text { horizontal-stretch: 1; text: block.col3; color: FrappeTokens.text; font-family: "Inter"; font-size: 12px; horizontal-alignment: right; overflow: elide; }
-                                    Text { horizontal-stretch: 1; text: block.col4; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 12px; font-weight: 500; horizontal-alignment: right; overflow: elide; }
-                                }
-                            }
-
-                            // Total row
-                            if block.kind == "total-row": Rectangle {
-                                height: 30px;
-                                background: FrappeTokens.muted-bg;
-                                border-width: 1px;
-                                border-color: FrappeTokens.border;
-                                HorizontalLayout {
-                                    padding-left: 10px;
-                                    padding-right: 10px;
-                                    Text { horizontal-stretch: 1; text: block.label; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 13px; font-weight: 700; vertical-alignment: center; }
-                                    Text { width: 160px; text: block.text; color: FrappeTokens.text-strong; font-family: "Inter"; font-size: 13.5px; font-weight: 700; horizontal-alignment: right; vertical-alignment: center; }
-                                }
-                            }
-
-                            // Divider
-                            if block.kind == "divider": Rectangle {
-                                height: 1px;
-                                background: FrappeTokens.border;
-                            }
-
-                            // Footer
-                            if block.kind == "footer": Text {
-                                text: block.text;
-                                color: FrappeTokens.description-text;
-                                font-family: "Inter";
-                                font-size: 11px;
-                                horizontal-alignment: center;
-                                wrap: word-wrap;
-                            }
-
-                            // Default paragraph
-                            if block.kind == "paragraph" || block.kind == "": Text {
-                                text: block.text;
-                                color: FrappeTokens.text;
-                                font-family: "Inter";
-                                font-size: 12.5px;
-                                wrap: word-wrap;
-                            }
+                    border-color: Theme.border;
+                    background: Theme.surface;
+                    zoom-row := HorizontalLayout {
+                        padding: Theme.spacing-1;
+                        spacing: Theme.spacing-1;
+                        Button {
+                            text: "−";
+                            accessible-name: "Zoom out";
+                            variant: "secondary";
+                            width: 36px;
+                            clicked => { root.zoom-level = max(0.5, canvas.zoom - 0.1); }
+                        }
+                        ViewLabel {
+                            text: round(canvas.zoom * 100) + "%";
+                            horizontal-alignment: center;
+                            width: 56px;
+                        }
+                        Button {
+                            text: "+";
+                            accessible-name: "Zoom in";
+                            variant: "secondary";
+                            width: 36px;
+                            clicked => { root.zoom-level = min(2.0, canvas.zoom + 0.1); }
+                        }
+                        Button {
+                            text: "Fit";
+                            variant: "secondary";
+                            width: 48px;
+                            clicked => { root.zoom-level = 0; }
                         }
                     }
                 }
