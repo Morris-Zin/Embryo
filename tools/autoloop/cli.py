@@ -89,7 +89,7 @@ from autoloop.consolidate import apply as apply_consolidation
 from autoloop.consolidate import consolidation_due
 from autoloop.consolidate import plan as consolidation_plan
 from autoloop.guards import GUARD_TYPES, attach_guard, find_lesson, plan_guard, verify_lessons
-from autoloop.lessons import LESSON_KINDS, matching_lessons, record_lesson
+from autoloop.lessons import DEFAULT_BRIEF_LIMIT, LESSON_KINDS, format_brief, matching_lessons, record_lesson
 from autoloop.routing import (
     NUMBER_FIELDS,
     OPTIONAL_FIELDS,
@@ -1387,6 +1387,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_lessons.add_argument("--all", action="store_true", help="Include superseded and retired lessons")
     p_lessons.add_argument("--unguarded", action="store_true", help="Only lessons without a proven guard")
 
+    p_brief = sub.add_parser("brief", help="Print a ranked MUST FOLLOW block for a worker brief")
+    p_brief.add_argument("--paths", action="append", required=True, help="Worker path glob; repeatable")
+    p_brief.add_argument("--max", type=int, default=DEFAULT_BRIEF_LIMIT,
+                         help=f"Maximum matching lessons to include (default: {DEFAULT_BRIEF_LIMIT})")
+
     # --- learning: consolidation (ADR 0012 §2) ---
     p_consolidate = sub.add_parser("consolidate-lessons", help="Plan or apply lesson consolidation")
     consolidate_mode = p_consolidate.add_mutually_exclusive_group(required=True)
@@ -1909,6 +1914,8 @@ def main(argv: list[str] | None = None) -> int:
             ))
         elif cmd == "lessons":
             _emit({"lessons": matching_lessons(repo, args.paths, include_all=args.all, unguarded_only=args.unguarded)})
+        elif cmd == "brief":
+            print(format_brief(repo, args.paths, limit=args.max))
         elif cmd == "consolidate-lessons":
             if args.due:
                 _emit(consolidation_due(repo))
