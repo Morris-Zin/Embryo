@@ -16,6 +16,7 @@ from verify.kernel.registry import Registry
 from verify.packs.erpnext import strategies
 from verify.packs.erpnext.laws import cancel_inverse, double_entry, stock_conservation, stock_gl_match
 from verify.packs.erpnext.protocol import Cancel, Receipt, Return, Sale, SaleLine
+from verify.packs.erpnext.world_ledger_faults import MissingReceiptStockWorld, MissingSaleGLWorld
 from verify.packs.erpnext.world_model import FloatValuationWorld, ModelWorld, StockLeakOnReturnWorld, UnbalancedGLWorld
 
 
@@ -68,13 +69,14 @@ _REGISTRATIONS = (
 
 
 class _FixedContext:
-	def __init__(self, test: unittest.TestCase, world: ModelWorld) -> None:
+	def __init__(self, test: unittest.TestCase, world: ModelWorld, operations=_OPS) -> None:
 		self.test = test
 		self.world = world
+		self.operations = operations
 		self.covered: set[str] = set()
 
 	def draw(self, _strategy):
-		return _OPS, _CLASSES
+		return self.operations, _CLASSES
 
 	def cover(self, cls: str) -> None:
 		self.covered.add(cls)
@@ -88,6 +90,17 @@ class _IgnoresCancelWorld(ModelWorld):
 		if isinstance(op, Cancel):
 			return op.ref
 		return super().apply(op)
+
+
+class _RenamedVouchersWorld(ModelWorld):
+	def apply(self, op):
+		return f"DOC-{super().apply(op)}"
+
+	def gl_entries(self):
+		return tuple(replace(entry, voucher_ref=f"DOC-{entry.voucher_ref}") for entry in super().gl_entries())
+
+	def stock_entries(self):
+		return tuple(replace(entry, voucher_ref=f"DOC-{entry.voucher_ref}") for entry in super().stock_entries())
 
 
 class ErpnextLedgerLawTests(unittest.TestCase):
@@ -115,9 +128,29 @@ class ErpnextLedgerLawTests(unittest.TestCase):
 		with self.assertRaisesRegex(AssertionError, "voucher S1 debits must equal credits"):
 			double_entry.double_entry(_FixedContext(self, UnbalancedGLWorld()))
 
+	def test_double_entry_requires_observed_gl_for_posted_sales(self):
+		with self.assertRaisesRegex(AssertionError, "active GL voucher references"):
+			double_entry.double_entry(_FixedContext(self, MissingSaleGLWorld()))
+
+	def test_completion_checks_use_document_names_returned_by_posting(self):
+		double_entry.double_entry(_FixedContext(self, _RenamedVouchersWorld()))
+		stock_conservation.stock_conservation(_FixedContext(self, _RenamedVouchersWorld()))
+
+	def test_generated_labels_do_not_claim_coverage_of_unobserved_active_sales_or_returns(self):
+		operations = tuple(op for op in _OPS if op.ref in {"R4", "S3"})
+		for law in (double_entry.double_entry, stock_conservation.stock_conservation):
+			with self.subTest(law=law.__name__):
+				ctx = _FixedContext(self, ModelWorld(), operations=operations)
+				law(ctx)
+				self.assertEqual(ctx.covered, set())
+
 	def test_stock_conservation_detects_return_leak(self):
-		with self.assertRaisesRegex(AssertionError, "stock quantity for A in W1"):
+		with self.assertRaisesRegex(AssertionError, "stock movements"):
 			stock_conservation.stock_conservation(_FixedContext(self, StockLeakOnReturnWorld()))
+
+	def test_stock_conservation_uses_submitted_movements_as_an_independent_expected_result(self):
+		with self.assertRaisesRegex(AssertionError, "stock movements"):
+			stock_conservation.stock_conservation(_FixedContext(self, MissingReceiptStockWorld()))
 
 	def test_stock_gl_match_detects_return_leak(self):
 		with self.assertRaisesRegex(AssertionError, "stock quantities for return RET1"):

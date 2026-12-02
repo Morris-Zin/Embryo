@@ -1,0 +1,18 @@
+{
+  "case_id": "fx-70599c33ffb15899",
+  "drawn": [
+    {
+      "cost_a": 101,
+      "cost_b": 701,
+      "discount": 11,
+      "paired": 2,
+      "price_a": 2001,
+      "price_b": 5001,
+      "returned": 1,
+      "singles": 1
+    }
+  ],
+  "law_id": "erpnext.constant_cost_profit_reference",
+  "law_version": 1,
+  "note": "proposed by verify run"
+}
