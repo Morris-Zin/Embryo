@@ -579,7 +579,10 @@ fn load_report_builder(
     desk.views.active_view = FrappeViewMode::Report;
     app.set_frappe_active_view(FrappeViewMode::Report.as_str().into());
     let Some(client) = active_client(state, desk) else { return };
-    let request = ReportBuilderRequest::new(doctype, vec!["name".into()]);
+    let mut request = ReportBuilderRequest::new(doctype, vec!["name".into()]);
+    request.page_length = 20;
+    request.order_by = Some("creation desc".into());
+    let doctype = doctype.to_owned();
     desk.report.configure_report_builder(request);
     let mut report = desk.report.clone();
     desk.report.state_mut().is_loading = true;
@@ -588,6 +591,11 @@ fn load_report_builder(
     let generation = desk.view_generation.clone();
     let token = generation.bump();
     spawn_erp(app.as_weak(), move || {
+        if let Some(meta) = client.doctype_metadata(&doctype).ok()
+            .and_then(|metadata| frappe_root_meta(&metadata, &doctype))
+        {
+            report.set_builder_columns(report_builder_fields(&meta), meta);
+        }
         let _ = report.run_active_report(&client, false);
         report
     }, move |app, report| {
@@ -601,6 +609,35 @@ fn load_report_builder(
             sync_report_to_ui(&app, &desk);
         });
     });
+}
+
+fn report_builder_fields(meta: &serde_json::Value) -> Vec<String> {
+    let mut fields = vec!["name".to_owned(), "docstatus".to_owned()];
+    let mut add = |field: &str| {
+        if !field.is_empty() && !fields.iter().any(|existing| existing == field) {
+            fields.push(field.to_owned());
+        }
+    };
+    for field in ["title_field", "image_field"] {
+        if let Some(name) = meta[field].as_str() {
+            add(name);
+        }
+    }
+    for field in meta["fields"].as_array().into_iter().flatten() {
+        if (frappe_boolish(field.get("in_list_view")) || frappe_boolish(field.get("in_standard_filter")))
+            && !frappe_boolish(field.get("report_hide"))
+            && !frappe_boolish(field.get("is_virtual"))
+            && !matches!(field["fieldtype"].as_str(), Some(
+                "Section Break" | "Column Break" | "Tab Break" | "Table" | "Table MultiSelect"
+                | "HTML" | "Button" | "Image" | "Fold" | "Heading"
+            ))
+        {
+            if let Some(name) = field["fieldname"].as_str() {
+                add(name);
+            }
+        }
+    }
+    fields
 }
 
 fn queue_view_work(
@@ -3864,6 +3901,25 @@ mod tests {
         assert_eq!(
             startup_report_route(Some("report"), Some("Item".into()), None),
             Route::Report { name: "General Ledger".into() }
+        );
+    }
+
+    #[test]
+    fn report_builder_fields_follow_doctype_defaults() {
+        let meta = serde_json::json!({
+            "title_field": "item_name",
+            "image_field": "image",
+            "fields": [
+                {"fieldname": "item_name", "fieldtype": "Data", "in_list_view": 1},
+                {"fieldname": "item_group", "fieldtype": "Link", "in_standard_filter": 1},
+                {"fieldname": "secret", "fieldtype": "Data", "in_list_view": 1, "report_hide": 1},
+                {"fieldname": "children", "fieldtype": "Table", "in_list_view": 1},
+                {"fieldname": "computed", "fieldtype": "Data", "in_list_view": 1, "is_virtual": 1}
+            ]
+        });
+        assert_eq!(
+            report_builder_fields(&meta),
+            ["name", "docstatus", "item_name", "image", "item_group"]
         );
     }
 

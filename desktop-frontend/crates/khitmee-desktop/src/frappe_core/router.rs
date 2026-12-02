@@ -538,7 +538,7 @@ impl Route {
             Self::Home { workspace } if workspace.is_empty() => "Home".to_string(),
             Self::Home { workspace } => workspace.clone(),
             Self::List { doctype } => format!("{doctype} List"),
-            Self::ListReport { doctype } => format!("{doctype} Report"),
+            Self::ListReport { doctype } => format!("Report: {doctype}"),
             Self::Form { doctype, name } if name.is_empty() => doctype.clone(),
             Self::Form { doctype, name } => format!("{doctype} / {name}"),
             Self::NewForm { doctype } => format!("New {doctype}"),
