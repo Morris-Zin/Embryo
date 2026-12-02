@@ -292,7 +292,7 @@ def main():
                     target.archetype in args.retry_unavailable
                     and corpus.visits[target.archetype].get(target.route) != "observed"
                 )]
-            for target in targets:
+            for target_index, target in enumerate(targets, 1):
                 if args.diagnostics:
                     oracle.calls = []
                 try:
@@ -320,6 +320,9 @@ def main():
                     observe(oracle, target, state, corpus, stable_pages, args.actions_per_route, Error)
                 if getattr(oracle, "cooldown", False):
                     raise CrawlError("Server requested a longer cooldown during the crawl")
+                if not args.fixtures_only and target_index % 10 == 0:
+                    corpus.write(ROOT)
+                    print(f"Checkpointed crawler artifacts after {target_index} routes.", flush=True)
             print("Blocked RPCs: " + ", ".join(sorted(oracle.blocked)), flush=True)
             shortcuts = set().union(*corpus.shortcuts.values())
             print("Shortcut registrations: " + ", ".join(sorted(shortcuts)), flush=True)
