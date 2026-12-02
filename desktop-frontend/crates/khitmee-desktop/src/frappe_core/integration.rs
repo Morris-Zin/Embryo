@@ -954,6 +954,31 @@ fn install_workspace_async_context(
     });
 }
 
+pub(crate) fn spawn_form_operation<T: Send + 'static>(
+    app: &AppWindow,
+    desk: &FullDeskControllers,
+    job: impl FnOnce() -> T + Send + 'static,
+    complete: impl FnOnce(&AppWindow, &mut PilotState, &mut FullDeskControllers, T) + Send + 'static,
+) -> bool {
+    if app.get_frappe_form_busy() {
+        return false;
+    }
+    let route = desk.router.current().clone();
+    let screen = app.get_current_screen();
+    app.set_frappe_form_busy(true);
+    spawn_erp(app.as_weak(), job, move |app, result| {
+        app.set_frappe_form_busy(false);
+        let context = WORKSPACE_ASYNC_CONTEXT.with(|slot| slot.borrow().clone());
+        if let Some((state, desk)) = context {
+            let mut desk = desk.borrow_mut();
+            if desk.router.current() == &route && app.get_current_screen() == screen {
+                complete(&app, &mut state.borrow_mut(), &mut desk, result);
+            }
+        }
+    });
+    true
+}
+
 pub fn sync_login_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_login_server_url(desk.workspace.login.server_url.clone().into());
     app.set_login_username(desk.workspace.login.username.clone().into());
@@ -2003,6 +2028,20 @@ pub fn bind_full_desk_callbacks(
             }
             let document_name = state_ref.frappe_current_document.clone();
             refresh_frappe_form(&app, &mut state_ref, &document_name);
+        }
+    });
+    app.on_frappe_tag_added({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |tag| change_frappe_form_tag(&app.unwrap(), &state.borrow(), &desk.borrow(), tag.as_str(), true)
+    });
+    app.on_frappe_tag_removed({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |tag| {
+            change_frappe_form_tag(&app.unwrap(), &state.borrow(), &desk.borrow(), tag.as_str(), false);
         }
     });
     app.on_frappe_comment_submitted({
