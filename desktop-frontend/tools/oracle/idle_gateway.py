@@ -74,8 +74,9 @@ def observe_erp_requests(base_url, *, report_filters=None, time_documents=False,
 						payload = json.loads(body or b"{}")
 						filters = payload["filters"]
 						result_payload = json.loads(data)
-						if result_payload.get("exc") or not result_payload.get("message", {}).get("result"):
-							raise ValueError("report returned no data")
+						result_message = result_payload.get("message", {})
+						if result_payload.get("exc") or not result_message.get("result") or result_message.get("prepared_report"):
+							raise ValueError("report returned no synchronous data")
 						if payload["report_name"] == "General Ledger" and all(
 							filters.get(key) == value for key, value in report_filters.items()
 						):

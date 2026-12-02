@@ -501,7 +501,7 @@ class LiveDesktopPairWorld:
 			command.extend(("--action-file", str(action_file)))
 		completed = subprocess.run(
 			command, cwd=REPO_ROOT, env=_oracle_env(include_session=True), stdin=subprocess.DEVNULL,
-			capture_output=True, text=True, timeout=seconds + 190, check=False,
+			capture_output=True, text=True, timeout=seconds + 190 + (80 if mode == "perf" else 0), check=False,
 		)
 		if completed.returncode != 0:
 			detail = (completed.stderr or completed.stdout).strip().splitlines()

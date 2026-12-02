@@ -167,8 +167,22 @@ export async function openIdleHome(page, baseUrl) {
 
 export async function openCaptureRoute(page, baseUrl, route) {
   const report = route.startsWith('/app/query-report/');
-  const reportRun = report ? page.waitForResponse((response) =>
-    new URL(response.url()).pathname.endsWith('/frappe.desk.query_report.run'), { timeout: 60000 }) : null;
+  const reportUrl = new URL(route, baseUrl);
+  const reportName = report ? decodeURIComponent(reportUrl.pathname.split('/').at(-1)) : '';
+  const fields = ['company', 'from_date', 'to_date'];
+  const filters = Object.fromEntries(fields.map((field) => [field, reportUrl.searchParams.get(field)]));
+  const reportRun = report ? page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    if (!url.pathname.endsWith('/frappe.desk.query_report.run')) return false;
+    const query = new URLSearchParams(response.request().postData() || url.search);
+    if (query.get('report_name') !== reportName) return false;
+    try {
+      const actual = JSON.parse(query.get('filters'));
+      return actual && Object.entries(filters).every(([key, value]) => actual[key] === value);
+    } catch {
+      return false;
+    }
+  }, { timeout: 60000 }) : null;
   const [run] = await Promise.all([reportRun, openDesk(page, baseUrl, route)]);
   if (report) {
     if (!run.ok()) throw new Error(`calibration report returned HTTP ${run.status()}`);
@@ -177,9 +191,6 @@ export async function openCaptureRoute(page, baseUrl, route) {
       throw new Error('Edge General Ledger did not return populated synchronous report rows');
     }
     await page.locator('.dt-row:visible').first().waitFor({ timeout: 15000 });
-    const query = new URL(route, baseUrl).searchParams;
-    const fields = ['company', 'from_date', 'to_date'];
-    const filters = Object.fromEntries(fields.map((field) => [field, query.get(field)]));
     await page.waitForFunction((expected) => {
       const actual = window.frappe?.query_report?.get_filter_values?.();
       return actual && Object.entries(expected).every(([key, value]) => actual[key] === value);
