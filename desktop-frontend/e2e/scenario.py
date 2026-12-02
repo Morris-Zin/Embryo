@@ -151,8 +151,14 @@ def parse_step(raw: Any, index: int) -> dict[str, Any]:
             raise ScenarioError(f"{where}: route_is missing route")
         if assertion == "server_state" and not isinstance(raw.get("check"), dict):
             raise ScenarioError(f"{where}: server_state missing object-valued check")
-        if assertion == "ssim_vs_web" and "threshold" not in raw:
-            raise ScenarioError(f"{where}: ssim_vs_web missing threshold")
+        if assertion in {"server_state", "feedback_shown"} and "value" not in raw:
+            raise ScenarioError(f"{where}: {assertion} missing value")
+        if assertion == "ssim_vs_web":
+            margin = raw.get("margin")
+            if type(margin) not in (float, int) or not 0 <= margin < 1:
+                raise ScenarioError(f"{where}: ssim_vs_web needs a margin in [0, 1)")
+            if raw.get("region") != "form_header":
+                raise ScenarioError(f"{where}: unknown screenshot region")
         return dict(raw)
     raise ScenarioError(f"{where}: step needs an action or assert key")
 

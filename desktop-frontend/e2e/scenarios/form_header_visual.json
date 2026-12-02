@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "name": "form_header_visual",
+  "steps": [
+    "open_route /app/item/{document}",
+    "route_is /app/item/{document}",
+    "title_contains {document}",
+    "set_field description e2e-{run}-visual",
+    {
+      "assert": "feedback_shown",
+      "value": "Not Saved",
+      "present": true
+    },
+    {
+      "assert": "ssim_vs_web",
+      "margin": 0.03,
+      "region": "form_header"
+    }
+  ]
+}

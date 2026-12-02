@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "name": "list_open_back",
+  "steps": [
+    "open_route /app/item",
+    "route_is /app/item",
+    {
+      "action": "open_list_row",
+      "index": 0,
+      "name": "{document}"
+    },
+    "route_is /app/item/{document}",
+    "back",
+    "route_is /app/item",
+    {
+      "action": "open_list_row",
+      "index": 0,
+      "name": "{document}"
+    },
+    "route_is /app/item/{document}"
+  ]
+}

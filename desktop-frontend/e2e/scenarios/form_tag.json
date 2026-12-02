@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "name": "form_tag",
+  "steps": [
+    "open_route /app/item/{document}",
+    "route_is /app/item/{document}",
+    "title_contains {document}",
+    {
+      "assert": "server_state",
+      "check": {
+        "kind": "tag",
+        "tag": "e2e-test"
+      },
+      "value": false
+    },
+    "add_tag e2e-test",
+    {
+      "assert": "server_state",
+      "check": {
+        "kind": "tag",
+        "tag": "e2e-test"
+      },
+      "value": true
+    },
+    "click_action Remove tag",
+    {
+      "assert": "server_state",
+      "check": {
+        "kind": "tag",
+        "tag": "e2e-test"
+      },
+      "value": false
+    }
+  ]
+}
