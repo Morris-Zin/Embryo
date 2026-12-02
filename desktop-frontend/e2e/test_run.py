@@ -221,6 +221,8 @@ class DriverTests(unittest.TestCase):
         with patch.object(driver, "page", create=True) as page:
             page.is_closed.return_value = False
             route = Mock()
+            route.request.url = "http://127.0.0.1:18086/api/method/frappe.desk.form.save.savedocs"
             route.fetch.side_effect = RuntimeError("private test header")
             driver.retry_busy_request(route)
+            route.fetch.assert_called_once_with(timeout=45000, max_redirects=0)
             route.abort.assert_called_once_with()

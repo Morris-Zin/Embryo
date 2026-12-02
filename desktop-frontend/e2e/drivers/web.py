@@ -68,9 +68,11 @@ class WebDriver:
     def retry_busy_request(self, route):
         # Retry the bench proxy's admission rejection. Keep the original
         # method, headers and body, and forward the real response to Desk.
+        method = urlsplit(route.request.url).path.rsplit("/", 1)[-1]
+        timeout = 45000 if method in {"frappe.desk.form.save.savedocs", "frappe.desk.form.save.cancel"} else 15000
         for attempt in range(6):
             try:
-                response = route.fetch(timeout=15000, max_redirects=0)
+                response = route.fetch(timeout=timeout, max_redirects=0)
             except self.playwright_error:
                 # Playwright includes authenticated request headers in fetch errors.
                 if not self.page.is_closed():
