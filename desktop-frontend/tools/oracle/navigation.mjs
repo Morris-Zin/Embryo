@@ -28,6 +28,9 @@ export async function nativeObservation(slint) {
     const title = activeWorkspace;
     return { route: `/app/${title.toLowerCase().replaceAll(' ', '-')}`, title, breadcrumb, selected: '' };
   }
+  if (routeSegments[0] === 'Stock Entry' && routeSegments.length === 1) {
+    return { route: '/app/stock-entry', title: routeSegments[0], breadcrumb, selected: '' };
+  }
   if (routeSegments[0] !== 'Sales Invoice') {
     throw new Error('native navigation probe could not identify the rendered screen');
   }
@@ -113,7 +116,10 @@ export async function webAction(page, action) {
   if (action.op === 'breadcrumb') {
     return invoiceListLink(page).click({ timeout: 8000 });
   }
-  if (action.op === 'link') return page.getByRole('link', { name: action.title, exact: true }).first().click({ timeout: 8000 });
+  if (action.op === 'link') {
+    const label = { name: action.title, exact: true };
+    return page.getByRole('link', label).or(page.getByRole('button', label)).first().click({ timeout: 8000 });
+  }
   if (action.op === 'row') {
     return invoiceRowLink(page, action.document).click({ timeout: 8000 });
   }
