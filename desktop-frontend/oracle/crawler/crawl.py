@@ -48,7 +48,7 @@ def reached(target, state):
                         (expected[-1] == "@new" and bool(state["dialogFields"])))
 
 
-def navigate(page, target, diagnostics=False):
+def navigate(page, target, diagnostics=False, timeout=3.5):
     page.wait_for_function("Boolean(window.frappe?.get_route?.() && window.__deskCrawlerInspect)", timeout=10000)
     page.keyboard.press("Escape")
     if target.desk[-1] == "@new":
@@ -58,7 +58,7 @@ def navigate(page, target, diagnostics=False):
         page.evaluate(NAVIGATE, [target.route.removeprefix("/app/")])
     else:
         page.evaluate(NAVIGATE, target.desk)
-    deadline = time.monotonic() + 3.5
+    deadline = time.monotonic() + timeout
     while True:
         state = snapshot(page)
         if reached(target, state):

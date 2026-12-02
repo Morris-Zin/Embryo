@@ -61,7 +61,7 @@ def observe_kanban_fixture(oracle, corpus, playwright_error, navigate, observe):
         board_name = fixture["board_name"]
         target = Target("ToDo", "kanban", "/app/todo/view/kanban/{disposable}",
                         ("List", "ToDo", "Kanban", board_name), False)
-        state = navigate(page, target)
+        state = navigate(page, target, diagnostics=True, timeout=10.0)
         if state is None:
             corpus.visit(target, "unavailable")
             raise CrawlError("Disposable Kanban board did not render")
@@ -123,7 +123,7 @@ def observe_grid_fixture(oracle, corpus, navigate):
         board_name = fixture["board_name"]
         target = Target("Kanban Board", "form", "/app/kanban-board/{disposable}",
                         ("Form", "Kanban Board", board_name), False)
-        state = navigate(page, target)
+        state = navigate(page, target, diagnostics=True, timeout=8.0)
         if state is None:
             corpus.visit(target, "unavailable")
             raise CrawlError("Disposable Kanban Board form did not render")
