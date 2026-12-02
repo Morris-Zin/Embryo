@@ -19,6 +19,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from .lessons import iter_lessons
@@ -176,7 +177,9 @@ def _verify_test(repo: Path, ref: str) -> dict[str, str]:
     return {"status": "active", "detail": f"{ref} did not pass: {tail[0]}"}
 
 
-def _verify_canary(repo: Path, guard: dict[str, Any], *, run: bool, probe_seed: int | None) -> dict[str, Any]:
+def _verify_canary(
+    repo: Path, guard: dict[str, Any], *, run: bool, probe_seed: int | None, discover: bool,
+) -> dict[str, Any]:
     ref = PurePosixPath((guard.get("ref") or "").replace("\\", "/"))
     path = repo / ref
     if ref.is_absolute() or ".." in ref.parts or path.suffix != ".json" or not path.is_file():
@@ -187,12 +190,29 @@ def _verify_canary(repo: Path, guard: dict[str, Any], *, run: bool, probe_seed: 
         parts = ref.parts
         if len(parts) != 6 or parts[:3] != ("tools", "verify", "packs") or parts[4] != "canaries" or not parts[3].isidentifier():
             raise GuardError("canary ref must be tools/verify/packs/<pack>/canaries/<case>.json or configured by .embryo/verify.toml")
+    witness = guard.get("witness")
+    if "archive_sha256" in guard:
+        commitment = guard["archive_sha256"]
+        if (
+            not isinstance(commitment, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", commitment)
+            or not isinstance(witness, dict)
+            or witness.get("sha256") != commitment
+        ):
+            return {"status": "active", "detail": "archived law witness is missing or differs from its commitment"}
     if not run:
         status = "proven" if guard.get("status") == "proven" else "active"
         return {"status": status, "detail": "use --run to check the law on the clean and defective worlds", "skipped": True}
+    if witness is None and not discover:
+        return {"status": "active", "detail": "no law witness is archived; use guard-attach --run to establish a legacy guard"}
     worker = Path(__file__).with_name("law_guard_worker.py").resolve()
-    request = json.dumps({"witness": guard.get("witness"), "probe_seed": probe_seed}, allow_nan=False)
-    result = _run([sys.executable, "-I", "-B", str(worker), str(repo.resolve()), ref.as_posix()], repo, input_text=request)
+    request = json.dumps({"witness": witness, "probe_seed": probe_seed}, allow_nan=False)
+    # -B blocks writes, while the empty prefix also keeps old timestamp caches out.
+    with TemporaryDirectory(prefix="embryo-guard-pycache-") as cache:
+        result = _run(
+            [sys.executable, "-I", "-B", "-X", f"pycache_prefix={cache}", str(worker), str(repo.resolve()), ref.as_posix()],
+            repo, input_text=request,
+        )
     if result.returncode != 0:
         return {"status": "active", "detail": f"canary run failed: {(result.stderr.strip().splitlines() or [''])[-1]}"}
     outcome = json.loads(result.stdout.strip().splitlines()[-1])
@@ -230,7 +250,9 @@ def _verify_units(repo: Path, ref: str) -> dict[str, str]:
     return {"status": "active", "detail": f"units lint does not flag {ref} (exit {result.returncode})"}
 
 
-def verify_guard(repo: Path, guard: dict[str, Any], *, run: bool = False, probe_seed: int | None = None) -> dict[str, Any]:
+def verify_guard(
+    repo: Path, guard: dict[str, Any], *, run: bool = False, probe_seed: int | None = None, discover: bool = True,
+) -> dict[str, Any]:
     guard_type, ref = guard.get("type"), guard.get("ref") or ""
     if guard_type not in GUARD_TYPES:
         raise GuardError(f"unknown guard type {guard_type!r}")
@@ -243,7 +265,7 @@ def verify_guard(repo: Path, guard: dict[str, Any], *, run: bool = False, probe_
     if guard_type in ("unit_test", "process_guard"):
         return _verify_test(repo, ref)
     if guard_type in ("property_law", "differential"):
-        return _verify_canary(repo, guard, run=run, probe_seed=probe_seed)
+        return _verify_canary(repo, guard, run=run, probe_seed=probe_seed, discover=discover)
     if guard_type == "model_check":
         return _verify_model_check(repo, ref)
     return _verify_units(repo, ref)
@@ -281,14 +303,16 @@ def attach_guard(
     guard: dict[str, Any] = {"type": guard_type, "ref": ref.strip(), "status": "proposed", "why_not": why_not.strip()}
     identity = (guard_type, guard["ref"])
     old = next((g for g in lesson["guards"] if (g.get("type"), g.get("ref")) == identity), {})
-    if "witness" in old:
-        guard["witness"] = old["witness"]
+    for key in ("witness", "archive_sha256"):
+        if key in old:
+            guard[key] = old[key]
     if verify:
         result = verify_guard(repo, guard, run=run)
         guard["status"] = result["status"]
         guard["proof"] = {"detail": result["detail"], "tree": _head(repo)}
         if "witness" in result:
             guard["witness"] = result["witness"]
+            guard["archive_sha256"] = result["witness"]["sha256"]
         if result.get("skipped") and old:
             guard = old
     guards = [g for g in lesson["guards"] if (g.get("type"), g.get("ref")) != identity]
@@ -315,7 +339,7 @@ def verify_lessons(
         for guard in lesson["guards"]:
             before = guard.get("status")
             try:
-                outcome = verify_guard(repo, guard, run=run, probe_seed=probe_seed)
+                outcome = verify_guard(repo, guard, run=run, probe_seed=probe_seed, discover=False)
             except Exception as exc:
                 # A guard that cannot even be checked (deleted snippet, bad ref) is
                 # not proven: demote it and keep verifying the rest of the batch.
@@ -325,8 +349,8 @@ def verify_lessons(
             if outcome["status"] != before:
                 guard["status"] = outcome["status"]
                 changed = True
-            if "witness" in outcome and "witness" not in guard:
-                guard["witness"] = outcome["witness"]
+            if outcome["status"] == "proven" and "witness" in outcome and "archive_sha256" not in guard:
+                guard["archive_sha256"] = outcome["witness"]["sha256"]
                 changed = True
             if not outcome.get("skipped"):
                 guard["proof"] = {"detail": outcome["detail"], "tree": _head(repo)}

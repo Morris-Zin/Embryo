@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import py_compile
 import shutil
 import subprocess
 import sys
@@ -362,6 +364,58 @@ class GuardTests(unittest.TestCase):
         attached_again = attach_guard(self.repo.root, "a.json", guard_type="property_law", ref=ref, run=True)
         self.assertEqual(attached_again["status"], "active")
         self.assertEqual(attached_again["guard"]["witness"], attached["guard"]["witness"])
+
+    @unittest.skipUnless(importlib.util.find_spec("hypothesis"), "requires verification kernel dependencies")
+    def test_deleted_witness_cannot_be_rediscovered_as_a_fresh_guard(self):
+        _verify, ref = self._toy_canary()
+        attached = attach_guard(self.repo.root, "a.json", guard_type="property_law", ref=ref, run=True)
+        self.assertEqual(attached["status"], "guarded")
+        commitment = attached["guard"]["witness"]["sha256"]
+        path = self.repo.root / attached["file"]
+        damaged = json.loads(path.read_text(encoding="utf-8"))
+        del damaged["guards"][0]["witness"]
+        path.write_text(json.dumps(damaged), encoding="utf-8")
+
+        checked = verify_lessons(self.repo.root, wanted="a.json", run=True)
+        self.assertEqual(len(checked["regressions"]), 1, checked)
+        self.assertEqual(checked["results"][0]["status"], "active")
+        repeated = verify_lessons(self.repo.root, wanted="a.json", run=True)
+        self.assertEqual(repeated["results"][0]["status"], "active")
+        attached_again = attach_guard(self.repo.root, "a.json", guard_type="property_law", ref=ref, run=True)
+        self.assertEqual(attached_again["status"], "active")
+        self.assertEqual(attached_again["guard"]["archive_sha256"], commitment)
+        self.assertNotIn("witness", attached_again["guard"])
+
+    @unittest.skipUnless(importlib.util.find_spec("hypothesis"), "requires verification kernel dependencies")
+    def test_legacy_guard_requires_explicit_witness_discovery(self):
+        _verify, ref = self._toy_canary()
+        attach_guard(self.repo.root, "a.json", guard_type="property_law", ref=ref)
+        checked = verify_lessons(self.repo.root, wanted="a.json", run=True)
+        self.assertEqual(checked["results"][0]["status"], "active")
+        self.assertIn("use guard-attach --run", checked["results"][0]["detail"])
+        migrated = attach_guard(self.repo.root, "a.json", guard_type="property_law", ref=ref, run=True)
+        self.assertEqual(migrated["status"], "guarded")
+        self.assertEqual(migrated["guard"]["archive_sha256"], migrated["guard"]["witness"]["sha256"])
+
+    @unittest.skipUnless(importlib.util.find_spec("hypothesis"), "requires verification kernel dependencies")
+    def test_guard_reads_changed_source_when_repo_bytecode_has_same_size_and_timestamp(self):
+        verify, ref = self._toy_canary()
+        path = verify / "packs" / "toyledger" / "laws" / "double_entry.py"
+        source = path.read_text(encoding="utf-8")
+        before = path.stat()
+        py_compile.compile(str(path), doraise=True, invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
+        attached = attach_guard(self.repo.root, "a.json", guard_type="property_law", ref=ref, run=True)
+        self.assertEqual(attached["status"], "guarded")
+
+        changed = source.replace("balances.values(), 0), 0,", "balances.values(), 0), 1,")
+        self.assertNotEqual(changed, source)
+        path.write_text(changed, encoding="utf-8")
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        self.assertEqual(path.stat().st_size, before.st_size)
+
+        checked = verify_lessons(self.repo.root, wanted="a.json", run=True)
+        self.assertEqual(len(checked["regressions"]), 1, checked)
+        self.assertEqual(checked["results"][0]["checks"]["toy.double_entry"]["control"], "fail")
 
     @unittest.skipUnless(
         importlib.util.find_spec("hypothesis") and importlib.util.find_spec("verify.project"),

@@ -127,7 +127,7 @@ def _merge_blocker(group: list[dict[str, Any]]) -> str | None:
     for guards in guards_by_source:
         for guard in guards:
             key = guard["type"], guard["ref"]
-            witness = guard.get("witness")
+            witness = guard.get("archive_sha256"), guard.get("witness")
             if key in witnesses and witnesses[key] != witness:
                 return "the same guard reference has different original witnesses"
             witnesses[key] = witness
