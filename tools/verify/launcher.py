@@ -442,6 +442,16 @@ def _pinned_law_ids(packs: tuple[str, ...], tier: Tier) -> tuple[str, ...]:
 	return tuple(sorted(required))
 
 
+def _worker_completion_error(verdict: RunVerdict, tier: Tier) -> str | None:
+	if verdict.tier is not tier:
+		return f"worker completed tier {verdict.tier.value}, expected {tier.value}"
+	if verdict.kernel_errors:
+		return "worker reported kernel errors: " + ", ".join(verdict.kernel_errors)
+	if verdict.candidate_results:
+		return "worker returned unexpected nested candidate results"
+	return None
+
+
 def _fill_worker_death(
 	required_ids: tuple[str, ...],
 	results: tuple[LawResult, ...],
@@ -501,11 +511,14 @@ def _run_base_judge(
 			)
 			# Registration failures can have synthetic worker error ids. A successful
 			# worker, in contrast, must account for the same ids in both records.
-			if verdict.verdict is Verdict.PASS and (
+			error = _worker_completion_error(verdict, tier)
+			if error is None and verdict.verdict is Verdict.PASS and (
 				not inventory.valid or declared != reported or not declared <= set(inventory.law_ids) or inventory.errors
 			):
+				error = "base worker inventory disagrees with completion evidence"
+			if error is not None:
 				required_ids = tuple(sorted(set(required_ids) | {"__judge__"}))
-				results += (LawResult(law_id="__judge__", outcome=Outcome.ERROR, detail="base worker inventory disagrees with completion evidence"),)
+				results += (LawResult(law_id="__judge__", outcome=Outcome.ERROR, detail=error),)
 			results = _with_evidence_all(results)
 		return required_ids, law_ids, tuple(results)
 
@@ -579,6 +592,10 @@ def _run_candidate_pack(
 			required_ids = inventory_ids or (verdict.required_ids if verdict is not None else ()) or (worker_id,)
 			return _fill_worker_death(required_ids, tuple(results), _worker_detail("candidate judge", outcome))
 		results = tuple(verdict.results)
+		completion_error = _worker_completion_error(verdict, tier)
+		if completion_error is not None:
+			error = LawResult(law_id=worker_id, outcome=Outcome.ERROR, detail=completion_error)
+			return _with_evidence_all((*results, error))
 		if not inventory.valid:
 			# A successful worker must declare its laws; an absent or malformed
 			# inventory cannot be told apart from rows dropped on the way out.
