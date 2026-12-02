@@ -277,6 +277,18 @@ pub struct ReportController {
 }
 
 impl ReportController {
+    /// Site/company default currency once the session's sysdefaults are loaded; the
+    /// constructor value is only a fallback (the perf site's company currency is USD).
+    fn effective_currency(&self) -> String {
+        if crate::format::has_site_sysdefaults() {
+            let site = crate::format::site_sysdefaults().default_currency;
+            if !site.trim().is_empty() {
+                return site;
+            }
+        }
+        self.state.default_currency.clone()
+    }
+
     pub fn new(default_currency: impl Into<String>) -> Self {
         Self {
             state: ReportViewState {
@@ -686,12 +698,13 @@ impl ReportController {
             };
         };
 
+        let currency = self.effective_currency();
         let summary_cards: Vec<SummaryCardDto> = result
             .report_summary
             .iter()
             .map(|item| SummaryCardDto {
                 label: item.label.clone(),
-                value_text: format_summary_value(item, &self.state.default_currency),
+                value_text: format_summary_value(item, &currency),
                 indicator: normalize_indicator(&item.indicator).to_owned(),
             })
             .collect();
@@ -725,7 +738,7 @@ impl ReportController {
             });
             for (col_idx, col) in result.columns.iter().enumerate() {
                 let raw_val = row.values.get(col_idx).unwrap_or(&Value::Null);
-                let text = format_row_cell_value(raw_val, col, &row.values, &result.columns, &self.state.default_currency);
+                let text = format_row_cell_value(raw_val, col, &row.values, &result.columns, &currency);
                 let is_link = col.fieldtype == "Link" && !col.options.is_empty() && !text.is_empty();
                 let link_name = if is_link { text.clone() } else { String::new() };
                 cells.push(GridCellDto {
@@ -745,15 +758,15 @@ impl ReportController {
         let total_cells = if result.skip_total_row {
             Vec::new()
         } else if let Some(total_row) = explicit_total_row {
-            project_explicit_total_row(total_row, &result.columns, &self.state.default_currency)
+            project_explicit_total_row(total_row, &result.columns, &currency)
         } else if result.add_total_row && !result.rows.is_empty() {
-            compute_sticky_totals(&result.rows, &result.columns, &self.state.default_currency)
+            compute_sticky_totals(&result.rows, &result.columns, &currency)
         } else {
             Vec::new()
         };
 
         let meta_subtitle = match result.execution_time {
-            Some(secs) => format!("{} rows Â· {:.2}s", body_rows.len(), secs),
+            Some(secs) => format!("{} rows · {:.2}s", body_rows.len(), secs),
             None => format!("{} rows", body_rows.len()),
         };
 

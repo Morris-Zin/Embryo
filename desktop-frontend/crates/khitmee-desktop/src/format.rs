@@ -10,6 +10,13 @@ pub fn set_site_sysdefaults(defaults: SysDefaults) {
     }
 }
 
+pub fn has_site_sysdefaults() -> bool {
+    SITE_SYSDEFAULTS
+        .read()
+        .map(|slot| slot.is_some())
+        .unwrap_or(false)
+}
+
 pub fn site_sysdefaults() -> SysDefaults {
     SITE_SYSDEFAULTS
         .read()
