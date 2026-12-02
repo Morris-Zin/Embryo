@@ -14,6 +14,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import urllib.parse
+import urllib.request
+from http.cookiejar import CookieJar
 from pathlib import Path
 from typing import Any
 
@@ -136,6 +139,35 @@ class FakeDesktopPairWorld:
 		# captures never use it and must use the committed web-vs-web noise floor.
 		return 0.995
 
+	def perf_probe(self) -> dict[str, Any]:
+		mib = 1024 * 1024
+		native = {
+			"first_paint_ms": 18, "data_visible_ms": 130, "route_change_ms": 22,
+			"network_data_visible_ms": 60, "server_ms": 40, "input_latency_p95_ms": 4,
+			"journey_memory_bytes": 62 * mib, "repeat_memory_bytes": 62 * mib, "journey_cpu_seconds": 0.2,
+		}
+		web = {
+			"data_visible_ms": 420, "route_change_ms": 110, "network_data_visible_ms": 150,
+			"journey_memory_bytes": 310 * mib, "journey_cpu_seconds": 1.4,
+		}
+		if self.defect == "perf":
+			native["journey_memory_bytes"] = 220 * mib
+		return {"native": native, "web": web}
+
+	def navigation_probe(self, actions) -> dict[str, Any]:
+		def pair(web, native):
+			from dataclasses import asdict
+
+			return {"web": asdict(web), "native": asdict(native)}
+
+		initial = pair(*self.observe_navigation_pair())
+		steps = []
+		for action in actions:
+			if action["op"] not in self.navigation_capabilities():
+				return {"initial": initial, "steps": steps, "error": f"unsupported {action['op']}"}
+			steps.append(pair(*self.perform_navigation_pair(action)))
+		return {"initial": initial, "steps": steps}
+
 	def idle_probe(self, seconds: int = 60) -> dict[str, object]:
 		# Offline fixture shaped like the live probe's redacted JSON. The fake native
 		# process is quiet unless the idle defect is injected.
@@ -149,7 +181,7 @@ class FakeDesktopPairWorld:
 	def navigation_capabilities(self) -> frozenset[str]:
 		if self.defect == "nav_unsupported":
 			return frozenset({"key"})
-		return frozenset({"sidebar", "row", "breadcrumb", "back", "forward", "key"})
+		return frozenset({"sidebar", "row", "breadcrumb", "back", "forward", "key", "link"})
 
 	def observe_navigation_pair(self) -> tuple[NavObservation, NavObservation]:
 		observation = NavObservation(route=self._nav_route, title="Home", breadcrumb=("Home",))
@@ -214,23 +246,76 @@ class FakeNavUnsupportedWorld(FakeDesktopPairWorld):
 		super().__init__("nav_unsupported")
 
 
-def _oracle_env() -> dict[str, str]:
+def _env_file_candidates() -> tuple[Path, ...]:
+	override = os.environ.get("KHITMEE_VERIFY_ENV_FILE")
+	if override:
+		return (Path(override),)
+	return (
+		Path(r"E:\Khitmee-ERPNext\desktop-frontend\dist\Khitmee-Desktop-win64\khitmee.env"),
+		REPO_ROOT / "desktop-frontend" / "dist" / "Khitmee-Desktop-win64" / "khitmee.env",
+	)
+
+
+_SESSION_CACHE: dict[tuple[str, str], str] = {}
+_FIXED_PROBE_CACHE: dict[tuple[str, str, int], dict[str, Any]] = {}
+_VISUAL_CAPTURES: dict[tuple[str, Path, CaptureRequest], CapturePair | str] = {}
+
+
+def _login_sid(base_url: str, username: str, password: str) -> str:
+	"""Create one reusable Desk session per verifier process without exposing it."""
+
+	key = (base_url, username)
+	cached = _SESSION_CACHE.get(key)
+	if cached:
+		return cached
+	jar = CookieJar()
+	opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+	body = urllib.parse.urlencode({"usr": username, "pwd": password}).encode("utf-8")
+	request = urllib.request.Request(
+		f"{base_url}/api/method/login",
+		data=body,
+		headers={"content-type": "application/x-www-form-urlencoded"},
+	)
+	try:
+		with opener.open(request, timeout=10) as response:
+			if not 200 <= response.status < 300:
+				raise RuntimeError(f"web oracle login failed with HTTP {response.status}")
+	except Exception as exc:
+		raise RuntimeError("web oracle login failed") from exc
+	sid = next((cookie.value for cookie in jar if cookie.name == "sid" and cookie.value), "")
+	if not sid:
+		raise RuntimeError("web oracle login did not establish a sid cookie")
+	_SESSION_CACHE[key] = sid
+	return sid
+
+
+def _oracle_env(*, include_session: bool = False) -> dict[str, str]:
 	"""Read automation credentials without ever writing them to reports or stdout."""
 
 	env = os.environ.copy()
-	env_file = REPO_ROOT / "desktop-frontend" / "dist" / "Khitmee-Desktop-win64" / "khitmee.env"
-	if env_file.exists():
+	for env_file in _env_file_candidates():
+		if not env_file.exists():
+			continue
 		for line in env_file.read_text(encoding="utf-8").splitlines():
 			line = line.strip()
 			if not line or line.startswith("#") or "=" not in line:
 				continue
+			if line.startswith("export "):
+				line = line[len("export ") :].strip()
 			key, value = line.split("=", 1)
-			env.setdefault(key.strip(), value.strip())
+			env.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+		break
+	if include_session and not env.get("KHITMEE_VERIFY_SID"):
+		username = env.get("KHITMEE_ERP_USER") or env.get("KHITMEE_ERP_USERNAME") or env.get("ERPNEXT_USERNAME") or ""
+		password = env.get("KHITMEE_ERP_PASS") or env.get("KHITMEE_ERP_PASSWORD") or env.get("ERPNEXT_PASSWORD") or env.get("ADMIN_PASSWORD") or ""
+		base_url = (env.get("KHITMEE_VERIFY_DESK_URL") or env.get("KHITMEE_ERP_URL") or "http://127.0.0.1:18086").rstrip("/")
+		if username and password:
+			env["KHITMEE_VERIFY_SID"] = _login_sid(base_url, username, password)
 	return env
 
 
 class WebDeskWorld:
-	"""Live Chromium Desk driver. Construction is cheap; capture fails closed."""
+	"""Live Edge/Chromium Desk driver. Construction is cheap; capture fails closed."""
 
 	def __init__(self, base_url: str | None = None, out_dir: str | None = None) -> None:
 		self.base_url = base_url or os.environ.get("KHITMEE_VERIFY_DESK_URL", "http://127.0.0.1:18086")
@@ -269,7 +354,7 @@ class LiveDesktopPairWorld:
 
 	def __init__(self) -> None:
 		self.web = WebDeskWorld()
-		self.native = DesktopWorld()
+		self.native = DesktopWorld(executable=os.environ.get("KHITMEE_VERIFY_NATIVE_EXE"))
 		self.out_dir = Path(tempfile.mkdtemp(prefix="desktop-live-oracle-"))
 
 	def reset(self) -> None:
@@ -277,6 +362,20 @@ class LiveDesktopPairWorld:
 
 	def snapshot(self) -> dict[str, Any]:
 		return {"web": self.web.snapshot(), "native": self.native.snapshot()}
+
+	def visual_capture_pair(self, request: CaptureRequest) -> CapturePair:
+		# Each verifier starts a new worker. Hypothesis replays the fixed matrix in
+		# that worker, using the same fresh evidence instead of reopening Desk.
+		key = (self.web.base_url, self.native.executable, request)
+		if key not in _VISUAL_CAPTURES:
+			try:
+				_VISUAL_CAPTURES[key] = self.capture_pair(request)
+			except (RuntimeError, subprocess.TimeoutExpired) as exc:
+				_VISUAL_CAPTURES[key] = str(exc)
+		capture = _VISUAL_CAPTURES[key]
+		if isinstance(capture, str):
+			raise RuntimeError(capture)
+		return capture
 
 	def capture_pair(self, request: CaptureRequest) -> CapturePair:
 		script = ORACLE_DIR / "capture_pair.py"
@@ -303,16 +402,18 @@ class LiveDesktopPairWorld:
 		completed = subprocess.run(
 			command,
 			cwd=REPO_ROOT,
-			env=_oracle_env(),
+			env=_oracle_env(include_session=True),
 			stdin=subprocess.DEVNULL,
 			capture_output=True,
 			text=True,
-			timeout=90,
+			timeout=180 if request.route.kind == "report" else 90,
 			check=False,
 		)
 		if completed.returncode != 0:
 			detail = (completed.stderr or completed.stdout).strip().splitlines()
-			raise RuntimeError(f"desktop oracle capture failed: {detail[-1] if detail else 'no output'}")
+			message = f"desktop oracle capture failed: {detail[-1] if detail else 'no output'}"
+			output.with_suffix(".error.txt").write_text(message + "\n", encoding="utf-8")
+			raise RuntimeError(message)
 		try:
 			payload = json.loads(output.read_text(encoding="utf-8"))
 			web = _capture_from_json(payload["web"])
@@ -321,74 +422,43 @@ class LiveDesktopPairWorld:
 			raise RuntimeError(f"desktop oracle capture output is malformed: {exc}") from exc
 		return CapturePair(web=web, native=native)
 
-	def navigation_capabilities(self) -> frozenset[str]:
-		script = ORACLE_DIR / "nav_probe.py"
-		if not script.exists():
-			return frozenset()
-		return frozenset({"sidebar", "row", "breadcrumb", "back", "forward", "key"})
-
-	def observe_navigation_pair(self) -> tuple[NavObservation, NavObservation]:
-		return self._run_nav_probe(())
-
-	def perform_navigation_pair(self, action: dict[str, Any]) -> tuple[NavObservation, NavObservation]:
-		return self._run_nav_probe((action,))
-
-	def _run_nav_probe(self, actions: tuple[dict[str, Any], ...]) -> tuple[NavObservation, NavObservation]:
-		script = ORACLE_DIR / "nav_probe.py"
-		if not script.exists():
-			raise RuntimeError(f"desktop navigation-probe glue is missing: {script}")
-		output = self.out_dir / f"nav-{len(actions)}.json"
-		command = [sys.executable, str(script), "--out", str(output)]
+	def _live_probe(self, mode: str, *, seconds: int = 60, actions=()) -> dict[str, Any]:
+		output = self.out_dir / f"{mode}-probe.json"
+		command = [
+			sys.executable, str(ORACLE_DIR / "live_probe.py"), mode,
+			"--base-url", self.web.base_url, "--out", str(output), "--seconds", str(seconds),
+		]
 		if actions:
-			action_file = self.out_dir / "nav-actions.json"
-			action_file.write_text(json.dumps(actions[-1]), encoding="utf-8")
+			action_file = output.with_suffix(".actions.json")
+			action_file.write_text(json.dumps(actions), encoding="utf-8")
 			command.extend(("--action-file", str(action_file)))
 		completed = subprocess.run(
-			command,
-			cwd=REPO_ROOT,
-			env=_oracle_env(),
-			stdin=subprocess.DEVNULL,
-			capture_output=True,
-			text=True,
-			timeout=90,
-			check=False,
+			command, cwd=REPO_ROOT, env=_oracle_env(include_session=True), stdin=subprocess.DEVNULL,
+			capture_output=True, text=True, timeout=seconds + 190, check=False,
 		)
 		if completed.returncode != 0:
 			detail = (completed.stderr or completed.stdout).strip().splitlines()
-			raise RuntimeError(f"desktop navigation probe failed: {detail[-1] if detail else 'no output'}")
-		try:
-			payload = json.loads(output.read_text(encoding="utf-8"))
-			web = NavObservation(**payload["web"])
-			native = NavObservation(**payload["native"])
-		except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
-			raise RuntimeError(f"desktop navigation probe output is malformed: {exc}") from exc
-		return web, native
+			error = {"error": f"{mode} probe failed: {detail[-1] if detail else 'no output'}"}
+			output.write_text(json.dumps(error), encoding="utf-8")
+			return error
+		return json.loads(output.read_text(encoding="utf-8"))
 
-	def idle_probe(self, seconds: int = 60) -> dict[str, object]:
-		script = ORACLE_DIR / "idle_probe.py"
-		if not script.exists():
-			raise RuntimeError(f"desktop idle-probe glue is missing: {script}")
-		output = self.out_dir / "idle-probe.json"
-		completed = subprocess.run(
-			[sys.executable, str(script), "--seconds", str(seconds), "--out", str(output)],
-			cwd=REPO_ROOT,
-			env=_oracle_env(),
-			stdin=subprocess.DEVNULL,
-			capture_output=True,
-			text=True,
-			timeout=seconds + 60,
-			check=False,
-		)
-		if completed.returncode != 0:
-			detail = (completed.stderr or completed.stdout).strip().splitlines()
-			raise RuntimeError(f"desktop idle probe failed: {detail[-1] if detail else 'no output'}")
-		try:
-			payload = json.loads(output.read_text(encoding="utf-8"))
-		except (OSError, json.JSONDecodeError) as exc:
-			raise RuntimeError(f"desktop idle probe output is malformed: {exc}") from exc
-		if not isinstance(payload, dict):
-			raise RuntimeError("desktop idle probe output must be a JSON object")
-		return payload
+	def navigation_probe(self, actions) -> dict[str, Any]:
+		return self._live_probe("navigation", actions=actions)
+
+	def perf_probe(self) -> dict[str, Any]:
+		return self._fixed_probe("perf", 60)
+
+	def idle_probe(self, seconds: int = 60) -> dict[str, Any]:
+		return self._fixed_probe("idle", seconds)
+
+	def _fixed_probe(self, mode: str, seconds: int) -> dict[str, Any]:
+		# The launcher creates a new worker for each verdict. Hypothesis confirms failures
+		# inside that worker, so reuse the same fixed experiment for those replays.
+		key = (self.web.base_url, mode, seconds)
+		if key not in _FIXED_PROBE_CACHE:
+			_FIXED_PROBE_CACHE[key] = self._live_probe(mode, seconds=seconds)
+		return _FIXED_PROBE_CACHE[key]
 
 
 def _capture_from_json(payload: dict[str, Any]) -> CapturedScreen:

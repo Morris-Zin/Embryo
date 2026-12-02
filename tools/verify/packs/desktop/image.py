@@ -15,6 +15,17 @@ from pathlib import Path
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
+def png_dimensions(path: str | Path) -> tuple[int, int]:
+	"""Read PNG dimensions from the IHDR header without decoding pixels."""
+
+	with Path(path).open("rb") as stream:
+		data = stream.read(24)
+	if len(data) < 24 or not data.startswith(PNG_SIGNATURE) or data[12:16] != b"IHDR":
+		raise ValueError(f"{path} is not a PNG")
+	width, height = struct.unpack(">II", data[16:24])
+	return width, height
+
+
 def _chunk(kind: bytes, payload: bytes) -> bytes:
 	checksum = binascii.crc32(kind + payload) & 0xFFFFFFFF
 	return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", checksum)

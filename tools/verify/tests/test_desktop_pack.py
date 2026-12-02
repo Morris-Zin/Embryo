@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from hypothesis import Phase
 
@@ -37,6 +40,7 @@ from verify.packs.desktop.worlds import (
 	FakePerfRegressionWorld,
 	FakeVisualRegressionWorld,
 	LiveDesktopPairWorld,
+	_oracle_env,
 )
 
 
@@ -48,6 +52,21 @@ class DesktopPackSkeletonTests(unittest.TestCase):
 			pages=("khitmee-sales",),
 			query_reports=("General Ledger",),
 		)
+
+	def test_oracle_env_reads_khitmee_user_pass_aliases(self):
+		with tempfile.TemporaryDirectory() as directory:
+			env_file = Path(directory) / "khitmee.env"
+			env_file.write_text(
+				"KHITMEE_ERP_URL=http://127.0.0.1:18086\n"
+				"KHITMEE_ERP_USER=oracle-user\n"
+				"export KHITMEE_ERP_PASS='oracle-secret'\n",
+				encoding="utf-8",
+			)
+			with mock.patch.dict(os.environ, {"KHITMEE_VERIFY_ENV_FILE": str(env_file)}, clear=True):
+				env = _oracle_env()
+		self.assertEqual(env["KHITMEE_ERP_USER"], "oracle-user")
+		self.assertEqual(env["KHITMEE_ERP_PASS"], "oracle-secret")
+		self.assertEqual(env["KHITMEE_ERP_URL"], "http://127.0.0.1:18086")
 
 	def test_register_worlds_and_visual_law(self):
 		registry = Registry()
@@ -127,6 +146,21 @@ class DesktopVisualLawTests(unittest.TestCase):
 		with self.assertRaisesRegex(RuntimeError, "no measured web-vs-web SSIM calibration"):
 			calibration.threshold("/app", 1366, 768, "light")
 
+	def test_live_visual_matrix_reports_later_cells_after_capture_failure(self):
+		world = LiveDesktopPairWorld()
+		ctx = LawContext(world, lambda strategy: "calibrated-desk-matrix")
+		module = "verify.packs.desktop.laws.visual_ssim"
+		with (
+			mock.patch(f"{module}.VisualCalibration.load", return_value=mock.Mock(latest_invoice="INVOICE-1")),
+			mock.patch(f"{module}._check_capture", side_effect=[RuntimeError("missing native window"), *[None] * 19]) as capture,
+			self.assertRaisesRegex(RuntimeError, "/app/home 1366x768 light: missing native window"),
+		):
+			visual_ssim(ctx)
+		self.assertEqual(capture.call_count, 20)
+		request = capture.call_args.args[1]
+		self.assertEqual((format_route(request.route), request.width, request.height, request.theme),
+			("/app/account/view/tree", 1920, 1080, "dark"))
+
 
 class DesktopRouteAndDataLawTests(unittest.TestCase):
 	def test_route_roundtrip_law_passes_offline_with_coverage(self):
@@ -160,6 +194,18 @@ class DesktopRouteAndDataLawTests(unittest.TestCase):
 
 
 class DesktopPerfLawTests(unittest.TestCase):
+	def test_idle_rejects_missing_request_telemetry(self):
+		class UnobservedIdleWorld(FakeDesktopPairWorld):
+			def idle_probe(self, seconds=60):
+				probe = super().idle_probe(seconds)
+				del probe["native"]["network_requests"]
+				return probe
+
+		registry = Registry()
+		register(registry)
+		result = run_law(registry.get("desktop.idle_quiet"), UnobservedIdleWorld, tier=Tier.PR, max_examples=1)
+		self.assertEqual(result.outcome, Outcome.FAIL)
+
 	def test_perf_laws_accept_deterministic_fake_pair(self):
 		world = FakeDesktopPairWorld()
 		request = CaptureRequest(DeskRoute("list", doctype="Sales Invoice"), 1366, 768, "light")
@@ -191,7 +237,7 @@ class DesktopPerfLawTests(unittest.TestCase):
 
 
 class DesktopNavigationLawTests(unittest.TestCase):
-	def test_nav_law_passes_fake_pair_and_is_vacuous_when_automation_is_missing(self):
+	def test_nav_law_passes_fake_pair_and_fails_when_automation_is_missing(self):
 		registry = Registry()
 		register(registry)
 		spec = registry.get("desktop.nav_differential")
@@ -205,8 +251,7 @@ class DesktopNavigationLawTests(unittest.TestCase):
 			seed=0,
 			phases=(Phase.generate,),
 		)
-		self.assertEqual(unsupported.outcome, Outcome.VACUOUS)
-		self.assertIn("nav:sidebar", unsupported.missing_classes)
+		self.assertEqual(unsupported.outcome, Outcome.FAIL)
 
 	def test_nav_mismatch_canary_fails(self):
 		registry = Registry()
