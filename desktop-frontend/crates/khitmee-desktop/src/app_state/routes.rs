@@ -150,6 +150,9 @@ pub fn route_from_frappe_path(path: &str, workspace_slugs: &[String]) -> Option<
         if segments[1] == "khitmee-sales" {
             return Some(Route::Counter(0));
         }
+        if segments[1] == "khitmee-stock-transfer" {
+            return Some(Route::Counter(1));
+        }
         if slug_in_workspace(&segments[1], workspace_slugs) {
             return Some(Route::Home {
                 workspace: unslug(&segments[1]),

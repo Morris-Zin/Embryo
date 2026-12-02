@@ -2,6 +2,7 @@ pub mod local_state;
 pub mod routes;
 pub mod session;
 pub mod single_instance;
+pub(crate) mod desktop_ui;
 
 pub use local_state::{
     default_state_path, load_state, load_state_or_default, save_state_atomic, DesktopState,
@@ -19,5 +20,5 @@ pub use session::{
 };
 pub use single_instance::{
     acquire_single_instance, parse_launch_args, parse_route_argument, InstanceAcquisition,
-    LaunchArgs, PrimaryInstance, INSTANCE_PIPE_NAME,
+    LaunchArgs, PrimaryInstance,
 };

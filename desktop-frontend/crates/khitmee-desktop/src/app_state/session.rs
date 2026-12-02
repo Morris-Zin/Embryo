@@ -127,8 +127,8 @@ pub fn load_stored_session(
     let Some(secret) = store.read_secret()? else {
         return Ok(None);
     };
-    let session: StoredSession = serde_json::from_str(&secret)
-        .map_err(|err| format!("parse session credential: {err}"))?;
+    let session: StoredSession =
+        serde_json::from_str(&secret).map_err(|err| format!("parse session credential: {err}"))?;
     if !session.is_well_formed() {
         return Err("stored ERP session is incomplete or unsupported".to_owned());
     }
@@ -159,7 +159,9 @@ impl EnvAuthConfig {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StartupAuthDecision {
     AutomationLogin,
-    ValidateStoredSession { session: StoredSession },
+    ValidateStoredSession {
+        session: StoredSession,
+    },
     ShowLogin {
         server_url: String,
         username: String,
@@ -177,10 +179,14 @@ pub fn decide_startup_auth(
     }
     if let Some(session) = stored_session.filter(|session| {
         session.is_well_formed()
-            && env_auth.server_url.as_ref().is_none_or(|server| {
-                session.server_url == server.trim().trim_end_matches('/')
-            })
-            && env_auth.username.as_ref().is_none_or(|user| user.trim() == session.username)
+            && env_auth
+                .server_url
+                .as_ref()
+                .is_none_or(|server| session.server_url == server.trim().trim_end_matches('/'))
+            && env_auth
+                .username
+                .as_ref()
+                .is_none_or(|user| user.trim() == session.username)
     }) {
         return StartupAuthDecision::ValidateStoredSession { session };
     }
@@ -200,13 +206,19 @@ pub enum SessionValidation {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PostValidationDecision {
-    OpenRestoredRoute { route: String, user: String },
+    OpenRestoredRoute {
+        route: String,
+        user: String,
+    },
     ShowLoginPrefilled {
         server_url: String,
         username: String,
         redirect_to: String,
     },
-    ShowOfflineRetry { server_url: String, message: String },
+    ShowOfflineRetry {
+        server_url: String,
+        message: String,
+    },
 }
 
 pub fn decide_after_validation(
@@ -215,15 +227,19 @@ pub fn decide_after_validation(
     redirect_to: &str,
 ) -> PostValidationDecision {
     match validation {
-        SessionValidation::Valid { user } if user == session.username => PostValidationDecision::OpenRestoredRoute {
-            route: redirect_to.to_owned(),
-            user,
-        },
-        SessionValidation::Valid { .. } | SessionValidation::Expired => PostValidationDecision::ShowLoginPrefilled {
-            server_url: session.server_url.clone(),
-            username: session.username.clone(),
-            redirect_to: redirect_to.to_owned(),
-        },
+        SessionValidation::Valid { user } if user == session.username => {
+            PostValidationDecision::OpenRestoredRoute {
+                route: redirect_to.to_owned(),
+                user,
+            }
+        }
+        SessionValidation::Valid { .. } | SessionValidation::Expired => {
+            PostValidationDecision::ShowLoginPrefilled {
+                server_url: session.server_url.clone(),
+                username: session.username.clone(),
+                redirect_to: redirect_to.to_owned(),
+            }
+        }
         SessionValidation::Offline { message } => PostValidationDecision::ShowOfflineRetry {
             server_url: session.server_url.clone(),
             message,
@@ -257,7 +273,9 @@ pub fn validate_sid(base_url: &str, sid: &str) -> Result<String, SidValidationEr
         return Err(SidValidationError::Expired);
     }
     if !status.is_success() {
-        return Err(SidValidationError::Server(format!("ERP session check returned HTTP {status}")));
+        return Err(SidValidationError::Server(format!(
+            "ERP session check returned HTTP {status}"
+        )));
     }
     let body = response
         .json::<Value>()
@@ -269,7 +287,9 @@ pub fn validate_sid(base_url: &str, sid: &str) -> Result<String, SidValidationEr
         .trim()
         .to_owned();
     if user.is_empty() {
-        Err(SidValidationError::Server("Missing ERP session user".to_owned()))
+        Err(SidValidationError::Server(
+            "Missing ERP session user".to_owned(),
+        ))
     } else if user.eq_ignore_ascii_case("Guest") {
         Err(SidValidationError::Expired)
     } else {
@@ -467,11 +487,16 @@ mod tests {
     #[test]
     fn mismatched_session_user_requires_login() {
         let result = decide_after_validation(
-            SessionValidation::Valid { user: "Other".to_owned() },
+            SessionValidation::Valid {
+                user: "Other".to_owned(),
+            },
             &stored_session(),
             "/app",
         );
-        assert!(matches!(result, PostValidationDecision::ShowLoginPrefilled { .. }));
+        assert!(matches!(
+            result,
+            PostValidationDecision::ShowLoginPrefilled { .. }
+        ));
     }
 
     #[test]

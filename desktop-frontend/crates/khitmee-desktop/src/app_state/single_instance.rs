@@ -28,7 +28,9 @@ pub fn parse_route_argument(raw: &str) -> Result<String, String> {
         return Err("route must be a Frappe Desk path beginning with /app".to_owned());
     }
     if route.len() > MAX_MESSAGE
-        || route.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+        || route
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
         || route.contains('#')
     {
         return Err("route contains unsupported whitespace or fragment syntax".to_owned());
@@ -54,9 +56,7 @@ pub fn acquire_single_instance(route: Option<&str>) -> io::Result<InstanceAcquis
         let pipe_name = windows_imp::session_pipe_name()?;
         match windows_imp::try_create_first_pipe(&pipe_name)? {
             Some(first_pipe) => {
-                return Ok(InstanceAcquisition::Primary(PrimaryInstance {
-                    first_pipe,
-                }));
+                return Ok(InstanceAcquisition::Primary(PrimaryInstance { first_pipe }));
             }
             None => {
                 windows_imp::forward_to_existing(&pipe_name, route)?;
@@ -67,7 +67,9 @@ pub fn acquire_single_instance(route: Option<&str>) -> io::Result<InstanceAcquis
     #[cfg(not(windows))]
     {
         let _ = route;
-        Ok(InstanceAcquisition::Primary(PrimaryInstance { _private: () }))
+        Ok(InstanceAcquisition::Primary(PrimaryInstance {
+            _private: (),
+        }))
     }
 }
 
@@ -88,8 +90,8 @@ mod windows_imp {
     use std::ptr;
     use std::thread;
     use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, HANDLE,
-        INVALID_HANDLE_VALUE,
+        CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
+        HANDLE, INVALID_HANDLE_VALUE,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         CreateFileW, ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_WRITE_DATA,
@@ -97,7 +99,8 @@ mod windows_imp {
     };
     use windows_sys::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId,
-        WaitNamedPipeW, PIPE_READMODE_MESSAGE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_MESSAGE, PIPE_WAIT,
+        WaitNamedPipeW, PIPE_READMODE_MESSAGE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_MESSAGE,
+        PIPE_WAIT,
     };
     use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
     use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
@@ -255,11 +258,9 @@ mod windows_imp {
         first_pipe: OwnedHandle,
         on_route: impl Fn(Option<String>) + Send + 'static,
     ) {
-        thread::spawn(move || {
-            loop {
-                if let Ok(route) = read_message(&first_pipe) {
-                    on_route(route);
-                }
+        thread::spawn(move || loop {
+            if let Ok(route) = read_message(&first_pipe) {
+                on_route(route);
             }
         });
     }
@@ -271,13 +272,20 @@ mod tests {
 
     #[test]
     fn no_args_mean_no_forwarded_route() {
-        assert_eq!(parse_launch_args(Vec::<String>::new()).unwrap(), LaunchArgs::default());
+        assert_eq!(
+            parse_launch_args(Vec::<String>::new()).unwrap(),
+            LaunchArgs::default()
+        );
     }
 
     #[test]
     fn parses_desk_route_argument() {
-        let parsed = parse_launch_args(vec!["/app/sales-invoice/ACC-SINV-0001".to_owned()]).unwrap();
-        assert_eq!(parsed.route.as_deref(), Some("/app/sales-invoice/ACC-SINV-0001"));
+        let parsed =
+            parse_launch_args(vec!["/app/sales-invoice/ACC-SINV-0001".to_owned()]).unwrap();
+        assert_eq!(
+            parsed.route.as_deref(),
+            Some("/app/sales-invoice/ACC-SINV-0001")
+        );
     }
 
     #[test]
@@ -316,7 +324,10 @@ mod tests {
         let path = "/app/sales-invoice/ACC-SINV-0001";
         windows_imp::forward_to_existing(&name, Some(path)).unwrap();
         assert_eq!(
-            receive.recv_timeout(Duration::from_secs(3)).unwrap().as_deref(),
+            receive
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap()
+                .as_deref(),
             Some(path)
         );
     }
