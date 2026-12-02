@@ -553,27 +553,29 @@ class CorpusArtifactTests(unittest.TestCase):
             self.assertEqual(Store(out).manifest()["oracle"], oracle)
             self.assertTrue((out / "tapes" / ("b" * 64 + ".json")).is_file())
 
-    def test_corpus_uses_base_branch_then_committed_base_fallback(self):
+    def test_freshness_uses_committed_corpus_if_no_successful_run_exists(self):
         with TemporaryDirectory() as scratch:
             out = Path(scratch) / "out"
             with (patch.object(ci_artifact, "workflow_runs", return_value=[]) as runs,
-                  patch.object(ci_artifact, "export_committed_corpus", return_value=True) as export):
-                self.assertTrue(ci_artifact.corpus("example/repo", out, "feat/desktop-polish", "base-sha"))
+                  patch.object(ci_artifact, "copy_committed_corpus", return_value=True) as copy):
+                self.assertTrue(ci_artifact.freshness("example/repo", out, "main"))
             runs.assert_called_once_with(
-                "example/repo", "desktop-oracle-tapes.yml", branch="feat/desktop-polish",
-                status="completed", per_page=30,
+                "example/repo", "desktop-oracle-tape-freshness.yml", branch="main",
+                status="success", per_page=30,
             )
-            export.assert_called_once_with("base-sha", out)
+            copy.assert_called_once_with(out)
 
-    def test_published_base_branch_corpus_is_preferred(self):
-        run = {"id": 7, "event": "schedule", "head_repository": {"full_name": "example/repo"}}
+    def test_freshness_restores_only_default_branch_recordings(self):
+        run = {"id": 7, "event": "schedule", "head_branch": "main", "conclusion": "success",
+               "head_repository": {"full_name": "example/repo"}}
         with TemporaryDirectory() as scratch:
             out = Path(scratch) / "out"
-            with (patch.object(ci_artifact, "workflow_runs", return_value=[run]),
-                  patch.object(ci_artifact, "download", return_value=True),
-                  patch.object(ci_artifact, "export_committed_corpus") as export):
-                self.assertTrue(ci_artifact.corpus("example/repo", out, "feat/desktop-polish", "base-sha"))
-            export.assert_not_called()
+            with (patch.object(ci_artifact, "workflow_runs", return_value=[{**run, "id": 6, "event": "pull_request"}, run]),
+                  patch.object(ci_artifact, "download", return_value=True) as download,
+                  patch.object(ci_artifact, "copy_committed_corpus") as copy):
+                self.assertTrue(ci_artifact.freshness("example/repo", out, "main"))
+            download.assert_called_once_with("example/repo", 7, "synthetic-oracle-tapes", out)
+            copy.assert_not_called()
 
     def test_exact_baseline_must_match_the_corpus_oracle(self):
         with TemporaryDirectory() as scratch:

@@ -15,9 +15,6 @@ on:
       - 'tools/verify/packs/desktop/**'
       - '.github/workflows/desktop-oracle-tapes.yml'
       - '.github/workflows/desktop-build.yml'
-  schedule:
-    - cron: '15 21 * * *'
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -35,8 +32,6 @@ jobs:
       PR_BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
       PR_HEAD: ${{ github.event.pull_request.head.sha }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
-      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-      REF_NAME: ${{ github.ref_name }}
       KHITMEE_ORACLE_ERPNEXT_VERSION: ${{ vars.KHITMEE_ORACLE_ERPNEXT_VERSION }}
       KHITMEE_ORACLE_FRAPPE_VERSION: ${{ vars.KHITMEE_ORACLE_FRAPPE_VERSION }}
       KHITMEE_ORACLE_SITE_SHA256: ${{ vars.KHITMEE_ORACLE_SITE_SHA256 }}
@@ -58,19 +53,13 @@ jobs:
         run: python desktop-frontend/oracle/tapes/impact.py --base $env:PR_BASE --out tape-selection.json
 
       - name: Load the trusted synthetic oracle corpus
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          $corpusBranch = $env:PR_BASE_BRANCH
-          if (!$corpusBranch) { $corpusBranch = $env:REF_NAME }
-          if (!$corpusBranch) { $corpusBranch = $env:DEFAULT_BRANCH }
-          $corpusArgs = @('--branch', $corpusBranch, '--out', 'corpus')
-          if ($env:PR_BASE) { $corpusArgs += @('--base-revision', $env:PR_BASE) }
-          python desktop-frontend/oracle/tapes/ci_artifact.py corpus @corpusArgs
-          if ($LASTEXITCODE -eq 4) { exit 4 }
-          if ($LASTEXITCODE -ne 0) {
-            throw 'No trusted synthetic tape corpus is available from the base branch freshness job or its committed corpus.'
+          $revision = if ($env:PR_BASE) { $env:PR_BASE } else { $env:GITHUB_SHA }
+          python desktop-frontend/oracle/tapes/ci_artifact.py corpus --out corpus --base-revision $revision
+          if ($LASTEXITCODE -eq 3) {
+            throw 'No committed synthetic tape corpus at the replay base. Land the owner-reviewed corpus on the base branch first.'
           }
+          exit $LASTEXITCODE
 
       - name: Restore the exact integration baseline
         if: github.event_name == 'pull_request'
@@ -170,79 +159,8 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: oracle-tape-replay
-          path: tape-results/
+          path: |
+            tape-selection.json
+            tape-base-results/report.json
+            tape-results/
           retention-days: 14
-
-  freshness:
-    if: >-
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
-      github.ref_name == github.event.repository.default_branch &&
-      vars.KHITMEE_SYNTHETIC_TAPES == 'true'
-    runs-on: [self-hosted, Windows, khitmee-desktop-oracle]
-    timeout-minutes: 240
-    concurrency:
-      group: desktop-oracle-recording
-      cancel-in-progress: false
-    env:
-      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-      ERP_VERSION: ${{ vars.KHITMEE_ORACLE_ERPNEXT_VERSION }}
-      FRAPPE_VERSION: ${{ vars.KHITMEE_ORACLE_FRAPPE_VERSION }}
-      SITE_HASH: ${{ vars.KHITMEE_ORACLE_SITE_SHA256 }}
-      PYTHONUTF8: '1'
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - name: Prepare fresh artifact paths
-        run: |
-          $scratch = Join-Path $env:RUNNER_TEMP "oracle-tapes-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          "TAPE_PREVIOUS=$scratch/previous" >> $env:GITHUB_ENV
-          "TAPE_FRESH=$scratch/current" >> $env:GITHUB_ENV
-          "TAPE_LIVE=$scratch/live" >> $env:GITHUB_ENV
-
-      - name: Restore previous synthetic baseline
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python desktop-frontend/oracle/tapes/ci_artifact.py corpus --branch $env:DEFAULT_BRANCH --out $env:TAPE_PREVIOUS
-          if ($LASTEXITCODE -notin @(0, 3)) { exit $LASTEXITCODE }
-          exit 0
-
-      - name: Record new oracle versions or scenario definitions
-        run: |
-          if (!$env:KHITMEE_ORACLE_URL -or !$env:KHITMEE_ORACLE_CREDENTIALS -or !$env:KHITMEE_ORACLE_EXE) {
-            throw 'Configure the synthetic oracle URL, credentials file and matching release executable on this runner.'
-          }
-          python -m pip install playwright Pillow scikit-image
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $version = @('--erpnext-version', $env:ERP_VERSION, '--frappe-version', $env:FRAPPE_VERSION, '--site-data-hash', $env:SITE_HASH)
-          python desktop-frontend/oracle/tapes/freshness.py check $env:TAPE_PREVIOUS @version
-          switch ($LASTEXITCODE) {
-            0 { "TAPE_FRESH=$env:TAPE_PREVIOUS" >> $env:GITHUB_ENV }
-            1 {
-              python desktop-frontend/oracle/tapes/record.py --out $env:TAPE_FRESH --url $env:KHITMEE_ORACLE_URL --credentials $env:KHITMEE_ORACLE_CREDENTIALS @version
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              python desktop-frontend/oracle/tapes/replay.py --corpus $env:TAPE_FRESH --out "$env:TAPE_FRESH-replay" --native-exe $env:KHITMEE_ORACLE_EXE --renderer software --record-on-miss $env:KHITMEE_ORACLE_CREDENTIALS --oracle-url $env:KHITMEE_ORACLE_URL
-              if ($LASTEXITCODE -notin @(0, 1) -or !(Test-Path "$env:TAPE_FRESH-replay/report.json")) { exit 2 }
-              python desktop-frontend/oracle/tapes/freshness.py diff $env:TAPE_PREVIOUS $env:TAPE_FRESH
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            }
-            default { exit $LASTEXITCODE }
-          }
-
-      - name: Publish the synthetic corpus for offline replay
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: synthetic-oracle-tapes
-          path: ${{ env.TAPE_FRESH }}/
-          if-no-files-found: error
-          retention-days: 30
-          compression-level: 1
-
-      - name: Run the nightly live Desk differential
-        if: always()
-        run: |
-          if (!$env:KHITMEE_ORACLE_URL -or !$env:KHITMEE_ORACLE_CREDENTIALS -or !$env:KHITMEE_ORACLE_EXE -or !$env:TAPE_LIVE) { exit 2 }
-          python desktop-frontend/e2e/run.py --target both --scenario all --url $env:KHITMEE_ORACLE_URL --credentials $env:KHITMEE_ORACLE_CREDENTIALS --native-exe $env:KHITMEE_ORACLE_EXE --out $env:TAPE_LIVE
-          exit $LASTEXITCODE
