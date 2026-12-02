@@ -1,0 +1,83 @@
+name: Windows desktop build
+
+on:
+  pull_request:
+    paths:
+      - 'desktop-frontend/**'
+      - '.github/workflows/desktop-build.yml'
+  push:
+    branches: [feat/desktop-polish]
+    paths:
+      - 'desktop-frontend/**'
+      - '.github/workflows/desktop-build.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-desktop-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Windows desktop (${{ github.event_name == 'pull_request' && 'verify' || 'release' }})
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop-frontend
+    env:
+      DESKTOP_PROFILE: ${{ github.event_name == 'pull_request' && 'verify' || 'release' }}
+      CARGO_BUILD_JOBS: '2'
+      SCCACHE_GHA_ENABLED: 'true'
+      RUSTC_WRAPPER: sccache.exe
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust and OpenSSL
+        run: |
+          rustup default 1.100.1-x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Could not install the Rust toolchain.' }
+          $openssl = Join-Path $env:ProgramFiles 'OpenSSL'
+          $lib = Join-Path $openssl 'lib\VC\x64\MD'
+          if (!(Test-Path -LiteralPath (Join-Path $lib 'libcrypto.lib'))) {
+            $lib = Join-Path $openssl 'lib'
+          }
+          if (!(Test-Path -LiteralPath (Join-Path $lib 'libcrypto.lib'))) {
+            throw 'The Windows runner is missing the OpenSSL import libraries.'
+          }
+          "OPENSSL_DIR=$openssl" >> $env:GITHUB_ENV
+          "OPENSSL_LIB_DIR=$lib" >> $env:GITHUB_ENV
+          "OPENSSL_INCLUDE_DIR=$openssl\include" >> $env:GITHUB_ENV
+          "$openssl\bin" >> $env:GITHUB_PATH
+
+      - name: Cache Cargo registry
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop-frontend
+          cache-targets: 'false'
+          cache-bin: 'false'
+          save-if: ${{ github.event_name == 'push' }}
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.20.1
+
+      - name: Build and stage the portable desktop
+        run: |
+          ./cargo-msvc.cmd cargo build --locked --profile $env:DESKTOP_PROFILE -p khitmee-desktop
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop build failed.' }
+          ./packaging/build-portable-zip.ps1 -SkipBuild -Profile $env:DESKTOP_PROFILE
+
+      - name: Upload desktop executable and runtime DLLs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: khitmee-desktop-${{ env.DESKTOP_PROFILE }}-win64
+          path: desktop-frontend/dist/Khitmee-Desktop-win64/
+          if-no-files-found: error
+          retention-days: 14
