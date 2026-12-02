@@ -120,7 +120,7 @@ def nav_sequences(draw: Any) -> tuple[dict[str, str], ...]:
 		{"op": "row", "target": "/app/sales-invoice/seed-invoice", "title": "Sales Invoice"},
 		{"op": "back"},
 		{"op": "forward"},
-		{"op": "key", "key": key},
 		{"op": "sidebar", "target": f"/app/{workspace.lower()}", "title": workspace},
 		{"op": "link", "target": "/app/sales-invoice", "title": "Sales Invoice"},
+		{"op": "key", "key": key},
 	)

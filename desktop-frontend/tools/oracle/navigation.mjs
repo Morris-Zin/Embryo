@@ -10,30 +10,38 @@ export async function nativeObservation(slint) {
   const elements = await slint.elements();
   const shellSearch = requireElement(elements, 'shell search', labelIs('Search or jump to'));
   const { x: searchX = 0, y: searchY = 0 } = shellSearch.absolutePosition || {};
-  // The packaged MCP server exposes rendered Text and geometry but has no testable properties.
-  // Protobuf JSON omits a coordinate when its value is zero.
-  const shellCrumb = requireElement(elements, 'shell breadcrumb', (element) => {
+  const back = requireElement(elements, 'shell back button', labelIs('Back'));
+  const shellX = (back.absolutePosition?.x ?? 0) - 8;
+  const crumbY = searchY - 9;
+  const inCrumb = (element) => {
     const { x = 0, y = 0 } = element.absolutePosition || {};
-    return element.accessibleRole === 'Text' && y === searchY - 9 &&
-      x < searchX && /^Home(?: \/ |$)/.test(element.accessibleLabel || '');
-  });
-  const breadcrumb = shellCrumb.accessibleLabel.split(' / ').map(clean);
-  const { x: crumbX = 0, y: crumbY = 0 } = shellCrumb.absolutePosition || {};
-  const contentX = crumbX - 80;
+    return y === crumbY && x >= shellX + 80 && x < searchX && clean(element.accessibleLabel);
+  };
+  const workspaceButton = elements.find((element) => element.accessibleRole === 'Button' && inCrumb(element));
+  const crumbText = elements.find((element) => element.accessibleRole === 'Text' && inCrumb(element));
+  const refresh = elements.find(labelIs('Refresh workspace'));
+  const workspace = refresh && elements.find((element) => element.accessibleRole === 'Text' &&
+    element.absolutePosition?.x === shellX + 24 &&
+    element.absolutePosition?.y === (refresh.absolutePosition?.y ?? 0) - 10);
+  const breadcrumb = [
+    ...(workspaceButton ? [clean(workspaceButton.accessibleLabel).replace(/ *\/$/, '')] : []),
+    ...(crumbText ? clean(crumbText.accessibleLabel).split(' / ') : []),
+  ];
+  if (!breadcrumb.length && workspace) breadcrumb.push(clean(workspace.accessibleLabel));
+  if (!breadcrumb.length) throw new Error('native oracle could not read the shell breadcrumb');
   const form = elements.some(labelIs('Back to list'));
-  const workspace = elements.some(labelIs('Refresh workspace'));
   let selected = '';
   const slug = (text) => text.toLowerCase().replaceAll(' ', '-');
-  let title = breadcrumb.at(-1);
+  let title = workspace ? clean(workspace.accessibleLabel) : breadcrumb.at(-1);
   let route = `/app/${slug(title)}`;
-  if (!workspace && breadcrumb[1] === 'Sales Invoice') {
+  if (!workspace && breadcrumb.includes('Sales Invoice')) {
     if (form) {
       const heading = requireElement(elements, 'form heading', (element) =>
-        element.accessibleRole === 'Text' && element.absolutePosition?.x === contentX + 52 &&
+        element.accessibleRole === 'Text' && element.absolutePosition?.x === shellX + 52 &&
         element.absolutePosition?.y === crumbY + 56);
       const prefix = 'Sales Invoice / ';
       const identifier = requireElement(elements, 'form invoice identifier', (element) =>
-        element.accessibleRole === 'Text' && element.absolutePosition?.x === contentX + 52 &&
+        element.accessibleRole === 'Text' && element.absolutePosition?.x === shellX + 52 &&
         element.absolutePosition?.y === crumbY + 80 && element.accessibleLabel?.startsWith(prefix));
       selected = clean(identifier.accessibleLabel.slice(prefix.length));
       if (!selected) throw new Error('native form has no selected invoice');
@@ -44,6 +52,21 @@ export async function nativeObservation(slint) {
     throw new Error('native navigation probe could not identify the rendered screen');
   }
   return { route, title, breadcrumb, selected };
+}
+
+export async function openNativeHome(slint) {
+  const ready = async () => {
+    const observation = await nativeObservation(slint).catch(() => null);
+    if (observation?.route !== '/app/home' || observation.title !== 'Home') return false;
+    const elements = await slint.elements();
+    return elements.some(labelIs('\u21bb Reload')) && !elements.some(labelIs('Guest'));
+  };
+  if (await ready()) return;
+  await eventually(async () => (await slint.elements()).find((element) =>
+    element.accessibleRole === 'Button' && element.accessibleLabel === 'Home' &&
+    (element.absolutePosition?.y ?? 0) >= 48), 'native Home sidebar item', 15000);
+  await nativeAction(slint, { op: 'sidebar', title: 'Home' });
+  await eventually(ready, 'native Home workspace data', 18000);
 }
 
 export async function webObservation(page) {
@@ -73,7 +96,8 @@ export async function nativeAction(slint, action) {
   if (control) return slint.click(requireElement(elements, control, labelIs(control)));
   if (action.op === 'sidebar' || action.op === 'link') {
     return slint.click(requireElement(elements, action.title,
-      (element) => element.accessibleRole === 'Button' && element.accessibleLabel === action.title));
+      (element) => element.accessibleRole === 'Button' && element.accessibleLabel === action.title &&
+        (action.op !== 'sidebar' || (element.absolutePosition?.y ?? 0) >= 48)));
   }
   if (action.op === 'row') {
     return slint.click(requireElement(elements, 'matching Sales Invoice row',
