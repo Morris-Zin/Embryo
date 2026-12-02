@@ -876,6 +876,7 @@ mod tests {
         });
         let client = ErpClient {
             base_url,
+            username: String::new(),
             client: reqwest::blocking::Client::builder().no_proxy()
                 .timeout(Duration::from_secs(5)).build().unwrap(),
             csrf_token: Arc::new(RwLock::new(Some("test-csrf".to_owned()))),
