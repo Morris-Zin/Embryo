@@ -51,6 +51,7 @@ pub struct WorkspaceLinkCardGroupViewModel {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceLinkEntryViewModel {
+    pub report_filters: String,
     pub group_index: i32,
     pub row_index: i32,
     pub label: String,
@@ -656,6 +657,7 @@ impl WorkspaceController {
                 });
                 for (row_idx, link) in card.links.iter().enumerate() {
                     links.push(WorkspaceLinkEntryViewModel {
+                        report_filters: link.report_filters.clone(),
                         group_index: group_idx as i32,
                         row_index: row_idx as i32,
                         label: link.label.clone(),

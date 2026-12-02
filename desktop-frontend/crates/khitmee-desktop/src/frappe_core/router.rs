@@ -1009,6 +1009,7 @@ mod tests {
             sort_ascending: true,
             page_size: 100,
             limit: 200,
+            scroll_y: -125,
         });
         let mut router = Router::new(list_route.clone());
         router.snapshot_current(list_view.clone());
@@ -1038,7 +1039,7 @@ mod tests {
         );
         assert_eq!(
             route.breadcrumb(),
-            "Home / Sales Invoice / SINV-0001 / Print"
+            "Print Sales Invoice / SINV-0001"
         );
     }
 

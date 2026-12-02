@@ -543,6 +543,7 @@ fn main() -> Result<(), slint::PlatformError> {
         frappe_filter: String::new(),
         frappe_filters: HashMap::new(),
         frappe_filter_signature: String::new(),
+        frappe_list_preferences_doctype: String::new(),
         frappe_sort_field: String::new(),
         frappe_sort_ascending: false,
         frappe_active_tab: 0,
@@ -1399,11 +1400,6 @@ fn main() -> Result<(), slint::PlatformError> {
                     state.frappe_doctypes.push(target);
                     state.frappe_active_doctype = state.frappe_doctypes.len() - 1;
                 }
-                state.frappe_filter.clear();
-                state.frappe_filters.clear();
-                state.frappe_sort_field.clear();
-                state.frappe_sort_ascending = false;
-                state.frappe_limit = 20;
                 let mut desk_ref = desk.borrow_mut();
                 navigate_frappe_browser(&app, &mut state, &mut desk_ref);
             }
@@ -1417,7 +1413,8 @@ fn main() -> Result<(), slint::PlatformError> {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             state.frappe_filter = text.to_string();
-            state.frappe_limit = 20;
+            state.frappe_limit = state.frappe_page_size;
+            app.set_frappe_list_scroll_y(0.0);
             refresh_frappe_list(&app, &mut state);
         }
     });
@@ -1435,7 +1432,8 @@ fn main() -> Result<(), slint::PlatformError> {
                     .frappe_filters
                     .insert(key.to_string(), text.to_string());
             }
-            state.frappe_limit = 20;
+            state.frappe_limit = state.frappe_page_size;
+            app.set_frappe_list_scroll_y(0.0);
             refresh_frappe_list(&app, &mut state);
         }
     });
@@ -1458,6 +1456,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 state.frappe_sort_field = fieldname;
                 state.frappe_sort_ascending = true;
             }
+            frappe_core::list::save_list_preferences(&app, &mut state);
+            app.set_frappe_list_scroll_y(0.0);
             refresh_frappe_list(&app, &mut state);
         }
     });
@@ -1700,6 +1700,8 @@ fn main() -> Result<(), slint::PlatformError> {
             let size = size.max(20) as usize;
             state.frappe_page_size = size;
             state.frappe_limit = size;
+            frappe_core::list::save_list_preferences(&app, &mut state);
+            app.set_frappe_list_scroll_y(0.0);
             refresh_frappe_list(&app, &mut state);
         }
     });

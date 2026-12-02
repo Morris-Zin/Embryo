@@ -2169,6 +2169,12 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
                     label: label.into(),
                     value: display_value.into(),
                     fieldtype: fieldtype.into(),
+                    link_doctype: match fieldtype {
+                        "Link" => field["options"].as_str().unwrap_or_default(),
+                        "Dynamic Link" => field["options"].as_str()
+                            .and_then(|key| document[key].as_str()).unwrap_or_default(),
+                        _ => "",
+                    }.into(),
                     x,
                     y,
                     width: column_width,

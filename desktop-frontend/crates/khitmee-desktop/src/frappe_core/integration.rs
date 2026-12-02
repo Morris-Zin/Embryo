@@ -3,7 +3,7 @@
 
 use crate::frappe_core::{
     active_frappe_doctype, live_erp_client, refresh_frappe_form, refresh_frappe_tree,
-    prepare_frappe_browser, show_form_pick_document_empty_state, slint_model, PilotState,
+    show_form_pick_document_empty_state, slint_model, PilotState,
 };
 use crate::frappe_report::export::ExportFormat;
 use crate::frappe_report::ReportController;
@@ -427,18 +427,23 @@ pub(crate) fn navigate_frappe_browser(
     state: &mut PilotState,
     desk: &mut FullDeskControllers,
 ) {
-    let screen = prepare_frappe_browser(app, state);
-    let doctype = choose_context_doctype(
-        screen,
-        active_frappe_doctype(state),
-        configured_doctype_override().as_deref(),
-    );
-    let route = if screen == 7 {
-        Route::Tree { doctype }
-    } else {
-        Route::List { doctype }
-    };
-    navigate_route(app, state, desk, route);
+    let doctype = active_frappe_doctype(state).to_owned();
+    let is_tree = active_client(state, desk)
+        .and_then(|client| frappe_metadata_for(state, &client, &doctype))
+        .and_then(|metadata| {
+            frappe_root_meta(&metadata, &doctype)
+                .map(|meta| frappe_core::tree::frappe_meta_is_tree_view(&metadata, &meta))
+        })
+        .unwrap_or(false);
+    let route = if is_tree { Route::Tree { doctype } } else { Route::List { doctype } };
+    if desk.router.current() != &route {
+        navigate_route(app, state, desk, route);
+        state.frappe_filter.clear();
+        state.frappe_filters.clear();
+        state.frappe_limit = state.frappe_page_size;
+    }
+    refresh_frappe_list(app, state);
+    sync_route_sidebar(app, desk);
 }
 
 fn restore_route_context(
@@ -589,6 +594,7 @@ pub(crate) fn navigate_router_history(
         (Route::List { doctype }, RouteViewState::List(view)) => {
             state.frappe_filter = view.search;
             state.frappe_filters = view.filters;
+            state.frappe_list_preferences_doctype = doctype.clone();
             state.frappe_sort_field = view.sort_field;
             state.frappe_sort_ascending = view.sort_ascending;
             state.frappe_page_size = view.page_size;
@@ -1065,6 +1071,7 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
         snap.links
             .into_iter()
             .map(|link| WorkspaceLinkEntry {
+                report_filters: link.report_filters.into(),
                 group_index: link.group_index,
                 row_index: link.row_index,
                 label: link.label.into(),
@@ -2010,6 +2017,15 @@ pub fn bind_full_desk_callbacks(
         }
     });
 
+    app.on_frappe_link_opened({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |doctype, name| {
+            dispatch_navigation_target(&app.unwrap(), &mut state.borrow_mut(), &mut desk.borrow_mut(),
+                WorkspaceNavigationTarget::DocumentForm { doctype: doctype.to_string(), name: name.to_string() });
+        }
+    });
     app.on_frappe_section_toggled({
         let app = app.as_weak();
         let state = state.clone();
@@ -2269,7 +2285,7 @@ pub fn bind_full_desk_callbacks(
         let app = app.as_weak();
         let state = state.clone();
         let desk = desk.clone();
-        move |shortcut_type, link_to, doc_view| {
+        move |index, shortcut_type, link_to, doc_view| {
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
@@ -2284,14 +2300,7 @@ pub fn bind_full_desk_callbacks(
                     if !is_list {
                         return None;
                     }
-                    let mut matching = page.shortcuts.iter().filter(|shortcut| {
-                        shortcut.link_to == link_to.as_str() && shortcut.shortcut_type == shortcut_type.as_str()
-                            && shortcut.doc_view == doc_view.as_str()
-                    });
-                    let shortcut = matching.next()?;
-                    if matching.next().is_some() || shortcut.stats_filter.trim().is_empty() {
-                        return None;
-                    }
+                    let shortcut = page.shortcuts.get(usize::try_from(index).ok()?)?;
                     parse_route_filters(doctype, &shortcut.stats_filter)
                 });
                 if let Some(filters) = filters {
@@ -2306,13 +2315,23 @@ pub fn bind_full_desk_callbacks(
         let app = app.as_weak();
         let state = state.clone();
         let desk = desk.clone();
-        move |link_type, link_to| {
+        move |link_type, link_to, report_filters| {
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             let target = desk_ref
                 .workspace
                 .handle_link_click(link_type.as_str(), link_to.as_str());
+            if let WorkspaceNavigationTarget::Report { report_name } = &target {
+                if let Ok(filters) = serde_json::from_str(report_filters.as_str()) {
+                    if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                        let _ = desk_ref.report.open_query_report_with_filters(&client, report_name, &filters);
+                        sync_report_to_ui(&app, &desk_ref);
+                    }
+                    navigate_route(&app, &mut state_ref, &mut desk_ref, Route::Report { name: report_name.clone() });
+                    return;
+                }
+            }
             dispatch_navigation_target(&app, &mut state_ref, &mut desk_ref, target);
         }
     });

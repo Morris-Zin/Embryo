@@ -92,9 +92,11 @@ component FormTextArea inherits Rectangle {
 component FormFieldControl inherits Rectangle {
     in property <FrappeField> field;
     callback field-edited(string, string);
+    callback link-opened(string, string);
     property <bool> multiline: field.fieldtype == "Small Text" || field.fieldtype == "Text" || field.fieldtype == "Long Text" || field.fieldtype == "Text Editor" || field.fieldtype == "Markdown Editor" || field.fieldtype == "HTML Editor" || field.fieldtype == "Code" || field.fieldtype == "JSON";
     property <bool> numeric: field.fieldtype == "Int" || field.fieldtype == "Long Int" || field.fieldtype == "Float" || field.fieldtype == "Currency" || field.fieldtype == "Percent" || field.fieldtype == "Duration";
     property <bool> choice: field.fieldtype == "Select" || field.fieldtype == "Link" || field.fieldtype == "Dynamic Link" || field.fieldtype == "Date" || field.fieldtype == "Datetime" || field.fieldtype == "Time" || field.fieldtype == "Autocomplete";
+    property <bool> has-link: field.link-doctype != "" && field.value != "";
     property <length> control-width: field.input-max-width && !root.multiline ? root.width * 0.5 - Theme.spacing-3 : root.width;
 
     if field.fieldtype != "Check" && field.fieldtype != "HTML" && field.fieldtype != "Button" && field.fieldtype != "Heading": Text {
@@ -137,7 +139,7 @@ component FormFieldControl inherits Rectangle {
         }
     }
     if field.fieldtype != "Check" && !root.multiline && field.fieldtype != "HTML" && field.fieldtype != "Heading" && field.fieldtype != "Button" && !field.read-only: FormLineInput {
-        x: 0px; y: 24px; width: root.control-width; height: Theme.control-height-sm;
+        x: 0px; y: 24px; width: root.control-width - (root.has-link ? 28px : 0px); height: Theme.control-height-sm;
         text: field.value;
         accessible-name: field.label;
         numeric: root.numeric;
@@ -160,6 +162,24 @@ component FormFieldControl inherits Rectangle {
             vertical-alignment: parent.height <= 32px ? center : top;
             wrap: word-wrap;
             overflow: elide;
+        }
+    }
+    if root.has-link: Rectangle {
+        x: root.control-width - 28px; y: 24px; width: 28px; height: Theme.control-height-sm;
+        background: open-link-touch.has-hover ? Theme.surface-hover : transparent;
+        border-radius: Theme.radius-md;
+        accessible-role: link;
+        accessible-label: "Open " + field.value;
+        accessible-action-default => { root.link-opened(field.link-doctype, field.value); }
+        Text {
+            text: "↗";
+            color: Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        open-link-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.link-opened(field.link-doctype, field.value); }
         }
     }
     if field.fieldtype == "Heading": Text {
@@ -351,6 +371,7 @@ export component FrappeFormView inherits Rectangle {
     callback section-toggled(string);
     callback back-to-list();
     callback field-edited(string, string);
+    callback link-opened(string, string);
     callback primary-action();
     callback previous-document();
     callback next-document();
@@ -568,6 +589,7 @@ export component FrappeFormView inherits Rectangle {
                 x: field.x; y: field.y - root.content-top; width: field.width; height: field.height + 28px + field.desc-height;
                 field: field;
                 field-edited(key, value) => { root.field-edited(key, value); }
+                link-opened(dt, name) => { root.link-opened(dt, name); }
             }
             for block in root.description-blocks: Text {
                 x: block.x; y: block.y - root.content-top; width: block.width; height: block.height; text: block.text;

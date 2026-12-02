@@ -1077,6 +1077,52 @@ pub(crate) fn sync_workspace_sidebar_active(app: &AppWindow, module: &str) {
     }
 }
 
+fn restore_list_preferences(
+    state: &mut PilotState,
+    client: &khitmee_erp::ErpClient,
+    doctype: &str,
+    metadata: &serde_json::Value,
+    meta: &serde_json::Value,
+) {
+    if state.frappe_list_preferences_doctype == doctype {
+        return;
+    }
+    let user_settings = client.get_user_settings(doctype).ok()
+        .map(serde_json::Value::Object)
+        .or_else(|| frappe_user_settings(metadata));
+    let settings = user_settings.as_ref().and_then(|settings| settings.get("List"));
+    state.frappe_sort_field = settings.and_then(|list| list["sort_by"].as_str())
+        .or_else(|| meta["sort_field"].as_str())
+        .filter(|field| !field.is_empty())
+        .unwrap_or("creation").to_owned();
+    state.frappe_sort_ascending = settings.and_then(|list| list["sort_order"].as_str())
+        .or_else(|| meta["sort_order"].as_str())
+        .is_some_and(|order| order.eq_ignore_ascii_case("asc"));
+    state.frappe_page_size = settings.and_then(|list| list["page_length"].as_u64())
+        .filter(|size| (20..=500).contains(size))
+        .unwrap_or(20) as usize;
+    state.frappe_limit = state.frappe_page_size;
+    state.frappe_list_preferences_doctype = doctype.to_owned();
+}
+
+pub(crate) fn save_list_preferences(app: &AppWindow, state: &mut PilotState) {
+    let doctype = active_frappe_doctype(state).to_owned();
+    let Some(client) = live_erp_client(state) else { return };
+    let result = client.get_user_settings(&doctype).and_then(|mut settings| {
+        let mut list = settings.remove("List").and_then(|value| value.as_object().cloned())
+            .unwrap_or_default();
+        list.insert("sort_by".into(), serde_json::json!(state.frappe_sort_field));
+        list.insert("sort_order".into(), serde_json::json!(if state.frappe_sort_ascending { "asc" } else { "desc" }));
+        list.insert("page_length".into(), serde_json::json!(state.frappe_page_size));
+        client.save_user_settings(&doctype, &serde_json::Map::from_iter([
+            ("List".to_owned(), serde_json::Value::Object(list)),
+        ]))
+    });
+    if let Err(error) = result {
+        app.set_status_text(format!("Could not save {doctype} list preferences: {error}").into());
+    }
+}
+
 pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     let doctype = active_frappe_doctype(state).to_owned();
     app.set_frappe_list_loading(true);
@@ -1261,40 +1307,15 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         }
     }
     let query_filters = serde_json::Value::Array(query_filters);
+    restore_list_preferences(state, &client, &doctype, &metadata_payload, &meta);
+    let order = if state.frappe_sort_ascending { "asc" } else { "desc" };
     let payload = match client.document_list_raw(
         &doctype,
         &query_fieldnames,
         query_filters.clone(),
         0,
         state.frappe_limit,
-        &if state.frappe_sort_field.is_empty() {
-            let user_settings = frappe_user_settings(&metadata_payload);
-            let user_list_settings = user_settings
-                .as_ref()
-                .and_then(|settings| settings.get("List"));
-            let sort_field = user_list_settings
-                .and_then(|settings| settings.get("sort_by"))
-                .and_then(|value| value.as_str())
-                .or_else(|| meta.get("sort_field").and_then(|value| value.as_str()))
-                .unwrap_or("creation");
-            let sort_order = user_list_settings
-                .and_then(|settings| settings.get("sort_order"))
-                .and_then(|value| value.as_str())
-                .or_else(|| meta.get("sort_order").and_then(|value| value.as_str()))
-                .unwrap_or("desc")
-                .to_ascii_lowercase();
-            format!("{} {}", sort_field, if sort_order == "asc" { "asc" } else { "desc" })
-        } else {
-            format!(
-                "{} {}",
-                state.frappe_sort_field,
-                if state.frappe_sort_ascending {
-                    "asc"
-                } else {
-                    "desc"
-                }
-            )
-        },
+        &format!("{} {order}", state.frappe_sort_field),
     ) {
         Ok(payload) => payload,
         Err(error) => {

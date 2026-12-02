@@ -315,6 +315,7 @@ export component AppWindow inherits Window {
     callback frappe-tab-selected(int);
     callback frappe-section-toggled(string);
     callback frappe-field-edited(string, string);
+    callback frappe-link-opened(string, string);
     callback frappe-primary-action();
     callback frappe-previous-document();
     callback frappe-next-document();
@@ -330,9 +331,9 @@ export component AppWindow inherits Window {
     callback login-password-edited(string);
     callback login-remember-toggled(bool);
     callback workspace-selected(string);
-    callback workspace-shortcut-clicked(string, string, string);
+    callback workspace-shortcut-clicked(int, string, string, string);
     callback workspace-number-card-clicked(string, string);
-    callback workspace-link-clicked(string, string);
+    callback workspace-link-clicked(string, string, string);
     callback workspace-chart-clicked(string);
     callback awesomebar-open-requested();
     callback workspace-refresh-clicked();
@@ -697,6 +698,7 @@ export component AppWindow inherits Window {
         section-toggled(key) => { root.frappe-section-toggled(key); }
         back-to-list => { root.frappe-back-to-list(); }
         field-edited(key, value) => { root.frappe-field-edited(key, value); }
+        link-opened(dt, name) => { root.frappe-link-opened(dt, name); }
         primary-action => { root.frappe-primary-action(); }
         previous-document => { root.frappe-previous-document(); }
         next-document => { root.frappe-next-document(); }
@@ -773,9 +775,9 @@ export component AppWindow inherits Window {
         links: root.workspace-links;
         charts: root.workspace-charts;
         workspace-selected(name) => { root.workspace-selected(name); }
-        shortcut-clicked(t, to, dv) => { root.workspace-shortcut-clicked(t, to, dv); }
+        shortcut-clicked(index, t, to, dv) => { root.workspace-shortcut-clicked(index, t, to, dv); }
         number-card-clicked(name, dt) => { root.workspace-number-card-clicked(name, dt); }
-        link-clicked(t, to) => { root.workspace-link-clicked(t, to); }
+        link-clicked(t, to, options) => { root.workspace-link-clicked(t, to, options); }
         chart-clicked(name) => { root.workspace-chart-clicked(name); }
         open-awesomebar => { root.awesomebar-open-requested(); }
         refresh-clicked => { root.workspace-refresh-clicked(); }
