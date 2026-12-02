@@ -1650,6 +1650,7 @@ pub(crate) fn refresh_frappe_form_with_document(
         return;
     };
     let pending = state.frappe_current_document_payload.clone().filter(|_| matching);
+    let draft_before_load = loaded.is_some().then(|| state.frappe_current_document_payload.clone());
     let hide_empty = state.desk_loads.hide_empty_read_only_fields;
     let dirty = state.frappe_form_dirty;
     let metadata = state.frappe_metadata.get(&doctype).cloned();
@@ -1702,7 +1703,11 @@ pub(crate) fn refresh_frappe_form_with_document(
         move |app, state, desk, result| match result {
             Ok(Some(loaded)) => {
                 let LoadedForm { name, metadata, mut document, boot, stale_metadata, extras } = loaded;
-                if state.frappe_form_dirty {
+                // An explicit preview already includes the edits that requested it.
+                // Only keep the dirty payload if it changed during that load.
+                if state.frappe_form_dirty && draft_before_load.as_ref()
+                    .is_none_or(|draft| draft != &state.frappe_current_document_payload)
+                {
                     if let Some(edited) = state.frappe_current_document_payload.as_ref().filter(|doc| {
                         form_document_matches(doc, &doctype, &name)
                             && (!name.is_empty() || doc.get("__islocal").is_some())
