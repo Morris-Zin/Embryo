@@ -226,6 +226,7 @@ class PackagingTests(unittest.TestCase):
             "uiautomationcore.dll",
             "dwrite.dll",
             "opengl32.dll",
+            "return $runtime.ToArray()",
             "Khitmee-Desktop-win64",
         ):
             self.assertIn(token, script_text, f"Missing expected token in PS script: {token}")

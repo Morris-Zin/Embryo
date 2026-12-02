@@ -219,7 +219,7 @@ function Resolve-RuntimeDlls {
         throw "Unexpected non-system runtime DLL imports: $($unexpected -join ', '). Update packaging deliberately; do not ship extra DLLs blindly."
     }
 
-    return @($runtime)
+    return $runtime.ToArray()
 }
 
 function Write-Utf8NoBom {
