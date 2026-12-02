@@ -375,6 +375,12 @@ if (-not (Test-Path -LiteralPath $LauncherSource)) {
 }
 Copy-Item -LiteralPath $LauncherSource -Destination (Join-Path $StageDir "Launch Khitmee Desktop.cmd") -Force
 
+$ShortcutSource = Join-Path $PackagingRoot "Install Start Menu Shortcut.ps1"
+if (-not (Test-Path -LiteralPath $ShortcutSource)) {
+    throw "Start Menu shortcut installer not found: $ShortcutSource"
+}
+Copy-Item -LiteralPath $ShortcutSource -Destination (Join-Path $StageDir "Install Start Menu Shortcut.ps1") -Force
+
 $ReadmeTemplatePath = Join-Path $PackagingRoot "README.txt"
 if (-not (Test-Path -LiteralPath $ReadmeTemplatePath)) {
     throw "README template not found: $ReadmeTemplatePath"
@@ -402,6 +408,7 @@ try {
     $requiredExact = @(
         "$OutputName/khitmee-desktop.exe",
         "$OutputName/Launch Khitmee Desktop.cmd",
+        "$OutputName/Install Start Menu Shortcut.ps1",
         "$OutputName/README.txt",
         "$OutputName/khitmee.ico"
     )

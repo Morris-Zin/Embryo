@@ -5,6 +5,8 @@ Contents
 --------
   - khitmee-desktop.exe          Native Rust + Slint desktop application
   - Launch Khitmee Desktop.cmd   Portable launcher
+  - Install Start Menu Shortcut.ps1
+                                  Optional per-user Start Menu shortcut installer
 {{RUNTIME_DLLS}}
   - khitmee.ico                  Application icon
 
@@ -23,6 +25,15 @@ Quick Start
 khitmee.env is not required. It is optional input for test automation only and
 is never shipped in this archive. Do not place real production passwords in a
 portable copy of khitmee.env.
+
+Optional Start Menu shortcut
+----------------------------
+The portable folder does not need an installer. If you want a Start Menu entry,
+run this per-user script from the extracted folder (no administrator rights):
+
+  powershell -NoProfile -ExecutionPolicy Bypass -File ".\Install Start Menu Shortcut.ps1"
+
+To remove the entry later, run the same command with -Remove.
 
 Runtime notes
 -------------
