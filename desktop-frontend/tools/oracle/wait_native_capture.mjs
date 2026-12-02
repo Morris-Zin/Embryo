@@ -21,7 +21,10 @@ await eventually(async () => {
   }
   if (parts[0] === 'query-report') return reportFields.every(([label]) => elements.some(reportField(label)));
   if (parts[1] === 'view' && parts[2] === 'tree') return labels.includes('Show all including disabled');
-  if (parts[1]) return labels.includes('Back to list') && labels.some((label) => label?.includes(parts[1]));
+  if (parts[1]) {
+    const form = await nativeObservation(slint).catch(() => null);
+    return form?.selected === parts[1] && labels.includes('Back to list');
+  }
   const observation = await nativeObservation(slint).catch(() => null);
   return observation?.route === '/app/sales-invoice' && elements.some((element) =>
     element.accessibleRole === 'ListItem' && element.accessibleLabel?.trim());

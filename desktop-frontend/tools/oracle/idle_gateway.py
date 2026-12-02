@@ -53,6 +53,8 @@ def observe_erp_requests(base_url, *, report_filters=None, time_documents=False,
 						payload.update(order_by="`tabSales Invoice`.`name` desc", filters=[], start=0, page_length=20)
 						body = json.dumps(payload).encode()
 						fixed_list_request = True
+				if fixed_list_request or (report_filters and path == RUN_REPORT):
+					headers["Accept-Encoding"] = "identity"
 				upstream_started = time.perf_counter()
 				connection.request(self.command, self.path, body=body, headers=headers)
 				result = connection.getresponse()

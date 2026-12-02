@@ -19,38 +19,31 @@ export async function nativeObservation(slint) {
   };
   const workspaceButton = elements.find((element) => element.accessibleRole === 'Button' && inCrumb(element));
   const crumbText = elements.find((element) => element.accessibleRole === 'Text' && inCrumb(element));
-  const refresh = elements.find(labelIs('Refresh workspace'));
-  const workspace = refresh && elements.find((element) => element.accessibleRole === 'Text' &&
-    element.absolutePosition?.x === shellX + 24 &&
-    element.absolutePosition?.y === (refresh.absolutePosition?.y ?? 0) - 10);
-  const breadcrumb = [
-    ...(workspaceButton ? [clean(workspaceButton.accessibleLabel).replace(/ *\/$/, '')] : []),
-    ...(crumbText ? clean(crumbText.accessibleLabel).split(' / ') : []),
-  ];
-  if (!breadcrumb.length && workspace) breadcrumb.push(clean(workspace.accessibleLabel));
+  const routeSegments = crumbText ? clean(crumbText.accessibleLabel).split(' / ') : [];
+  const activeWorkspace = workspaceButton && clean(workspaceButton.accessibleLabel).replace(/ *\/$/, '');
+  const breadcrumb = [...(activeWorkspace ? [activeWorkspace] : []), ...routeSegments];
   if (!breadcrumb.length) throw new Error('native oracle could not read the shell breadcrumb');
-  const form = elements.some(labelIs('Back to list'));
-  let selected = '';
-  const slug = (text) => text.toLowerCase().replaceAll(' ', '-');
-  let title = workspace ? clean(workspace.accessibleLabel) : breadcrumb.at(-1);
-  let route = `/app/${slug(title)}`;
-  if (!workspace && breadcrumb.includes('Sales Invoice')) {
-    if (form) {
-      const heading = requireElement(elements, 'form heading', (element) =>
-        element.accessibleRole === 'Text' && element.absolutePosition?.x === shellX + 52 &&
-        element.absolutePosition?.y === crumbY + 56);
-      const prefix = 'Sales Invoice / ';
-      const identifier = requireElement(elements, 'form invoice identifier', (element) =>
-        element.accessibleRole === 'Text' && element.absolutePosition?.x === shellX + 52 &&
-        element.absolutePosition?.y === crumbY + 80 && element.accessibleLabel?.startsWith(prefix));
-      selected = clean(identifier.accessibleLabel.slice(prefix.length));
-      if (!selected) throw new Error('native form has no selected invoice');
-      title = clean(heading.accessibleLabel);
-    }
-    route = `${listRoute}${selected ? '/' + encodeURIComponent(selected) : ''}`;
-  } else if (!workspace) {
+
+  if (!routeSegments.length) {
+    const title = activeWorkspace;
+    return { route: `/app/${title.toLowerCase().replaceAll(' ', '-')}`, title, breadcrumb, selected: '' };
+  }
+  if (routeSegments[0] !== 'Sales Invoice') {
     throw new Error('native navigation probe could not identify the rendered screen');
   }
+  const selected = routeSegments[1] || '';
+  let title = routeSegments[0];
+  if (selected) {
+    const listBack = requireElement(elements, 'Back to list', labelIs('Back to list'));
+    requireElement(elements, 'loaded invoice actions', labelIs('Duplicate'));
+    const { x, y } = listBack.absolutePosition;
+    const heading = requireElement(elements, 'form heading', (element) =>
+      element.accessibleRole === 'Text' && element.absolutePosition?.x > x &&
+      Math.abs((element.absolutePosition?.y ?? 0) - y) <= 3 &&
+      clean(element.accessibleLabel) && element.accessibleLabel !== '/');
+    title = clean(heading.accessibleLabel);
+  }
+  const route = `${listRoute}${selected ? '/' + encodeURIComponent(selected) : ''}`;
   return { route, title, breadcrumb, selected };
 }
 
@@ -59,7 +52,8 @@ export async function openNativeHome(slint) {
     const observation = await nativeObservation(slint).catch(() => null);
     if (observation?.route !== '/app/home' || observation.title !== 'Home') return false;
     const elements = await slint.elements();
-    return elements.some(labelIs('\u21bb Reload')) && !elements.some(labelIs('Guest'));
+    return elements.some((element) => ['Your Shortcuts', 'Key Metrics', 'Charts', 'Reports & Masters']
+      .includes(element.accessibleLabel)) && !elements.some(labelIs('Guest'));
   };
   if (await ready()) return;
   await eventually(async () => (await slint.elements()).find((element) =>
@@ -73,7 +67,7 @@ export async function webObservation(page) {
   const route = await deskRoute(page);
   return page.evaluate((route) => {
     const visible = (element) => element.getClientRects().length > 0;
-    const breadcrumb = [...document.querySelectorAll('.page-head .navbar-breadcrumbs li')].filter(visible)
+    const breadcrumb = [...document.querySelectorAll('.navbar-breadcrumbs li')].filter(visible)
       .map((element) => element.textContent.trim()).filter(Boolean);
     const heading = [...document.querySelectorAll('.page-head .title-text, .page-head .page-title')].find(visible);
     const title = heading?.textContent.trim();
