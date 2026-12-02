@@ -27,6 +27,7 @@ frappe.auth.get_logged_user
 frappe.client.get
 frappe.client.get_list
 frappe.client.get_value
+frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values
 frappe.defaults.get_user_default
 frappe.desk.desktop.get_desktop_page
 frappe.desk.desktop.get_workspace_sidebar_items
@@ -167,7 +168,17 @@ def read_method(method, path):
 def read_request(key):
     path = key["path"]
     if path.startswith("/api/method/"):
-        return key["method"] == "READ" or path == "/api/method/frappe.desk.query_report.run"
+        rpc = path.removeprefix("/api/method/")
+        return (key["method"] in {"GET", "POST", "READ"}
+                and rpc in READ_RPC | {
+                    "frappe.desk.query_report.run",
+                    "frappe.desk.doctype.tag.tag.get_tags_list_for_awesomebar",
+                    "frappe.desk.desk_page.getpage",
+                    "frappe.desk.link_preview.get_preview_data",
+                    "erpnext.stock.doctype.item.item.get_item_prices",
+                    "erpnext.stock.doctype.inventory_dimension.inventory_dimension.get_inventory_dimensions",
+                    "erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions",
+                })
     return key["method"] in {"GET", "HEAD"}
 
 
@@ -176,7 +187,9 @@ def live_read(method, key):
     path = key["path"]
     if path.startswith("/api/method/"):
         return method in {"GET", "POST"} and path.removeprefix("/api/method/") in READ_RPC
-    return method == "GET" and (path == "/app" or path.startswith("/api/resource/"))
+    return method == "GET" and (path in {"/app", "/desk", "/desktop"}
+                                or path.startswith("/api/resource/")
+                                or path.startswith(("/assets/frappe/icons/", "/assets/erpnext/icons/")))
 
 
 def match_key(key):
@@ -189,7 +202,17 @@ def match_key(key):
             del args["with_parent"]
     if path == "/api/method/frappe.desk.query_report.run":
         key = {**key, "method": "READ"}
-    return {**key, "args": args}
+    return {**key, "path": normalize_fixture_suffix(path), "args": normalize_fixture_suffix(args)}
+
+
+def normalize_fixture_suffix(value):
+    if isinstance(value, dict):
+        return {key: normalize_fixture_suffix(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [normalize_fixture_suffix(item) for item in value]
+    if isinstance(value, str):
+        return FIXTURE_SUFFIX.sub(lambda match: match[0][:-12].lower() + "[fixture]", value)
+    return value
 
 
 def request_key(method, url, body=b"", content_type="", secrets=()):

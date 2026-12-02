@@ -47,6 +47,11 @@ class Replay:
 
     def begin(self, index, bootstrap=False):
         with self.lock:
+            for prior in range(self.step if self.step is not None else 0, index):
+                for row in self.tape["steps"][prior]["traffic"]:
+                    request = row["request"]
+                    if "response" in row and not row.get("external") and read_request(request):
+                        self.reads[canonical_json(match_key(request))] = row["response"]
             self.step = index
             self.bootstrap_enabled = bootstrap
             self.last_request = time.monotonic()

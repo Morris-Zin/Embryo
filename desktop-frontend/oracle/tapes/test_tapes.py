@@ -94,6 +94,12 @@ class NormalizationTests(unittest.TestCase):
         self.assertEqual(match_key(request_key("GET", path)), match_key(request_key("GET", path + "&with_parent=0")))
         self.assertNotEqual(match_key(request_key("GET", path)), match_key(request_key("GET", path + "&with_parent=1")))
 
+    def test_fixture_normalization_preserves_business_values(self):
+        first = match_key(request_key("GET", "/api/resource/Item/E2E-123456abcdef"))
+        second = match_key(request_key("GET", "/api/resource/Item/E2E-123456fedcba"))
+        self.assertEqual(first, second)
+        self.assertNotEqual(first, match_key(request_key("GET", "/api/resource/Item/E2E-fixed")))
+
     def test_live_fill_requires_an_explicit_read_even_for_get(self):
         for path in ("/api/method/frappe.client.delete", "/api/method/custom.get_and_delete"):
             for method in ("GET", "POST"):
@@ -237,6 +243,19 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(replay.dispatch(write, ("POST", write["path"], b"", JSON))[0], 404)
         recorder.assert_called_once()
 
+    def test_a_web_read_can_arrive_later_on_native_without_looking_ahead(self):
+        read = request_key("POST", "/api/method/frappe.desk.form.load.getdoc")
+        replay = Replay(self.store, {"bootstrap": [], "steps": [
+            {"traffic": []},
+            {"traffic": [{"request": read, "response": self.response("doc")}]},
+            {"traffic": []},
+        ]})
+        replay.begin(0)
+        self.assertEqual(replay.dispatch(read)[0], 404)
+        replay.begin(1)
+        replay.begin(2)
+        self.assertEqual(replay.dispatch(read)[0], 200)
+
     def test_content_addressed_objects_reject_corruption(self):
         identifier = self.store.put("png", b"test fixture")
         self.assertEqual(self.store.put("png", b"test fixture"), identifier)
@@ -263,6 +282,8 @@ class ReplayTests(unittest.TestCase):
 
         event = RequestEvent()
         traffic.start(event)
+        response.request = event
+        traffic.response(response)
         traffic.finish(event)
         row, = traffic.drain()
         self.assertTrue(row["external"])

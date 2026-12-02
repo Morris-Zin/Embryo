@@ -5,6 +5,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack
 from dataclasses import dataclass
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import time
 from urllib.parse import quote
+from uuid import uuid4
 
 from impact import changed_paths, select_scenarios
 from replay_server import LOGIN, REPLAY_PASSWORD, Replay, business_request, request_rows, serve
@@ -57,7 +59,15 @@ class HeadlessDriver(NativeDriver):
             "KHITMEE_ALLOW_MULTIPLE_INSTANCES": "1",
             "KHITMEE_ERP_URL": self.credentials.url, "KHITMEE_ERP_USER": self.credentials.user,
             "KHITMEE_ERP_PASS": self.credentials.password, "NO_PROXY": "127.0.0.1,localhost",
+            "KHITMEE_STATE_DIR": str(self.diagnostics.parent),
         })
+        width, height = self.viewport
+        atomic_write(self.diagnostics.parent / "desktop-state.json", canonical_json({
+            "schema_version": 1, "last_route": "/app", "sidebar_collapsed": False, "theme": "light",
+            "window": {"width": width, "height": height, "x": None, "y": None, "maximized": False},
+        }))
+        if self.renderer == "windowed":
+            del env["SLINT_BACKEND"]
         if route.startswith("/desk/"):
             route = "/app/" + route.removeprefix("/desk/")
         if not route.startswith(("/app/", "/app?")) and route != "/app":
@@ -83,6 +93,8 @@ class HeadlessDriver(NativeDriver):
             raise SetupError("Headless Slint MCP did not expose an authenticated Desk window")
         if not until(self.desk_ready, timeout=3):
             raise SetupError("Headless Desk did not become ready")
+        if self.renderer == "windowed":
+            self.resize()
         self.actual_viewport = self.window_properties()["size"]
 
     def tree(self):
@@ -214,12 +226,15 @@ def replay_scenario(store, tape, executable, directory, renderer, record_miss=No
 
 def replay_job(store, tape, scenario, executable, out, renderer, recorder):
     with ExitStack() as cleanup:
+        record_miss = recorder
         if recorder is not None and scenario_needs_fixture(scenario):
             context = tape["context"]
+            live_name = f"E2E-{uuid4().hex[:12]}"
             if tape["name"] == "form_tag":
                 cleanup.enter_context(recorder.bench.test_tag())
-            cleanup.enter_context(recorder.bench.fixture(context["document"], context["original"], context["comment"]))
-        result = replay_scenario(store, tape, executable, out, renderer, recorder)
+            cleanup.enter_context(recorder.bench.fixture(live_name, context["original"], context["comment"]))
+            record_miss = partial(recorder, fixture=(context["document"], live_name))
+        result = replay_scenario(store, tape, executable, out, renderer, record_miss)
         if recorder is not None:
             result["updated_tape"] = store.put("tape", canonical_json(tape))
         return result
@@ -272,7 +287,7 @@ def main():
     parser.add_argument("--corpus", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--native-exe", type=Path, default=PACKAGE / "khitmee-desktop.exe")
-    parser.add_argument("--renderer", choices=("skia", "software"), default="skia")
+    parser.add_argument("--renderer", choices=("skia", "software", "windowed"), default="skia")
     parser.add_argument("--workers", type=int, choices=range(1, 9), default=4)
     parser.add_argument("--scenario", action="append", choices=scenarios)
     parser.add_argument("--base", help="Select the impact of the Git merge-base diff")
