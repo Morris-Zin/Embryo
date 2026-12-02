@@ -1895,14 +1895,14 @@ pub(crate) fn fetch_counter_boot_data(
     client: ErpClient,
     mode: &str,
 ) -> Result<CounterBootData, String> {
-    let context = client
-        .post_method(
+    let context = khitmee_erp::views::retry_when_busy(|| {
+        client.post_method(
             "khitmee_ops.api.search.get_counter_context",
             &serde_json::json!({"mode":mode}),
         )
-        .map_err(|error| error_summary(&error.to_string()))?;
-    let pos_profile_payload = client
-        .post_method(
+    }).map_err(|error| error_summary(&error.to_string()))?;
+    let pos_profile_payload = khitmee_erp::views::retry_when_busy(|| {
+        client.post_method(
             "frappe.client.get_list",
             &serde_json::json!({
                 "doctype": "POS Profile",
@@ -1911,7 +1911,7 @@ pub(crate) fn fetch_counter_boot_data(
                 "order_by": "modified desc"
             }),
         )
-        .ok();
+    }).ok();
     let parts = parse_counter_context(&context);
     let default_warehouse = choose_default_warehouse(
         &config.warehouse,
@@ -1926,7 +1926,7 @@ pub(crate) fn fetch_counter_boot_data(
     let catalog = if default_warehouse.trim().is_empty() {
         Err("no accessible warehouse".to_owned())
     } else {
-        sync_boot_catalog(&client, config, &default_warehouse)
+        khitmee_erp::views::retry_when_busy(|| sync_boot_catalog(&client, config, &default_warehouse))
             .map_err(|error| error_summary(&error.to_string()))
     };
     #[cfg(not(feature = "encrypted-catalog"))]

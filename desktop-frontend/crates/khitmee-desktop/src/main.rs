@@ -344,13 +344,20 @@ fn load_counter_route(
                 app.set_shell_busy(true);
                 return;
             }
-            if !refresh && state.counter_boot_mode == Some(mode) && state.counter_boot_pending.is_none() {
+            if !refresh && state.counter_boot_mode == Some(mode) {
+                if state.counter_boot_pending.take().is_some() {
+                    state.counter_boot_generation.bump();
+                }
+                if state.pending_counter_print.is_none() {
+                    app.set_status_text("Ready. Scan a barcode or press F2 to search.".into());
+                }
                 return;
             }
             let config = ErpRuntimeConfig::for_session(&client, &desk.workspace.login.username);
             let generation = state.counter_boot_generation.bump();
             state.counter_boot_pending = Some(mode);
             app.set_shell_busy(true);
+            app.set_status_text("Loading counter data…".into());
             crate::runtime::spawn_erp(
                 app.as_weak(),
                 move || fetch_counter_boot_data(&config, client, mode),
@@ -368,7 +375,7 @@ fn load_counter_route(
                         }
                         match result {
                             Ok(data) => {
-                                state.counter_boot_mode = Some(mode);
+                                state.counter_boot_mode = data.catalog.is_ok().then_some(mode);
                                 apply_counter_boot_data(&app, &mut state, data);
                             }
                             Err(error) if matches!(app.get_current_screen(), 0 | 1 | 4) => {
