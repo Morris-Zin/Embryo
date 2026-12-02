@@ -10,6 +10,7 @@ from artifacts import Corpus
 from behavior import delta, identity, route_example, safe_action
 from crawl import action_candidates, probe, reached
 from discovery import Target, plan
+from disposable import EDIT, PREFIX, SAVE_RPC, permits_save
 from transport import Desk, Pacer, request_allowed, request_arguments
 
 
@@ -47,6 +48,19 @@ class FakePage:
 
 
 class SafetyTests(unittest.TestCase):
+    def test_save_capability_binds_one_document_and_one_edit(self):
+        name = PREFIX + "1" * 32
+        doc = {"name": name, "doctype": "UOM", "uom_name": name, "enabled": 0,
+               "docstatus": 0, "description": EDIT}
+        body = {"action": "Save", "doc": doc}
+        self.assertTrue(permits_save(name, {}, "POST", SAVE_RPC, {}, body))
+        for changes in ({"name": PREFIX + "2" * 32}, {"doctype": "Item"}, {"enabled": 1},
+                        {"__newname": "real UOM"}, {"__islocal": 1}, {"docstatus": 1}):
+            self.assertFalse(permits_save(name, {}, "POST", SAVE_RPC, {},
+                                          {**body, "doc": {**doc, **changes}}))
+        for action in ("Submit", "Cancel", "Update", "Delete"):
+            self.assertFalse(permits_save(name, {}, "POST", SAVE_RPC, {}, {**body, "action": action}))
+
     def test_deny_list_applies_even_to_elements_with_safe_roles(self):
         for label in ("Submit", "Cancel", "Save", "Delete", "Amend", "Email", "Send",
                       "Assign to Me", "Download PDF", "Edit", "Archive"):

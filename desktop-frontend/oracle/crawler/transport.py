@@ -185,6 +185,7 @@ class Desk:
         self.scheme = urlsplit(credentials.url).scheme
         self.pacer = Pacer()
         self.calls = None
+        self.write_permission = None
         self.cooldown = False
         self.blocked = set()
         self.browser = playwright.chromium.launch(channel="msedge", headless=not headed)
@@ -224,8 +225,10 @@ class Desk:
         url = urlsplit(request.url)
         path = unquote(url.path)
         query, body = request_arguments(request.url, request.post_data, request.headers.get("content-type", ""))
-        allowed = ((url.scheme, url.netloc) == (self.scheme, self.origin)
-                   and request_allowed(request.method, path, query, body, request.resource_type))
+        permitted_write = (self.write_permission is not None and request.resource_type in {"xhr", "fetch"}
+                           and self.write_permission(request.method, path, query, body))
+        allowed = ((url.scheme, url.netloc) == (self.scheme, self.origin) and
+                   (permitted_write or request_allowed(request.method, path, query, body, request.resource_type)))
         if not allowed:
             if path.startswith("/api/method/"):
                 rpc = path.removeprefix("/api/method/")
@@ -251,7 +254,10 @@ class Desk:
                         route.abort()
                         return
                 if self.calls is not None:
-                    self.calls.append(self.describe(request.method, path, query, body, response.status))
+                    evidence = self.describe(request.method, path, query, body, response.status)
+                    if permitted_write:
+                        evidence["path"] = path
+                    self.calls.append(evidence)
                 route.fulfill(response=response)
             finally:
                 response.dispose()

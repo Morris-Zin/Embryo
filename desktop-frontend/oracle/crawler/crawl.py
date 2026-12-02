@@ -10,7 +10,8 @@ import traceback
 
 from artifacts import Corpus
 from behavior import SHORTCUTS, delta, identity, route_example, safe_action
-from discovery import CORE, RANK_CANDIDATES, plan
+from discovery import CORE, RANK_CANDIDATES, Target, plan
+from disposable import EDIT, RESOURCE, SAVE_RPC, disposable_uom, fixture_document, permits_save
 from transport import Credentials, CrawlError, Desk
 
 
@@ -133,6 +134,38 @@ def observe(oracle, target, state, corpus, stable_pages, limit, playwright_error
             raise CrawlError("Server requested a longer cooldown during the crawl")
 
 
+def observe_disposable_save(oracle, corpus):
+    page = oracle.page
+    with disposable_uom(oracle) as (name, baseline):
+        target = Target("UOM", "form", "/app/uom/{disposable}", ("Form", "UOM", name), False)
+        if navigate(page, target) is None:
+            raise CrawlError("Disposable UOM form did not render")
+        editor = page.locator('.form-layout:visible [data-fieldname="description"] textarea:visible').first
+        editor.fill(EDIT)
+        editor.press("Tab")
+        before = snapshot(page)
+        oracle.write_permission = lambda *request: permits_save(name, baseline, *request)
+        oracle.calls = []
+        try:
+            page.locator(".page-head:visible").get_by_role("button", name="Save", exact=True).first.click()
+            page.wait_for_function("!window.cur_frm?.is_dirty()", timeout=8000)
+            after = snapshot(page)
+            calls = oracle.calls
+        finally:
+            oracle.calls = None
+            oracle.write_permission = None
+        saved = fixture_document(oracle, "GET", RESOURCE + "/" + name)
+        if (not saved or saved.get("description") != EDIT
+                or not any(call["path"] == SAVE_RPC and call["status"] == 200 for call in calls)):
+            raise CrawlError("Disposable save was not confirmed by readback")
+        corpus.visit(target, "observed")
+        corpus.record(target, "button", "save", {
+            "element": {"role": "button", "label": "Save", "kind": "button", "control_type": "button"},
+            "calls": calls, "result_route": target.route, "route_changed": False,
+            "feedback": delta(before, after),
+        })
+
+
 def main():
     from playwright.sync_api import Error, sync_playwright
 
@@ -142,6 +175,7 @@ def main():
     parser.add_argument("--related-per-doctype", type=int, default=2, choices=range(11))
     parser.add_argument("--actions-per-route", type=int, default=20, choices=range(1, 61))
     parser.add_argument("--headed", action="store_true")
+    parser.add_argument("--exercise-write", action="store_true", help="Save and clean up a disabled disposable UOM")
     args = parser.parse_args()
     try:
         # Playwright debug traffic may include authentication headers.
@@ -174,6 +208,8 @@ def main():
             print("Shortcut registrations: " + ", ".join(sorted(shortcuts)), flush=True)
             if sum(outcome == "observed" for outcome in corpus.visits["list"].values()) < 6:
                 raise CrawlError("Fewer than six DocType lists rendered. Corpus left untouched.")
+            if args.exercise_write:
+                observe_disposable_save(oracle, corpus)
             corpus.write(ROOT)
             print(f"Wrote {len(corpus.entries)} corpus entries and {len(corpus.scenarios)} scenarios.", flush=True)
     except CrawlError as error:
