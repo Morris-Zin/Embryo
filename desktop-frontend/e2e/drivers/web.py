@@ -375,6 +375,8 @@ class WebDriver:
     def click_control(self, label, scope=None):
         if scope == "connection":
             self.page.locator(f'.document-link-badge[data-doctype="{label}"]:visible .badge-link').click()
+        elif scope == "create_connection":
+            self.page.locator(f'.document-link[data-doctype="{label}"]:visible .btn-new:visible').click()
         elif label == "Document actions":
             self.page.locator(".page-head:visible .menu-btn-group button").first.click()
         elif label == "Close Quick Entry":

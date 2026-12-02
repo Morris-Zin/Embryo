@@ -482,6 +482,9 @@ class NativeDriver:
         if scope == "connection":
             self.click(self.form_control(re.escape(label), "Button"))
             return
+        if scope == "create_connection":
+            self.click(self.form_control("Create " + re.escape(label), "Button"))
+            return
         if label == "Close Email":
             self.click(self.find("Close", "Button"))
             return
