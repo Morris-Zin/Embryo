@@ -40,24 +40,27 @@ def api_json(base_url: str, sid: str, path: str) -> dict:
 	return payload
 
 
-def first_name(base_url: str, sid: str, doctype: str, *, order_by: str = "name") -> str:
+def first_row(base_url: str, sid: str, doctype: str, fields: list[str], *, order_by: str, filters: list | None = None) -> dict:
 	query = urllib.parse.urlencode(
-		{"fields": json.dumps(["name"]), "limit_page_length": "1", "order_by": order_by}
+		{"fields": json.dumps(fields), "limit_page_length": "1", "order_by": order_by, "filters": json.dumps(filters or [])}
 	)
 	payload = api_json(base_url, sid, "/api/resource/" + urllib.parse.quote(doctype) + "?" + query)
 	rows = payload.get("data")
-	if not isinstance(rows, list) or not rows or not rows[0].get("name"):
+	if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict) or not all(rows[0].get(field) for field in fields):
 		raise RuntimeError(f"oracle API found no {doctype} row for calibration")
-	return str(rows[0]["name"])
+	return rows[0]
 
 
 def calibration_routes(base_url: str, sid: str) -> tuple[tuple[str, str], ...]:
-	latest_invoice = first_name(base_url, sid, "Sales Invoice", order_by="creation desc")
+	latest_invoice = first_row(base_url, sid, "Sales Invoice", ["name"], order_by="creation desc")["name"]
 	invoice_path = f"/app/sales-invoice/{urllib.parse.quote(latest_invoice, safe='')}"
-	company = first_name(base_url, sid, "Company")
+	entry = first_row(
+		base_url, sid, "GL Entry", ["company", "posting_date"], order_by="posting_date desc, name desc",
+		filters=[["is_cancelled", "=", 0]],
+	)
 	report_path = "/app/query-report/" + urllib.parse.quote("General Ledger")
-	filter_date = date.today().isoformat()
-	filters = urllib.parse.urlencode({"company": company, "from_date": filter_date, "to_date": filter_date})
+	filter_date = date.fromisoformat(entry["posting_date"]).isoformat()
+	filters = urllib.parse.urlencode({"company": entry["company"], "from_date": filter_date, "to_date": filter_date})
 	return (
 		("/app/home", "/app/home"),
 		("/app/sales-invoice", "/app/sales-invoice"),
@@ -171,7 +174,7 @@ def main() -> int:
 				"description": "two sequential authenticated Microsoft Edge web Desk captures per route, viewport and theme; mean blurred SSIM (7x7 window, sigma 1.5) is the noise floor; threshold is noise floor minus the fixed margin",
 				"browser": args.browser,
 				"capturePairsPerCell": 1,
-				"reportFilter": "company=<first Company>, from_date=<capture date>, to_date=<capture date>",
+				"reportFilter": "company and posting date of the latest uncancelled GL Entry (one day)",
 				"reportQuery": urllib.parse.urlsplit(routes[3][1]).query,
 				"latestSalesInvoice": urllib.parse.unquote(routes[2][0].rsplit("/", 1)[-1]),
 			},
