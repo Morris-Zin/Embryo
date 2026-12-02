@@ -153,53 +153,125 @@ pub(crate) fn frappe_should_hide_empty_read_only_fields(
 }
 // END GENERIC FRAPPE RENDERER
 
+
+
+fn should_preload_counter_data(initial_screen: Option<&str>, has_warehouse: bool) -> bool {
+    match initial_screen {
+        Some("sales") | Some("0") | Some("stock-transfer") | Some("transfer") | Some("1")
+        | Some("invoice-list") | Some("invoices") | Some("2") | Some("invoice-detail")
+        | Some("invoice") | Some("3") | Some("item-search") | Some("4") => true,
+        None => has_warehouse,
+        // resolve_initial_screen_and_bootstrap maps unrecognized screens to the sales counter.
+        Some(_) => !matches!(
+            initial_screen,
+            Some("frappe-list") | Some("5") | Some("frappe-form") | Some("6")
+                | Some("frappe-tree") | Some("7") | Some("login") | Some("frappe-login") | Some("8")
+                | Some("workspace") | Some("frappe-workspace") | Some("home") | Some("9")
+                | Some("report") | Some("frappe-report") | Some("10") | Some("dashboard")
+                | Some("frappe-dashboard") | Some("11") | Some("kanban") | Some("frappe-kanban")
+                | Some("12") | Some("calendar") | Some("frappe-calendar") | Some("13")
+                | Some("print") | Some("frappe-print") | Some("14")
+        ),
+    }
+}
+
+pub(crate) fn ensure_counter_data_loaded(state: &mut PilotState) {
+    if state.counter_data_loaded {
+        return;
+    }
+    let rows = load_catalog(state.counter_catalog_rows)
+        .unwrap_or_else(|error| panic!("open the encrypted catalog store: {error}"));
+    state.by_code = rows
+        .iter()
+        .map(|row| (row.item_code.clone(), row.clone()))
+        .collect::<HashMap<_, _>>();
+    state.catalog_size = rows.len();
+    state.catalog = CatalogIndex::rebuild(rows);
+    state.invoices = fixture_invoices(state.counter_invoice_rows);
+    state.counter_data_loaded = true;
+}
+
+thread_local! {
+    static PILOT_STATE: RefCell<Option<Rc<RefCell<PilotState>>>> = RefCell::new(None);
+}
+
+/// Loads counter boot data (warehouses, customers, payment modes, print formats) on the
+/// worker pool and applies it on the UI thread via `upgrade_in_event_loop` -- no polling
+/// timer, so the app stays at ~0% CPU while idle.
 fn start_counter_boot_loader(
     app: &AppWindow,
     state: &Rc<RefCell<PilotState>>,
     desk: &Rc<RefCell<FullDeskControllers>>,
-) -> Option<Timer> {
+) -> Option<()> {
     let config = state.borrow().runtime_config.clone()?;
     let session_client = desk.borrow().workspace.client().cloned();
-    let (tx, rx) = std::sync::mpsc::channel();
+    PILOT_STATE.with(|slot| *slot.borrow_mut() = Some(state.clone()));
     crate::runtime::spawn_erp(
         app.as_weak(),
         move || fetch_counter_boot_data(&config, session_client),
-        move |_app, result| {
-            let _ = tx.send(result);
-        },
-    );
-
-    let timer = Timer::default();
-    timer.start(
-        TimerMode::Repeated,
-        std::time::Duration::from_millis(30),
-        {
-            let app = app.as_weak();
-            let state = state.clone();
-            move || {
-                while let Ok(result) = rx.try_recv() {
-                    let Some(app) = app.upgrade() else {
-                        return;
-                    };
-                    match result {
-                        Ok(data) => {
-                            let mut state_ref = state.borrow_mut();
-                            apply_counter_boot_data(&app, &mut state_ref, data);
-                        }
-                        Err(error) => {
-                            app.set_status_text(
-                                format!("Counter boot data failed: {error}").into(),
-                            );
-                        }
-                    }
+        move |app, result| {
+            let Some(state) = PILOT_STATE.with(|slot| slot.borrow().clone()) else {
+                return;
+            };
+            match result {
+                Ok(data) => {
+                    let mut state_ref = state.borrow_mut();
+                    apply_counter_boot_data(&app, &mut state_ref, data);
+                }
+                Err(error) => {
+                    app.set_status_text(format!("Counter boot data failed: {error}").into());
                 }
             }
         },
     );
-    Some(timer)
+    Some(())
+}
+
+/// Applies a background customer search reply on the UI thread (called from the
+/// `spawn_erp` completion, so no polling timer is needed).
+fn apply_customer_search_result(
+    app: &AppWindow,
+    token: u64,
+    result: Result<Vec<khitmee_erp::write_path::LinkSearchOption>, String>,
+) {
+    let Some(state) = PILOT_STATE.with(|slot| slot.borrow().clone()) else {
+        return;
+    };
+    if !state.borrow().customer_search_generation.is_current(token) {
+        return;
+    }
+    let Ok(options) = result else {
+        return;
+    };
+    let mut state_ref = state.borrow_mut();
+    for option in options {
+        if option.value.trim().is_empty()
+            || state_ref.customers.iter().any(|(_, value)| value == &option.value)
+        {
+            continue;
+        }
+        let mut label = if option.description.trim().is_empty() {
+            option.value.clone()
+        } else {
+            option.description.clone()
+        };
+        if state_ref
+            .customers
+            .iter()
+            .any(|(existing, value)| existing == &label && value != &option.value)
+        {
+            label = format!("{} ({})", label, option.value);
+        }
+        state_ref.customers.push((label, option.value));
+    }
+    let query = app.get_customer_filter_text().to_string();
+    app.set_customer_options(label_model(&filter_customer_rows(&state_ref.customers, &query)));
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    if env::var_os("SLINT_BACKEND").is_none() {
+        env::set_var("SLINT_BACKEND", "software");
+    }
     let catalog_rows = env::var("KHITMEE_CATALOG_ROWS")
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
@@ -209,8 +281,21 @@ fn main() -> Result<(), slint::PlatformError> {
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(10_000);
 
-    let stored_rows = load_catalog(catalog_rows)
-        .unwrap_or_else(|error| panic!("open the encrypted catalog store: {error}"));
+    let initial_screen = env::var("KHITMEE_INITIAL_SCREEN").ok();
+    let preload_counter_data = should_preload_counter_data(
+        initial_screen.as_deref(),
+        env::var("KHITMEE_ERP_WAREHOUSE").is_ok(),
+    );
+    let (stored_rows, invoice_seed_rows, counter_data_loaded) = if preload_counter_data {
+        (
+            load_catalog(catalog_rows)
+                .unwrap_or_else(|error| panic!("open the encrypted catalog store: {error}")),
+            fixture_invoices(invoice_rows),
+            true,
+        )
+    } else {
+        (Vec::new(), Vec::new(), false)
+    };
     let by_code = stored_rows
         .iter()
         .map(|row| (row.item_code.clone(), row.clone()))
@@ -232,7 +317,10 @@ fn main() -> Result<(), slint::PlatformError> {
         catalog,
         by_code,
         lines: Vec::new(),
-        invoices: fixture_invoices(invoice_rows),
+        invoices: invoice_seed_rows,
+        counter_catalog_rows: catalog_rows,
+        counter_invoice_rows: invoice_rows,
+        counter_data_loaded,
         invoice_filter: String::new(),
         invoice_limit: 20,
         invoice_sort_ascending: false,
@@ -433,7 +521,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    let (customer_search_tx, customer_search_rx) = std::sync::mpsc::channel();
+    PILOT_STATE.with(|slot| *slot.borrow_mut() = Some(state.clone()));
     app.on_customer_filter_edited({
         let app = app.as_weak();
         let state = state.clone();
@@ -455,7 +543,6 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(config) = config else {
                 return;
             };
-            let customer_search_tx = customer_search_tx.clone();
             crate::runtime::spawn_erp(
                 app.as_weak(),
                 move || {
@@ -468,8 +555,8 @@ fn main() -> Result<(), slint::PlatformError> {
                         .search_link("Customer", &query, None, None, 20)
                         .map_err(|error| error.to_string())
                 },
-                move |_app, result| {
-                    let _ = customer_search_tx.send((token, result));
+                move |app, result| {
+                    apply_customer_search_result(&app, token, result);
                 },
             );
         }
@@ -1420,52 +1507,6 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    let customer_search_timer = Timer::default();
-    customer_search_timer.start(
-        TimerMode::Repeated,
-        std::time::Duration::from_millis(30),
-        {
-            let app = app.as_weak();
-            let state = state.clone();
-            move || {
-                while let Ok((token, result)) = customer_search_rx.try_recv() {
-                    let Some(app) = app.upgrade() else {
-                        return;
-                    };
-                    if !state.borrow().customer_search_generation.is_current(token) {
-                        continue;
-                    }
-                    let Ok(options) = result else {
-                        continue;
-                    };
-                    let mut state_ref = state.borrow_mut();
-                    for option in options {
-                        if option.value.trim().is_empty()
-                            || state_ref.customers.iter().any(|(_, value)| value == &option.value)
-                        {
-                            continue;
-                        }
-                        let mut label = if option.description.trim().is_empty() {
-                            option.value.clone()
-                        } else {
-                            option.description.clone()
-                        };
-                        if state_ref
-                            .customers
-                            .iter()
-                            .any(|(existing, value)| existing == &label && value != &option.value)
-                        {
-                            label = format!("{} ({})", label, option.value);
-                        }
-                        state_ref.customers.push((label, option.value));
-                    }
-                    let query = app.get_customer_filter_text().to_string();
-                    app.set_customer_options(label_model(&filter_customer_rows(&state_ref.customers, &query)));
-                }
-            }
-        },
-    );
-    let _customer_search_timer = customer_search_timer;
     let _counter_boot_timer = start_counter_boot_loader(&app, &state, &desk);
     app.run()
 }
@@ -1641,5 +1682,22 @@ mod frappe_condition_tests {
         assert!(frappe_eval_condition_expression("doc.report_type !== 'Report Builder'", &doc));
         assert!(frappe_eval_condition_expression("doc.frequency === 'Monthly' && !doc.repeat_on_last_day", &doc));
         assert!(!frappe_eval_condition_expression("doc.frequency === 'Weekly'", &doc));
+    }
+}
+
+
+#[cfg(test)]
+mod counter_preload_tests {
+    use super::should_preload_counter_data;
+
+    #[test]
+    fn test_should_preload_counter_data() {
+        assert!(should_preload_counter_data(Some("sales"), false));
+        assert!(should_preload_counter_data(Some("4"), false));
+        assert!(should_preload_counter_data(None, true));
+        assert!(should_preload_counter_data(Some("unrecognized"), false));
+        assert!(!should_preload_counter_data(Some("home"), false));
+        assert!(!should_preload_counter_data(Some("report"), true));
+        assert!(!should_preload_counter_data(None, false));
     }
 }

@@ -24,6 +24,9 @@ pub(crate) struct PilotState {
     pub(crate) catalog_size: usize,
     pub(crate) lines: Vec<LineState>,
     pub(crate) invoices: Vec<InvoiceSeed>,
+    pub(crate) counter_catalog_rows: usize,
+    pub(crate) counter_invoice_rows: usize,
+    pub(crate) counter_data_loaded: bool,
     pub(crate) invoice_filter: String,
     pub(crate) invoice_limit: usize,
     pub(crate) invoice_sort_ascending: bool,
@@ -109,12 +112,19 @@ pub(crate) struct ErpRuntimeConfig {
 
 impl ErpRuntimeConfig {
     pub(crate) fn from_env() -> Option<Self> {
-        let username = env::var("KHITMEE_ERP_USERNAME").unwrap_or_else(|_| "Administrator".into());
+        // Accept the same aliases as the Desk auto-login (KHITMEE_ERP_USER/PASS).
+        let username = env::var("KHITMEE_ERP_USERNAME")
+            .or_else(|_| env::var("KHITMEE_ERP_USER"))
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "Administrator".into());
         let _ = FRAPPE_SESSION_USER.set(username.clone());
         Some(Self {
             base_url: env::var("KHITMEE_ERP_URL").ok()?,
             username,
-            password: env::var("KHITMEE_ERP_PASSWORD").unwrap_or_default(),
+            password: env::var("KHITMEE_ERP_PASSWORD")
+                .or_else(|_| env::var("KHITMEE_ERP_PASS"))
+                .unwrap_or_default(),
             warehouse: env::var("KHITMEE_ERP_WAREHOUSE").unwrap_or_default(),
             price_list: env::var("KHITMEE_ERP_PRICE_LIST")
                 .unwrap_or_else(|_| "Standard Selling".into()),
