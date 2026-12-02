@@ -23,6 +23,8 @@ try {
 
 The default sample is the ten core DocTypes plus two high-count DocTypes from a bounded candidate pool, ranked using live record counts. The crawler walks the list-family views, existing and unsaved forms, print previews, related standard reports, workspaces, and Desk pages. Use `--related-per-doctype` and `--actions-per-route` to control the request budget. `--diagnostics` prints route and RPC diagnostics.
 
+Use `--retry-unavailable form print` to fill coverage gaps for selected archetypes on the same bench. The crawler preserves the existing observations and skips routes already marked observed.
+
 The default crawl is read-only. A UI deny-list and same-origin request allowlist constrain clicks and their RPCs. Desk assets load normally, while app and API requests are paced and explicit HTTP 429 responses trigger bounded retries. `--exercise-write` adds a Save probe on one disabled UOM with a unique `e2e-crawler-` name. It checks the outgoing Save payload, verifies the edit by REST readback, and verifies deletion during cleanup. Unknown RPCs remain blocked.
 
 - `corpus/` has one file per archetype, control type, and action. Each entry keeps aggregate counts and up to three distinct examples. Request bodies and query parameters retain argument types. Document identifiers, arbitrary UI text, and input values are omitted or replaced with placeholders.

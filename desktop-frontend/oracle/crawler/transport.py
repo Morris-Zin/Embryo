@@ -20,6 +20,7 @@ READ_METHODS = frozenset("""
     frappe.client.get_list
     frappe.client.get_value
     frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values
+    frappe.desk.calendar.get_events
     frappe.desk.desk_page.getpage
     frappe.desk.desktop.get_workspace_sidebar_items
     frappe.desk.desktop.get_desktop_page
@@ -55,12 +56,15 @@ READ_METHODS = frozenset("""
     frappe.desk.reportview.get_match_cond
     frappe.desk.search.search_link
     frappe.desk.search.search_widget
+    frappe.desk.search.get_link_title
     frappe.desk.treeview.get_children
     frappe.desk.notifications.get_notifications
     frappe.desk.doctype.notification_log.notification_log.get_notification_logs
     frappe.boot.get_bootinfo
     frappe.desk.page.setup_wizard.setup_wizard.get_setup_stages
     frappe.desk.page.user_profile.user_profile.get_profile_info
+    frappe.printing.page.print.print.get_print_settings_to_show
+    frappe.printing.page.print.print.get_print_styles
     frappe.www.printview.get_html_and_style
     frappe.utils.print_format.get_print_formats
     erpnext.accounts.utils.get_children

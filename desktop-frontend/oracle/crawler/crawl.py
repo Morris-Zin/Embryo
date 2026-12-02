@@ -11,7 +11,7 @@ from urllib.parse import unquote
 
 from artifacts import Corpus
 from behavior import SHORTCUTS, action_name, delta, identity, route_example, safe_action
-from discovery import CORE, RANK_CANDIDATES, Target, plan
+from discovery import CORE, RANK_CANDIDATES, Target, plan, slug
 from disposable import EDIT, RESOURCE, SAVE_RPC, disposable_uom, fixture_document, permits_save
 from transport import Credentials, CrawlError, Desk
 
@@ -230,6 +230,10 @@ def main():
     parser.add_argument("--headed", action="store_true")
     parser.add_argument("--exercise-write", action="store_true", help="Save and clean up a disabled disposable UOM")
     parser.add_argument("--diagnostics", action="store_true", help="Print redacted navigation diagnostics")
+    parser.add_argument("--retry-unavailable", nargs="+", choices=(
+        "list", "form", "report", "tree", "kanban", "calendar", "dashboard", "print", "query-report",
+        "workspace", "page",
+    ), help="Retry previously unavailable routes of these archetypes on the same bench")
     args = parser.parse_args()
     try:
         # Playwright debug traffic may include authentication headers.
@@ -240,10 +244,17 @@ def main():
             page.add_init_script(path=ROOT / "inspect.js")
             page.goto("/app", wait_until="domcontentloaded", timeout=25000)
             page.wait_for_function("Boolean(window.frappe?.set_route && window.frappe?.get_route?.())", timeout=25000)
-            sample, targets = plan(oracle, args.core, args.top, args.related_per_doctype)
+            corpus = Corpus.read(ROOT) if args.retry_unavailable else Corpus()
+            previous_sample = [name for name in (*CORE, *RANK_CANDIDATES)
+                               if "/app/" + slug(name) in corpus.visits["list"]]
+            sample, targets = plan(
+                oracle, args.core, args.top, args.related_per_doctype, sample=previous_sample or None,
+            )
             print("Sample: " + ", ".join(sample), flush=True)
             stable_pages = {target.route for target in targets if target.stable_route}
-            corpus = Corpus()
+            if args.retry_unavailable:
+                targets = [target for target in targets if target.archetype in args.retry_unavailable
+                           and corpus.visits[target.archetype].get(target.route) != "observed"]
             for target in targets:
                 if args.diagnostics:
                     oracle.calls = []

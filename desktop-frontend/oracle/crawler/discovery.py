@@ -36,7 +36,7 @@ class Target:
     stable_route: bool = True
 
 
-def plan(oracle, core_limit, top, related_limit):
+def rank_sample(oracle, core_limit, top):
     counts = {}
     for doctype in CORE[:core_limit] + (RANK_CANDIDATES if top else ()):
         result = oracle.get_json("/api/method/frappe.client.get_count", {"doctype": doctype})
@@ -45,7 +45,12 @@ def plan(oracle, core_limit, top, related_limit):
             counts[doctype] = count
     rank = lambda name: (-counts.get(name, -1), name)
     extra = sorted((name for name in RANK_CANDIDATES if counts.get(name, 0) > 0), key=rank)[:top]
-    sample = sorted([*CORE[:core_limit], *extra], key=rank)
+    return sorted([*CORE[:core_limit], *extra], key=rank)
+
+
+def plan(oracle, core_limit, top, related_limit, *, sample=None):
+    if sample is None:
+        sample = rank_sample(oracle, core_limit, top)
     targets = []
     for doctype in sample:
         base = "/app/" + slug(doctype)

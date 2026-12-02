@@ -12,12 +12,36 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
+def effect(example):
+    return canonical({key: example.get(key) for key in ("calls", "route_changed", "feedback")})
+
+
 class Corpus:
     def __init__(self):
         self.entries = {}
         self.scenarios = {}
         self.visits = defaultdict(dict)
         self.shortcuts = defaultdict(set)
+
+    @classmethod
+    def read(cls, root):
+        corpus = cls()
+        coverage = json.loads((root / "coverage.json").read_text(encoding="utf-8"))
+        corpus.visits.update(coverage["route_attempts"])
+        corpus.shortcuts.update({key: set(values) for key, values in coverage["shortcut_registrations"].items()})
+        for path in sorted(root.glob("corpus/*/*.json")):
+            row = json.loads(path.read_text(encoding="utf-8"))
+            corpus.entries[row["archetype"], row["control_type"], row["action"]] = {
+                "count": row["observed_count"], "doctypes": set(row["example_doctypes"]),
+                "routes": set(row["example_routes"]), "examples": {effect(e): e for e in row["observations"]},
+            }
+        for path in root.glob("scenarios/oracle_*.json"):
+            row = json.loads(path.read_text(encoding="utf-8"))
+            opener = row["steps"][0]
+            if opener.get("route") == "/desk/stock/item":
+                opener["route"] = "/app/item"
+            corpus.scenarios[row["name"]] = row
+        return corpus
 
     def visit(self, target, outcome):
         self.visits[target.archetype][target.route] = outcome
@@ -31,7 +55,7 @@ class Corpus:
         entry["routes"].add(target.route)
         example = {"source_route": target.route, **observation}
         # Keep the lexicographically first distinct example for each observable effect.
-        shape = canonical({key: example.get(key) for key in ("calls", "route_changed", "feedback")})
+        shape = effect(example)
         previous = entry["examples"].get(shape)
         if previous is None or canonical(example) < canonical(previous):
             entry["examples"][shape] = example
