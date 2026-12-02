@@ -1376,8 +1376,9 @@ pub(crate) fn select_invoice_detail_item(app: &AppWindow, state: &mut PilotState
     }
     if let Some(item) = state.invoice_detail_items.get_mut(index as usize) {
         item.selected = !item.selected;
+        // Preserve the row's touch area between the two clicks that open the editor.
+        app.get_invoice_detail_items().set_row_data(index as usize, item.clone());
     }
-    refresh_detail_item_model(app, state);
     update_detail_item_selection_state(app, state);
 }
 
