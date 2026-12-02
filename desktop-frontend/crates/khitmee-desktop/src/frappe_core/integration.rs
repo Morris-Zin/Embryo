@@ -572,21 +572,7 @@ fn restore_route_context(
             let _ = desk.views.open_print_preview(doctype, name, client.as_ref());
             sync_views_to_ui(app, desk);
         }
-        Route::Counter(screen) => {
-            if matches!(screen, 2 | 3) {
-                refresh_invoice_rows(app, state);
-            }
-            if *screen == 3 {
-                let name = env::var("KHITMEE_INVOICE_NAME").ok()
-                    .filter(|name| !name.trim().is_empty())
-                    .or_else(|| state.invoices.first().map(|invoice| invoice.name.clone()));
-                if let Some(name) = name {
-                    refresh_invoice_detail(app, state, &name);
-                }
-            }
-            refresh_voucher(app, state);
-        }
-        Route::Page { .. } | Route::Login => {}
+        Route::Counter(_) | Route::Page { .. } | Route::Login => {}
     }
 }
 

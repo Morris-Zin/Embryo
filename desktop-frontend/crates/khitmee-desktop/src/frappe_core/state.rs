@@ -30,7 +30,7 @@ pub(crate) struct PilotState {
     pub(crate) invoice_generation: crate::runtime::RouteGeneration,
     pub(crate) catalog_generation: crate::runtime::RouteGeneration,
     pub(crate) counter_submit_generation: crate::runtime::RouteGeneration,
-    pub(crate) pending_counter_print: Option<crate::PendingCounterPrint>,
+    pub(crate) pending_counter_prints: std::collections::VecDeque<crate::PendingCounterPrint>,
     pub(crate) invoice_filter: String,
     pub(crate) invoice_limit: usize,
     pub(crate) invoice_sort_ascending: bool,

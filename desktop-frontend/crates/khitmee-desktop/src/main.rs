@@ -197,8 +197,11 @@ fn print_counter_receipt(app: &AppWindow, receipt: PendingCounterPrint, generati
     app.set_status_text(format!("Printing {}…", receipt.voucher_no).into());
     crate::runtime::spawn_erp(
         app.as_weak(),
-        move || ErpClient::print_receipt(&receipt.endpoint, &receipt.token, &receipt.payload),
-        move |app, result| {
+        move || {
+            let result = ErpClient::print_receipt(&receipt.endpoint, &receipt.token, &receipt.payload);
+            (receipt.voucher_no, result)
+        },
+        move |app, (voucher_no, result)| {
             PILOT_STATE.with(|slot| {
                 let slot = slot.borrow();
                 let Some(state) = slot.as_ref() else { return };
@@ -207,7 +210,6 @@ fn print_counter_receipt(app: &AppWindow, receipt: PendingCounterPrint, generati
                     return;
                 }
                 app.set_counter_submit_busy(false);
-                let Some(receipt) = state.pending_counter_print.as_ref() else { return };
                 let message = match result {
                     Ok(response) => {
                         let note = if response["dry_run"].as_bool().unwrap_or(false) {
@@ -215,14 +217,13 @@ fn print_counter_receipt(app: &AppWindow, receipt: PendingCounterPrint, generati
                         } else {
                             "sent to printer"
                         };
-                        let message = format!("Submitted {} — {note}.", receipt.voucher_no);
-                        state.pending_counter_print = None;
-                        app.set_counter_print_retry(false);
-                        message
+                        state.pending_counter_prints.retain(|receipt| receipt.voucher_no != voucher_no);
+                        app.set_counter_print_retry(!state.pending_counter_prints.is_empty());
+                        format!("Submitted {voucher_no} — {note}.")
                     }
                     Err(error) => format!(
                         "Submitted {} — print failed: {}",
-                        receipt.voucher_no,
+                        voucher_no,
                         khitmee_erp::friendly_message(error.as_ref())
                     ),
                 };
@@ -230,6 +231,10 @@ fn print_counter_receipt(app: &AppWindow, receipt: PendingCounterPrint, generati
             });
         },
     );
+}
+
+fn counter_draft_locked(app: &AppWindow) -> bool {
+    app.get_counter_submit_busy() || app.get_shell_busy()
 }
 
 fn reset_counter_draft(app: &AppWindow, state: &mut PilotState) {
@@ -269,7 +274,7 @@ fn clear_counter_session(app: &AppWindow, state: &mut PilotState) {
     state.counter_boot_generation.bump();
     state.invoice_generation.bump();
     state.counter_submit_generation.bump();
-    state.pending_counter_print = None;
+    state.pending_counter_prints.clear();
     app.set_counter_submit_busy(false);
     app.set_counter_print_retry(false);
     state.counter_boot_pending = None;
@@ -339,6 +344,9 @@ fn load_counter_route(
             refresh_invoice_detail(app, state, &name);
         }
         0 | 1 | 4 => {
+            if refresh && app.get_counter_submit_busy() {
+                return;
+            }
             let mode = if screen == 1 { "transfer" } else { "sales" };
             if state.counter_boot_pending == Some(mode) {
                 app.set_shell_busy(true);
@@ -348,19 +356,24 @@ fn load_counter_route(
                 if state.counter_boot_pending.take().is_some() {
                     state.counter_boot_generation.bump();
                 }
-                if state.pending_counter_print.is_none() {
+                if state.pending_counter_prints.is_empty() {
                     app.set_status_text("Ready. Scan a barcode or press F2 to search.".into());
                 }
                 return;
             }
-            let config = ErpRuntimeConfig::for_session(&client, &desk.workspace.login.username);
+            let mut config = ErpRuntimeConfig::for_session(&client, &desk.workspace.login.username);
+            let selected_warehouse = refresh.then(|| state.warehouse.clone()).filter(|name| !name.is_empty());
+            if let Some(warehouse) = &selected_warehouse {
+                config.warehouse.clone_from(warehouse);
+            }
+            let customer = if refresh { state.customer.clone() } else { String::new() };
             let generation = state.counter_boot_generation.bump();
             state.counter_boot_pending = Some(mode);
             app.set_shell_busy(true);
             app.set_status_text("Loading counter data…".into());
             crate::runtime::spawn_erp(
                 app.as_weak(),
-                move || fetch_counter_boot_data(&config, client, mode),
+                move || fetch_counter_boot_data(&config, client, mode, &customer),
                 move |app, result| {
                     PILOT_STATE.with(|slot| {
                         let slot = slot.borrow();
@@ -375,8 +388,16 @@ fn load_counter_route(
                         }
                         match result {
                             Ok(data) => {
+                                let warehouse_changed = selected_warehouse.as_ref()
+                                    .is_some_and(|warehouse| warehouse != &data.default_warehouse);
+                                if warehouse_changed {
+                                    reset_counter_draft(&app, &mut state);
+                                }
                                 state.counter_boot_mode = data.catalog.is_ok().then_some(mode);
                                 apply_counter_boot_data(&app, &mut state, data);
+                                if warehouse_changed {
+                                    app.set_status_text("The selected warehouse is unavailable. The draft was cleared.".into());
+                                }
                             }
                             Err(error) if matches!(app.get_current_screen(), 0 | 1 | 4) => {
                                 app.set_status_text(format!("Counter boot data failed: {error}").into());
@@ -651,7 +672,7 @@ fn main() -> Result<(), slint::PlatformError> {
         invoice_generation: Default::default(),
         catalog_generation: Default::default(),
         counter_submit_generation: Default::default(),
-        pending_counter_print: None,
+        pending_counter_prints: Default::default(),
         invoice_filter: String::new(),
         invoice_limit: 20,
         invoice_sort_ascending: false,
@@ -851,6 +872,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let desk = desk.clone();
         move |label| {
             let app = app.unwrap();
+            if counter_draft_locked(&app) {
+                return;
+            }
             let mut state = state.borrow_mut();
             if let Some((_, value)) = state
                 .warehouses
@@ -871,6 +895,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let desk = desk.clone();
         move |label| {
             let app = app.unwrap();
+            if counter_draft_locked(&app) {
+                return;
+            }
             let mut state = state.borrow_mut();
             if let Some((_, value)) = state
                 .customers
@@ -967,6 +994,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let state = state.clone();
         move |term| {
             let app = app.unwrap();
+            if counter_draft_locked(&app) {
+                return;
+            }
             let state = state.borrow();
             app.set_search_results(search_model(&state.catalog, term.as_str()));
             app.set_active_search_index(0);
@@ -979,6 +1009,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let state = state.clone();
         move |term| {
             let app = app.unwrap();
+            if counter_draft_locked(&app) {
+                return;
+            }
             let mut state = state.borrow_mut();
             let matches = state.catalog.search(term.as_str(), 10);
             app.set_clear_scan_after_accept(!matches.is_empty());
@@ -1000,6 +1033,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let state = state.clone();
         move |code| {
             let app = app.unwrap();
+            if counter_draft_locked(&app) {
+                return;
+            }
             let mut state = state.borrow_mut();
             app.set_search_open(false);
             if let Some(item) = state.by_code.get(code.as_str()).cloned() {
@@ -1016,6 +1052,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let state = state.clone();
         move |code| {
             let app = app.unwrap();
+            if counter_draft_locked(&app) {
+                return;
+            }
             let mut state = state.borrow_mut();
             state
                 .lines
@@ -1029,6 +1068,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let state = state.clone();
         move |code| {
             let app = app.unwrap();
+            if counter_draft_locked(&app) {
+                return;
+            }
             let mut state = state.borrow_mut();
             if let Some(line) = state
                 .lines
@@ -1046,6 +1088,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let state = state.clone();
         move |code| {
             let app = app.unwrap();
+            if counter_draft_locked(&app) {
+                return;
+            }
             let mut state = state.borrow_mut();
             if let Some(position) = state
                 .lines
@@ -1068,6 +1113,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let state = state.clone();
         move |code, value| {
             let app = app.unwrap();
+            if counter_draft_locked(&app) {
+                return;
+            }
             let mut state = state.borrow_mut();
             if let Some(position) = state
                 .lines
@@ -1088,35 +1136,14 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    app.on_line_rate_edited({
-        let app = app.as_weak();
-        let state = state.clone();
-        move |code, value| {
-            let app = app.unwrap();
-            let mut state = state.borrow_mut();
-            let trimmed = value.trim();
-            if trimmed.is_empty() {
-                return;
-            }
-            let Ok(next) = trimmed.parse::<f64>() else {
-                return;
-            };
-            if let Some(line) = state
-                .lines
-                .iter_mut()
-                .find(|line| line.item.item_code == code.as_str())
-            {
-                line.item.rate = next.max(0.0);
-            }
-            refresh_voucher(&app, &state);
-        }
-    });
-
     app.on_clear_lines({
         let app = app.as_weak();
         let state = state.clone();
         move || {
             let app = app.unwrap();
+            if counter_draft_locked(&app) {
+                return;
+            }
             let mut state = state.borrow_mut();
             state.lines.clear();
             refresh_voucher(&app, &state);
@@ -1163,18 +1190,29 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    app.on_retry_counter_print({
+        let app = app.as_weak();
+        let state = state.clone();
+        move || {
+            let app = app.unwrap();
+            if counter_draft_locked(&app) {
+                return;
+            }
+            let state = state.borrow();
+            if let Some(receipt) = state.pending_counter_prints.front().cloned() {
+                let generation = state.counter_submit_generation.bump();
+                app.set_counter_submit_busy(true);
+                print_counter_receipt(&app, receipt, generation);
+            }
+        }
+    });
+
     app.on_submit_print({
         let app = app.as_weak();
         let state = state.clone();
         move || {
             let app = app.unwrap();
-            if app.get_counter_submit_busy() {
-                return;
-            }
-            if let Some(receipt) = state.borrow().pending_counter_print.clone() {
-                let generation = state.borrow().counter_submit_generation.bump();
-                app.set_counter_submit_busy(true);
-                print_counter_receipt(&app, receipt, generation);
+            if counter_draft_locked(&app) {
                 return;
             }
             let Some(client) = state.borrow().erp_client.clone() else {
@@ -1285,7 +1323,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         let voucher_no = response["voucher_no"].as_str().unwrap_or("voucher").to_owned();
                         if let Some(payload) = response.get("receipt_payload") {
                             let receipt = PendingCounterPrint { voucher_no, endpoint, token, payload: payload.clone() };
-                            state.pending_counter_print = Some(receipt.clone());
+                            state.pending_counter_prints.push_back(receipt.clone());
                             print_counter_receipt(&app, receipt, generation);
                             app.set_counter_print_retry(true);
                         } else {

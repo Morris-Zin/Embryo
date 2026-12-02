@@ -1894,6 +1894,7 @@ pub(crate) fn fetch_counter_boot_data(
     config: &ErpRuntimeConfig,
     client: ErpClient,
     mode: &str,
+    customer: &str,
 ) -> Result<CounterBootData, String> {
     let context = khitmee_erp::views::retry_when_busy(|| {
         client.post_method(
@@ -1926,8 +1927,11 @@ pub(crate) fn fetch_counter_boot_data(
     let catalog = if default_warehouse.trim().is_empty() {
         Err("no accessible warehouse".to_owned())
     } else {
-        khitmee_erp::views::retry_when_busy(|| sync_boot_catalog(&client, config, &default_warehouse))
-            .map_err(|error| error_summary(&error.to_string()))
+        let customer = (mode == "sales" && default_warehouse == config.warehouse && !customer.is_empty())
+            .then_some(customer);
+        khitmee_erp::views::retry_when_busy(|| {
+            load_live_catalog_scoped(&client, config, &default_warehouse, customer)
+        }).map_err(|error| error_summary(&error.to_string()))
     };
     #[cfg(not(feature = "encrypted-catalog"))]
     let catalog = Err("this build has no live item catalog".to_owned());
@@ -1944,15 +1948,6 @@ pub(crate) fn fetch_counter_boot_data(
         print_token: parts.print_token,
         catalog,
     })
-}
-
-#[cfg(feature = "encrypted-catalog")]
-fn sync_boot_catalog(
-    client: &ErpClient,
-    config: &ErpRuntimeConfig,
-    warehouse: &str,
-) -> Result<Vec<CatalogItem>, Box<dyn std::error::Error + Send + Sync>> {
-    load_live_catalog_scoped(client, config, warehouse, None)
 }
 
 pub(crate) fn filter_customer_rows(rows: &[(String, String)], filter: &str) -> Vec<(String, String)> {
@@ -2012,6 +2007,13 @@ pub(crate) fn apply_counter_boot_data(app: &AppWindow, state: &mut PilotState, d
     state.catalog_size = rows.len();
     state.catalog = CatalogIndex::rebuild(rows);
     sync_counter_choice_models(app, state);
+    app.set_counter_warehouse_index(0);
+    let target = state.warehouses.iter()
+        .position(|(_, value)| value == &state.target_warehouse);
+    if target.is_none() {
+        state.target_warehouse.clear();
+    }
+    app.set_counter_target_index(target.map_or(0, |index| index as i32 + 1));
     app.set_search_results(search_model(&state.catalog, ""));
     // Totals drawn before boot had no site currency yet.
     refresh_voucher(app, state);

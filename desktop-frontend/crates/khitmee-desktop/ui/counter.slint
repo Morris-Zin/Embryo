@@ -361,6 +361,7 @@ export component CounterScreen inherits FocusScope {
     callback line-quantity-edited(string, string);
     callback clear-lines();
     callback submit-print();
+    callback retry-print-clicked();
 
     // Bump to submit from outside the page (F9 while the shell has focus).
     in property <int> submit-request;
@@ -443,7 +444,7 @@ export component CounterScreen inherits FocusScope {
         }
     }
     function submit-voucher() {
-        if (!root.submit-busy && (root.print-retry || root.flush-quantity())) {
+        if (!root.submit-busy && root.flush-quantity()) {
             root.submit-print();
         }
     }
@@ -455,12 +456,16 @@ export component CounterScreen inherits FocusScope {
         root.submit-voucher();
     }
     changed focus-search-request => {
-        item-search.focus-input();
-        item-search.select-all();
+        if !root.submit-busy {
+            item-search.focus-input();
+            item-search.select-all();
+        }
     }
 
     capture-key-pressed(event) => {
-        if (root.customer-open && event.text == Key.DownArrow) {
+        if root.submit-busy {
+            accept
+        } else if (root.customer-open && event.text == Key.DownArrow) {
             root.customer-active = root.customer-active + 1 >= root.customer-options.length ? 0 : root.customer-active + 1;
             accept
         } else if (root.customer-open && event.text == Key.UpArrow) {
@@ -926,7 +931,7 @@ export component CounterScreen inherits FocusScope {
         }
         Text {
             x: root.pad + totals.width + root.pad;
-            width: max(0px, submit.x - self.x - root.pad);
+            width: max(0px, (root.print-retry ? retry.x : submit.x) - self.x - root.pad);
             height: parent.height;
             text: root.status-text;
             color: Theme.text-muted;
@@ -944,10 +949,27 @@ export component CounterScreen inherits FocusScope {
             y: 10px;
             width: 188px;
             height: Theme.control-height-lg;
-            text: root.print-retry ? "Retry Print   F9" : "Submit & Print   F9";
-            accessible-name: root.print-retry ? "Retry Print" : "Submit & Print";
-            enabled: !root.submit-busy && (root.print-retry || root.voucher-lines.length > 0);
+            text: "Submit & Print   F9";
+            accessible-name: "Submit & Print";
+            enabled: !root.submit-busy && root.voucher-lines.length > 0;
             clicked => { root.submit-voucher(); }
         }
+        retry := Button {
+            x: submit.x - self.width - Theme.spacing-2;
+            y: submit.y;
+            width: 105px;
+            height: submit.height;
+            text: "Retry Print";
+            visible: root.print-retry;
+            enabled: !root.submit-busy;
+            clicked => { root.retry-print-clicked(); }
+        }
+    }
+    if root.submit-busy: TouchArea {
+        x: 0px;
+        y: root.head-height;
+        width: root.width;
+        height: root.body-height;
+        clicked => {}
     }
 }

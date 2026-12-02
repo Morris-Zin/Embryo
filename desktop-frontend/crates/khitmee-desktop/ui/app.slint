@@ -281,9 +281,9 @@ export component AppWindow inherits Window {
     callback increase-line(string);
     callback decrease-line(string);
     callback line-quantity-edited(string, string);
-    callback line-rate-edited(string, string);
     callback clear-lines();
     callback submit-print();
+    callback retry-counter-print();
     callback screen-navigated(int);
     callback invoice-filter-edited(string);
     callback invoice-load-more();
@@ -463,7 +463,7 @@ export component AppWindow inherits Window {
         payment-selected(value) => { root.payment-selected(value); }
         print-format-selected(value) => { root.print-format-selected(value); }
         submit-request: root.counter-submit-request;
-        submit-busy: root.counter-submit-busy;
+        submit-busy: root.counter-submit-busy || root.shell-busy;
         print-retry: root.counter-print-retry;
         focus-search-request: root.counter-focus-request;
         search-results: root.search-results;
@@ -484,6 +484,7 @@ export component AppWindow inherits Window {
         line-quantity-edited(code, value) => { root.line-quantity-edited(code, value); }
         clear-lines => { root.clear-lines(); }
         submit-print => { root.submit-print(); }
+        retry-print-clicked => { root.retry-counter-print(); }
     }
 
     if current-screen == 1: CounterScreen {
@@ -498,7 +499,7 @@ export component AppWindow inherits Window {
         transfer-mode-index <=> root.counter-mode-index;
         outgoing-stock-entry <=> root.counter-outgoing-entry;
         submit-request: root.counter-submit-request;
-        submit-busy: root.counter-submit-busy;
+        submit-busy: root.counter-submit-busy || root.shell-busy;
         print-retry: root.counter-print-retry;
         print-format <=> root.print-format;
         print-format-selected(value) => { root.print-format-selected(value); }
@@ -524,6 +525,7 @@ export component AppWindow inherits Window {
         line-quantity-edited(code, value) => { root.line-quantity-edited(code, value); }
         clear-lines => { root.clear-lines(); }
         submit-print => { root.submit-print(); }
+        retry-print-clicked => { root.retry-counter-print(); }
     }
 
     if current-screen == 2: InvoiceScreen {
