@@ -566,6 +566,50 @@ class CandidateCompletenessTests(unittest.TestCase):
 
 
 
+class BaseWorkerEvidenceTests(unittest.TestCase):
+	def run_base(self, *, inventory, reported):
+		from unittest.mock import patch
+
+		from verify import launcher
+		from verify.kernel.model import LawResult, Tier
+
+		packs = ("verify.packs.toyledger",)
+
+		def transport(arguments, timeout_s):
+			path = Path(arguments[arguments.index("--out") + 1])
+			if inventory is not None:
+				launcher._write_inventory(path, launcher._WorkerInventory(inventory, inventory))
+			rows = tuple(LawResult(law_id=law_id, outcome=Outcome.PASS, examples=1) for law_id in reported)
+			launcher._write_result_verdict(path, reported, rows, Tier.EDIT)
+			return launcher._ProcessOutcome(0, False, "", "")
+
+		with tempfile.TemporaryDirectory() as directory, patch.object(launcher, "_run_verify_process", transport):
+			ids, _, rows = launcher._run_base_judge(
+				packs, Tier.EDIT, seed=0, budget_s=None, timeout_s=5, fixtures_dir=Path(directory),
+				pinned_ids=launcher._pinned_law_ids(packs, Tier.EDIT),
+			)
+		return launcher.aggregate(ids, rows, tier=Tier.EDIT)
+
+	def test_agreement_between_worker_records_cannot_erase_a_pinned_law(self):
+		kept = ("toy.double_entry", "toy.no_float_money")
+		verdict = self.run_base(inventory=kept, reported=kept)
+		self.assertEqual(verdict.exit, ExitCode.FAIL)
+		omitted = {row.law_id: row for row in verdict.results}["toy.cancel_inverse"]
+		self.assertEqual(omitted.outcome, Outcome.MISSING)
+		self.assertIn("pinned pack inventory", omitted.detail)
+		all_laws = ("toy.cancel_inverse", *kept)
+		self.assertEqual(self.run_base(inventory=all_laws, reported=all_laws).exit, ExitCode.PASS)
+
+	def test_base_worker_needs_a_matching_inventory_for_success(self):
+		all_laws = ("toy.cancel_inverse", "toy.double_entry", "toy.no_float_money")
+		for inventory, reported in ((None, all_laws), (all_laws, (*all_laws, "toy.extra"))):
+			with self.subTest(inventory=inventory, reported=reported):
+				verdict = self.run_base(inventory=inventory, reported=reported)
+				self.assertEqual(verdict.exit, ExitCode.FAIL)
+				judge = {row.law_id: row for row in verdict.results}["__judge__"]
+				self.assertEqual(judge.outcome, Outcome.ERROR)
+
+
 class CandidateWorkerOutputTests(unittest.TestCase):
 	def run_candidate(self, *, returncode, inventory, verdict_ids=(), rows=()):
 		from unittest.mock import patch

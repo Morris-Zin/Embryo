@@ -1,0 +1,43 @@
+# Minimum obligations declared independently of runtime registration.
+["verify.packs.erpnext"]
+all_tiers = [
+    "erpnext.cancel_inverse",
+    "erpnext.clean_set_a_additivity",
+    "erpnext.complete_query_differential",
+    "erpnext.dirty_range_completeness",
+    "erpnext.double_entry",
+    "erpnext.durable_posting_recovery",
+    "erpnext.idempotency_payload_completeness",
+    "erpnext.invoice_pagination_completeness",
+    "erpnext.lock_coordinate_completeness",
+    "erpnext.posting_exactly_once",
+    "erpnext.rounding_exactness",
+    "erpnext.sale_return_zero_profit",
+    "erpnext.stock_conservation",
+    "erpnext.stock_gl_match",
+]
+pr = ["erpnext.complete_query_differential.live"]
+nightly = ["erpnext.complete_query_differential.live"]
+
+["verify.packs.kernelself"]
+all_tiers = [
+    "kernel.aggregate_candidate_fail_closed",
+    "kernel.aggregate_fail_closed",
+    "kernel.aggregate_inconclusive_never_pass",
+    "kernel.aggregate_kernel_errors_win",
+    "kernel.codec_datetime_fold",
+    "kernel.evidence_digest_scope",
+    "kernel.fixture_case_id_pure",
+    "kernel.fixture_save_append_only",
+    "kernel.manifest_digest_sensitive",
+    "kernel.manifest_requires_rule_edit",
+    "kernel.production_bound_requires_conditions",
+    "kernel.reuse_fail_closed",
+    "kernel.runner_evidence_classification",
+    "kernel.verdict_json_round_trip",
+    "kernel.weakening_lost_kill_detected",
+    "kernel.worker_completion",
+]
+
+["verify.packs.toyledger"]
+all_tiers = ["toy.cancel_inverse", "toy.double_entry", "toy.no_float_money"]
