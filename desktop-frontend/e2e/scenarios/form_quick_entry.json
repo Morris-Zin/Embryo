@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "name": "form_quick_entry",
+  "steps": [
+    "open_route /app/customer",
+    "click_control Add Customer",
+    "control_shown New Customer",
+    "control_shown Customer Name",
+    "control_shown Customer Type",
+    "control_shown Edit Full Form",
+    "click_control Close Quick Entry",
+    {"assert": "control_shown", "value": "Edit Full Form", "present": false}
+  ]
+}

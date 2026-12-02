@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "name": "form_grid",
+  "steps": [
+    "open_route /app/item/{document}",
+    "route_is /app/item/{document}",
+    "click_control Inventory",
+    {"action": "grid_action", "table": "uoms", "label": "UOMs", "operation": "add"},
+    "feedback_shown Not Saved",
+    {"action": "grid_action", "table": "uoms", "label": "UOMs", "operation": "open", "row": 1},
+    {"action": "grid_action", "table": "uoms", "label": "UOMs", "operation": "inline", "row": 1, "field": "conversion_factor", "value": "2"},
+    {"action": "grid_action", "table": "uoms", "label": "UOMs", "operation": "add"},
+    {"action": "grid_action", "table": "uoms", "label": "UOMs", "operation": "move_up", "row": 2},
+    {"action": "grid_action", "table": "uoms", "label": "UOMs", "operation": "delete", "row": 1}
+  ]
+}

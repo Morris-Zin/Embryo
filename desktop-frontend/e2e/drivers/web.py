@@ -12,7 +12,7 @@ def desk_route(url):
     parts = path.split("/")[1:]
     if parts and parts[0] == "desk":
         parts[0] = "app"
-        if parts[1:3] == ["stock", "item"]:
+        if parts[1:3] in (["stock", "item"], ["selling", "customer"], ["selling", "sales-order"]):
             parts.pop(1)
         if parts[1:] == ["selling", "home"]:
             parts.pop()
@@ -85,15 +85,20 @@ class WebDriver:
     def open_route(self, route):
         if route == "/app/item" or route.startswith("/app/item/"):
             route = "/desk/stock" + route.removeprefix("/app")
-        for attempt in range(3):
+        elif route == "/app/customer" or route.startswith("/app/customer/"):
+            route = "/desk/selling" + route.removeprefix("/app")
+        for attempt in range(5):
             try:
                 response = self.page.goto(route, wait_until="commit", timeout=20000)
-                if response is not None and not response.ok and response.status != 429:
+                if response is not None and response.status == 429 and attempt < 4:
+                    time.sleep(min(2 ** attempt, 10))
+                    continue
+                if response is not None and not response.ok:
                     raise ActionError(f"Desk navigation returned HTTP {response.status}")
                 self.page.locator(".page-head:visible").first.wait_for(timeout=12000)
                 return
             except self.playwright_error as error:
-                if attempt == 2 or not (isinstance(error, self.timeout_error) or "net::ERR_ABORTED" in str(error)):
+                if attempt == 4 or not (isinstance(error, self.timeout_error) or "net::ERR_ABORTED" in str(error)):
                     raise
                 time.sleep(0.35)
 
@@ -116,16 +121,101 @@ class WebDriver:
     def set_field(self, field, value):
         if self.route() != f"/app/item/{self.fixture['document']}":
             raise ActionError("Field edits require the disposable Item")
-        control = self.page.locator(f'.form-layout .frappe-control[data-fieldname="{field}"]').first
-        control.wait_for(state="attached")
-        if not control.is_visible():
-            section = control.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' form-section ')][1]")
-            section.locator(".section-head.collapsed").click()
+        control = self.form_field(field)
         editor = control.locator('[contenteditable="true"], textarea, input:not([type="hidden"])').first
         editor.click()
         editor.press("Control+a")
         self.page.keyboard.insert_text(value)
         editor.press("Tab")
+
+    def form_field(self, field):
+        control = self.page.locator(f'.form-layout .frappe-control[data-fieldname="{field}"]').first
+        control.wait_for(state="attached")
+        if not control.is_visible():
+            pane = control.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' tab-pane ')][1]")
+            if pane.count():
+                tab = pane.get_attribute("id")
+                self.page.locator(f'a[href="#{tab}"]:visible, button[data-bs-target="#{tab}"]:visible').first.click(timeout=4000)
+        if not control.is_visible():
+            section = control.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' form-section ')][1]")
+            section.locator(".section-head.collapsed:visible").click()
+        return control
+
+    def select_field(self, field, label, value):
+        if self.route() != f"/app/item/{self.fixture['document']}":
+            raise ActionError("Select edits require the disposable Item")
+        select = self.form_field(field).locator("select:visible")
+        select.focus()
+        options = select.locator("option").all_text_contents()
+        current = select.evaluate("el => el.selectedIndex")
+        index = options.index(value)
+        for _ in range(abs(current - index)):
+            select.press("ArrowDown" if current < index else "ArrowUp")
+        select.press("Tab")
+        if select.input_value() != value:
+            raise ActionError(f"{label} did not select {value}")
+
+    def choose_link(self, field, label, target, query, choice):
+        if self.route() != f"/app/item/{self.fixture['document']}":
+            raise ActionError("Link edits require the disposable Item")
+        control = self.form_field(field)
+        editor = control.locator("input:visible").first
+        editor.fill(query)
+        choices = self.page.locator(".awesomplete ul:visible li")
+        if choice is None:
+            choices.first.wait_for()
+        else:
+            choices.filter(has_text=re.compile(
+                "^" + re.escape(choice) + r"(?:\s|$)", re.I,
+            )).first.click()
+
+    def control_shown(self, label):
+        text = self.page.get_by_text(label, exact=True).or_(
+            self.page.get_by_role("textbox", name=label, exact=True),
+        )
+        return any(node.is_visible() for node in text.all())
+
+    def grid_action(self, table, label, operation, row=1, field=None, value=None):
+        if self.route() != f"/app/item/{self.fixture['document']}":
+            raise ActionError("Grid edits require the disposable Item")
+        grid = self.form_field(table)
+        if operation == "add":
+            grid.locator(".grid-add-row:visible").first.click()
+            return
+        entry = grid.locator(f'.grid-row[data-idx="{row}"]:visible').first
+        if operation == "inline":
+            cell = entry.locator(f'.grid-static-col[data-fieldname="{field}"]').first
+            cell.click()
+            editor = entry.locator(f'input[data-fieldname="{field}"]:visible').first
+            editor.fill(value)
+            editor.press("Tab")
+        elif operation == "move_up":
+            previous = grid.locator(f'.grid-row[data-idx="{row - 1}"]:visible').first
+            entry.locator(".row-index").first.drag_to(previous.locator(".row-index").first)
+        else:
+            entry.locator(".btn-open-row:visible").first.click()
+            editor = grid.locator(".form-in-grid:visible").first
+            editor.wait_for()
+            if operation == "delete":
+                editor.locator('.grid-delete-row:visible').first.click()
+            elif operation == "open":
+                editor.locator(".grid-collapse-row:visible").first.click()
+            else:
+                raise ActionError(f"Unknown grid operation {operation}")
+
+    def click_control(self, label):
+        if label == "Document actions":
+            self.page.locator(".page-head:visible .menu-btn-group button").first.click()
+        elif label == "Close Quick Entry":
+            self.page.locator(".modal:visible .modal-header .btn-modal-close").first.click()
+        elif label == "Close Email":
+            self.page.locator(".modal:visible .modal-header .btn-modal-close").first.click()
+        else:
+            button = self.page.get_by_role("button", name=label, exact=True)
+            if button.count():
+                button.first.click()
+            else:
+                self.page.get_by_text(label, exact=True).first.click()
 
     def press(self, keys):
         self.page.keyboard.press(keys)
@@ -153,6 +243,12 @@ class WebDriver:
             row = section.locator('[data-user="Administrator"]:visible')
             row.hover()
             row.locator(".remove-btn").click()
+        elif action_name in {"Duplicate", "Delete", "Print", "Reload", "Email", "Copy to Clipboard"}:
+            if self.route() != f"/app/item/{self.fixture['document']}":
+                raise ActionError("Document actions require the disposable Item")
+            self.click_control("Document actions")
+            menu = self.page.locator(".page-head:visible .menu-btn-group .dropdown-menu:visible")
+            menu.get_by_text(re.compile("^" + re.escape(action_name) + r"(?:\s|$)")).last.click()
         else:
             raise ActionError(f"No Desk action mapped to {action_name}")
 

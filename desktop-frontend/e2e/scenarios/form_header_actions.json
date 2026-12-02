@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "name": "form_header_actions",
+  "steps": [
+    "open_route /app/item/{document}",
+    "route_is /app/item/{document}",
+    "click_action Copy to Clipboard",
+    "set_field description e2e-{run}-reload",
+    "feedback_shown Not Saved",
+    "click_action Reload",
+    {"assert": "feedback_shown", "value": "Not Saved", "present": false},
+    "click_action Email",
+    "control_shown New Email",
+    "click_control Close Email",
+    "click_action Delete",
+    "control_shown Confirm",
+    "click_control No",
+    "click_action Duplicate",
+    "feedback_shown Not Saved",
+    "open_route /app/item/{document}",
+    "click_action Print"
+  ]
+}

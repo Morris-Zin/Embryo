@@ -133,6 +133,8 @@ class Bench:
 
     def check(self, name, check):
         kind = check["kind"]
+        if kind == "field":
+            return self.get("Item", name).get(check["field"])
         if kind == "description":
             return plain_text(self.get("Item", name).get("description"))
         if kind == "tag":
@@ -219,3 +221,20 @@ class Bench:
             yield
         finally:
             self.cleanup(name, comment)
+
+    @contextmanager
+    def customer_fixture(self, name):
+        if not re.fullmatch(r"e2e-[a-f0-9]{12}", name):
+            raise ValueError("Expected a unique disposable customer name")
+        filters = [["customer_name", "=", name]]
+        if self.rows("Customer", filters, limit=1):
+            raise RuntimeError("Disposable customer already exists")
+        defaults = self.rows("Customer", [], ("customer_group", "territory"), limit=1)
+        if not defaults:
+            raise RuntimeError("Bench needs a customer group and territory")
+        try:
+            data = {"customer_name": name, "customer_type": "Company", **defaults[0]}
+            yield self.request("POST", self.resource("Customer"), data=data)["data"]["name"]
+        finally:
+            for row in self.rows("Customer", filters):
+                self.delete("Customer", row["name"])

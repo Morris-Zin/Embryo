@@ -17,6 +17,8 @@ Edge must be installed. Use `--credentials`, `--url`, `--native-exe` and `--out`
 
 Each attempt creates a fresh non-stock `E2E-*` Item. The collaboration scenarios exercise removal in the UI and the fixture teardown removes remaining test data even when a check fails. The bench data needs an Item Group and UOM. A failed setup or cleanup appears in the report. The runner normalizes the observed `/desk/stock/item` route to the shared `/app/item` vocabulary.
 
+`form_grid`, `form_select_link`, and `form_header_actions` use the disposable Item. `form_quick_entry` opens the Customer list dialog. `form_connections` creates an additional `e2e-*` Customer and checks navigation from Connections. The runner deletes that Customer by its unique fixture name.
+
 ## Evidence
 
 Each run uses a 1366 × 768 content viewport and writes `report.json`, `report.md`, full screenshots for failed steps, and screenshots of passing scenarios under the ignored `test-results/` directory. These captures are local evidence. The visual scenario crops the rendered dirty form header on each client, resizes the crops to 900 × 56, and compares them using the existing desktop screenshot verifier with a Gaussian blur of 0.8 px. It uses two web captures from the same state to establish the threshold and subtracts a 0.03 SSIM margin. It records the crops, calibration, scores, and pixel differences.

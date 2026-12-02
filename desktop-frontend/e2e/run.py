@@ -75,6 +75,9 @@ def check_step(driver, bench, context, step, timeout):
         return actual is presence, f"{expected}: {'visible' if presence else 'hidden'}", (
             f"{expected}: {'visible' if actual else 'hidden'}"
         )
+    elif assertion == "control_shown":
+        probe = partial(driver.control_shown, expected)
+        expected = step.get("present", True)
     elif assertion == "server_state":
         probe = partial(bench.check, context["document"], step["check"])
     else:
@@ -145,6 +148,12 @@ def run_target(factory, bench, scenario, context, target, directory, reference):
             if scenario["name"] == "form_tag":
                 cleanup.enter_context(bench.test_tag())
             cleanup.enter_context(bench.fixture(context["document"], context["original"], context["comment"]))
+            if scenario["name"] == "form_select_link":
+                context["item_group"] = bench.item_defaults["item_group"]
+            if scenario["name"] == "form_connections":
+                context["customer"] = cleanup.enter_context(
+                    bench.customer_fixture(context["document"].lower()),
+                )
             started_fixture = True
             driver = factory(context)
             try:

@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "name": "form_connections",
+  "steps": [
+    "open_route /app/customer/{customer}",
+    "click_control Connections",
+    "click_control Sales Order",
+    "route_is /app/sales-order"
+  ]
+}

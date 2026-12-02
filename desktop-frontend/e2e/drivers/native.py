@@ -100,8 +100,13 @@ class NativeDriver:
 
     def open_route(self, route):
         path = unquote(urlsplit(route).path)
-        if path == "/app/item":
+        doctype = "Item"
+        if path in ("/app/item", "/app/customer"):
             screen, document = "5", ""
+            if path == "/app/customer":
+                doctype = "Customer"
+        elif path == f"/app/customer/{self.context.get('customer')}":
+            screen, document, doctype = "6", self.context["customer"], "Customer"
         elif path.startswith("/app/item/"):
             screen, document = "6", path.rsplit("/", 1)[1]
             if document != self.context["document"]:
@@ -112,7 +117,7 @@ class NativeDriver:
             raise ActionError(f"No startup screen mapped to {path}")
         for attempt in range(3):
             try:
-                self.launch(screen, document)
+                self.launch(screen, document, doctype)
                 if not until(self.desk_ready, timeout=15):
                     raise SetupError("Native Desk did not become visible after sign-in")
                 return
@@ -124,7 +129,7 @@ class NativeDriver:
             except Exception as error:
                 raise SetupError(f"Native launch failed: {error}") from error
 
-    def launch(self, screen, document):
+    def launch(self, screen, document, doctype="Item"):
         self.close()
         if not self.executable.is_file():
             raise SetupError(f"Native executable not found: {self.executable}")
@@ -134,7 +139,7 @@ class NativeDriver:
         env = {
             **os.environ, "KHITMEE_ERP_URL": self.credentials.url,
             "KHITMEE_ERP_USER": self.credentials.user, "KHITMEE_ERP_PASS": self.credentials.password,
-            "KHITMEE_INITIAL_SCREEN": screen, "KHITMEE_FRAPPE_DOCTYPE": "Item",
+            "KHITMEE_INITIAL_SCREEN": screen, "KHITMEE_FRAPPE_DOCTYPE": doctype,
             "KHITMEE_FRAPPE_DOCUMENT": document, "SLINT_MCP_PORT": str(port),
             "SLINT_EMIT_DEBUG_INFO": "1", "SLINT_SCALE_FACTOR": "1",
         }
@@ -301,11 +306,55 @@ class NativeDriver:
     def set_field(self, field, value):
         self.input(re.escape({"description": "Description"}[field]), value, body=True)
 
+    def control_shown(self, label):
+        return any(element.get("accessibleLabel") == label for element in self.tree())
+
+    def click_control(self, label):
+        self.click(self.find(re.escape(label)))
+
+    def select_field(self, field, label, value):
+        element = self.form_control(re.escape(label), "ComboBox")
+        self.click(element)
+        selection = self.find(re.escape(value))
+        self.click(selection)
+
+    def choose_link(self, field, label, target, query, choice):
+        control = self.form_control(re.escape(label), "TextInput")
+        self.click(control)
+        self.press("Control+a")
+        self.key(query)
+        if choice is not None:
+            self.click(self.find(re.escape(choice), "ListItem"))
+
+    def grid_action(self, table, label, operation, row=1, field=None, value=None):
+        if operation == "add":
+            self.click(self.form_control(re.escape(label) + " Add Row", "Button"))
+        elif operation == "inline":
+            field_label = {"conversion_factor": "Conversion Factor"}[field]
+            name = re.escape(f"{field_label} row {row}")
+            self.click(self.form_control("Edit " + name, "Button"))
+            self.input(name, value, body=True)
+            self.press("Enter")
+        else:
+            self.click(self.form_control(re.escape(f"Edit {label} row {row}"), "Button"))
+            if operation == "move_up":
+                self.click(self.find("Move Up", "Button"))
+            elif operation == "delete":
+                self.click(self.find("Delete Row", "Button"))
+                return
+            elif operation != "open":
+                raise ActionError(f"Unknown grid operation {operation}")
+            self.click(self.find("Done", "Button"))
+
     def click_action(self, action_name):
         if action_name == "Delete comment":
             self.click(self.form_control("Comment actions", "Button"))
             self.click(self.find("Delete comment", "Button"))
             self.click(self.find("Yes", "Button"))
+            return
+        if action_name in {"Duplicate", "Delete", "Print", "Reload", "Email", "Copy to Clipboard"}:
+            self.click(self.find("Document actions", "Button"))
+            self.click(self.find(re.escape(action_name)))
             return
         labels = {
             "Save": "Save document", "Remove tag": "Remove tag e2e-test",
@@ -337,6 +386,9 @@ class NativeDriver:
         tree = self.tree()
         labels = {label(element) for element in tree}
         if "Back to list" in labels:
+            crumbs = self.shell_breadcrumb(tree)
+            if self.context.get("customer") and "Customer" in crumbs:
+                return f"/app/customer/{crumbs[-1]}"
             codes = [element.get("accessibleValue") for element in tree if label(element) == "Item Code"]
             code = next((code for code in codes if code), None)
             if not code:
@@ -345,6 +397,10 @@ class NativeDriver:
             return f"/app/item/{code}" if code else "Item form (title not visible)"
         if "Refresh list" in labels and ("Add Item" in labels or "+ Add Item" in labels):
             return "/app/item"
+        if "Refresh list" in labels:
+            crumbs = self.shell_breadcrumb(tree)
+            if crumbs:
+                return "/app/" + crumbs[-1].lower().replace(" ", "-")
         if any("FrappeWorkspaceView" in element_types(element) for element in tree):
             crumbs = self.shell_breadcrumb(tree)
             workspace = crumbs[-1] if crumbs else "Home"
