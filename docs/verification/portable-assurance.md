@@ -65,4 +65,4 @@ autoloop --repo /path/to/target guard-attach --lesson "$LESSON_ID" \
 autoloop --repo /path/to/target guard-verify --lesson "$LESSON_ID" --run
 ```
 
-A proven guard must reproduce the recorded counterexample on its faulty world and pass the same witness on its healthy world. `guard-verify --run` reports when a proof can no longer be reproduced so later runs can see the unguarded lesson. Use `init --paths src/overlap.sh` to retrieve the lesson for the next run. Extra seed probes study sensitivity to search choices. Independent held-out faults still need their own source and evaluation.
+A proven law guard must reproduce the recorded counterexample on its faulty world and pass the same witness on its healthy world. `guard-verify --run` reopens the lesson when a proof changes, disappears, or cannot be reproduced. If an older lesson predates archived witnesses, review the canary and use `guard-attach --run` to establish its first exact observation. Use `init --paths src/overlap.sh` to retrieve the lesson for the next run. Extra seed probes study sensitivity to search choices. Independent held-out faults still need their own source and evaluation.
