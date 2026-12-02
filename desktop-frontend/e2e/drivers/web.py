@@ -183,6 +183,10 @@ class WebDriver:
         grid = self.form_field(table)
         if operation == "add":
             grid.locator(".grid-add-row:visible").first.click()
+            open_editor = self.page.get_by_text(re.compile(r"^Editing Row #"))
+            if open_editor.first.is_visible():
+                self.page.keyboard.press("Escape")
+                open_editor.first.wait_for(state="hidden")
             return
         entry = grid.locator(f'.grid-row[data-idx="{row}"]:visible').first
         if operation == "inline":
@@ -196,12 +200,13 @@ class WebDriver:
             entry.locator(".row-index").first.drag_to(previous.locator(".row-index").first)
         else:
             entry.locator(".btn-open-row:visible").first.click()
-            editor = grid.locator(".form-in-grid:visible").first
+            editor = self.page.get_by_text(f"Editing Row #{row}", exact=True).filter(visible=True).first
             editor.wait_for()
             if operation == "delete":
-                editor.locator('.grid-delete-row:visible').first.click()
+                self.page.get_by_role("button", name="Delete", exact=True).filter(visible=True).first.click()
             elif operation == "open":
-                editor.locator(".grid-collapse-row:visible").first.click()
+                self.page.keyboard.press("Escape")
+                editor.wait_for(state="hidden")
             else:
                 raise ActionError(f"Unknown grid operation {operation}")
 
@@ -264,7 +269,7 @@ class WebDriver:
                 self.page.locator(".page-head:visible").get_by_role("button", name="Duplicate", exact=True).click()
                 return
             self.click_control("Document actions")
-            self.page.get_by_text(re.compile("^" + re.escape(action_name) + r"(?:\s|$)")).last.click()
+            self.page.get_by_text(re.compile("^" + re.escape(action_name) + r"(?:\s|$)")).filter(visible=True).last.click()
         else:
             raise ActionError(f"No Desk action mapped to {action_name}")
 
