@@ -418,6 +418,29 @@ class DriverTests(unittest.TestCase):
             with self.assertRaisesRegex(SetupError, "sign-in returned HTTP 429"):
                 native.desk_ready()
 
+    def test_native_form_route_uses_document_code_when_breadcrumb_stops_at_doctype(self):
+        native = NativeDriver.__new__(NativeDriver)
+        tree = [
+            {"accessibleLabel": "Back to list", "accessibleRole": "Button", "typeNamesAndIds": []},
+            {"accessibleLabel": "Item Code", "accessibleValue": "E2E-123", "typeNamesAndIds": []},
+        ]
+        with patch.object(native, "tree", return_value=tree), patch.object(
+            native, "shell_breadcrumb", return_value=["Home", "Item"]
+        ):
+            self.assertEqual(native.route(), "/app/item/E2E-123")
+
+    def test_native_open_route_retries_rate_limited_sign_in_with_backoff(self):
+        native = NativeDriver.__new__(NativeDriver)
+        native.context = CONTEXT
+        native.process = None
+        ready = Mock(side_effect=[SetupError("Native Desk sign-in returned HTTP 429"), True])
+        with patch.object(native, "launch") as launch, patch.object(native, "desk_ready", ready), patch(
+            "drivers.native.time.sleep"
+        ) as sleep:
+            native.open_route("/app/item")
+        self.assertEqual(launch.call_count, 2)
+        sleep.assert_called_once_with(1.0)
+
     def test_native_query_report_route_strips_home_reports_breadcrumb(self):
         native = NativeDriver.__new__(NativeDriver)
         tree = [{"typeNamesAndIds": ["FrappeReportView"]}]

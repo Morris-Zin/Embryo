@@ -8,6 +8,7 @@ import os
 import re
 import socket
 import subprocess
+import time
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
@@ -163,14 +164,19 @@ class NativeDriver:
         fixtures.add(self.context.get("document"))
         if launch["document"] and launch["document"] not in fixtures:
             raise ActionError("Native form launch requires a disposable fixture document")
-        try:
-            self.launch(launch)
-            if not until(self.desk_ready, timeout=15):
-                raise SetupError("Native Desk did not become visible after sign-in")
-        except SetupError:
-            raise
-        except Exception as error:
-            raise SetupError(f"Native launch failed: {error}") from error
+        for attempt in range(5):
+            try:
+                self.launch(launch)
+                if not until(self.desk_ready, timeout=15):
+                    raise SetupError("Native Desk did not become visible after sign-in")
+                return
+            except SetupError as error:
+                if "sign-in returned HTTP 429" not in str(error) or attempt == 4:
+                    raise
+                self.close()
+                time.sleep(min(2.0 ** attempt, 10.0))
+            except Exception as error:
+                raise SetupError(f"Native launch failed: {error}") from error
 
     def launch(self, launch):
         self.close()
@@ -421,8 +427,11 @@ class NativeDriver:
         if "Back to list" in labels:
             codes = [element.get("accessibleValue") for element in tree if label(element) == "Item Code"]
             code = next((code for code in codes if code), None)
-            if len(crumbs) >= 2:
+            if len(crumbs) >= 3:
                 doctype, document = crumbs[-2], crumbs[-1]
+            elif crumbs:
+                doctype = crumbs[-1]
+                document = code or self.form_title(tree)
             else:
                 doctype, document = "Item", code or self.form_title(tree)
             document = document or code
