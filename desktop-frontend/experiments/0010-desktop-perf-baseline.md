@@ -1,0 +1,74 @@
+# Experiment 0010 — desktop performance baseline and measurement harness
+
+Date: 2026-12-02
+Branch: `perf/desktop`
+
+## Question
+
+Can we measure the native desktop app's private memory, working set, idle CPU, thread count, and
+time to first visible window repeatably enough to enforce the desktop performance budget in
+`docs/specs/desktop-app-layer-v1.md` §3?
+
+## Harness
+
+`desktop-frontend/tools/perf/measure.py` is a stdlib-only Windows measurement harness for the
+native executable. It:
+
+- launches `target/release/khitmee-desktop.exe` with the untracked `khitmee.env` values loaded into
+  the child process environment (values are never written to output);
+- overrides `KHITMEE_INITIAL_SCREEN` and optionally `SLINT_BACKEND`;
+- sums private bytes, working set, CPU time, and thread count over the launched process tree using
+  Win32 `ctypes` (`GetProcessMemoryInfo`, `GetProcessTimes`, Toolhelp process/thread snapshots);
+- detects the first visible titled window for the launched process tree;
+- records a JSON time series plus a post-startup idle summary. By default it excludes a 10 second
+  settle period after first paint from the idle CPU and memory-growth summary;
+- optionally includes a `--web` mode for Chromium/Edge through Playwright when `playwright` and
+  `psutil` are installed; neither is required for native measurements.
+
+Example:
+
+```bash
+python desktop-frontend/tools/perf/measure.py \
+  --screen home --idle-seconds 60 --settle-seconds 10 \
+  --sample-interval 1 --include-samples \
+  --output C:/path/to/khitmee-perf-home.json
+```
+
+## Baseline result (this harness, before optimization)
+
+Machine: same Windows worktree host, release build at `perf/desktop` baseline `28942e1d`.
+Screen: Home (`KHITMEE_INITIAL_SCREEN=9`), backend: default (Slint winit default; Skia is compiled
+in and is first in Slint 1.19.1's renderer fallback chain).
+
+| Metric | Harness baseline | Budget |
+| --- | ---: | ---: |
+| Time to first visible window | 1096 ms | ≤ 400 ms cold start → shell |
+| Private bytes after 60 s idle | 177.4 MiB | ≤ 90 MiB |
+| Working set after 60 s idle | 200.7 MiB | — |
+| Idle CPU average, post-settle 60 s | 0.181 % of one core | ≤ 0.2 % |
+| Idle CPU p95 sample interval | 1.50 % of one core | — |
+| Threads at end / max | 12 / 16 | — |
+| Private-memory growth during post-settle idle | -0.14 MiB | no growth leak |
+
+The owner-supplied baseline from earlier the same day was 242.9 MB private bytes, 45.6 MB working
+set, and 17+ threads. The harness reproduced the same order of magnitude for private bytes but not
+the exact value; renderer/GPU state and the exact point in startup matter. For optimization decisions
+in this shard, same-machine same-harness before/after numbers are the comparator.
+
+## Initial observations
+
+- Memory jumps from about 14 MiB at process spawn to about 174 MiB by first paint, before any route
+  journey. Renderer/backend selection is therefore a primary lever.
+- The 30 ms workspace async polling timer does not produce continuous large CPU use when idle, but
+  the 60 s average is already close to the 0.2 % budget and isolated sample intervals exceed it.
+  Removing the polling wake-up is still required.
+- The executable currently compiles Skia in addition to Slint's default FemtoVG and software
+  renderers. The next experiment must compare `SLINT_BACKEND=skia`, `femtovg`, and `software` with
+  this harness and then choose the runtime/build default by measurement.
+
+## Deferred
+
+- A full 20-route journey requires driving navigation through the Slint MCP or the future
+  verification-kernel desktop world; this harness intentionally stays standalone.
+- Web Desk ratios are optional here because this environment did not have Playwright/psutil
+  installed when the harness was written.
