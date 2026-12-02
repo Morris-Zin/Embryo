@@ -1,0 +1,15 @@
+[package]
+name = "khitmee-desk-codegen-preview"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+slint = { version = "=1.19.1", features = ["mcp", "unstable-winit-030"] }
+png = "=0.18.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[build-dependencies]
+slint-build = "=1.19.1"
