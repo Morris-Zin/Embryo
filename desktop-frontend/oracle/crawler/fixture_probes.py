@@ -153,6 +153,16 @@ def observe_grid_fixture(oracle, corpus, navigate):
             {"kind": "grid-action", "control_type": "grid-action", "role": "button", "label": "Expand row"},
             lambda: rows.first.locator(".btn-open-row").first.click(),
         )
+        capture_probe(
+            oracle, target, corpus, "shortcut", "press",
+            {"kind": "shortcut", "control_type": "shortcut", "keys": "ctrl+down"},
+            lambda: page.keyboard.press("Control+ArrowDown"),
+        )
+        capture_probe(
+            oracle, target, corpus, "shortcut", "press",
+            {"kind": "shortcut", "control_type": "shortcut", "keys": "ctrl+up"},
+            lambda: page.keyboard.press("Control+ArrowUp"),
+        )
         editor = page.locator(grid + ' [data-fieldname="column_name"] input:visible').first
         capture_probe(
             oracle, target, corpus, "Data", "edit",
