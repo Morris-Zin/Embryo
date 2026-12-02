@@ -8,6 +8,7 @@ and canaries exercise the laws themselves rather than the host machine.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import http.client
 import json
@@ -68,6 +69,90 @@ def _visible_values(route_text: str, title: str, breadcrumb: tuple[str, ...]) ->
 		return (breadcrumb[-2], breadcrumb[-1], f"{title}:total:10", f"{route_text}:visible")
 	return (title, f"{title}:total:10", f"{route_text}:visible")
 
+
+def _fake_settings_direction(direction: str, seed: int, defect: str) -> dict[str, Any]:
+	expected = {
+		"sort_by": "modified" if seed % 2 == 0 else "posting_date",
+		"sort_order": "asc" if seed % 2 else "desc",
+		"filters": [] if seed % 2 == 0 else [["Sales Invoice", "docstatus", "=", 0]],
+		"fields": ["`tabSales Invoice`.`name`", "`tabSales Invoice`.`customer`", "`tabSales Invoice`.`grand_total`"],
+		"page_length": 20 if seed % 2 == 0 else 100,
+	}
+	native_saved = copy.deepcopy(expected)
+	web_saved = copy.deepcopy(expected)
+	native_observed = copy.deepcopy(expected)
+	web_observed = copy.deepcopy(expected)
+	if defect == "settings_lost" and direction == "native_to_web":
+		web_observed.pop("fields")
+	if direction == "native_to_web":
+		evidence = {"native_saved": native_saved, "web_observed": web_observed}
+	else:
+		evidence = {"web_saved": web_saved, "native_observed": native_observed}
+	return {
+		**evidence,
+		"expected": expected,
+		"ui_operations": {"sort": True, "filters": True, "columns": True, "page_length": True},
+	}
+
+
+def _fake_user_settings_probe(seed: int, defect: str) -> dict[str, Any]:
+	return {
+		"schema": 1,
+		"doctype": "Sales Invoice",
+		"route": "/app/sales-invoice",
+		"directions": {
+			direction: _fake_settings_direction(direction, seed, defect)
+			for direction in ("native_to_web", "web_to_native")
+		},
+		"restore": {"restored_exactly": True},
+	}
+
+
+def _fake_a11y_probe(defect: str) -> dict[str, Any]:
+	web_controls = [
+		{
+			"tag": "button", "role": "button", "accessibilityName": "Search or jump to", "visible": True,
+			"geometry": {"x": 300, "y": 8, "width": 180, "height": 28}, "computedStyle": {},
+		},
+		{
+			"tag": "input", "inputType": "text", "accessibilityName": "Customer", "visible": True,
+			"geometry": {"x": 16, "y": 90, "width": 140, "height": 28}, "computedStyle": {},
+		},
+		{
+			"tag": "button", "role": "button", "accessibilityName": "100 rows per page", "visible": True,
+			"geometry": {"x": 44, "y": 720, "width": 42, "height": 26}, "computedStyle": {},
+		},
+	]
+	native_elements = [
+		{
+			"accessibleRole": "Button", "accessibleLabel": "Search or jump to", "accessibleEnabled": True,
+			"size": {"width": 180, "height": 28}, "absolutePosition": {"x": 300, "y": 8}, "computedOpacity": 1,
+		},
+		{
+			"accessibleRole": "TextInput", "accessibleLabel": "Customer", "accessibleValue": "", "accessibleEnabled": True,
+			"size": {"width": 140, "height": 28}, "absolutePosition": {"x": 16, "y": 90}, "computedOpacity": 1,
+		},
+		{
+			"accessibleRole": "Button", "accessibleLabel": "100 rows per page", "accessibleEnabled": True,
+			"size": {"width": 42, "height": 26}, "absolutePosition": {"x": 44, "y": 720}, "computedOpacity": 1,
+		},
+	]
+	if defect == "a11y_unlabeled":
+		native_elements[0]["accessibleLabel"] = ""
+	reachable = ["button|Search or jump to|1", "textinput|Customer|1", "button|100 rows per page|1"]
+	if defect == "a11y_unreachable":
+		reachable = reachable[:-1]
+	return {
+		"schema": 1,
+		"route": "/app/sales-invoice",
+		"web_dom": {"controls": web_controls},
+		"native_tree": {"elements": native_elements},
+		"tab_order": {
+			"method": "slint-tab-focus-transitions",
+			"reachable": reachable,
+			"steps": [{"index": index, "focus_transition": True} for index in range(3)],
+		},
+	}
 
 class FakeDesktopPairWorld:
 	"""Deterministic offline pair world.
@@ -195,6 +280,12 @@ class FakeDesktopPairWorld:
 			"web": {"cpu_percent": 1.4, "memory_bytes": 310 * 1024 * 1024},
 		}
 
+	def user_settings_probe(self, case: dict[str, Any]) -> dict[str, Any]:
+		return _fake_user_settings_probe(int(case.get("seed", 0)), self.defect)
+
+	def a11y_probe(self, case: dict[str, Any]) -> dict[str, Any]:
+		return _fake_a11y_probe(self.defect)
+
 	def navigation_capabilities(self) -> frozenset[str]:
 		if self.defect == "nav_unsupported":
 			return frozenset({"key"})
@@ -271,6 +362,21 @@ class FakeE2EMatrixRedCellWorld(FakeDesktopPairWorld):
 class FakeCrawlerCoverageGapWorld(FakeDesktopPairWorld):
 	def __init__(self) -> None:
 		super().__init__("crawler_gap")
+
+
+class FakeUserSettingsLostWorld(FakeDesktopPairWorld):
+	def __init__(self) -> None:
+		super().__init__("settings_lost")
+
+
+class FakeA11yUnlabeledWorld(FakeDesktopPairWorld):
+	def __init__(self) -> None:
+		super().__init__("a11y_unlabeled")
+
+
+class FakeA11yUnreachableWorld(FakeDesktopPairWorld):
+	def __init__(self) -> None:
+		super().__init__("a11y_unreachable")
 
 
 def _env_file_candidates() -> tuple[Path, ...]:
@@ -637,6 +743,12 @@ class LiveDesktopPairWorld:
 
 	def idle_probe(self, seconds: int = 60) -> dict[str, Any]:
 		return self._fixed_probe("idle", seconds)
+
+	def user_settings_probe(self, case: dict[str, Any]) -> dict[str, Any]:
+		return self._fixed_probe("settings", 60)
+
+	def a11y_probe(self, case: dict[str, Any]) -> dict[str, Any]:
+		return self._fixed_probe("a11y", 60)
 
 	def _fixed_probe(self, mode: str, seconds: int) -> dict[str, Any]:
 		# The launcher creates a new worker for each verdict. Hypothesis confirms failures

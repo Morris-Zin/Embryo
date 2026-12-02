@@ -124,3 +124,25 @@ def nav_sequences(draw: Any) -> tuple[dict[str, str], ...]:
 		{"op": "link", "target": f"/app/{linked_doctype.lower().replace(' ', '-')}", "title": linked_doctype},
 		{"op": "key", "key": key},
 	)
+
+
+def user_settings_cases():
+	"""Small deterministic shared-preferences cases; live probes cache one experiment."""
+
+	return st.sampled_from(
+		(
+			{"doctype": "Sales Invoice", "route": "/app/sales-invoice", "seed": 0},
+			{"doctype": "Sales Invoice", "route": "/app/sales-invoice", "seed": 1},
+		)
+	)
+
+
+def a11y_cases():
+	"""Routes whose native interactive trees must expose keyboard-reachable semantics."""
+
+	return st.sampled_from(
+		(
+			{"route": "/app/sales-invoice", "seed": 0},
+			{"route": "/app/sales-invoice", "seed": 1},
+		)
+	)
