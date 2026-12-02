@@ -17,7 +17,7 @@ LABELS = {
     "list view", "load more", "menu", "more", "next", "next page", "previous",
     "previous page", "refresh", "report view", "reset filters", "select fields", "month",
     "show filters", "sort", "sort by", "today", "toggle dropdown", "view", "view list", "week",
-    "add row", "reload",
+    "reload",
 }
 SHORTCUTS = {
     "escape": "Escape", "ctrl+k": "Control+k", "ctrl+g": "Control+g",
