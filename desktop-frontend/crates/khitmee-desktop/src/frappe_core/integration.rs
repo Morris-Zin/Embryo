@@ -2040,7 +2040,9 @@ fn adjacent_document_name(
         .document_list(doctype, &[], &[], 0, 100, &order_by)
         .ok()?;
     let keys = payload.get("keys")?.as_array()?;
-    let name_pos = keys.iter().position(|key| key.as_str() == Some("name"))?;
+    let name_pos = keys.iter().position(|key| {
+        key.as_str().is_some_and(|key| normalized_report_key(key) == "name")
+    })?;
     let names = payload
         .get("values")?
         .as_array()?

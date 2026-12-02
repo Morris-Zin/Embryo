@@ -1460,6 +1460,7 @@ fn main() -> Result<(), slint::PlatformError> {
     app.on_frappe_primary_action({
         let app = app.as_weak();
         let state = state.clone();
+        let desk = desk.clone();
         move || {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
@@ -1512,13 +1513,18 @@ fn main() -> Result<(), slint::PlatformError> {
                     state.frappe_current_document_payload = None;
                     if let Some(name) = assigned_name {
                         if state.frappe_current_document.is_empty() {
-                            state.frappe_current_document = name;
+                            let mut desk = desk.borrow_mut();
+                            navigate_route(&app, &mut state, &mut desk, Route::Form {
+                                doctype: doctype.clone(),
+                                name,
+                            });
                         }
                     }
                     let document_name = state.frappe_current_document.clone();
                     app.set_status_text(if is_submit { "Document submitted" } else { "Document saved" }.into());
                     refresh_frappe_form(&app, &mut state, &document_name);
                     refresh_frappe_list(&app, &mut state);
+                    app.invoke_focus_desk_shortcuts();
                 }
                 Err(error) => {
                     app.set_status_text(format!("Frappe document save failed: {error}").into());

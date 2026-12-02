@@ -485,7 +485,11 @@ export component AppWindow inherits Window {
             }
             if !event.modifiers.control || event.modifiers.alt || event.modifiers.meta { return reject; }
             if event.modifiers.shift {
-                if event.text == "r" || event.text == "R" { root.workspace-refresh-clicked(); return accept; }
+                if event.text == "r" || event.text == "R" {
+                    self.focus();
+                    root.workspace-refresh-clicked();
+                    return accept;
+                }
                 return reject;
             }
             if event.text == "k" || event.text == "K" {
@@ -506,6 +510,7 @@ export component AppWindow inherits Window {
                 if event.text == Key.UpArrow { root.frappe-previous-document(); return accept; }
                 if event.text == Key.DownArrow { root.frappe-next-document(); return accept; }
                 if root.frappe-primary-action-text == "Save" && (event.text == "s" || event.text == "S") {
+                    self.focus();
                     root.frappe-primary-action();
                     return accept;
                 }
