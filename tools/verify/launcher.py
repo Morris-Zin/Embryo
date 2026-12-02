@@ -59,8 +59,7 @@ class _WorkerInventory:
 	required_ids: tuple[str, ...] = ()
 	law_ids: tuple[str, ...] = ()
 	errors: tuple[str, ...] = ()
-	# Set only by _read_inventory: the worker wrote a well-formed required_ids list
-	# (possibly empty). Absent or malformed inventories read as invalid.
+	# Set only by _read_inventory after validating the worker's complete record.
 	valid: bool = False
 
 
@@ -89,26 +88,24 @@ def _write_inventory(out_path: Path, inventory: _WorkerInventory) -> None:
 	_write_text(_inventory_path(out_path), json.dumps(payload, sort_keys=True, separators=(",", ":")))
 
 
-def _string_tuple(value: Any) -> tuple[str, ...]:
-	if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-		return ()
-	return tuple(value)
-
-
 def _read_inventory(out_path: Path) -> _WorkerInventory:
 	try:
 		payload = json.loads(_inventory_path(out_path).read_text(encoding="utf-8"))
-	except (OSError, json.JSONDecodeError):
+	except (OSError, UnicodeError, json.JSONDecodeError):
 		return _WorkerInventory()
-	if not isinstance(payload, dict):
+	if not isinstance(payload, dict) or set(payload) != {"required_ids", "law_ids", "errors"}:
 		return _WorkerInventory()
-	declared = payload.get("required_ids")
-	return _WorkerInventory(
-		valid=isinstance(declared, list) and all(isinstance(item, str) and item for item in declared),
-		required_ids=_string_tuple(payload.get("required_ids")),
-		law_ids=_string_tuple(payload.get("law_ids")),
-		errors=_string_tuple(payload.get("errors")),
+	for items in payload.values():
+		if not isinstance(items, list) or any(not isinstance(item, str) or not item for item in items):
+			return _WorkerInventory()
+	required = payload["required_ids"]
+	law_ids = payload["law_ids"]
+	valid = (
+		len(set(required)) == len(required)
+		and len(set(law_ids)) == len(law_ids)
+		and set(required) <= set(law_ids)
 	)
+	return _WorkerInventory(tuple(required), tuple(law_ids), tuple(payload["errors"]), valid)
 
 
 def _read_verdict(path: Path) -> RunVerdict | None:
@@ -512,9 +509,7 @@ def _run_base_judge(
 			# Registration failures can have synthetic worker error ids. A successful
 			# worker, in contrast, must account for the same ids in both records.
 			error = _worker_completion_error(verdict, tier)
-			if error is None and verdict.verdict is Verdict.PASS and (
-				not inventory.valid or declared != reported or not declared <= set(inventory.law_ids) or inventory.errors
-			):
+			if error is None and verdict.verdict is Verdict.PASS and (not inventory.valid or declared != reported or inventory.errors):
 				error = "base worker inventory disagrees with completion evidence"
 			if error is not None:
 				required_ids = tuple(sorted(set(required_ids) | {"__judge__"}))
@@ -593,6 +588,8 @@ def _run_candidate_pack(
 			return _fill_worker_death(required_ids, tuple(results), _worker_detail("candidate judge", outcome))
 		results = tuple(verdict.results)
 		completion_error = _worker_completion_error(verdict, tier)
+		if completion_error is None and verdict.verdict is Verdict.PASS and inventory.errors:
+			completion_error = "candidate worker inventory reports errors: " + ", ".join(inventory.errors)
 		if completion_error is not None:
 			error = LawResult(law_id=worker_id, outcome=Outcome.ERROR, detail=completion_error)
 			return _with_evidence_all((*results, error))

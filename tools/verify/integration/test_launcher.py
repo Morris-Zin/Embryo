@@ -622,7 +622,7 @@ class BaseWorkerEvidenceTests(unittest.TestCase):
 
 
 class CandidateWorkerOutputTests(unittest.TestCase):
-	def run_candidate(self, *, returncode, inventory, verdict_ids=(), rows=(), kernel_errors=()):
+	def run_candidate(self, *, returncode, inventory, verdict_ids=(), rows=(), kernel_errors=(), inventory_errors=()):
 		from unittest.mock import patch
 
 		from verify import launcher
@@ -631,7 +631,7 @@ class CandidateWorkerOutputTests(unittest.TestCase):
 		def transport(arguments, timeout_s):
 			path = Path(arguments[arguments.index("--out") + 1])
 			if inventory is not None:
-				launcher._write_inventory(path, launcher._WorkerInventory(tuple(inventory), tuple(inventory)))
+				launcher._write_inventory(path, launcher._WorkerInventory(tuple(inventory), tuple(inventory), inventory_errors))
 			verdict = launcher.aggregate(verdict_ids, rows, tier=Tier.EDIT, kernel_errors=kernel_errors)
 			launcher._write_text(path, launcher.verdict_to_json(verdict))
 			return launcher._ProcessOutcome(returncode, False, "", "")
@@ -666,6 +666,11 @@ class CandidateWorkerOutputTests(unittest.TestCase):
 		(result,) = self.run_candidate(returncode=0, inventory=[], kernel_errors=("canary did not complete",))
 		self.assertEqual(result.outcome, Outcome.ERROR)
 		self.assertIn("canary did not complete", result.detail)
+
+	def test_registration_error_cannot_become_an_empty_success(self):
+		(result,) = self.run_candidate(returncode=0, inventory=[], inventory_errors=("pack setup failed",))
+		self.assertEqual(result.outcome, Outcome.ERROR)
+		self.assertIn("pack setup failed", result.detail)
 
 
 if __name__ == "__main__":
