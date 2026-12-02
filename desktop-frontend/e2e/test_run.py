@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
+from bench import Credentials
 from drivers import ActionError, SetupError
 from drivers import canonical_route
 from drivers.native import NativeDriver, launch_environment
@@ -242,6 +243,18 @@ class RunnerTests(unittest.TestCase):
                          "native", self.directory, {}, timeout=0)
         self.assertEqual(result["status"], "BLOCKED")
         self.assertIn("Native executable not found", result["steps"][0]["actual"])
+        self.assertEqual(result["steps"][1]["status"], "SKIP")
+
+    def test_unlaunchable_native_executable_blocks_setup_not_behavior(self):
+        executable = self.directory / "unlaunchable.exe"
+        executable.write_bytes(b"not a Windows executable")
+        native = NativeDriver(Credentials("http://bench.invalid", "user", "password"), executable, CONTEXT)
+        with patch("drivers.native.subprocess.Popen", side_effect=OSError("bad executable image")):
+            result = execute(native, None, self.scenarios["sidebar_switch"], CONTEXT,
+                             "native", self.directory, {}, timeout=0)
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertEqual(result["steps"][0]["error_type"], "SetupError")
+        self.assertIn("bad executable image", result["steps"][0]["actual"])
         self.assertEqual(result["steps"][1]["status"], "SKIP")
 
     def test_server_assertion_uses_readback_and_cleanup_runs_on_failure(self):
