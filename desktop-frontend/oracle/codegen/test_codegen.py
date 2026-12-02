@@ -1,0 +1,92 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from generate import (
+    ADJUSTMENTS,
+    CHROME,
+    FIELDS,
+    GENERATED,
+    component_name,
+    generate,
+    shadow,
+    sources,
+)
+from preview import preview_source
+from score import composite_surface, coordinate_search
+from spec import HERE, STATES, THEMES, color, geometry, pixels, radius, read_json
+
+
+class NormalizationTests(unittest.TestCase):
+    def test_lengths_colors_and_geometry(self):
+        self.assertEqual(pixels("12.1875px"), 12.19)
+        self.assertEqual(pixels("-0.001px"), 0)
+        self.assertIsNone(pixels("normal"))
+        self.assertEqual(geometry({"y": 0, "x": 5.123, "height": 29.8125, "width": 99.25}),
+                         [5.12, 0, 99.25, 29.81])
+        self.assertEqual(radius("50% 2px", 40, 80), [20, 2])
+        self.assertEqual(color("rgb(3, 16, 255)"), "#0310ff")
+        self.assertEqual(color("rgba(255, 128, 0, 0.5)"), "#ff800080")
+        self.assertEqual(color("transparent"), "#00000000")
+        with self.assertRaises(ValueError):
+            pixels("NaNpx")
+        with self.assertRaises(ValueError):
+            pixels("2rem")
+
+    def test_shadow_and_ancestor_alpha_are_preserved(self):
+        self.assertEqual(shadow("rgba(0, 0, 0, 0.5) 0px 2px 4px 1px"), ("#00000080", 0, 2, 4, 1))
+        self.assertEqual(shadow("rgba(0, 0, 0, 0.5) 0px 2px 4px 1px inset"), ("#00000000", 0, 0, 0, 0))
+        self.assertEqual(composite_surface(["#ff000080", "#000000"], "#ffffff"), [128, 0, 0])
+
+
+class GenerationTests(unittest.TestCase):
+    def test_inventory_includes_every_theme_and_preview_component(self):
+        source = preview_source()
+        for theme in THEMES:
+            spec = read_json(HERE / "specs" / f"{theme}.json")
+            self.assertEqual(set(spec["components"]), {*FIELDS, *CHROME})
+            for name, states in spec["components"].items():
+                self.assertIn(component_name(name) + " {", source)
+                self.assertLessEqual(set(states), set(STATES))
+                for sample in states.values():
+                    self.assertNotIn("preview", sample)
+                    self.assertNotIn("screenshot", sample)
+                    self.assertGreater(sample["box"]["rect"][2], 0)
+
+    def test_generation_reproducible_and_matches_checked_in_golden(self):
+        tuning = HERE / "tuning.json"
+        with tempfile.TemporaryDirectory() as temp:
+            scratch = Path(temp)
+            generate(HERE / "specs", scratch, tuning if tuning.exists() else None)
+            for filename in ("desk_controls.slint", "desk_chrome.slint", "desk_tokens.slint"):
+                self.assertEqual((scratch / filename).read_bytes(), (GENERATED / filename).read_bytes(), filename)
+
+    def test_generation_is_independent_of_input_key_order(self):
+        specs = {theme: read_json(HERE / "specs" / f"{theme}.json") for theme in THEMES}
+        reversed_specs = {
+            theme: {**spec, "components": dict(reversed(list(spec["components"].items())))}
+            for theme, spec in specs.items()
+        }
+        self.assertEqual(sources(specs), sources(reversed_specs))
+        with self.assertRaisesRegex(ValueError, "outside bounds"):
+            sources(specs, {"light": {"data/default": {"left": 3}}})
+
+
+class SearchTests(unittest.TestCase):
+    def test_search_preserves_best_score_and_bounds(self):
+        visits = []
+
+        def measure(values):
+            visits.append(values)
+            error = abs(2 - values["left"]) + abs(-1 - values["top"]) + abs(4 - values["radius"])
+            return {"meanSsim": 1 - error / 100, "meanAbsoluteChannelDelta": error}
+
+        start = dict.fromkeys(ADJUSTMENTS, 0)
+        best, result = coordinate_search(measure, start, 3)
+        self.assertEqual(best, {**start, "left": 2, "top": -1, "radius": 2})
+        self.assertGreater(result["meanSsim"], measure(start)["meanSsim"])
+        self.assertTrue(all(abs(candidate[key]) <= bound for candidate in visits for key, bound in ADJUSTMENTS.items()))
+
+
+if __name__ == "__main__":
+    unittest.main()
