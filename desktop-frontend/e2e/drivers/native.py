@@ -330,7 +330,7 @@ class NativeDriver:
         if operation == "add":
             self.click(self.form_control(re.escape(label) + " Add Row", "Button"))
         elif operation == "inline":
-            field_label = {"conversion_factor": "Conversion Factor"}[field]
+            field_label = {"conversion_factor": "Conversion Factor", "barcode": "Barcode"}[field]
             name = re.escape(f"{field_label} row {row}")
             self.click(self.form_control("Edit " + name, "Button"))
             self.input(name, value, body=True)
@@ -341,7 +341,8 @@ class NativeDriver:
                 self.click(self.find("Move Up", "Button"))
             elif operation == "delete":
                 self.click(self.find("Delete Row", "Button"))
-                return
+                if not self.control_shown("Done"):
+                    return
             elif operation != "open":
                 raise ActionError(f"Unknown grid operation {operation}")
             self.click(self.find("Done", "Button"))

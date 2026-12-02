@@ -708,6 +708,7 @@ export component FrappeFormView inherits Rectangle {
             for cell in root.child-cells: Rectangle {
                 x: cell.x + Theme.spacing-2; y: cell.y - root.content-top; width: cell.width - Theme.spacing-4; height: 44px;
                 property <bool> editing: false;
+                property <bool> changed-value: false;
                 property <string> display-text: cell.text;
                 Text {
                     visible: !parent.editing;
@@ -731,10 +732,24 @@ export component FrappeFormView inherits Rectangle {
                     read-only: root.busy;
                     edited(value) => {
                         parent.display-text = value;
-                        root.grid-edit(cell.table-key, cell.row-index, cell.field-key, value);
+                        parent.changed-value = true;
                     }
-                    accepted(_) => { parent.editing = false; }
-                    changed has-focus => { if !self.has-focus { parent.editing = false; } }
+                    accepted(value) => {
+                        if parent.changed-value {
+                            parent.changed-value = false;
+                            root.grid-edit(cell.table-key, cell.row-index, cell.field-key, value);
+                        }
+                        parent.editing = false;
+                    }
+                    changed has-focus => {
+                        if !self.has-focus && parent.editing {
+                            parent.editing = false;
+                            if parent.changed-value {
+                                parent.changed-value = false;
+                                root.grid-edit(cell.table-key, cell.row-index, cell.field-key, self.text);
+                            }
+                        }
+                    }
                 }
             }
             for row in root.child-rows: IconButton {

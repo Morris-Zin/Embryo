@@ -43,15 +43,15 @@ impl ConfirmActionKind {
     pub fn dialog_copy(self, doctype: &str, docname: &str) -> (String, String, String, bool) {
         match self {
             Self::Delete => (
-                format!("Delete {doctype}"),
-                format!("Permanently delete {doctype} {docname}? This action cannot be undone."),
+                "Confirm".to_owned(),
+                format!("Permanently delete {docname}?"),
                 "Delete".to_owned(),
                 true,
             ),
             Self::Cancel => (
-                format!("Cancel {doctype}"),
-                format!("Permanently cancel {doctype} {docname}?"),
-                "Cancel Doc".to_owned(),
+                "Confirm".to_owned(),
+                format!("Permanently Cancel {docname}?"),
+                "Yes".to_owned(),
                 true,
             ),
             Self::Submit => (

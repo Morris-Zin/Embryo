@@ -2602,7 +2602,20 @@ pub fn bind_full_desk_callbacks(
             let doctype = active_frappe_doctype(&state_ref).to_owned();
             let docname = state_ref.frappe_current_document.clone();
             match action.as_str() {
-                "Delete" => desk_ref.write.request_confirm(ConfirmActionKind::Delete, &doctype, &docname),
+                "Delete" => {
+                    desk_ref.write.request_confirm(ConfirmActionKind::Delete, &doctype, &docname);
+                    let title = state_ref.frappe_metadata.get(&doctype)
+                        .and_then(|payload| frappe_root_meta(payload, &doctype))
+                        .and_then(|meta| {
+                            let field = meta["title_field"].as_str()?;
+                            state_ref.frappe_current_document_payload.as_ref()?[field]
+                                .as_str().filter(|title| !title.is_empty())
+                        });
+                    if let Some(title) = title {
+                        desk_ref.write.state.confirm_dialog.message =
+                            format!("Permanently delete {title} ({docname})?");
+                    }
+                }
                 "Cancel" => desk_ref.write.request_confirm(ConfirmActionKind::Cancel, &doctype, &docname),
                 "Amend" => desk_writes::amend_form(&app, &state_ref, &desk_ref),
                 "Duplicate" => {
@@ -3083,13 +3096,10 @@ pub fn bind_full_desk_callbacks(
         move |value| {
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
+            let target = desk_ref.write.state.link_popup.target_doctype.clone();
             if let Some((key, chosen)) = desk_ref.write.select_link_option(value.as_str()) {
                 if !desk_ref.write.state.quick_entry.open {
-                    let mut state_ref = state.borrow_mut();
-                    if edit_frappe_form_field(&app, &mut state_ref, &key, "Link", &chosen) {
-                        let document_name = state_ref.frappe_current_document.clone();
-                        refresh_frappe_form(&app, &mut state_ref, &document_name);
-                    }
+                    desk_writes::choose_form_link(&app, &state.borrow(), &desk_ref, key, target, chosen);
                 }
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);

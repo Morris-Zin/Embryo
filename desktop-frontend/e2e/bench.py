@@ -135,6 +135,9 @@ class Bench:
         kind = check["kind"]
         if kind == "field":
             return self.get("Item", name).get(check["field"])
+        if kind == "grid_values":
+            rows = self.get("Item", name).get(check["table"], [])
+            return [row.get(check["field"]) for row in rows]
         if kind == "description":
             return plain_text(self.get("Item", name).get("description"))
         if kind == "tag":
@@ -196,7 +199,7 @@ class Bench:
                     self.delete("Tag", tag)
 
     @contextmanager
-    def fixture(self, name, description, comment):
+    def fixture(self, name, description, comment, stock=False):
         if not re.fullmatch(r"E2E-[a-f0-9]{12}", name):
             raise ValueError("Expected a unique E2E Item code")
         existing = self.rows("Item", [["name", "=", name]], limit=1)
@@ -212,7 +215,7 @@ class Bench:
             item = self.request("POST", self.resource("Item"), data={
                 "item_code": name, "item_name": name, "description": description,
                 **self.item_defaults,
-                "is_stock_item": 0,
+                "is_stock_item": int(stock),
             })["data"]
             if item["name"] != name:
                 if item["item_name"] == name:

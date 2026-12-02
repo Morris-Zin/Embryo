@@ -14,7 +14,7 @@
     "click_control Close Email",
     "click_action Delete",
     "control_shown Confirm",
-    "click_control No",
+    "click_control Cancel",
     "click_action Duplicate",
     "feedback_shown Not Saved",
     "open_route /app/item/{document}",

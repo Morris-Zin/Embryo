@@ -625,6 +625,41 @@ impl ErpClient {
         Ok(parse_link_search_results(&response))
     }
 
+    pub fn validate_link_and_fetch(
+        &self,
+        doctype: &str,
+        name: &str,
+        reference: &str,
+        fields: &[&str],
+    ) -> WriteResult<Value> {
+        let payload = self.post_method("frappe.client.validate_link_and_fetch", &json!({
+            "doctype": doctype,
+            "docname": name,
+            "reference_doctype": reference,
+            "fields_to_fetch": fields,
+        }))?;
+        Ok(payload.get("message").cloned().unwrap_or_default())
+    }
+
+    pub fn process_transaction_item(
+        &self,
+        doc: &Value,
+        parentfield: &str,
+        index: usize,
+    ) -> WriteResult<Option<Value>> {
+        let args = json!({
+            "item_idx": index,
+            "reset_item_details": true,
+            "parentfield": parentfield,
+        }).to_string();
+        let payload = self.post_form_method("run_doc_method", &[
+            ("method", "process_item_selection"),
+            ("docs", &doc.to_string()),
+            ("args", &args),
+        ])?;
+        Ok(payload["docs"].as_array().and_then(|docs| docs.first()).cloned())
+    }
+
     pub fn delete_document(&self, doctype: &str, name: &str) -> WriteResult<Value> {
         self.post_method(
             "frappe.client.delete",
