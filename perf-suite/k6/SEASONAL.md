@@ -95,7 +95,7 @@ Every HTTP helper emits a unique `X-K6-Request-Id` plus `X-K6-Endpoint-Class`. T
 - `PERF_USER` / `PERF_PASSWORD` (or `FRAPPE_USER` / `FRAPPE_PASSWORD`) authenticate the cashier actor.
 - `SEASONAL_MANAGER_<ROLE>_USER` and `SEASONAL_MANAGER_<ROLE>_PASSWORD` are required for `WAREHOUSE`, `MONTHLY`, `DETAIL` and `EXPORT` whenever managers are enabled. The cashier and these four manager actors must be exact distinct non-`Administrator` users; the run fails during setup rather than silently falling back to a shared login.
 - `REPORT_TO_DATE` / `REPORT_FROM_DATE` define the explicit year-to-date summary/detail window. `EXPORT_FROM_DATE` / `REPORT_TO_DATE` define the explicit rolling full-year export window; it must span at least 365 inclusive dates.
-- `SEASONAL_SEED` fixes basket generation; `RUN_ID` fixes the artifact prefix.
+- For paired comparisons, set the same `SEASONAL_SEED` in both arms to reproduce voucher baskets, hot-stock items and item searches from the same fixture and plan. Use distinct `RUN_ID` values for artifact prefixes and client voucher identities. With no explicit seed, item selection varies by run. The public plan records the effective `workload_seed`.
 - `SEASONAL_PURCHASE_RECOVERY_POLLS` / `SEASONAL_PURCHASE_RECOVERY_POLL_INTERVAL_MS` bound purchase recovery reads (default 3 polls at 350 ms). Recovery never issues another purchase create.
 - `SEASONAL_REGULAR_VOUCHERS_PER_MINUTE` scales the regular voucher stream while preserving the approved mix and the 1.25x margin ratio. The default is 88; setting 100 makes baseline 100/min and margin 125/min.
 - `SEASONAL_EXPORT_ENQUEUE_METHOD` and `SEASONAL_EXPORT_DOWNLOAD_METHOD` select the real full-year export API. There is no fallback fabrication if it is absent.

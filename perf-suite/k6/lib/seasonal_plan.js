@@ -726,9 +726,12 @@ export function makeClientVoucherId(settings, work) {
 
 export function buildSeasonalPlan(env, context) {
   const settings = seasonalSettings(env);
+  const explicitSeed = settings.seed;
   if (!settings.seed) {
     settings.seed = String((context.raw && context.raw.seed_id) || 'seedless-manifest');
   }
+  // Keep the default workload tied to the run, but let paired arms share their inputs.
+  settings.workloadSeed = explicitSeed || `${settings.runId}:${settings.seed}`;
   const manifestErrors = validateSeasonalManifest(context);
   if (manifestErrors.length) {
     throw new Error(`Seasonal benchmark seed manifest is insufficient: ${manifestErrors.join('; ')}`);
@@ -772,6 +775,7 @@ export function publicPlanConfig(plan) {
     profile: plan.settings.profile,
     run_id: plan.settings.runId,
     seed: plan.settings.seed,
+    workload_seed: plan.settings.workloadSeed,
     run_prefix: plan.runPrefix,
     managers_enabled: plan.settings.enableManagers,
     export_enabled: plan.settings.enableExport,

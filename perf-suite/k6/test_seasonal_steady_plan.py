@@ -79,3 +79,85 @@ console.log(JSON.stringify([schedule(100, 88), schedule(125, 110), wrongRateReje
         self.assertEqual((margin["total"], margin["regularIterations"], margin["contentionIterations"]), (7500, 6600, 75))
         self.assertEqual([baseline["counts"][key] for key in ("sale_small", "sale_medium", "sale_large")], [3600, 960, 240])
         self.assertEqual([margin["counts"][key] for key in ("sale_small", "sale_medium", "sale_large")], [4500, 1200, 300])
+
+    def test_explicit_seed_matches_workload_across_run_ids(self):
+        node = shutil.which("node") or shutil.which("node.exe")
+        if not node:
+            self.skipTest("node is unavailable")
+        module = (ROOT / "lib/seasonal_plan.js").as_uri()
+        runtime = (ROOT / "lib/seasonal_runtime.js").read_text(encoding="utf-8")
+        functions = []
+        for declaration in (
+            "export function buildSeasonalWorkPayload(",
+            "export async function performContentionBurst(",
+            "export function performSeasonalSearch(",
+        ):
+            start = runtime.index(declaration)
+            end = runtime.index("\n}\n", start) + 2
+            functions.append(runtime[start:end])
+        script = f"""
+import {{ buildSeasonalPlan, publicPlanConfig, basketHash, deterministicLines, stableHash32,
+          contentionSaleSequence, contentionTransferSequence, makeClientVoucherId }} from {json.dumps(module)};
+const manifestContext = {json.dumps(self.context())};
+""" + "\n".join(functions) + """
+const choose = (values, index) => values[index % values.length];
+const isBackgroundSaleWork = () => false;
+const endpointFor = (type) => type;
+const tagCashierActor = (built) => built;
+const emitVoucherStart = () => {};
+const sleepForSimulatedRtt = () => {};
+const responseDurationMs = () => 0;
+const resolveVoucherAttempts = () => {};
+const logSeasonalEvent = () => {};
+const managerTags = () => ({});
+const searchDuration = {add() {}}, searchServerDuration = searchDuration;
+const messageBody = () => ({items: [{}]});
+const responseOk = () => true;
+const postMethodRequest = (_, url, body) => ({method: 'POST', url, body});
+const burstPayloads = [], searchQueries = [];
+const http = {asyncRequest: async (_, _url, body) => {
+  burstPayloads.push(body);
+  return {status: 200};
+}};
+const getMethod = (_, query) => searchQueries.push(query);
+
+async function simulate(runId, seed) {
+  const plan = buildSeasonalPlan({ RUN_ID: runId, SEASONAL_SEED: seed,
+    SEASONAL_PROFILE: 'smoke', SEASONAL_ENABLE_MANAGERS: '0',
+    PERF_USER: 'cashier@test.invalid', PERF_PASSWORD: 'fixture' }, manifestContext);
+  const segment = plan.segments[0];
+  const sale = buildSeasonalWorkPayload(plan, segment.template.find(entry => entry.mixKey === 'sale_small'));
+  burstPayloads.length = 0;
+  searchQueries.length = 0;
+  await performContentionBurst({}, plan, {minute: 1, sequence: 0, segment: segment.name});
+  for (let index = 0; index < 6; index++) performSeasonalSearch({}, plan, segment, index);
+  const config = publicPlanConfig(plan);
+  return {
+    schedule: config.phases,
+    workloadSeed: config.workload_seed,
+    baskets: [sale.lines, ...burstPayloads.map(body => body.items)],
+    searchQueries: [...searchQueries],
+    clientIds: [sale.clientVoucherId, ...burstPayloads.map(body => body.client_voucher_id)],
+  };
+}
+console.log(JSON.stringify([
+  await simulate('baseline-A', 'matched-pair-1'), await simulate('candidate-B', 'matched-pair-1'),
+  await simulate('candidate-B', 'matched-pair-2'),
+  await simulate('baseline-A', ''), await simulate('candidate-B', ''),
+]));
+"""
+        result = subprocess.run([node, "--input-type=module", "-"], input=script, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        baseline, candidate, alternate, unseeded_a, unseeded_b = json.loads(result.stdout)
+        for field in ("schedule", "baskets", "searchQueries"):
+            self.assertEqual(baseline[field], candidate[field], field)
+        self.assertEqual(baseline["workloadSeed"], "matched-pair-1")
+        self.assertEqual(candidate["workloadSeed"], baseline["workloadSeed"])
+        self.assertEqual(len(set(baseline["clientIds"])), 8)
+        self.assertEqual(len(set(candidate["clientIds"])), 8)
+        self.assertTrue(set(baseline["clientIds"]).isdisjoint(candidate["clientIds"]))
+        self.assertNotEqual(candidate["baskets"], alternate["baskets"])
+        self.assertNotEqual(candidate["searchQueries"], alternate["searchQueries"])
+        self.assertEqual(unseeded_a["workloadSeed"], "baseline-A:offline-test")
+        self.assertNotEqual(unseeded_a["baskets"], unseeded_b["baskets"])
+        self.assertNotEqual(unseeded_a["searchQueries"], unseeded_b["searchQueries"])

@@ -249,8 +249,7 @@ export function buildSeasonalWorkPayload(plan, work, overrides = {}) {
   const isPurchase = effective.type === 'purchase_receipt' || effective.type === 'purchase_invoice';
   const pairScope = isPurchase ? 'purchase_pair' : effective.mixKey;
   const basketSeed = [
-    settings.runId,
-    settings.seed,
+    settings.workloadSeed,
     effective.segment,
     pairScope,
     effective.minute,
@@ -1538,7 +1537,7 @@ export async function performContentionBurst(session, plan, work) {
     manifestContext,
     sourceWarehouse,
     1,
-    `${settings.runId}:${settings.seed}:${work.segment}:contention-hot:${work.minute}`,
+    `${settings.workloadSeed}:${work.segment}:contention-hot:${work.minute}`,
     { distribution: true, includeRates: false }
   );
   const hotItem = probeLines[0].item_code;
@@ -2041,7 +2040,7 @@ export function performExportCycle(session, plan, phase) {
 export function performSeasonalSearch(session, plan, phase, arrivalIndex) {
   const warehouses = plan.warehouses.all;
   const warehouse = choose(warehouses, arrivalIndex);
-  const seedKey = `${plan.settings.runId}:${plan.settings.seed}:search:${phase.name}:${arrivalIndex}`;
+  const seedKey = `${plan.settings.workloadSeed}:search:${phase.name}:${arrivalIndex}`;
   const lines = deterministicLines(manifestContext, warehouse, 1, seedKey, {
     distribution: plan.warehouses.distribution.includes(warehouse),
     includeRates: false,
