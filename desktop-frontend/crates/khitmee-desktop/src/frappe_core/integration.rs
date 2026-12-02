@@ -3,7 +3,7 @@
 
 use crate::frappe_core::{
     active_frappe_doctype, live_erp_client, refresh_frappe_form, refresh_frappe_tree,
-    prepare_frappe_browser, slint_model, PilotState,
+    prepare_frappe_browser, show_form_pick_document_empty_state, slint_model, PilotState,
 };
 use crate::frappe_report::export::ExportFormat;
 use crate::frappe_report::ReportController;
@@ -87,6 +87,7 @@ pub(crate) fn configured_document_override() -> Option<String> {
     env::var("KHITMEE_FRAPPE_DOCUMENT")
         .ok()
         .or_else(|| env::var("KHITMEE_FRAPPE_DOC").ok())
+        .or_else(|| env::var("KHITMEE_DOCUMENT_NAME").ok())
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
 }
@@ -125,8 +126,11 @@ fn normalized_report_key(key: &str) -> String {
         .to_owned()
 }
 
-pub(crate) fn latest_submitted_document(client: &ErpClient, doctype: &str) -> Option<String> {
-    let filters = serde_json::json!([[doctype, "docstatus", "=", 1]]);
+fn latest_document_matching(
+    client: &ErpClient,
+    doctype: &str,
+    filters: serde_json::Value,
+) -> Option<String> {
     let fieldnames = vec!["modified".to_owned()];
     let payload = client
         .document_list_raw(doctype, &fieldnames, filters, 0, 1, "modified desc")
@@ -147,6 +151,23 @@ pub(crate) fn latest_submitted_document(client: &ErpClient, doctype: &str) -> Op
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_owned)
+}
+
+pub(crate) fn latest_submitted_document(client: &ErpClient, doctype: &str) -> Option<String> {
+    latest_document_matching(
+        client,
+        doctype,
+        serde_json::json!([[doctype, "docstatus", "=", 1]]),
+    )
+}
+
+pub(crate) fn latest_document(client: &ErpClient, doctype: &str) -> Option<String> {
+    latest_submitted_document(client, doctype)
+        .or_else(|| latest_document_matching(client, doctype, serde_json::json!([])))
+}
+
+pub(crate) fn form_document_fallback(client: &ErpClient, doctype: &str) -> Option<String> {
+    configured_document_override().or_else(|| latest_document(client, doctype))
 }
 
 pub(crate) fn route_doctype(route: &Route) -> Option<&str> {
@@ -380,9 +401,20 @@ fn restore_route_context(
         Route::List { .. } | Route::Tree { .. } => {
             refresh_frappe_list(app, state);
         }
-        Route::Form { name, .. } => {
-            if !name.is_empty() {
-                refresh_frappe_form(app, state, name);
+        Route::Form { doctype, name } => {
+            let resolved_name = if !name.trim().is_empty() {
+                Some(name.clone())
+            } else {
+                active_client(state, desk)
+                    .and_then(|client| form_document_fallback(&client, doctype))
+            };
+            if let Some(document_name) = resolved_name {
+                state.frappe_current_document = document_name.clone();
+                desk.active_document = document_name.clone();
+                refresh_frappe_form(app, state, &document_name);
+            } else {
+                desk.active_document.clear();
+                show_form_pick_document_empty_state(app, state, doctype);
             }
         }
         Route::NewForm { doctype } => {
@@ -1499,6 +1531,23 @@ pub fn resolve_initial_screen_and_bootstrap(
         desk_ref.views.active_doctype = chosen;
     }
     match screen {
+        6 => {
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            let client = active_client(&mut state_ref, &desk_ref);
+            let docname = configured_document_override()
+                .or_else(|| {
+                    let current = state_ref.frappe_current_document.trim().to_owned();
+                    (!current.is_empty()).then_some(current)
+                })
+                .or_else(|| {
+                    client
+                        .as_ref()
+                        .and_then(|client| latest_document(client, &doctype))
+                })
+                .unwrap_or_default();
+            state_ref.frappe_current_document = docname.clone();
+            desk_ref.active_document = docname;
+        }
         9 => {}
         10 => {
             let report_name = env::var("KHITMEE_REPORT_NAME")

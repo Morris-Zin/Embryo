@@ -1950,3 +1950,41 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
     app.set_frappe_child_rows(slint_model(child_rows));
 }
 
+
+pub(crate) fn show_form_pick_document_empty_state(
+    app: &AppWindow,
+    state: &mut PilotState,
+    doctype: &str,
+) {
+    state.frappe_current_document.clear();
+    state.frappe_current_document_payload = None;
+    state.frappe_form_dirty = false;
+    app.set_frappe_document_title(format!("Pick a {doctype}").into());
+    app.set_frappe_document_name("".into());
+    app.set_frappe_status_text("".into());
+    app.set_frappe_banner_text("Open a document from the list, or create a new one.".into());
+    app.set_frappe_show_submit_banner(false);
+    app.set_frappe_show_primary_action(false);
+    app.set_frappe_show_form_sidebar(true);
+    app.set_frappe_modified_text("".into());
+    app.set_frappe_created_text("".into());
+    app.set_frappe_content_height(640.0);
+    app.set_frappe_activity_y(140.0);
+    app.set_status_text(format!("Choose a {doctype} document").into());
+    app.set_frappe_form_tabs(slint_model(Vec::<FrappeFormTab>::new()));
+    app.set_frappe_dashboard_groups(slint_model(Vec::<FrappeDashboardGroup>::new()));
+    app.set_frappe_dashboard_links(slint_model(Vec::<FrappeDashboardLink>::new()));
+    app.set_frappe_heatmap_cells(slint_model(Vec::<FrappeHeatmapCell>::new()));
+    app.set_frappe_heatmap_months(slint_model(Vec::<FrappeHeatmapMonth>::new()));
+    app.set_frappe_heatmap_message("".into());
+    app.set_frappe_custom_actions(slint_model(Vec::<FrappeCustomAction>::new()));
+    app.set_frappe_section_breaks(slint_model(Vec::<FrappeSectionBreak>::new()));
+    app.set_frappe_form_sections(slint_model(Vec::<FrappeSection>::new()));
+    app.set_frappe_form_fields(slint_model(Vec::<FrappeField>::new()));
+    app.set_frappe_description_blocks(slint_model(Vec::<FrappeDescriptionBlock>::new()));
+    app.set_frappe_child_tables(slint_model(Vec::<FrappeChildTable>::new()));
+    app.set_frappe_child_columns(slint_model(Vec::<FrappeChildColumn>::new()));
+    app.set_frappe_child_cells(slint_model(Vec::<FrappeChildCell>::new()));
+    app.set_frappe_child_rows(slint_model(Vec::<FrappeChildRow>::new()));
+    app.set_frappe_timeline_entries(slint_model(Vec::<FrappeTimelineEntry>::new()));
+}

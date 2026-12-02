@@ -314,10 +314,15 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     if initial_screen == 6 {
         let mut state_ref = state.borrow_mut();
-        if let Some(document_name) = configured_document_override() {
+        let document_name = configured_document_override().or_else(|| {
+            let current = state_ref.frappe_current_document.trim().to_owned();
+            (!current.is_empty()).then_some(current)
+        });
+        if let Some(document_name) = document_name {
             refresh_frappe_form(&app, &mut state_ref, &document_name);
-        } else {
-            app.set_status_text("Original Frappe form requires KHITMEE_FRAPPE_DOCUMENT".into());
+        } else if state_ref.erp_client.is_some() {
+            let doctype = active_frappe_doctype(&state_ref).to_owned();
+            show_form_pick_document_empty_state(&app, &mut state_ref, &doctype);
         }
     }
     app.set_search_results(search_model(&state.borrow().catalog, "retail"));
