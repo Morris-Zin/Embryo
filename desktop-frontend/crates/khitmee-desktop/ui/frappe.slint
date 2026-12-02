@@ -1,53 +1,10 @@
 import "fonts/Inter-VariableFont.ttf";
-import { Design } from "theme.slint";
+import { Design, FrappeTokens } from "theme.slint";
+export { FrappeTokens }
 
 // Generic original-Frappe desk/list/form primitives. Doctype identity, labels,
 // columns, fields, values, and layout coordinates are supplied by metadata-driven
 // host code; this file must not encode a particular ERPNext doctype.
-
-// Centralized tokens extracted from the original Frappe desk shell/list/form oracle.
-export global FrappeTokens {
-    out property <color> surface: #ffffff;
-    out property <color> text-strong: #171717;
-    out property <color> text: #525252;
-    out property <color> border: #ededed;
-    out property <color> muted-bg: #f8f8f8;
-    out property <color> control-bg: #f3f3f3;
-    out property <color> subtle-line: #f0f0f0;
-    out property <color> focus: #76bef9;
-    out property <color> placeholder: #999999;
-    out property <color> brand: #0089ff;
-    out property <color> status-submitted-bg: #e8f4fd;
-    out property <color> status-cancelled-bg: #fde8e8;
-    out property <color> status-submitted-text: #1673c2;
-    out property <color> status-cancelled-text: #c21c1c;
-    out property <color> status-blue-bg: #e6f4ff;
-    out property <color> status-blue-border: #c7e2f9;
-    out property <color> status-blue-text: #0c7ad4;
-    out property <color> status-green-bg: #e4faeb;
-    out property <color> status-green-border: #c9ecd4;
-    out property <color> status-green-text: #14804d;
-    out property <color> status-red-bg: #fde8e8;
-    out property <color> status-red-border: #f5c6c6;
-    out property <color> status-red-text: #c21c1c;
-    out property <color> status-amber-bg: #fff4d6;
-    out property <color> status-amber-border: #f4d488;
-    out property <color> status-amber-text: #a15c07;
-    out property <color> disabled-border: #7c7c7c;
-    out property <color> disabled-text: #d9d9d9;
-    out property <color> info-banner-bg: #eaf5fe;
-    out property <color> info-banner-border: #d7edfb;
-    out property <color> info-banner-text: #1c8ad8;
-    out property <color> avatar-bg: #c9efd4;
-    out property <color> checkbox-border: #999999;
-    out property <color> checkbox-checked-bg: #4b5563;
-    out property <color> heatmap-level-0: #ebedf0;
-    out property <color> heatmap-level-1: #ace7ae;
-    out property <color> heatmap-level-2: #69cf8e;
-    out property <color> heatmap-level-3: #439b5e;
-    out property <color> heatmap-level-4: #2d6a3f;
-    out property <color> description-text: #7c7c7c;
-}
 
 export struct FrappeNavItem {
     label: string,

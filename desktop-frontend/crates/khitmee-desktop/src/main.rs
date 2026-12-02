@@ -281,6 +281,8 @@ fn main() -> Result<(), slint::PlatformError> {
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "http://127.0.0.1:18086".to_owned());
     let desk = Rc::new(RefCell::new(FullDeskControllers::new(&default_server_url)));
+    app.global::<Theme>()
+        .set_dark(desk.borrow().workspace.dark_mode());
     let initial_screen = resolve_initial_screen_and_bootstrap(&app, &state, &desk);
     let initial_route = desk.borrow().router.current().clone();
     apply_router_route(&app, &initial_route, false, false);
@@ -320,6 +322,21 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     app.set_search_results(search_model(&state.borrow().catalog, "retail"));
     refresh_voucher(&app, &state.borrow());
+
+    app.on_toggle_dark_mode({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            let mut desk_ref = desk.borrow_mut();
+            match desk_ref.workspace.toggle_dark_mode() {
+                Ok(dark) => app.global::<Theme>().set_dark(dark),
+                Err(error) => {
+                    app.set_status_text(format!("Dark mode preference was not saved: {error}").into());
+                }
+            }
+        }
+    });
 
     app.on_warehouse_selected({
         let app = app.as_weak();

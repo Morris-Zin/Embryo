@@ -2,7 +2,7 @@
 // with history navigation, breadcrumb, awesomebar/reload actions, and a
 // content slot. Chrome is token-driven and intentionally minimal; embedded
 // screens suppress their own dock/sidebar when hosted inside it.
-import { Design } from "theme.slint";
+import { Design, Theme } from "theme.slint";
 import { FrappeTokens } from "frappe.slint";
 import { WorkspaceSidebarEntry } from "frappe_workspace.slint";
 
@@ -51,6 +51,9 @@ export component AppShell inherits Rectangle {
     callback reload();
     callback sidebar-selected(int);
     callback logout();
+    callback toggle-dark-mode();
+
+    property <bool> user-menu-open: false;
 
     out property <length> sidebar-width: root.sidebar-collapsed ? 0px : 260px;
     out property <length> content-x: root.sidebar-width;
@@ -159,23 +162,85 @@ export component AppShell inherits Rectangle {
                 vertical-alignment: center;
                 overflow: elide;
             }
+            user-menu-touch := TouchArea {
+                x: 0px;
+                y: 0px;
+                width: 198px;
+                height: 76px;
+                mouse-cursor: pointer;
+                clicked => { root.user-menu-open = !root.user-menu-open; }
+            }
+            Text {
+                x: 210px; y: 16px; width: 30px; height: 30px;
+                text: root.user-menu-open ? "▴" : "▾";
+                color: Design.text-secondary;
+                font-family: Design.font-family;
+                font-size: 13px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        if root.user-menu-open: Rectangle {
+            x: 8px;
+            y: parent.height - 178px;
+            width: 244px;
+            height: 94px;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: FrappeTokens.border;
+            background: FrappeTokens.surface;
+
             Rectangle {
-                x: 204px; y: 16px; width: 46px; height: 26px;
-                border-radius: 7px;
-                background: logout-touch.has-hover ? Design.surface-hover : transparent;
-                border-width: 1px;
-                border-color: FrappeTokens.border;
+                x: 0px; y: 0px; width: parent.width; height: 46px;
+                border-radius: 8px;
+                background: dark-mode-touch.has-hover ? Design.surface-hover : transparent;
+                accessible-role: button;
+                accessible-label: "Toggle dark mode";
+                dark-mode-touch := TouchArea {
+                    clicked => {
+                        root.toggle-dark-mode();
+                        root.user-menu-open = false;
+                    }
+                }
+                Text {
+                    x: 14px; y: 0px; width: 168px; height: 46px;
+                    text: "Dark mode";
+                    color: FrappeTokens.text;
+                    font-family: Design.font-family;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    x: 200px; y: 0px; width: 30px; height: 46px;
+                    text: Theme.dark ? "✓" : "";
+                    color: Theme.primary;
+                    font-family: Design.font-family;
+                    font-size: 13px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle { x: 8px; y: 46px; width: parent.width - 16px; height: 1px; background: FrappeTokens.border; }
+            Rectangle {
+                x: 0px; y: 47px; width: parent.width; height: 46px;
+                border-radius: 8px;
+                background: menu-logout-touch.has-hover ? Design.surface-hover : transparent;
                 accessible-role: button;
                 accessible-label: "Log out";
-                logout-touch := TouchArea { clicked => { root.logout(); } }
+                menu-logout-touch := TouchArea {
+                    clicked => {
+                        root.user-menu-open = false;
+                        root.logout();
+                    }
+                }
                 Text {
-                    width: parent.width;
-                    height: parent.height;
-                    text: "Logout";
-                    color: Design.text-secondary;
+                    x: 14px; y: 0px; width: 200px; height: 46px;
+                    text: "Log out";
+                    color: FrappeTokens.text;
                     font-family: Design.font-family;
-                    font-size: 10.5px;
-                    horizontal-alignment: center;
+                    font-size: 13px;
                     vertical-alignment: center;
                 }
             }
