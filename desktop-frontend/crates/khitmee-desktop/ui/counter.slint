@@ -56,13 +56,31 @@ component FieldLabel inherits Text {
     vertical-alignment: bottom;
 }
 
-component ModeTabs inherits Rectangle {
+component ModeTabs inherits FocusScope {
     in property <bool> sales-mode;
     callback navigate(int);
     width: 190px;
     height: Theme.control-height-md;
-    border-radius: Theme.radius-md;
-    background: Theme.surface-muted;
+    accessible-role: button;
+    accessible-label: root.sales-mode ? "Switch to stock transfer" : "Switch to sales counter";
+
+    key-pressed(event) => {
+        if (event.text == Key.LeftArrow || event.text == Key.RightArrow || event.text == Key.Return || event.text == " ") {
+            root.navigate(root.sales-mode ? 1 : 0);
+            accept
+        } else {
+            reject
+        }
+    }
+
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: Theme.radius-md;
+        border-width: root.has-focus ? 1px : 0px;
+        border-color: root.has-focus ? Theme.focus-ring : transparent;
+        background: Theme.surface-muted;
+    }
 
     Rectangle {
         x: 3px;
@@ -112,6 +130,47 @@ component ModeTabs inherits Rectangle {
             font-weight: !root.sales-mode ? Theme.font-weight-semibold : Theme.font-weight-medium;
             horizontal-alignment: center;
             vertical-alignment: center;
+        }
+    }
+}
+
+component ToggleSwitch inherits FocusScope {
+    in-out property <bool> checked: true;
+    accessible-role: checkbox;
+    accessible-label: "Clear scan after accept";
+    accessible-value: root.checked ? "on" : "off";
+    width: 40px;
+    height: 22px;
+
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") {
+            root.checked = !root.checked;
+            accept
+        } else {
+            reject
+        }
+    }
+
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: 11px;
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: root.has-focus ? Theme.focus-ring : transparent;
+        background: root.checked ? Theme.primary : Theme.border-strong;
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            mouse-cursor: pointer;
+            clicked => { root.checked = !root.checked; }
+        }
+        Rectangle {
+            x: root.checked ? parent.width - 20px : 2px;
+            y: 2px;
+            width: 18px;
+            height: 18px;
+            border-radius: 9px;
+            background: Theme.surface;
         }
     }
 }
@@ -178,7 +237,12 @@ component CustomerPicker inherits FocusScope {
 
     key-pressed(event) => {
         if (!popup.is-open) {
-            reject
+            if (event.text == Key.DownArrow || event.text == Key.UpArrow) {
+                popup.show();
+                accept
+            } else {
+                reject
+            }
         } else if (event.text == Key.DownArrow) {
             root.active-index = root.active-index + 1 >= root.model.length ? 0 : root.active-index + 1;
             accept
@@ -524,11 +588,18 @@ export component CounterScreen inherits FocusScope {
                 font-size: Theme.font-size-12;
             }
         }
-        ModeTabs {
-            x: parent.width - self.width - 104px;
+        Tooltip {
+            x: parent.width - 294px;
             y: 14px;
-            sales-mode: root.sales-mode;
-            navigate(screen) => { root.navigate(screen); }
+            width: 190px;
+            height: Theme.control-height-md;
+            text: @markdown("Switch counter mode (←/→)");
+            ModeTabs {
+                width: parent.width;
+                height: parent.height;
+                sales-mode: root.sales-mode;
+                navigate(screen) => { root.navigate(screen); }
+            }
         }
     }
 
@@ -603,27 +674,10 @@ export component CounterScreen inherits FocusScope {
                 font-size: Theme.font-size-12;
                 vertical-alignment: center;
             }
-            Rectangle {
+            ToggleSwitch {
                 x: parent.width - 54px;
                 y: parent.height / 2 - 11px;
-                width: 40px;
-                height: 22px;
-                border-radius: 11px;
-                background: root.clear-scan-after-accept ? Theme.primary : Theme.border-strong;
-                TouchArea {
-                    width: parent.width;
-                    height: parent.height;
-                    mouse-cursor: pointer;
-                    clicked => { root.clear-scan-after-accept = !root.clear-scan-after-accept; }
-                }
-                Rectangle {
-                    x: root.clear-scan-after-accept ? parent.width - 20px : 2px;
-                    y: 2px;
-                    width: 18px;
-                    height: 18px;
-                    border-radius: 9px;
-                    background: Theme.surface;
-                }
+                checked <=> root.clear-scan-after-accept;
             }
         }
 
@@ -727,9 +781,10 @@ export component CounterScreen inherits FocusScope {
             ShortcutHint { x: Theme.spacing-4; y: 108px; width: parent.width - Theme.spacing-6; keys: "Enter"; label: "Accept the highlighted item or scanned barcode"; }
             ShortcutHint { x: Theme.spacing-4; y: 138px; width: parent.width - Theme.spacing-6; keys: "Esc"; label: "Close the search results"; }
             ShortcutHint { x: Theme.spacing-4; y: 168px; width: parent.width - Theme.spacing-6; keys: "F9"; label: root.sales-mode ? "Submit and print the invoice" : "Submit the stock transfer"; }
+            ShortcutHint { x: Theme.spacing-4; y: 198px; width: parent.width - Theme.spacing-6; keys: "← →"; label: "Switch between Sales and Transfer"; }
             Text {
                 x: Theme.spacing-4;
-                y: 210px;
+                y: 238px;
                 width: parent.width - Theme.spacing-6;
                 height: 44px;
                 text: "Search results show item code, price and available stock directly below the input.";
