@@ -24,6 +24,7 @@ from verify.packs.erpnext.gap_defects import (
 	RealProfitRoundingWorld,
 	RealSaleFingerprintWorld,
 	SortedRowFloatQtyFingerprintWorld,
+	TailSortedSaleFingerprintWorld,
 	TruncatedSaleFingerprintWorld,
 	pinned_flt,
 )
@@ -103,6 +104,15 @@ class IdempotencyPayloadCompletenessTests(unittest.TestCase):
 		result = run_idempotency(RealSaleFingerprintWorld)
 		self.assertIs(result.outcome, Outcome.PASS)
 		self.assertIn(idempotency_payload_completeness.TAIL_LINES, result.covered_classes)
+		self.assertIn(idempotency_payload_completeness.TAIL_ORDER, result.covered_classes)
+
+	def assert_canary_killed(self, case_id):
+		registry = Registry()
+		idempotency_payload_completeness.register(registry)
+		corpus = corpus_from_pack("verify.packs.erpnext")
+		canary = next(case for case in corpus.canaries() if case.case_id == case_id)
+		matrix = run_canaries(CanaryCorpus((canary,)), registry, tier=Tier.EDIT, seed=0)
+		self.assertEqual(matrix[case_id, IDEMPOTENCY], "killed")
 
 	def test_truncated_rows_canary_is_killed_by_a_third_line_change(self):
 		payload = dict(PAYLOAD, items=[*PAYLOAD["items"], dict(PAYLOAD["items"][0], item_code="ITEM-3")])
@@ -110,14 +120,17 @@ class IdempotencyPayloadCompletenessTests(unittest.TestCase):
 		ctx = FixedContext(TruncatedSaleFingerprintWorld(), payload)
 		with self.assertRaisesRegex(AssertionError, "line 3 item code"):
 			idempotency_payload_completeness.idempotency_payload_completeness(ctx)
+		self.assert_canary_killed("cnr-truncated-sale-fingerprint")
 
-		registry = Registry()
-		idempotency_payload_completeness.register(registry)
-		case_id = "cnr-truncated-sale-fingerprint"
-		corpus = corpus_from_pack("verify.packs.erpnext")
-		canary = next(case for case in corpus.canaries() if case.case_id == case_id)
-		matrix = run_canaries(CanaryCorpus((canary,)), registry, tier=Tier.EDIT, seed=0)
-		self.assertEqual(matrix[case_id, IDEMPOTENCY], "killed")
+	def test_tail_sort_canary_is_killed_by_reordering_at_positions_three_and_four(self):
+		third = dict(PAYLOAD["items"][0], item_code="ITEM-3")
+		fourth = dict(PAYLOAD["items"][1], item_code="ITEM-4")
+		payload = dict(PAYLOAD, items=[*PAYLOAD["items"], third, fourth])
+		idempotency_payload_completeness.idempotency_payload_completeness(FixedContext(RealSaleFingerprintWorld(), payload))
+		ctx = FixedContext(TailSortedSaleFingerprintWorld(), payload)
+		with self.assertRaisesRegex(AssertionError, "line order changes at positions 3 and 4"):
+			idempotency_payload_completeness.idempotency_payload_completeness(ctx)
+		self.assert_canary_killed("cnr-unordered-sale-fingerprint-tail")
 
 	def test_registration(self):
 		registry = Registry()

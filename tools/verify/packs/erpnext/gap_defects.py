@@ -85,6 +85,16 @@ class TruncatedSaleFingerprintWorld(RealSaleFingerprintWorld):
 		return super().fingerprint(**parts)
 
 
+class TailSortedSaleFingerprintWorld(RealSaleFingerprintWorld):
+	"""Defect: preserve the first two lines and sort the remainder."""
+
+	def fingerprint(self, **parts) -> str:
+		items = parts["items"]
+		tail = sorted(items[2:], key=lambda item: (item["item_code"], Decimal(item["qty"]), item["uom"]))
+		parts["items"] = [*items[:2], *tail]
+		return super().fingerprint(**parts)
+
+
 class OverrideRateOmissionFingerprintWorld(_StatelessWorld):
 	def fingerprint(self, **parts) -> str:
 		parts = dict(parts)

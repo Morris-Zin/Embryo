@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from decimal import Decimal
+from itertools import pairwise
 
 from hypothesis import strategies as st
 
@@ -25,7 +26,8 @@ SEMANTIC_FIELD = "semantic_field"
 LINE_ORDER = "line_order"
 NONSEMANTIC_EQUIVALENCE = "nonsemantic_equivalence"
 TAIL_LINES = "tail_lines"
-_REQUIRED_CLASSES = frozenset({SEMANTIC_FIELD, LINE_ORDER, NONSEMANTIC_EQUIVALENCE, TAIL_LINES})
+TAIL_ORDER = "tail_order"
+_REQUIRED_CLASSES = frozenset({SEMANTIC_FIELD, LINE_ORDER, NONSEMANTIC_EQUIVALENCE, TAIL_LINES, TAIL_ORDER})
 
 
 def _money_text(draw, maximum=200):
@@ -48,7 +50,7 @@ def _sale_line(draw, item_code=None, uom=None):
 
 
 @st.composite
-def sale_payloads(draw):
+def _distinct_line_pair(draw):
 	first = draw(_sale_line())
 	# Two distinct lines for the same item prevent a canonical sort from passing.
 	second = draw(_sale_line(first["item_code"], first["uom"]))
@@ -56,14 +58,21 @@ def sale_payloads(draw):
 		second["qty"] = str(Decimal(second["qty"]) + Decimal("0.001"))
 	if second["rate"] == first["rate"]:
 		second["rate"] = str(Decimal(second["rate"]) + Decimal("0.01"))
-	tail = draw(st.lists(_sale_line(), min_size=1, max_size=6))
+	return first, second
+
+
+@st.composite
+def sale_payloads(draw):
+	head = draw(_distinct_line_pair())
+	tail = draw(_distinct_line_pair())
+	extra = draw(st.lists(_sale_line(), max_size=4))
 	return {
 		"customer": f"Customer-{draw(st.integers(min_value=0, max_value=3))}",
 		"warehouse": f"Shop-{draw(st.integers(min_value=0, max_value=3))}",
 		"price_list": f"Price-{draw(st.integers(min_value=0, max_value=2))}",
 		"payment_mode": draw(st.sampled_from(("Cash", "Card", None))),
 		"override_rate": draw(st.booleans()),
-		"items": [first, second, *tail],
+		"items": [*head, *tail, *extra],
 	}
 
 
@@ -112,6 +121,28 @@ def _check_item_rates(ctx, payload):
 			ctx.check((before != after) == override, f"line {index + 1} rate is material exactly when override is active")
 
 
+def _line_identity(item, override_rate):
+	values = (item["item_code"].strip(), Decimal(str(item["qty"])), item["uom"].strip())
+	if override_rate:
+		return (*values, Decimal(str(item["rate"])))
+	return values
+
+
+def _check_line_order(ctx, payload, fingerprint):
+	for index, (left, right) in enumerate(pairwise(payload["items"])):
+		if _line_identity(left, payload["override_rate"]) == _line_identity(right, payload["override_rate"]):
+			continue
+		swapped = deepcopy(payload)
+		swapped["items"][index : index + 2] = swapped["items"][index : index + 2][::-1]
+		ctx.check(
+			ctx.world.fingerprint(**swapped) != fingerprint,
+			f"fingerprint must change when line order changes at positions {index + 1} and {index + 2}",
+		)
+		ctx.cover(LINE_ORDER)
+		if index >= 2:
+			ctx.cover(TAIL_ORDER)
+
+
 def idempotency_payload_completeness(ctx: LawContext) -> None:
 	payload = ctx.draw(sale_payloads())
 	fingerprint = ctx.world.fingerprint(**deepcopy(payload))
@@ -121,12 +152,7 @@ def idempotency_payload_completeness(ctx: LawContext) -> None:
 		ctx.check(mutant_fingerprint != fingerprint, f"fingerprint must change when {label} changes")
 
 	items = payload["items"]
-	if len(items) > 1 and Decimal(items[0]["qty"]) != Decimal(items[1]["qty"]):
-		swapped = deepcopy(payload)
-		swapped["items"][0], swapped["items"][1] = swapped["items"][1], swapped["items"][0]
-		ctx.check(ctx.world.fingerprint(**swapped) != fingerprint, "fingerprint must change when line order changes")
-		ctx.cover(LINE_ORDER)
-
+	_check_line_order(ctx, payload, fingerprint)
 	_check_item_rates(ctx, payload)
 	if len(items) > 2:
 		ctx.cover(TAIL_LINES)
@@ -164,6 +190,7 @@ def register(registry: Registry) -> None:
 	registry.register_world("erpnext.sale_fingerprint.omits_override_rate", gap_defects.OverrideRateOmissionFingerprintWorld)
 	registry.register_world("erpnext.sale_fingerprint.sorts_rows_floats_qty", gap_defects.SortedRowFloatQtyFingerprintWorld)
 	registry.register_world("erpnext.sale_fingerprint.truncated_items", gap_defects.TruncatedSaleFingerprintWorld)
+	registry.register_world("erpnext.sale_fingerprint.sorts_tail", gap_defects.TailSortedSaleFingerprintWorld)
 	registry.law(
 		"erpnext.idempotency_payload_completeness",
 		LawKind.METAMORPHIC,
