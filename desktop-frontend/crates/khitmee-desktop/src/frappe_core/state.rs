@@ -34,6 +34,8 @@ pub(crate) struct PilotState {
     pub(crate) warehouses: Vec<(String, String)>,
     pub(crate) customers: Vec<(String, String)>,
     pub(crate) payment_modes: Vec<(String, String)>,
+    pub(crate) print_formats: Vec<String>,
+    pub(crate) customer_search_generation: crate::runtime::RouteGeneration,
     pub(crate) warehouse: String,
     pub(crate) target_warehouse: String,
     pub(crate) transfer_mode: String,
@@ -116,12 +118,35 @@ impl ErpRuntimeConfig {
             base_url: env::var("KHITMEE_ERP_URL").ok()?,
             username,
             password: env::var("KHITMEE_ERP_PASSWORD").unwrap_or_default(),
-            warehouse: env::var("KHITMEE_ERP_WAREHOUSE").ok()?,
+            warehouse: env::var("KHITMEE_ERP_WAREHOUSE").unwrap_or_default(),
             price_list: env::var("KHITMEE_ERP_PRICE_LIST")
                 .unwrap_or_else(|_| "Standard Selling".into()),
             outcome_path: env::var("KHITMEE_NATIVE_OUTCOME").ok(),
         })
     }
+}
+
+pub(crate) fn choose_default_warehouse(
+    configured: &str,
+    pos_profile: &str,
+    user_default: &str,
+    warehouses: &[(String, String)],
+) -> String {
+    let accessible = |candidate: &str| {
+        !candidate.trim().is_empty()
+            && warehouses
+                .iter()
+                .any(|(_, value)| value == candidate.trim())
+    };
+    for candidate in [configured, pos_profile, user_default] {
+        if accessible(candidate) {
+            return candidate.trim().to_owned();
+        }
+    }
+    warehouses
+        .first()
+        .map(|(_, value)| value.clone())
+        .unwrap_or_default()
 }
 
 pub(crate) fn tabular_bold_width_px(text: &str) -> f32 {
@@ -192,3 +217,39 @@ pub(crate) fn slint_model<T: 'static + Clone>(rows: Vec<T>) -> ModelRc<T> {
 
 
 pub(crate) static FRAPPE_SESSION_USER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+#[cfg(test)]
+mod tests {
+    use super::choose_default_warehouse;
+
+    fn warehouses() -> Vec<(String, String)> {
+        vec![
+            ("Shop".into(), "Shop - KMD".into()),
+            ("Hub".into(), "Hub - KMD".into()),
+        ]
+    }
+
+    #[test]
+    fn default_warehouse_prefers_pos_profile_over_user_default() {
+        assert_eq!(
+            choose_default_warehouse("", "Hub - KMD", "Shop - KMD", &warehouses()),
+            "Hub - KMD"
+        );
+    }
+
+    #[test]
+    fn default_warehouse_falls_back_to_first_accessible_warehouse() {
+        assert_eq!(
+            choose_default_warehouse("", "Missing", "Also missing", &warehouses()),
+            "Shop - KMD"
+        );
+    }
+
+    #[test]
+    fn configured_warehouse_remains_an_explicit_override() {
+        assert_eq!(
+            choose_default_warehouse("Hub - KMD", "Shop - KMD", "", &warehouses()),
+            "Hub - KMD"
+        );
+    }
+}

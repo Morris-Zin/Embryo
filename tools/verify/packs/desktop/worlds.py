@@ -1,0 +1,412 @@
+"""Desktop/web capture worlds for the verification kernel.
+
+The live drivers are intentionally thin wrappers around the committed oracle glue in
+``desktop-frontend/tools/oracle``. The deterministic fake pair world implements the same
+protocol without network, browser, native process or wall-clock dependence so unit tests
+and canaries exercise the laws themselves rather than the host machine.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from verify.packs.desktop.image import write_rgb_png
+from verify.packs.desktop.protocol import (
+	CapturePair,
+	CaptureRequest,
+	CapturedScreen,
+	NavObservation,
+	breadcrumb_for,
+	format_route,
+	title_for,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+ORACLE_DIR = REPO_ROOT / "desktop-frontend" / "tools" / "oracle"
+
+
+def _png_pixels_for(text: str, width: int = 96, height: int = 54, *, regression: bool = False) -> bytes:
+	seed = hashlib.sha256(text.encode("utf-8")).digest()
+	pixels = bytearray(width * height * 3)
+	for y in range(height):
+		for x in range(width):
+			base = (x * 3 + y * 5 + seed[(x + y) % len(seed)]) % 31
+			# A stable block structure makes layout regressions visible to SSIM while
+			# remaining cheap enough for fast offline tests.
+			if regression and 12 <= x < width - 12 and 10 <= y < height - 10:
+				base += 96
+			index = (y * width + x) * 3
+			pixels[index] = (170 + base) % 256
+			pixels[index + 1] = (190 + base) % 256
+			pixels[index + 2] = (205 + base) % 256
+	return bytes(pixels)
+
+
+def _visible_values(route_text: str, title: str, breadcrumb: tuple[str, ...]) -> tuple[str, ...]:
+	if len(breadcrumb) >= 2:
+		return (breadcrumb[-2], breadcrumb[-1], f"{title}:total:10", f"{route_text}:visible")
+	return (title, f"{title}:total:10", f"{route_text}:visible")
+
+
+class FakeDesktopPairWorld:
+	"""Deterministic offline pair world.
+
+	``defect`` is a machine-readable canary mutation. It is intentionally part of the
+	world, not of the law: a correct law must detect the mutation without knowing which
+	one was injected.
+	"""
+
+	def __init__(self, defect: str = "") -> None:
+		self.defect = defect
+		self._directory = tempfile.mkdtemp(prefix="desktop-pack-fake-")
+		self._nav_index = 0
+		self._nav_route = "/app"
+		self.reset()
+
+	def reset(self) -> None:
+		self._nav_index = 0
+		self._nav_route = "/app"
+
+	def snapshot(self) -> dict[str, Any]:
+		return {"defect": self.defect, "nav_route": self._nav_route, "nav_index": self._nav_index}
+
+	def _capture_side(self, request: CaptureRequest, side: str) -> CapturedScreen:
+		route_text = format_route(request.route)
+		title = title_for(request.route)
+		breadcrumb = breadcrumb_for(request.route)
+		regression = side == "native" and self.defect == "visual"
+		pixels = _png_pixels_for(
+			f"{route_text}|{request.width}x{request.height}|{request.theme}",
+			regression=regression,
+		)
+		key = hashlib.sha256(f"{side}|{route_text}|{request.width}|{request.theme}".encode()).hexdigest()[:12]
+		screenshot = Path(self._directory) / f"{side}-{key}.png"
+		write_rgb_png(screenshot, 96, 54, pixels)
+		if side == "native" and self.defect == "data":
+			values = tuple(reversed(_visible_values(route_text, title, breadcrumb)))
+		else:
+			values = _visible_values(route_text, title, breadcrumb)
+		if side == "native" and self.defect == "route":
+			title = f"Wrong {title}"
+		is_web = side == "web"
+		timings = (
+			("first_paint_ms", 80.0 if is_web else 18.0),
+			("data_visible_ms", 420.0 if is_web else 130.0),
+			("route_change_ms", 110.0 if is_web else 22.0),
+			("input_latency_p95_ms", 18.0 if is_web else 4.0),
+		)
+		if side == "native" and self.defect == "perf":
+			timings = tuple((name, value * 8.0) for name, value in timings)
+		memory = 310 * 1024 * 1024 if is_web else 62 * 1024 * 1024
+		if side == "native" and self.defect == "perf":
+			memory = 220 * 1024 * 1024
+		cpu = 1.4 if is_web else 0.04
+		if side == "native" and self.defect == "idle":
+			cpu = 2.5
+		return CapturedScreen(
+			route=route_text,
+			width=request.width,
+			height=request.height,
+			theme=request.theme,
+			screenshot_path=str(screenshot),
+			title=title,
+			breadcrumb=breadcrumb,
+			visible_text=(title, *breadcrumb, "ten rows"),
+			values=values,
+			timings=timings,
+			memory_bytes=memory,
+			cpu_percent=cpu,
+			process_count=7 if is_web else 1,
+			content_region=(0, 0, 96, 54),
+		)
+
+	def capture_pair(self, request: CaptureRequest) -> CapturePair:
+		return CapturePair(web=self._capture_side(request, "web"), native=self._capture_side(request, "native"))
+
+	def visual_threshold(self, route: str, width: int, height: int, theme: str) -> float:
+		# Deterministic fake captures are identical unless a defect is injected. The
+		# high threshold is test-only calibration supplied by the fixture world; live
+		# captures never use it and must use the committed web-vs-web noise floor.
+		return 0.995
+
+	def idle_probe(self, seconds: int = 60) -> dict[str, object]:
+		# Offline fixture shaped like the live probe's redacted JSON. The fake native
+		# process is quiet unless the idle defect is injected.
+		native_cpu = 2.5 if self.defect == "idle" else 0.04
+		return {
+			"seconds": seconds,
+			"native": {"cpu_percent": native_cpu, "repaints": 0, "memory_bytes": 62 * 1024 * 1024, "network_requests": ("notification-poll",)},
+			"web": {"cpu_percent": 1.4, "memory_bytes": 310 * 1024 * 1024},
+		}
+
+	def navigation_capabilities(self) -> frozenset[str]:
+		if self.defect == "nav_unsupported":
+			return frozenset({"key"})
+		return frozenset({"sidebar", "row", "breadcrumb", "back", "forward", "key"})
+
+	def observe_navigation_pair(self) -> tuple[NavObservation, NavObservation]:
+		observation = NavObservation(route=self._nav_route, title="Home", breadcrumb=("Home",))
+		return observation, observation
+
+	def perform_navigation_pair(self, action: dict[str, Any]) -> tuple[NavObservation, NavObservation]:
+		if str(action.get("op", "")) not in self.navigation_capabilities():
+			raise RuntimeError(f"unsupported navigation action {action.get('op')}")
+		target = str(action.get("target", "")) or self._nav_route
+		if action.get("op") in {"back", "forward"}:
+			target = self._nav_route
+		elif action.get("op") == "key":
+			target = self._nav_route
+		self._nav_route = target
+		label = str(action.get("title", "")) or (target.rsplit("/", 1)[-1].replace("-", " ").title() if target != "/app" else "Home")
+		if target == "/app":
+			crumbs = ("Home",)
+			label = "Home"
+		elif "/sales-invoice/" in target:
+			crumbs = ("Home", "Sales Invoice", target.rsplit("/", 1)[-1])
+		else:
+			crumbs = ("Home", label)
+		web = NavObservation(route=target, title=label, breadcrumb=crumbs)
+		native = web
+		if self.defect == "nav_mismatch":
+			native = NavObservation(route=target, title=f"Wrong {label}", breadcrumb=crumbs)
+		return web, native
+
+
+class FakeVisualRegressionWorld(FakeDesktopPairWorld):
+	def __init__(self) -> None:
+		super().__init__("visual")
+
+
+class FakeDataRegressionWorld(FakeDesktopPairWorld):
+	def __init__(self) -> None:
+		super().__init__("data")
+
+
+class FakeRouteRegressionWorld(FakeDesktopPairWorld):
+	def __init__(self) -> None:
+		super().__init__("route")
+
+
+class FakePerfRegressionWorld(FakeDesktopPairWorld):
+	def __init__(self) -> None:
+		super().__init__("perf")
+
+
+class FakeIdleRegressionWorld(FakeDesktopPairWorld):
+	def __init__(self) -> None:
+		super().__init__("idle")
+
+
+class FakeNavMismatchWorld(FakeDesktopPairWorld):
+	def __init__(self) -> None:
+		super().__init__("nav_mismatch")
+
+
+class FakeNavUnsupportedWorld(FakeDesktopPairWorld):
+	def __init__(self) -> None:
+		super().__init__("nav_unsupported")
+
+
+def _oracle_env() -> dict[str, str]:
+	"""Read automation credentials without ever writing them to reports or stdout."""
+
+	env = os.environ.copy()
+	env_file = REPO_ROOT / "desktop-frontend" / "dist" / "Khitmee-Desktop-win64" / "khitmee.env"
+	if env_file.exists():
+		for line in env_file.read_text(encoding="utf-8").splitlines():
+			line = line.strip()
+			if not line or line.startswith("#") or "=" not in line:
+				continue
+			key, value = line.split("=", 1)
+			env.setdefault(key.strip(), value.strip())
+	return env
+
+
+class WebDeskWorld:
+	"""Live Chromium Desk driver. Construction is cheap; capture fails closed."""
+
+	def __init__(self, base_url: str | None = None, out_dir: str | None = None) -> None:
+		self.base_url = base_url or os.environ.get("KHITMEE_VERIFY_DESK_URL", "http://127.0.0.1:18086")
+		self.out_dir = Path(out_dir) if out_dir else Path(tempfile.mkdtemp(prefix="desktop-web-oracle-"))
+
+	def reset(self) -> None:
+		pass
+
+	def snapshot(self) -> dict[str, Any]:
+		return {"base_url": self.base_url, "out_dir": str(self.out_dir)}
+
+	def capture(self, request: CaptureRequest) -> CapturedScreen:
+		raise RuntimeError("web capture must be performed through LiveDesktopPairWorld.capture_pair")
+
+
+class DesktopWorld:
+	"""Live native desktop driver. Construction is cheap; capture fails closed."""
+
+	def __init__(self, executable: str | None = None, out_dir: str | None = None) -> None:
+		default_exe = REPO_ROOT / "desktop-frontend" / "dist" / "Khitmee-Desktop-win64" / "khitmee-desktop.exe"
+		self.executable = Path(executable) if executable else default_exe
+		self.out_dir = Path(out_dir) if out_dir else Path(tempfile.mkdtemp(prefix="desktop-native-oracle-"))
+
+	def reset(self) -> None:
+		pass
+
+	def snapshot(self) -> dict[str, Any]:
+		return {"executable": str(self.executable), "out_dir": str(self.out_dir)}
+
+	def capture(self, request: CaptureRequest) -> CapturedScreen:
+		raise RuntimeError("native capture must be performed through LiveDesktopPairWorld.capture_pair")
+
+
+class LiveDesktopPairWorld:
+	"""Kernel world that captures the same route in web Desk and the native app."""
+
+	def __init__(self) -> None:
+		self.web = WebDeskWorld()
+		self.native = DesktopWorld()
+		self.out_dir = Path(tempfile.mkdtemp(prefix="desktop-live-oracle-"))
+
+	def reset(self) -> None:
+		pass
+
+	def snapshot(self) -> dict[str, Any]:
+		return {"web": self.web.snapshot(), "native": self.native.snapshot()}
+
+	def capture_pair(self, request: CaptureRequest) -> CapturePair:
+		script = ORACLE_DIR / "capture_pair.py"
+		if not script.exists():
+			raise RuntimeError(f"desktop oracle glue is missing: {script}")
+		key = hashlib.sha256(
+			f"{format_route(request.route)}|{request.width}|{request.height}|{request.theme}".encode()
+		).hexdigest()[:16]
+		output = self.out_dir / f"capture-{key}.json"
+		command = [
+			sys.executable,
+			str(script),
+			"--route",
+			format_route(request.route),
+			"--width",
+			str(request.width),
+			"--height",
+			str(request.height),
+			"--theme",
+			request.theme,
+			"--out",
+			str(output),
+		]
+		completed = subprocess.run(
+			command,
+			cwd=REPO_ROOT,
+			env=_oracle_env(),
+			stdin=subprocess.DEVNULL,
+			capture_output=True,
+			text=True,
+			timeout=90,
+			check=False,
+		)
+		if completed.returncode != 0:
+			detail = (completed.stderr or completed.stdout).strip().splitlines()
+			raise RuntimeError(f"desktop oracle capture failed: {detail[-1] if detail else 'no output'}")
+		try:
+			payload = json.loads(output.read_text(encoding="utf-8"))
+			web = _capture_from_json(payload["web"])
+			native = _capture_from_json(payload["native"])
+		except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+			raise RuntimeError(f"desktop oracle capture output is malformed: {exc}") from exc
+		return CapturePair(web=web, native=native)
+
+	def navigation_capabilities(self) -> frozenset[str]:
+		script = ORACLE_DIR / "nav_probe.py"
+		if not script.exists():
+			return frozenset()
+		return frozenset({"sidebar", "row", "breadcrumb", "back", "forward", "key"})
+
+	def observe_navigation_pair(self) -> tuple[NavObservation, NavObservation]:
+		return self._run_nav_probe(())
+
+	def perform_navigation_pair(self, action: dict[str, Any]) -> tuple[NavObservation, NavObservation]:
+		return self._run_nav_probe((action,))
+
+	def _run_nav_probe(self, actions: tuple[dict[str, Any], ...]) -> tuple[NavObservation, NavObservation]:
+		script = ORACLE_DIR / "nav_probe.py"
+		if not script.exists():
+			raise RuntimeError(f"desktop navigation-probe glue is missing: {script}")
+		output = self.out_dir / f"nav-{len(actions)}.json"
+		command = [sys.executable, str(script), "--out", str(output)]
+		if actions:
+			action_file = self.out_dir / "nav-actions.json"
+			action_file.write_text(json.dumps(actions[-1]), encoding="utf-8")
+			command.extend(("--action-file", str(action_file)))
+		completed = subprocess.run(
+			command,
+			cwd=REPO_ROOT,
+			env=_oracle_env(),
+			stdin=subprocess.DEVNULL,
+			capture_output=True,
+			text=True,
+			timeout=90,
+			check=False,
+		)
+		if completed.returncode != 0:
+			detail = (completed.stderr or completed.stdout).strip().splitlines()
+			raise RuntimeError(f"desktop navigation probe failed: {detail[-1] if detail else 'no output'}")
+		try:
+			payload = json.loads(output.read_text(encoding="utf-8"))
+			web = NavObservation(**payload["web"])
+			native = NavObservation(**payload["native"])
+		except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+			raise RuntimeError(f"desktop navigation probe output is malformed: {exc}") from exc
+		return web, native
+
+	def idle_probe(self, seconds: int = 60) -> dict[str, object]:
+		script = ORACLE_DIR / "idle_probe.py"
+		if not script.exists():
+			raise RuntimeError(f"desktop idle-probe glue is missing: {script}")
+		output = self.out_dir / "idle-probe.json"
+		completed = subprocess.run(
+			[sys.executable, str(script), "--seconds", str(seconds), "--out", str(output)],
+			cwd=REPO_ROOT,
+			env=_oracle_env(),
+			stdin=subprocess.DEVNULL,
+			capture_output=True,
+			text=True,
+			timeout=seconds + 60,
+			check=False,
+		)
+		if completed.returncode != 0:
+			detail = (completed.stderr or completed.stdout).strip().splitlines()
+			raise RuntimeError(f"desktop idle probe failed: {detail[-1] if detail else 'no output'}")
+		try:
+			payload = json.loads(output.read_text(encoding="utf-8"))
+		except (OSError, json.JSONDecodeError) as exc:
+			raise RuntimeError(f"desktop idle probe output is malformed: {exc}") from exc
+		if not isinstance(payload, dict):
+			raise RuntimeError("desktop idle probe output must be a JSON object")
+		return payload
+
+
+def _capture_from_json(payload: dict[str, Any]) -> CapturedScreen:
+	return CapturedScreen(
+		route=str(payload["route"]),
+		width=int(payload["width"]),
+		height=int(payload["height"]),
+		theme=str(payload.get("theme", "light")),
+		screenshot_path=str(payload["screenshot_path"]),
+		title=str(payload.get("title", "")),
+		breadcrumb=tuple(str(item) for item in payload.get("breadcrumb", ())),
+		visible_text=tuple(str(item) for item in payload.get("visible_text", ())),
+		values=tuple(str(item) for item in payload.get("values", ())),
+		timings=tuple((str(key), float(value)) for key, value in payload.get("timings", {}).items()),
+		memory_bytes=None if payload.get("memory_bytes") is None else int(payload["memory_bytes"]),
+		cpu_percent=None if payload.get("cpu_percent") is None else float(payload["cpu_percent"]),
+		process_count=int(payload.get("process_count", 0)),
+		content_region=None
+		if payload.get("content_region") is None
+		else tuple(int(value) for value in payload["content_region"]),
+	)

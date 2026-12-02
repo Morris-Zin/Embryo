@@ -5,7 +5,7 @@ use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
 use khitmee_catalog::{CatalogIndex, CatalogItem};
 use khitmee_erp::sysdefaults::SysDefaults;
 use khitmee_erp::{ErpClient, SaleItem};
-use slint::{Model, ModelRc, SharedString, VecModel};
+use slint::{Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::env;
@@ -191,6 +191,83 @@ pub(crate) fn ensure_counter_data_loaded(state: &mut PilotState) {
     state.counter_data_loaded = true;
 }
 
+thread_local! {
+    static PILOT_STATE: RefCell<Option<Rc<RefCell<PilotState>>>> = RefCell::new(None);
+}
+
+/// Loads counter boot data (warehouses, customers, payment modes, print formats) on the
+/// worker pool and applies it on the UI thread via `upgrade_in_event_loop` -- no polling
+/// timer, so the app stays at ~0% CPU while idle.
+fn start_counter_boot_loader(
+    app: &AppWindow,
+    state: &Rc<RefCell<PilotState>>,
+    desk: &Rc<RefCell<FullDeskControllers>>,
+) -> Option<()> {
+    let config = state.borrow().runtime_config.clone()?;
+    let session_client = desk.borrow().workspace.client().cloned();
+    PILOT_STATE.with(|slot| *slot.borrow_mut() = Some(state.clone()));
+    crate::runtime::spawn_erp(
+        app.as_weak(),
+        move || fetch_counter_boot_data(&config, session_client),
+        move |app, result| {
+            let Some(state) = PILOT_STATE.with(|slot| slot.borrow().clone()) else {
+                return;
+            };
+            match result {
+                Ok(data) => {
+                    let mut state_ref = state.borrow_mut();
+                    apply_counter_boot_data(&app, &mut state_ref, data);
+                }
+                Err(error) => {
+                    app.set_status_text(format!("Counter boot data failed: {error}").into());
+                }
+            }
+        },
+    );
+    Some(())
+}
+
+/// Applies a background customer search reply on the UI thread (called from the
+/// `spawn_erp` completion, so no polling timer is needed).
+fn apply_customer_search_result(
+    app: &AppWindow,
+    token: u64,
+    result: Result<Vec<khitmee_erp::write_path::LinkSearchOption>, String>,
+) {
+    let Some(state) = PILOT_STATE.with(|slot| slot.borrow().clone()) else {
+        return;
+    };
+    if !state.borrow().customer_search_generation.is_current(token) {
+        return;
+    }
+    let Ok(options) = result else {
+        return;
+    };
+    let mut state_ref = state.borrow_mut();
+    for option in options {
+        if option.value.trim().is_empty()
+            || state_ref.customers.iter().any(|(_, value)| value == &option.value)
+        {
+            continue;
+        }
+        let mut label = if option.description.trim().is_empty() {
+            option.value.clone()
+        } else {
+            option.description.clone()
+        };
+        if state_ref
+            .customers
+            .iter()
+            .any(|(existing, value)| existing == &label && value != &option.value)
+        {
+            label = format!("{} ({})", label, option.value);
+        }
+        state_ref.customers.push((label, option.value));
+    }
+    let query = app.get_customer_filter_text().to_string();
+    app.set_customer_options(label_model(&filter_customer_rows(&state_ref.customers, &query)));
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     if env::var_os("SLINT_BACKEND").is_none() {
         env::set_var("SLINT_BACKEND", "software");
@@ -226,7 +303,11 @@ fn main() -> Result<(), slint::PlatformError> {
     let catalog = CatalogIndex::rebuild(stored_rows);
     let runtime_config = ErpRuntimeConfig::from_env();
     let (warehouses, customers, payment_modes, price_list, print_endpoint, print_token) =
-        load_counter_context(runtime_config.as_ref());
+        if runtime_config.is_some() {
+            empty_counter_context()
+        } else {
+            fallback_counter_context()
+        };
     let warehouse = warehouses
         .first()
         .map(|(_, value)| value.clone())
@@ -247,6 +328,8 @@ fn main() -> Result<(), slint::PlatformError> {
         warehouses,
         customers,
         payment_modes,
+        print_formats: Vec::new(),
+        customer_search_generation: crate::runtime::RouteGeneration::default(),
         warehouse,
         target_warehouse: String::new(),
         transfer_mode: "direct".into(),
@@ -322,12 +405,7 @@ fn main() -> Result<(), slint::PlatformError> {
     );
     {
         let state_ref = state.borrow();
-        app.set_warehouse_options(label_model(&state_ref.warehouses));
-        app.set_customer_options(label_model(&state_ref.customers));
-        app.set_payment_options(label_model(&state_ref.payment_modes));
-        let mut target_rows = vec![("Choose target warehouse".to_owned(), String::new())];
-        target_rows.extend(state_ref.warehouses.iter().cloned());
-        app.set_target_warehouse_options(label_model(&target_rows));
+        sync_counter_choice_models(&app, &state_ref);
         app.set_transfer_mode_options(label_model(&[
             ("Direct transfer".to_owned(), "direct".to_owned()),
             ("Dispatch to transit".to_owned(), "dispatch".to_owned()),
@@ -440,6 +518,47 @@ fn main() -> Result<(), slint::PlatformError> {
                     app.set_status_text(format!("Catalog refresh failed: {error}").into());
                 }
             }
+        }
+    });
+
+    PILOT_STATE.with(|slot| *slot.borrow_mut() = Some(state.clone()));
+    app.on_customer_filter_edited({
+        let app = app.as_weak();
+        let state = state.clone();
+        move |filter| {
+            let app = app.unwrap();
+            let query = filter.trim().to_owned();
+            let token = {
+                let state_ref = state.borrow();
+                app.set_customer_options(label_model(&filter_customer_rows(&state_ref.customers, &query)));
+                state_ref.customer_search_generation.bump()
+            };
+            if query.is_empty() {
+                return;
+            }
+            let (client, config) = {
+                let state_ref = state.borrow();
+                (state_ref.erp_client.clone(), state_ref.runtime_config.clone())
+            };
+            let Some(config) = config else {
+                return;
+            };
+            crate::runtime::spawn_erp(
+                app.as_weak(),
+                move || {
+                    let client = match client {
+                        Some(client) => client,
+                        None => ErpClient::login(&config.base_url, &config.username, &config.password)
+                            .map_err(|error| error.to_string())?,
+                    };
+                    client
+                        .search_link("Customer", &query, None, None, 20)
+                        .map_err(|error| error.to_string())
+                },
+                move |app, result| {
+                    apply_customer_search_result(&app, token, result);
+                },
+            );
         }
     });
 
@@ -615,6 +734,30 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    app.on_line_rate_edited({
+        let app = app.as_weak();
+        let state = state.clone();
+        move |code, value| {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let Ok(next) = trimmed.parse::<f64>() else {
+                return;
+            };
+            if let Some(line) = state
+                .lines
+                .iter_mut()
+                .find(|line| line.item.item_code == code.as_str())
+            {
+                line.item.rate = next.max(0.0);
+            }
+            refresh_voucher(&app, &state);
+        }
+    });
+
     app.on_clear_lines({
         let app = app.as_weak();
         let state = state.clone();
@@ -629,10 +772,12 @@ fn main() -> Result<(), slint::PlatformError> {
     app.on_print_format_selected({
         let state = state.clone();
         move |value| {
-            state.borrow_mut().print_format = if value == "a4" {
+            state.borrow_mut().print_format = if value == "A4" || value == "a4" {
                 "a4".into()
-            } else {
+            } else if value == "POS receipt" {
                 "voucher".into()
+            } else {
+                value.to_string()
             };
         }
     });
@@ -798,9 +943,9 @@ fn main() -> Result<(), slint::PlatformError> {
             state.invoice_sort_ascending = !state.invoice_sort_ascending;
             app.set_invoice_sort_label(
                 if state.invoice_sort_ascending {
-                    "ascending"
+                    "Oldest"
                 } else {
-                    "descending"
+                    "Newest"
                 }
                 .into(),
             );
@@ -1362,6 +1507,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    let _counter_boot_timer = start_counter_boot_loader(&app, &state, &desk);
     app.run()
 }
 

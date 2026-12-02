@@ -1,0 +1,226 @@
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+from hypothesis import Phase
+
+TOOLS_DIR = Path(__file__).resolve().parents[2]
+if str(TOOLS_DIR) not in sys.path:
+	sys.path.insert(0, str(TOOLS_DIR))
+
+from verify.kernel.context import LawContext
+from verify.kernel.model import Outcome, Tier
+from verify.kernel.registry import Registry
+from verify.kernel.runner import run_law
+from verify.packs.desktop import register
+from verify.packs.desktop.laws.data_parity import data_parity
+from verify.packs.desktop.laws.idle_quiet import idle_quiet
+from verify.packs.desktop.laws.nav_differential import nav_differential
+from verify.packs.desktop.laws.perf_budget import perf_budget
+from verify.packs.desktop.laws.visual_ssim import visual_ssim
+from verify.packs.desktop.protocol import (
+	CaptureRequest,
+	DeskRoute,
+	RouteUniverse,
+	format_route,
+	parse_route,
+)
+from verify.packs.desktop.visual import VisualCalibration
+from verify.packs.desktop.worlds import (
+	FakeDesktopPairWorld,
+	FakeDataRegressionWorld,
+	FakeIdleRegressionWorld,
+	FakeNavMismatchWorld,
+	FakeNavUnsupportedWorld,
+	FakePerfRegressionWorld,
+	FakeVisualRegressionWorld,
+	LiveDesktopPairWorld,
+)
+
+
+class DesktopPackSkeletonTests(unittest.TestCase):
+	def setUp(self):
+		self.universe = RouteUniverse(
+			workspaces=("Selling", "Stock"),
+			doctypes=("Sales Invoice", "Item"),
+			pages=("khitmee-sales",),
+			query_reports=("General Ledger",),
+		)
+
+	def test_register_worlds_and_visual_law(self):
+		registry = Registry()
+		register(registry)
+		self.assertIsInstance(registry.world("desktop.fake")(), FakeDesktopPairWorld)
+		self.assertIsInstance(registry.world("desktop.live")(), LiveDesktopPairWorld)
+		for name in (
+			"desktop.fake.visual_regression",
+			"desktop.fake.data_regression",
+			"desktop.fake.route_regression",
+			"desktop.fake.perf_regression",
+			"desktop.fake.idle_regression",
+			"desktop.fake.nav_unsupported",
+		):
+			with self.subTest(world=name):
+				self.assertTrue(callable(registry.world(name)))
+		spec = registry.get("desktop.visual_ssim")
+		self.assertTrue(spec.needs_bench)
+		self.assertTrue(spec.live)
+		self.assertEqual(spec.world, "desktop.live")
+
+	def test_route_reference_parser_round_trip_examples(self):
+		routes = (
+			DeskRoute("home"),
+			DeskRoute("home", workspace="Selling"),
+			DeskRoute("list", doctype="Sales Invoice"),
+			DeskRoute("form", doctype="Sales Invoice", name="ACC-SINV-2026-0001"),
+			DeskRoute("new", doctype="Item"),
+			DeskRoute("view", doctype="Sales Invoice", view="report"),
+			DeskRoute("report", report="General Ledger"),
+			DeskRoute("print", doctype="Sales Invoice", name="ACC-SINV-2026-0001"),
+			DeskRoute("page", page="khitmee-sales"),
+		)
+		for route in routes:
+			with self.subTest(route=route):
+				self.assertEqual(parse_route(format_route(route), self.universe), route)
+
+	def test_fake_pair_capture_is_deterministic_and_uses_capture_protocol(self):
+		world = FakeDesktopPairWorld()
+		request = CaptureRequest(DeskRoute("list", doctype="Sales Invoice"), 1366, 768, "light")
+		first = world.capture_pair(request)
+		second = world.capture_pair(request)
+		self.assertEqual(first.web.title, second.web.title)
+		self.assertEqual(first.native.title, second.native.title)
+		self.assertEqual(first.web.route, "/app/sales-invoice")
+		self.assertTrue(Path(first.web.screenshot_path).exists())
+		self.assertTrue(Path(first.native.screenshot_path).exists())
+		self.assertIsNotNone(first.web.memory_bytes)
+		self.assertIsNotNone(first.native.cpu_percent)
+
+
+class DesktopVisualLawTests(unittest.TestCase):
+	def test_visual_law_accepts_deterministic_fake_pair(self):
+		world = FakeDesktopPairWorld()
+		request = CaptureRequest(DeskRoute("list", doctype="Sales Invoice"), 1366, 768, "light")
+		ctx = LawContext(world, lambda strategy: request)
+		visual_ssim(ctx)
+		self.assertTrue(ctx.commit())
+
+	def test_visual_law_rejects_synthetic_structural_regression(self):
+		registry = Registry()
+		register(registry)
+		spec = registry.get("desktop.visual_ssim")
+		result = run_law(
+			spec,
+			FakeVisualRegressionWorld,
+			tier=Tier.PR,
+			max_examples=1,
+			seed=0,
+			phases=(Phase.generate,),
+		)
+		self.assertEqual(result.outcome, Outcome.FAIL)
+		self.assertIsNotNone(result.counterexample)
+
+	def test_committed_calibration_is_strict_and_fails_closed_when_unmeasured(self):
+		calibration = VisualCalibration.load()
+		with self.assertRaisesRegex(RuntimeError, "no measured web-vs-web SSIM calibration"):
+			calibration.threshold("/app", 1366, 768, "light")
+
+
+class DesktopRouteAndDataLawTests(unittest.TestCase):
+	def test_route_roundtrip_law_passes_offline_with_coverage(self):
+		registry = Registry()
+		register(registry)
+		spec = registry.get("desktop.route_roundtrip")
+		result = run_law(spec, FakeDesktopPairWorld, tier=Tier.EDIT, max_examples=25, seed=0)
+		self.assertEqual(result.outcome, Outcome.PASS, result.detail)
+		self.assertFalse(result.missing_classes)
+
+	def test_data_parity_accepts_fake_pair_and_rejects_regression(self):
+		world = FakeDesktopPairWorld()
+		request = CaptureRequest(DeskRoute("list", doctype="Sales Invoice"), 1366, 768, "light")
+		ctx = LawContext(world, lambda strategy: request)
+		data_parity(ctx)
+		self.assertTrue(ctx.commit())
+
+		registry = Registry()
+		register(registry)
+		spec = registry.get("desktop.data_parity")
+		result = run_law(
+			spec,
+			FakeDataRegressionWorld,
+			tier=Tier.PR,
+			max_examples=1,
+			seed=0,
+			phases=(Phase.generate,),
+		)
+		self.assertEqual(result.outcome, Outcome.FAIL)
+
+
+
+class DesktopPerfLawTests(unittest.TestCase):
+	def test_perf_laws_accept_deterministic_fake_pair(self):
+		world = FakeDesktopPairWorld()
+		request = CaptureRequest(DeskRoute("list", doctype="Sales Invoice"), 1366, 768, "light")
+		ctx = LawContext(world, lambda strategy: request)
+		perf_budget(ctx)
+		self.assertTrue(ctx.commit())
+		ctx = LawContext(world, lambda strategy: 60)
+		idle_quiet(ctx)
+		self.assertTrue(ctx.commit())
+
+	def test_perf_and_idle_canary_regressions_fail(self):
+		registry = Registry()
+		register(registry)
+		for law_id, world_factory in (
+			("desktop.perf_budget", FakePerfRegressionWorld),
+			("desktop.idle_quiet", FakeIdleRegressionWorld),
+		):
+			with self.subTest(law=law_id):
+				result = run_law(
+					registry.get(law_id),
+					world_factory,
+					tier=Tier.PR,
+					max_examples=1,
+					seed=0,
+					phases=(Phase.generate,),
+				)
+				self.assertEqual(result.outcome, Outcome.FAIL)
+
+
+
+class DesktopNavigationLawTests(unittest.TestCase):
+	def test_nav_law_passes_fake_pair_and_is_vacuous_when_automation_is_missing(self):
+		registry = Registry()
+		register(registry)
+		spec = registry.get("desktop.nav_differential")
+		passed = run_law(spec, FakeDesktopPairWorld, tier=Tier.PR, max_examples=20, seed=0)
+		self.assertEqual(passed.outcome, Outcome.PASS, sorted(passed.missing_classes))
+		unsupported = run_law(
+			spec,
+			FakeNavUnsupportedWorld,
+			tier=Tier.PR,
+			max_examples=5,
+			seed=0,
+			phases=(Phase.generate,),
+		)
+		self.assertEqual(unsupported.outcome, Outcome.VACUOUS)
+		self.assertIn("nav:sidebar", unsupported.missing_classes)
+
+	def test_nav_mismatch_canary_fails(self):
+		registry = Registry()
+		register(registry)
+		result = run_law(
+			registry.get("desktop.nav_differential"),
+			FakeNavMismatchWorld,
+			tier=Tier.PR,
+			max_examples=1,
+			seed=0,
+			phases=(Phase.generate,),
+		)
+		self.assertEqual(result.outcome, Outcome.FAIL)
+
+
+if __name__ == "__main__":
+	unittest.main()
