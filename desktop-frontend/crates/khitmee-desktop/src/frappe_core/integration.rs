@@ -2324,6 +2324,11 @@ pub fn resolve_initial_screen_and_bootstrap(
             configured_doctype_override(),
             named_report_override(),
         )
+    } else if screen == 6 && auto_login_pending {
+        Route::Form {
+            doctype: active_frappe_doctype(&state_ref).to_owned(),
+            name: configured_document_override().unwrap_or_default(),
+        }
     } else {
         route_for_screen(screen, &state_ref, &desk_ref)
     };

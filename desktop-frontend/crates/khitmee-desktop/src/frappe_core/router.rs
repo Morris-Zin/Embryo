@@ -568,6 +568,7 @@ impl Route {
             Self::List { doctype } | Self::ListReport { doctype } => doctype.clone(),
             Self::Form { name, doctype } if name.is_empty() => doctype.clone(),
             Self::Form { name, .. } => name.clone(),
+            Self::Report { name } => format!("Reports / {name}"),
             Self::Kanban { board, .. } if !board.is_empty() => board.clone(),
             Self::Print { name, .. } if !name.is_empty() => format!("{name} / Print"),
             Self::Print { .. } => "Print".into(),

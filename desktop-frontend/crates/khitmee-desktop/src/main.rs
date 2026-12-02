@@ -575,7 +575,11 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     app.global::<Theme>().set_dark(desk.borrow().workspace.dark_mode());
     let (initial_screen, auto_login_pending) = resolve_initial_screen_and_bootstrap(&app, &state, &desk);
-    let initial_route = desk.borrow().router.current().clone();
+    let initial_route = if auto_login_pending {
+        Route::Login
+    } else {
+        desk.borrow().router.current().clone()
+    };
     apply_router_route(&app, &initial_route, false, false);
     bind_full_desk_callbacks(&app, &state, &desk);
     let startup_splash = if initial_screen == 8 && !env_auth.has_complete_credentials() {
