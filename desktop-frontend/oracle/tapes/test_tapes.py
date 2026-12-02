@@ -1,4 +1,4 @@
-from contextlib import ExitStack, contextmanager, redirect_stderr
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO, StringIO
 import json
@@ -17,8 +17,8 @@ from urllib.request import Request, urlopen
 
 from impact import APP, plan_impact, select_scenarios
 from record import LONG_ORACLE_REQUEST_MS, Traffic, optimized_png, prepare_fixture, retry_busy_request
-from ratchet import FORMAT, check_identity, compare, main as ratchet_main, read_evidence
-from replay import Mcp, SCENARIO_DIRS, load_scenarios, request_diff, scenario_archetype
+from ratchet import FORMAT, QUARANTINE_PATH, check_identity, compare, main as ratchet_main, read_evidence
+from replay import Mcp, SCENARIO_DIRS, load_scenarios, request_diff, run_repeated, scenario_archetype
 from native_extra import NativeExtraRecorder, substitute_fixture
 from replay_server import Replay, serve
 from tape import Store, canonical_json, digest, live_read, match_key, read_request, request_key, response_body
@@ -726,6 +726,28 @@ class CorpusArtifactTests(unittest.TestCase):
                 ))
 
 
+class RepeatTests(unittest.TestCase):
+    def test_repeat_reports_mixed_and_consistently_failing_scenarios(self):
+        scratch = Path(self.enterContext(TemporaryDirectory()))
+        directories = []
+
+        def run(*, out):
+            directories.append(out)
+            mixed = "PASS" if out.name == "run-01" else "FAIL"
+            return {"counts": {"PASS": 1 + (mixed == "PASS"), "FAIL": int(mixed == "FAIL"), "BLOCKED": 1},
+                    "scenarios": {"stable": {"status": "PASS"}, "mixed": {"status": mixed},
+                                  "unavailable": {"status": "BLOCKED"}}}
+
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(run_repeated(run, scratch, 2), 2)
+        summary = read_evidence(scratch / "repeat-summary.json")
+        self.assertEqual(directories, [scratch / "run-01", scratch / "run-02"])
+        self.assertEqual(summary["below_100_percent"], {"mixed": {"PASS": 1, "FAIL": 1},
+                                                        "unavailable": {"BLOCKED": 2}})
+        self.assertEqual(summary["counts"], {"PASS": 3, "FAIL": 1, "BLOCKED": 2})
+        self.assertIn("mixed (1/2 PASS, 1 FAIL, 0 BLOCKED)", output.getvalue())
+
+
 class RatchetTests(unittest.TestCase):
     def test_only_regressions_and_new_write_occurrences_fail(self):
         request = {"method": "POST", "path": "/api/method/save", "args": {"value": "x"}}
@@ -762,6 +784,42 @@ class RatchetTests(unittest.TestCase):
             regressions, _ = compare(self.base, {"scenarios": {}}, selection)
             self.assertEqual(regressions, ["sale: missing candidate result (deleted or not replayed)"])
 
+    def test_quarantine_preserves_missing_evidence_blocked_and_unmatched_writes(self):
+        selection = self.selection(self.inventory, ["desktop-frontend/e2e/scenarios/sale.json"])
+        active = {"sale"}
+        write = {"method": "POST", "path": "/api/method/save", "args": {}}
+        failure = {"status": "FAIL", "unmatched_writes": []}
+        self.assertEqual(compare(self.base, {"scenarios": {"sale": failure}}, selection, active), ([], []))
+        _, improvements = compare({"scenarios": {"sale": failure}},
+                                  {"scenarios": {"sale": self.result}}, selection, active)
+        self.assertEqual(improvements, [])
+        for candidate, regression in (
+            ({}, "sale: missing candidate result (deleted or not replayed)"),
+            ({"sale": {**failure, "status": "BLOCKED"}}, "sale: PASS → BLOCKED"),
+            ({"sale": {**failure, "unmatched_writes": [write]}}, "sale: 1 new unmatched POST /api/method/save"),
+        ):
+            self.assertEqual(compare(self.base, {"scenarios": candidate}, selection, active)[0], [regression])
+
+    def test_ratchet_reports_quarantine_and_enforces_expiry_from_base(self):
+        selection = self.selection(self.inventory, ["desktop-frontend/e2e/scenarios/sale.json"])
+        scratch = Path(self.enterContext(TemporaryDirectory()))
+        report, baseline, plan = (scratch / name for name in ("report.json", "baseline.json", "plan.json"))
+        report.write_bytes(canonical_json({**self.base, "scenarios": {"sale": {"status": "FAIL"}}}))
+        baseline.write_bytes(canonical_json(self.base))
+        plan.write_bytes(canonical_json(selection))
+        args = ["ratchet", "--report", str(report), "--revision", "head", "--baseline", str(baseline),
+                "--base-revision", "base", "--selection", str(plan)]
+        for expires, code, prefix in (("2099-01-01", 0, "Quarantined"),
+                                      ("2000-01-01", 1, "Expired quarantine")):
+            with self.subTest(expires=expires):
+                record = {"sale": {"owner": "@owner", "reason": "Known flake", "expires": expires}}
+                with (patch("sys.argv", args), redirect_stdout(StringIO()) as output,
+                      patch("ratchet.subprocess.check_output",
+                            side_effect=[QUARANTINE_PATH.encode(), canonical_json(record)]) as git):
+                    self.assertEqual(ratchet_main(), code)
+                git.assert_called_with(["git", "show", f"base:{QUARANTINE_PATH}"])
+                self.assertIn(f"{prefix}: sale: PASS → FAIL, owner @owner, expiry {expires} UTC", output.getvalue())
+
     def test_rename_requires_evidence_for_the_original_id(self):
         selection = self.selection({"other": self.other, "renamed": {**self.sale, "name": "renamed"}})
         self.assertEqual(selection["expected"], ["sale"])
@@ -791,7 +849,7 @@ class RatchetTests(unittest.TestCase):
         plan.write_bytes(canonical_json(selection))
         args = ["ratchet", "--report", str(report), "--revision", "head", "--baseline", str(baseline),
                 "--base-revision", "base", "--selection", str(plan)]
-        with patch("sys.argv", args):
+        with patch("sys.argv", args), patch("ratchet.base_quarantine", return_value={}):
             self.assertEqual(ratchet_main(), 0)
             baseline.write_bytes(canonical_json({**self.base, "revision": "wrong"}))
             with self.assertRaises(SystemExit), redirect_stderr(StringIO()) as errors:
