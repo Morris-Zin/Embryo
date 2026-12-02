@@ -29,7 +29,7 @@ SESSION_USER = "/api/method/frappe.auth.get_logged_user"
 FEEDBACK = {"Not Saved", "Saved", "Assigned", "Comment added", "Tag added"}
 SAFE_HEADERS = {"content-type", "location", "content-language"}
 DESK_PAGES = {"/app/desktop", "/app/modules", "/app/user-profile"}
-LONG_ORACLE_REQUEST_MS = 115000
+LONG_ORACLE_REQUEST_MS = 295000
 NETWORK_SETTLE_TIMEOUT = 300
 
 
@@ -110,7 +110,7 @@ class Traffic:
 
     def start(self, request):
         parsed = urlsplit(request.url)
-        if parsed.scheme not in {"http", "https"}:
+        if parsed.scheme not in {"http", "https"} or parsed.path.startswith("/assets/"):
             return
         self.last_change = time.monotonic()
         row = {"request": request_key(request.method, request.url, request.post_data_buffer or b"",
@@ -125,18 +125,17 @@ class Traffic:
         row = self.pending.get(request)
         if row is None:
             return
+        # Playwright event handlers run inside the browser event loop. Waiting
+        # for a response body there can deadlock recording, especially for
+        # streamed or large responses, so retain the response object and read it
+        # after network settlement instead.
         try:
             response = request.response()
             if response.status == 429:
                 self.errors.append("Desk recording exhausted HTTP 429 retries")
                 return
             headers = {key: value for key, value in response.headers.items() if key in SAFE_HEADERS}
-            media = headers.get("content-type", "")
-            body = b"" if 300 <= response.status < 400 or response.status == 204 else response.body()
-            row["response"] = {
-                "status": response.status, "headers": redact(headers, self.secrets),
-                "body": self.store.put("http", response_body(body, media, self.secrets)),
-            }
+            row["response_capture"] = (response, redact(headers, self.secrets))
         except Exception as error:
             self.errors.append(f"Could not capture HTTP response at {row['request']['path']} "
                                f"({type(error).__name__})")
@@ -161,9 +160,24 @@ class Traffic:
             self.page.wait_for_timeout(50)
 
     def drain(self):
+        rows, self.rows = self.rows, []
+        for row in rows:
+            capture = row.pop("response_capture", None)
+            if capture is None:
+                continue
+            response, headers = capture
+            try:
+                media = headers.get("content-type", "")
+                body = b"" if 300 <= response.status < 400 or response.status == 204 else response.body()
+                row["response"] = {
+                    "status": response.status, "headers": headers,
+                    "body": self.store.put("http", response_body(body, media, self.secrets)),
+                }
+            except Exception as error:
+                self.errors.append(f"Could not capture HTTP response at {row['request']['path']} "
+                                   f"({type(error).__name__})")
         if self.errors:
             raise RuntimeError(self.errors[0])
-        rows, self.rows = self.rows, []
         return rows
 
 
