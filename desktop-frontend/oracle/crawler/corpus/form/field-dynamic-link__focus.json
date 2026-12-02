@@ -1,0 +1,83 @@
+{
+  "action": "focus",
+  "archetype": "form",
+  "control_type": "Dynamic Link",
+  "example_doctypes": [
+    "Payment Entry",
+    "Stock Ledger Entry"
+  ],
+  "example_routes": [
+    "/app/payment-entry/new",
+    "/app/stock-ledger-entry/{latest}"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {
+            "routes": "array"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.search.search_link",
+          "query": {
+            "doctype": "string",
+            "ignore_user_permissions": "integer",
+            "link_fieldname": "string",
+            "page_length": "integer",
+            "reference_doctype": "string",
+            "txt": "string"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "Dynamic Link",
+        "data_label": null,
+        "fieldname": "party",
+        "kind": "field",
+        "label": "Party",
+        "role": "control"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/payment-entry/new",
+      "route_changed": false,
+      "source_route": "/app/payment-entry/new"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Dynamic Link",
+        "data_label": null,
+        "fieldname": "voucher_no",
+        "kind": "field",
+        "label": null,
+        "role": "control"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/stock-ledger-entry/{latest}",
+      "route_changed": false,
+      "source_route": "/app/stock-ledger-entry/{latest}"
+    }
+  ],
+  "observed_count": 2,
+  "schema": 1
+}

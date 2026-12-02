@@ -1,0 +1,173 @@
+{
+  "action": "focus",
+  "archetype": "print",
+  "control_type": "Link",
+  "example_doctypes": [
+    "Account",
+    "Customer",
+    "GL Entry",
+    "Item",
+    "Sales Invoice",
+    "Stock Entry",
+    "Stock Ledger Entry",
+    "Supplier",
+    "Warehouse"
+  ],
+  "example_routes": [
+    "/app/print/account/{latest}",
+    "/app/print/customer/{latest}",
+    "/app/print/gl-entry/{latest}",
+    "/app/print/item/{latest}",
+    "/app/print/sales-invoice/{latest}",
+    "/app/print/stock-entry/{latest}",
+    "/app/print/stock-ledger-entry/{latest}",
+    "/app/print/supplier/{latest}"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {
+            "_lang": "string",
+            "doc": "object",
+            "letterhead": "string",
+            "no_letterhead": "integer",
+            "print_format": "string",
+            "settings": "object",
+            "style": "string"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.www.printview.get_html_and_style",
+          "query": {},
+          "status": 200
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.search.search_link",
+          "query": {
+            "doctype": "string",
+            "filters": "object",
+            "link_fieldname": "string",
+            "page_length": "integer",
+            "reference_doctype": "string",
+            "txt": "string"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "Link",
+        "data_label": null,
+        "fieldname": "print_format",
+        "kind": "field",
+        "label": "Print Format",
+        "role": "control"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/print/customer/{latest}",
+      "route_changed": false,
+      "source_route": "/app/print/customer/{latest}"
+    },
+    {
+      "calls": [
+        {
+          "form": {
+            "docname": "string",
+            "doctype": "string"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        }
+      ],
+      "element": {
+        "control_type": "Link",
+        "data_label": null,
+        "fieldname": "print_format",
+        "kind": "field",
+        "label": "Print Format",
+        "role": "control"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "controls": 2
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/print/sales-invoice/{latest}",
+      "route_changed": false,
+      "source_route": "/app/print/sales-invoice/{latest}"
+    },
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.search.search_link",
+          "query": {
+            "doctype": "string",
+            "filters": "object",
+            "link_fieldname": "string",
+            "page_length": "integer",
+            "reference_doctype": "string",
+            "txt": "string"
+          },
+          "status": 200
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.form.load.getdoctype",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "with_parent": "integer"
+          },
+          "status": 200
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.form.load.getdoctype",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "with_parent": "integer"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "Link",
+        "data_label": null,
+        "fieldname": "print_format",
+        "kind": "field",
+        "label": "Print Format",
+        "role": "control"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/print/item/{latest}",
+      "route_changed": false,
+      "source_route": "/app/print/item/{latest}"
+    }
+  ],
+  "observed_count": 24,
+  "schema": 1
+}

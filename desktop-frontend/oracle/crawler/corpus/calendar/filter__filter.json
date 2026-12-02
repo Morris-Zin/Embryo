@@ -1,0 +1,88 @@
+{
+  "action": "filter",
+  "archetype": "calendar",
+  "control_type": "filter",
+  "example_doctypes": [
+    "Journal Entry",
+    "Stock Entry",
+    "Warehouse"
+  ],
+  "example_routes": [
+    "/app/journal-entry/view/calendar",
+    "/app/stock-entry/view/calendar",
+    "/app/warehouse/view/calendar"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "filter",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "filter",
+        "label": "Filter",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 105
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/journal-entry/view/calendar",
+      "route_changed": false,
+      "source_route": "/app/journal-entry/view/calendar"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "filter",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "filter",
+        "label": "Filter",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 137
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/stock-entry/view/calendar",
+      "route_changed": false,
+      "source_route": "/app/stock-entry/view/calendar"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "filter",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "filter",
+        "label": "Filter",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 34
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/warehouse/view/calendar",
+      "route_changed": false,
+      "source_route": "/app/warehouse/view/calendar"
+    }
+  ],
+  "observed_count": 3,
+  "schema": 1
+}

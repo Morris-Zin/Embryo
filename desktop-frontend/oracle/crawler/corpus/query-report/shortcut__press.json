@@ -1,0 +1,164 @@
+{
+  "action": "press",
+  "archetype": "query-report",
+  "control_type": "shortcut",
+  "example_doctypes": [
+    "Account",
+    "Customer",
+    "Item",
+    "Purchase Invoice",
+    "Stock Entry",
+    "Supplier"
+  ],
+  "example_routes": [
+    "/app/query-report/Accounts%20Payable",
+    "/app/query-report/Accounts%20Payable%20Summary",
+    "/app/query-report/BOM%20Variance%20Report",
+    "/app/query-report/Customer%20Credit%20Balance",
+    "/app/query-report/Financial%20Ratios",
+    "/app/query-report/IRS%201099",
+    "/app/query-report/Item%20Price%20Stock",
+    "/app/query-report/Item%20Variant%20Details"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {
+            "report_name": "string"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.desk.query_report.get_script",
+          "query": {},
+          "status": 200
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.reportview.get_list",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "object",
+            "limit": "integer"
+          },
+          "status": 200
+        },
+        {
+          "form": {},
+          "method": "POST",
+          "path": "/api/method/erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions",
+          "query": {},
+          "status": 200
+        }
+      ],
+      "element": {
+        "keys": "Control+k",
+        "kind": "shortcut"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [
+          {
+            "fields": [],
+            "title": "Search"
+          }
+        ],
+        "dom": {
+          "buttons": 3,
+          "controls": 20,
+          "dialogs": 1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/query-report/Accounts%20Payable",
+      "route_changed": false,
+      "source_route": "/app/query-report/Accounts%20Payable"
+    },
+    {
+      "calls": [
+        {
+          "form": {
+            "report_name": "string"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.desk.query_report.get_script",
+          "query": {},
+          "status": 200
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.reportview.get_list",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "object",
+            "limit": "integer"
+          },
+          "status": 200
+        },
+        {
+          "form": {},
+          "method": "POST",
+          "path": "/api/method/erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions",
+          "query": {},
+          "status": 200
+        }
+      ],
+      "element": {
+        "keys": "Control+k",
+        "kind": "shortcut"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [
+          {
+            "fields": [],
+            "title": "Search"
+          }
+        ],
+        "dom": {
+          "dialogs": 1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/query-report/Accounts%20Payable%20Summary",
+      "route_changed": false,
+      "source_route": "/app/query-report/Accounts%20Payable%20Summary"
+    },
+    {
+      "calls": [
+        {
+          "form": {
+            "routes": "array"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        }
+      ],
+      "element": {
+        "keys": "Control+g",
+        "kind": "shortcut"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/query-report/Accounts%20Payable",
+      "route_changed": false,
+      "source_route": "/app/query-report/Accounts%20Payable"
+    }
+  ],
+  "observed_count": 19,
+  "schema": 1
+}

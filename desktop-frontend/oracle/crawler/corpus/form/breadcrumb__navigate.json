@@ -1,0 +1,189 @@
+{
+  "action": "navigate",
+  "archetype": "form",
+  "control_type": "breadcrumb",
+  "example_doctypes": [
+    "GL Entry",
+    "Sales Invoice"
+  ],
+  "example_routes": [
+    "/app/gl-entry/{latest}",
+    "/app/sales-invoice/{latest}"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.reportview.get_list",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "object",
+            "limit": "integer",
+            "or_filters": "array",
+            "order_by": "string"
+          },
+          "status": 200
+        },
+        {
+          "form": {
+            "doctype": "string",
+            "fields": "array",
+            "filters": "array",
+            "group_by": "string",
+            "order_by": "string",
+            "page_length": "integer",
+            "start": "integer",
+            "view": "string",
+            "with_comment_count": "integer"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.desk.reportview.get",
+          "query": {},
+          "status": 200
+        },
+        {
+          "form": {
+            "doctype": "string",
+            "user_settings": "object"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "doctype": "string",
+            "user_settings": "object"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.reportview.get_count",
+          "query": {
+            "distinct": "boolean",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "array",
+            "limit": "integer"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "breadcrumb",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "breadcrumb",
+        "label": null,
+        "role": "link"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 4,
+          "controls": -22,
+          "rows": 501
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/gl-entry",
+      "route_changed": true,
+      "source_route": "/app/gl-entry/{latest}"
+    },
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.reportview.get_list",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "object",
+            "limit": "integer",
+            "or_filters": "array",
+            "order_by": "string"
+          },
+          "status": 200
+        },
+        {
+          "form": {
+            "doctype": "string",
+            "fields": "array",
+            "filters": "array",
+            "group_by": "string",
+            "order_by": "string",
+            "page_length": "integer",
+            "start": "integer",
+            "view": "string",
+            "with_comment_count": "integer"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.desk.reportview.get",
+          "query": {},
+          "status": 200
+        },
+        {
+          "form": {
+            "doctype": "string",
+            "user_settings": "object"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.reportview.get_count",
+          "query": {
+            "distinct": "boolean",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "array",
+            "limit": "integer"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "breadcrumb",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "breadcrumb",
+        "label": null,
+        "role": "link"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": -4,
+          "controls": -17,
+          "rows": 99
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/sales-invoice",
+      "route_changed": true,
+      "source_route": "/app/sales-invoice/{latest}"
+    }
+  ],
+  "observed_count": 2,
+  "schema": 1
+}

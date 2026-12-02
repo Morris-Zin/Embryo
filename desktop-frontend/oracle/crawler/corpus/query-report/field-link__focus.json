@@ -1,0 +1,160 @@
+{
+  "action": "focus",
+  "archetype": "query-report",
+  "control_type": "Link",
+  "example_doctypes": [
+    "Account",
+    "Customer",
+    "GL Entry",
+    "Journal Entry",
+    "Payment Entry",
+    "Purchase Invoice",
+    "Sales Invoice",
+    "Stock Entry",
+    "Stock Ledger Entry"
+  ],
+  "example_routes": [
+    "/app/query-report/Accounts%20Payable",
+    "/app/query-report/Accounts%20Receivable",
+    "/app/query-report/Accounts%20Receivable%20Summary",
+    "/app/query-report/Available%20Batch%20Report",
+    "/app/query-report/Available%20Serial%20No",
+    "/app/query-report/BOM%20Variance%20Report",
+    "/app/query-report/Balance%20Sheet",
+    "/app/query-report/Bank%20Clearance%20Summary"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.reportview.get_list",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "object",
+            "limit": "integer"
+          },
+          "status": 200
+        },
+        {
+          "form": {},
+          "method": "POST",
+          "path": "/api/method/erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions",
+          "query": {},
+          "status": 200
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.search.search_link",
+          "query": {
+            "doctype": "string",
+            "link_fieldname": "string",
+            "page_length": "integer",
+            "reference_doctype": "string",
+            "txt": "string"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "Link",
+        "data_label": null,
+        "fieldname": "company",
+        "kind": "field",
+        "label": null,
+        "role": "control"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 2,
+          "controls": 10
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/query-report/Accounts%20Receivable",
+      "route_changed": false,
+      "source_route": "/app/query-report/Accounts%20Receivable"
+    },
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.search.search_link",
+          "query": {
+            "doctype": "string",
+            "filters": "array",
+            "link_fieldname": "string",
+            "page_length": "integer",
+            "query": "string",
+            "reference_doctype": "string",
+            "txt": "string"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "Link",
+        "data_label": null,
+        "fieldname": "account",
+        "kind": "field",
+        "label": null,
+        "role": "control"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/query-report/Bank%20Clearance%20Summary",
+      "route_changed": false,
+      "source_route": "/app/query-report/Bank%20Clearance%20Summary"
+    },
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.search.search_link",
+          "query": {
+            "doctype": "string",
+            "link_fieldname": "string",
+            "page_length": "integer",
+            "reference_doctype": "string",
+            "txt": "string"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "Link",
+        "data_label": null,
+        "fieldname": "company",
+        "kind": "field",
+        "label": null,
+        "role": "control"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/query-report/Accounts%20Payable",
+      "route_changed": false,
+      "source_route": "/app/query-report/Accounts%20Payable"
+    }
+  ],
+  "observed_count": 14,
+  "schema": 1
+}

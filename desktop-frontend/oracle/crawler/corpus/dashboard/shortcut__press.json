@@ -1,0 +1,134 @@
+{
+  "action": "press",
+  "archetype": "dashboard",
+  "control_type": "shortcut",
+  "example_doctypes": [
+    "Account",
+    "Customer",
+    "GL Entry",
+    "Item",
+    "Journal Entry",
+    "Payment Entry",
+    "Purchase Invoice",
+    "Sales Invoice",
+    "Stock Entry",
+    "Stock Ledger Entry",
+    "Supplier",
+    "Warehouse"
+  ],
+  "example_routes": [
+    "/app/account/view/dashboard",
+    "/app/customer/view/dashboard",
+    "/app/gl-entry/view/dashboard",
+    "/app/item/view/dashboard",
+    "/app/journal-entry/view/dashboard",
+    "/app/payment-entry/view/dashboard",
+    "/app/purchase-invoice/view/dashboard",
+    "/app/sales-invoice/view/dashboard"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.form.load.getdoc",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "name": "string"
+          },
+          "status": 200
+        },
+        {
+          "form": {
+            "chart_name": "string",
+            "filters": "array",
+            "from_date": "string",
+            "heatmap_year": "string",
+            "refresh": "integer",
+            "time_interval": "string",
+            "timespan": "string",
+            "to_date": "string"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get",
+          "query": {},
+          "status": 200
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.client.get",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "name": "string"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "keys": "Control+k",
+        "kind": "shortcut"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [
+          {
+            "fields": [],
+            "title": "Search"
+          }
+        ],
+        "dom": {
+          "buttons": 3,
+          "dialogs": 1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/purchase-invoice",
+      "route_changed": true,
+      "source_route": "/app/purchase-invoice/view/dashboard"
+    },
+    {
+      "calls": [],
+      "element": {
+        "keys": "Escape",
+        "kind": "shortcut"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": -9,
+          "menu_items": -9
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/account/view/dashboard",
+      "route_changed": false,
+      "source_route": "/app/account/view/dashboard"
+    },
+    {
+      "calls": [],
+      "element": {
+        "keys": "Control+g",
+        "kind": "shortcut"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/account/view/dashboard",
+      "route_changed": false,
+      "source_route": "/app/account/view/dashboard"
+    }
+  ],
+  "observed_count": 28,
+  "schema": 1
+}

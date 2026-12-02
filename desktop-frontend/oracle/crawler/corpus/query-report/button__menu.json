@@ -1,0 +1,101 @@
+{
+  "action": "menu",
+  "archetype": "query-report",
+  "control_type": "button",
+  "example_doctypes": [
+    "Account",
+    "Customer",
+    "GL Entry",
+    "Item",
+    "Journal Entry",
+    "Payment Entry",
+    "Stock Entry",
+    "Supplier"
+  ],
+  "example_routes": [
+    "/app/query-report/BOM%20Variance%20Report",
+    "/app/query-report/Bank%20Clearance%20Summary",
+    "/app/query-report/Bank%20Reconciliation%20Statement",
+    "/app/query-report/Cash%20Flow",
+    "/app/query-report/Cheques%20and%20Deposits%20Incorrectly%20cleared",
+    "/app/query-report/Customer%20Credit%20Balance",
+    "/app/query-report/Financial%20Ratios",
+    "/app/query-report/IRS%201099"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "button",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "button",
+        "label": "Menu",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 7,
+          "menu_items": 7
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/query-report/BOM%20Variance%20Report",
+      "route_changed": false,
+      "source_route": "/app/query-report/BOM%20Variance%20Report"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "button",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "button",
+        "label": "Menu",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 7,
+          "menu_items": 7
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/query-report/Bank%20Clearance%20Summary",
+      "route_changed": false,
+      "source_route": "/app/query-report/Bank%20Clearance%20Summary"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "button",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "button",
+        "label": "Menu",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 7,
+          "menu_items": 7
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/query-report/Bank%20Reconciliation%20Statement",
+      "route_changed": false,
+      "source_route": "/app/query-report/Bank%20Reconciliation%20Statement"
+    }
+  ],
+  "observed_count": 11,
+  "schema": 1
+}

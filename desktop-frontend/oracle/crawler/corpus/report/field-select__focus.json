@@ -1,0 +1,108 @@
+{
+  "action": "focus",
+  "archetype": "report",
+  "control_type": "Select",
+  "example_doctypes": [
+    "Journal Entry",
+    "Payment Entry",
+    "Purchase Invoice",
+    "Sales Invoice"
+  ],
+  "example_routes": [
+    "/app/journal-entry/view/report",
+    "/app/payment-entry/view/report",
+    "/app/purchase-invoice/view/report",
+    "/app/sales-invoice/view/report"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {
+            "routes": "array"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "distinct": "boolean",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "object"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.desk.reportview.get_count",
+          "query": {},
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "Select",
+        "data_label": null,
+        "fieldname": "voucher_type",
+        "kind": "field",
+        "label": null,
+        "role": "select"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/journal-entry/view/report",
+      "route_changed": false,
+      "source_route": "/app/journal-entry/view/report"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Select",
+        "data_label": null,
+        "fieldname": "status",
+        "kind": "field",
+        "label": null,
+        "role": "select"
+      },
+      "feedback": {
+        "alerts": [
+          "{message}"
+        ],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/sales-invoice/view/report",
+      "route_changed": false,
+      "source_route": "/app/sales-invoice/view/report"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Select",
+        "data_label": null,
+        "fieldname": "payment_type",
+        "kind": "field",
+        "label": null,
+        "role": "select"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/payment-entry/view/report",
+      "route_changed": false,
+      "source_route": "/app/payment-entry/view/report"
+    }
+  ],
+  "observed_count": 4,
+  "schema": 1
+}

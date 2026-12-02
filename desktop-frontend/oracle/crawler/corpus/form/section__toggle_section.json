@@ -1,0 +1,102 @@
+{
+  "action": "toggle_section",
+  "archetype": "form",
+  "control_type": "section",
+  "example_doctypes": [
+    "Customer",
+    "Item",
+    "Journal Entry",
+    "Sales Invoice",
+    "Stock Entry",
+    "Supplier",
+    "Warehouse"
+  ],
+  "example_routes": [
+    "/app/customer/{latest}",
+    "/app/item/{latest}",
+    "/app/journal-entry/new",
+    "/app/sales-invoice/{latest}",
+    "/app/stock-entry/new",
+    "/app/stock-entry/{latest}",
+    "/app/supplier/{latest}",
+    "/app/warehouse/new"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "section",
+        "data_label": null,
+        "fieldname": "accounting",
+        "kind": "section",
+        "label": "Accounting",
+        "role": "tab"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": -14,
+          "controls": -11,
+          "menu_items": -15,
+          "rows": 1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/item/{latest}",
+      "route_changed": false,
+      "source_route": "/app/item/{latest}"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "section",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "section",
+        "label": null,
+        "role": "tab"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": -14,
+          "menu_items": -14
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/sales-invoice/{latest}",
+      "route_changed": false,
+      "source_route": "/app/sales-invoice/{latest}"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "section",
+        "data_label": null,
+        "fieldname": "stock_entry_details_tab",
+        "kind": "section",
+        "label": null,
+        "role": "tab"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": -14,
+          "menu_items": -14
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/stock-entry/{latest}",
+      "route_changed": false,
+      "source_route": "/app/stock-entry/{latest}"
+    }
+  ],
+  "observed_count": 12,
+  "schema": 1
+}

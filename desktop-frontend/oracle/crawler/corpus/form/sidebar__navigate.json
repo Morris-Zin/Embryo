@@ -1,0 +1,158 @@
+{
+  "action": "navigate",
+  "archetype": "form",
+  "control_type": "sidebar",
+  "example_doctypes": [
+    "GL Entry",
+    "Stock Entry",
+    "Stock Ledger Entry"
+  ],
+  "example_routes": [
+    "/app/gl-entry/new",
+    "/app/stock-entry/{latest}",
+    "/app/stock-ledger-entry/new"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.desktop.get_desktop_page",
+          "query": {
+            "_": "integer",
+            "page": "object"
+          },
+          "status": 200
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.reportview.get_list",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "object",
+            "limit": "integer"
+          },
+          "status": 200
+        },
+        {
+          "form": {
+            "doc": "object",
+            "filters": "array"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "doc": "object",
+            "filters": "array"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.form.load.getdoc",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "name": "string"
+          },
+          "status": 200
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.form.load.getdoc",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "name": "string"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "sidebar",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "sidebar",
+        "label": "Selling",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": -1,
+          "controls": -5
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/selling",
+      "route_changed": true,
+      "source_route": "/app/gl-entry/new"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "sidebar",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "sidebar",
+        "label": "Selling",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": -15,
+          "controls": -12,
+          "rows": -2
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/selling",
+      "route_changed": true,
+      "source_route": "/app/stock-entry/{latest}"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "sidebar",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "sidebar",
+        "label": "Selling",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 2,
+          "controls": -5
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/selling",
+      "route_changed": true,
+      "source_route": "/app/stock-ledger-entry/new"
+    }
+  ],
+  "observed_count": 3,
+  "schema": 1
+}
