@@ -29,6 +29,7 @@ frappe.auth.get_logged_user
 frappe.client.get
 frappe.client.get_list
 frappe.client.get_value
+frappe.client.validate_link_and_fetch
 frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values
 frappe.defaults.get_user_default
 frappe.desk.desktop.get_desktop_page

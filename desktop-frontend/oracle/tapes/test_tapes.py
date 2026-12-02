@@ -119,6 +119,7 @@ class NormalizationTests(unittest.TestCase):
             "erpnext.stock.get_item_details.apply_price_list",
             "frappe.printing.page.print.print.get_print_styles",
             "frappe.desk.search.get_link_title",
+            "frappe.client.validate_link_and_fetch",
         ):
             key = request_key("POST", "/api/method/" + rpc)
             self.assertTrue(read_request(key), rpc)
