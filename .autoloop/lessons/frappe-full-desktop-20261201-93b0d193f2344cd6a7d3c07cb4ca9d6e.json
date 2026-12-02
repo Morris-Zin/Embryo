@@ -1,0 +1,26 @@
+{
+  "applies_to": [
+    "desktop-frontend/crates/khitmee-desktop/src/frappe_workspace/**",
+    "desktop-frontend/crates/khitmee-desktop/ui/frappe_workspace.slint",
+    "desktop-frontend/crates/khitmee-erp/src/workspace.rs"
+  ],
+  "created_at": "2026-12-02T13:52:05Z",
+  "draft": false,
+  "evidence": ".autoloop/runs/frappe-full-desktop-20261201.json, draft 12/01/2026 13:35:37",
+  "guards": [],
+  "id": "L-64aada15a213",
+  "invariant": "Run the full fast-check from an environment that supports WSL and npm. Use --skip-fast-check only for a local sandboxed non-policy shard gate.",
+  "kind": "dead_end",
+  "occurrences": [
+    {
+      "created_at": "2026-12-02T13:52:05Z",
+      "evidence": ".autoloop/runs/frappe-full-desktop-20261201.json, draft 12/01/2026 13:35:37",
+      "run_id": "frappe-full-desktop-20261201"
+    }
+  ],
+  "run_id": "frappe-full-desktop-20261201",
+  "schema": 2,
+  "status": "active",
+  "summary": "Windows sandboxed fast-check failed with Wsl/E_ACCESSDENIED and a knip timeout. A local desktop shard gate may skip fast-check when policy paths are untouched, with the full gate run outside the restricted sandbox.",
+  "theme": "desktop-sandbox-fast-check"
+}
