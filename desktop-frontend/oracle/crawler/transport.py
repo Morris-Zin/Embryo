@@ -19,11 +19,14 @@ READ_METHODS = frozenset("""
     frappe.client.get_doc_permissions
     frappe.client.get_list
     frappe.client.get_value
+    frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values
+    frappe.desk.desk_page.getpage
     frappe.desk.desktop.get_workspace_sidebar_items
     frappe.desk.desktop.get_desktop_page
     frappe.desk.desktop.get_desktop_settings
     frappe.desk.doctype.dashboard_chart.dashboard_chart.get
     frappe.desk.doctype.dashboard_chart.dashboard_chart.get_dashboard_chart_data
+    frappe.desk.doctype.dashboard_chart_source.dashboard_chart_source.get_config
     frappe.desk.doctype.kanban_board.kanban_board.get_kanban_board
     frappe.desk.doctype.kanban_board.kanban_board.get_kanban_boards
     frappe.desk.doctype.kanban_board.kanban_board.get_cards
@@ -62,6 +65,7 @@ READ_METHODS = frozenset("""
     frappe.utils.print_format.get_print_formats
     erpnext.accounts.utils.get_children
     erpnext.accounts.doctype.account.account.get_root_company
+    erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions
     erpnext.stock.doctype.warehouse.warehouse.get_children
     erpnext.stock.utils.get_children
 """.split())

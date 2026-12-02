@@ -17,6 +17,7 @@ class Corpus:
         self.entries = {}
         self.scenarios = {}
         self.visits = defaultdict(dict)
+        self.shortcuts = defaultdict(set)
 
     def visit(self, target, outcome):
         self.visits[target.archetype][target.route] = outcome
@@ -73,6 +74,7 @@ class Corpus:
         output["coverage.json"] = {
             "schema": 1, "matrix": dict(matrix), "route_attempts": dict(self.visits),
             "scenarios": len(self.scenarios),
+            "shortcut_registrations": {key: sorted(values) for key, values in self.shortcuts.items()},
         }
         for relative, value in sorted(output.items()):
             path = root / relative

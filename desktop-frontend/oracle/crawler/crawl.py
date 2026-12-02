@@ -35,6 +35,8 @@ def reached(target, state):
         matched = route in {expected, ("tree", expected[1])}
     elif target.archetype == "workspace":
         matched = route in {expected, expected[1:], ("workspace", expected[1])}
+    elif target.archetype == "form":
+        matched = route == expected and state["formName"] == target.desk[-1] and not state["formNew"]
     else:
         matched = route[:len(expected)] == expected
     return matched and (state["markers"][target.archetype] or
@@ -42,13 +44,14 @@ def reached(target, state):
 
 
 def navigate(page, target, diagnostics=False):
+    page.wait_for_function("Boolean(window.frappe?.get_route?.() && window.__deskCrawlerInspect)", timeout=10000)
     page.keyboard.press("Escape")
     if target.desk[-1] == "@new":
         # The JS wrapper deliberately discards the promise. Rendering is checked below.
         page.evaluate("(parts) => { window.frappe.new_doc(parts[1]); }", target.desk)
     else:
         page.evaluate(NAVIGATE, target.desk)
-    deadline = time.monotonic() + 4.5
+    deadline = time.monotonic() + 3.5
     while True:
         state = snapshot(page)
         if reached(target, state):
@@ -82,6 +85,20 @@ def action_candidates(state):
         keys = SHORTCUTS.get(shortcut["keys"].casefold())
         if keys:
             yield {"kind": "shortcut", "keys": keys}, "press"
+
+
+def priority(candidate, corpus, archetype):
+    element, action = candidate
+    kind = element["kind"]
+    tier = {
+        "filter": 0, "sort": 0, "paging": 0, "field": 0, "grid-action": 0, "tree-node": 0,
+        "menu": 1, "menu-item": 1, "button": 1, "section": 1,
+        "shortcut": 2, "list-row": 3, "breadcrumb": 3, "sidebar": 3, "link": 4,
+    }.get(kind, 2)
+    label = identity(element) if action != "press" else element
+    category = label.get("control_type", kind)
+    seen = corpus.entries.get((archetype, category, action_name(label, action)), {}).get("count", 0)
+    return (tier, seen)
 
 
 def inspect_shortcuts(state):
@@ -121,7 +138,8 @@ def observe(oracle, target, state, corpus, stable_pages, limit, playwright_error
         # Refresh the inventory after every interaction. New menu and dialog
         # controls are eligible once visible, within the same page budget.
         choice = None
-        for element, action in action_candidates(state):
+        candidates = sorted(action_candidates(state), key=lambda item: priority(item, corpus, target.archetype))
+        for element, action in candidates:
             label = identity(element) if action != "press" else {"kind": "shortcut", "keys": element["keys"]}
             category = label.get("control_type", "shortcut")
             key = category, action, label.get("label"), label.get("keys")
@@ -135,11 +153,11 @@ def observe(oracle, target, state, corpus, stable_pages, limit, playwright_error
         oracle.calls = []
         try:
             probe(page, element, action)
-            page.wait_for_timeout(300)
+            page.wait_for_timeout(220)
             after = snapshot(page)
             # Allow in-flight Desk callbacks to update the visible UI.
             if oracle.calls:
-                page.wait_for_timeout(350)
+                page.wait_for_timeout(150)
                 after = snapshot(page)
             calls = oracle.calls
         except playwright_error:
@@ -158,9 +176,7 @@ def observe(oracle, target, state, corpus, stable_pages, limit, playwright_error
             _, destination = runner_route(after, stable_pages)
             if source and destination:
                 corpus.add_scenario(target, destination, element, source=source)
-            state = navigate(page, target)
-            if state is None:
-                return
+            return
         else:
             state = after
         if getattr(oracle, "cooldown", False):
@@ -206,7 +222,7 @@ def main():
     parser.add_argument("--core", type=int, default=len(CORE), choices=range(6, len(CORE) + 1))
     parser.add_argument("--top", type=int, default=2, choices=range(len(RANK_CANDIDATES) + 1))
     parser.add_argument("--related-per-doctype", type=int, default=2, choices=range(11))
-    parser.add_argument("--actions-per-route", type=int, default=20, choices=range(1, 61))
+    parser.add_argument("--actions-per-route", type=int, default=10, choices=range(1, 61))
     parser.add_argument("--headed", action="store_true")
     parser.add_argument("--exercise-write", action="store_true", help="Save and clean up a disabled disposable UOM")
     parser.add_argument("--diagnostics", action="store_true", help="Print redacted navigation diagnostics")
@@ -224,14 +240,15 @@ def main():
             print("Sample: " + ", ".join(sample), flush=True)
             stable_pages = {target.route for target in targets if target.stable_route}
             corpus = Corpus()
-            shortcuts = set()
             for target in targets:
                 if args.diagnostics:
                     oracle.calls = []
                 try:
                     state = navigate(page, target, args.diagnostics)
-                except Error:
+                except Error as error:
                     state = None
+                    if args.diagnostics:
+                        print(f"  navigation interrupted ({type(error).__name__})", flush=True)
                 finally:
                     calls = oracle.calls
                     oracle.calls = None
@@ -241,7 +258,7 @@ def main():
                     print("  " + ", ".join(f"{call['path']} [{call['status']}]" for call in calls), flush=True)
                     print("  blocked RPCs: " + ", ".join(sorted(oracle.blocked)), flush=True)
                 if state:
-                    shortcuts.update(inspect_shortcuts(state))
+                    corpus.shortcuts[target.archetype].update(inspect_shortcuts(state))
                     source, result = runner_route(state, stable_pages)
                     if source and result:
                         corpus.add_scenario(target, result, source=source)
@@ -249,6 +266,7 @@ def main():
                 if getattr(oracle, "cooldown", False):
                     raise CrawlError("Server requested a longer cooldown during the crawl")
             print("Blocked RPCs: " + ", ".join(sorted(oracle.blocked)), flush=True)
+            shortcuts = set().union(*corpus.shortcuts.values())
             print("Shortcut registrations: " + ", ".join(sorted(shortcuts)), flush=True)
             if sum(outcome == "observed" for outcome in corpus.visits["list"].values()) < 6:
                 raise CrawlError("Fewer than six DocType lists rendered. Corpus left untouched.")
