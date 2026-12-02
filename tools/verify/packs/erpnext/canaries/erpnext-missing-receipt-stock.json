@@ -1,0 +1,8 @@
+{
+  "case_id": "erpnext-missing-receipt-stock",
+  "description": "Stock ledger, on-hand quantities and stock account balances agree after omitting every receipt.",
+  "law_ids": [
+    "erpnext.stock_conservation"
+  ],
+  "world": "erpnext.model.missing_receipt_stock"
+}

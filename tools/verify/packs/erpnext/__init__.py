@@ -11,6 +11,7 @@ from verify.packs.erpnext.world_gap import (
 	InvoicePaginationWorld,
 	OffsetSkipsTiesPaginationWorld,
 )
+from verify.packs.erpnext.world_ledger_faults import MissingReceiptStockWorld, MissingSaleGLWorld
 from verify.packs.erpnext.world_model import (
 	FloatValuationWorld,
 	StockLeakOnReturnWorld,
@@ -29,6 +30,8 @@ def register(registry: Registry) -> None:
 	registry.register_world("erpnext.model.stock_leak_on_return", StockLeakOnReturnWorld)
 	registry.register_world("erpnext.model.summary_counts_set_b", SummaryCountsSetBWorld)
 	registry.register_world("erpnext.model.float_valuation", FloatValuationWorld)
+	registry.register_world("erpnext.model.missing_sale_gl", MissingSaleGLWorld)
+	registry.register_world("erpnext.model.missing_receipt_stock", MissingReceiptStockWorld)
 	if os.environ.get("KHITMEE_VERIFY_BENCH_SITE") and find_spec("frappe") is not None:
 		from verify.packs.erpnext.world_bench import BenchWorld
 
