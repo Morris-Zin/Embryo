@@ -406,6 +406,40 @@ export component AppWindow inherits Window {
     callback print-to-printer-clicked();
     callback print-refresh-clicked();
 
+    // Counter page (a Desk page inside the shell). Selections live here so they
+    // survive navigating away; F11 hides the shell for cashiers.
+    in-out property <bool> counter-focus-mode: false;
+    in-out property <int> counter-warehouse-index: 0;
+    in-out property <int> counter-payment-index: 0;
+    in-out property <int> counter-target-index: 0;
+    in-out property <int> counter-mode-index: 0;
+    in-out property <string> counter-customer-query: "";
+    in-out property <string> counter-outgoing-entry: "";
+    property <int> counter-focus-request: 0;
+    property <bool> counter-screen: root.current-screen <= 4;
+    out property <bool> shell-visible: root.current-screen != 8 && !(root.counter-screen && root.counter-focus-mode);
+    out property <length> content-left: !root.shell-visible || root.shell-sidebar-collapsed ? 0px : 260px;
+    out property <length> content-top: root.shell-visible ? 48px : 0px;
+    property <string> counter-breadcrumb: root.current-screen == 1 ? "Home / Stock Transfer"
+        : root.current-screen == 2 ? "Home / Sales Invoice"
+        : root.current-screen == 3 ? "Home / Sales Invoice / " + root.invoice-detail-name
+        : "Home / Sales Counter";
+
+    // Switching the page tab starts a fresh page, as loading the other web page does.
+    function show-counter-page(screen: int) {
+        if (screen != root.current-screen) {
+            root.counter-warehouse-index = 0;
+            root.counter-payment-index = 0;
+            root.counter-target-index = 0;
+            root.counter-mode-index = 0;
+            root.counter-customer-query = "";
+            root.counter-outgoing-entry = "";
+            root.search-open = false;
+            root.current-screen = screen;
+            root.screen-navigated(screen);
+        }
+    }
+
     // Shell router callbacks
     callback shell-navigate-back();
     callback shell-navigate-forward();
@@ -418,18 +452,27 @@ export component AppWindow inherits Window {
         KeyBinding { keys: @keys(Alt + RightArrow); activated => { root.shell-navigate-forward(); } }
         KeyBinding { keys: @keys(Control + K); activated => { root.awesomebar-open-requested(); } }
         KeyBinding { keys: @keys(Control + B); activated => { root.shell-sidebar-collapsed = !root.shell-sidebar-collapsed; } }
-        KeyBinding { keys: @keys(Control + Shift + D); activated => { root.shell-open-desk(); } }
+        KeyBinding { keys: @keys(F11); activated => { if root.counter-screen { root.counter-focus-mode = !root.counter-focus-mode; } } }
+        KeyBinding { keys: @keys(F2); activated => { if root.counter-screen { root.counter-focus-request += 1; } } }
+        KeyBinding { keys: @keys(F9); activated => { if root.current-screen == 0 || root.current-screen == 1 || root.current-screen == 4 { root.submit-print(); } } }
         KeyBinding { keys: @keys(Control + S); activated => { if root.current-screen == 6 { root.frappe-primary-action(); } } }
 
     if current-screen == 0 || current-screen == 4: CounterScreen {
-        width: parent.width; height: parent.height;
+        x: root.content-left; y: root.content-top;
+        width: parent.width - root.content-left; height: parent.height - root.content-top;
         sales-mode: true;
         warehouse-options: root.warehouse-options;
         customer-options: root.customer-options;
         payment-options: root.payment-options;
+        warehouse-index <=> root.counter-warehouse-index;
+        payment-index <=> root.counter-payment-index;
+        customer-query <=> root.counter-customer-query;
         print-format <=> root.print-format;
-        print-format-options: root.print-format-options;
-        initial-scroll-offset: current-screen == 4 ? 43px : 0px;
+        customer-selected(value) => { root.customer-selected(value); }
+        customer-filter-edited(text) => { root.customer-filter-text = text; root.customer-filter-edited(text); }
+        payment-selected(value) => { root.payment-selected(value); }
+        print-format-selected(value) => { root.print-format-selected(value); }
+        focus-search-request: root.counter-focus-request;
         search-results: root.search-results;
         voucher-lines: root.voucher-lines;
         search-open <=> root.search-open;
@@ -437,15 +480,8 @@ export component AppWindow inherits Window {
         status-text: root.status-text;
         total-qty-text: root.total-qty-text;
         subtotal-text: root.subtotal-text;
-        total-qty-width: root.total-qty-width;
-        subtotal-width: root.subtotal-width;
-        clear-scan-after-accept <=> root.clear-scan-after-accept;
-        navigate(screen) => { if screen != current-screen { current-screen = screen; root.screen-navigated(screen); } }
+        navigate(screen) => { root.show-counter-page(screen); }
         warehouse-selected(value) => { root.warehouse-selected(value); }
-        customer-selected(value) => { root.customer-selected(value); }
-        customer-filter-edited(text) => { root.customer-filter-text = text; root.customer-filter-edited(text); }
-        payment-selected(value) => { root.payment-selected(value); }
-        print-format-selected(value) => { root.print-format-selected(value); }
         search-edited(text) => { root.search-edited(text); }
         sales-scan-accepted(text) => { root.sales-scan-accepted(text); }
         choose-item(code) => { root.choose-item(code); }
@@ -453,19 +489,25 @@ export component AppWindow inherits Window {
         increase-line(code) => { root.increase-line(code); }
         decrease-line(code) => { root.decrease-line(code); }
         line-quantity-edited(code, value) => { root.line-quantity-edited(code, value); }
-        line-rate-edited(code, value) => { root.line-rate-edited(code, value); }
         clear-lines => { root.clear-lines(); }
         submit-print => { root.submit-print(); }
     }
 
     if current-screen == 1: CounterScreen {
-        width: parent.width; height: parent.height;
+        x: root.content-left; y: root.content-top;
+        width: parent.width - root.content-left; height: parent.height - root.content-top;
         sales-mode: false;
         warehouse-options: root.warehouse-options;
-        customer-options: root.customer-options;
-        payment-options: root.payment-options;
         target-warehouse-options: root.target-warehouse-options;
         transfer-mode-options: root.transfer-mode-options;
+        warehouse-index <=> root.counter-warehouse-index;
+        target-warehouse-index <=> root.counter-target-index;
+        transfer-mode-index <=> root.counter-mode-index;
+        outgoing-stock-entry <=> root.counter-outgoing-entry;
+        target-warehouse-selected(value) => { root.target-warehouse-selected(value); }
+        transfer-mode-selected(value) => { root.transfer-mode-selected(value); }
+        outgoing-stock-entry-edited(text) => { root.outgoing-stock-entry-edited(text); }
+        focus-search-request: root.counter-focus-request;
         search-results: root.search-results;
         voucher-lines: root.voucher-lines;
         search-open <=> root.search-open;
@@ -473,17 +515,8 @@ export component AppWindow inherits Window {
         status-text: root.status-text;
         total-qty-text: root.total-qty-text;
         subtotal-text: root.subtotal-text;
-        total-qty-width: root.total-qty-width;
-        subtotal-width: root.subtotal-width;
-        clear-scan-after-accept <=> root.clear-scan-after-accept;
-        navigate(screen) => { if screen != current-screen { current-screen = screen; root.screen-navigated(screen); } }
+        navigate(screen) => { root.show-counter-page(screen); }
         warehouse-selected(value) => { root.warehouse-selected(value); }
-        customer-selected(value) => { root.customer-selected(value); }
-        customer-filter-edited(text) => { root.customer-filter-text = text; root.customer-filter-edited(text); }
-        payment-selected(value) => { root.payment-selected(value); }
-        target-warehouse-selected(value) => { root.target-warehouse-selected(value); }
-        transfer-mode-selected(value) => { root.transfer-mode-selected(value); }
-        outgoing-stock-entry-edited(text) => { root.outgoing-stock-entry-edited(text); }
         search-edited(text) => { root.search-edited(text); }
         sales-scan-accepted(text) => { root.sales-scan-accepted(text); }
         choose-item(code) => { root.choose-item(code); }
@@ -491,13 +524,13 @@ export component AppWindow inherits Window {
         increase-line(code) => { root.increase-line(code); }
         decrease-line(code) => { root.decrease-line(code); }
         line-quantity-edited(code, value) => { root.line-quantity-edited(code, value); }
-        line-rate-edited(code, value) => { root.line-rate-edited(code, value); }
         clear-lines => { root.clear-lines(); }
         submit-print => { root.submit-print(); }
     }
 
     if current-screen == 2: InvoiceScreen {
-        width: parent.width; height: parent.height;
+        x: root.content-left; y: root.content-top;
+        width: parent.width - root.content-left; height: parent.height - root.content-top;
         invoice-rows: root.invoice-rows;
         invoice-filter-text <=> root.invoice-filter-text;
         invoice-count-text: root.invoice-count-text;
@@ -645,7 +678,8 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 3: InvoiceDetailScreen {
-        width: parent.width; height: parent.height;
+        x: root.content-left; y: root.content-top;
+        width: parent.width - root.content-left; height: parent.height - root.content-top;
         detail-title: root.invoice-detail-title;
         detail-name: root.invoice-detail-name;
         detail-customer-title: root.invoice-detail-customer-title;
@@ -868,11 +902,11 @@ export component AppWindow inherits Window {
     shell-chrome := AppShell {
         width: parent.width;
         height: parent.height;
-        visible: current-screen >= 5 && current-screen != 8;
+        visible: root.shell-visible;
         sidebar-items: root.workspace-sidebar-items;
         user-name: root.workspace-user-display;
         server-url: root.workspace-server-display;
-        breadcrumb: root.shell-breadcrumb;
+        breadcrumb: root.counter-screen ? root.counter-breadcrumb : root.shell-breadcrumb;
         can-go-back: root.shell-can-go-back;
         can-go-forward: root.shell-can-go-forward;
         busy: root.shell-busy;
@@ -884,31 +918,6 @@ export component AppWindow inherits Window {
         logout => { root.workspace-logout-clicked(); }
         toggle-dark-mode => { root.toggle-dark-mode(); }
         sidebar-selected(index) => { root.workspace-selected(root.workspace-sidebar-items[index].name); }
-    }
-
-    if current-screen <= 4: Rectangle {
-        x: parent.width - 76px;
-        y: 6px;
-        width: 64px;
-        height: 28px;
-        border-radius: 7px;
-        background: Design.surface-muted;
-        border-width: 1px;
-        border-color: Design.line;
-        accessible-role: button;
-        accessible-label: "Desk";
-        desk-touch := TouchArea { clicked => { root.shell-open-desk(); } }
-        Text {
-            width: parent.width;
-            height: parent.height;
-            text: "Desk";
-            color: Design.text-secondary;
-            font-family: Design.font-family;
-            font-size: Theme.font-size-12;
-            font-weight: Theme.font-weight-medium;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
     }
 
     // Shard 3 Collaboration Panel Overlay
