@@ -30,7 +30,7 @@ FEEDBACK = {"Not Saved", "Saved", "Assigned", "Comment added", "Tag added"}
 SAFE_HEADERS = {"content-type", "location", "content-language"}
 DESK_PAGES = {"/app/desktop", "/app/modules", "/app/user-profile"}
 LONG_ORACLE_REQUEST_MS = 115000
-NETWORK_SETTLE_TIMEOUT = 180
+NETWORK_SETTLE_TIMEOUT = 300
 
 
 def retry_busy_request(driver, route):
