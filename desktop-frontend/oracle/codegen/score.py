@@ -10,6 +10,7 @@ import math
 import subprocess
 import sys
 from pathlib import Path
+from statistics import mean
 
 from generate import ADJUSTMENTS, CHROME, FIELDS, palette
 from spec import FRONTEND, HERE, STATES, THEMES, normalize_sample, read_json, write_json
@@ -165,10 +166,12 @@ def report_markdown(results: dict, executable: Path, passes: int) -> str:
         passed = sum(item["ssim"] >= THRESHOLD for item in measured)
         improved = sum(item["ssim"] > item["baseline"] + 0.000001 for item in measured)
         available = sum(bool(entries) for entries in rows.values())
+        averages = (f" Mean SSIM rose from {mean(item['baseline'] for item in measured):.4f} "
+                    f"to {mean(item['ssim'] for item in measured):.4f}." if measured else "")
         lines += [
             "", f"## {theme.capitalize()}", "",
             (f"{available}/{len(FIELDS) + len(CHROME)} components captured. "
-             f"{passed}/{len(measured)} scored states passed. {improved} improved after tuning."), "",
+             f"{passed}/{len(measured)} scored states passed. {improved} improved after tuning." + averages), "",
             "| Component | " + " | ".join(STATES) + " | State notes |",
             "|---|" + "---:|" * len(STATES) + "---|",
         ]

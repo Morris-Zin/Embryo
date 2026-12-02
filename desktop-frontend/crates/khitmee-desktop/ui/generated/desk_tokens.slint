@@ -215,98 +215,200 @@ export global DeskTokens {
     out property <string> light-font: "InterVariable";
     out property <length> light-font-size: 14px;
     pure function light-adjust(kind: string, state: string) -> DeskAdjustment {
-        if (kind == "chart-card" && state == "default") { return { left: -1px, top: -1px, font-size: -1px, radius: 2px }; }
-        if (kind == "check" && state == "checked") { return { left: 2px, top: -1px, font-size: 1px, radius: 0px }; }
-        if (kind == "check" && state == "default") { return { left: 2px, top: -1px, font-size: 1px, radius: 0px }; }
-        if (kind == "check" && state == "disabled") { return { left: 2px, top: -1px, font-size: 1px, radius: 2px }; }
-        if (kind == "check" && state == "focus") { return { left: 2px, top: -1px, font-size: 1px, radius: -1px }; }
-        if (kind == "check" && state == "hover") { return { left: 2px, top: -1px, font-size: 1px, radius: 0px }; }
-        if (kind == "check" && state == "required") { return { left: 2px, top: -1px, font-size: 1px, radius: 0px }; }
-        if (kind == "code" && state == "default") { return { left: -1px, top: 1px, font-size: -1px, radius: 2px }; }
-        if (kind == "code" && state == "hover") { return { left: -1px, top: 1px, font-size: -1px, radius: 2px }; }
-        if (kind == "code" && state == "required") { return { left: -1px, top: 1px, font-size: -1px, radius: 2px }; }
-        if (kind == "column-break" && state == "default") { return { left: 0px, top: 0px, font-size: -1px, radius: 0px }; }
-        if (kind == "currency" && state == "disabled") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px }; }
-        if (kind == "currency" && state == "hover") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px }; }
-        if (kind == "data" && state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "data" && state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "data" && state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "data" && state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "date" && state == "default") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
-        if (kind == "date" && state == "disabled") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
-        if (kind == "date" && state == "hover") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
-        if (kind == "datetime" && state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "datetime" && state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "datetime" && state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "datetime" && state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "dynamic-link" && state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "dynamic-link" && state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "dynamic-link" && state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "dynamic-link" && state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "field-button" && state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "field-button" && state == "disabled") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "field-button" && state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: -2px }; }
-        if (kind == "field-button" && state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "filter-bar" && state == "default") { return { left: 1px, top: -2px, font-size: -1px, radius: 0px }; }
-        if (kind == "filter-bar" && state == "hover") { return { left: 1px, top: -2px, font-size: -1px, radius: 0px }; }
-        if (kind == "float" && state == "default") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px }; }
-        if (kind == "float" && state == "disabled") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px }; }
-        if (kind == "float" && state == "hover") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px }; }
-        if (kind == "form-timeline-item" && state == "default") { return { left: 0px, top: -2px, font-size: -1px, radius: 0px }; }
-        if (kind == "form-timeline-item" && state == "hover") { return { left: 0px, top: -2px, font-size: -1px, radius: 0px }; }
-        if (kind == "ghost-button" && state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "ghost-button" && state == "disabled") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "ghost-button" && state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: -2px }; }
-        if (kind == "ghost-button" && state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "grid-row" && state == "default") { return { left: -1px, top: -2px, font-size: 0px, radius: 2px }; }
-        if (kind == "grid-row" && state == "hover") { return { left: -1px, top: -2px, font-size: 0px, radius: 2px }; }
-        if (kind == "html" && state == "default") { return { left: 1px, top: 0px, font-size: -1px, radius: 0px }; }
-        if (kind == "int" && state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "int" && state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "int" && state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "int" && state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "link" && state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "link" && state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "link" && state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "link" && state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "list-header" && state == "default") { return { left: 2px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "list-header" && state == "hover") { return { left: 2px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "list-row" && state == "default") { return { left: 0px, top: 1px, font-size: -1px, radius: 2px }; }
-        if (kind == "list-row" && state == "hover") { return { left: 0px, top: 1px, font-size: -1px, radius: 2px }; }
-        if (kind == "modal" && state == "default") { return { left: -1px, top: -1px, font-size: -1px, radius: 2px }; }
-        if (kind == "modal" && state == "hover") { return { left: -1px, top: -1px, font-size: -1px, radius: 2px }; }
-        if (kind == "number-card" && state == "default") { return { left: 0px, top: 2px, font-size: -1px, radius: 2px }; }
-        if (kind == "page-head" && state == "default") { return { left: 0px, top: 0px, font-size: -1px, radius: 2px }; }
-        if (kind == "page-head" && state == "hover") { return { left: 0px, top: 0px, font-size: -1px, radius: 2px }; }
-        if (kind == "primary-button" && state == "default") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px }; }
-        if (kind == "primary-button" && state == "disabled") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px }; }
-        if (kind == "primary-button" && state == "focus") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px }; }
-        if (kind == "primary-button" && state == "hover") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px }; }
-        if (kind == "section-break" && state == "default") { return { left: 2px, top: -2px, font-size: 0px, radius: 2px }; }
-        if (kind == "select" && state == "default") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px }; }
-        if (kind == "select" && state == "disabled") { return { left: 1px, top: -2px, font-size: -1px, radius: 0px }; }
-        if (kind == "select" && state == "focus") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px }; }
-        if (kind == "select" && state == "hover") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px }; }
-        if (kind == "select" && state == "required") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px }; }
-        if (kind == "shortcut-card" && state == "default") { return { left: -2px, top: 2px, font-size: -1px, radius: 2px }; }
-        if (kind == "sidebar-item" && state == "default") { return { left: 2px, top: 1px, font-size: 1px, radius: 2px }; }
-        if (kind == "small-text" && state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "small-text" && state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "small-text" && state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "small-text" && state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "tab-break" && state == "default") { return { left: -1px, top: 0px, font-size: -1px, radius: 1px }; }
-        if (kind == "tab-break" && state == "focus") { return { left: -1px, top: 0px, font-size: -1px, radius: 1px }; }
-        if (kind == "tab-break" && state == "hover") { return { left: -1px, top: 0px, font-size: -1px, radius: 1px }; }
-        if (kind == "table-grid" && state == "default") { return { left: -1px, top: 2px, font-size: -1px, radius: 2px }; }
-        if (kind == "text-editor" && state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: -2px }; }
-        if (kind == "text-editor" && state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: -2px }; }
-        if (kind == "text" && state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "text" && state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "text" && state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "text" && state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "time" && state == "default") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
-        if (kind == "time" && state == "disabled") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
-        if (kind == "time" && state == "hover") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
+        if (kind == "chart-card") {
+            if (state == "default") { return { left: -1px, top: -1px, font-size: -1px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "check") {
+            if (state == "checked") { return { left: 2px, top: -1px, font-size: 1px, radius: 0px }; }
+            if (state == "default") { return { left: 2px, top: -1px, font-size: 1px, radius: 0px }; }
+            if (state == "disabled") { return { left: 2px, top: -1px, font-size: 1px, radius: 2px }; }
+            if (state == "focus") { return { left: 2px, top: -1px, font-size: 1px, radius: -1px }; }
+            if (state == "hover") { return { left: 2px, top: -1px, font-size: 1px, radius: 0px }; }
+            if (state == "required") { return { left: 2px, top: -1px, font-size: 1px, radius: 0px }; }
+            return {};
+        }
+        if (kind == "code") {
+            if (state == "default") { return { left: -1px, top: 1px, font-size: -1px, radius: 2px }; }
+            if (state == "hover") { return { left: -1px, top: 1px, font-size: -1px, radius: 2px }; }
+            if (state == "required") { return { left: -1px, top: 1px, font-size: -1px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "column-break") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: -1px, radius: 0px }; }
+            return {};
+        }
+        if (kind == "currency") {
+            if (state == "disabled") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px }; }
+            if (state == "hover") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px }; }
+            return {};
+        }
+        if (kind == "data") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            return {};
+        }
+        if (kind == "date") {
+            if (state == "default") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
+            if (state == "disabled") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
+            if (state == "hover") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
+            return {};
+        }
+        if (kind == "datetime") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            return {};
+        }
+        if (kind == "dynamic-link") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            return {};
+        }
+        if (kind == "field-button") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            if (state == "disabled") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: -2px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "filter-bar") {
+            if (state == "default") { return { left: 1px, top: -2px, font-size: -1px, radius: 0px }; }
+            if (state == "hover") { return { left: 1px, top: -2px, font-size: -1px, radius: 0px }; }
+            return {};
+        }
+        if (kind == "float") {
+            if (state == "default") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px }; }
+            if (state == "disabled") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px }; }
+            if (state == "hover") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px }; }
+            return {};
+        }
+        if (kind == "form-timeline-item") {
+            if (state == "default") { return { left: 0px, top: -2px, font-size: -1px, radius: 0px }; }
+            if (state == "hover") { return { left: 0px, top: -2px, font-size: -1px, radius: 0px }; }
+            return {};
+        }
+        if (kind == "ghost-button") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "disabled") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: -2px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            return {};
+        }
+        if (kind == "grid-row") {
+            if (state == "default") { return { left: -1px, top: -2px, font-size: 0px, radius: 2px }; }
+            if (state == "hover") { return { left: -1px, top: -2px, font-size: 0px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "html") {
+            if (state == "default") { return { left: 1px, top: 0px, font-size: -1px, radius: 0px }; }
+            return {};
+        }
+        if (kind == "int") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            return {};
+        }
+        if (kind == "link") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "list-header") {
+            if (state == "default") { return { left: 2px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "hover") { return { left: 2px, top: 0px, font-size: 0px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "list-row") {
+            if (state == "default") { return { left: 0px, top: 1px, font-size: -1px, radius: 2px }; }
+            if (state == "hover") { return { left: 0px, top: 1px, font-size: -1px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "modal") {
+            if (state == "default") { return { left: -1px, top: -1px, font-size: -1px, radius: 2px }; }
+            if (state == "hover") { return { left: -1px, top: -1px, font-size: -1px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "number-card") {
+            if (state == "default") { return { left: 0px, top: 2px, font-size: -1px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "page-head") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: -1px, radius: 2px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: -1px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "primary-button") {
+            if (state == "default") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px }; }
+            if (state == "disabled") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px }; }
+            if (state == "focus") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px }; }
+            if (state == "hover") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px }; }
+            return {};
+        }
+        if (kind == "section-break") {
+            if (state == "default") { return { left: 2px, top: -2px, font-size: 0px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "select") {
+            if (state == "default") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px }; }
+            if (state == "disabled") { return { left: 1px, top: -2px, font-size: -1px, radius: 0px }; }
+            if (state == "focus") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px }; }
+            if (state == "hover") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px }; }
+            if (state == "required") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "shortcut-card") {
+            if (state == "default") { return { left: -2px, top: 2px, font-size: -1px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "sidebar-item") {
+            if (state == "default") { return { left: 2px, top: 1px, font-size: 1px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "small-text") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            return {};
+        }
+        if (kind == "tab-break") {
+            if (state == "default") { return { left: -1px, top: 0px, font-size: -1px, radius: 1px }; }
+            if (state == "focus") { return { left: -1px, top: 0px, font-size: -1px, radius: 1px }; }
+            if (state == "hover") { return { left: -1px, top: 0px, font-size: -1px, radius: 1px }; }
+            return {};
+        }
+        if (kind == "table-grid") {
+            if (state == "default") { return { left: -1px, top: 2px, font-size: -1px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "text-editor") {
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: -2px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: -2px }; }
+            return {};
+        }
+        if (kind == "text") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            return {};
+        }
+        if (kind == "time") {
+            if (state == "default") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
+            if (state == "disabled") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
+            if (state == "hover") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
+            return {};
+        }
         return {};
     }
     pure function dark-style(kind: string, state: string) -> DeskStyle {
@@ -474,99 +576,201 @@ export global DeskTokens {
     out property <string> dark-font: "InterVariable";
     out property <length> dark-font-size: 14px;
     pure function dark-adjust(kind: string, state: string) -> DeskAdjustment {
-        if (kind == "chart-card" && state == "default") { return { left: -2px, top: -2px, font-size: -1px, radius: 2px }; }
-        if (kind == "check" && state == "checked") { return { left: 2px, top: -1px, font-size: 1px, radius: 0px }; }
-        if (kind == "check" && state == "default") { return { left: 2px, top: -1px, font-size: 1px, radius: 0px }; }
-        if (kind == "check" && state == "disabled") { return { left: 2px, top: -1px, font-size: 1px, radius: 0px }; }
-        if (kind == "check" && state == "focus") { return { left: 2px, top: -1px, font-size: 1px, radius: -2px }; }
-        if (kind == "check" && state == "hover") { return { left: 2px, top: -1px, font-size: 1px, radius: 0px }; }
-        if (kind == "check" && state == "required") { return { left: 2px, top: -1px, font-size: 1px, radius: 0px }; }
-        if (kind == "code" && state == "default") { return { left: 0px, top: 1px, font-size: -1px, radius: 2px }; }
-        if (kind == "code" && state == "hover") { return { left: 0px, top: 1px, font-size: -1px, radius: 2px }; }
-        if (kind == "code" && state == "required") { return { left: 0px, top: 1px, font-size: -1px, radius: 2px }; }
-        if (kind == "column-break" && state == "default") { return { left: 0px, top: 0px, font-size: -1px, radius: 0px }; }
-        if (kind == "currency" && state == "default") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px }; }
-        if (kind == "currency" && state == "disabled") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px }; }
-        if (kind == "currency" && state == "hover") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px }; }
-        if (kind == "data" && state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "data" && state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "data" && state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "data" && state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "date" && state == "default") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
-        if (kind == "date" && state == "disabled") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
-        if (kind == "date" && state == "hover") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
-        if (kind == "datetime" && state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "datetime" && state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "datetime" && state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "datetime" && state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "dynamic-link" && state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "dynamic-link" && state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "dynamic-link" && state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "dynamic-link" && state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "field-button" && state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "field-button" && state == "disabled") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "field-button" && state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: -2px }; }
-        if (kind == "field-button" && state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "filter-bar" && state == "default") { return { left: 1px, top: -2px, font-size: -1px, radius: 0px }; }
-        if (kind == "filter-bar" && state == "hover") { return { left: 1px, top: -2px, font-size: -1px, radius: 0px }; }
-        if (kind == "float" && state == "default") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px }; }
-        if (kind == "float" && state == "disabled") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px }; }
-        if (kind == "float" && state == "hover") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px }; }
-        if (kind == "form-timeline-item" && state == "default") { return { left: 0px, top: -2px, font-size: -1px, radius: 0px }; }
-        if (kind == "form-timeline-item" && state == "hover") { return { left: 0px, top: -2px, font-size: -1px, radius: 0px }; }
-        if (kind == "ghost-button" && state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "ghost-button" && state == "disabled") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "ghost-button" && state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: -2px }; }
-        if (kind == "ghost-button" && state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "grid-row" && state == "default") { return { left: -1px, top: -2px, font-size: 0px, radius: 2px }; }
-        if (kind == "grid-row" && state == "hover") { return { left: -1px, top: -2px, font-size: 0px, radius: 2px }; }
-        if (kind == "html" && state == "default") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px }; }
-        if (kind == "int" && state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "int" && state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "int" && state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "int" && state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "link" && state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "link" && state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "link" && state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "link" && state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "list-header" && state == "default") { return { left: 2px, top: 0px, font-size: 0px, radius: -1px }; }
-        if (kind == "list-header" && state == "hover") { return { left: 2px, top: 0px, font-size: 0px, radius: 0px }; }
-        if (kind == "list-row" && state == "default") { return { left: -1px, top: -1px, font-size: -1px, radius: 2px }; }
-        if (kind == "list-row" && state == "hover") { return { left: -1px, top: -1px, font-size: -1px, radius: 2px }; }
-        if (kind == "modal" && state == "default") { return { left: -1px, top: 0px, font-size: -1px, radius: -2px }; }
-        if (kind == "modal" && state == "hover") { return { left: -1px, top: 0px, font-size: -1px, radius: -2px }; }
-        if (kind == "number-card" && state == "default") { return { left: 2px, top: -2px, font-size: -1px, radius: 2px }; }
-        if (kind == "page-head" && state == "default") { return { left: 0px, top: 0px, font-size: -1px, radius: 2px }; }
-        if (kind == "page-head" && state == "hover") { return { left: 0px, top: 0px, font-size: -1px, radius: 2px }; }
-        if (kind == "primary-button" && state == "default") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px }; }
-        if (kind == "primary-button" && state == "disabled") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px }; }
-        if (kind == "primary-button" && state == "focus") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px }; }
-        if (kind == "primary-button" && state == "hover") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px }; }
-        if (kind == "section-break" && state == "default") { return { left: 2px, top: -2px, font-size: 0px, radius: 2px }; }
-        if (kind == "select" && state == "default") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px }; }
-        if (kind == "select" && state == "disabled") { return { left: 1px, top: -2px, font-size: -1px, radius: 0px }; }
-        if (kind == "select" && state == "focus") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px }; }
-        if (kind == "select" && state == "hover") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px }; }
-        if (kind == "select" && state == "required") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px }; }
-        if (kind == "shortcut-card" && state == "default") { return { left: 2px, top: 2px, font-size: -1px, radius: 2px }; }
-        if (kind == "sidebar-item" && state == "default") { return { left: 1px, top: 1px, font-size: -1px, radius: -2px }; }
-        if (kind == "small-text" && state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "small-text" && state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "small-text" && state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "small-text" && state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "tab-break" && state == "default") { return { left: -1px, top: 0px, font-size: -1px, radius: 1px }; }
-        if (kind == "tab-break" && state == "focus") { return { left: -1px, top: 0px, font-size: -1px, radius: 1px }; }
-        if (kind == "tab-break" && state == "hover") { return { left: -1px, top: 0px, font-size: -1px, radius: 1px }; }
-        if (kind == "table-grid" && state == "default") { return { left: -1px, top: 2px, font-size: -1px, radius: 2px }; }
-        if (kind == "text-editor" && state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "text-editor" && state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: -2px }; }
-        if (kind == "text" && state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "text" && state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
-        if (kind == "text" && state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "text" && state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
-        if (kind == "time" && state == "default") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
-        if (kind == "time" && state == "disabled") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
-        if (kind == "time" && state == "hover") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
+        if (kind == "chart-card") {
+            if (state == "default") { return { left: -2px, top: -2px, font-size: -1px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "check") {
+            if (state == "checked") { return { left: 2px, top: -1px, font-size: 1px, radius: 0px }; }
+            if (state == "default") { return { left: 2px, top: -1px, font-size: 1px, radius: 0px }; }
+            if (state == "disabled") { return { left: 2px, top: -1px, font-size: 1px, radius: 0px }; }
+            if (state == "focus") { return { left: 2px, top: -1px, font-size: 1px, radius: -2px }; }
+            if (state == "hover") { return { left: 2px, top: -1px, font-size: 1px, radius: 0px }; }
+            if (state == "required") { return { left: 2px, top: -1px, font-size: 1px, radius: 0px }; }
+            return {};
+        }
+        if (kind == "code") {
+            if (state == "default") { return { left: 0px, top: 1px, font-size: -1px, radius: 2px }; }
+            if (state == "hover") { return { left: 0px, top: 1px, font-size: -1px, radius: 2px }; }
+            if (state == "required") { return { left: 0px, top: 1px, font-size: -1px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "column-break") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: -1px, radius: 0px }; }
+            return {};
+        }
+        if (kind == "currency") {
+            if (state == "default") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px }; }
+            if (state == "disabled") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px }; }
+            if (state == "hover") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px }; }
+            return {};
+        }
+        if (kind == "data") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "date") {
+            if (state == "default") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
+            if (state == "disabled") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
+            if (state == "hover") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
+            return {};
+        }
+        if (kind == "datetime") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            return {};
+        }
+        if (kind == "dynamic-link") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            return {};
+        }
+        if (kind == "field-button") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            if (state == "disabled") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: -2px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "filter-bar") {
+            if (state == "default") { return { left: 1px, top: -2px, font-size: -1px, radius: 0px }; }
+            if (state == "hover") { return { left: 1px, top: -2px, font-size: -1px, radius: 0px }; }
+            return {};
+        }
+        if (kind == "float") {
+            if (state == "default") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px }; }
+            if (state == "disabled") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px }; }
+            if (state == "hover") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px }; }
+            return {};
+        }
+        if (kind == "form-timeline-item") {
+            if (state == "default") { return { left: 0px, top: -2px, font-size: -1px, radius: 0px }; }
+            if (state == "hover") { return { left: 0px, top: -2px, font-size: -1px, radius: 0px }; }
+            return {};
+        }
+        if (kind == "ghost-button") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "disabled") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: -2px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            return {};
+        }
+        if (kind == "grid-row") {
+            if (state == "default") { return { left: -1px, top: -2px, font-size: 0px, radius: 2px }; }
+            if (state == "hover") { return { left: -1px, top: -2px, font-size: 0px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "html") {
+            if (state == "default") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px }; }
+            return {};
+        }
+        if (kind == "int") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            return {};
+        }
+        if (kind == "link") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "list-header") {
+            if (state == "default") { return { left: 2px, top: 0px, font-size: 0px, radius: -1px }; }
+            if (state == "hover") { return { left: 2px, top: 0px, font-size: 0px, radius: 0px }; }
+            return {};
+        }
+        if (kind == "list-row") {
+            if (state == "default") { return { left: -1px, top: -1px, font-size: -1px, radius: 2px }; }
+            if (state == "hover") { return { left: -1px, top: -1px, font-size: -1px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "modal") {
+            if (state == "default") { return { left: -1px, top: 0px, font-size: -1px, radius: -2px }; }
+            if (state == "hover") { return { left: -1px, top: 0px, font-size: -1px, radius: -2px }; }
+            return {};
+        }
+        if (kind == "number-card") {
+            if (state == "default") { return { left: 2px, top: -2px, font-size: -1px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "page-head") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: -1px, radius: 2px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: -1px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "primary-button") {
+            if (state == "default") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px }; }
+            if (state == "disabled") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px }; }
+            if (state == "focus") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px }; }
+            if (state == "hover") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px }; }
+            return {};
+        }
+        if (kind == "section-break") {
+            if (state == "default") { return { left: 2px, top: -2px, font-size: 0px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "select") {
+            if (state == "default") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px }; }
+            if (state == "disabled") { return { left: 1px, top: -2px, font-size: -1px, radius: 0px }; }
+            if (state == "focus") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px }; }
+            if (state == "hover") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px }; }
+            if (state == "required") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "shortcut-card") {
+            if (state == "default") { return { left: 2px, top: 2px, font-size: -1px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "sidebar-item") {
+            if (state == "default") { return { left: 1px, top: 1px, font-size: -1px, radius: -2px }; }
+            return {};
+        }
+        if (kind == "small-text") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            return {};
+        }
+        if (kind == "tab-break") {
+            if (state == "default") { return { left: -1px, top: 0px, font-size: -1px, radius: 1px }; }
+            if (state == "focus") { return { left: -1px, top: 0px, font-size: -1px, radius: 1px }; }
+            if (state == "hover") { return { left: -1px, top: 0px, font-size: -1px, radius: 1px }; }
+            return {};
+        }
+        if (kind == "table-grid") {
+            if (state == "default") { return { left: -1px, top: 2px, font-size: -1px, radius: 2px }; }
+            return {};
+        }
+        if (kind == "text-editor") {
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: -2px }; }
+            return {};
+        }
+        if (kind == "text") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px }; }
+            return {};
+        }
+        if (kind == "time") {
+            if (state == "default") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
+            if (state == "disabled") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
+            if (state == "hover") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px }; }
+            return {};
+        }
         return {};
     }
     public pure function background(dark: bool) -> color {

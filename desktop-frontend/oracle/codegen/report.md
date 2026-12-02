@@ -10,7 +10,7 @@ Cells show tuned SSIM and outcome. **Missing** means capture produced no matchin
 
 ## Light
 
-34/43 components captured. 24/95 scored states passed. 92 improved after tuning.
+34/43 components captured. 24/95 scored states passed. 92 improved after tuning. Mean SSIM rose from 0.8310 to 0.8560.
 
 | Component | default | hover | focus | disabled | required | checked | State notes |
 |---|---:|---:|---:|---:|---:|---:|---|
@@ -60,7 +60,7 @@ Cells show tuned SSIM and outcome. **Missing** means capture produced no matchin
 
 ## Dark
 
-34/43 components captured. 23/95 scored states passed. 93 improved after tuning.
+34/43 components captured. 23/95 scored states passed. 93 improved after tuning. Mean SSIM rose from 0.8381 to 0.8627.
 
 | Component | default | hover | focus | disabled | required | checked | State notes |
 |---|---:|---:|---:|---:|---:|---:|---|

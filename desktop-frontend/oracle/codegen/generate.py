@@ -155,6 +155,7 @@ def theme_values(spec: dict, tuning: dict) -> str:
     tune = tuning.get(theme, {})
     if tune:
         parts.append(f"    pure function {theme}-adjust(kind: string, state: string) -> DeskAdjustment {{")
+        grouped = {}
         for key, offsets in sorted(tune.items()):
             name, state = key.split("/", 1)
             if name not in (*FIELDS, *CHROME) or state not in STATES:
@@ -162,8 +163,13 @@ def theme_values(spec: dict, tuning: dict) -> str:
             values = {name: offsets.get(name, 0) for name in ADJUSTMENTS}
             if any(abs(values[key]) > bound for key, bound in ADJUSTMENTS.items()):
                 raise ValueError(f"{theme_title} tuning value outside bounds for {key}")
-            parts.append(f'        if (kind == "{name}" && state == "{state}") {{ return '
-                         f'{value_of(values, dict.fromkeys(ADJUSTMENTS, "length"))}; }}')
+            grouped.setdefault(name, []).append((state, values))
+        for name, states in grouped.items():
+            parts.append(f'        if (kind == "{name}") {{')
+            for state, values in states:
+                parts.append(f'            if (state == "{state}") {{ return '
+                             f'{value_of(values, dict.fromkeys(ADJUSTMENTS, "length"))}; }}')
+            parts.extend(("            return {};", "        }"))
         parts.extend(("        return {};", "    }"))
     return "\n".join(parts)
 
