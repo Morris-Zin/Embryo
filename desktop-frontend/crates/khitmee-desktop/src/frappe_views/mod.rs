@@ -1,6 +1,7 @@
 pub mod calendar;
 pub mod dashboard;
 pub mod kanban;
+mod pdf_raster;
 pub mod print_layout;
 pub mod print_preview;
 pub mod windows_print;
