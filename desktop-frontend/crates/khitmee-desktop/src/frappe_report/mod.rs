@@ -606,7 +606,7 @@ impl ReportController {
     /// Stores a `ReportResult` directly in state (re-applying active sort if any).
     pub fn apply_report_result(&mut self, mut result: ReportResult) {
         if matches!(self.state.mode, ReportMode::ReportBuilder(_)) {
-            apply_builder_metadata(&mut result.columns, self.builder_metadata.as_ref());
+            apply_builder_metadata(&mut result, self.builder_metadata.as_ref());
         }
         self.state.report_name = result.report_name.clone();
         self.state.status_message = result.message.clone();
@@ -832,14 +832,25 @@ impl ReportController {
     }
 }
 
-fn apply_builder_metadata(columns: &mut [ReportColumn], metadata: Option<&Value>) {
+fn builder_fieldname(column: &ReportColumn) -> &str {
+    column.fieldname.rsplit('.').next().unwrap_or_default().trim_matches('`')
+}
+
+fn apply_builder_metadata(result: &mut ReportResult, metadata: Option<&Value>) {
+    // Desk uses docstatus as an input to its indicator, rather than displaying its numeric value.
+    if let Some(index) = result.columns.iter().position(|column| builder_fieldname(column) == "docstatus") {
+        result.columns.remove(index);
+        for row in &mut result.rows {
+            if index < row.values.len() {
+                row.values.remove(index);
+            }
+        }
+    }
     let fields = metadata.and_then(|meta| meta["fields"].as_array());
-    for column in columns {
-        let key = column.fieldname.rsplit('.').next().unwrap_or_default().trim_matches('`');
+    for column in &mut result.columns {
+        let key = builder_fieldname(column);
         if key == "name" {
             column.label = "ID".into();
-        } else if key == "docstatus" {
-            column.hidden = true;
         } else if let Some(field) = fields.and_then(|fields| {
             fields.iter().find(|field| field["fieldname"].as_str() == Some(key))
         }) {
