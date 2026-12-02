@@ -5,6 +5,7 @@
     "open_route /app/item/{document}",
     "route_is /app/item/{document}",
     "title_contains {document}",
+    "breadcrumb_contains Item",
     {
       "assert": "feedback_shown",
       "value": "Not Saved",

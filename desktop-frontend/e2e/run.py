@@ -65,6 +65,9 @@ def check_step(driver, bench, context, step, timeout):
         return expected.casefold() in actual.casefold(), expected, actual
     elif assertion == "breadcrumb_is":
         probe = driver.breadcrumb
+    elif assertion == "breadcrumb_contains":
+        actual = until(driver.breadcrumb, lambda crumbs: expected in crumbs, timeout)
+        return expected in actual, f"breadcrumb contains {expected}", actual
     elif assertion == "feedback_shown":
         probe = partial(driver.feedback, expected)
         presence = step.get("present", True)
@@ -181,6 +184,8 @@ def write_report(directory, reports, metadata):
                 for key, caption in (("screenshot", "Screenshot"), ("crop", "Header crop")):
                     if key in row:
                         line += f" [{caption}]({Path(row[key]).relative_to(directory).as_posix()})"
+                if "screenshot_error" in row:
+                    line += f" Screenshot unavailable ({row['screenshot_error']})."
                 if "metrics" in row:
                     metrics = row["metrics"]
                     for key, caption in (("report", "Metrics"), ("diffImage", "Diff")):

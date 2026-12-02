@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from drivers import ActionError
 from drivers.web import desk_route
-from run import ROOT, execute, run_target
+from run import ROOT, check_step, execute, run_target
 from scenario import ScenarioError, interpolate, load_scenarios, parse_step
 
 
@@ -152,6 +152,14 @@ class RunnerTests(unittest.TestCase):
         result = execute(FakeDesk(), None, scenario, CONTEXT, "native", self.directory, {}, timeout=0)
         self.assertEqual(result["status"], "BLOCKED")
         self.assertIn("web header baseline unavailable", result["steps"][0]["actual"])
+
+    def test_form_breadcrumb_requires_an_exact_visible_segment(self):
+        desk = FakeDesk()
+        step = {"assert": "breadcrumb_contains", "value": "Item"}
+        for crumbs, expected in [(["Home", "Item"], True), (["Item Group"], False)]:
+            with self.subTest(crumbs=crumbs), patch.object(desk, "breadcrumb", return_value=crumbs, create=True):
+                self.assertEqual(check_step(desk, None, CONTEXT, step, timeout=0),
+                                 (expected, "breadcrumb contains Item", crumbs))
 
     def test_native_visual_fails_below_web_calibration(self):
         scenario = {"steps": [self.scenarios["form_header_visual"]["steps"][-1]]}

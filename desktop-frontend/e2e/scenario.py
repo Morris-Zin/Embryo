@@ -33,6 +33,7 @@ ASSERTIONS = {
     "route_is",
     "title_contains",
     "breadcrumb_is",
+    "breadcrumb_contains",
     "feedback_shown",
     "server_state",
     "ssim_vs_web",
