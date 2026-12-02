@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from functools import partial
 import json
@@ -132,7 +133,10 @@ def run_target(factory, bench, scenario, context, target, directory, reference):
     report = {"status": "BLOCKED", "steps": []}
     started_fixture = False
     try:
-        with bench.fixture(context["document"], context["original"], context["comment"]):
+        with ExitStack() as cleanup:
+            if scenario["name"] == "form_tag":
+                cleanup.enter_context(bench.test_tag())
+            cleanup.enter_context(bench.fixture(context["document"], context["original"], context["comment"]))
             started_fixture = True
             driver = factory(context)
             try:

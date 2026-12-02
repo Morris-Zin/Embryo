@@ -1,0 +1,156 @@
+"""Exercise the shared scenario runner without ERPNext, Edge or the desktop."""
+
+from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from drivers import ActionError
+from run import ROOT, execute, run_target
+from scenario import ScenarioError, interpolate, load_scenarios, parse_step
+
+
+CONTEXT = {
+    "document": "E2E-000000000001", "run": "offline",
+    "original": "original", "comment": "e2e-offline",
+}
+
+
+class FakeDesk:
+    def __init__(self):
+        self.path = None
+        self.events = []
+        self.closed = False
+
+    def open_route(self, route):
+        self.path = route
+        self.events.append("open")
+
+    def route(self):
+        return self.path
+
+    def title(self):
+        return self.path.rsplit("/", 1)[-1]
+
+    def click_sidebar(self, label):
+        self.events.append(label)
+        self.path = "/app/" + label.lower()
+
+    def screenshot(self, path):
+        Path(path).write_bytes(b"screenshot")
+
+    def close(self):
+        self.closed = True
+
+
+class FakeBench:
+    def __init__(self):
+        self.rows = {}
+        self.events = []
+
+    @contextmanager
+    def fixture(self, document, original, comment):
+        self.rows[document] = original
+        self.events.append("created")
+        try:
+            yield
+        finally:
+            del self.rows[document]
+            self.events.append("deleted")
+
+    def check(self, name, check):
+        self.events.append((name, check))
+        return self.rows.get(name)
+
+
+class ScenarioTests(unittest.TestCase):
+    def test_all_owner_scenarios_load(self):
+        scenarios = load_scenarios(ROOT / "scenarios")
+        self.assertEqual(set(scenarios), {
+            "sidebar_switch", "form_save", "form_tag", "form_comment",
+            "form_assign", "list_open_back", "form_header_visual",
+        })
+        self.assertEqual(interpolate(scenarios["sidebar_switch"]["steps"][0], CONTEXT), {
+            "action": "open_route", "route": "/app/item/E2E-000000000001",
+        })
+
+    def test_missing_ssim_margin_fails_validation(self):
+        with self.assertRaises(ScenarioError):
+            parse_step({"assert": "ssim_vs_web", "region": "form_header"}, 1)
+
+
+class RunnerTests(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        self.scenarios = load_scenarios(ROOT / "scenarios")
+
+    def test_sidebar_uses_target_observations(self):
+        desk = FakeDesk()
+        result = execute(desk, None, self.scenarios["sidebar_switch"], CONTEXT,
+                         "web", self.directory, {}, timeout=0)
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(desk.events, ["open", "Selling"])
+
+    def test_wrong_route_fails_with_evidence_and_skips_dependent_actions(self):
+        desk = FakeDesk()
+        with patch.object(desk, "route", return_value="/app/item"):
+            result = execute(desk, None, self.scenarios["sidebar_switch"], CONTEXT,
+                             "native", self.directory, {}, timeout=0)
+        failure = result["steps"][1]
+        self.assertEqual(result["status"], "FAIL")
+        self.assertEqual(desk.events, ["open"])
+        self.assertEqual(failure["actual"], "/app/item")
+        self.assertEqual(failure["expected"], "/app/item/E2E-000000000001")
+        self.assertTrue(Path(failure["screenshot"]).is_file())
+        self.assertEqual(result["steps"][3]["status"], "SKIP")
+
+    def test_second_flow_runs_when_first_action_errors(self):
+        desk = FakeDesk()
+        steps = [parse_step(step, i) for i, step in enumerate([
+            "open_route /app/item/{document}", "click_sidebar Selling",
+            "route_is /app/selling", "open_route /app/item/{document}",
+            "route_is /app/item/{document}",
+        ])]
+        with patch.object(desk, "click_sidebar", side_effect=ActionError("Button unavailable")):
+            result = execute(desk, None, {"steps": steps}, CONTEXT,
+                             "native", self.directory, {}, timeout=0)
+        self.assertEqual(desk.events, ["open", "open"])
+        self.assertEqual([row["status"] for row in result["steps"]],
+                         ["PASS", "FAIL", "SKIP", "PASS", "PASS"])
+
+    def test_server_assertion_uses_readback_and_cleanup_runs_on_failure(self):
+        bench, desk = FakeBench(), FakeDesk()
+        scenario = {"name": "save", "steps": [{
+            "assert": "server_state", "check": {"kind": "description"}, "value": "{original}",
+        }, {"action": "click_action", "action_name": "Save"}]}
+        result = run_target(lambda context: desk, bench, scenario, CONTEXT,
+                            "native", self.directory, {})
+        self.assertEqual(result["status"], "FAIL")
+        self.assertEqual(result["steps"][0]["status"], "PASS")
+        self.assertEqual(bench.events, ["created", (CONTEXT["document"], {"kind": "description"}), "deleted"])
+        self.assertTrue(desk.closed)
+        self.assertEqual(bench.rows, {})
+
+    def test_native_visual_requires_web_calibration(self):
+        scenario = {"steps": [self.scenarios["form_header_visual"]["steps"][-1]]}
+        result = execute(FakeDesk(), None, scenario, CONTEXT, "native", self.directory, {}, timeout=0)
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("web header baseline unavailable", result["steps"][0]["actual"])
+
+    def test_native_visual_fails_below_web_calibration(self):
+        scenario = {"steps": [self.scenarios["form_header_visual"]["steps"][-1]]}
+        capture = {"screenshot": "/fake/complete.png"}
+        with patch("run.capture_header", return_value=capture), patch("run.compare") as compare:
+            compare.side_effect = [{"meanSsim": 0.998}, {"meanSsim": 0.81, "passed": False}]
+            reference = {}
+            oracle = execute(FakeDesk(), None, scenario, CONTEXT, "web", self.directory,
+                             reference, timeout=0)
+            native = execute(FakeDesk(), None, scenario, CONTEXT, "native", self.directory,
+                             reference, timeout=0)
+        self.assertEqual(oracle["status"], "PASS")
+        self.assertEqual(native["status"], "FAIL")
+        self.assertAlmostEqual(compare.call_args.args[-1], 0.968)
+        self.assertEqual(native["steps"][0]["actual"], 0.81)

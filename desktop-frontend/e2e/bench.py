@@ -159,6 +159,17 @@ class Bench:
         raise RuntimeError(f"Disposable Item {name} still exists after deletion")
 
     @contextmanager
+    def test_tag(self):
+        tag = "e2e-test"
+        existed = self.rows("Tag", [["name", "=", tag]], limit=1)
+        try:
+            yield
+        finally:
+            if not existed and self.rows("Tag", [["name", "=", tag]], limit=1):
+                if not self.rows("Tag Link", [["tag", "=", tag]], limit=1):
+                    self.delete("Tag", tag)
+
+    @contextmanager
     def fixture(self, name, description, comment):
         if not re.fullmatch(r"E2E-[a-f0-9]{12}", name):
             raise ValueError("Expected a unique E2E Item code")

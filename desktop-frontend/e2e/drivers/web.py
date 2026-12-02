@@ -20,9 +20,12 @@ class WebDriver:
                 viewport={"width": viewport[0], "height": viewport[1]},
                 device_scale_factor=1, color_scheme="light", reduced_motion="reduce",
             )
-            response = session.request.post("/api/method/login", form={
-                "usr": credentials.user, "pwd": credentials.password,
-            }, timeout=15000)
+            try:
+                response = session.request.post("/api/method/login", form={
+                    "usr": credentials.user, "pwd": credentials.password,
+                }, timeout=15000)
+            except Exception as error:
+                raise ActionError(f"Desk login request failed ({type(error).__name__})") from None
             if not response.ok:
                 raise ActionError(f"Desk login returned HTTP {response.status}")
             self.page = session.new_page()
@@ -41,7 +44,7 @@ class WebDriver:
         self.page.locator(".page-head:visible").first.wait_for()
 
     def click_sidebar(self, label):
-        sidebar = self.page.locator(".desk-sidebar:visible, .standard-sidebar:visible, .body-sidebar:visible")
+        sidebar = self.page.locator(".desk-sidebar:visible, .standard-sidebar:visible, .body-sidebar:visible, .desktop-sidebar:visible")
         workspace_link = self.page.locator(f'a[href="/app/{label.lower().replace(" ", "-")}"]:visible')
         sidebar.get_by_text(label, exact=True).or_(workspace_link).first.click()
 
@@ -50,13 +53,11 @@ class WebDriver:
 
     def open_list_row(self, index, name=None):
         rows = self.page.locator(".list-row-container:visible a[data-doctype='Item']")
-        target = rows.nth(index) if name is None else rows.get_by_text(name, exact=True)
-        if name is None and target.get_attribute("data-name") != self.fixture["document"]:
+        target = rows.nth(index) if name is None else self.page.locator(
+            f'.list-row-container:visible a[data-name="{name}"]'
+        ).first
+        if target.get_attribute("data-name") != self.fixture["document"]:
             raise ActionError("List interaction requires the disposable Item")
-        if name is not None:
-            if name != self.fixture["document"]:
-                raise ActionError("List interaction requires the disposable Item")
-            target = self.page.locator(f'.list-row-container:visible a[data-name="{name}"]').first
         target.click()
 
     def set_field(self, field, value):
@@ -76,9 +77,11 @@ class WebDriver:
         if action == "Save":
             self.page.locator(".page-head:visible").get_by_role("button", name="Save", exact=True).click()
         elif action == "Remove tag":
-            tag = self.page.locator(".form-tags:visible").get_by_text("e2e-test", exact=True)
-            tag.hover()
-            tag.locator("..").locator(".remove-tag, .tag-remove, .remove-btn, .close").first.click()
+            row = self.page.locator(".form-tags:visible .form-tag-row").filter(
+                has=self.page.get_by_text("e2e-test", exact=True)
+            )
+            row.hover()
+            row.locator(".pill-remove").click()
         elif action == "Delete comment":
             timeline = self.page.locator(".timeline-item:visible").filter(has_text=self.fixture["comment"])
             timeline.hover()
@@ -86,8 +89,14 @@ class WebDriver:
             timeline.get_by_text("Delete", exact=True).click()
             self.page.locator(".modal:visible").get_by_role("button", name="Yes", exact=True).click()
         elif action == "Remove assignment":
-            self.page.locator(".form-assignments:visible .assignments .avatar-group").first.click()
-            self.page.locator('.modal:visible [data-user="Administrator"] .remove-btn').click()
+            section = self.page.locator(".form-assignments:visible")
+            row = section.locator('[data-user="Administrator"]:visible')
+            if row.count():
+                row.hover()
+                row.locator(".remove-btn").click()
+            else:
+                section.locator(".assignments .avatar-group").first.click()
+                self.page.locator('.modal:visible [data-user="Administrator"] .remove-btn').click()
         else:
             raise ActionError(f"No Desk action mapped to {action}")
 
