@@ -108,6 +108,19 @@ class DesktopPackSkeletonTests(unittest.TestCase):
 			self.assertEqual(_desk_json(opener, url, retry_transport=True), {"message": "oracle-user"})
 		sleep.assert_called_once_with(1)
 
+	def test_authentication_backoff_stops_at_the_shared_deadline(self):
+		url = "http://localhost:18099/api/method/login"
+		opener = mock.Mock()
+		opener.open.side_effect = urllib.error.HTTPError(url, 429, "", {"Retry-After": "30"}, None)
+		with (
+			mock.patch("verify.packs.desktop.worlds.time.monotonic", return_value=110),
+			mock.patch("verify.packs.desktop.worlds.time.sleep") as sleep,
+			self.assertRaisesRegex(RuntimeError, "40s authentication budget"),
+		):
+			_desk_json(opener, url, deadline=120)
+		sleep.assert_not_called()
+		opener.open.assert_called_once_with(url, timeout=10)
+
 	def test_register_worlds_and_visual_law(self):
 		registry = Registry()
 		register(registry)

@@ -22,6 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 from http.cookiejar import CookieJar
 from pathlib import Path
 from threading import Lock
@@ -394,6 +395,7 @@ def _env_file_candidates() -> tuple[Path, ...]:
 
 
 _DEFAULT_DESK_URL = "http://127.0.0.1:18087"
+_DESK_AUTH_BUDGET_S = 40
 _SESSION_CACHE: dict[tuple[str, str], str | RuntimeError] = {}
 _LOGIN_SCHEDULE: tempfile.TemporaryDirectory[str] | None = None
 _FIXED_PROBE_CACHE: dict[tuple[str, Path, str, int, str], dict[str, Any]] = {}
@@ -413,22 +415,33 @@ class _DeskTransportError(RuntimeError):
 	pass
 
 
-def _desk_json(opener, request, *, retry_transport: bool = False):
+def _auth_retry(wait: int, deadline: float) -> None:
+	if time.monotonic() + wait >= deadline:
+		raise RuntimeError(f"web oracle sign-in exceeded its {_DESK_AUTH_BUDGET_S}s authentication budget")
+	time.sleep(wait)
+
+
+def _desk_json(opener, request, *, retry_transport: bool = False, deadline: float | None = None):
+	if deadline is None:
+		deadline = time.monotonic() + _DESK_AUTH_BUDGET_S
 	for backoff in (1, 3, 8, 15, 0):
+		remaining = deadline - time.monotonic()
+		if remaining <= 0:
+			raise RuntimeError(f"web oracle sign-in exceeded its {_DESK_AUTH_BUDGET_S}s authentication budget")
 		try:
-			with opener.open(request, timeout=20) as response:
+			with opener.open(request, timeout=min(20, remaining)) as response:
 				return json.load(response)
 		except urllib.error.HTTPError as exc:
+			exc.close()
 			if exc.code != 429 or not backoff:
 				raise RuntimeError(f"web oracle authentication returned HTTP {exc.code}") from None
 			retry_after = exc.headers.get("Retry-After", "")
-			exc.close()
 			wait = max(backoff, min(int(retry_after), 30)) if retry_after.isdecimal() else backoff
-			time.sleep(wait)
+			_auth_retry(wait, deadline)
 			continue
 		except (OSError, http.client.HTTPException):
 			if retry_transport and backoff:
-				time.sleep(backoff)
+				_auth_retry(backoff, deadline)
 				continue
 			raise _DeskTransportError("web oracle authentication transport timed out or disconnected") from None
 		except ValueError:
@@ -450,6 +463,7 @@ def _desk_storage(base_url: str, username: str, password: str) -> str:
 
 
 def _login_storage(base_url: str, username: str, password: str) -> str:
+	deadline = time.monotonic() + _DESK_AUTH_BUDGET_S
 	jar = CookieJar()
 	opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
 	body = urllib.parse.urlencode({"usr": username, "pwd": password}).encode("utf-8")
@@ -459,7 +473,7 @@ def _login_storage(base_url: str, username: str, password: str) -> str:
 	)
 	for backoff in (3, 8, 0):
 		try:
-			_desk_json(opener, request)
+			_desk_json(opener, request, deadline=deadline)
 			break
 		except _DeskTransportError:
 			# If the response headers already established the session, verify it ahead
@@ -468,10 +482,12 @@ def _login_storage(base_url: str, username: str, password: str) -> str:
 				break
 			if not backoff:
 				raise
-			time.sleep(backoff)
+			_auth_retry(backoff, deadline)
 	if not any(cookie.name == "sid" and cookie.value not in {"", "Guest"} for cookie in jar):
 		raise RuntimeError("web oracle login did not establish a sid cookie")
-	identity = _desk_json(opener, f"{base_url}/api/method/frappe.auth.get_logged_user", retry_transport=True)
+	identity = _desk_json(
+		opener, f"{base_url}/api/method/frappe.auth.get_logged_user", retry_transport=True, deadline=deadline,
+	)
 	if not isinstance(identity, dict) or str(identity.get("message", "")).casefold() != username.casefold():
 		raise RuntimeError("web oracle did not authenticate the configured user")
 	cookies = [
@@ -628,10 +644,10 @@ def _path_state(path: Path) -> tuple[Any, ...]:
 	return (str(path), stat.st_mtime_ns, stat.st_size)
 
 
-def _e2e_matrix_cache_key(base_url: str, executable: Path) -> tuple[Any, ...]:
-	credentials = _first_existing_env_file()
-	if credentials is None:
-		raise RuntimeError("no khitmee.env credential file is available for the E2E matrix")
+@cache
+def _e2e_matrix_cache_key(base_url: str, executable: Path, credentials: Path) -> tuple[Any, ...]:
+	# Pin the staged experiment in this worker. Crawler coverage and E2E parity
+	# must use the same matrix, including when Hypothesis confirms a failure.
 	frontend = REPO_ROOT / "desktop-frontend"
 	input_digest = tree_input_digest(
 		frontend / "e2e",
@@ -799,7 +815,7 @@ class LiveDesktopPairWorld:
 				runner_errors=("no khitmee.env credential file is available for the E2E matrix",),
 			)
 		try:
-			key = _e2e_matrix_cache_key(self.web.base_url, self.native.executable)
+			key = _e2e_matrix_cache_key(self.web.base_url, self.native.executable, credentials)
 		except Exception as exc:
 			detail = " ".join(str(exc).splitlines())
 			return MatrixEvidence(None, None, runner_errors=(f"cannot fingerprint E2E matrix inputs: {detail}",))
