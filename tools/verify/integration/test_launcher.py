@@ -512,6 +512,37 @@ class OfflineSchedulingTests(unittest.TestCase):
 	erpnext = "verify.packs.erpnext"
 	kernel = "verify.packs.kernelself"
 
+	def worker_transport(self):
+		from verify import launcher
+		from verify.kernel.canaries import KillMatrix, corpus_from_pack
+		from verify.kernel.model import LawResult
+
+		run = subprocess.run
+		ids = ("toy.cancel_inverse", "toy.double_entry", "toy.no_float_money")
+		cells = {
+			(case.case_id, law_id): "killed"
+			for case in corpus_from_pack(self.toy).canaries()
+			for law_id in case.law_ids
+		}
+
+		def transport(command, **kwargs):
+			if command[0] != sys.executable:
+				return run(command, **kwargs)
+			phase = command[2]
+			path = Path(command[command.index("--out") + 1])
+			if phase == "_judge":
+				launcher._write_inventory(path, launcher._WorkerInventory(ids, ids))
+				rows = tuple(LawResult(law_id, Outcome.PASS, examples=1) for law_id in ids)
+				launcher._write_result_verdict(path, ids, rows, Tier.EDIT)
+			elif phase == "_discover_canaries":
+				launcher._write_text(path, json.dumps(sorted(cells)))
+			else:
+				self.assertEqual(phase, "_canaries")
+				launcher._write_text(path, KillMatrix(cells).to_json())
+			return subprocess.CompletedProcess(command, 0, "", "")
+
+		return transport
+
 	def test_eligible_worker_launches_overlap_and_preserve_evidence(self):
 		from verify import launcher
 
@@ -521,7 +552,7 @@ class OfflineSchedulingTests(unittest.TestCase):
 		dispatched = {}
 		serial_threads = []
 		worker_envs = []
-		run = subprocess.run
+		transport = self.worker_transport()
 
 		def synchronized_worker(entrypoint, arguments, timeout_s):
 			command = arguments[0]
@@ -540,7 +571,7 @@ class OfflineSchedulingTests(unittest.TestCase):
 				storage = Path(env["HYPOTHESIS_STORAGE_DIRECTORY"])
 				self.assertTrue(storage.is_dir())
 				worker_envs.append((storage, env["PYTHONDONTWRITEBYTECODE"]))
-			return run(command, **kwargs)
+			return transport(command, **kwargs)
 
 		with (
 			patch.object(launcher.os, "process_cpu_count", return_value=2, create=True),
@@ -585,6 +616,7 @@ class OfflineSchedulingTests(unittest.TestCase):
 		with (
 			patch.object(launcher.os, "process_cpu_count", return_value=2, create=True),
 			patch.object(launcher, "_run_worker_process", abnormal_worker),
+			patch.object(launcher.subprocess, "run", self.worker_transport()),
 		):
 			verdict, _ = launcher.run_verification(packs=(self.toy,), tier=Tier.EDIT)
 			serial_verdict, _ = launcher.run_verification(packs=(self.toy,), tier=Tier.EDIT, serial=True)
