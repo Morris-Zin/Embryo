@@ -1,3 +1,4 @@
+use crate::format::{format_currency as format_site_currency, format_number, site_sysdefaults};
 use khitmee_erp::report::{ReportColumn, ReportSummaryItem};
 use serde_json::Value;
 
@@ -9,37 +10,35 @@ pub fn format_cell_value(value: &Value, column: &ReportColumn, default_currency:
     match column.fieldtype.as_str() {
         "Currency" => {
             if let Some(num) = value_as_f64(value) {
-                let symbol = currency_symbol(
-                    if column.options.is_empty() || column.options.eq_ignore_ascii_case("currency") {
-                        default_currency
-                    } else {
-                        &column.options
-                    },
-                );
-                format_currency(num, symbol)
+                let currency = if column.options.is_empty() || column.options.eq_ignore_ascii_case("currency") {
+                    default_currency
+                } else {
+                    &column.options
+                };
+                format_site_currency(num, Some(currency), &site_sysdefaults())
             } else {
                 strip_html_tags(&value_to_text(value))
             }
         }
         "Float" => {
             if let Some(num) = value_as_f64(value) {
-                format_grouped_decimal(num, 2)
+                format_number(num, 2, &site_sysdefaults())
             } else {
                 strip_html_tags(&value_to_text(value))
             }
         }
         "Int" => {
             if let Some(num) = value_as_i64(value) {
-                format_grouped_int(num)
+                format_number(num as f64, 0, &site_sysdefaults())
             } else if let Some(num) = value_as_f64(value) {
-                format_grouped_int(num.round() as i64)
+                format_number(num.round(), 0, &site_sysdefaults())
             } else {
                 strip_html_tags(&value_to_text(value))
             }
         }
         "Percent" => {
             if let Some(num) = value_as_f64(value) {
-                format!("{}%", format_grouped_decimal(num, 2))
+                format!("{}%", format_number(num, 2, &site_sysdefaults()))
             } else {
                 strip_html_tags(&value_to_text(value))
             }
@@ -67,28 +66,28 @@ pub fn format_summary_value(item: &ReportSummaryItem, default_currency: &str) ->
                 } else {
                     &item.currency
                 };
-                format_currency(num, currency_symbol(code))
+                format_site_currency(num, Some(code), &site_sysdefaults())
             } else {
                 strip_html_tags(&item.formatted_value)
             }
         }
         "Float" => {
             if let Some(num) = value_as_f64(&item.value) {
-                format_grouped_decimal(num, 2)
+                format_number(num, 2, &site_sysdefaults())
             } else {
                 strip_html_tags(&item.formatted_value)
             }
         }
         "Int" => {
             if let Some(num) = value_as_i64(&item.value) {
-                format_grouped_int(num)
+                format_number(num as f64, 0, &site_sysdefaults())
             } else {
                 strip_html_tags(&item.formatted_value)
             }
         }
         "Percent" => {
             if let Some(num) = value_as_f64(&item.value) {
-                format!("{}%", format_grouped_decimal(num, 2))
+                format!("{}%", format_number(num, 2, &site_sysdefaults()))
             } else {
                 strip_html_tags(&item.formatted_value)
             }
@@ -107,88 +106,6 @@ pub fn normalize_indicator(raw: &str) -> &'static str {
         "orange" | "yellow" | "amber" | "warning" => "amber",
         _ => "neutral",
     }
-}
-
-/// Maps common ERPNext currency codes to compact display symbols.
-pub fn currency_symbol(code: &str) -> &str {
-    match code.trim().to_ascii_uppercase().as_str() {
-        "MMK" => "Ks",
-        "USD" => "$",
-        "EUR" => "€",
-        "GBP" => "£",
-        "JPY" | "CNY" => "¥",
-        "THB" => "฿",
-        "SGD" => "S$",
-        "INR" => "₹",
-        "" => "",
-        _ => code.trim(),
-    }
-}
-
-/// Formats a currency amount with thousands separators and 2 decimal places.
-pub fn format_currency(amount: f64, symbol: &str) -> String {
-    let negative = amount < 0.0;
-    let formatted = format_grouped_decimal(amount.abs(), 2);
-    if symbol.is_empty() {
-        if negative {
-            format!("-{formatted}")
-        } else {
-            formatted
-        }
-    } else if negative {
-        format!("-{symbol} {formatted}")
-    } else {
-        format!("{symbol} {formatted}")
-    }
-}
-
-/// Formats a floating-point number with thousands separators and fixed decimal precision.
-pub fn format_grouped_decimal(value: f64, decimals: usize) -> String {
-    let negative = value < 0.0;
-    let fixed = format!("{:.*}", decimals, value.abs());
-    let (int_part, frac_part) = match fixed.split_once('.') {
-        Some((i, f)) => (i, Some(f)),
-        None => (fixed.as_str(), None),
-    };
-    let grouped = insert_thousands_commas(int_part);
-    let mut out = if negative {
-        format!("-{grouped}")
-    } else {
-        grouped
-    };
-    if let Some(frac) = frac_part {
-        out.push('.');
-        out.push_str(frac);
-    }
-    out
-}
-
-/// Formats an integer with thousands separators.
-pub fn format_grouped_int(value: i64) -> String {
-    let negative = value < 0;
-    let digits = value.unsigned_abs().to_string();
-    let grouped = insert_thousands_commas(&digits);
-    if negative {
-        format!("-{grouped}")
-    } else {
-        grouped
-    }
-}
-
-fn insert_thousands_commas(digits: &str) -> String {
-    let bytes = digits.as_bytes();
-    let len = bytes.len();
-    if len <= 3 {
-        return digits.to_owned();
-    }
-    let mut out = String::with_capacity(len + len / 3);
-    for (idx, &b) in bytes.iter().enumerate() {
-        if idx > 0 && (len - idx) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(b as char);
-    }
-    out
 }
 
 /// Strips simple HTML tags (e.g. `<b>Total</b>`, `<a href="...">INV-1</a>`) returned by Frappe reports.
@@ -264,8 +181,8 @@ mod tests {
             width: 120.0,
             hidden: false,
         };
-        assert_eq!(format_cell_value(&json!(1250000.5), &cur_col, "MMK"), "Ks 1,250,000.50");
-        assert_eq!(format_cell_value(&json!(-42.5), &cur_col, "USD"), "-$ 42.50");
+        assert_eq!(format_cell_value(&json!(1250000.5), &cur_col, "MMK"), "MMK 1,250,000.50");
+        assert_eq!(format_cell_value(&json!(-42.5), &cur_col, "USD"), "USD -42.50");
 
         let pct_col = ReportColumn {
             fieldname: "margin".to_owned(),

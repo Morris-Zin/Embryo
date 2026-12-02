@@ -293,6 +293,7 @@ export component FrappeReportPanel inherits Rectangle {
         grid-host.width,
         root.column-x(min(20, root.columns.length)) + root.grid-inset
     );
+    property <length> frozen-pane-width: root.columns.length > 0 ? root.column-x(1) : 0px;
 
     background: FrappeTokens.surface;
 
@@ -672,14 +673,15 @@ export component FrappeReportPanel inherits Rectangle {
                 height: parent.height;
                 spacing: 0px;
 
-                // Aligned Column Header Row (tracks horizontal scroll via grid-scroll.viewport-x)
+                // Aligned Column Header Row (tracks horizontal scroll via grid-scroll.content-x)
                 Rectangle {
                     height: 34px;
                     background: FrappeTokens.control-bg;
                     clip: true;
 
                     for col[index] in root.columns: Rectangle {
-                        x: root.column-x(index) + grid-scroll.viewport-x;
+                        visible: index != 0;
+                        x: root.column-x(index) + grid-scroll.content-x;
                         y: 0px;
                         width: root.width-at(index);
                         height: parent.height;
@@ -704,6 +706,45 @@ export component FrappeReportPanel inherits Rectangle {
                             horizontal-alignment: col.numeric ? right : left;
                             vertical-alignment: center;
                             overflow: elide;
+                        }
+                    }
+
+                    if root.columns.length > 0: Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: root.frozen-pane-width;
+                        height: parent.height;
+                        background: FrappeTokens.control-bg;
+                        clip: true;
+                        accessible-role: button;
+                        accessible-label: root.columns[0].label;
+                        accessible-enabled: true;
+
+                        TouchArea { clicked => { root.sort-column(0); } }
+
+                        Text {
+                            x: root.grid-inset;
+                            y: 0px;
+                            width: root.width-at(0);
+                            height: parent.height;
+                            text: root.sort-column-index == 0
+                                ? (root.columns[0].label + (root.sort-ascending ? " ↑" : " ↓"))
+                                : root.columns[0].label;
+                            color: root.sort-column-index == 0 ? FrappeTokens.text-strong : FrappeTokens.text;
+                            font-family: Design.font-family;
+                            font-size: 12px;
+                            font-weight: 600;
+                            horizontal-alignment: root.columns[0].numeric ? right : left;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        Rectangle {
+                            x: parent.width - 1px;
+                            y: 0px;
+                            width: 1px;
+                            height: parent.height;
+                            background: FrappeTokens.border;
                         }
                     }
 
@@ -772,11 +813,13 @@ export component FrappeReportPanel inherits Rectangle {
                             }
                         }
 
-                        // Aligned data cells with tree indentation & currency/number right-alignment
+                        // Aligned data cells with tree indentation & currency/number right-alignment.
+                        // First-column cells are rendered by the frozen overlay outside the Flickable.
                         for cell in root.cells: Rectangle {
-                            x: root.column-x(cell.column-index) + (cell.column-index == 0 ? cell.indent * 18px : 0px);
+                            visible: cell.column-index != 0;
+                            x: root.column-x(cell.column-index);
                             y: cell.row-index * root.row-pitch;
-                            width: max(24px, root.width-at(cell.column-index) - (cell.column-index == 0 ? cell.indent * 18px : 0px));
+                            width: root.width-at(cell.column-index);
                             height: root.row-pitch;
                             background: transparent;
 
@@ -810,6 +853,79 @@ export component FrappeReportPanel inherits Rectangle {
                             }
                         }
                     }
+
+                    if root.rows.length > 0 && root.columns.length > 0: Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: root.frozen-pane-width;
+                        height: parent.height;
+                        clip: true;
+                        background: transparent;
+
+                        for row[idx] in root.rows: Rectangle {
+                            x: 0px;
+                            y: idx * root.row-pitch + grid-scroll.content-y;
+                            width: parent.width;
+                            height: root.row-pitch;
+                            background: row.is-total
+                                ? FrappeTokens.muted-bg
+                                : (Math.mod(idx, 2) == 1 ? Design.surface-subtle : FrappeTokens.surface);
+
+                            Rectangle {
+                                x: 0px;
+                                y: parent.height - 1px;
+                                width: parent.width;
+                                height: 1px;
+                                background: FrappeTokens.subtle-line;
+                            }
+                        }
+
+                        for cell in root.cells: Rectangle {
+                            visible: cell.column-index == 0;
+                            x: root.grid-inset + cell.indent * 18px;
+                            y: cell.row-index * root.row-pitch + grid-scroll.content-y;
+                            width: max(24px, root.width-at(0) - cell.indent * 18px);
+                            height: root.row-pitch;
+                            background: transparent;
+
+                            if cell.indent > 0: Rectangle {
+                                x: -10px;
+                                y: parent.height / 2;
+                                width: 6px;
+                                height: 1px;
+                                background: FrappeTokens.border;
+                            }
+
+                            if cell.is-link: TouchArea {
+                                clicked => { root.cell-link-clicked(cell.link-doctype, cell.link-name); }
+                            }
+
+                            Text {
+                                x: 0px;
+                                y: 0px;
+                                width: parent.width;
+                                height: parent.height;
+                                text: cell.text;
+                                color: cell.is-link
+                                    ? Design.accent-blue
+                                    : (cell.bold ? FrappeTokens.text-strong : FrappeTokens.text);
+                                font-family: Design.font-family;
+                                font-size: 13px;
+                                font-weight: cell.bold ? 600 : 420;
+                                horizontal-alignment: cell.numeric ? right : left;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+
+                        Rectangle {
+                            x: parent.width - 1px;
+                            y: 0px;
+                            width: 1px;
+                            height: parent.height;
+                            background: FrappeTokens.border;
+                        }
+                    }
                 }
 
                 // Sticky Total Row (pinned to bottom of grid, horizontally synced with grid-scroll)
@@ -827,7 +943,8 @@ export component FrappeReportPanel inherits Rectangle {
                     }
 
                     for total in root.total-cells: Rectangle {
-                        x: root.column-x(total.column-index) + grid-scroll.viewport-x;
+                        visible: total.column-index != 0;
+                        x: root.column-x(total.column-index) + grid-scroll.content-x;
                         y: 1px;
                         width: root.width-at(total.column-index);
                         height: parent.height - 1px;
@@ -846,6 +963,38 @@ export component FrappeReportPanel inherits Rectangle {
                             horizontal-alignment: total.numeric ? right : left;
                             vertical-alignment: center;
                             overflow: elide;
+                        }
+                    }
+
+                    if root.columns.length > 0 && root.total-cells.length > 0: Rectangle {
+                        x: 0px;
+                        y: 1px;
+                        width: root.frozen-pane-width;
+                        height: parent.height - 1px;
+                        background: FrappeTokens.muted-bg;
+                        clip: true;
+
+                        Text {
+                            x: root.grid-inset;
+                            y: 0px;
+                            width: root.width-at(0);
+                            height: parent.height;
+                            text: root.total-cells[0].text;
+                            color: FrappeTokens.text-strong;
+                            font-family: Design.font-family;
+                            font-size: 13px;
+                            font-weight: 700;
+                            horizontal-alignment: root.total-cells[0].numeric ? right : left;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        Rectangle {
+                            x: parent.width - 1px;
+                            y: 0px;
+                            width: 1px;
+                            height: parent.height;
+                            background: FrappeTokens.border;
                         }
                     }
                 }

@@ -3,8 +3,8 @@ pub mod format;
 
 use self::export::{default_export_dir, export_report_to_dir, ExportFormat, ExportOutcome};
 use self::format::{
-    format_cell_value, format_currency, format_grouped_decimal, format_grouped_int,
-    format_summary_value, normalize_indicator, strip_html_tags, value_as_f64, value_to_text, currency_symbol,
+    format_cell_value, format_summary_value, normalize_indicator, strip_html_tags, value_as_f64,
+    value_to_text,
 };
 use chrono::{Datelike, Local, NaiveDate};
 use khitmee_erp::report::{
@@ -801,21 +801,7 @@ fn compute_sticky_totals(
                 .filter(|r| !r.is_total_row)
                 .filter_map(|r| r.values.get(col_idx).and_then(value_as_f64))
                 .sum();
-            let text = match col.fieldtype.as_str() {
-                "Currency" => {
-                    let sym = format::currency_symbol(
-                        if col.options.is_empty() || col.options.eq_ignore_ascii_case("currency") {
-                            default_currency
-                        } else {
-                            &col.options
-                        },
-                    );
-                    format_currency(sum, sym)
-                }
-                "Int" => format_grouped_int(sum.round() as i64),
-                "Percent" => format!("{}%", format_grouped_decimal(sum, 2)),
-                _ => format_grouped_decimal(sum, 2),
-            };
+            let text = format_cell_value(&serde_json::json!(sum), col, default_currency);
             TotalCellDto {
                 column_index: col_idx as i32,
                 text,
@@ -962,14 +948,18 @@ mod tests {
 
         let view = ctrl.project_view();
         assert_eq!(view.summary_cards.len(), 1);
-        assert_eq!(view.summary_cards[0].value_text, "Ks 10,000.00");
+        assert_eq!(view.summary_cards[0].value_text, "MMK 10,000.00");
         assert_eq!(view.summary_cards[0].indicator, "green");
+        assert_eq!(view.columns[0].width_px, 240.0);
+        assert!(!view.columns[0].numeric);
+        assert_eq!(view.columns[1].width_px, 140.0);
+        assert!(view.columns[1].numeric);
         // Explicit total row is extracted into sticky total_cells, leaving 3 body rows.
         assert_eq!(view.rows.len(), 3);
         assert_eq!(view.rows[1].indent, 1);
         assert_eq!(view.total_cells.len(), 3);
         assert_eq!(view.total_cells[0].text, "Total");
-        assert_eq!(view.total_cells[1].text, "Ks 10,000.00");
+        assert_eq!(view.total_cells[1].text, "MMK 10,000.00");
 
         // Sort by Debit ascending: Cash (2000), Bank (3000), Assets (5000), Total stays pinned.
         ctrl.toggle_sort(1);
@@ -977,7 +967,7 @@ mod tests {
         assert_eq!(sorted.sort_column_index, 1);
         assert!(sorted.sort_ascending);
         assert_eq!(sorted.cells[0].text, "Cash");
-        assert_eq!(sorted.total_cells[1].text, "Ks 10,000.00");
+        assert_eq!(sorted.total_cells[1].text, "MMK 10,000.00");
 
         // Toggle sort descending: Assets (5000) first.
         ctrl.toggle_sort(1);
@@ -1006,7 +996,7 @@ mod tests {
         assert_eq!(view.rows.len(), 2);
         assert_eq!(view.total_cells.len(), 2);
         assert_eq!(view.total_cells[0].text, "Total");
-        assert_eq!(view.total_cells[1].text, format_currency(200.0, currency_symbol("USD")));
+        assert_eq!(view.total_cells[1].text, "USD 200.00");
     }
 
     #[test]
