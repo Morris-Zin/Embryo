@@ -50,6 +50,31 @@ def mcp_ready(port: int) -> bool:
 		return False
 
 
+def process_cpu_seconds(pid: int) -> float | None:
+	if sys.platform != "win32":
+		return None
+	import ctypes
+	process = ctypes.windll.kernel32.OpenProcess(0x0400, False, pid)
+	if not process:
+		return None
+	try:
+		creation = ctypes.c_ulonglong()
+		exit_time = ctypes.c_ulonglong()
+		kernel = ctypes.c_ulonglong()
+		user = ctypes.c_ulonglong()
+		if not ctypes.windll.kernel32.GetProcessTimes(
+			process,
+			ctypes.byref(creation),
+			ctypes.byref(exit_time),
+			ctypes.byref(kernel),
+			ctypes.byref(user),
+		):
+			return None
+		return (int(kernel.value) + int(user.value)) / 10_000_000.0
+	finally:
+		ctypes.windll.kernel32.CloseHandle(process)
+
+
 def executable() -> Path:
 	candidates = (
 		FRONTEND / "dist" / "Khitmee-Desktop-win64" / "khitmee-desktop.exe",
@@ -130,6 +155,7 @@ def capture_native(route: str, width: int, height: int, theme: str, work: Path) 
 	native_dir.mkdir(parents=True, exist_ok=True)
 	started = time.perf_counter()
 	process = subprocess.Popen([str(exe)], cwd=FRONTEND, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+	cpu_started = process_cpu_seconds(process.pid)
 	try:
 		deadline = started + 18
 		startup_ms = None
@@ -144,6 +170,10 @@ def capture_native(route: str, width: int, height: int, theme: str, work: Path) 
 			raise RuntimeError("native process did not expose the Slint MCP server within 18 seconds")
 		run_capture_native_mcp(port, screen, native_dir)
 		elapsed_ms = (time.perf_counter() - started) * 1000
+		cpu_ended = process_cpu_seconds(process.pid)
+		cpu_percent = None
+		if cpu_started is not None and cpu_ended is not None:
+			cpu_percent = max(0.0, (cpu_ended - cpu_started) / max(0.001, elapsed_ms / 1000.0) * 100.0)
 		benchmark = _load_benchmark()
 		memory = benchmark.process_memory_bytes(process.pid, getattr(process, "_handle", None))
 		labels = []
@@ -173,7 +203,7 @@ def capture_native(route: str, width: int, height: int, theme: str, work: Path) 
 			"values": unique,
 			"timings": {"first_paint_ms": startup_ms, "data_visible_ms": elapsed_ms},
 			"memory_bytes": memory,
-			"cpu_percent": None,
+			"cpu_percent": cpu_percent,
 			"process_count": 1,
 			"content_region": [0, 0, 1180, 760],
 		}

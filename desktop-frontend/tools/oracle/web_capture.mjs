@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 
 const require = createRequire(new URL('../../../perf-suite/browser/package.json', import.meta.url));
 const { chromium } = require('@playwright/test');
@@ -20,12 +21,43 @@ const outFile = path.resolve(arg('out'));
 const username = arg('username', process.env.ERPNEXT_USERNAME || process.env.KHITMEE_ERP_USERNAME || 'Administrator');
 const password = process.env.ERPNEXT_PASSWORD || process.env.ADMIN_PASSWORD || process.env.KHITMEE_ERP_PASSWORD || '';
 
+async function browserProcessInfo(port) {
+  const version = await fetch(`http://127.0.0.1:${port}/json/version`).then((response) => response.json());
+  return await new Promise((resolve, reject) => {
+    const ws = new WebSocket(version.webSocketDebuggerUrl);
+    const timer = setTimeout(() => reject(new Error('browser process-info websocket timed out')), 3000);
+    ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'SystemInfo.getProcessInfo' }));
+    ws.onerror = () => { clearTimeout(timer); reject(new Error('browser process-info websocket failed')); };
+    ws.onmessage = (event) => {
+      clearTimeout(timer);
+      ws.close();
+      const message = JSON.parse(String(event.data));
+      resolve(message.result.processInfo || []);
+    };
+  });
+}
+function processMemoryBytes(pids) {
+  if (process.platform !== 'win32') return null;
+  let total = 0;
+  for (const pid of pids) {
+    try {
+      const line = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8' }).trim().split(/\r?\n/)[0];
+      const columns = line.match(/"([^"]*)"/g)?.map((value) => value.slice(1, -1)) || [];
+      const memory = columns[4]?.replace(/[^0-9]/g, '');
+      if (memory) total += Number(memory) * 1024;
+    } catch {}
+  }
+  return total || null;
+}
+
 async function main() {
   await fs.mkdir(path.dirname(outFile), { recursive: true });
   const screenshotPath = outFile.replace(/\.json$/i, '.png');
   const launchOptions = { headless: true };
   const devinChrome = 'C:/devin/chrome/chrome-win64/chrome.exe';
   if (process.platform === 'win32' && existsSync(devinChrome)) launchOptions.executablePath = devinChrome;
+  const debugPort = 24000 + Math.floor(Math.random() * 20000);
+  launchOptions.args = [`--remote-debugging-port=${debugPort}`];
   const browser = await chromium.launch(launchOptions);
   const context = await browser.newContext({
     viewport: { width, height },
@@ -52,7 +84,12 @@ async function main() {
   await page.goto(`${baseUrl}${route}`, { waitUntil: 'domcontentloaded' });
   const domContentMs = Date.now() - started;
   await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+  let processStart = [];
+  try { processStart = await browserProcessInfo(debugPort); } catch {}
+  const cpuStarted = Date.now();
   await page.waitForTimeout(700);
+  let processEnd = [];
+  try { processEnd = await browserProcessInfo(debugPort); } catch {}
   const dataVisibleMs = Date.now() - started;
   await page.screenshot({ path: screenshotPath, fullPage: false, animations: 'disabled' });
   const dom = await page.evaluate(() => {
@@ -82,6 +119,10 @@ async function main() {
     };
   });
   const current = new URL(page.url());
+  const startCpu = processStart.reduce((total, item) => total + Number(item.cpuTime || 0), 0);
+  const endCpu = processEnd.reduce((total, item) => total + Number(item.cpuTime || 0), 0);
+  const cpuElapsed = Math.max(0.001, (Date.now() - cpuStarted) / 1000);
+  const browserPids = [...new Set(processEnd.map((item) => Number(item.id)).filter(Boolean))];
   const output = {
     route: current.pathname + current.hash,
     width,
@@ -96,9 +137,9 @@ async function main() {
       first_paint_ms: domContentMs,
       data_visible_ms: dataVisibleMs,
     },
-    memory_bytes: null,
-    cpu_percent: null,
-    process_count: 0,
+    memory_bytes: processMemoryBytes(browserPids),
+    cpu_percent: processEnd.length ? Math.max(0, ((endCpu - startCpu) / cpuElapsed) * 100) : null,
+    process_count: browserPids.length,
     content_region: [0, 0, width, height],
     network_request_count: requests.length,
   };
