@@ -28,6 +28,14 @@
         "steps": {
           "shard_codegen #1: python -m unittest discover -s desktop-frontend/oracle/codegen -p \"test_*.py\"": 0.228
         }
+      },
+      {
+        "at": "2026-12-02T11:56:36Z",
+        "head_sha": "d8e234750ef5224779b7ce1fb5d915c65dd40014",
+        "passed": true,
+        "steps": {
+          "shard_codegen #1: python -m unittest discover -s desktop-frontend/oracle/codegen -p \"test_*.py\"": 0.411
+        }
       }
     ],
     "shard:shard_counter": [
@@ -90,6 +98,14 @@
         "passed": true,
         "steps": {
           "shard_e2e #1: python -m unittest discover -s desktop-frontend/e2e -p \"test_*.py\"": 0.34
+        }
+      },
+      {
+        "at": "2026-12-02T12:20:38Z",
+        "head_sha": "8d1bc6afbd7e351ea62cb7dc6d0924759f3c8011",
+        "passed": true,
+        "steps": {
+          "shard_e2e #1: python -m unittest discover -s desktop-frontend/e2e -p \"test_*.py\"": 0.763
         }
       }
     ],
@@ -164,6 +180,14 @@
         "passed": true,
         "steps": {
           "shard_verify #1: python -m unittest_parallel -s tools/verify -t tools -p \"test_*.py\" --level test -j 4 -q && python -m ruff check --config apps/khitmee_ops/pyproject.toml tools/verify": 18.978
+        }
+      },
+      {
+        "at": "2026-12-02T13:22:06Z",
+        "head_sha": "62587e3f28f16e455975645abc5447139f135f48",
+        "passed": true,
+        "steps": {
+          "shard_verify #1: python -m unittest_parallel -s tools/verify -t tools -p \"test_*.py\" --level test -j 4 -q && python -m ruff check --config apps/khitmee_ops/pyproject.toml tools/verify": 29.903
         }
       }
     ],
@@ -806,6 +830,45 @@
       "at": "2026-12-02T11:09:52Z",
       "event": "resolve-finding",
       "finding_id": "list_open_blank_form"
+    },
+    {
+      "at": "2026-12-02T11:56:36Z",
+      "code_tree_sha256": "62b2f121c38d5b6dea56f16fc4a7c5de1e34dc2ae3073d26aae336c96a64a0e9",
+      "event": "shard-passed",
+      "shard": "shard_codegen",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T12:20:38Z",
+      "code_tree_sha256": "59236a7fc9a2d8c6f2239a540cead3e06137dc52f54bafa7aa448d076fc621a4",
+      "event": "shard-passed",
+      "shard": "shard_e2e",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-02T13:22:06Z",
+      "code_tree_sha256": "07bb56c11ed1a694cbff10eaddd6cac451fc5ede080c21dc46bf6e102864b6ec",
+      "event": "shard-passed",
+      "shard": "shard_verify",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
     }
   ],
   "issue_number": 64,
@@ -844,8 +907,8 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "b801586536c25dea877ad9eeb8a7dfaaed74c78e",
-      "passed_code_tree_sha256": "83d8812f1b9ca7b7cc182d4af6e2d7d5bfd284b70655eb0dab7a9f38d04f5a8b",
+      "last_green_sha": "d8e234750ef5224779b7ce1fb5d915c65dd40014",
+      "passed_code_tree_sha256": "62b2f121c38d5b6dea56f16fc4a7c5de1e34dc2ae3073d26aae336c96a64a0e9",
       "passed_tooling": {
         "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
         "fast_check_ran": false,
@@ -940,8 +1003,8 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "f9e5a96ff61716adf63c8ab67e27c7ae9c4e5dc2",
-      "passed_code_tree_sha256": "21cf8ec8e2517f4349528d406b362988b00ee2a7eb807b9f2d926e30635d5c1d",
+      "last_green_sha": "8d1bc6afbd7e351ea62cb7dc6d0924759f3c8011",
+      "passed_code_tree_sha256": "59236a7fc9a2d8c6f2239a540cead3e06137dc52f54bafa7aa448d076fc621a4",
       "passed_tooling": {
         "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
         "fast_check_ran": false,
@@ -1148,8 +1211,8 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "488778bb9fdea89c35228f2dd833afa0c9074959",
-      "passed_code_tree_sha256": "0ed60d7e27a3f32944871d81f19be8a0edcb5becefd98d7d4266ba9d769f0b87",
+      "last_green_sha": "62587e3f28f16e455975645abc5447139f135f48",
+      "passed_code_tree_sha256": "07bb56c11ed1a694cbff10eaddd6cac451fc5ede080c21dc46bf6e102864b6ec",
       "passed_tooling": {
         "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
         "fast_check_ran": false,
@@ -1203,7 +1266,7 @@
   },
   "status": "in_progress",
   "total_attempts": 0,
-  "updated_at": "2026-12-02T11:09:52Z",
+  "updated_at": "2026-12-02T13:22:06Z",
   "verification": {
     "shard:shard_codegen": {
       "decisions": {

@@ -183,11 +183,8 @@ def theme_values(spec: dict, tuning: dict) -> str:
     sections = []
     for name in (*FIELDS, *CHROME):
         samples = spec.get("components", {}).get(name, {})
-        weights = [sample_weight(sample) for state, sample in samples.items() if state != "disabled"]
-        inherent_required = bool(weights) and all(weight >= 600 for weight in weights)
-
         def required(state: str, sample: dict | None) -> bool:
-            return sample_weight(sample) >= 600 or (state == "disabled" and inherent_required)
+            return bool(sample and sample.get("required"))
 
         default = style(samples.get("default"), tokens, name, required("default", samples.get("default")))
         sections.append(f'        if (kind == "{name}") {{')

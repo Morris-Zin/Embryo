@@ -1,0 +1,24 @@
+{
+  "applies_to": [
+    "desktop-frontend/**"
+  ],
+  "created_at": "2026-12-02T12:58:28Z",
+  "draft": false,
+  "evidence": "PR #110 desktop-frontend/docs/bench-pdf.md",
+  "guards": [],
+  "id": "L-51606a20396b",
+  "invariant": "Desktop parity work must not change the khitmee-perf benchmark limits used for backend measurements; use a separate oracle stack or restore the limits after desktop runs.",
+  "kind": "perf_insight",
+  "occurrences": [
+    {
+      "created_at": "2026-12-02T12:58:28Z",
+      "evidence": "PR #110 desktop-frontend/docs/bench-pdf.md",
+      "run_id": "desktop-web-parity-20261202"
+    }
+  ],
+  "run_id": "desktop-web-parity-20261202",
+  "schema": 2,
+  "status": "active",
+  "summary": "The desktop parity oracle runs on the constrained khitmee-perf profile (2 GiB guest, 224 MiB backend, one general request at a time): concurrent desktop workers hit HTTP 429 and PDF generation OOM-killed the worker (502, then 503 on the leaked PDF semaphore). Raising the running backend to 384 MiB fixed PDFs but perturbs backend-perf measurements on that container.",
+  "theme": "oracle-bench-capacity"
+}

@@ -68,8 +68,8 @@ export async function sample(page, element, evidence, id, state, provenance, fie
       };
     };
     const rect = node.getBoundingClientRect();
-    const input = field && [...node.querySelectorAll(inputSelector)].find(visible);
-    const label = field && [...node.querySelectorAll('.control-label, .section-head, .grid-heading, .label-area')].find(visible);
+    const input = field ? [...node.querySelectorAll(inputSelector)].find(visible) : null;
+    const label = field ? [...node.querySelectorAll('.control-label, .section-head, .grid-heading, .label-area')].find(visible) : null;
     const offset = (item) => item ? {
       x: item.getBoundingClientRect().x - rect.x, y: item.getBoundingClientRect().y - rect.y,
     } : null;
@@ -84,7 +84,7 @@ export async function sample(page, element, evidence, id, state, provenance, fie
     const help = [...node.querySelectorAll('.help-box, .help, small.text-muted')]
       .filter(visible).map(text).filter(Boolean).join('\n').slice(0, 350);
     const required = Boolean([...node.querySelectorAll('.reqd, .required')].find(visible));
-    const checkbox = input?.matches?.('input[type=checkbox]');
+    const checkbox = input?.type === 'checkbox' || Boolean(input?.matches?.('input[type=checkbox]'));
     return {
       kind: node.tagName.toLowerCase(),
       box: box(node), input: input ? box(input) : null, label: label ? box(label) : null,
@@ -96,7 +96,7 @@ export async function sample(page, element, evidence, id, state, provenance, fie
       })),
       surface,
       preview: {
-        text: input && !checkbox ? (input.selectedOptions?.[0]?.textContent ?? input.value ?? text(input)) : text(node),
+        text: input && !checkbox ? (input.selectedOptions?.[0]?.textContent ?? input.value ?? '') || text(input) : text(label) || text(node),
         label: text(label), placeholder: input?.placeholder ?? input?.getAttribute?.('data-placeholder') ?? '',
         checked: input?.checked ?? false,
         readOnly: Boolean(input?.matches(':disabled, [readonly], .control-value, .like-disabled-input')),
