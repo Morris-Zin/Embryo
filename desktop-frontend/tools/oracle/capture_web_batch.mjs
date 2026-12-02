@@ -54,7 +54,8 @@ async function main() {
             try {
               captures[label] = await capturePage(page, baseUrl, item, screenshotPath);
             } catch (error) {
-              throw new Error(`${item.key} ${item.width}x${item.height} ${item.theme} (${label}): ${error.message.split('\n')[0]}`);
+              const detail = error.message.split('\n').filter((line) => line.includes('waiting for locator')).at(0);
+              throw new Error(`${item.key} ${item.width}x${item.height} ${item.theme} (${label}): ${error.message.split('\n')[0]}${detail ? ` ${detail.trim()}` : ''}`);
             } finally {
               await page.close();
             }

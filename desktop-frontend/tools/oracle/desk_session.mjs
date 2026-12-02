@@ -36,7 +36,7 @@ export async function openDesk(page, baseUrl, route) {
   }
   const response = await page.goto(expected.href, { waitUntil: 'domcontentloaded', timeout: 20000 });
   if (!response?.ok()) throw new Error(`web oracle Desk returned HTTP ${response?.status()}`);
-  await page.locator('.page-head:visible').first().waitFor({ timeout: 10000 });
+  await page.locator('.page-head:visible').first().waitFor({ timeout: 20000 });
   const actual = new URL(page.url());
   const expectedPath = expected.pathname.replace(/\/$/, '');
   const observed = await deskRoute(page);
@@ -91,7 +91,7 @@ export async function openCaptureRoute(page, baseUrl, route) {
   } else if (route === '/app/sales-invoice') {
     await page.locator('.list-row:visible').first().waitFor({ timeout: 10000 });
   } else if (route.startsWith('/app/sales-invoice/')) {
-    await page.locator('.form-layout:visible').first().waitFor({ timeout: 10000 });
+    await page.locator('.form-layout:visible').first().waitFor({ timeout: 20000 });
   } else if (route === '/app/account/view/tree') {
     await page.locator('.tree-node:visible').first().waitFor({ timeout: 10000 });
   } else {
