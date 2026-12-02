@@ -1,6 +1,5 @@
 import { DatePickerPopup, Date } from "std-widgets.slint";
 import { Design, Theme } from "theme.slint";
-import { DeskAlertToast, DeskIndicatorPill } from "generated/desk_chrome.slint";
 
 export { Date }
 export { DeskNotificationBell, DeskNotificationsDropdown } from "notifications.slint";
@@ -713,18 +712,12 @@ export component Badge inherits Rectangle {
 
     width: row.preferred-width;
     height: 20px;
+    border-radius: Theme.radius-full;
     border-width: 1px;
+    border-color: root.badge-border;
+    background: root.badge-bg;
     accessible-role: AccessibleRole.text;
     accessible-label: root.text;
-
-    DeskIndicatorPill {
-        width: parent.width;
-        height: parent.height;
-        dark: Theme.dark;
-        fill: root.badge-bg;
-        outline: root.badge-border;
-        outline-width: root.border-width;
-    }
 
     row := HorizontalLayout {
         padding-left: Theme.spacing-2;
@@ -1084,14 +1077,13 @@ export component DeskAlertHost inherits Rectangle {
         y: root.height - self.height - 12px;
         spacing: 8px;
 
-        for entry in Theme.desk-alerts: DeskAlertToast {
+        for entry in Theme.desk-alerts: Rectangle {
             min-height: max(44px, message.preferred-height + 20px);
-            dark: Theme.dark;
-            fill: Theme.desk-alert-surface;
-            outline-width: 0px;
-            shadow-color: Theme.shadow;
-            shadow-y: 6px;
-            shadow-blur: 16px;
+            background: Theme.desk-alert-surface;
+            border-radius: 10px;
+            drop-shadow-color: Theme.shadow;
+            drop-shadow-offset-y: 6px;
+            drop-shadow-blur: 16px;
             accessible-role: groupbox;
             accessible-label: entry.text;
             accessible-live-region: entry.kind == "error" ? AccessibleLiveness.assertive : AccessibleLiveness.polite;
@@ -1145,14 +1137,15 @@ export component ToastHost inherits Rectangle {
     accessible-role: groupbox;
     accessible-label: "Notifications";
 
-    for toast[index] in root.toasts: DeskAlertToast {
+    for toast[index] in root.toasts: Rectangle {
         x: parent.width - 344px;
         y: parent.height - Theme.spacing-4 - (index + 1) * 52px - index * Theme.spacing-2;
         width: 328px;
         height: 52px;
-        dark: Theme.dark;
-        outline: toast.kind == "success" ? Theme.success-border : (toast.kind == "error" ? Theme.danger-border : Theme.info-border);
-        fill: toast.kind == "success" ? Theme.success-soft : (toast.kind == "error" ? Theme.danger-soft : Theme.info-soft);
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: toast.kind == "success" ? Theme.success-border : (toast.kind == "error" ? Theme.danger-border : Theme.info-border);
+        background: toast.kind == "success" ? Theme.success-soft : (toast.kind == "error" ? Theme.danger-soft : Theme.info-soft);
         accessible-role: groupbox;
         accessible-label: toast.text;
         accessible-live-region: toast.kind == "error" ? AccessibleLiveness.assertive : AccessibleLiveness.polite;

@@ -282,6 +282,36 @@ def perform_action(driver, step):
         getattr(driver, action)(**{key: value for key, value in step.items() if key != "action"})
 
 
+def prepare_fixture(bench, cleanup, scenario, context):
+    if scenario["name"] == "form_tag":
+        cleanup.enter_context(bench.test_tag())
+    stock = scenario["name"] in {"form_select_link", "form_grid"}
+    cleanup.enter_context(bench.fixture(context["document"], context["original"], context["comment"], stock=stock))
+    if scenario["name"] == "form_select_link":
+        alternatives = bench.rows("Item Group", [
+            ["is_group", "=", 0], ["name", "!=", bench.item_defaults["item_group"]],
+        ], limit=1)
+        if not alternatives:
+            raise RuntimeError("The Link scenario needs a second leaf Item Group")
+        context["item_group"] = alternatives[0]["name"]
+    if scenario["name"] == "form_quick_entry":
+        context["stock_uom"] = bench.item_defaults["stock_uom"]
+    order_scenario = scenario["name"] in {"form_lifecycle", "form_grid_totals"}
+    if order_scenario or scenario["name"] == "form_connections":
+        context["customer"] = cleanup.enter_context(
+            bench.customer_fixture(context["document"].lower()),
+        )
+    if order_scenario:
+        context["order"] = cleanup.enter_context(bench.sales_order_fixture(
+            context["document"].lower(), context["document"], context["customer"],
+            tax_rate=10 if scenario["name"] == "form_grid_totals" else None,
+        ))
+    fixtures = context.setdefault("fixtures", {})
+    for key in ("customer", "order"):
+        if key in context:
+            fixtures[key] = context[key]
+
+
 def record_scenario(web, bench, credentials, scenario, oracle, store, bootstrap, secrets):
     # Stable fixture strings make tapes comparable across refreshes. Bench.fixture
     # checks that the item is absent before taking ownership.
@@ -291,9 +321,7 @@ def record_scenario(web, bench, credentials, scenario, oracle, store, bootstrap,
     feedback = feedback_names(scenario, context)
     with TemporaryDirectory(prefix="oracle-record-") as scratch, ExitStack() as cleanup:
         if scenario_needs_fixture(scenario):
-            if scenario["name"] == "form_tag":
-                cleanup.enter_context(bench.test_tag())
-            cleanup.enter_context(bench.fixture(context["document"], context["original"], context["comment"]))
+            prepare_fixture(bench, cleanup, scenario, context)
         driver = web.driver(credentials, context, VIEWPORT)
         cleanup.callback(driver.close)
         driver.page.add_init_script(path=INSPECT)

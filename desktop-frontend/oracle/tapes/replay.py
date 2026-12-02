@@ -4,6 +4,7 @@ import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack
+from copy import deepcopy
 from dataclasses import dataclass
 from functools import partial
 import json
@@ -27,6 +28,7 @@ from drivers import SetupError, canonical_route, until
 from drivers.native import Mcp, NativeDriver, launch_environment, wait_for_tcp_port
 from run import Credentials, PACKAGE, SCENARIO_DIRS, check_step, dom_delta, scenario_archetype, scenario_needs_fixture
 from native_extra import NativeExtraRecorder
+from record import prepare_fixture
 from scenario import interpolate, load_scenarios
 from visual import capture_header, compare
 
@@ -236,12 +238,15 @@ def replay_job(store, tape, scenario, executable, out, renderer, recorder):
         if recorder is not None and not recorder.matches_session(tape):
             raise SetupError("Native read recording requires the web tape's oracle user")
         if recorder is not None and scenario_needs_fixture(scenario):
-            context = tape["context"]
-            live_name = f"E2E-{uuid4().hex[:12]}"
-            if tape["name"] == "form_tag":
-                cleanup.enter_context(recorder.bench.test_tag())
-            cleanup.enter_context(recorder.bench.fixture(live_name, context["original"], context["comment"]))
-            record_miss = partial(recorder, fixture=(context["document"], live_name))
+            recorded_context = tape["context"]
+            context = deepcopy(recorded_context)
+            context["document"] = f"E2E-{uuid4().hex[:12]}"
+            prepare_fixture(recorder.bench, cleanup, scenario, context)
+            replacements = [(recorded_context["document"], context["document"])]
+            for key in ("customer", "order"):
+                if key in recorded_context and key in context:
+                    replacements.append((recorded_context[key], context[key]))
+            record_miss = partial(recorder, fixture=tuple(replacements))
         result = replay_scenario(store, tape, executable, out, renderer, record_miss)
         if recorder is not None:
             result["updated_tape"] = store.put("tape", canonical_json(tape))

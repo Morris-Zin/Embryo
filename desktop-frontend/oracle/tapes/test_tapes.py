@@ -1,4 +1,4 @@
-from contextlib import redirect_stderr
+from contextlib import ExitStack, contextmanager, redirect_stderr
 from io import BytesIO, StringIO
 import json
 from pathlib import Path
@@ -13,11 +13,12 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from impact import APP, select_scenarios
-from record import LONG_ORACLE_REQUEST_MS, Traffic, optimized_png, retry_busy_request
+from record import LONG_ORACLE_REQUEST_MS, Traffic, optimized_png, prepare_fixture, retry_busy_request
 from ratchet import compare
 from replay import SCENARIO_DIRS, load_scenarios, request_diff, scenario_archetype
+from native_extra import NativeExtraRecorder, substitute_fixture
 from replay_server import Replay, serve
-from tape import Store, canonical_json, live_read, match_key, request_key, response_body
+from tape import Store, canonical_json, live_read, match_key, read_request, request_key, response_body
 
 
 JSON = "application/json"
@@ -109,6 +110,91 @@ class NormalizationTests(unittest.TestCase):
                 self.assertFalse(live_read(method, request_key(method, path)))
         path = "/api/method/frappe.desk.form.load.getdoctype"
         self.assertTrue(live_read("POST", request_key("POST", path)))
+
+    def test_form_sideband_calculations_are_reads(self):
+        for rpc in (
+            "erpnext.selling.doctype.customer.customer_overview.get_customer_companies",
+            "erpnext.stock.dashboard.item_dashboard.get_data",
+            "erpnext.controllers.taxes_and_totals.get_rounding_tax_settings",
+            "erpnext.stock.get_item_details.apply_price_list",
+            "frappe.printing.page.print.print.get_print_styles",
+            "frappe.desk.search.get_link_title",
+            "frappe.client.validate_link_and_fetch",
+            "frappe.email.get_contact_list",
+            "frappe.utils.print_format.download_pdf",
+            "frappe.desk.form.linked_with.get_linked_docs_to_delete",
+            "frappe.desk.form.linked_with.get_submitted_linked_docs",
+            "erpnext.controllers.accounts_controller.get_default_taxes_and_charges",
+            "erpnext.setup.doctype.company.company.get_default_company_address",
+            "erpnext.stock.get_item_details.get_item_tax_template",
+            "khitmee_ops.api.transaction_preview.recalculate",
+        ):
+            key = request_key("POST", "/api/method/" + rpc)
+            self.assertTrue(read_request(key), rpc)
+            self.assertTrue(live_read("POST", key), rpc)
+
+
+class FixturePreparationTests(unittest.TestCase):
+    class FakeBench:
+        item_defaults = {"item_group": "Default Group", "stock_uom": "Nos"}
+
+        def __init__(self, events):
+            self.events = events
+
+        def rows(self, doctype, filters, fields=("name",), limit=100):
+            self.events.append(("rows", doctype, filters, limit))
+            return [{"name": "Products"}] if doctype == "Item Group" else []
+
+        @contextmanager
+        def fixture(self, name, description, comment, stock=False):
+            self.events.append(("enter-item", name, stock))
+            try:
+                yield
+            finally:
+                self.events.append(("exit-item", name, stock))
+
+        @contextmanager
+        def customer_fixture(self, token):
+            self.events.append(("enter-customer", token))
+            try:
+                yield "Disposable Customer"
+            finally:
+                self.events.append(("exit-customer", token))
+
+        @contextmanager
+        def sales_order_fixture(self, token, item, customer, *, tax_rate=None):
+            self.events.append(("enter-order", token, item, customer, tax_rate))
+            try:
+                yield token + "-0001"
+            finally:
+                self.events.append(("exit-order", token))
+
+    def prepare(self, name):
+        events = []
+        context = {"document": "E2E-abcdef123456", "original": "original", "comment": "comment"}
+        with ExitStack() as cleanup:
+            prepare_fixture(self.FakeBench(events), cleanup, {"name": name}, context)
+        return context, events
+
+    def test_select_link_uses_stock_fixture_and_alternate_group(self):
+        context, events = self.prepare("form_select_link")
+        self.assertEqual(context["item_group"], "Products")
+        self.assertIn(("enter-item", "E2E-abcdef123456", True), events)
+        self.assertIn(("rows", "Item Group", [["is_group", "=", 0], ["name", "!=", "Default Group"]], 1), events)
+
+    def test_order_fixture_surrounds_customer_and_item_in_cleanup_order(self):
+        context, events = self.prepare("form_grid_totals")
+        token = "e2e-abcdef123456"
+        self.assertEqual((context["customer"], context["order"]), ("Disposable Customer", token + "-0001"))
+        self.assertEqual(context["fixtures"], {"customer": "Disposable Customer", "order": token + "-0001"})
+        self.assertEqual([event[0] for event in events], [
+            "enter-item", "enter-customer", "enter-order", "exit-order", "exit-customer", "exit-item",
+        ])
+        self.assertIn(("enter-order", token, "E2E-abcdef123456", "Disposable Customer", 10), events)
+
+    def test_quick_entry_reuses_fixture_uom(self):
+        context, _events = self.prepare("form_quick_entry")
+        self.assertEqual(context["stock_uom"], "Nos")
 
 
 class RecordingSupportTests(unittest.TestCase):
@@ -267,6 +353,48 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(replay.dispatch(write)[0], 200)
         self.assertEqual(replay.dispatch(write, ("POST", write["path"], b"", JSON))[0], 404)
         recorder.assert_called_once()
+
+    def make_error_recorder(self, status, body):
+        recorder = object.__new__(NativeExtraRecorder)
+        recorder.store = self.store
+        recorder.secrets = ("session-material",)
+        recorder.bench = SimpleNamespace(url="http://oracle", csrf="session-material")
+
+        class Session:
+            def open(self, request, timeout):
+                raise HTTPError(request.full_url, status, "error", {"Content-Type": JSON}, BytesIO(body))
+
+        recorder.session = Session()
+        return recorder
+
+    def test_native_extra_records_a_stable_permission_response(self):
+        key = request_key("POST", "/api/method/frappe.defaults.get_user_default",
+                          canonical_json({"key": "Company"}), JSON)
+        recorder = self.make_error_recorder(403, b'{"exc_type":"PermissionError","secret":"session-material"}')
+        result = recorder.fetch(key, "POST", key["path"], canonical_json({"key": "Company"}), JSON, None)
+        self.assertEqual(result["status"], 403)
+        self.assertEqual(result["headers"], {"content-type": JSON})
+        self.assertEqual(json.loads(self.store.read("http", result["body"])),
+                         {"exc_type": "PermissionError", "secret": "[redacted]"})
+
+    def test_native_extra_does_not_preserve_a_transient_server_error(self):
+        key = request_key("POST", "/api/method/frappe.defaults.get_user_default",
+                          canonical_json({"key": "Company"}), JSON)
+        recorder = self.make_error_recorder(500, b'{"exc_type":"InternalError"}')
+        self.assertIsNone(recorder.fetch(key, "POST", key["path"], canonical_json({"key": "Company"}), JSON, None))
+
+    def test_native_extra_substitutes_nested_fixture_names_longest_first(self):
+        fixture = (
+            ("E2E-aaaaaaaaaaaa", "E2E-bbbbbbbbbbbb"),
+            ("e2e-aaaaaaaaaaaa", "e2e-bbbbbbbbbbbb"),
+            ("e2e-aaaaaaaaaaaa-00001", "e2e-bbbbbbbbbbbb-00001"),
+        )
+        target = "/api/resource/Sales%20Order/e2e-aaaaaaaaaaaa-00001"
+        self.assertEqual(substitute_fixture(target, fixture),
+                         "/api/resource/Sales%20Order/e2e-bbbbbbbbbbbb-00001")
+        body = b'{"name":"e2e-bbbbbbbbbbbb-00001","customer":"e2e-bbbbbbbbbbbb"}'
+        self.assertEqual(substitute_fixture(body, fixture, reverse=True),
+                         b'{"name":"e2e-aaaaaaaaaaaa-00001","customer":"e2e-aaaaaaaaaaaa"}')
 
     def test_a_web_read_can_arrive_later_on_native_without_looking_ahead(self):
         read = request_key("POST", "/api/method/frappe.desk.form.load.getdoc")

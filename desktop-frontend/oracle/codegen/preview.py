@@ -46,8 +46,6 @@ def preview_source() -> str:
             bindings += ["label: root.label;", "placeholder-text: root.placeholder;", "read-only: root.read-only;"]
         if name in BUTTONS:
             bindings.append('enabled: root.visual-state != "disabled";')
-        if name == "primary-button":
-            bindings += ["show-leading-icon: true;", "split: true;"]
         parts.append(f'    if root.kind == "{name}": {component_name(name)} {{')
         parts.extend(f"        {binding}" for binding in bindings)
         parts.append("    }")

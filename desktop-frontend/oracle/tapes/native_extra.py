@@ -14,6 +14,23 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def fixture_pairs(fixture):
+    if not fixture:
+        return ()
+    if isinstance(fixture, tuple) and len(fixture) == 2 and all(isinstance(part, str) for part in fixture):
+        return (fixture,)
+    return tuple(sorted(fixture, key=lambda pair: len(pair[0]), reverse=True))
+
+
+def substitute_fixture(value, fixture, *, reverse=False):
+    for recorded, live in fixture_pairs(fixture):
+        old, new = (live, recorded) if reverse else (recorded, live)
+        if isinstance(value, bytes):
+            old, new = old.encode(), new.encode()
+        value = value.replace(old, new)
+    return value
+
+
 class NativeExtraRecorder:
     def __init__(self, store, credentials):
         self.store = store
@@ -73,9 +90,8 @@ class NativeExtraRecorder:
         if self.bench.csrf:
             headers["X-Frappe-CSRF-Token"] = self.bench.csrf
         if fixture:
-            recorded, live = fixture
-            target = target.replace(recorded, live)
-            body = body.replace(recorded.encode(), live.encode())
+            target = substitute_fixture(target, fixture)
+            body = substitute_fixture(body, fixture)
         request = Request(self.bench.url + target, body or None, headers, method=method)
         for attempt in range(6):
             try:
@@ -83,7 +99,7 @@ class NativeExtraRecorder:
                     media = response.headers.get("Content-Type", "")
                     contents = response.read()
                     if fixture:
-                        contents = contents.replace(live.encode(), recorded.encode())
+                        contents = substitute_fixture(contents, fixture, reverse=True)
                     return {
                         "status": response.status,
                         "headers": {"content-type": media},
@@ -100,6 +116,16 @@ class NativeExtraRecorder:
                                 "headers": {"location": redact_text(location, self.secrets)},
                                 "body": self.store.put("http", b""),
                             }
+                    if error.code == 403:
+                        media = error.headers.get("Content-Type", "")
+                        contents = error.read()
+                        if fixture:
+                            contents = substitute_fixture(contents, fixture, reverse=True)
+                        return {
+                            "status": error.code,
+                            "headers": {"content-type": media},
+                            "body": self.store.put("http", response_body(contents, media, self.secrets)),
+                        }
                     if error.code != 429:
                         return None
                     delay = rate_limit_delay(error, attempt)
