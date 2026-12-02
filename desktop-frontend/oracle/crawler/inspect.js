@@ -79,6 +79,7 @@
             formName: active?.docname || "",
             formNew: Boolean(active?.doc?.__islocal),
             quickEntryType: quickEntry?.doc?.__islocal && visible(quickEntry.$wrapper?.[0]) ? quickEntry.doctype : "",
+            reportName: window.frappe?.query_report?.report_doc?.name || "",
             view: window.cur_list?.view || window.cur_list?.view_name || "",
             markers: Object.fromEntries(Object.entries({
                 list: ".list-view, .list-row-container, .frappe-list, .result, .no-result",

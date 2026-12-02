@@ -39,6 +39,8 @@ def reached(target, state):
         matched = route in {expected, expected[1:], ("workspace", expected[1])}
     elif target.archetype == "form":
         matched = route == expected and state["formName"] == target.desk[-1] and not state["formNew"]
+    elif target.archetype == "query-report":
+        return route[:2] == expected and state.get("reportName") == target.desk[-1] and state["markers"]["page"]
     else:
         matched = route[:len(expected)] == expected
     return matched and (state["markers"][target.archetype] or
