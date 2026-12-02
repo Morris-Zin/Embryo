@@ -1,5 +1,7 @@
 """Explicit disposable Kanban, child-grid, keyboard, and dialog probes."""
 
+from pathlib import Path
+
 from behavior import delta, route_example
 from discovery import Target
 from disposable import disposable_kanban, fixture_document, permits_kanban_save
@@ -259,5 +261,12 @@ def observe_grid_fixture(oracle, corpus, navigate):
 
 
 def observe_disposable_fixtures(oracle, corpus, playwright_error, navigate, observe):
-    observe_kanban_fixture(oracle, corpus, playwright_error, navigate, observe)
-    observe_grid_fixture(oracle, corpus, navigate)
+    root = Path(__file__).parent
+    try:
+        observe_kanban_fixture(oracle, corpus, playwright_error, navigate, observe)
+    finally:
+        corpus.write(root)
+    try:
+        observe_grid_fixture(oracle, corpus, navigate)
+    finally:
+        corpus.write(root)
