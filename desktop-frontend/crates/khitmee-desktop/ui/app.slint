@@ -48,6 +48,7 @@ export component AppWindow inherits Window {
     in property <int> invoice-detail-editing-index: -1;
     in property <string> invoice-detail-title: "Sales Invoice";
     in property <string> invoice-detail-name: "";
+    in property <bool> invoice-item-lookup-busy: false;
     in property <string> invoice-detail-customer-title: "";
     in property <string> invoice-detail-status: "";
     in property <[string]> warehouse-options: [];
@@ -773,6 +774,7 @@ export component AppWindow inherits Window {
         detail-title: root.invoice-detail-title;
         detail-name: root.invoice-detail-name;
         detail-ready: !root.shell-busy && root.invoice-detail-name != "";
+        item-lookup-busy: root.invoice-item-lookup-busy;
         detail-customer-title: root.invoice-detail-customer-title;
         detail-status: root.invoice-detail-status;
         detail-fields: root.invoice-detail-fields;

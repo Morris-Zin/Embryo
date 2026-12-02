@@ -263,7 +263,6 @@ fn reset_counter_draft(app: &AppWindow, state: &mut PilotState) {
 
 fn clear_counter_session(app: &AppWindow, state: &mut PilotState) {
     state.counter_boot_generation.bump();
-    state.invoice_generation.bump();
     state.counter_submit_generation.bump();
     state.counter_print_generation.bump();
     state.clear_counter_submission();
@@ -285,7 +284,7 @@ fn clear_counter_session(app: &AppWindow, state: &mut PilotState) {
     state.customers.clear();
     state.payment_modes.clear();
     state.invoices.clear();
-    state.invoice_detail_doc = None;
+    clear_invoice_detail(app, state);
     state.invoice_detail_name.clear();
     state.sysdefaults = Default::default();
     reset_counter_draft(app, state);
@@ -512,6 +511,7 @@ fn clear_invoice_detail(app: &AppWindow, state: &mut PilotState) -> u64 {
     app.set_invoice_detail_customer_title("".into());
     app.set_invoice_detail_status("".into());
     app.set_invoice_detail_dirty(false);
+    app.set_invoice_item_lookup_busy(false);
     app.set_invoice_detail_items(slint_model(Vec::new()));
     app.set_invoice_detail_fields(slint_model(Vec::new()));
     app.set_invoice_detail_editing_index(-1);
@@ -796,6 +796,7 @@ fn main() -> Result<(), slint::PlatformError> {
         invoice_detail_items: Vec::new(),
         invoice_detail_dirty: false,
         invoice_detail_editing_index: -1,
+        invoice_item_lookup_pending: false,
         frappe_doctypes: env::var("KHITMEE_FRAPPE_DOCTYPES")
             .ok()
             .map(|value| {
@@ -1640,7 +1641,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if !state.invoice_detail_can_edit(app.get_current_screen()) {
                 return;
             }
-            edit_invoice_detail_item_code(&app, &mut state, index, value.as_str());
+            lookup_invoice_detail_item(&app, &mut state, index, value.trim());
         }
     });
 

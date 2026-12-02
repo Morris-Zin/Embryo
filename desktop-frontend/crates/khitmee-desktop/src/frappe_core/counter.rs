@@ -1140,12 +1140,91 @@ pub(crate) fn edit_invoice_detail_item_rate(app: &AppWindow, state: &mut PilotSt
     app.set_status_text("Edited item rate; save before submitting.".into());
 }
 
-pub(crate) fn edit_invoice_detail_item_code(app: &AppWindow, state: &mut PilotState, index: i32, value: &str) {
-    if app.get_invoice_detail_status() != "Draft" || index < 0 {
-        return;
+fn invoice_item_lookup_request(
+    invoice: &serde_json::Value,
+    index: usize,
+    item_code: &str,
+) -> Option<serde_json::Value> {
+    let row = invoice["items"].as_array()?.get(index)?;
+    if item_code.is_empty() || row["item_code"].as_str() == Some(item_code) {
+        return None;
     }
-    let item_code = value.trim().to_owned();
-    let Some(catalog_item) = state.by_code.get(&item_code).cloned() else {
+    let mut ctx = serde_json::json!({
+        "doctype": "Sales Invoice", "item_code": item_code, "qty": 1,
+    });
+    for key in [
+        "name", "company", "customer", "currency", "conversion_rate", "selling_price_list",
+        "price_list_currency", "plc_conversion_rate", "set_warehouse", "is_pos", "is_return",
+        "ignore_pricing_rule", "pos_profile", "posting_date", "project", "tax_category",
+    ] {
+        if let Some(value) = invoice.get(key).filter(|value| !value.is_null()) {
+            ctx[key] = value.clone();
+        }
+    }
+    if let Some(warehouse) = row["warehouse"].as_str().filter(|value| !value.is_empty()) {
+        ctx["warehouse"] = serde_json::json!(warehouse);
+    }
+    Some(serde_json::json!({ "ctx": ctx, "doc": invoice }))
+}
+
+pub(crate) fn lookup_invoice_detail_item(
+    app: &AppWindow,
+    state: &mut PilotState,
+    index: i32,
+    item_code: &str,
+) {
+    let Some(request) = state.invoice_detail_doc.as_ref()
+        .and_then(|doc| invoice_item_lookup_request(doc, index as usize, item_code))
+    else {
+        return;
+    };
+    let Some(client) = state.erp_client.clone() else {
+        return;
+    };
+    let generation = state.invoice_generation.current();
+    state.invoice_item_lookup_pending = true;
+    app.set_invoice_item_lookup_busy(true);
+    app.set_status_text(format!("Loading item {item_code}…").into());
+    crate::runtime::spawn_erp(
+        app.as_weak(),
+        move || khitmee_erp::views::retry_when_busy(|| {
+            client.post_method("erpnext.stock.get_item_details.get_item_details", &request)
+        }),
+        move |app, result| {
+            PILOT_STATE.with(|slot| {
+                let slot = slot.borrow();
+                let Some(state) = slot.as_ref() else { return };
+                let mut state = state.borrow_mut();
+                if !state.is_current_invoice_load(app.get_current_screen(), generation) {
+                    return;
+                }
+                state.invoice_item_lookup_pending = false;
+                app.set_invoice_item_lookup_busy(false);
+                if !state.invoice_detail_can_edit(app.get_current_screen()) {
+                    return;
+                }
+                match result {
+                    Ok(details) => apply_invoice_detail_item_code(&app, &mut state, index, &details),
+                    Err(error) => {
+                        app.set_status_text(khitmee_erp::friendly_message(error.as_ref()).into());
+                    }
+                }
+            });
+        },
+    );
+}
+
+fn apply_invoice_detail_item_code(
+    app: &AppWindow,
+    state: &mut PilotState,
+    index: i32,
+    details: &serde_json::Value,
+) {
+    let item_code = detail_string(details, "item_code");
+    let item_name = detail_string(details, "item_name");
+    let rate = details["rate"].as_f64().or_else(|| details["price_list_rate"].as_f64());
+    let Some(rate) = rate.filter(|_| !item_code.is_empty()) else {
+        app.set_status_text("ERPNext did not return a price for the selected item.".into());
         return;
     };
     let Some(doc) = state.invoice_detail_doc.as_mut() else {
@@ -1188,16 +1267,20 @@ pub(crate) fn edit_invoice_detail_item_code(app: &AppWindow, state: &mut PilotSt
             }
         }
         let qty = 1.0;
-        let amount = qty * catalog_item.rate;
-        row["item_code"] = serde_json::json!(catalog_item.item_code);
-        row["item_name"] = serde_json::json!(catalog_item.item_name.clone().unwrap_or_default());
-        if let Some(uom) = catalog_item.stock_uom.clone() {
-            row["uom"] = serde_json::json!(uom);
-            row["stock_uom"] = serde_json::json!(uom);
+        let amount = qty * rate;
+        for key in [
+            "item_code", "item_name", "description", "uom", "stock_uom", "conversion_factor",
+            "warehouse", "income_account", "expense_account", "cost_center", "price_list_rate",
+            "item_tax_template", "item_tax_rate",
+        ] {
+            if let Some(value) = details.get(key) {
+                row[key] = value.clone();
+            }
         }
         row["qty"] = serde_json::json!(qty);
-        row["stock_qty"] = serde_json::json!(qty);
-        row["rate"] = serde_json::json!(catalog_item.rate);
+        let conversion = row["conversion_factor"].as_f64().unwrap_or(1.0);
+        row["stock_qty"] = serde_json::json!(qty * conversion);
+        row["rate"] = serde_json::json!(rate);
         row["amount"] = serde_json::json!(amount);
         updated_amount = Some(amount);
     }
@@ -1230,14 +1313,13 @@ pub(crate) fn edit_invoice_detail_item_code(app: &AppWindow, state: &mut PilotSt
     doc["outstanding_amount"] = serde_json::json!(total);
     let doc_snapshot = doc.clone();
     if let Some(item) = state.invoice_detail_items.get_mut(index as usize) {
-        let item_name = catalog_item.item_name.clone().unwrap_or_default();
-        item.item_text = format!("{}: {}", catalog_item.item_code, item_name).into();
+        item.item_text = format!("{item_code}: {item_name}").into();
         item.qty_text = "1".into();
-        item.rate_text = detail_amount_text(&doc_snapshot, catalog_item.rate, &state.sysdefaults).into();
+        item.rate_text = detail_amount_text(&doc_snapshot, rate, &state.sysdefaults).into();
         item.amount_text = detail_amount_text(&doc_snapshot, amount, &state.sysdefaults).into();
-        item.item_code = catalog_item.item_code.clone().into();
+        item.item_code = item_code.into();
         item.qty_value = "1.000".into();
-        item.rate_value = money(catalog_item.rate).into();
+        item.rate_value = money(rate).into();
         item.amount_value = money(amount).into();
     }
     set_detail_numeric_fields(state, &doc_snapshot);
@@ -2052,7 +2134,8 @@ pub(crate) fn apply_counter_boot_data(
 mod tests {
     use super::{
         add_item_to_draft, apply_context_catalog, counter_warehouse_for_boot, filter_customer_rows,
-        fixture_invoice_detail_doc, fixture_invoices, grouped_qty, invoice_error_text, money_text,
+        fixture_invoice_detail_doc, fixture_invoices, grouped_qty, invoice_error_text,
+        invoice_item_lookup_request, money_text,
         parse_counter_context, pos_profile_warehouse, warehouse_choice_index,
     };
     use crate::PilotState;
@@ -2148,11 +2231,14 @@ mod tests {
         };
         let a = state.invoice_generation.current();
         assert!(state.invoice_detail_can_edit(3));
+        state.invoice_item_lookup_pending = true;
+        assert!(!state.invoice_detail_can_edit(3));
         assert!(!state.invoice_detail_can_edit(2));
         state.invoice_detail_name = "INV-B".into();
         assert!(!state.invoice_detail_can_edit(3));
         let b = state.invalidate_invoice_detail();
         assert!(state.invoice_detail_doc.is_none());
+        assert!(!state.invoice_item_lookup_pending);
         assert!(!state.is_current_invoice_load(3, a));
         assert!(state.is_current_invoice_load(3, b));
         assert!(!state.invoice_detail_can_edit(3));
@@ -2160,6 +2246,24 @@ mod tests {
         state.invoice_detail_doc = Some(json!({"name": "INV-B", "docstatus": 1}));
         assert!(!state.invoice_detail_can_edit(3));
         assert!(state.invoice_detail_can_cancel(3));
+    }
+
+    #[test]
+    fn direct_invoice_item_lookup_uses_the_invoice_pricing_context() {
+        let invoice = json!({
+            "name": "INV-A", "company": "KMD", "customer": "Customer A", "currency": "USD",
+            "selling_price_list": "Regional Selling", "set_warehouse": "Shop", "items": [
+                {"item_code": "ITEM-OLD", "warehouse": "Outlet"},
+            ],
+        });
+        let request = invoice_item_lookup_request(&invoice, 0, "ITEM-NEW").unwrap();
+        assert_eq!(request["ctx"]["item_code"], "ITEM-NEW");
+        assert_eq!(request["ctx"]["warehouse"], "Outlet");
+        assert_eq!(request["ctx"]["selling_price_list"], "Regional Selling");
+        assert_eq!(request["ctx"]["customer"], "Customer A");
+        assert_eq!(request["doc"], invoice);
+        assert!(invoice_item_lookup_request(&invoice, 0, "ITEM-OLD").is_none());
+        assert!(invoice_item_lookup_request(&invoice, 1, "ITEM-NEW").is_none());
     }
 
     #[test]

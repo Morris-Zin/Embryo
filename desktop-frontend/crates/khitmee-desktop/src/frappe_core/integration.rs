@@ -421,6 +421,7 @@ pub(crate) fn navigate_route(
     let route = normalize_route(route, state, desk);
     let changed = desk.router.current() != &route;
     if changed {
+        app.set_shell_busy(false);
         desk.view_generation.bump();
         snapshot_active_view(app, state, desk);
         clear_list_route_filters(state, desk);
@@ -453,8 +454,8 @@ fn enter_counter_route(
     desk: &FullDeskControllers,
     route: &Route,
 ) {
-    app.set_shell_busy(false);
     if let Route::Counter(screen) = route {
+        app.set_shell_busy(false);
         load_counter_route(app, state, desk, *screen, false);
     }
 }
@@ -716,6 +717,7 @@ pub(crate) fn navigate_router_history(
     let Some(route) = route else {
         return false;
     };
+    app.set_shell_busy(false);
     desk.view_generation.bump();
     clear_list_route_filters(state, desk);
     let mut scroll_y = 0;

@@ -62,6 +62,7 @@ pub(crate) struct PilotState {
     pub(crate) invoice_detail_items: Vec<InvoiceDetailItem>,
     pub(crate) invoice_detail_dirty: bool,
     pub(crate) invoice_detail_editing_index: i32,
+    pub(crate) invoice_item_lookup_pending: bool,
     pub(crate) frappe_doctypes: Vec<String>,
     pub(crate) frappe_active_doctype: usize,
     pub(crate) frappe_metadata: HashMap<String, serde_json::Value>,
@@ -174,6 +175,7 @@ impl PilotState {
 
     pub(crate) fn invoice_detail_can_edit(&self, screen: i32) -> bool {
         self.invoice_detail_is_current(screen)
+            && !self.invoice_item_lookup_pending
             && self.invoice_detail_doc.as_ref().is_some_and(|doc| doc["docstatus"].as_i64() == Some(0))
     }
 
@@ -188,6 +190,7 @@ impl PilotState {
         self.invoice_detail_items.clear();
         self.invoice_detail_dirty = false;
         self.invoice_detail_editing_index = -1;
+        self.invoice_item_lookup_pending = false;
         self.invoice_generation.bump()
     }
 
