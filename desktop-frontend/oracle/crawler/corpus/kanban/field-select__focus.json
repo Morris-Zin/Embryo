@@ -1,0 +1,65 @@
+{
+  "action": "focus",
+  "archetype": "kanban",
+  "control_type": "Select",
+  "example_doctypes": [
+    "ToDo"
+  ],
+  "example_routes": [
+    "/app/todo/view/kanban/{disposable}"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.client.get",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "name": "string"
+          },
+          "status": 200
+        },
+        {
+          "form": {
+            "board_name": "string",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "array",
+            "order_by": "string",
+            "with_comment_count": "integer"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.desk.doctype.kanban_board.kanban_board.get_kanban_board_data",
+          "query": {},
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "Select",
+        "data_label": null,
+        "fieldname": "priority",
+        "kind": "field",
+        "label": null,
+        "role": "select"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 4,
+          "kanban_cards": 2
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/todo/view/kanban/{disposable}",
+      "route_changed": false,
+      "source_route": "/app/todo/view/kanban/{disposable}"
+    }
+  ],
+  "observed_count": 2,
+  "schema": 1
+}

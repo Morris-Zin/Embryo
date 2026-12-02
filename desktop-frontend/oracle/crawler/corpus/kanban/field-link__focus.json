@@ -1,0 +1,51 @@
+{
+  "action": "focus",
+  "archetype": "kanban",
+  "control_type": "Link",
+  "example_doctypes": [
+    "ToDo"
+  ],
+  "example_routes": [
+    "/app/todo/view/kanban/{disposable}"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.search.search_link",
+          "query": {
+            "doctype": "string",
+            "ignore_user_permissions": "integer",
+            "link_fieldname": "string",
+            "page_length": "integer",
+            "reference_doctype": "string",
+            "txt": "string"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "Link",
+        "data_label": null,
+        "fieldname": "allocated_to",
+        "kind": "field",
+        "label": null,
+        "role": "control"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/todo/view/kanban/{disposable}",
+      "route_changed": false,
+      "source_route": "/app/todo/view/kanban/{disposable}"
+    }
+  ],
+  "observed_count": 2,
+  "schema": 1
+}

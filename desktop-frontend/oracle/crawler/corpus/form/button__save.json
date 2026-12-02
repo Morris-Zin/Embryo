@@ -3,12 +3,48 @@
   "archetype": "form",
   "control_type": "button",
   "example_doctypes": [
+    "Kanban Board",
     "UOM"
   ],
   "example_routes": [
+    "/app/kanban-board/{disposable}",
     "/app/uom/{disposable}"
   ],
   "observations": [
+    {
+      "calls": [
+        {
+          "form": {
+            "action": "string",
+            "doc": "object"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.desk.form.save.savedocs",
+          "query": {},
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "button",
+        "kind": "button",
+        "label": "Save",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [
+          "Saved"
+        ],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/kanban-board/{disposable}",
+      "route_changed": false,
+      "source_route": "/app/kanban-board/{disposable}"
+    },
     {
       "calls": [
         {
@@ -44,6 +80,6 @@
       "source_route": "/app/uom/{disposable}"
     }
   ],
-  "observed_count": 1,
+  "observed_count": 3,
   "schema": 1
 }

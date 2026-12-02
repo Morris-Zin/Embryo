@@ -1,0 +1,57 @@
+{
+  "action": "edit",
+  "archetype": "form",
+  "control_type": "Data",
+  "example_doctypes": [
+    "Kanban Board"
+  ],
+  "example_routes": [
+    "/app/kanban-board/{disposable}"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Data",
+        "fieldname": "column_name",
+        "kind": "field",
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [
+          "Saved"
+        ],
+        "dialogs_opened": [],
+        "dom": {
+          "rows": 1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/kanban-board/{disposable}",
+      "route_changed": false,
+      "source_route": "/app/kanban-board/{disposable}"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Data",
+        "fieldname": "column_name",
+        "kind": "field",
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/kanban-board/{disposable}",
+      "route_changed": false,
+      "source_route": "/app/kanban-board/{disposable}"
+    }
+  ],
+  "observed_count": 3,
+  "schema": 1
+}

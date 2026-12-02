@@ -1,0 +1,37 @@
+{
+  "action": "expand_row",
+  "archetype": "form",
+  "control_type": "grid-action",
+  "example_doctypes": [
+    "Kanban Board"
+  ],
+  "example_routes": [
+    "/app/kanban-board/{disposable}"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "grid-action",
+        "kind": "grid-action",
+        "label": "Expand row",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 7,
+          "controls": 4
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/kanban-board/{disposable}",
+      "route_changed": false,
+      "source_route": "/app/kanban-board/{disposable}"
+    }
+  ],
+  "observed_count": 2,
+  "schema": 1
+}

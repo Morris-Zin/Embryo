@@ -1,0 +1,38 @@
+{
+  "action": "filter",
+  "archetype": "kanban",
+  "control_type": "filter",
+  "example_doctypes": [
+    "ToDo"
+  ],
+  "example_routes": [
+    "/app/todo/view/kanban/{disposable}"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "filter",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "filter",
+        "label": "Filter",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 26
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/todo/view/kanban/{disposable}",
+      "route_changed": false,
+      "source_route": "/app/todo/view/kanban/{disposable}"
+    }
+  ],
+  "observed_count": 2,
+  "schema": 1
+}

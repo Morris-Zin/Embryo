@@ -1,0 +1,48 @@
+{
+  "action": "confirm_delete",
+  "archetype": "kanban",
+  "control_type": "button",
+  "example_doctypes": [
+    "ToDo"
+  ],
+  "example_routes": [
+    "/app/todo/view/kanban/{disposable}"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "button",
+        "kind": "button",
+        "label": "Delete",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [
+          {
+            "body": "Delete 1 item permanently?",
+            "buttons": [
+              "Close",
+              "No",
+              "Yes"
+            ],
+            "fields": [],
+            "title": "Confirm"
+          }
+        ],
+        "dom": {
+          "buttons": 3,
+          "dialogs": 1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/todo/view/kanban/{disposable}",
+      "route_changed": false,
+      "source_route": "/app/todo/view/kanban/{disposable}"
+    }
+  ],
+  "observed_count": 2,
+  "schema": 1
+}

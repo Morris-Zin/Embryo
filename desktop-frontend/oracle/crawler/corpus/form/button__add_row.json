@@ -1,0 +1,39 @@
+{
+  "action": "add_row",
+  "archetype": "form",
+  "control_type": "button",
+  "example_doctypes": [
+    "Kanban Board"
+  ],
+  "example_routes": [
+    "/app/kanban-board/{disposable}"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "button",
+        "kind": "button",
+        "label": "Add row",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [
+          "Saved"
+        ],
+        "dialogs_opened": [],
+        "dom": {
+          "controls": 3,
+          "rows": 1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/kanban-board/{disposable}",
+      "route_changed": false,
+      "source_route": "/app/kanban-board/{disposable}"
+    }
+  ],
+  "observed_count": 1,
+  "schema": 1
+}

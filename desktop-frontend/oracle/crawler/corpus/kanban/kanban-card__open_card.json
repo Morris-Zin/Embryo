@@ -1,0 +1,85 @@
+{
+  "action": "open_card",
+  "archetype": "kanban",
+  "control_type": "kanban-card",
+  "example_doctypes": [
+    "ToDo"
+  ],
+  "example_routes": [
+    "/app/todo/view/kanban/{disposable}"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.form.load.getdoc",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "name": "string"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "kanban-card",
+        "kind": "kanban-card",
+        "role": "link"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 11,
+          "controls": 8,
+          "kanban_cards": -2,
+          "kanban_columns": -2
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/todo/{document}",
+      "route_changed": true,
+      "source_route": "/app/todo/view/kanban/{disposable}"
+    },
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.form.load.getdoc",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "name": "string"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "kanban-card",
+        "kind": "kanban-card",
+        "role": "link"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 16,
+          "controls": 8,
+          "kanban_cards": -2,
+          "kanban_columns": -2
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/todo/{document}",
+      "route_changed": true,
+      "source_route": "/app/todo/view/kanban/{disposable}"
+    }
+  ],
+  "observed_count": 2,
+  "schema": 1
+}

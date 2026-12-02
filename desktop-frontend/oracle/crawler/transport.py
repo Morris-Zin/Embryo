@@ -184,7 +184,7 @@ def request_path(path):
 
 
 class Pacer:
-    def __init__(self, interval=0.35):
+    def __init__(self, interval=0.7):
         self.interval = interval
         self.next_request = 0.0
 

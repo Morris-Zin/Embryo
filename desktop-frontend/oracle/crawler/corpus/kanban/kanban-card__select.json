@@ -1,0 +1,35 @@
+{
+  "action": "select",
+  "archetype": "kanban",
+  "control_type": "kanban-card",
+  "example_doctypes": [
+    "ToDo"
+  ],
+  "example_routes": [
+    "/app/todo/view/kanban/{disposable}"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "kanban-card",
+        "kind": "kanban-card",
+        "role": "control"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 5
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/todo/view/kanban/{disposable}",
+      "route_changed": false,
+      "source_route": "/app/todo/view/kanban/{disposable}"
+    }
+  ],
+  "observed_count": 2,
+  "schema": 1
+}

@@ -296,6 +296,15 @@
         ],
         "observed_count": 2
       },
+      "button__add_row": {
+        "example_doctypes": [
+          "Kanban Board"
+        ],
+        "example_routes": [
+          "/app/kanban-board/{disposable}"
+        ],
+        "observed_count": 1
+      },
       "button__menu": {
         "example_doctypes": [
           "Customer",
@@ -317,12 +326,14 @@
       },
       "button__save": {
         "example_doctypes": [
+          "Kanban Board",
           "UOM"
         ],
         "example_routes": [
+          "/app/kanban-board/{disposable}",
           "/app/uom/{disposable}"
         ],
-        "observed_count": 1
+        "observed_count": 3
       },
       "button__view": {
         "example_doctypes": [
@@ -362,6 +373,15 @@
           "/app/stock-entry/new"
         ],
         "observed_count": 11
+      },
+      "field-data__edit": {
+        "example_doctypes": [
+          "Kanban Board"
+        ],
+        "example_routes": [
+          "/app/kanban-board/{disposable}"
+        ],
+        "observed_count": 3
       },
       "field-data__focus": {
         "example_doctypes": [
@@ -499,6 +519,15 @@
         ],
         "observed_count": 1
       },
+      "grid-action__expand_row": {
+        "example_doctypes": [
+          "Kanban Board"
+        ],
+        "example_routes": [
+          "/app/kanban-board/{disposable}"
+        ],
+        "observed_count": 2
+      },
       "section__toggle_section": {
         "example_doctypes": [
           "Customer",
@@ -524,6 +553,7 @@
       "shortcut__press": {
         "example_doctypes": [
           "GL Entry",
+          "Kanban Board",
           "Sales Invoice",
           "Stock Entry",
           "Stock Ledger Entry"
@@ -531,13 +561,14 @@
         "example_routes": [
           "/app/gl-entry/new",
           "/app/gl-entry/{latest}",
+          "/app/kanban-board/{disposable}",
           "/app/sales-invoice/{latest}",
           "/app/stock-entry/new",
           "/app/stock-entry/{latest}",
           "/app/stock-ledger-entry/new",
           "/app/stock-ledger-entry/{latest}"
         ],
-        "observed_count": 19
+        "observed_count": 23
       },
       "sidebar__navigate": {
         "example_doctypes": [
@@ -560,6 +591,71 @@
           "/app/stock-ledger-entry/{latest}"
         ],
         "observed_count": 1
+      }
+    },
+    "kanban": {
+      "button__confirm_delete": {
+        "example_doctypes": [
+          "ToDo"
+        ],
+        "example_routes": [
+          "/app/todo/view/kanban/{disposable}"
+        ],
+        "observed_count": 2
+      },
+      "field-date__focus": {
+        "example_doctypes": [
+          "ToDo"
+        ],
+        "example_routes": [
+          "/app/todo/view/kanban/{disposable}"
+        ],
+        "observed_count": 2
+      },
+      "field-link__focus": {
+        "example_doctypes": [
+          "ToDo"
+        ],
+        "example_routes": [
+          "/app/todo/view/kanban/{disposable}"
+        ],
+        "observed_count": 2
+      },
+      "field-select__focus": {
+        "example_doctypes": [
+          "ToDo"
+        ],
+        "example_routes": [
+          "/app/todo/view/kanban/{disposable}"
+        ],
+        "observed_count": 2
+      },
+      "filter__filter": {
+        "example_doctypes": [
+          "ToDo"
+        ],
+        "example_routes": [
+          "/app/todo/view/kanban/{disposable}"
+        ],
+        "observed_count": 2
+      },
+      "kanban-card__open_card": {
+        "example_doctypes": [
+          "ToDo"
+        ],
+        "example_routes": [
+          "/app/todo/view/kanban/{disposable}"
+        ],
+        "observed_count": 2
+      },
+      "kanban-card__select": {
+        "example_doctypes": [
+          "ToDo"
+        ],
+        "example_routes": [
+          "/app/todo/view/kanban/{disposable}"
+        ],
+        "observed_count": 2
       }
     },
     "list": {
@@ -1338,6 +1434,7 @@
       "/app/item/new": "observed",
       "/app/item/{latest}": "observed",
       "/app/journal-entry/new": "observed",
+      "/app/kanban-board/{disposable}": "observed",
       "/app/payment-entry/new": "observed",
       "/app/purchase-invoice/new": "observed",
       "/app/sales-invoice/new": "observed",
@@ -1364,6 +1461,7 @@
       "/app/stock-entry/view/kanban": "unavailable",
       "/app/stock-ledger-entry/view/kanban": "unavailable",
       "/app/supplier/view/kanban": "unavailable",
+      "/app/todo/view/kanban/{disposable}": "observed",
       "/app/warehouse/view/kanban": "unavailable"
     },
     "list": {
@@ -1456,6 +1554,7 @@
   },
   "scenarios": 68,
   "schema": 1,
+  "shortcut_details": {},
   "shortcut_registrations": {
     "calendar": [
       "a",
@@ -2327,5 +2426,6 @@
       "y",
       "z"
     ]
-  }
+  },
+  "usage_sample": []
 }
