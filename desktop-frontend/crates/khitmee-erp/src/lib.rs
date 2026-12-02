@@ -349,10 +349,7 @@ impl ErpClient {
     }
 
     pub fn cancel_document(&self, doctype: &str, name: &str) -> ErpResult<Value> {
-        self.post_method(
-            "frappe.client.cancel",
-            &json!({ "doctype": doctype, "name": name }),
-        )
+        self.cancel_form_document(doctype, name, None)
     }
 
     pub fn save_sales_invoice(&self, doc: &Value) -> ErpResult<Value> {

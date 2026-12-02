@@ -551,6 +551,19 @@ impl ErpClient {
             .unwrap_or(payload))
     }
 
+    pub fn cancel_form_document(
+        &self,
+        doctype: &str,
+        name: &str,
+        workflow: Option<(&str, &str)>,
+    ) -> WriteResult<Value> {
+        let mut args = vec![("doctype", doctype), ("name", name)];
+        if let Some((fieldname, value)) = workflow {
+            args.extend([("workflow_state_fieldname", fieldname), ("workflow_state", value)]);
+        }
+        self.post_form_method("frappe.desk.form.save.cancel", &args)
+    }
+
     pub fn save_single_doc(&self, doc: &Value) -> WriteResult<Value> {
         let mut prepared = doc.clone();
         if let Some(obj) = prepared.as_object_mut() {
@@ -658,6 +671,10 @@ impl ErpClient {
             "frappe.desk.doctype.tag.tag.add_tag",
             &[("tag", tag), ("dt", doctype), ("dn", name)],
         )
+    }
+
+    pub fn delete_comment(&self, name: &str) -> WriteResult<Value> {
+        self.post_form_method("frappe.client.delete", &[("doctype", "Comment"), ("name", name)])
     }
 
     pub fn remove_tag(&self, doctype: &str, name: &str, tag: &str) -> WriteResult<Value> {
@@ -884,6 +901,24 @@ mod tests {
     }
 
     #[test]
+    fn desk_cancel_posts_document_identity_and_optional_workflow_state() {
+        let (args, _) = capture_form_post(
+            "frappe.desk.form.save.cancel", json!({}),
+            |client| client.cancel_document("Stock Entry", "TEST-ENTRY"),
+        );
+        assert_eq!(Value::Object(args), json!({"doctype":"Stock Entry","name":"TEST-ENTRY"}));
+        let (args, _) = capture_form_post(
+            "frappe.desk.form.save.cancel", json!({}),
+            |client| client.cancel_form_document(
+                "Stock Entry", "TEST-ENTRY", Some(("workflow_state", "Cancelled")),
+            ),
+        );
+        assert_eq!(Value::Object(args), json!({
+            "doctype":"Stock Entry","name":"TEST-ENTRY",
+            "workflow_state_fieldname":"workflow_state","workflow_state":"Cancelled"
+        }));
+    }
+    #[test]
     fn desk_tags_use_tag_dt_and_dn() {
         for (method, add) in [("add_tag", true), ("remove_tag", false)] {
             let (args, _) = capture_form_post(
@@ -910,6 +945,15 @@ mod tests {
             "comment_email":"user@example.com","comment_by":"User Name"
         }));
         assert_eq!(response["name"], "probe");
+    }
+
+    #[test]
+    fn desk_comment_deletion_posts_comment_identity() {
+        let (args, _) = capture_form_post(
+            "frappe.client.delete", json!({}),
+            |client| client.delete_comment("probe"),
+        );
+        assert_eq!(Value::Object(args), json!({"doctype":"Comment","name":"probe"}));
     }
 
     #[test]

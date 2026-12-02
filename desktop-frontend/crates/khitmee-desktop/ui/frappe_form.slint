@@ -2,6 +2,7 @@
 // frappe_core::form; this component owns responsive chrome and field widgets.
 import { Theme } from "theme.slint";
 import { Button, IconButton, Checkbox, Badge, EmptyState } from "design-system.slint";
+import { FrappeConfirmDialog } from "frappe_dialogs.slint";
 import { FrappeChildCell, FrappeChildColumn, FrappeChildRow, FrappeChildTable, FrappeCustomAction, FrappeDashboardGroup, FrappeDashboardLink, FrappeDescriptionBlock, FrappeField, FrappeFormTab, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeSectionBreak, FrappeTimelineEntry } from "frappe.slint";
 
 component FormLineInput inherits Rectangle {
@@ -277,6 +278,8 @@ export component FrappeFormView inherits Rectangle {
     in property <bool> shell-sidebar-collapsed: false;
     property <bool> actions-open: false;
     property <bool> tag-editor-open: false;
+    property <string> comment-menu: "";
+    property <string> pending-comment-deletion: "";
     property <length> effective-window-width: root.width + (root.shell-sidebar-collapsed ? 0px : 260px);
     property <bool> panel-visible: root.show-sidebar && root.effective-window-width >= 1280px;
     property <length> panel-width: root.panel-visible ? 280px : 0px;
@@ -300,11 +303,14 @@ export component FrappeFormView inherits Rectangle {
     callback assignment-requested();
     callback tag-added(string) -> bool;
     callback tag-removed(string);
+    callback comment-deleted(string);
 
     changed document-name => {
         root.actions-open = false;
         root.tag-editor-open = false;
         root.comment-draft = "";
+        root.comment-menu = "";
+        root.pending-comment-deletion = "";
     }
 
     background: Theme.bg;
@@ -569,8 +575,27 @@ export component FrappeFormView inherits Rectangle {
                 Rectangle { x: 6px; y: 8px; width: 6px; height: 6px; border-radius: 3px; background: Theme.text-subtle; }
                 Rectangle { x: 8px; y: 17px; width: 1px; height: parent.height - 17px; background: Theme.border; }
                 Text {
-                    x: 24px; y: 0px; width: parent.width - 24px; height: entry.height; text: entry.text; color: Theme.text-muted;
+                    x: 24px; y: 0px;
+                    width: parent.width - 24px - (
+                        !root.collaboration-actions-enabled || entry.removable-comment == "" ? 0px
+                        : root.comment-menu == entry.removable-comment ? 112px : 40px
+                    );
+                    height: entry.height; text: entry.text; color: Theme.text-muted;
                     font-family: Theme.font-family; font-size: Theme.font-size-13; vertical-alignment: top; wrap: word-wrap; overflow: elide;
+                }
+                if root.collaboration-actions-enabled && entry.removable-comment != "": IconButton {
+                    x: parent.width - self.width; y: 0px; size: "sm";
+                    icon: @image-url("icons/more-horizontal.svg");
+                    accessible-name: "Comment actions";
+                    clicked => { root.comment-menu = root.comment-menu == entry.removable-comment ? "" : entry.removable-comment; }
+                }
+                if entry.removable-comment != "" && root.comment-menu == entry.removable-comment: Button {
+                    x: parent.width - self.width - Theme.control-height-sm; y: 0px; size: "sm";
+                    text: "Delete"; variant: "secondary";
+                    clicked => {
+                        root.pending-comment-deletion = entry.removable-comment;
+                        root.comment-menu = "";
+                    }
                 }
             }
         }
@@ -670,5 +695,18 @@ export component FrappeFormView inherits Rectangle {
         ActionRow { x: 4px; y: 34px; width: parent.width - 8px; label: "Delete"; activated(action) => { root.actions-open = false; root.action-selected(action); } }
         ActionRow { x: 4px; y: 64px; width: parent.width - 8px; label: "Cancel"; activated(action) => { root.actions-open = false; root.action-selected(action); } }
         ActionRow { x: 4px; y: 94px; width: parent.width - 8px; label: "Amend"; activated(action) => { root.actions-open = false; root.action-selected(action); } }
+    }
+
+    FrappeConfirmDialog {
+        width: root.width; height: root.height;
+        open: root.pending-comment-deletion != "";
+        title: "Delete comment?";
+        confirm-label: "Yes";
+        cancel-label: "No";
+        confirmed(_) => {
+            root.comment-deleted(root.pending-comment-deletion);
+            root.pending-comment-deletion = "";
+        }
+        cancelled => { root.pending-comment-deletion = ""; }
     }
 }

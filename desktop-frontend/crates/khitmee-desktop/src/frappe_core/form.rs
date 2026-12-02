@@ -11,8 +11,14 @@ use std::collections::HashMap;
 use std::env;
 use std::rc::Rc;
 
-pub(crate) fn frappe_build_timeline_entries(client: &ErpClient, doctype: &str, document: &serde_json::Value, activity_y: f32, tz_offset: i64) -> Vec<FrappeTimelineEntry> {
-    let mut raw: Vec<(String, String, f32)> = Vec::new(); // (text, sort-key-ish creation iso, unused)
+pub(crate) fn frappe_build_timeline_entries(client: &ErpClient, doctype: &str, document: &serde_json::Value, activity_y: f32, tz_offset: i64, boot: Option<&serde_json::Value>) -> Vec<FrappeTimelineEntry> {
+    let mut raw = Vec::<(String, String, String)>::new(); // Text, creation timestamp, removable Comment ID.
+    let user = boot.and_then(|boot| boot.get("user"));
+    let username = user.and_then(|user| user.get("name")).and_then(serde_json::Value::as_str);
+    let system_manager = user.and_then(|user| user.get("roles"))
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|roles| roles.iter().any(|role| role.as_str() == Some("System Manager")));
+    let can_delete_comments = frappe_boot_user_can(boot, "can_delete", "Comment");
     let document_name = document.get("name").and_then(|value| value.as_str()).unwrap_or_default();
     if !document_name.is_empty() && !frappe_truthy(document.get("__islocal")) {
         let filters = serde_json::json!([["Version", "ref_doctype", "=", doctype], ["Version", "docname", "=", document_name]]);
@@ -58,7 +64,7 @@ pub(crate) fn frappe_build_timeline_entries(client: &ErpClient, doctype: &str, d
                         text.push_str("...");
                     }
                         text.push_str(&format!(" · {}", reltime));
-                        raw.push((text, creation.to_owned(), 0.0));
+                        raw.push((text, creation.to_owned(), String::new()));
                     }
                 }
             }
@@ -69,7 +75,7 @@ pub(crate) fn frappe_build_timeline_entries(client: &ErpClient, doctype: &str, d
             "frappe.client.get_list",
             &serde_json::json!({
                 "doctype": "Comment",
-                "fields": ["content", "owner", "creation"],
+                "fields": ["name", "content", "owner", "creation"],
                 "filters": {
                     "reference_doctype": doctype,
                     "reference_name": document_name,
@@ -96,7 +102,12 @@ pub(crate) fn frappe_build_timeline_entries(client: &ErpClient, doctype: &str, d
                     text.truncate(boundary);
                     text.push_str("...");
                 }
-                raw.push((text, creation, 0.0));
+                let removable_comment = if can_delete_comments && (username == Some(owner) || system_manager) {
+                    item.get("name").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned()
+                } else {
+                    String::new()
+                };
+                raw.push((text, creation, removable_comment));
             }
         }
     }
@@ -106,20 +117,21 @@ pub(crate) fn frappe_build_timeline_entries(client: &ErpClient, doctype: &str, d
     let modified_iso = document.get("modified").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
     // oracle insertion order (form_timeline.js prepare_timeline_contents): creation first,
     // then modified — the descending stable sort keeps created-before-edited on tied timestamps.
-    raw.push((format!("You created this · {}", created_rel), creation_iso, 0.0));
+    raw.push((format!("You created this · {}", created_rel), creation_iso, String::new()));
     if !modified_iso.is_empty() {
-        raw.push((format!("You last edited this · {}", modified_rel), modified_iso.clone(), 0.0));
+        raw.push((format!("You last edited this · {}", modified_rel), modified_iso.clone(), String::new()));
     }
     raw.sort_by(|a, b| b.1.cmp(&a.1));
     let mut entries = Vec::new();
     let mut y = activity_y + 148.0;
-    for (text, _iso, _) in raw.into_iter().take(6) {
+    for (text, _iso, removable_comment) in raw.into_iter().take(6) {
         let chars_per_line = 80.0f32;
         let lines = (text.chars().count() as f32 / chars_per_line).ceil().max(1.0);
         let height = (lines * 20.0 + 24.0).max(41.0);
         entries.push(FrappeTimelineEntry {
             text: text.into(),
             time_text: "".into(),
+            removable_comment: removable_comment.into(),
             y,
             height,
         });
@@ -1368,7 +1380,13 @@ pub(crate) fn save_frappe_form(app: &AppWindow, state: &mut PilotState) {
         "Cancel" => ("Cancel", "Cancelled"),
         _ => ("Save", "Saved"),
     };
-    let result = if name.is_empty() {
+    if action == "Save" && !state.frappe_form_dirty && !name.is_empty() {
+        app.set_frappe_banner_text("No changes in document".into());
+        return;
+    }
+    let result = if action == "Cancel" {
+        client.cancel_document(&doctype, &name)
+    } else if name.is_empty() {
         client.save_new_doc(&doc)
     } else {
         client.savedocs(&doc, action)
@@ -1455,6 +1473,38 @@ pub(crate) fn change_frappe_form_tag(
     true
 }
 
+pub(crate) fn delete_frappe_form_comment(
+    app: &AppWindow,
+    state: &mut PilotState,
+    comment_name: &str,
+) -> bool {
+    let action = "Delete comment";
+    let doctype = active_frappe_doctype(state).to_owned();
+    let name = state.frappe_current_document.clone();
+    let Some(client) = live_erp_client(state) else {
+        show_frappe_form_error(app, action, "ERP login failed.");
+        return false;
+    };
+    let result = client.get_document("Comment", comment_name).and_then(|comment| {
+        if comment.get("reference_doctype").and_then(serde_json::Value::as_str) != Some(doctype.as_str())
+            || comment.get("reference_name").and_then(serde_json::Value::as_str) != Some(name.as_str())
+        {
+            return Err("The comment belongs to a different document.".into());
+        }
+        client.delete_comment(comment_name)
+    });
+    match result {
+        Ok(_) => {
+            refresh_frappe_form(app, state, &name);
+            true
+        }
+        Err(err) => {
+            show_frappe_form_error(app, action, &khitmee_erp::friendly_message(err.as_ref()));
+            false
+        }
+    }
+}
+
 pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, document_name: &str) {
     let doctype = active_frappe_doctype(state).to_owned();
     let matching = state.frappe_current_document_payload.as_ref()
@@ -1489,7 +1539,13 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
     let pending = state.frappe_current_document_payload.as_ref()
         .filter(|_| is_unsaved_new || state.frappe_form_dirty);
     let document = if let Some(pending) = pending {
-        pending.clone()
+        if is_unsaved_new && pending.get("name").and_then(serde_json::Value::as_str)
+            .unwrap_or_default().is_empty()
+        {
+            khitmee_erp::write_path::build_new_doc(&doctype, &meta, Some(pending))
+        } else {
+            pending.clone()
+        }
     } else {
         match client.get_document(&doctype, document_name) {
             Ok(document) => document,
@@ -2201,7 +2257,9 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
     app.set_frappe_activity_y(activity_y);
     // generic form-footer activity timeline: version-change entries (newest first),
     // then last-edited, then created — mirroring frappe's form timeline composition.
-    let timeline_entries = frappe_build_timeline_entries(&client, &doctype, &document, activity_y, frappe_boot_tz_offset(boot.as_ref()));
+    let timeline_entries = frappe_build_timeline_entries(
+        &client, &doctype, &document, activity_y, frappe_boot_tz_offset(boot.as_ref()), boot.as_ref(),
+    );
     let timeline_height = timeline_entries.last().map(|entry| entry.y + entry.height).unwrap_or(0.0) - activity_y + 8.0;
     app.set_frappe_timeline_entries(slint_model(timeline_entries));
     let content_top = if tabs.is_empty() { 48.0 } else { 90.0 };

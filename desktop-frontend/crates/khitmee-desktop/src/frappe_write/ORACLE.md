@@ -32,3 +32,16 @@ are relative to `/api/method/` and used POST with form-encoded arguments.
 
 Each listed write returned HTTP 200. Tags, comments, and assignments show success
 in the corresponding part of the form. Submit and Cancel were not exercised.
+
+The installed Desk client in `frappe/public/js/frappe/form/save.js` also shows
+`No changes in document` on a clean Save without posting a write. Submit uses
+`savedocs` with `action=Submit`. The Cancel button uses the dedicated
+`frappe.desk.form.save.cancel` route with `doctype` and `name`. It can also
+send `workflow_state_fieldname` and `workflow_state` when a workflow is active.
+The server accepts a Cancel action in `savedocs` as well.
+
+The installed `frappe/public/js/frappe/form/footer/form_timeline.js` gates the
+comment menu's Delete action on Comment delete permission and ownership or
+System Manager role. It asks `Delete comment?` before calling
+`frappe.client.delete` with `doctype=Comment` and `name=<Comment ID>`.
+The test comments and assignments were removed by REST during teardown.
