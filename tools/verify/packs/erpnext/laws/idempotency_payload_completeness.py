@@ -24,7 +24,8 @@ from verify.packs.erpnext import gap_defects
 SEMANTIC_FIELD = "semantic_field"
 LINE_ORDER = "line_order"
 NONSEMANTIC_EQUIVALENCE = "nonsemantic_equivalence"
-_REQUIRED_CLASSES = frozenset({SEMANTIC_FIELD, LINE_ORDER, NONSEMANTIC_EQUIVALENCE})
+TAIL_LINES = "tail_lines"
+_REQUIRED_CLASSES = frozenset({SEMANTIC_FIELD, LINE_ORDER, NONSEMANTIC_EQUIVALENCE, TAIL_LINES})
 
 
 def _money_text(draw, maximum=200):
@@ -36,32 +37,33 @@ def _qty_text(draw):
 
 
 @st.composite
+def _sale_line(draw, item_code=None, uom=None):
+	return {
+		"item_code": item_code or f"ITEM-{draw(st.integers(min_value=0, max_value=3))}",
+		"qty": _qty_text(draw),
+		"uom": uom or draw(st.sampled_from(("Nos", "Box"))),
+		"rate": _money_text(draw),
+		"discount_amount": _money_text(draw, maximum=20),
+	}
+
+
+@st.composite
 def sale_payloads(draw):
-	first = {
-		"item_code": f"ITEM-{draw(st.integers(min_value=0, max_value=3))}",
-		"qty": _qty_text(draw),
-		"uom": draw(st.sampled_from(("Nos", "Box"))),
-		"rate": _money_text(draw),
-		"discount_amount": _money_text(draw, maximum=20),
-	}
-	second = {
-		"item_code": first["item_code"],
-		"qty": _qty_text(draw),
-		"uom": first["uom"],
-		"rate": _money_text(draw),
-		"discount_amount": _money_text(draw, maximum=20),
-	}
+	first = draw(_sale_line())
+	# Two distinct lines for the same item prevent a canonical sort from passing.
+	second = draw(_sale_line(first["item_code"], first["uom"]))
 	if second["qty"] == first["qty"]:
 		second["qty"] = str(Decimal(second["qty"]) + Decimal("0.001"))
 	if second["rate"] == first["rate"]:
 		second["rate"] = str(Decimal(second["rate"]) + Decimal("0.01"))
+	tail = draw(st.lists(_sale_line(), min_size=1, max_size=6))
 	return {
 		"customer": f"Customer-{draw(st.integers(min_value=0, max_value=3))}",
 		"warehouse": f"Shop-{draw(st.integers(min_value=0, max_value=3))}",
 		"price_list": f"Price-{draw(st.integers(min_value=0, max_value=2))}",
 		"payment_mode": draw(st.sampled_from(("Cash", "Card", None))),
 		"override_rate": draw(st.booleans()),
-		"items": [first, second],
+		"items": [first, second, *tail],
 	}
 
 
@@ -75,27 +77,39 @@ def _mutation(payload, mutate):
 	return mutant
 
 
+def _changed_item(payload, index, **changes):
+	mutant = deepcopy(payload)
+	mutant["items"][index].update(changes)
+	return mutant
+
+
 def _semantic_variants(payload):
-	variants = [
+	yield from (
 		("customer", _mutation(payload, lambda row: row.update(customer=row["customer"] + "-changed"))),
 		("warehouse", _mutation(payload, lambda row: row.update(warehouse=row["warehouse"] + "-changed"))),
 		("override rate flag", _mutation(payload, lambda row: row.update(override_rate=not row["override_rate"]))),
-		("item code", _mutation(payload, lambda row: row["items"][0].update(item_code=row["items"][0]["item_code"] + "-X"))),
-		("quantity", _mutation(payload, lambda row: row["items"][0].update(qty=_decimal_plus(row["items"][0]["qty"], "0.001")))),
-		(
-			"UOM",
-			_mutation(
-				payload,
-				lambda row: row["items"][0].update(uom="Box" if row["items"][0]["uom"] == "Nos" else "Nos"),
-			),
-		),
 		("price list", _mutation(payload, lambda row: row.update(price_list=row["price_list"] + "-changed"))),
 		("payment mode", _mutation(payload, lambda row: row.update(payment_mode="Other"))),
-	]
-	swapped = deepcopy(payload)
-	swapped["items"] = list(reversed(swapped["items"]))
-	variants.append(("line order", swapped))
-	return variants
+	)
+	for index, item in enumerate(payload["items"]):
+		label = f"line {index + 1}"
+		yield f"{label} item code", _changed_item(payload, index, item_code=item["item_code"] + "-X")
+		yield f"{label} quantity", _changed_item(payload, index, qty=_decimal_plus(item["qty"], "0.001"))
+		yield f"{label} UOM", _changed_item(payload, index, uom="Box" if item["uom"] == "Nos" else "Nos")
+		if len(payload["items"]) > 1:
+			shorter = deepcopy(payload)
+			del shorter["items"][index]
+			yield f"{label} presence", shorter
+
+
+def _check_item_rates(ctx, payload):
+	for override in (False, True):
+		variant = dict(payload, override_rate=override)
+		before = ctx.world.fingerprint(**deepcopy(variant))
+		for index, item in enumerate(payload["items"]):
+			changed = _changed_item(variant, index, rate=_decimal_plus(item["rate"], "0.01"))
+			after = ctx.world.fingerprint(**changed)
+			ctx.check((before != after) == override, f"line {index + 1} rate is material exactly when override is active")
 
 
 def idempotency_payload_completeness(ctx: LawContext) -> None:
@@ -106,13 +120,18 @@ def idempotency_payload_completeness(ctx: LawContext) -> None:
 		mutant_fingerprint = ctx.world.fingerprint(**mutant)
 		ctx.check(mutant_fingerprint != fingerprint, f"fingerprint must change when {label} changes")
 
-	changed_rate = _mutation(payload, lambda row: row["items"][0].update(rate=_decimal_plus(row["items"][0]["rate"], "0.01")))
-	for override in (False, True):
-		before = ctx.world.fingerprint(**dict(payload, override_rate=override))
-		after = ctx.world.fingerprint(**dict(changed_rate, override_rate=override))
-		ctx.check((before != after) == override, "rate changes are material exactly when override is active")
+	items = payload["items"]
+	if len(items) > 1 and Decimal(items[0]["qty"]) != Decimal(items[1]["qty"]):
+		swapped = deepcopy(payload)
+		swapped["items"][0], swapped["items"][1] = swapped["items"][1], swapped["items"][0]
+		ctx.check(ctx.world.fingerprint(**swapped) != fingerprint, "fingerprint must change when line order changes")
+		ctx.cover(LINE_ORDER)
 
-	changed_discount = _mutation(payload, lambda row: row["items"][0].update(discount_amount="999.00"))
+	_check_item_rates(ctx, payload)
+	if len(items) > 2:
+		ctx.cover(TAIL_LINES)
+
+	changed_discount = _changed_item(payload, 0, discount_amount="999.00")
 	ctx.check_equal(ctx.world.fingerprint(**changed_discount), fingerprint, "unsupported discount is ignored")
 
 	reordered = dict(reversed(list(payload.items())))
@@ -128,8 +147,8 @@ def idempotency_payload_completeness(ctx: LawContext) -> None:
 		fingerprint,
 		"item key order must not change the fingerprint",
 	)
-	equivalent_decimal = deepcopy(payload)
-	equivalent_decimal["items"][0]["qty"] += "0"
+	qty_text = format(Decimal(str(items[0]["qty"])), "f")
+	equivalent_decimal = _changed_item(payload, 0, qty=qty_text + ("0" if "." in qty_text else ".0"))
 	ctx.check_equal(
 		ctx.world.fingerprint(**equivalent_decimal),
 		fingerprint,
@@ -137,7 +156,6 @@ def idempotency_payload_completeness(ctx: LawContext) -> None:
 	)
 
 	ctx.cover(SEMANTIC_FIELD)
-	ctx.cover(LINE_ORDER)
 	ctx.cover(NONSEMANTIC_EQUIVALENCE)
 
 
@@ -145,10 +163,12 @@ def register(registry: Registry) -> None:
 	registry.register_world("erpnext.sale_fingerprint.real", gap_defects.RealSaleFingerprintWorld)
 	registry.register_world("erpnext.sale_fingerprint.omits_override_rate", gap_defects.OverrideRateOmissionFingerprintWorld)
 	registry.register_world("erpnext.sale_fingerprint.sorts_rows_floats_qty", gap_defects.SortedRowFloatQtyFingerprintWorld)
+	registry.register_world("erpnext.sale_fingerprint.truncated_items", gap_defects.TruncatedSaleFingerprintWorld)
 	registry.law(
 		"erpnext.idempotency_payload_completeness",
 		LawKind.METAMORPHIC,
 		required_classes=_REQUIRED_CLASSES,
 		world="erpnext.sale_fingerprint.real",
+		version=2,
 		description="materially different sale payloads have different idempotency fingerprints",
 	)(idempotency_payload_completeness)

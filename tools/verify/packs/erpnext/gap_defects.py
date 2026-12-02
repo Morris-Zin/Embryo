@@ -77,6 +77,14 @@ class RealSaleFingerprintWorld(_StatelessWorld):
 		return payloads.sale_fingerprint(**parts)
 
 
+class TruncatedSaleFingerprintWorld(RealSaleFingerprintWorld):
+	"""Defect: only the first two sale lines contribute to the fingerprint."""
+
+	def fingerprint(self, **parts) -> str:
+		parts["items"] = parts["items"][:2]
+		return super().fingerprint(**parts)
+
+
 class OverrideRateOmissionFingerprintWorld(_StatelessWorld):
 	def fingerprint(self, **parts) -> str:
 		parts = dict(parts)

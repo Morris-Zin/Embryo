@@ -8,6 +8,7 @@ TOOLS_DIR = Path(__file__).resolve().parents[2]
 if str(TOOLS_DIR) not in sys.path:
 	sys.path.insert(0, str(TOOLS_DIR))
 
+from verify.kernel.canaries import CanaryCorpus, corpus_from_pack, run_canaries
 from verify.kernel.context import LawContext
 from verify.kernel.model import LawKind, Outcome, Tier
 from verify.kernel.registry import Registry
@@ -23,6 +24,7 @@ from verify.packs.erpnext.gap_defects import (
 	RealProfitRoundingWorld,
 	RealSaleFingerprintWorld,
 	SortedRowFloatQtyFingerprintWorld,
+	TruncatedSaleFingerprintWorld,
 	pinned_flt,
 )
 from verify.packs.erpnext.laws import idempotency_payload_completeness, rounding_exactness
@@ -100,6 +102,22 @@ class IdempotencyPayloadCompletenessTests(unittest.TestCase):
 	def test_real_sale_fingerprint_passes(self):
 		result = run_idempotency(RealSaleFingerprintWorld)
 		self.assertIs(result.outcome, Outcome.PASS)
+		self.assertIn(idempotency_payload_completeness.TAIL_LINES, result.covered_classes)
+
+	def test_truncated_rows_canary_is_killed_by_a_third_line_change(self):
+		payload = dict(PAYLOAD, items=[*PAYLOAD["items"], dict(PAYLOAD["items"][0], item_code="ITEM-3")])
+		idempotency_payload_completeness.idempotency_payload_completeness(FixedContext(RealSaleFingerprintWorld(), payload))
+		ctx = FixedContext(TruncatedSaleFingerprintWorld(), payload)
+		with self.assertRaisesRegex(AssertionError, "line 3 item code"):
+			idempotency_payload_completeness.idempotency_payload_completeness(ctx)
+
+		registry = Registry()
+		idempotency_payload_completeness.register(registry)
+		case_id = "cnr-truncated-sale-fingerprint"
+		corpus = corpus_from_pack("verify.packs.erpnext")
+		canary = next(case for case in corpus.canaries() if case.case_id == case_id)
+		matrix = run_canaries(CanaryCorpus((canary,)), registry, tier=Tier.EDIT, seed=0)
+		self.assertEqual(matrix[case_id, IDEMPOTENCY], "killed")
 
 	def test_registration(self):
 		registry = Registry()
