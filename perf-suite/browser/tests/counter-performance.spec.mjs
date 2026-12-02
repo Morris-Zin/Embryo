@@ -240,9 +240,21 @@ test.describe("cashier counter performance regressions", () => {
       };
 
       await page.locator("#item-search").fill("A");
+      await page.keyboard.press("Enter");
       await expect.poll(() => pending.filter((entry) => entry.q === "A").length).toBe(1);
-      await page.locator("#item-search").fill("B");
+      await page.clock.install({ time: new Date(0) });
+      await page.clock.pauseAt(new Date(60_000));
+      await page.locator("#item-search").evaluate((input) => {
+        input.value = "B";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await expect.poll(() => pending[0].route.request().failure()?.errorText, {
+        message: "changing the query should cancel the old lookup before the debounce elapses",
+      }).toBe("net::ERR_ABORTED");
+      expect(pending).toHaveLength(1);
+      await page.clock.runFor(100);
       await expect.poll(() => pending.filter((entry) => entry.q === "B").length).toBe(1);
+      await page.clock.resume();
       await page.locator("#item-search").fill("A");
       await page.keyboard.press("Enter");
       await expect.poll(() => pending.filter((entry) => entry.q === "A").length, {
@@ -255,8 +267,13 @@ test.describe("cashier counter performance regressions", () => {
       const oldestFirst = [aRequests[0], bRequests[0], aRequests[1]];
       for (const entry of releaseOrder === "newest-first" ? newestFirst : oldestFirst) await fulfill(entry);
 
+      await expect.poll(() => [aRequests[0], bRequests[0]].map((entry) => entry.route.request().failure()?.errorText), {
+        message: "both obsolete lookups should release their browser requests",
+      }).toEqual(["net::ERR_ABORTED", "net::ERR_ABORTED"]);
       await expect(page.locator("#lines-body tr")).toHaveCount(1);
       await expect(page.locator('#lines-body tr[data-index="0"] strong')).toHaveText("TEST-A");
+      await expect(page.locator('#lines-body tr input[data-action="qty"]')).toHaveValue("1");
+      await expect(page.locator("#status")).toContainText("Ready");
     });
   }
 
