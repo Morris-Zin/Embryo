@@ -99,7 +99,7 @@ export async function settingsProbe(config, slint, page) {
   const webOperations = await driveWeb(page, seeded);
   const webSaved = await settingsApi(page, config.baseUrl);
   const nativeObserved = await settingsApi(page, config.baseUrl);
-  return {
+  const result = {
     schema: 1, doctype: 'Sales Invoice', route,
     directions: {
       native_to_web: {
@@ -113,6 +113,8 @@ export async function settingsProbe(config, slint, page) {
     },
     restore: { restored_exactly: false },
   };
+  result.a11y = await a11yProbe(config, slint, page);
+  return result;
 }
 
 function webDom() {

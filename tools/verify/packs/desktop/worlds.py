@@ -748,7 +748,11 @@ class LiveDesktopPairWorld:
 		return self._fixed_probe("settings", 60)
 
 	def a11y_probe(self, case: dict[str, Any]) -> dict[str, Any]:
-		return self._fixed_probe("a11y", 60)
+		probe = self._fixed_probe("settings", 60)
+		if "error" in probe:
+			return probe
+		result = probe.get("a11y")
+		return result if isinstance(result, dict) else {"error": "combined settings/a11y probe omitted accessibility evidence"}
 
 	def _fixed_probe(self, mode: str, seconds: int) -> dict[str, Any]:
 		# The launcher creates a new worker for each verdict. Hypothesis confirms failures
