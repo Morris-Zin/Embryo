@@ -2,116 +2,150 @@
 
 Status: ready for implementation · Owner: Claude (orchestrator) · Workers: Devin SWE-2.1
 Builds on: `docs/specs/desktop-polish-v1.md` (Wave 1–2: shell, router, runtime, design system,
-screen polish). Integration branch: `feat/desktop-polish`. Same Definition of Done (§6 there).
+screen polish). Integration branch: `feat/desktop-polish`. Same Definition of Done (§6 there),
+plus the verification and performance gates in §5–§6 below.
 
 ## 1. Problem (owner feedback 2026-12-02)
 
 > "It does not feel like an app but rather a UI framework — it just shows screens, not the app."
+> "This port should be extremely fast, low memory and low CPU compared to the already-done web
+> frontend." "It should behave like ERPNext web — navigation etc." "Use the verification kernel
+> and autoloop; verification should use SSIM and such."
 
-Polish v1 makes each screen correct and pretty, but the product is still a **metadata browser**:
+So the target is **ERPNext Desk behaviour, natively, at a fraction of the browser's cost**, proven by
+the verification kernel against the live web Desk as oracle — not a re-imagined product.
 
-| Symptom | Cause |
+| Symptom today | Cause |
 | --- | --- |
-| The sidebar is 23 generic ERPNext modules (Build, Flow, Website, CRM, Quality, Automation…). Nothing says "Khit Me Distribution" or "your shop". | Navigation = Frappe `Workspace` list verbatim. No product information architecture. |
-| Home is ERPNext's "Home" workspace: shortcuts like "New Journal Entry", 15 number cards, most showing `0`. | No business-specific landing page. |
-| Two products glued together: the cashier counter (own header, own colours, full screen) and the Desk (shell). A "Desk" button flips between them. | Counter was built separately (screens 0–4) and never joined the shell. |
-| The app is started via a `.cmd` + `khitmee.env` with a plaintext password and `KHITMEE_INITIAL_SCREEN`. It forgets where you were and the window size. | No app lifecycle: no saved session, settings, restore, single instance. |
-| Nothing happens unless you click: no notifications, no "saved" toasts, no connection status, no recent documents, no command palette. | No app-level services above the screens. |
-| Screens don't lead anywhere: a metric doesn't open the filtered list, finishing a sale doesn't offer print/next sale, a list has no "what to do next". | Screens are wired to data, not to tasks. |
-| Screen swaps are instant cuts; no loading or transition feedback. | No motion/feedback layer. |
+| Screens appear as isolated views; flows that work in the browser (row → form → back keeps list scroll/filters, link field → linked doc, breadcrumb → list, Ctrl+S, reload keeps route) are partial or missing. | Router exists, but Desk's navigation semantics (route grammar, history, per-view user settings, keyboard map) are not replicated. |
+| Two products: cashier counter (own header/colours) and Desk (shell), joined by a "Desk" button. | Counter predates the shell; in the web it is just another page (`/app/khitmee-sales` style route) inside Desk. |
+| Started from a `.cmd` + `khitmee.env` with a plaintext password and `KHITMEE_INITIAL_SCREEN`; forgets route and window. | No session persistence; the browser keeps `sid` and the URL, we keep nothing. |
+| No toasts, no "Not Saved", no progress bar, no realtime, no notifications. | Desk's global services (`frappe.show_alert`, progress, notifications, freeze) not mirrored. |
+| 243 MB private memory at idle on Home; whole-window redraws. | No budgets, no measurement against the web. |
 
-## 2. Users and jobs
+## 2. Requirements
 
-- **Cashier / shop staff** (most hours): sell fast, look up item price/stock, take returns, transfer
-  stock between shop and warehouse, print receipts.
-- **Owner / manager**: "how did we do today?" — sales, profit, cash vs credit, low stock, unpaid
-  invoices, per shop; drill into anything.
-- **Accountant**: invoices, payments, GL / P&L / stock reports, full ERPNext Desk when needed.
+### A1 Navigation parity with ERPNext web Desk (the oracle is the browser)
+1. **Route grammar = Desk URLs.** `Route` round-trips to/from Frappe paths:
+   `/app` (default workspace), `/app/<workspace-slug>`, `/app/<doctype-slug>` (list),
+   `/app/<doctype-slug>/view/report|kanban|calendar|dashboard|tree`, `/app/<doctype-slug>/<name>`,
+   `/app/<doctype-slug>/new`, `/app/query-report/<name>`, `/app/print/<doctype>/<name>`,
+   `/app/<page>` (custom pages such as the Khitmee sales counter). Slug rules = `frappe.router.slug`.
+   Unit + property tests: `parse(format(r)) == r` for all routes.
+2. **Landing like web:** `/app` → the user's default workspace exactly as the web resolves it
+   (`frappe.boot` default workspace / last workspace), not a custom page.
+3. **History like a browser tab:** back/forward (Alt+←/→, mouse X1/X2) restores the previous view
+   *with its state* — list filters, sort, page length, scroll position, selected tab in a form.
+4. **Per-user view settings like web:** list filters/sort/columns/page length are read from and
+   written to `__UserSettings` (`frappe.model.user_settings`) so web and desktop share them.
+5. **Same click targets as web:** breadcrumb segments, list row → form, link field value → linked
+   form, "Open" in awesomebar, number card → filtered list (card's `filters_json`), shortcut →
+   target with its `stats_filter`, report link → report with its filters, sidebar item → workspace.
+6. **Keyboard map = Desk:** `Ctrl+S` save, `Ctrl+B` new doc of current doctype, `Ctrl+G` /`Ctrl+K`
+   awesomebar, `Ctrl+Shift+R` reload view, `Esc` closes dialog, `Alt+←/→` history,
+   `Ctrl+Up/Down` prev/next doc in form, `?` shortcut help — matching `frappe.ui.keys`.
+7. **Counter is a Desk page**, not a separate product: route `/app/<khitmee page>` inside the shell,
+   same top bar/sidebar (collapsible), `F11` focus mode for cashiers; the "Desk" toggle goes away.
 
-Role detection: from the session user's roles (`frappe.boot.user.roles` / `frappe.client.get_list`
-on `Has Role`): `Accounts User/Manager` → accountant, `Sales User` without accounts → cashier,
-`System Manager` → owner/all.
+### A2 Lifecycle like a browser session
+1. Sign in once; persist the Frappe `sid` session (Windows Credential Manager via `keyring` —
+   justify the dependency in the PR) with the same expiry semantics as the web cookie. Expired
+   session → sign-in sheet over the current route; after login the route is restored (like web's
+   `/login?redirect-to=`). `khitmee.env` stays for automation/tests only.
+2. Reopen restores the last route (like a restored browser tab), window geometry, sidebar state,
+   theme. Single instance: a second launch focuses the existing window (and can take a route arg,
+   e.g. `khitmee-desktop.exe /app/sales-invoice/ACC-SINV-…`).
+3. Splash/"Connecting to <server>…" while the session is validated; offline → retry screen.
+4. Settings (route `/app/khitmee-settings` local page): server, user, sign out, theme, default
+   printer/print format, About (app version, server versions from `frappe.utils.change_log`).
 
-## 3. Requirements
+### A3 Desk global services
+1. `frappe.show_alert` equivalent toasts for save/submit/cancel/delete/export/errors.
+2. Freeze/progress: top progress bar while requests are in flight (like Desk's), "Not Saved"
+   indicator, confirm dialogs identical in wording to Desk.
+3. Notifications dropdown from `Notification Log` (unread badge, mark read, click → doc); polled
+   in the background runtime every 60 s (no websocket required in v1).
+4. Awesomebar parity: same result groups and ordering as web for the same query
+   (`frappe.desk.search.search_link` / recent / doctypes / reports / workspaces).
+5. Connection indicator + reconnect.
 
-### A1 Khitmee information architecture + "Today"
-1. Primary sidebar (above everything else), icons from `ui/icons/`:
-   **Today · Sell · Stock · Invoices · Customers · Items · Reports**, then a collapsible
-   **"All modules (ERPNext)"** group containing the existing 23 workspaces. Cashier role sees
-   Today/Sell/Stock/Invoices/Items; accountant/owner see all.
-   - Sell → the counter (route `Counter(0)`), Stock → Stock Entry/transfer screen + Stock Balance,
-     Invoices → Sales Invoice list, Customers → Customer list, Items → Item list with price/stock
-     columns, Reports → curated report hub (A1.3).
-2. **Today** page is the default landing route (replaces ERPNext Home as default; Home stays
-   reachable under All modules). Content, all live from 18086, per selected shop/company:
-   - KPI row: Today's sales (count + total), gross profit today (khitmee_ops Daily Profit Summary
-     where available, else ERPNext Gross Profit for today), cash vs credit split, returns today.
-     Each KPI has a delta vs yesterday and drills into the filtered list/report.
-   - "Needs attention": unpaid overdue invoices, items below reorder level / negative stock,
-     pending (draft) stock transfers, failed scheduled jobs / error logs (owner only).
-   - Recent invoices (last 10) with status badges → form.
-   - Quick actions: New sale (F2), Stock transfer, New customer, Receive payment.
-   - Sales last 7/30 days chart with real axis labels.
-3. **Reports hub**: curated cards — Daily Sales, Gross Profit, Daily Profit Summary, Stock Balance,
-   Accounts Receivable, General Ledger, P&L — plus "All reports" search.
-4. Company/shop switcher in the top bar (Company + default warehouse), persisted.
+## 3. Performance — must beat the web Desk by a wide margin (P)
 
-### A2 App lifecycle and settings
-1. First run: sign-in screen with server URL + user + password; on success store the **session**
-   (sid cookie / API key pair) in Windows Credential Manager (`keyring` crate — justify in PR) and
-   never require `khitmee.env`. Next launches open straight into the app; expired session →
-   sign-in sheet over the current route, which is restored after login.
-   `khitmee.env` stays supported for automation/tests only.
-2. Restore last route, window size/position/maximized, sidebar collapsed state, theme.
-3. Single instance: a second launch focuses the existing window.
-4. Splash/connecting state at startup (brand mark + "Connecting to <server>…") instead of an empty
-   frame; offline → friendly retry screen.
-5. Settings page (route `Settings`): server, signed-in user + sign out, theme (light/dark/system),
-   default company/shop/warehouse, receipt printer + print format, language (en/my placeholder),
-   About (version, build, server version from `frappe.utils.change_log`).
+Measured on the same machine against the same 18086 site, same user, same flow, browser =
+Chromium/Edge (all renderer + GPU + browser processes of the profile summed), native =
+`khitmee-desktop.exe` process tree.
 
-### A3 Global app services
-1. Command palette `Ctrl+K`: navigate (sidebar entries, workspaces, doctypes, reports), actions
-   (New sale, New customer, Toggle theme, Sign out) and document search (`frappe.desk.search`),
-   keyboard-first, recent entries first.
-2. Toasts wired through the `ToastHost` primitive for every save/submit/cancel/delete/export and
-   for errors (with "Details").
-3. Notifications bell: `Notification Log` for the user (unread count badge, mark read, click →
-   document). Poll every 60 s in the background runtime.
-4. Connection/sync indicator in the top bar: spinner while requests are in flight, red dot +
-   "Reconnect" when the server is unreachable.
-5. Recent documents (last 20 opened) and pinned items, shown in the palette and on Today.
+| Metric | Native budget (absolute) | Native vs web (ratio) |
+| --- | --- | --- |
+| Cold start → shell painted | ≤ 400 ms | — |
+| Cold start → Home data visible | ≤ 1.5 s | ≤ 0.5× web `/app` load |
+| Route change → first paint (list/form/report from cache) | p95 ≤ 50 ms | ≤ 0.25× web |
+| Route change → data visible (network) | p95 ≤ server time + 30 ms | ≤ 0.5× web |
+| Private memory, idle on Home after 1 min | ≤ 90 MB | ≤ 0.25× web |
+| Private memory after the 20-route journey (§5) | ≤ 140 MB, no growth > 5 MB on a 2nd identical journey | ≤ 0.25× web |
+| CPU, idle 60 s | ≤ 0.2 % of one core avg (no animation timers when idle) | ≤ 0.2× web |
+| CPU time for the 20-route journey | — | ≤ 0.3× web |
+| Input latency (keypress → glyph painted) | p95 ≤ 16 ms | — |
 
-### A4 One product: counter inside the shell
-1. Counter screens (0–4) render inside `AppShell` like every other route; the sidebar can collapse
-   to the icon rail, and **Focus mode** (`F11`) hides chrome for the cashier.
-2. Same tokens/components as the rest (no separate green theme), same top bar.
-3. After a successful sale: toast "Sale ACC-SINV-… saved" with **Print**, **Open**, **New sale**;
-   the counter resets ready for the next scan.
-4. Remove the "Desk" toggle button (navigation is the sidebar now).
+Engineering levers the shards must use: render only on change (no 30 ms polling timers when idle —
+replace the async pump timer with `slint::invoke_from_event_loop`), virtualized list/report rows
+(`ListView` models, never materialize > visible + overscan rows), shared `reqwest` client with
+connection reuse and gzip, response caches keyed by route (stale-while-revalidate), DocType meta
+cache on disk, release profile `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, software
+renderer vs femtovg/skia chosen by measurement (record both).
 
-### A5 Connected flows and motion
-1. Every number card, chart bar, KPI and report link drills down to a filtered list/report/form.
-2. Every list/empty state offers the next action (e.g. "No unpaid invoices 🎉" / "New invoice").
-3. Route transitions: 120–150 ms fade/slide of the content area; skeletons while loading; button
-   press states; sidebar collapse animation.
-4. Window/taskbar identity: proper app icon, title `Khitmee — <page>`, remembers geometry.
+## 4. Shards
 
-## 4. Shards (run after/alongside polish Wave 2; same rules: commit+push every step)
 | Shard | Requirements | Owns |
 | --- | --- | --- |
-| **A1 today-ia** | A1 | new `ui/today.slint`, new `src/today/**`, sidebar entries in `ui/shell.slint` + `src/frappe_core/router.rs` (new `Route::Today`, `Route::ReportsHub`), role detection in `khitmee-erp` |
-| **A2 lifecycle** | A2 | new `src/app_state/**` (session store, window state, settings), `ui/settings.slint`, `main.rs` startup, splash |
-| **A3 services** | A3 | new `src/services/**` (toasts, notifications, recents, connectivity), command palette `ui/palette.slint`, top-bar indicators in `ui/shell.slint` |
-| **A4 counter-in-shell** | A4 | counter screens wiring into `AppShell` (after P10 merges) |
-| **A5 flows-motion** | A5 | drill-down wiring across screens + transitions (last, after A1–A4) |
+| **A1 nav-parity** | A1.1–A1.6 | `src/frappe_core/router.rs` (route grammar), history state snapshots, `__UserSettings` client in `khitmee-erp`, keyboard map |
+| **A1c counter-page** | A1.7 (after P10 merges) | counter screens wired as a Desk page inside `AppShell` |
+| **A2 lifecycle** | A2 | new `src/app_state/**` (session store, window state, single instance, settings page), `main.rs` startup, splash |
+| **A3 services** | A3 | new `src/services/**` (toasts, progress, notifications, connectivity), awesomebar parity |
+| **PF perf** | §3 | perf harness + optimizations (idle CPU, virtualization, caches, release profile) |
+| **V1 desktop-pack** | §5 | `tools/verify/packs/desktop/**`, `tools/verify/adapters/desktop*`, `desktop-frontend/tools/` oracle capture glue |
 
-Order: A1 and A2 first (independent), A3 next, A4 after P10, A5 last; P11 QA sweep runs after all.
+Order: V1 + PF harness first (they define "done"), then A1/A2/A3 in parallel, A1c after P10.
 
-## 5. Acceptance
-- Cold launch with no `khitmee.env` and a saved session opens on **Today** with live numbers for
-  Khit Me Distribution in < 2 s (shell paints < 500 ms, data streams in).
-- A cashier can sell, print, and start the next sale without touching the mouse or leaving the app
-  chrome; the owner can go Today → "Unpaid invoices" → invoice → payment in ≤ 3 clicks.
-- Closing and reopening the app returns to the same route, window size and theme.
-- Generic ERPNext modules are still reachable under "All modules".
+## 5. Verification — kernel pack `desktop` (ADR-0011 kernel, web Desk as oracle)
+
+A new pack `tools/verify/packs/desktop/` registers laws run by `python tools/verify` with the
+standard tiers (EDIT/PR/NIGHTLY). Worlds: `DesktopWorld` drives the native app through the
+existing Slint MCP/automation harness (`desktop-frontend/tools/capture_native_mcp.mjs`,
+`capture_native_states.py`); `WebDeskWorld` drives Chromium on the same site via Playwright
+(`capture_reference.mjs`, `differential_journey.mjs`). Both start from the same seeded bench
+(`khitmee-perf`, 18086, lease `khitmee-perf`).
+
+Laws (each fails closed and must prove non-vacuity with a synthetic-regression fixture):
+
+| Law id | Kind | Statement |
+| --- | --- | --- |
+| `desktop.route_roundtrip` | property | For generated routes, `parse(format(r)) == r` and native route ↔ web URL agree. |
+| `desktop.nav_differential` | differential | For a generated click/key sequence over the Desk graph (sidebar, breadcrumb, row, link, back/forward, Ctrl+B/S), web and native reach the same route, breadcrumb, title and selected item after every step. |
+| `desktop.visual_ssim` | differential | Per route × {1366×768, 1920×1080}: blurred mean **SSIM ≥ threshold** between web and native screenshots of the content region, threshold calibrated per route from the web-vs-web noise floor (two captures) minus a fixed margin; failing regions reported as heat-map boxes. Exact-pixel metrics still reported. |
+| `desktop.data_parity` | differential | Visible list/report/form values (after locale formatting) equal the web's rendered values for the same route and user settings. |
+| `desktop.user_settings_shared` | differential | Filters/sort set in native appear in web (and vice-versa) via `__UserSettings`. |
+| `desktop.a11y_tree` | property | Every interactive element has role + label; tab order covers all actions (existing control-identity comparison in `desktop-frontend/tools/verify.py`). |
+| `desktop.perf_budget` | metamorphic | §3 absolute budgets hold, and native/web ratios hold on the same journey; a second identical journey must not grow memory > 5 MB (leak check). |
+| `desktop.idle_quiet` | property | 60 s idle: no repaints, CPU ≤ budget, no network except the notification poll. |
+
+Kernel rules apply: frozen required-ID set per tier, coverage classes (every route kind, both
+themes, both sizes), counterexamples persisted as fixtures, replay command, no weakening of a law
+without the `allow-rule-edit` gate. Every confirmed defect → regression fixture + autoloop lesson
+(`record-lesson`) + static rule when mechanically detectable (e.g. "no `Timer` with
+`TimerMode::Repeated` outside `src/services/`", "no `\"$ \"` literal").
+
+## 6. Autoloop
+
+This work is meant to run as an enrolled `/autoloop` run (goal: "Native Desk parity with ERPNext
+web at ≤ 25 % of its memory/CPU, proven by the desktop verification pack"). The skill's hard opt-in
+guard requires the owner to start it with `/autoloop`; until then Claude uses only the lesson/rule
+mechanisms (as for the kernel build) and the shard gates are: `cargo test --locked`,
+`architecture_lint.py`, `python tools/verify run --tier edit --pack verify.packs.desktop` (check the exact pack argument form used for `erpnext` in CI), perf harness at PR tier.
+
+## 7. Acceptance
+- `python tools/verify run --tier pr --pack <desktop pack>` is green on the bench, non-vacuous, with SSIM laws
+  covering every route kind in both sizes and both themes.
+- §3 budgets and ratios hold and are recorded in the PR (native and web numbers side by side).
+- A user who knows ERPNext web can use the desktop without instruction: same routes, same clicks,
+  same shortcuts, same saved list settings, and it opens where they left off.
