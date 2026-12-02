@@ -1,0 +1,14 @@
+{
+  "name": "oracle_app_purchase_invoice_view_report",
+  "schema": 1,
+  "steps": [
+    {
+      "action": "open_route",
+      "route": "/desk/selling/purchase-invoice/view/report"
+    },
+    {
+      "assert": "route_is",
+      "route": "/app/selling/purchase-invoice/view/report"
+    }
+  ]
+}

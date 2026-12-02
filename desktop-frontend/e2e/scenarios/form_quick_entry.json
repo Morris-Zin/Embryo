@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "name": "form_quick_entry",
+  "steps": [
+    "open_route /app/customer",
+    "click_control Add Customer",
+    "control_shown New Customer",
+    "control_shown Customer Name",
+    "control_shown Customer Type",
+    "control_shown Edit Full Form",
+    "click_control Close Quick Entry",
+    {"assert": "control_shown", "value": "Edit Full Form", "present": false},
+    "open_route /app/item/{document}",
+    "route_is /app/item/{document}",
+    {
+      "action": "choose_link",
+      "field": "stock_uom",
+      "label": "Default Unit of Measure",
+      "target": "UOM",
+      "query": "{stock_uom}",
+      "choice": null
+    },
+    "click_control Create a new UOM",
+    "control_shown New UOM",
+    "control_shown UOM Name",
+    "click_control Close Quick Entry"
+  ]
+}

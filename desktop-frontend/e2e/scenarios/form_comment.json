@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "name": "form_comment",
+  "steps": [
+    "open_route /app/item/{document}",
+    "route_is /app/item/{document}",
+    "title_contains {document}",
+    {
+      "assert": "server_state",
+      "check": {
+        "kind": "comment",
+        "text": "{comment}"
+      },
+      "value": false
+    },
+    "add_comment {comment}",
+    {
+      "assert": "server_state",
+      "check": {
+        "kind": "comment",
+        "text": "{comment}"
+      },
+      "value": true
+    },
+    "click_action Delete comment",
+    {
+      "assert": "server_state",
+      "check": {
+        "kind": "comment",
+        "text": "{comment}"
+      },
+      "value": false
+    }
+  ]
+}
