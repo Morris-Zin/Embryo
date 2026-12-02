@@ -17,6 +17,11 @@ CHROME = tuple(INVENTORY["chrome"])
 BUTTONS = ("primary-button", "secondary-button", "ghost-button", "field-button")
 MULTILINE = ("small-text", "text", "text-editor", "code")
 PANELS = ("section-break", "column-break", "tab-break", "table-grid", "html")
+CHROME_FALLBACK_STATES = {
+    "sidebar-item": ("hover", "checked"),
+    "secondary-button": ("hover", "focus", "disabled"),
+    "breadcrumb": ("hover",),
+}
 ADJUSTMENTS = {
     "left": 2, "top": 2, "font-size": 1, "radius": 2,
     "right": 2, "bottom": 2, "letter-spacing": 0.4, "line-height": 0.2,
@@ -35,6 +40,7 @@ STYLE_TYPES = {
         "outer-width", "outer-height", "inner-width", "inner-height", "input-x", "input-y",
         "left", "top", "right", "bottom", "radius-tl", "radius-tr", "radius-br", "radius-bl",
         "stroke-width", "shadow-x", "shadow-y", "shadow-blur", "shadow-spread", "font-size", "letter-spacing",
+        "bottom-rule-width",
         "label-x", "label-y", "label-width", "label-height", "label-size", "label-gap", "icon-size", "icon-x", "icon-y",
     ), "length"),
     **dict.fromkeys(("fill", "stroke", "ink", "shadow", "label-color"), "color"),
@@ -84,6 +90,9 @@ def palette(spec: dict) -> dict:
         "muted": paint("--text-muted", "#a3a3a3" if dark else "#525252"),
         "border": paint("--border-color", "#414141" if dark else "#e5e5e5"),
         "control": paint("--control-bg", "#303030" if dark else "#f3f3f3"),
+        "control-hover": paint("--control-bg-on-gray", "#383838" if dark else "#ededed"),
+        "card": paint("--card-bg", "#171717" if dark else "#ffffff"),
+        "disabled-text": paint("--disabled-text-color", "#7a7a7a" if dark else "#7c7c7c"),
         "font": body.get("fontFamily", "Inter").split(",")[0].strip('\"\' '),
         "font-size": pixels(body.get("fontSize", "13px")),
     }
@@ -132,6 +141,13 @@ def style(sample: dict | None, tokens: dict, name: str, required: bool = False) 
     label_style = label or box
     top, right, bottom, left = box["padding"]
     border_width, _, border_color = max(box["border"], key=lambda side: side[0])
+    bottom_rule = name in ("page-head", "list-row", "list-header") and [
+        side[0] > 0 for side in box["border"]
+    ] == [False, False, True, False]
+    if bottom_rule:
+        top_border, right_border, bottom_border, left_border = (side[0] for side in box["border"])
+    else:
+        top_border = right_border = bottom_border = left_border = border_width
     radii = [min(corner) for corner in box["radius"]]
     shadow_color, shadow_x, shadow_y, shadow_blur, shadow_spread = shadow(box["shadow"])
     label_x, label_y = sample.get("labelOffset") or (label["rect"][:2] if label else [0, 0])
@@ -148,10 +164,11 @@ def style(sample: dict | None, tokens: dict, name: str, required: bool = False) 
         "outer-width": outer["rect"][2], "outer-height": outer["rect"][3],
         "inner-width": inner_width, "inner-height": inner_height,
         "input-x": input_x, "input-y": input_y,
-        "left": left + border_width, "right": right + border_width,
-        "top": top + border_width, "bottom": bottom + border_width,
+        "left": left + left_border, "right": right + right_border,
+        "top": top + top_border, "bottom": bottom + bottom_border,
         "radius-tl": radii[0], "radius-tr": radii[1], "radius-br": radii[2], "radius-bl": radii[3],
-        "stroke-width": border_width, "opacity": box["opacity"],
+        "stroke-width": 0 if bottom_rule else border_width, "opacity": box["opacity"],
+        "bottom-rule-width": border_width if bottom_rule else 0,
         "fill": box["background"], "stroke": border_color, "ink": box["foreground"],
         "shadow": shadow_color, "shadow-x": shadow_x, "shadow-y": shadow_y, "shadow-blur": shadow_blur,
         "shadow-spread": shadow_spread,
@@ -175,6 +192,36 @@ def adjustment_types() -> dict:
     return {key: ADJUSTMENT_TYPES.get(key, "length") for key in ADJUSTMENTS}
 
 
+def chrome_state(value: dict, name: str, state: str, tokens: dict, measured: bool) -> dict:
+    if name == "sidebar-item":
+        # The available crop shows an emphasized item. Only apply its fill to
+        # a selected item so the other entries can share it as their template.
+        if state == "default":
+            return {**value, "fill": "#00000000"}
+        if state == "hover" and not measured:
+            return {**value, "fill": tokens["control"]}
+    if name == "list-row" and state == "hover" and value["fill"] == "#00000000":
+        return {**value, "fill": tokens["control"]}
+    if measured:
+        return value
+    if name == "secondary-button":
+        fill = tokens["control-hover"] if state == "hover" else tokens["control"]
+        return {**value, "fill": fill, "stroke": tokens["muted"], "ink": (
+            tokens["disabled-text"] if state == "disabled" else tokens["foreground"]
+        ), "stroke-width": 1 if state == "focus" else 0, "outer-height": 28, "inner-height": 28,
+            **dict.fromkeys(("radius-tl", "radius-tr", "radius-br", "radius-bl"), 8)}
+    if name in ("dropdown-menu", "alert-toast"):
+        return {**value, "fill": tokens["card"], "stroke": tokens["border"], "stroke-width": 1,
+            **dict.fromkeys(("radius-tl", "radius-tr", "radius-br", "radius-bl"), 8)}
+    if name == "indicator-pill":
+        return {**value, "fill": tokens["control"],
+            **dict.fromkeys(("radius-tl", "radius-tr", "radius-br", "radius-bl"), 999)}
+    if name == "breadcrumb":
+        return {**value, **dict.fromkeys(("left", "right", "top", "bottom"), 0),
+            "ink": tokens["muted"] if state == "hover" else tokens["foreground"]}
+    return value
+
+
 def theme_values(spec: dict, tuning: dict) -> str:
     theme = spec["theme"]
     tokens = palette(spec)
@@ -189,13 +236,18 @@ def theme_values(spec: dict, tuning: dict) -> str:
         def required(state: str, sample: dict | None) -> bool:
             return sample_weight(sample) >= 600 or (state == "disabled" and inherent_required)
 
-        default = style(samples.get("default"), tokens, name, required("default", samples.get("default")))
+        base_sample = samples.get("default")
+        base = style(base_sample, tokens, name, required("default", base_sample))
+        default = chrome_state(base, name, "default", tokens, base_sample is not None)
         sections.append(f'        if (kind == "{name}") {{')
-        for state in STATES:
-            if state != "default" and state in samples:
-                value = style(samples[state], tokens, name, required(state, samples[state]))
-                if value != default:
-                    sections.append(f'            if (state == "{state}") {{ return {value_of(value, STYLE_TYPES)}; }}')
+        for state in STATES[1:]:
+            if state not in samples and state not in CHROME_FALLBACK_STATES.get(name, ()):
+                continue
+            sample = samples.get(state)
+            raw = style(sample, tokens, name, required(state, sample)) if sample else base
+            value = chrome_state(raw, name, state, tokens, sample is not None)
+            if value != default:
+                sections.append(f'            if (state == "{state}") {{ return {value_of(value, STYLE_TYPES)}; }}')
         sections.extend([f"            return {value_of(default, STYLE_TYPES)};", "        }"])
     parts.append(f"    pure function {theme}-style(kind: string, state: string) -> DeskStyle {{")
     parts.extend(sections)
@@ -253,6 +305,10 @@ def source_for(name: str, template: str) -> str:
         return ""
     parent = "DeskButton" if name in BUTTONS else "DeskSurface" if template == "chrome" else "DeskField"
     settings = [f'kind: "{name}";']
+    if name == "breadcrumb":
+        settings.append("fit-content: true;")
+    if name == "primary-button":
+        settings.append('leading-icon: @image-url("../icons/plus.svg");')
     if name in MULTILINE:
         settings.append("multiline: true;")
     if name in ("int", "float", "currency", "percent"):
