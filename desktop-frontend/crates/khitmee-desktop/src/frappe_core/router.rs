@@ -612,6 +612,7 @@ impl Route {
             Self::Form { name, doctype } if name.is_empty() => doctype.clone(),
             Self::Form { name, .. } => name.clone(),
             Self::Report { name } => format!("Reports / {name}"),
+            Self::Dashboard { doctype } => format!("{doctype} / Dashboard"),
             Self::Kanban { board, .. } if !board.is_empty() => board.clone(),
             Self::Print { name, .. } if !name.is_empty() => format!("{name} / Print"),
             Self::Print { .. } => "Print".into(),
@@ -1122,6 +1123,12 @@ mod tests {
             route.breadcrumb(),
             "SINV-0001 / Print"
         );
+    }
+
+    #[test]
+    fn dashboard_breadcrumb_keeps_the_doctype_as_a_separate_crumb() {
+        let route = Route::Dashboard { doctype: "Stock Ledger Entry".into() };
+        assert_eq!(route.breadcrumb(), "Stock Ledger Entry / Dashboard");
     }
 
     #[test]
