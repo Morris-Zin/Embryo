@@ -269,7 +269,6 @@ async function keyboardScenario(page) {
 }
 
 async function linesScenario(page, lineCount, itemOffset) {
-  await clearLines(page);
   const scanLatencies = [];
   const started = performance.now();
   let rows = 0;
@@ -314,7 +313,6 @@ async function customerScenario(page) {
 }
 
 async function sustainedScenario(page, cdp, cycles, lineCount, catalogItems) {
-  await clearLines(page);
   const heapAtStart = (await performanceMetrics(cdp)).JSHeapUsedSize;
   const series = [];
   for (let cycle = 0; cycle < cycles; cycle += 1) {
@@ -511,7 +509,11 @@ async function main() {
       complete: false,
       results,
     };
-    const writeOutput = () => fs.writeFileSync(outputFile, `${JSON.stringify(output, null, 2)}\n`);
+    const writeOutput = () => {
+      const temporary = `${outputFile}.tmp`;
+      fs.writeFileSync(temporary, `${JSON.stringify(output, null, 2)}\n`);
+      fs.renameSync(temporary, outputFile);
+    };
 
     for (const profile of profiles) {
       for (let iteration = 1; iteration <= repeat; iteration += 1) {
@@ -556,6 +558,7 @@ async function main() {
           if (scenarios.includes("lines")) {
             let itemOffset = 0;
             for (const count of lineCounts) {
+              await clearLines(harness.page);
               await measure(`lines-${count}`, count >= 200, () => linesScenario(harness.page, count, itemOffset));
               itemOffset += count;
             }
@@ -564,6 +567,8 @@ async function main() {
             await measure("memory", false, () => memoryScenario(harness.page, harness.cdp, outputDir, values.label + iterationSuffix, profile));
           }
           if (scenarios.includes("sustained")) {
+            // Clear the previous basket before the scenario collects its baseline heap.
+            await clearLines(harness.page);
             await measure("sustained", true, () => sustainedScenario(harness.page, harness.cdp, sustainedCycles, lineCounts[0], catalogItems));
           }
         } finally {

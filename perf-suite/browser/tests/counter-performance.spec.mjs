@@ -83,11 +83,15 @@ test.describe("cashier counter performance regressions", () => {
     const barcode = ean13ForIndex(0);
     const input = page.locator("#item-search");
 
-    await input.pressSequentially(barcode, { delay: 3 });
-    await page.keyboard.press("Enter");
+    // Deliver the scan and Enter in one browser task to keep runner stalls out of this cache test.
+    const scan = () => input.evaluate((element, code) => {
+      element.value = code;
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+      element.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    }, barcode);
+    await scan();
     await expect(page.locator("#lines-body tr")).toHaveCount(1);
-    await input.pressSequentially(barcode, { delay: 3 });
-    await page.keyboard.press("Enter");
+    await scan();
 
     await expect(page.locator("#lines-body tr")).toHaveCount(1);
     await expect(page.locator('#lines-body tr[data-index="0"] input[data-action="qty"]')).toHaveValue("2");
