@@ -3,12 +3,15 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+from itertools import takewhile
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+from textwrap import dedent
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -351,6 +354,70 @@ class AddedTest(unittest.TestCase):
         self.assertIn("uncommitted or untracked changes", checked.stderr)
         self.assertEqual(load_run(repo, RUN)["shards"]["a"]["status"], "in_progress")
         self.assertEqual(_git(repo, "status", "--porcelain", "--", "src/a.py"), "M src/a.py")
+
+    @unittest.skipUnless(shutil.which("bash") and sys.platform == "linux", "requires the CI shell")
+    def test_ci_workflow_only_attests_an_unchanged_checked_checkout(self):
+        workflow = (REPO_ROOT / ".github/workflows/autoloop-gate.yml").read_text(encoding="utf-8")
+        fast_check = r"""import os
+from pathlib import Path
+import subprocess
+
+(Path(os.environ["RUNNER_TEMP"]) / "check-output.txt").write_text("completed\n")
+mode = os.environ["FIXTURE_WORKTREE_MODE"]
+if mode == "dirty":
+    Path("src/a.py").write_text("def a():\n    return 0\n")
+elif mode == "moved":
+    subprocess.run(["git", "switch", "--detach", "HEAD^"], check=True)
+"""
+        steps = (
+            ("candidate", "Run candidate fast-check (isolated VM)"),
+            ("shard", "Verify committed tree hash and execute frozen shard checks"),
+        )
+        for job, step_name in steps:
+            block = workflow.split(f"      - name: {step_name}\n", 1)[1].split("        run: |\n", 1)[1]
+            script = dedent("\n".join(takewhile(
+                lambda line: not line.strip() or line.startswith("          "), block.splitlines(),
+            )))
+            for mode in ("clean", "dirty", "moved"):
+                with self.subTest(job=job, mode=mode):
+                    parent = self.root / f"workflow-{job}-{mode}"
+                    parent.mkdir()
+                    repo = _create_temp_repo(parent).rename(parent / "candidate-repo")
+                    _write_lf(repo / "tools/khitmee_dev.py", fast_check)
+                    _git(repo, "add", "tools/khitmee_dev.py")
+                    _git(repo, "commit", "-m", "add a synthetic fast-check")
+                    head = _git(repo, "rev-parse", "HEAD")
+                    scratch = parent / "scratch"
+                    scratch.mkdir()
+                    env = {**os.environ, "HEAD_SHA": head, "RUNNER_TEMP": str(scratch), "FIXTURE_WORKTREE_MODE": mode}
+                    if job == "shard":
+                        shutil.copytree(TOOLS_DIR / "autoloop", parent / "trusted-tools/tools/autoloop",
+                                        ignore=shutil.ignore_patterns("__pycache__"))
+                        manifest = canonical_json_bytes([{
+                            "shard_id": "a", "checks": ["python -B tools/khitmee_dev.py fast-check"],
+                        }])
+                        env.update(
+                            RUN_ID=RUN, SHARD_ID="a", SHARD_KEY="a", TREE_HASH_ALGORITHM="legacy",
+                            SHARD_CHECKS_B64=base64.b64encode(manifest).decode(),
+                            EXPECTED_SHARD_CHECKS_SHA256=hashlib.sha256(manifest).hexdigest(),
+                            CODE_TREE_SHA256=compute_code_tree_sha256(repo, head, run_id=RUN),
+                        )
+                    result = subprocess.run(
+                        ["bash", "-c", script], cwd=parent if job == "shard" else repo,
+                        env=env, capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual((scratch / "check-output.txt").read_text(), "completed\n")
+                    self.assertEqual(result.returncode, 0 if mode == "clean" else 3, result.stderr)
+                    if mode != "clean":
+                        self.assertIn("uncommitted or untracked changes" if mode == "dirty" else "checkout HEAD",
+                                      result.stderr)
+                    if job == "shard":
+                        attestation = scratch / "autoloop-shard-att/shard-a.json"
+                        self.assertEqual(attestation.is_file(), mode == "clean")
+                        if mode == "clean":
+                            self.assertEqual(json.loads(attestation.read_text()), {
+                                "shard_id": "a", "code_tree_sha256": env["CODE_TREE_SHA256"],
+                            })
 
     def signed_fixture(self, repo, base):
         run = load_run(repo, RUN)
