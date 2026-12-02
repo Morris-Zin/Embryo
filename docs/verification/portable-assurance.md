@@ -53,6 +53,8 @@ The driver exposes `check(worktree, timings)`. Make check failures raise an exce
 
 Use `autoloop --repo /path/to/target` with the normal `init`, `complete-grill`, `lock`, `start-shard`, and `check` commands. Declare the change paths and explicit shard checks in the run contract. Ignore local runtime directories `.autoloop/trusted-contracts/` and `.autoloop/tmp/`. A local check runs the driver's code against the selected worktree. A policy digest or a passing local check describes that run and its evidence. Apply the target repository's own review, isolation, and merge gates for hosted execution.
 
+The optional GitHub template defines read-only authorization jobs and separate candidate execution jobs for public, same-repository PRs. Deploy it from trusted policy and give it a hash-pinned wheel lock. Local adoption works with Git repositories at other hosts and with private repositories. [GitHub deployment instructions](../../tools/autoloop/portable/github/README.md)
+
 ## Keep a failure reproducible across runs
 
 Use `record-lesson` to capture the failure and its source run. `consolidate-lessons --plan` proposes related records for review. `consolidate-lessons --apply` preserves the evidence from each source. Attach a property or differential guard to a committed canary.

@@ -39,4 +39,3 @@ def doctor(_worktree, probe, *, windows) -> dict[str, Any]:
             "fix": "wsl.exe -d KhitmeeERPNext -u root -- service docker start",
         }
     return {"ok": all(c["ok"] for c in checks.values()), "checks": checks}
-
