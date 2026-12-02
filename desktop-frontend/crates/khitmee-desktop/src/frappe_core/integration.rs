@@ -2659,6 +2659,8 @@ pub fn bind_full_desk_callbacks(
             let mut desk_ref = desk.borrow_mut();
             desk_ref.report.clear_filters();
             apply_report_filters(&app, desk_ref.report.project_filters());
+            app.set_report_error_message("".into());
+            app.set_report_status_message(desk_ref.report.state().status_message.as_deref().unwrap_or_default().into());
         }
     });
     app.on_report_filter_edited({
