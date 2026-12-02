@@ -5,7 +5,7 @@ use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
 use khitmee_catalog::{CatalogIndex, CatalogItem};
 use khitmee_erp::sysdefaults::SysDefaults;
 use khitmee_erp::{ErpClient, SaleItem};
-use slint::{ModelRc, SharedString, VecModel};
+use slint::{Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::env;
@@ -223,6 +223,7 @@ fn main() -> Result<(), slint::PlatformError> {
         frappe_active_doctype: 0,
         frappe_metadata: HashMap::new(),
         frappe_boot: None,
+        frappe_active_workspace: String::new(),
         frappe_icon_sprites: HashMap::new(),
         frappe_icon_cache: HashMap::new(),
         frappe_currency_symbols: HashMap::new(),
@@ -239,6 +240,7 @@ fn main() -> Result<(), slint::PlatformError> {
         frappe_list_fields: Vec::new(),
         frappe_tree_expanded: Vec::new(),
         frappe_limit: 20,
+        frappe_page_size: 20,
     }));
     if let Ok(active) = env::var("KHITMEE_FRAPPE_DOCTYPE") {
         let mut state_ref = state.borrow_mut();
@@ -1167,7 +1169,20 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
-            state.frappe_limit += 20;
+            state.frappe_limit += state.frappe_page_size.max(20);
+            refresh_frappe_list(&app, &mut state);
+        }
+    });
+
+    app.on_frappe_page_size_selected({
+        let app = app.as_weak();
+        let state = state.clone();
+        move |size| {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            let size = size.max(20) as usize;
+            state.frappe_page_size = size;
+            state.frappe_limit = size;
             refresh_frappe_list(&app, &mut state);
         }
     });
@@ -1194,6 +1209,34 @@ fn main() -> Result<(), slint::PlatformError> {
                 state.frappe_tree_expanded.remove(position);
             } else {
                 state.frappe_tree_expanded.push(value.to_string());
+            }
+            refresh_frappe_list(&app, &mut state);
+        }
+    });
+
+    app.on_frappe_tree_expand_collapse({
+        let app = app.as_weak();
+        let state = state.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            let model = app.get_frappe_tree_nodes();
+            let mut visible_expandable = Vec::new();
+            let mut any_collapsed = false;
+            for index in 0..model.row_count() {
+                if let Some(node) = model.row_data(index) {
+                    if node.expandable && !node.is_root {
+                        visible_expandable.push(node.value.to_string());
+                        if !node.expanded {
+                            any_collapsed = true;
+                        }
+                    }
+                }
+            }
+            if any_collapsed {
+                state.frappe_tree_expanded = visible_expandable;
+            } else {
+                state.frappe_tree_expanded.clear();
             }
             refresh_frappe_list(&app, &mut state);
         }

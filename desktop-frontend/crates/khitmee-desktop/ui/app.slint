@@ -1446,6 +1446,7 @@ export component AppWindow inherits Window {
     in-out property <int> active-search-index: 0;
     in-out property <string> print-format: "voucher";
     in property <string> frappe-module-title: "";
+    in property <string> frappe-active-workspace: "";
     in property <string> frappe-doctype-title: "";
     in property <string> frappe-add-label: "";
     in property <string> frappe-count-text: "";
@@ -1506,7 +1507,16 @@ export component AppWindow inherits Window {
     in property <bool> frappe-show-load-more: false;
     in property <bool> frappe-show-add: true;
     in property <int> frappe-active-filter-count: 0;
-    in property <length> frappe-table-top: 102px;
+    in property <length> frappe-table-top: 100px;
+    in property <string> frappe-sort-label: "Created On";
+    in property <bool> frappe-sort-ascending: false;
+    in property <int> frappe-page-size: 20;
+    in property <bool> frappe-list-loading: false;
+    in property <string> frappe-list-error-message: "";
+    in property <string> frappe-list-empty-title: "No records yet";
+    in property <string> frappe-list-empty-description: "Create the first document to see it here.";
+    in property <bool> frappe-tree-loading: false;
+    in property <string> frappe-tree-error-message: "";
 
     // Shard 1: Login, Desk Workspace, Awesomebar
     in-out property <string> login-server-url: "http://127.0.0.1:18086";
@@ -1658,7 +1668,9 @@ export component AppWindow inherits Window {
     callback frappe-open-row(string);
     callback frappe-tree-toggle(string);
     callback frappe-tree-open(string);
+    callback frappe-tree-expand-collapse();
     callback frappe-load-more();
+    callback frappe-page-size-selected(int);
     callback frappe-back-to-list();
     callback frappe-tab-selected(int);
     callback frappe-field-edited(string, string);
@@ -1850,9 +1862,9 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 5: FrappeListView {
-        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 281px;
+        x: root.shell-sidebar-collapsed ? 0px : 260px;
         y: 48px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 281px;
+        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px);
         height: parent.height - 48px;
         clip: true;
         embedded: true;
@@ -1871,6 +1883,14 @@ export component AppWindow inherits Window {
         show-add: root.frappe-show-add;
         active-filter-count: root.frappe-active-filter-count;
         table-top: root.frappe-table-top;
+        active-view: root.frappe-active-view;
+        sort-label: root.frappe-sort-label;
+        sort-ascending: root.frappe-sort-ascending;
+        page-size: root.frappe-page-size;
+        loading: root.frappe-list-loading;
+        error-message: root.frappe-list-error-message;
+        empty-title: root.frappe-list-empty-title;
+        empty-description: root.frappe-list-empty-description;
         nav-selected(index) => { root.frappe-nav-selected(index); }
         filter-edited(text) => { root.frappe-filter-edited(text); }
         filter-field-edited(key, text) => { root.frappe-filter-field-edited(key, text); }
@@ -1879,12 +1899,14 @@ export component AppWindow inherits Window {
         load-more => { root.frappe-load-more(); }
         add-clicked => { root.frappe-add-clicked(); }
         refresh-clicked => { root.frappe-refresh-clicked(); }
+        view-selected(view) => { root.frappe-view-selected(view); }
+        page-size-selected(size) => { root.frappe-page-size-selected(size); }
     }
 
     if current-screen == 7: FrappeTreeView {
-        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 281px;
+        x: root.shell-sidebar-collapsed ? 0px : 260px;
         y: 48px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 281px;
+        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px);
         height: parent.height - 48px;
         clip: true;
         embedded: true;
@@ -1895,9 +1917,12 @@ export component AppWindow inherits Window {
         nav-items: root.frappe-nav-items;
         dock-items: root.frappe-dock-items;
         nodes: root.frappe-tree-nodes;
+        loading: root.frappe-tree-loading;
+        error-message: root.frappe-tree-error-message;
         nav-selected(index) => { root.frappe-nav-selected(index); }
         toggle-node(value) => { root.frappe-tree-toggle(value); }
         open-node(value) => { root.frappe-tree-open(value); }
+        expand-collapse-clicked => { root.frappe-tree-expand-collapse(); }
         add-clicked => { root.frappe-add-clicked(); }
         refresh-clicked => { root.frappe-refresh-clicked(); }
     }
@@ -2229,16 +2254,6 @@ export component AppWindow inherits Window {
             horizontal-alignment: center;
             vertical-alignment: center;
         }
-    }
-
-    // Floating View Switcher Bar on Frappe List screen
-    if current-screen == 5: FrappeViewSwitcherBar {
-        x: parent.width - self.width - 16px;
-        y: 8px;
-        active-view: root.frappe-active-view;
-        show-print-button: false;
-        view-selected(v) => { root.frappe-view-selected(v); }
-        print-clicked => { root.frappe-open-print-preview(); }
     }
 
     // Shard 3 Collaboration Panel Overlay

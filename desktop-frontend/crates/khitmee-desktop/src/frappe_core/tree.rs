@@ -141,6 +141,8 @@ pub(crate) fn refresh_frappe_tree(
     meta: &serde_json::Value,
     doctype: &str,
 ) {
+    app.set_frappe_tree_loading(true);
+    app.set_frappe_tree_error_message("".into());
     let js = meta.get("__tree_js").and_then(|value| value.as_str()).unwrap_or_default();
     let title = frappe_js_string_setting(js, "title").unwrap_or_else(|| format!("{doctype} Tree"));
     let method = frappe_js_string_setting(js, "get_tree_nodes")
@@ -185,5 +187,7 @@ pub(crate) fn refresh_frappe_tree(
     app.set_frappe_tree_title(title.into());
     app.set_frappe_tree_company(company.into());
     app.set_frappe_tree_nodes(slint_model(nodes));
+    app.set_frappe_tree_loading(false);
+    app.set_frappe_tree_error_message("".into());
 }
 

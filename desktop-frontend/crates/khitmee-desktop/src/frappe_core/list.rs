@@ -5,7 +5,7 @@ use crate::*;
 use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
 use khitmee_catalog::{CatalogIndex, CatalogItem};
 use khitmee_erp::{ErpClient, SaleItem};
-use slint::{ModelRc, SharedString, VecModel};
+use slint::{Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::env;
@@ -936,18 +936,167 @@ pub(crate) fn prepare_frappe_browser(app: &AppWindow, state: &mut PilotState) ->
     if frappe_state_is_tree(state) { 7 } else { 5 }
 }
 
+pub(crate) fn frappe_currency_code_for_field(
+    defaults: &crate::SysDefaults,
+    document: &serde_json::Value,
+    meta: &serde_json::Value,
+    fieldname: &str,
+) -> String {
+    let default_currency = if defaults.default_currency.trim().is_empty() {
+        defaults.currency_symbol.clone()
+    } else {
+        defaults.default_currency.clone()
+    };
+    let Some(field) = meta
+        .get("fields")
+        .and_then(|fields| fields.as_array())
+        .and_then(|fields| {
+            fields
+                .iter()
+                .find(|field| field.get("fieldname").and_then(|value| value.as_str()) == Some(fieldname))
+        })
+    else {
+        return default_currency;
+    };
+    let options = field.get("options").and_then(|value| value.as_str()).unwrap_or_default();
+    if !options.is_empty() {
+        if let Some(currency) = document.get(options).and_then(|value| value.as_str()) {
+            if !currency.trim().is_empty() {
+                return currency.to_owned();
+            }
+        }
+        if options.chars().count() == 3 && options.chars().all(|character| character.is_ascii_uppercase()) {
+            return options.to_owned();
+        }
+    }
+    default_currency
+}
+
+fn frappe_list_numeric_value(value: Option<&serde_json::Value>) -> Option<f64> {
+    value.and_then(|entry| entry.as_f64()).or_else(|| {
+        value
+            .and_then(|entry| entry.as_str())
+            .and_then(|text| text.trim().replace(',', "").parse::<f64>().ok())
+    })
+}
+
+pub(crate) fn frappe_list_scalar_text_with_type(
+    value: Option<&serde_json::Value>,
+    fieldtype: &str,
+    precision: usize,
+    currency_code: &str,
+    defaults: &crate::SysDefaults,
+) -> String {
+    if matches!(fieldtype, "Currency" | "Float" | "Int" | "Percent" | "Duration") {
+        if let Some(number) = frappe_list_numeric_value(value) {
+            return match fieldtype {
+                "Currency" => crate::format::format_currency(
+                    number,
+                    if currency_code.trim().is_empty() { None } else { Some(currency_code) },
+                    defaults,
+                ),
+                "Percent" => format!("{}%", crate::format::format_number(number, precision, defaults)),
+                "Int" => crate::format::format_number(number.round(), 0, defaults),
+                "Duration" => crate::format::format_number(number, precision, defaults),
+                _ => crate::format::format_number(number, precision, defaults),
+            };
+        }
+    }
+    let text = frappe_scalar_text(value, false);
+    match fieldtype {
+        "Date" if !text.is_empty() => crate::format::format_date(&text, defaults),
+        "Datetime" if text.len() >= 10 => {
+            let date = crate::format::format_date(&text[..10], defaults);
+            if text.len() >= 16 { format!("{} {}", date, &text[11..16]) } else { date }
+        }
+        _ => text,
+    }
+}
+
+
+fn frappe_field_label(meta: &serde_json::Value, fieldname: &str) -> String {
+    match fieldname {
+        "creation" => return "Created On".to_owned(),
+        "modified" => return "Last Updated On".to_owned(),
+        "name" => return "ID".to_owned(),
+        _ => {}
+    }
+    if let Some(label) = frappe_fields(meta)
+        .iter()
+        .find(|field| field.get("fieldname").and_then(|value| value.as_str()) == Some(fieldname))
+        .and_then(|field| field.get("label").and_then(|value| value.as_str()))
+        .filter(|label| !label.trim().is_empty())
+    {
+        return label.to_owned();
+    }
+    fieldname
+        .split('_')
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut characters = part.chars();
+            match characters.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + characters.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+
+
+fn frappe_list_indicator_theme(text: &str) -> &'static str {
+    if ["Overdue", "Return", "Credit Note Issued", "Failed"].iter().any(|word| text.contains(word)) {
+        return "red";
+    }
+    if ["Unpaid", "Partially Paid", "Pending", "Review"].iter().any(|word| text.contains(word)) {
+        return "amber";
+    }
+    if ["Paid", "Completed", "Approved", "Active"].iter().any(|word| text.contains(word)) {
+        return "green";
+    }
+    frappe_indicator_theme(text)
+}
+
+pub(crate) fn sync_workspace_sidebar_active(app: &AppWindow, module: &str) {
+    if module.trim().is_empty() {
+        return;
+    }
+    let model = app.get_workspace_sidebar_items();
+    let mut items = Vec::new();
+    for index in 0..model.row_count() {
+        if let Some(mut item) = model.row_data(index) {
+            item.active = item.module.as_str().eq_ignore_ascii_case(module)
+                || item.label.as_str().eq_ignore_ascii_case(module)
+                || item.name.as_str().eq_ignore_ascii_case(module);
+            items.push(item);
+        }
+    }
+    if items.iter().any(|item| item.active) {
+        app.set_workspace_sidebar_items(slint_model(items));
+    }
+}
+
 pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     let doctype = active_frappe_doctype(state).to_owned();
+    app.set_frappe_list_loading(true);
+    app.set_frappe_list_error_message("".into());
     let Some(client) = live_erp_client(state) else {
         app.set_status_text("ERP login failed while loading original Frappe metadata".into());
+        app.set_frappe_list_loading(false);
+        app.set_frappe_list_error_message("ERP login failed while loading list data.".into());
         return;
     };
     let Some(metadata_payload) = frappe_metadata_for(state, &client, &doctype) else {
         app.set_status_text(format!("Could not load DocType metadata for {doctype}").into());
+        app.set_frappe_list_loading(false);
+        app.set_frappe_list_error_message(format!("Could not load DocType metadata for {doctype}.").into());
         return;
     };
     let Some(meta) = frappe_root_meta(&metadata_payload, &doctype) else {
         app.set_status_text(format!("DocType metadata for {doctype} is incomplete").into());
+        app.set_frappe_list_loading(false);
+        app.set_frappe_list_error_message(format!("DocType metadata for {doctype} is incomplete.").into());
         return;
     };
     if frappe_meta_is_tree_view(&metadata_payload, &meta) {
@@ -957,6 +1106,10 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
             .unwrap_or("Desk");
         let boot = frappe_boot_for(state, &client);
         let module = frappe_shell_for_doctype(boot.as_ref(), &doctype, metadata_module);
+        let workspace = frappe_workspace_for_doctype(boot.as_ref(), &module, &doctype);
+        state.frappe_active_workspace = workspace.clone();
+        app.set_frappe_active_workspace(workspace.clone().into());
+        sync_workspace_sidebar_active(app, &workspace);
         app.set_frappe_module_title(frappe_sidebar_title(boot.as_ref(), &module).into());
         app.set_frappe_doctype_title(doctype.clone().into());
         app.set_frappe_add_label(format!("Add {doctype}").into());
@@ -1146,6 +1299,8 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         Ok(payload) => payload,
         Err(error) => {
             app.set_status_text(format!("Original Frappe list query failed: {error}").into());
+            app.set_frappe_list_loading(false);
+            app.set_frappe_list_error_message(format!("List query failed: {error}").into());
             return;
         }
     };
@@ -1334,8 +1489,8 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                 } else {
                     {
                         let (typed_fieldtype, precision) = frappe_field_type_and_precision(&meta, fieldname);
-                        let currency_symbol = if typed_fieldtype == "Currency" {
-                            frappe_currency_symbol_for_field(state, &client, boot.as_ref(), &row_document, &meta, fieldname)
+                        let currency_code = if typed_fieldtype == "Currency" {
+                            frappe_currency_code_for_field(&state.sysdefaults, &row_document, &meta, fieldname)
                         } else {
                             String::new()
                         };
@@ -1351,10 +1506,10 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                             if let Some(title) = link_titles.get(&(fieldname.clone(), raw.to_owned())) {
                                 title.clone().into()
                             } else {
-                                frappe_scalar_text_with_type(value, &typed_fieldtype, precision, &currency_symbol).into()
+                                frappe_list_scalar_text_with_type(value, &typed_fieldtype, precision, &currency_code, &state.sysdefaults).into()
                             }
                         } else {
-                            frappe_scalar_text_with_type(value, &typed_fieldtype, precision, &currency_symbol).into()
+                            frappe_list_scalar_text_with_type(value, &typed_fieldtype, precision, &currency_code, &state.sysdefaults).into()
                         }
                     }
                 },
@@ -1368,7 +1523,7 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
             if cell_fieldtype == "Select" && !cell.text.trim().is_empty() {
                 cell.pill = true;
             }
-            cell.pill_theme = frappe_indicator_theme(cell.text.as_str()).into();
+            cell.pill_theme = frappe_list_indicator_theme(cell.text.as_str()).into();
             cells.push(cell);
         }
     }
@@ -1377,6 +1532,10 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         .and_then(|value| value.as_str())
         .unwrap_or("Desk");
     let module = frappe_shell_for_doctype(boot.as_ref(), &doctype, metadata_module);
+    let workspace = frappe_workspace_for_doctype(boot.as_ref(), &module, &doctype);
+    state.frappe_active_workspace = workspace.clone();
+    app.set_frappe_active_workspace(workspace.clone().into());
+    sync_workspace_sidebar_active(app, &workspace);
     app.set_frappe_module_title(frappe_sidebar_title(boot.as_ref(), &module).into());
     app.set_frappe_doctype_title(doctype.clone().into());
     app.set_frappe_add_label(format!("Add {doctype}").into());
@@ -1440,7 +1599,7 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
         state.frappe_filter_signature = filter_signature;
         app.set_frappe_filter_fields(slint_model(filter_fields));
     }
-    app.set_frappe_table_top(filter_bottom + 13.0);
+    app.set_frappe_table_top(100.0);
     let sidebar_items = {
         let app_name = frappe_app_for_shell(boot.as_ref(), &module);
         frappe_sidebar_nav_items(boot.as_ref(), &module, &doctype, |icon_name| {
@@ -1493,6 +1652,73 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     app.set_frappe_list_rows(slint_model(rows));
     app.set_frappe_list_cells(slint_model(cells));
     app.set_frappe_filter_text(state.frappe_filter.clone().into());
+    let sort_label = if state.frappe_sort_field.is_empty() {
+        meta.get("sort_field")
+            .and_then(|value| value.as_str())
+            .unwrap_or("creation")
+    } else {
+        state.frappe_sort_field.as_str()
+    };
+    app.set_frappe_sort_label(frappe_field_label(&meta, sort_label).into());
+    app.set_frappe_sort_ascending(state.frappe_sort_ascending);
+    app.set_frappe_page_size(state.frappe_page_size as i32);
+    app.set_frappe_list_loading(false);
+    app.set_frappe_list_error_message("".into());
+    app.set_frappe_list_empty_title(format!("No {doctype} yet").into());
+    app.set_frappe_list_empty_description(format!("Create the first {doctype} document to see it here.").into());
 }
 
 
+
+
+#[cfg(test)]
+mod list_format_tests {
+    use super::*;
+
+    fn meta() -> serde_json::Value {
+        serde_json::json!({
+            "fields": [
+                {"fieldname": "grand_total", "fieldtype": "Currency", "options": "currency", "label": "Grand Total"}
+            ]
+        })
+    }
+
+    #[test]
+    fn currency_cell_uses_document_currency_code_and_site_format() {
+        let mut defaults = crate::SysDefaults::default();
+        defaults.number_format = "#,##,###.##".into();
+        defaults.currency_number_format = "#,##,###.##".into();
+        let document = serde_json::json!({"currency": "USD"});
+        let code = frappe_currency_code_for_field(&defaults, &document, &meta(), "grand_total");
+        assert_eq!(code, "USD");
+        let text = frappe_list_scalar_text_with_type(Some(&serde_json::json!(1234567.5)), "Currency", 2, &code, &defaults);
+        assert_eq!(text, "USD 12,34,567.50");
+    }
+
+    #[test]
+    fn currency_cell_falls_back_to_default_company_currency() {
+        let defaults = crate::SysDefaults::default();
+        let document = serde_json::json!({});
+        let code = frappe_currency_code_for_field(&defaults, &document, &meta(), "grand_total");
+        assert_eq!(code, "MMK");
+        assert_eq!(
+            frappe_list_scalar_text_with_type(Some(&serde_json::json!(1234.5)), "Currency", 2, &code, &defaults),
+            "MMK 1,234.50"
+        );
+    }
+
+    #[test]
+    fn numeric_and_date_cells_use_site_aware_formatters() {
+        let mut defaults = crate::SysDefaults::default();
+        defaults.number_format = "#.###,##".into();
+        defaults.date_format = "dd-mm-yyyy".into();
+        assert_eq!(
+            frappe_list_scalar_text_with_type(Some(&serde_json::json!(12345.5)), "Float", 2, "", &defaults),
+            "12.345,50"
+        );
+        assert_eq!(
+            frappe_list_scalar_text_with_type(Some(&serde_json::json!("2026-03-28")), "Date", 0, "", &defaults),
+            "28-03-2026"
+        );
+    }
+}
