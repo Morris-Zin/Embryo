@@ -7,34 +7,493 @@
   "evidence": "docs/verification-assurance.md#reproduced-findings",
   "guards": [
     {
+      "archive_sha256": "ef5a789a69497df5da18db057404e75cdafafac27c73001f59cb12ac8afa1a64",
       "proof": {
-        "detail": "erpnext.idempotency_payload_completeness passed their clean worlds and killed cnr-truncated-sale-fingerprint",
-        "tree": "f5af4f44181a1afa9562f51ee1a429643284977b"
+        "detail": "cnr-truncated-sale-fingerprint: each law passed clean sampling and replayed the same case on both worlds",
+        "tree": "f1a3ea44a2fe8272b1f17bc4485b9eeb6b20eb1d"
       },
       "ref": "tools/verify/packs/erpnext/canaries/cnr-truncated-sale-fingerprint.json",
       "status": "proven",
       "type": "property_law",
-      "why_not": ""
+      "why_not": "",
+      "witness": {
+        "cases": [
+          {
+            "case_id": "fx-c5678e2d21d403ca",
+            "clean_world": "erpnext.sale_fingerprint.real",
+            "drawn": [
+              {
+                "__t": "dict",
+                "entries": [
+                  [
+                    "customer",
+                    "Customer-0"
+                  ],
+                  [
+                    "warehouse",
+                    "Shop-0"
+                  ],
+                  [
+                    "price_list",
+                    "Price-0"
+                  ],
+                  [
+                    "payment_mode",
+                    "Cash"
+                  ],
+                  [
+                    "override_rate",
+                    false
+                  ],
+                  [
+                    "items",
+                    [
+                      {
+                        "__t": "dict",
+                        "entries": [
+                          [
+                            "item_code",
+                            "ITEM-0"
+                          ],
+                          [
+                            "qty",
+                            "1.000"
+                          ],
+                          [
+                            "uom",
+                            "Nos"
+                          ],
+                          [
+                            "rate",
+                            "0.00"
+                          ],
+                          [
+                            "discount_amount",
+                            "0.00"
+                          ]
+                        ]
+                      },
+                      {
+                        "__t": "dict",
+                        "entries": [
+                          [
+                            "item_code",
+                            "ITEM-0"
+                          ],
+                          [
+                            "qty",
+                            "1.001"
+                          ],
+                          [
+                            "uom",
+                            "Nos"
+                          ],
+                          [
+                            "rate",
+                            "0.01"
+                          ],
+                          [
+                            "discount_amount",
+                            "0.00"
+                          ]
+                        ]
+                      },
+                      {
+                        "__t": "dict",
+                        "entries": [
+                          [
+                            "item_code",
+                            "ITEM-0"
+                          ],
+                          [
+                            "qty",
+                            "1.000"
+                          ],
+                          [
+                            "uom",
+                            "Nos"
+                          ],
+                          [
+                            "rate",
+                            "0.00"
+                          ],
+                          [
+                            "discount_amount",
+                            "0.00"
+                          ]
+                        ]
+                      },
+                      {
+                        "__t": "dict",
+                        "entries": [
+                          [
+                            "item_code",
+                            "ITEM-0"
+                          ],
+                          [
+                            "qty",
+                            "1.001"
+                          ],
+                          [
+                            "uom",
+                            "Nos"
+                          ],
+                          [
+                            "rate",
+                            "0.01"
+                          ],
+                          [
+                            "discount_amount",
+                            "0.00"
+                          ]
+                        ]
+                      }
+                    ]
+                  ]
+                ]
+              }
+            ],
+            "law": "erpnext.idempotency_payload_completeness",
+            "version": 2
+          }
+        ],
+        "schema": 1,
+        "seed": 0,
+        "sha256": "ef5a789a69497df5da18db057404e75cdafafac27c73001f59cb12ac8afa1a64",
+        "source": {
+          "canary": "cnr-truncated-sale-fingerprint",
+          "commit": "f1a3ea44a2fe8272b1f17bc4485b9eeb6b20eb1d",
+          "pack": "verify.packs.erpnext",
+          "ref": "tools/verify/packs/erpnext/canaries/cnr-truncated-sale-fingerprint.json",
+          "sha256": "0d54c709474c7092d1b94b12084b74a120497c2cf1f7dfd4fdd944b22985e748"
+        }
+      }
     },
     {
+      "archive_sha256": "4ec3732bfc5a8eaebe69fd623c4ac8e3ef6e9eddba8c2cd27d31ba6ffc3c178d",
       "proof": {
-        "detail": "erpnext.idempotency_payload_completeness passed their clean worlds and killed cnr-unordered-sale-fingerprint-tail",
-        "tree": "f5af4f44181a1afa9562f51ee1a429643284977b"
+        "detail": "cnr-unordered-sale-fingerprint-tail: each law passed clean sampling and replayed the same case on both worlds",
+        "tree": "f1a3ea44a2fe8272b1f17bc4485b9eeb6b20eb1d"
       },
       "ref": "tools/verify/packs/erpnext/canaries/cnr-unordered-sale-fingerprint-tail.json",
       "status": "proven",
       "type": "property_law",
-      "why_not": ""
+      "why_not": "",
+      "witness": {
+        "cases": [
+          {
+            "case_id": "fx-c5678e2d21d403ca",
+            "clean_world": "erpnext.sale_fingerprint.real",
+            "drawn": [
+              {
+                "__t": "dict",
+                "entries": [
+                  [
+                    "customer",
+                    "Customer-0"
+                  ],
+                  [
+                    "warehouse",
+                    "Shop-0"
+                  ],
+                  [
+                    "price_list",
+                    "Price-0"
+                  ],
+                  [
+                    "payment_mode",
+                    "Cash"
+                  ],
+                  [
+                    "override_rate",
+                    false
+                  ],
+                  [
+                    "items",
+                    [
+                      {
+                        "__t": "dict",
+                        "entries": [
+                          [
+                            "item_code",
+                            "ITEM-0"
+                          ],
+                          [
+                            "qty",
+                            "1.000"
+                          ],
+                          [
+                            "uom",
+                            "Nos"
+                          ],
+                          [
+                            "rate",
+                            "0.00"
+                          ],
+                          [
+                            "discount_amount",
+                            "0.00"
+                          ]
+                        ]
+                      },
+                      {
+                        "__t": "dict",
+                        "entries": [
+                          [
+                            "item_code",
+                            "ITEM-0"
+                          ],
+                          [
+                            "qty",
+                            "1.001"
+                          ],
+                          [
+                            "uom",
+                            "Nos"
+                          ],
+                          [
+                            "rate",
+                            "0.01"
+                          ],
+                          [
+                            "discount_amount",
+                            "0.00"
+                          ]
+                        ]
+                      },
+                      {
+                        "__t": "dict",
+                        "entries": [
+                          [
+                            "item_code",
+                            "ITEM-0"
+                          ],
+                          [
+                            "qty",
+                            "1.000"
+                          ],
+                          [
+                            "uom",
+                            "Nos"
+                          ],
+                          [
+                            "rate",
+                            "0.00"
+                          ],
+                          [
+                            "discount_amount",
+                            "0.00"
+                          ]
+                        ]
+                      },
+                      {
+                        "__t": "dict",
+                        "entries": [
+                          [
+                            "item_code",
+                            "ITEM-0"
+                          ],
+                          [
+                            "qty",
+                            "1.001"
+                          ],
+                          [
+                            "uom",
+                            "Nos"
+                          ],
+                          [
+                            "rate",
+                            "0.01"
+                          ],
+                          [
+                            "discount_amount",
+                            "0.00"
+                          ]
+                        ]
+                      }
+                    ]
+                  ]
+                ]
+              }
+            ],
+            "law": "erpnext.idempotency_payload_completeness",
+            "version": 2
+          }
+        ],
+        "schema": 1,
+        "seed": 0,
+        "sha256": "4ec3732bfc5a8eaebe69fd623c4ac8e3ef6e9eddba8c2cd27d31ba6ffc3c178d",
+        "source": {
+          "canary": "cnr-unordered-sale-fingerprint-tail",
+          "commit": "f1a3ea44a2fe8272b1f17bc4485b9eeb6b20eb1d",
+          "pack": "verify.packs.erpnext",
+          "ref": "tools/verify/packs/erpnext/canaries/cnr-unordered-sale-fingerprint-tail.json",
+          "sha256": "f365accdd3a207a6ab8d9dfd369d2710217f4140ca48425ef33e23281c9c6053"
+        }
+      }
     },
     {
+      "archive_sha256": "dfe9f5c6b0b9c511821ec87dec56d0ea659e7e0f8fd118eaf8775c6bb1a11773",
       "proof": {
-        "detail": "erpnext.idempotency_payload_completeness passed their clean worlds and killed cnr-unordered-two-line-sale-fingerprint",
-        "tree": "0e6babab9d77131ce2ccd0b724ddf5d8a3d08cb3"
+        "detail": "cnr-unordered-two-line-sale-fingerprint: each law passed clean sampling and replayed the same case on both worlds",
+        "tree": "f1a3ea44a2fe8272b1f17bc4485b9eeb6b20eb1d"
       },
       "ref": "tools/verify/packs/erpnext/canaries/cnr-unordered-two-line-sale-fingerprint.json",
       "status": "proven",
       "type": "property_law",
-      "why_not": ""
+      "why_not": "",
+      "witness": {
+        "cases": [
+          {
+            "case_id": "fx-c5678e2d21d403ca",
+            "clean_world": "erpnext.sale_fingerprint.real",
+            "drawn": [
+              {
+                "__t": "dict",
+                "entries": [
+                  [
+                    "customer",
+                    "Customer-0"
+                  ],
+                  [
+                    "warehouse",
+                    "Shop-0"
+                  ],
+                  [
+                    "price_list",
+                    "Price-0"
+                  ],
+                  [
+                    "payment_mode",
+                    "Cash"
+                  ],
+                  [
+                    "override_rate",
+                    false
+                  ],
+                  [
+                    "items",
+                    [
+                      {
+                        "__t": "dict",
+                        "entries": [
+                          [
+                            "item_code",
+                            "ITEM-0"
+                          ],
+                          [
+                            "qty",
+                            "1.000"
+                          ],
+                          [
+                            "uom",
+                            "Nos"
+                          ],
+                          [
+                            "rate",
+                            "0.00"
+                          ],
+                          [
+                            "discount_amount",
+                            "0.00"
+                          ]
+                        ]
+                      },
+                      {
+                        "__t": "dict",
+                        "entries": [
+                          [
+                            "item_code",
+                            "ITEM-0"
+                          ],
+                          [
+                            "qty",
+                            "1.001"
+                          ],
+                          [
+                            "uom",
+                            "Nos"
+                          ],
+                          [
+                            "rate",
+                            "0.01"
+                          ],
+                          [
+                            "discount_amount",
+                            "0.00"
+                          ]
+                        ]
+                      },
+                      {
+                        "__t": "dict",
+                        "entries": [
+                          [
+                            "item_code",
+                            "ITEM-0"
+                          ],
+                          [
+                            "qty",
+                            "1.000"
+                          ],
+                          [
+                            "uom",
+                            "Nos"
+                          ],
+                          [
+                            "rate",
+                            "0.00"
+                          ],
+                          [
+                            "discount_amount",
+                            "0.00"
+                          ]
+                        ]
+                      },
+                      {
+                        "__t": "dict",
+                        "entries": [
+                          [
+                            "item_code",
+                            "ITEM-0"
+                          ],
+                          [
+                            "qty",
+                            "1.001"
+                          ],
+                          [
+                            "uom",
+                            "Nos"
+                          ],
+                          [
+                            "rate",
+                            "0.01"
+                          ],
+                          [
+                            "discount_amount",
+                            "0.00"
+                          ]
+                        ]
+                      }
+                    ]
+                  ]
+                ]
+              }
+            ],
+            "law": "erpnext.idempotency_payload_completeness",
+            "version": 2
+          }
+        ],
+        "schema": 1,
+        "seed": 0,
+        "sha256": "dfe9f5c6b0b9c511821ec87dec56d0ea659e7e0f8fd118eaf8775c6bb1a11773",
+        "source": {
+          "canary": "cnr-unordered-two-line-sale-fingerprint",
+          "commit": "f1a3ea44a2fe8272b1f17bc4485b9eeb6b20eb1d",
+          "pack": "verify.packs.erpnext",
+          "ref": "tools/verify/packs/erpnext/canaries/cnr-unordered-two-line-sale-fingerprint.json",
+          "sha256": "4a2cc9d8d3b6468d9cd7b75c0378646b82c314797abb5e836c11edc4f6a05f93"
+        }
+      }
     }
   ],
   "id": "L-1f61ee079422",

@@ -216,7 +216,9 @@ def _get_template_repo() -> Path:
 
     # Copy real trusted config, rules, .gitignore, and synced SKILL.md into the fixture repo.
     shutil.copy2(REPO_ROOT / ".gitignore", repo / ".gitignore")
-    shutil.copy2(REPO_ROOT / ".autoloop/config.json", _ensure_parent(repo / ".autoloop/config.json"))
+    config = json.loads((REPO_ROOT / ".autoloop/config.json").read_text(encoding="utf-8"))
+    config.pop("verification", None)  # Replay checks from historical v1 base snapshots.
+    _write_lf(_ensure_parent(repo / ".autoloop/config.json"), json.dumps(config) + "\n")
     shutil.copy2(REPO_ROOT / ".autoloop/rules/embryo_core.py", _ensure_parent(repo / ".autoloop/rules/embryo_core.py"))
     shutil.copy2(REPO_ROOT / "tools/autoloop/skill/SKILL.md", _ensure_parent(repo / "tools/autoloop/skill/SKILL.md"))
     for name in ("__init__.py", "guard.py", "static_rules.py"):
@@ -3509,10 +3511,12 @@ class TestWorkflowMetadata(unittest.TestCase):
             verify_untampered(self.repo, run_id)
 
     def test_doctor_runs_windows_docker_separately(self) -> None:
+        from autoloop_embryo import doctor as embryo_doctor
+
         wsl_docker = ["wsl.exe", "-d", "KhitmeeERPNext", "--", "docker", "info"]
-        with mock.patch("autoloop.check_tools._reachable", side_effect=lambda cmd: cmd != wsl_docker) as probe:
-            with mock.patch("fast_check.missing_dev_tools", return_value=["ruff"]):
-                result = doctor(windows=True)
+        probe = mock.Mock(side_effect=lambda cmd: cmd != wsl_docker)
+        with mock.patch("fast_check.missing_dev_tools", return_value=["ruff"]):
+            result = embryo_doctor(REPO_ROOT, probe, windows=True)
         probe.assert_any_call(wsl_docker)
         self.assertFalse(result["ok"])
         self.assertTrue(result["checks"]["KhitmeeERPNext"]["ok"])

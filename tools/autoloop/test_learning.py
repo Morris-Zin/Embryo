@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import py_compile
 import shutil
 import subprocess
 import sys
@@ -179,6 +181,36 @@ class ConsolidationTests(unittest.TestCase):
         with self.assertRaises(GuardError):
             apply(self.repo.root, data)
 
+    def test_consolidation_keeps_unguarded_sources_visible(self):
+        guarded = {**V1, "theme": "integrity", "status": "guarded", "guards": [
+            {"type": "unit_test", "ref": "apps/test_one.py::T.test_case", "status": "proven"},
+        ]}
+        unguarded = {**V1, "run_id": "run-b", "theme": "integrity", "summary": "Separate case without a guard"}
+        self.repo.lesson_file("a.json", guarded)
+        self.repo.lesson_file("b.json", unguarded)
+        data = plan(self.repo.root)
+        self.assertEqual(data["clusters"], [])
+        self.assertEqual(len(data["blocked"]), 1)
+        data["clusters"] = [{"sources": data["blocked"][0]["sources"], "canonical": {"summary": "Combined"}}]
+        with self.assertRaisesRegex(GuardError, "sources still lack their own guards"):
+            apply(self.repo.root, data)
+        self.assertEqual([lesson["run_id"] for lesson in matching_lessons(self.repo.root, [], unguarded_only=True)], ["run-b"])
+
+    def test_consolidation_recomputes_guard_and_occurrence_evidence_from_sources(self):
+        self.repo.lesson_file("a.json", {**V1, "theme": "integrity"})
+        self.repo.lesson_file("b.json", {**V1, "theme": "integrity", "run_id": "run-b", "evidence": "second input"})
+        data = plan(self.repo.root)
+        data["clusters"][0]["canonical"].update({
+            "summary": "Combined", "occurrences": [], "applies_to": ["elsewhere/**"],
+            "guards": [{"type": "unit_test", "ref": "unchecked", "status": "proven"}],
+        })
+        apply(self.repo.root, data)
+        (lesson,) = matching_lessons(self.repo.root, [], unguarded_only=True)
+        self.assertEqual(lesson["summary"], "Combined")
+        self.assertEqual(lesson["guards"], [])
+        self.assertEqual(lesson["applies_to"], ["apps/**"])
+        self.assertEqual(len(lesson["occurrences"]), 2)
+
     def test_lessons_for_deleted_paths_are_retirement_candidates(self):
         self.repo.lesson_file("gone.json", {**V1, "applies_to": ["removed/**"]})
         data = plan(self.repo.root)
@@ -213,6 +245,13 @@ class GuardTests(unittest.TestCase):
     def setUp(self):
         self.repo = Repo()
         self.addCleanup(self.repo.close)
+
+    def _toy_canary(self):
+        verify = self.repo.root / "tools" / "verify"
+        for path in ("kernel", "packs/toyledger"):
+            shutil.copytree(TOOLS / "verify" / path, verify / path, ignore=shutil.ignore_patterns("__pycache__"))
+        self.repo.lesson_file("a.json", V1)
+        return verify, "tools/verify/packs/toyledger/canaries/toyledger-unbalanced-post.json"
 
     def test_plan_picks_the_strongest_feasible_guard(self):
         cases = {
@@ -260,11 +299,7 @@ class GuardTests(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("hypothesis"), "requires verification kernel dependencies")
     def test_canary_guard_requires_the_law_to_pass_on_the_clean_world(self):
-        verify = self.repo.root / "tools" / "verify"
-        for path in ("kernel", "packs/toyledger"):
-            shutil.copytree(TOOLS / "verify" / path, verify / path, ignore=shutil.ignore_patterns("__pycache__"))
-        self.repo.lesson_file("a.json", V1)
-        ref = "tools/verify/packs/toyledger/canaries/toyledger-unbalanced-post.json"
+        verify, ref = self._toy_canary()
         attached = attach_guard(self.repo.root, "a.json", guard_type="property_law", ref=ref, run=True)
         self.assertEqual(attached["status"], "guarded")
 
@@ -278,10 +313,172 @@ class GuardTests(unittest.TestCase):
         )
         result = verify_lessons(self.repo.root, run=True)
         self.assertEqual(result["results"][0]["status"], "active")
-        self.assertIn("'control': 'fail'", result["results"][0]["detail"])
-        self.assertIn("'defective': 'killed'", result["results"][0]["detail"])
+        self.assertEqual(result["results"][0]["checks"]["toy.double_entry"]["control"], "fail")
         self.assertEqual(len(result["regressions"]), 1)
         self.assertEqual(matching_lessons(self.repo.root, [], unguarded_only=True)[0]["status"], "active")
+
+    @unittest.skipUnless(importlib.util.find_spec("hypothesis"), "requires verification kernel dependencies")
+    def test_canary_guard_replays_the_same_checked_case_in_both_worlds(self):
+        verify, ref = self._toy_canary()
+        (verify / "packs" / "toyledger" / "laws" / "double_entry.py").write_text(
+            "from hypothesis import strategies as st\n"
+            "from verify.kernel.model import LawKind\n"
+            "from verify.packs.toyledger.strategies import BALANCED_VOUCHER\n"
+            "def double_entry(ctx):\n"
+            "    mode = ctx.draw(st.integers(0, 2))\n"
+            "    ctx.world.post(ctx.draw(BALANCED_VOUCHER))\n"
+            "    balance = sum(ctx.world.balances().values(), 0)\n"
+            "    if mode == 0 and not balance:\n"
+            "        ctx.reject('balanced input falls outside this condition')\n"
+            "    ctx.check(mode != 0 or balance == 0)\n"
+            "def register(registry):\n"
+            "    registry.law('toy.double_entry', LawKind.INVARIANT, world='toyledger')(double_entry)\n",
+            encoding="utf-8",
+        )
+        outcome = verify_guard(self.repo.root, {"type": "property_law", "ref": ref}, run=True)
+        self.assertEqual(outcome["status"], "active", outcome)
+        checks = outcome["checks"]["toy.double_entry"]
+        self.assertEqual(checks["control"], "pass")
+        self.assertEqual(checks["replay"]["defective"], "fail")
+        self.assertEqual(checks["replay"]["control"], "vacuous")
+
+    @unittest.skipUnless(importlib.util.find_spec("hypothesis"), "requires verification kernel dependencies")
+    def test_guard_never_replaces_its_archived_case_with_a_new_canary_at_the_same_path(self):
+        _verify, ref = self._toy_canary()
+        attached = attach_guard(self.repo.root, "a.json", guard_type="property_law", ref=ref, run=True)
+        self.assertEqual(attached["status"], "guarded")
+        preview = verify_lessons(self.repo.root, wanted="a.json")
+        self.assertEqual(preview["regressions"], [])
+        self.assertTrue(preview["results"][0]["skipped"])
+
+        old = verify_lessons(self.repo.root, wanted="a.json", run=True, probe_seed=1)
+        self.assertEqual(old["probe_failures"], [])
+        replacement = {
+            "case_id": "different-canary", "law_ids": ["toy.no_float_money"],
+            "world": "toyledger.float_rounding", "description": "Different fault specimen",
+        }
+        (self.repo.root / ref).write_text(json.dumps(replacement), encoding="utf-8")
+        result = verify_lessons(self.repo.root, wanted="a.json", run=True)
+        self.assertEqual(len(result["regressions"]), 1)
+        self.assertIn("archived canary source changed", result["results"][0]["detail"])
+        attached_again = attach_guard(self.repo.root, "a.json", guard_type="property_law", ref=ref, run=True)
+        self.assertEqual(attached_again["status"], "active")
+        self.assertEqual(attached_again["guard"]["witness"], attached["guard"]["witness"])
+
+    @unittest.skipUnless(importlib.util.find_spec("hypothesis"), "requires verification kernel dependencies")
+    def test_deleted_witness_cannot_be_rediscovered_as_a_fresh_guard(self):
+        _verify, ref = self._toy_canary()
+        attached = attach_guard(self.repo.root, "a.json", guard_type="property_law", ref=ref, run=True)
+        self.assertEqual(attached["status"], "guarded")
+        commitment = attached["guard"]["witness"]["sha256"]
+        path = self.repo.root / attached["file"]
+        damaged = json.loads(path.read_text(encoding="utf-8"))
+        del damaged["guards"][0]["witness"]
+        path.write_text(json.dumps(damaged), encoding="utf-8")
+
+        checked = verify_lessons(self.repo.root, wanted="a.json", run=True)
+        self.assertEqual(len(checked["regressions"]), 1, checked)
+        self.assertEqual(checked["results"][0]["status"], "active")
+        repeated = verify_lessons(self.repo.root, wanted="a.json", run=True)
+        self.assertEqual(repeated["results"][0]["status"], "active")
+        attached_again = attach_guard(self.repo.root, "a.json", guard_type="property_law", ref=ref, run=True)
+        self.assertEqual(attached_again["status"], "active")
+        self.assertEqual(attached_again["guard"]["archive_sha256"], commitment)
+        self.assertNotIn("witness", attached_again["guard"])
+
+    @unittest.skipUnless(importlib.util.find_spec("hypothesis"), "requires verification kernel dependencies")
+    def test_legacy_guard_requires_explicit_witness_discovery(self):
+        _verify, ref = self._toy_canary()
+        attach_guard(self.repo.root, "a.json", guard_type="property_law", ref=ref)
+        checked = verify_lessons(self.repo.root, wanted="a.json", run=True)
+        self.assertEqual(checked["results"][0]["status"], "active")
+        self.assertIn("use guard-attach --run", checked["results"][0]["detail"])
+        migrated = attach_guard(self.repo.root, "a.json", guard_type="property_law", ref=ref, run=True)
+        self.assertEqual(migrated["status"], "guarded")
+        self.assertEqual(migrated["guard"]["archive_sha256"], migrated["guard"]["witness"]["sha256"])
+
+    @unittest.skipUnless(importlib.util.find_spec("hypothesis"), "requires verification kernel dependencies")
+    def test_guard_reads_changed_source_when_repo_bytecode_has_same_size_and_timestamp(self):
+        verify, ref = self._toy_canary()
+        path = verify / "packs" / "toyledger" / "laws" / "double_entry.py"
+        source = path.read_text(encoding="utf-8")
+        before = path.stat()
+        py_compile.compile(str(path), doraise=True, invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
+        attached = attach_guard(self.repo.root, "a.json", guard_type="property_law", ref=ref, run=True)
+        self.assertEqual(attached["status"], "guarded")
+
+        changed = source.replace("balances.values(), 0), 0,", "balances.values(), 0), 1,")
+        self.assertNotEqual(changed, source)
+        path.write_text(changed, encoding="utf-8")
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        self.assertEqual(path.stat().st_size, before.st_size)
+
+        checked = verify_lessons(self.repo.root, wanted="a.json", run=True)
+        self.assertEqual(len(checked["regressions"]), 1, checked)
+        self.assertEqual(checked["results"][0]["checks"]["toy.double_entry"]["control"], "fail")
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("hypothesis") and importlib.util.find_spec("verify.project"),
+        "requires portable verification kernel dependencies",
+    )
+    def test_portable_guard_replays_committed_external_canary_across_commits(self):
+        root = self.repo.root
+        (root / "checks").mkdir()
+        (root / "checks" / "__init__.py").write_text(
+            "from hypothesis import strategies as st\n"
+            "from verify.kernel.model import LawKind\n"
+            "class Totals:\n"
+            "    def reset(self): pass\n"
+            "    def total(self, value): return value\n"
+            "class BadTotals(Totals):\n"
+            "    def total(self, value): return value + 1\n"
+            "def check_total(ctx):\n"
+            "    value = ctx.draw(st.integers(0, 3))\n"
+            "    ctx.check_equal(ctx.world.total(value), value)\n"
+            "def register(registry):\n"
+            "    registry.register_world('totals', Totals)\n"
+            "    registry.register_world('bad_totals', BadTotals)\n"
+            "    registry.law('checks.total', LawKind.INVARIANT, world='totals')(check_total)\n",
+            encoding="utf-8",
+        )
+        canaries = root / ".embryo" / "canaries"
+        canaries.mkdir(parents=True)
+        (root / ".embryo" / "verify.toml").write_text(
+            'schema_version = 1\ninventory = ["checks/**"]\nfixtures = ".embryo/fixtures"\n'
+            '[packs."checks"]\nall_tiers = ["checks.total"]\ncanaries = ".embryo/canaries"\n',
+            encoding="utf-8",
+        )
+        ref = ".embryo/canaries/wrong-total.json"
+        (root / ref).write_text(json.dumps({
+            "case_id": "wrong-total", "law_ids": ["checks.total"], "world": "bad_totals", "description": "Off by one",
+        }), encoding="utf-8")
+        self.repo.git("add", ".embryo", "checks")
+        self.repo.git("commit", "-qm", "record portable canary")
+        first_commit = self.repo.git("rev-parse", "HEAD").strip()
+        self.repo.lesson_file("a.json", V1)
+
+        def cli(*args):
+            result = subprocess.run(
+                [sys.executable, str(TOOLS / "autoloop" / "cli.py"), "--repo", str(root), *args],
+                check=False, capture_output=True, text=True, cwd=root,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return json.loads(result.stdout)
+
+        attached = cli("guard-attach", "--lesson", "a.json", "--type", "property_law", "--ref", ref, "--run")
+        self.assertEqual(attached["status"], "guarded", attached)
+        witness = attached["guard"]["witness"]
+        self.assertEqual(witness["source"]["commit"], first_commit)
+        (root / "apps" / "app.py").write_text("x = 2\n", encoding="utf-8")
+        self.repo.git("commit", "-qam", "next verifier cycle")
+
+        checked = cli("guard-verify", "--lesson", "a.json", "--run", "--probe-seed", "1")
+        self.assertEqual(checked["regressions"], [])
+        self.assertEqual(checked["probe_failures"], [])
+        (row,) = checked["results"]
+        self.assertNotEqual(row["source_commit"], first_commit)
+        self.assertEqual(row["witness"], witness)
+        self.assertEqual(row["checks"]["checks.total"]["replay"], {"defective": "fail", "control": "pass"})
 
     def test_guard_that_stops_working_is_a_regression(self):
         tests = self.repo.root / "apps" / "test_thing.py"
