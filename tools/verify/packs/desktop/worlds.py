@@ -14,6 +14,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import urllib.parse
+import urllib.request
+from http.cookiejar import CookieJar
 from pathlib import Path
 from typing import Any
 
@@ -214,23 +217,74 @@ class FakeNavUnsupportedWorld(FakeDesktopPairWorld):
 		super().__init__("nav_unsupported")
 
 
-def _oracle_env() -> dict[str, str]:
+def _env_file_candidates() -> tuple[Path, ...]:
+	override = os.environ.get("KHITMEE_VERIFY_ENV_FILE")
+	if override:
+		return (Path(override),)
+	return (
+		Path(r"E:\Khitmee-ERPNext\desktop-frontend\dist\Khitmee-Desktop-win64\khitmee.env"),
+		REPO_ROOT / "desktop-frontend" / "dist" / "Khitmee-Desktop-win64" / "khitmee.env",
+	)
+
+
+_SESSION_CACHE: dict[tuple[str, str], str] = {}
+
+
+def _login_sid(base_url: str, username: str, password: str) -> str:
+	"""Create one reusable Desk session per verifier process without exposing it."""
+
+	key = (base_url, username)
+	cached = _SESSION_CACHE.get(key)
+	if cached:
+		return cached
+	jar = CookieJar()
+	opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+	body = urllib.parse.urlencode({"usr": username, "pwd": password}).encode("utf-8")
+	request = urllib.request.Request(
+		f"{base_url}/api/method/login",
+		data=body,
+		headers={"content-type": "application/x-www-form-urlencoded"},
+	)
+	try:
+		with opener.open(request, timeout=10) as response:
+			if not 200 <= response.status < 300:
+				raise RuntimeError(f"web oracle login failed with HTTP {response.status}")
+	except Exception as exc:
+		raise RuntimeError("web oracle login failed") from exc
+	sid = next((cookie.value for cookie in jar if cookie.name == "sid" and cookie.value), "")
+	if not sid:
+		raise RuntimeError("web oracle login did not establish a sid cookie")
+	_SESSION_CACHE[key] = sid
+	return sid
+
+
+def _oracle_env(*, include_session: bool = False) -> dict[str, str]:
 	"""Read automation credentials without ever writing them to reports or stdout."""
 
 	env = os.environ.copy()
-	env_file = REPO_ROOT / "desktop-frontend" / "dist" / "Khitmee-Desktop-win64" / "khitmee.env"
-	if env_file.exists():
+	for env_file in _env_file_candidates():
+		if not env_file.exists():
+			continue
 		for line in env_file.read_text(encoding="utf-8").splitlines():
 			line = line.strip()
 			if not line or line.startswith("#") or "=" not in line:
 				continue
+			if line.startswith("export "):
+				line = line[len("export ") :].strip()
 			key, value = line.split("=", 1)
-			env.setdefault(key.strip(), value.strip())
+			env.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+		break
+	if include_session and not env.get("KHITMEE_VERIFY_SID"):
+		username = env.get("KHITMEE_ERP_USER") or env.get("KHITMEE_ERP_USERNAME") or env.get("ERPNEXT_USERNAME") or ""
+		password = env.get("KHITMEE_ERP_PASS") or env.get("KHITMEE_ERP_PASSWORD") or env.get("ERPNEXT_PASSWORD") or env.get("ADMIN_PASSWORD") or ""
+		base_url = (env.get("KHITMEE_VERIFY_DESK_URL") or env.get("KHITMEE_ERP_URL") or "http://127.0.0.1:18086").rstrip("/")
+		if username and password:
+			env["KHITMEE_VERIFY_SID"] = _login_sid(base_url, username, password)
 	return env
 
 
 class WebDeskWorld:
-	"""Live Chromium Desk driver. Construction is cheap; capture fails closed."""
+	"""Live Edge/Chromium Desk driver. Construction is cheap; capture fails closed."""
 
 	def __init__(self, base_url: str | None = None, out_dir: str | None = None) -> None:
 		self.base_url = base_url or os.environ.get("KHITMEE_VERIFY_DESK_URL", "http://127.0.0.1:18086")
@@ -303,7 +357,7 @@ class LiveDesktopPairWorld:
 		completed = subprocess.run(
 			command,
 			cwd=REPO_ROOT,
-			env=_oracle_env(),
+			env=_oracle_env(include_session=True),
 			stdin=subprocess.DEVNULL,
 			capture_output=True,
 			text=True,
@@ -346,7 +400,7 @@ class LiveDesktopPairWorld:
 		completed = subprocess.run(
 			command,
 			cwd=REPO_ROOT,
-			env=_oracle_env(),
+			env=_oracle_env(include_session=True),
 			stdin=subprocess.DEVNULL,
 			capture_output=True,
 			text=True,
@@ -372,7 +426,7 @@ class LiveDesktopPairWorld:
 		completed = subprocess.run(
 			[sys.executable, str(script), "--seconds", str(seconds), "--out", str(output)],
 			cwd=REPO_ROOT,
-			env=_oracle_env(),
+			env=_oracle_env(include_session=True),
 			stdin=subprocess.DEVNULL,
 			capture_output=True,
 			text=True,

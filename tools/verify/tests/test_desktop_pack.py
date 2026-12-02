@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from hypothesis import Phase
 
@@ -37,6 +40,7 @@ from verify.packs.desktop.worlds import (
 	FakePerfRegressionWorld,
 	FakeVisualRegressionWorld,
 	LiveDesktopPairWorld,
+	_oracle_env,
 )
 
 
@@ -48,6 +52,21 @@ class DesktopPackSkeletonTests(unittest.TestCase):
 			pages=("khitmee-sales",),
 			query_reports=("General Ledger",),
 		)
+
+	def test_oracle_env_reads_khitmee_user_pass_aliases(self):
+		with tempfile.TemporaryDirectory() as directory:
+			env_file = Path(directory) / "khitmee.env"
+			env_file.write_text(
+				"KHITMEE_ERP_URL=http://127.0.0.1:18086\n"
+				"KHITMEE_ERP_USER=oracle-user\n"
+				"export KHITMEE_ERP_PASS='oracle-secret'\n",
+				encoding="utf-8",
+			)
+			with mock.patch.dict(os.environ, {"KHITMEE_VERIFY_ENV_FILE": str(env_file)}, clear=True):
+				env = _oracle_env()
+		self.assertEqual(env["KHITMEE_ERP_USER"], "oracle-user")
+		self.assertEqual(env["KHITMEE_ERP_PASS"], "oracle-secret")
+		self.assertEqual(env["KHITMEE_ERP_URL"], "http://127.0.0.1:18086")
 
 	def test_register_worlds_and_visual_law(self):
 		registry = Registry()

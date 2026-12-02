@@ -77,6 +77,7 @@ def process_cpu_seconds(pid: int) -> float | None:
 
 def executable() -> Path:
 	candidates = (
+		Path(r"E:\Khitmee-ERPNext\desktop-frontend\dist\Khitmee-Desktop-win64\khitmee-desktop.exe"),
 		FRONTEND / "dist" / "Khitmee-Desktop-win64" / "khitmee-desktop.exe",
 		FRONTEND / "target" / "release" / "khitmee-desktop.exe",
 		FRONTEND / "target" / "debug" / "khitmee-desktop.exe",
@@ -216,12 +217,13 @@ def capture_native(route: str, width: int, height: int, theme: str, work: Path) 
 			pass
 
 
-def capture_web(base_url: str, route: str, width: int, height: int, theme: str, work: Path) -> dict:
+def capture_web(base_url: str, route: str, width: int, height: int, theme: str, work: Path, browser: str) -> dict:
 	out = work / "web.json"
 	command = [
 		"node", str(Path(__file__).with_name("web_capture.mjs")),
 		"--base-url", base_url, "--route", route,
 		"--width", str(width), "--height", str(height), "--theme", theme, "--out", str(out),
+		"--browser", browser,
 	]
 	completed = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=45, check=False)
 	if completed.returncode != 0:
@@ -237,13 +239,17 @@ def main() -> int:
 	parser.add_argument("--height", type=int, required=True)
 	parser.add_argument("--theme", required=True)
 	parser.add_argument("--out", required=True)
-	parser.add_argument("--base-url", default=os.environ.get("KHITMEE_VERIFY_DESK_URL", "http://127.0.0.1:18086"))
+	parser.add_argument(
+		"--base-url",
+		default=os.environ.get("KHITMEE_VERIFY_DESK_URL") or os.environ.get("KHITMEE_ERP_URL") or "http://127.0.0.1:18086",
+	)
+	parser.add_argument("--browser", default=os.environ.get("KHITMEE_VERIFY_WEB_BROWSER", "msedge"))
 	args = parser.parse_args()
 	out = Path(args.out)
 	work = out.parent / (out.stem + "-work")
 	work.mkdir(parents=True, exist_ok=True)
 	try:
-		web = capture_web(args.base_url, args.route, args.width, args.height, args.theme, work)
+		web = capture_web(args.base_url, args.route, args.width, args.height, args.theme, work, args.browser)
 		native = capture_native(args.route, args.width, args.height, args.theme, work)
 	except Exception as exc:
 		print(f"capture failed: {exc}", file=sys.stderr)

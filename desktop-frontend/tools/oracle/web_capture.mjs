@@ -18,8 +18,12 @@ const width = Number(arg('width', '1180'));
 const height = Number(arg('height', '760'));
 const theme = arg('theme', 'light');
 const outFile = path.resolve(arg('out'));
-const username = arg('username', process.env.ERPNEXT_USERNAME || process.env.KHITMEE_ERP_USERNAME || 'Administrator');
-const password = process.env.ERPNEXT_PASSWORD || process.env.ADMIN_PASSWORD || process.env.KHITMEE_ERP_PASSWORD || '';
+const username = arg(
+  'username',
+  process.env.KHITMEE_ERP_USER || process.env.ERPNEXT_USERNAME || process.env.KHITMEE_ERP_USERNAME || 'Administrator',
+);
+const password = process.env.KHITMEE_ERP_PASS || process.env.ERPNEXT_PASSWORD || process.env.ADMIN_PASSWORD || process.env.KHITMEE_ERP_PASSWORD || '';
+const browserChannel = arg('browser', process.env.KHITMEE_VERIFY_WEB_BROWSER || 'msedge');
 
 async function browserProcessInfo(port) {
   const version = await fetch(`http://127.0.0.1:${port}/json/version`).then((response) => response.json());
@@ -50,12 +54,46 @@ function processMemoryBytes(pids) {
   return total || null;
 }
 
+async function validateSession(context) {
+  const response = await context.request.get(`${baseUrl}/api/method/frappe.auth.get_logged_user`, { timeout: 10000 });
+  if (!response.ok()) return false;
+  const body = await response.json().catch(() => ({}));
+  return Boolean(body.message && body.message !== 'Guest');
+}
+
+async function loginWithApi(context) {
+  const cachedSid = process.env.KHITMEE_VERIFY_SID || '';
+  if (cachedSid) {
+    await context.addCookies([{ name: 'sid', value: cachedSid, url: baseUrl }]);
+    if (await validateSession(context)) return;
+    throw new Error('cached web oracle session was rejected');
+  }
+  if (!password) {
+    throw new Error('web oracle credentials are missing (KHITMEE_ERP_USER/KHITMEE_ERP_PASS)');
+  }
+  const response = await context.request.post(`${baseUrl}/api/method/login`, {
+    form: { usr: username, pwd: password },
+    timeout: 10000,
+  });
+  if (!response.ok()) {
+    throw new Error(`web oracle login failed with HTTP ${response.status()}`);
+  }
+  const cookies = await context.cookies(baseUrl);
+  if (!cookies.some((cookie) => cookie.name === 'sid' && cookie.value)) {
+    throw new Error('web oracle login did not establish a sid cookie');
+  }
+}
+
 async function main() {
   await fs.mkdir(path.dirname(outFile), { recursive: true });
   const screenshotPath = outFile.replace(/\.json$/i, '.png');
   const launchOptions = { headless: true };
-  const devinChrome = 'C:/devin/chrome/chrome-win64/chrome.exe';
-  if (process.platform === 'win32' && existsSync(devinChrome)) launchOptions.executablePath = devinChrome;
+  if (browserChannel === 'chromium') {
+    const devinChrome = 'C:/devin/chrome/chrome-win64/chrome.exe';
+    if (process.platform === 'win32' && existsSync(devinChrome)) launchOptions.executablePath = devinChrome;
+  } else {
+    launchOptions.channel = browserChannel;
+  }
   const debugPort = 24000 + Math.floor(Math.random() * 20000);
   launchOptions.args = [`--remote-debugging-port=${debugPort}`];
   const browser = await chromium.launch(launchOptions);
@@ -70,15 +108,7 @@ async function main() {
   const page = await context.newPage();
   const requests = [];
   page.on('requestfinished', (request) => requests.push({ url: request.url(), resourceType: request.resourceType() }));
-  if (password) {
-    await page.goto(`${baseUrl}/login`, { waitUntil: 'domcontentloaded' });
-    await page.fill('#login_email', username);
-    await page.fill('#login_password', password);
-    await Promise.all([
-      page.waitForLoadState('networkidle').catch(() => {}),
-      page.click('.btn-login, button[type="submit"]'),
-    ]);
-  }
+  await loginWithApi(context);
   const started = Date.now();
   await page.goto('about:blank');
   await page.goto(`${baseUrl}${route}`, { waitUntil: 'domcontentloaded' });
