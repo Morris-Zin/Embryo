@@ -25,7 +25,11 @@ pub fn parse_launch_args(args: impl IntoIterator<Item = String>) -> Result<Launc
 
 pub fn parse_route_argument(raw: &str) -> Result<String, String> {
     let route = raw.trim();
-    let path = route.split('?').next().unwrap_or_default().trim_end_matches('/');
+    let path = route
+        .split('?')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches('/');
     let counter_alias = matches!(path, "/khitmee_sales" | "/khitmee_transfer");
     if route != "/app" && !route.starts_with("/app/") && !counter_alias {
         return Err("route must be a Frappe Desk path beginning with /app".to_owned());
@@ -53,7 +57,10 @@ pub struct PrimaryInstance {
     _private: (),
 }
 
-pub fn acquire_single_instance(state_path: &Path, route: Option<&str>) -> io::Result<InstanceAcquisition> {
+pub fn acquire_single_instance(
+    state_path: &Path,
+    route: Option<&str>,
+) -> io::Result<InstanceAcquisition> {
     #[cfg(windows)]
     {
         let pipe_name = windows_imp::session_pipe_name(state_path)?;
@@ -92,12 +99,13 @@ mod windows_imp {
     use std::os::windows::ffi::OsStrExt;
     use std::ptr;
     use std::thread;
+    use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_NO_DATA, ERROR_PIPE_BUSY,
-        ERROR_PIPE_CONNECTED, GENERIC_READ, HANDLE, INVALID_HANDLE_VALUE,
+        CloseHandle, ERROR_ACCESS_DENIED, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_BUSY,
+        ERROR_PIPE_CONNECTED, GENERIC_READ, HANDLE, INVALID_HANDLE_VALUE, WAIT_TIMEOUT,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, FlushFileBuffers, ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE,
+        CreateFileW, ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED,
         FILE_WRITE_DATA, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
     };
     use windows_sys::Win32::System::Pipes::{
@@ -106,7 +114,16 @@ mod windows_imp {
         PIPE_WAIT,
     };
     use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE};
+    use windows_sys::Win32::System::IO::{
+        CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
+
+    const CONNECT_WAIT_MS: u32 = 3000;
+    // A secondary waiting for the pipe can outlast a stalled connected client.
+    const SERVER_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(2);
+    const CLIENT_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(3);
 
     pub(super) struct OwnedHandle(HANDLE);
 
@@ -116,6 +133,79 @@ mod windows_imp {
     impl OwnedHandle {
         fn raw(&self) -> HANDLE {
             self.0
+        }
+
+        fn read(&self, buffer: &mut [u8], deadline: Instant) -> io::Result<usize> {
+            self.overlapped(Some(deadline), |operation| unsafe {
+                ReadFile(
+                    self.raw(),
+                    buffer.as_mut_ptr(),
+                    buffer.len() as u32,
+                    ptr::null_mut(),
+                    operation,
+                )
+            })
+        }
+
+        fn write(&self, buffer: &[u8], deadline: Instant) -> io::Result<()> {
+            let written = self.overlapped(Some(deadline), |operation| unsafe {
+                WriteFile(
+                    self.raw(),
+                    buffer.as_ptr(),
+                    buffer.len() as u32,
+                    ptr::null_mut(),
+                    operation,
+                )
+            })?;
+            if written != buffer.len() {
+                return Err(io::ErrorKind::WriteZero.into());
+            }
+            Ok(())
+        }
+
+        fn overlapped(
+            &self,
+            deadline: Option<Instant>,
+            start: impl FnOnce(*mut OVERLAPPED) -> i32,
+        ) -> io::Result<usize> {
+            let event = unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) };
+            if event.is_null() {
+                return Err(last_error());
+            }
+            let event = OwnedHandle(event);
+            let mut operation = OVERLAPPED {
+                hEvent: event.raw(),
+                ..Default::default()
+            };
+            if start(&mut operation) == 0 {
+                let error = last_error();
+                if error.raw_os_error() != Some(ERROR_IO_PENDING as i32) {
+                    return Err(error);
+                }
+            }
+            let wait_ms = deadline.map_or(INFINITE, |deadline| {
+                deadline
+                    .saturating_duration_since(Instant::now())
+                    .as_millis()
+                    .max(1) as u32
+            });
+            let mut count = 0;
+            if unsafe { GetOverlappedResultEx(self.raw(), &mut operation, &mut count, wait_ms, 0) }
+                != 0
+            {
+                return Ok(count as usize);
+            }
+            let error = last_error();
+            if error.raw_os_error() == Some(WAIT_TIMEOUT as i32) {
+                // Cancellation is asynchronous. The buffer and OVERLAPPED must stay valid
+                // until Windows completes the canceled operation.
+                unsafe {
+                    CancelIoEx(self.raw(), &operation);
+                    GetOverlappedResult(self.raw(), &operation, &mut count, 1);
+                }
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            Err(error)
         }
     }
 
@@ -143,19 +233,22 @@ mod windows_imp {
         if unsafe { ProcessIdToSessionId(std::process::id(), &mut session) } == 0 {
             return Err(last_error());
         }
-        Ok(format!("{INSTANCE_PIPE_NAME}.{session}.{}", super::super::local_state::profile_id(state_path)))
+        Ok(format!(
+            "{INSTANCE_PIPE_NAME}.{session}.{}",
+            super::super::local_state::profile_id(state_path)
+        ))
     }
 
     pub fn try_create_first_pipe(pipe_name: &str) -> io::Result<Option<OwnedHandle>> {
         let handle = unsafe {
             CreateNamedPipeW(
                 wide(pipe_name).as_ptr(),
-                PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
                 PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                 1,
                 1,
                 MAX_MESSAGE as u32,
-                3000,
+                CONNECT_WAIT_MS,
                 ptr::null(),
             )
         };
@@ -173,104 +266,78 @@ mod windows_imp {
         }
     }
 
+    fn open_client(pipe_name: &[u16]) -> io::Result<OwnedHandle> {
+        let handle = unsafe {
+            CreateFileW(
+                pipe_name.as_ptr(),
+                GENERIC_READ | FILE_WRITE_DATA,
+                0,
+                ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_OVERLAPPED,
+                ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            Err(last_error())
+        } else {
+            Ok(OwnedHandle(handle))
+        }
+    }
+
     pub fn forward_to_existing(pipe_name: &str, route: Option<&str>) -> io::Result<()> {
         let pipe_name_wide = wide(pipe_name);
-        let open = || {
-            let handle = unsafe {
-                CreateFileW(
-                    pipe_name_wide.as_ptr(),
-                    GENERIC_READ | FILE_WRITE_DATA,
-                    0,
-                    ptr::null(),
-                    OPEN_EXISTING,
-                    0,
-                    ptr::null_mut(),
-                )
-            };
-            if handle == INVALID_HANDLE_VALUE {
-                Err(last_error())
-            } else {
-                Ok(OwnedHandle(handle))
-            }
-        };
-        let client = match open() {
+        let client = match open_client(&pipe_name_wide) {
             Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
-                if unsafe { WaitNamedPipeW(pipe_name_wide.as_ptr(), 3000) } == 0 {
+                if unsafe { WaitNamedPipeW(pipe_name_wide.as_ptr(), CONNECT_WAIT_MS) } == 0 {
                     return Err(last_error());
                 }
-                open()?
+                open_client(&pipe_name_wide)?
             }
             result => result?,
         };
         let bytes = route.unwrap_or("\n").as_bytes();
         let mut primary_pid = 0;
-        let (ok, written) = unsafe {
+        unsafe {
             if GetNamedPipeServerProcessId(client.raw(), &mut primary_pid) != 0 {
                 AllowSetForegroundWindow(primary_pid);
             }
-            let mut written = 0u32;
-            let ok = WriteFile(
-                client.raw(),
-                bytes.as_ptr(),
-                bytes.len() as u32,
-                &mut written,
-                ptr::null_mut(),
-            );
-            (ok, written)
-        };
-        if ok == 0 {
-            Err(last_error())
-        } else if written as usize != bytes.len() {
-            Err(io::ErrorKind::WriteZero.into())
-        } else {
-            // Keep the connection open until the listener has consumed the message.
-            let mut ack = 0u8;
-            let mut read = 0;
-            if unsafe { ReadFile(client.raw(), &mut ack, 1, &mut read, ptr::null_mut()) } == 0 {
-                return Err(last_error());
-            }
-            if read != 1 || ack != 1 {
-                return Err(io::ErrorKind::InvalidData.into());
-            }
-            Ok(())
         }
+        let deadline = Instant::now() + CLIENT_EXCHANGE_TIMEOUT;
+        client.write(bytes, deadline)?;
+        let mut ack = [0];
+        if client.read(&mut ack, deadline)? != 1 || ack != [1] {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(())
     }
 
     fn read_message(server: &OwnedHandle) -> io::Result<Option<String>> {
-        let connected = unsafe { ConnectNamedPipe(server.raw(), ptr::null_mut()) };
-        if connected == 0 {
-            let error = unsafe { GetLastError() };
-            if error == ERROR_NO_DATA {
-                unsafe { DisconnectNamedPipe(server.raw()) };
-            }
-            if error != ERROR_PIPE_CONNECTED {
-                return Err(io::Error::from_raw_os_error(error as i32));
+        let connection = server.overlapped(None, |operation| unsafe {
+            ConnectNamedPipe(server.raw(), operation)
+        });
+        if let Err(error) = connection {
+            match error.raw_os_error().map(|code| code as u32) {
+                Some(ERROR_PIPE_CONNECTED) => {}
+                Some(ERROR_NO_DATA) => {
+                    unsafe { DisconnectNamedPipe(server.raw()) };
+                    return Err(error);
+                }
+                _ => return Err(error),
             }
         }
-        let mut buffer = [0u8; MAX_MESSAGE];
-        let mut read = 0u32;
-        let ok = unsafe {
-            ReadFile(
-                server.raw(),
-                buffer.as_mut_ptr(),
-                buffer.len() as u32,
-                &mut read,
-                ptr::null_mut(),
-            )
-        };
-        let message = if ok == 0 {
-            Err(last_error())
-        } else {
-            parse_message(&buffer[..read as usize])
-        };
-        let ack = u8::from(message.is_ok());
-        unsafe {
-            let mut written = 0;
-            if WriteFile(server.raw(), &ack, 1, &mut written, ptr::null_mut()) != 0 {
-                FlushFileBuffers(server.raw());
+        let deadline = Instant::now() + SERVER_EXCHANGE_TIMEOUT;
+        let mut buffer = [0; MAX_MESSAGE];
+        let message = server.read(&mut buffer, deadline).and_then(|read| {
+            let message = parse_message(&buffer[..read]);
+            if server.write(&[u8::from(message.is_ok())], deadline).is_ok() {
+                // Disconnect would discard an unread ack. The client closes after reading
+                // it, so wait for that close with the same deadline as the route and ack.
+                let _ = server.read(&mut [0], deadline);
             }
-            DisconnectNamedPipe(server.raw());
-        }
+            message
+        });
+        unsafe { DisconnectNamedPipe(server.raw()) };
         message
     }
 
@@ -293,6 +360,42 @@ mod windows_imp {
                 on_route(route);
             }
         });
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn listener_recovers_when_connected_clients_stall() {
+        let name = format!("{INSTANCE_PIPE_NAME}.stall-test.{}", std::process::id());
+        let server = try_create_first_pipe(&name).unwrap().unwrap();
+        let path = "/app/sales-invoice";
+        let (send, receive) = std::sync::mpsc::channel();
+        spawn_listener(server, move |route| send.send(route).unwrap());
+
+        let stalled_before_route = open_client(&wide(&name)).unwrap();
+        forward_to_existing(&name, Some(path)).unwrap();
+        assert_eq!(
+            receive
+                .recv_timeout(CLIENT_EXCHANGE_TIMEOUT)
+                .unwrap()
+                .as_deref(),
+            Some(path)
+        );
+        drop(stalled_before_route);
+
+        let stalled_before_ack = open_client(&wide(&name)).unwrap();
+        stalled_before_ack
+            .write(b"\n", Instant::now() + CLIENT_EXCHANGE_TIMEOUT)
+            .unwrap();
+        forward_to_existing(&name, Some(path)).unwrap();
+        assert_eq!(receive.recv_timeout(CLIENT_EXCHANGE_TIMEOUT).unwrap(), None);
+        assert_eq!(
+            receive
+                .recv_timeout(CLIENT_EXCHANGE_TIMEOUT)
+                .unwrap()
+                .as_deref(),
+            Some(path)
+        );
+        drop(stalled_before_ack);
     }
 }
 
