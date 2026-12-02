@@ -122,6 +122,11 @@ class NormalizationTests(unittest.TestCase):
             "frappe.client.validate_link_and_fetch",
             "frappe.email.get_contact_list",
             "frappe.utils.print_format.download_pdf",
+            "frappe.desk.form.linked_with.get_linked_docs_to_delete",
+            "frappe.desk.form.linked_with.get_submitted_linked_docs",
+            "erpnext.controllers.accounts_controller.get_default_taxes_and_charges",
+            "erpnext.setup.doctype.company.company.get_default_company_address",
+            "erpnext.stock.get_item_details.get_item_tax_template",
         ):
             key = request_key("POST", "/api/method/" + rpc)
             self.assertTrue(read_request(key), rpc)

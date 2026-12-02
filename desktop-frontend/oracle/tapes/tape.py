@@ -48,7 +48,9 @@ frappe.desk.form.load.getdoc
 frappe.desk.form.load.getdoctype
 frappe.desk.form.load.get_docinfo
 frappe.desk.form.linked_with.get_linked_docs
+frappe.desk.form.linked_with.get_linked_docs_to_delete
 frappe.desk.form.linked_with.get_linked_doctypes
+frappe.desk.form.linked_with.get_submitted_linked_docs
 frappe.desk.listview.get_list_settings
 frappe.desk.notifications.get_open_count
 frappe.desk.query_report.get_script
@@ -68,14 +70,17 @@ erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule
 erpnext.accounts.utils.get_account_balances_coa
 erpnext.accounts.utils.get_fiscal_year
 erpnext.accounts.doctype.account.account.get_children
+erpnext.controllers.accounts_controller.get_default_taxes_and_charges
 erpnext.controllers.taxes_and_totals.get_round_off_applicable_accounts
 erpnext.controllers.taxes_and_totals.get_rounding_tax_settings
 erpnext.selling.doctype.customer.customer_overview.get_customer_companies
+erpnext.setup.doctype.company.company.get_default_company_address
 erpnext.selling.doctype.sales_order.sales_order.get_stock_reservation_status
 erpnext.stock.dashboard.item_dashboard.get_data
 erpnext.stock.doctype.stock_settings.stock_settings.get_enable_stock_uom_editing
 erpnext.stock.doctype.warehouse.warehouse.get_children
 erpnext.stock.get_item_details.apply_price_list
+erpnext.stock.get_item_details.get_item_tax_template
 """.split())
 CLIENT_BOOKKEEPING = {
     "/api/method/frappe.model.utils.user_settings.save",
