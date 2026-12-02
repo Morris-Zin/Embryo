@@ -1846,7 +1846,10 @@ pub(crate) struct CounterBootDataParts {
     pub(crate) print_token: String,
 }
 
-pub(crate) fn parse_counter_context(context: &serde_json::Value) -> CounterBootDataParts {
+pub(crate) fn parse_counter_context(
+    context: &serde_json::Value,
+    configured_price_list: &str,
+) -> CounterBootDataParts {
     let warehouses = choice_rows(
         context.get("warehouses").unwrap_or(&serde_json::Value::Null),
         "name",
@@ -1879,7 +1882,8 @@ pub(crate) fn parse_counter_context(context: &serde_json::Value) -> CounterBootD
         price_list: context
             .get("default_price_list")
             .and_then(|value| value.as_str())
-            .unwrap_or("Standard Selling")
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or(configured_price_list)
             .to_owned(),
         print_endpoint: context
             .get("print_endpoint")
@@ -1918,7 +1922,7 @@ pub(crate) fn fetch_counter_boot_data(
             }),
         )
     }).ok();
-    let parts = parse_counter_context(&context);
+    let parts = parse_counter_context(&context, &config.price_list);
     let warehouse = counter_warehouse_for_boot(
         selected_warehouse,
         &config.warehouse,
@@ -2216,20 +2220,27 @@ mod tests {
             "default_price_list": "Standard Selling",
             "print_endpoint": "http://printer/print",
             "print_token": "token"
-        }));
+        }), "Configured Selling");
         assert_eq!(parts.warehouses, vec![("Shop".to_owned(), "Shop - KMD".to_owned())]);
         assert_eq!(parts.customers.len(), 2);
         assert_eq!(parts.payment_modes.len(), 2);
         assert_eq!(parts.context_default_warehouse, "Shop - KMD");
+        assert_eq!(parts.price_list, "Standard Selling");
     }
 
     #[test]
     fn counter_context_tolerates_missing_sections() {
-        let parts = parse_counter_context(&json!({}));
+        let parts = parse_counter_context(&json!({}), "Standard Selling");
         assert!(parts.warehouses.is_empty());
         assert_eq!(parts.customers.len(), 1);
         assert_eq!(parts.payment_modes.len(), 1);
         assert_eq!(parts.price_list, "Standard Selling");
+    }
+
+    #[test]
+    fn transfer_context_keeps_the_configured_price_list() {
+        let parts = parse_counter_context(&json!({"mode": "transfer"}), "Regional Selling");
+        assert_eq!(parts.price_list, "Regional Selling");
     }
 
 
