@@ -250,37 +250,45 @@
     "astra_counter_large_sales": {
       "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
       "finding_id": "astra_counter_large_sales",
+      "fix_summary": "PR #151: full background acceptance contract (displayed_terms, request id, immutable basket, single receipt); tests 99/100 rows + lost response; live 100-item sale HTTP 202 -> posted -> one receipt",
       "opened_at": "2026-12-02T18:50:19Z",
+      "resolved_at": "2026-12-02T19:45:00Z",
       "severity": "P1",
       "source": "review",
-      "status": "open",
+      "status": "fixed_pending_review",
       "summary": "Counter sales with >=100 items fail background acceptance: displayed_terms missing; accepted-sale request status/URL and nested receipt not reconciled (lib.rs:459, main.rs:1494)"
     },
     "astra_invoice_detail_totals": {
       "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
       "finding_id": "astra_invoice_detail_totals",
+      "fix_summary": "PR #151: invoice detail edits use khitmee_ops transaction_preview; live taxed invoice shows 220 on native and web",
       "opened_at": "2026-12-02T18:50:20Z",
+      "resolved_at": "2026-12-02T19:45:01Z",
       "severity": "P1",
       "source": "review",
-      "status": "open",
+      "status": "fixed_pending_review",
       "summary": "Invoice detail qty/rate edits copy line subtotal into grand/rounded/outstanding totals, omitting taxes and payments (counter.rs:1061,1119; main.rs:1619,1632)"
     },
     "astra_invoice_ui_blocking": {
       "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
       "finding_id": "astra_invoice_ui_blocking",
+      "fix_summary": "PR #151: invoice save/submit/cancel via spawn_erp with pending-state guard and origin-bound completion",
       "opened_at": "2026-12-02T18:50:21Z",
+      "resolved_at": "2026-12-02T19:45:01Z",
       "severity": "P2",
       "source": "review",
-      "status": "open",
+      "status": "fixed_pending_review",
       "summary": "Invoice save/submit/cancel run blocking HTTP on the UI thread under a state borrow (main.rs:1731)"
     },
     "astra_missing_kernel_laws": {
       "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
       "finding_id": "astra_missing_kernel_laws",
+      "fix_summary": "PR #150: desktop.user_settings_shared and desktop.a11y_tree registered with PR obligations and canaries (369 kernel tests pass)",
       "opened_at": "2026-12-02T18:50:21Z",
+      "resolved_at": "2026-12-02T19:45:20Z",
       "severity": "P2",
       "source": "review",
-      "status": "open",
+      "status": "fixed_pending_review",
       "summary": "desktop.user_settings_shared and desktop.a11y_tree laws required by the spec are not implemented/registered"
     },
     "astra_replay_stale_read": {
@@ -308,10 +316,12 @@
     "astra_stale_form_completion": {
       "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
       "finding_id": "astra_stale_form_completion",
+      "fix_summary": "PR #149: completions bound to view generation + draft identity; caches invalidated on confirmed writes; delayed-save replay scenarios pass",
       "opened_at": "2026-12-02T18:50:20Z",
+      "resolved_at": "2026-12-02T19:45:01Z",
       "severity": "P1",
       "source": "review",
-      "status": "open",
+      "status": "fixed_pending_review",
       "summary": "Late save completion of draft A can clear/replace draft B on the same NewForm route; cache invalidation dropped when navigated away (integration.rs:1527, form.rs:1462)"
     },
     "astra_vacuous_ratchet": {
@@ -1143,6 +1153,31 @@
       "at": "2026-12-02T19:37:15Z",
       "event": "resolve-finding",
       "finding_id": "astra_ci_tape_bootstrap"
+    },
+    {
+      "at": "2026-12-02T19:45:00Z",
+      "event": "resolve-finding",
+      "finding_id": "astra_counter_large_sales"
+    },
+    {
+      "at": "2026-12-02T19:45:01Z",
+      "event": "resolve-finding",
+      "finding_id": "astra_invoice_detail_totals"
+    },
+    {
+      "at": "2026-12-02T19:45:01Z",
+      "event": "resolve-finding",
+      "finding_id": "astra_invoice_ui_blocking"
+    },
+    {
+      "at": "2026-12-02T19:45:01Z",
+      "event": "resolve-finding",
+      "finding_id": "astra_stale_form_completion"
+    },
+    {
+      "at": "2026-12-02T19:45:20Z",
+      "event": "resolve-finding",
+      "finding_id": "astra_missing_kernel_laws"
     }
   ],
   "issue_number": 64,
@@ -1420,7 +1455,7 @@
   },
   "status": "in_progress",
   "total_attempts": 0,
-  "updated_at": "2026-12-02T19:37:15Z",
+  "updated_at": "2026-12-02T19:45:20Z",
   "verification": {
     "integrated": {
       "decisions": {
