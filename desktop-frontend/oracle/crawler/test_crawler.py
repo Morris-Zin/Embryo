@@ -1,0 +1,194 @@
+"""Offline tests for safety, capture, and deterministic artifacts."""
+
+import importlib.util
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from artifacts import Corpus
+from behavior import delta, identity, route_example, safe_action
+from crawl import action_candidates, probe, reached
+from discovery import Target, plan
+from transport import Desk, Pacer, request_allowed, request_arguments
+
+
+ROOT = Path(__file__).resolve().parent
+SCENARIO = importlib.util.spec_from_file_location(
+    "runner_scenario", ROOT.parents[1] / "e2e" / "scenario.py",
+)
+runner = importlib.util.module_from_spec(SCENARIO)
+SCENARIO.loader.exec_module(runner)
+
+
+def element(**changes):
+    return {"id": "7", "kind": "field", "disabled": False, "label": "",
+            "dataLabel": "", "field": "customer", "type": "Link", "href": "",
+            "modal": False, "role": "input", "expandable": False, **changes}
+
+
+class FakePage:
+    def __init__(self):
+        self.actions = []
+        self.keyboard = self
+
+    def locator(self, selector):
+        self.actions.append(selector)
+        return self
+
+    def focus(self, timeout):
+        self.actions.append("focus")
+
+    def click(self, timeout):
+        self.actions.append("click")
+
+    def press(self, keys):
+        self.actions.append(keys)
+
+
+class SafetyTests(unittest.TestCase):
+    def test_deny_list_applies_even_to_elements_with_safe_roles(self):
+        for label in ("Submit", "Cancel", "Save", "Delete", "Amend", "Email", "Send",
+                      "Assign to Me", "Download PDF", "Edit", "Archive"):
+            with self.subTest(label=label):
+                self.assertIsNone(safe_action(element(label=label, kind="menu")))
+        self.assertIsNone(safe_action(element(kind="menu", dataLabel="Delete")))
+        self.assertIsNone(safe_action(element(kind="menu", href="/app/%64elete")))
+        self.assertIsNone(safe_action(element(type="Password")))
+        self.assertIsNone(safe_action(element(kind="sidebar", href="https://elsewhere.invalid/app/selling")))
+        self.assertIsNone(safe_action(element(kind="menu-item", label="Yes", modal=True)))
+
+    def test_browser_firewall_rejects_mutations_and_command_overrides(self):
+        read = "/api/method/frappe.desk.reportview.get"
+        self.assertTrue(request_allowed("POST", read, {}, {"doctype": "Item"}, "xhr"))
+        for method, path, query, body in (
+            ("GET", "/api/method/frappe.client.delete", {}, {}),
+            ("POST", "/api/method/frappe.desk.form.save.savedocs", {}, {}),
+            ("POST", "/api/resource/Item", {}, {}),
+            ("DELETE", "/api/resource/Item/e2e-crawler-lookalike", {}, {}),
+            ("GET", "/app/item", {"cmd": "frappe.client.delete"}, {}),
+            ("POST", read, {}, {"cmd": "frappe.client.delete"}),
+            ("POST", read, {"cmd": "frappe.desk.reportview.get"}, {"cmd": ["frappe.desk.reportview.get"]}),
+            ("POST", read, {}, {"_method": "DELETE"}),
+            ("POST", read, {}, None),
+        ):
+            self.assertFalse(request_allowed(method, path, query, body, "xhr"), (method, path))
+
+    def test_form_and_json_arguments_never_emit_values(self):
+        for body, content_type in (
+            ("filters=%7B%22customer%22%3A%22secret%22%7D&start=1&flag=true&text=Alice",
+             "application/x-www-form-urlencoded"),
+            ('{"filters":{"customer":"secret"},"start":1,"flag":true,"text":"Alice"}', "application/json"),
+        ):
+            query, form = request_arguments(
+                "https://private.invalid/api/resource/Item/private-document?name=private", body, content_type,
+            )
+            info = Desk.describe("GET", "/api/resource/Item/private-document", query, form, 200)
+            self.assertEqual(info, {"method": "GET", "path": "/api/resource/{doctype}/{document}",
+                                    "query": {"name": "string"}, "status": 200,
+                                    "form": {"filters": "object", "start": "integer",
+                                             "flag": "boolean", "text": "string"}})
+        self.assertIsNone(identity(element(label="private customer name"))["label"])
+        self.assertEqual(route_example(["Form", "Item", "private name"], set()), "/app/item/{document}")
+        self.assertEqual(route_example(["print", "Item", "private name"], set()), "/app/print/item/{document}")
+
+    def test_rate_limit_retries_with_backoff(self):
+        class Response:
+            def __init__(self, status, retry=""):
+                self.status = status
+                self.headers = {"retry-after": retry}
+                self.disposed = False
+
+            def dispose(self):
+                self.disposed = True
+
+        busy = Response(429, "3")
+        success = Response(200)
+        replies = iter([busy, success])
+        delays = []
+        self.assertIs(Pacer(interval=0).run(lambda: next(replies), wait=delays.append), success)
+        self.assertIn(3, delays)
+        self.assertTrue(busy.disposed)
+
+
+class PageTests(unittest.TestCase):
+    def test_probes_use_current_inventory_and_only_allowed_shortcuts(self):
+        page = FakePage()
+        state = {"elements": [element(), element(kind="menu", label="Menu"), element(label="Save")],
+                 "shortcuts": [{"keys": "escape"}, {"keys": "ctrl+s"}]}
+        for choice, action in action_candidates(state):
+            probe(page, choice, action)
+        self.assertEqual(page.actions, ['[data-crawler-id="7"]', "focus",
+                                        '[data-crawler-id="7"]', "click", "Escape"])
+
+    def test_route_and_visible_archetype_are_both_required(self):
+        target = Target("Item", "report", "/app/item/view/report", ("List", "Item", "Report"))
+        state = {"route": ["List", "Item", "List"], "markers": {"report": True}}
+        self.assertFalse(reached(target, state))
+        state["route"][-1] = "Report"
+        self.assertTrue(reached(target, state))
+        state["markers"]["report"] = False
+        self.assertFalse(reached(target, state))
+
+    def test_dialog_delta_keeps_structure_but_drops_field_values_and_messages(self):
+        before = {"counts": {"dialogs": 0}, "dialogFields": [], "indicators": ["Draft"]}
+        after = {"counts": {"dialogs": 1}, "alerts": ["Private customer"], "indicators": ["Not Saved"],
+                 "dialogFields": [{"title": "Private document", "fields": [["customer", "Link"]]}]}
+        self.assertEqual(delta(before, after), {
+            "dom": {"dialogs": 1}, "dialogs_opened": [{"title": "{dialog}", "fields": [["customer", "Link"]]}],
+            "alerts": ["{message}"], "indicators_before": ["Draft"], "indicators_after": ["Not Saved"],
+        })
+
+
+class ArtifactTests(unittest.TestCase):
+    def test_dedup_uses_archetype_control_action_and_is_order_independent(self):
+        item = Target("Item", "form", "/app/item/new", ("Form", "Item", "@new"))
+        customer = Target("Customer", "form", "/app/customer/{latest}", ("Form", "Customer", "private"), False)
+        results = []
+        for pair in ((item, customer), (customer, item)):
+            corpus = Corpus()
+            for target in pair:
+                corpus.record(target, "Link", "focus", {"calls": [], "feedback": {}})
+            with TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                corpus.write(root)
+                paths = list(root.glob("corpus/*/*.json"))
+                self.assertEqual(len(paths), 1)
+                results.append(paths[0].read_bytes())
+        self.assertEqual(results[0], results[1])
+        entry = json.loads(results[0])
+        self.assertEqual(entry["observed_count"], 2)
+        self.assertEqual(entry["example_doctypes"], ["Customer", "Item"])
+        self.assertEqual(len(entry["observations"]), 1)
+
+    def test_scenario_uses_runner_vocabulary_and_drops_private_routes(self):
+        corpus = Corpus()
+        item = Target("Item", "list", "/app/item", ("List", "Item", "List"))
+        corpus.add_scenario(item, "/app/item")
+        corpus.add_scenario(item, "/app/selling", {"kind": "sidebar", "label": "Selling"})
+        corpus.add_scenario(item, "/app/item/{document}")
+        recent = Target("Item", "form", "/app/item/{latest}", ("Form", "Item", "private"), False)
+        corpus.add_scenario(recent, "/app/item")
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            corpus.write(root)
+            scenarios = runner.load_scenarios(root / "scenarios")
+        self.assertCountEqual(scenarios, ["oracle_app_item", "oracle_app_item_sidebar_selling"])
+        self.assertEqual(scenarios["oracle_app_item_sidebar_selling"]["steps"][1],
+                         {"action": "click_sidebar", "label": "Selling"})
+
+    def test_discovery_ranks_by_count_and_attempts_every_list_archetype(self):
+        class Site:
+            def get_json(self, path, params):
+                return {"message": {"Sales Invoice": 1000, "Item": 20, "GL Entry": 2000}.get(params["doctype"], 0)}
+
+            def rows(self, doctype, **params):
+                return [{"name": "private"}]
+
+        sample, targets = plan(Site(), core_limit=6, top=1, related_limit=0)
+        self.assertEqual(sample[:3], ["GL Entry", "Sales Invoice", "Item"])
+        self.assertCountEqual(
+            [target.archetype for target in targets if target.doctype == "Item"],
+            ["list", "form", "form", "report", "tree", "kanban", "calendar", "dashboard", "print"],
+        )
+        self.assertFalse(any("private" in target.route for target in targets))
