@@ -99,6 +99,8 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(set(scenarios), {
             "sidebar_switch", "form_save", "form_tag", "form_comment",
             "form_assign", "list_open_back", "form_header_visual",
+            "form_connections", "form_grid", "form_header_actions",
+            "form_quick_entry", "form_select_link", "form_lifecycle", "form_grid_totals",
         })
         self.assertEqual(interpolate(scenarios["sidebar_switch"]["steps"][0], CONTEXT), {
             "action": "open_route", "route": "/app/item/E2E-000000000001",
@@ -106,7 +108,7 @@ class ScenarioTests(unittest.TestCase):
 
     def test_owner_and_crawler_scenarios_load_together(self):
         scenarios = load_scenarios(SCENARIO_DIRS)
-        self.assertEqual(len(scenarios), 75)
+        self.assertEqual(len(scenarios), 82)
         self.assertIn("form_save", scenarios)
         self.assertIn("oracle_app_account_view_dashboard", scenarios)
         self.assertIn("oracle_app_query_report_accounts_20payable", scenarios)
@@ -267,6 +269,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_server_assertion_uses_readback_and_cleanup_runs_on_failure(self):
         bench, desk = FakeBench(), FakeDesk()
+        desk.service_pending_requests = lambda: bench.events.append("request dispatched")
         scenario = {"name": "save", "steps": [{
             "assert": "server_state", "check": {"kind": "description"}, "value": "{original}",
         }, {"action": "click_action", "action_name": "Save"}]}
@@ -274,7 +277,8 @@ class RunnerTests(unittest.TestCase):
                             "native", self.directory, {})
         self.assertEqual(result["status"], "FAIL")
         self.assertEqual(result["steps"][0]["status"], "PASS")
-        self.assertEqual(bench.events, ["created", (CONTEXT["document"], {"kind": "description"}), "deleted"])
+        self.assertEqual(bench.events, ["created", "request dispatched",
+                                       (CONTEXT["document"], {"kind": "description"}), "deleted"])
         self.assertTrue(desk.closed)
         self.assertEqual(bench.rows, {})
 
@@ -497,18 +501,19 @@ class DriverTests(unittest.TestCase):
         ):
             self.assertEqual(native.route(), "/app/item/E2E-123")
 
-    def test_native_form_uses_identified_doctype_crumb_and_rendered_title(self):
+    def test_native_form_distinguishes_document_name_from_rendered_title(self):
         native = NativeDriver(None, None, CONTEXT)
         tree = [
             {"accessibleLabel": "Back to list", "accessibleRole": "Button"},
-            {"accessibleLabel": "Item", "typeNamesAndIds": [{"id": "AppShell::doctype-breadcrumb"}]},
-            {"accessibleLabel": "E2E-123", "typeNamesAndIds": [{"id": "AppShell::route-breadcrumb"}]},
-            {"accessibleLabel": "E2E-123", "typeNamesAndIds": [{"id": "FrappeFormView::document-title"}]},
+            {"accessibleLabel": "Sales Order", "typeNamesAndIds": [{"id": "AppShell::doctype-breadcrumb"}]},
+            {"accessibleLabel": "e2e-123", "typeNamesAndIds": [{"id": "AppShell::route-breadcrumb"}]},
+            {"accessibleLabel": "e2e-123", "accessibleValue": "e2e-123-00001",
+             "typeNamesAndIds": [{"id": "FrappeFormView::document-title"}]},
         ]
         with patch.object(native, "tree", return_value=tree):
-            self.assertEqual(native.route(), "/app/item/E2E-123")
-            self.assertEqual(native.title(), "E2E-123")
-            self.assertEqual(native.breadcrumb(), ["Item", "E2E-123"])
+            self.assertEqual(native.route(), "/app/sales-order/e2e-123-00001")
+            self.assertEqual(native.title(), "e2e-123")
+            self.assertEqual(native.breadcrumb(), ["Sales Order", "e2e-123"])
 
     def test_native_report_builder_waits_for_loaded_report(self):
         native = NativeDriver(None, None, CONTEXT)
@@ -636,6 +641,8 @@ class DriverTests(unittest.TestCase):
         with patch.object(driver, "page", create=True) as page:
             page.is_closed.return_value = False
             route = Mock()
+            route.request.url = "http://127.0.0.1:18086/api/method/frappe.desk.form.save.savedocs"
             route.fetch.side_effect = RuntimeError("private test header")
             driver.retry_busy_request(route)
+            route.fetch.assert_called_once_with(timeout=45000, max_redirects=0)
             route.abort.assert_called_once_with()

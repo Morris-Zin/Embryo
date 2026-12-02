@@ -114,8 +114,18 @@ def check_step(driver, bench, context, step, timeout, state=None):
         return actual is presence, f"{expected}: {'visible' if presence else 'hidden'}", (
             f"{expected}: {'visible' if actual else 'hidden'}"
         )
+    elif assertion == "control_shown":
+        probe = partial(driver.control_shown, expected)
+        expected = step.get("present", True)
+    elif assertion == "form_number":
+        probe = partial(driver.form_number, step["field"], step["label"], step.get("table"), step.get("row", 1))
     elif assertion == "server_state":
-        probe = partial(bench.check, context["document"], step["check"])
+        service_pending_requests = getattr(driver, "service_pending_requests", None)
+
+        def probe():
+            if service_pending_requests:
+                service_pending_requests()
+            return bench.check(context["document"], step["check"])
     elif assertion == "rpc_shape":
         def matching_calls():
             calls = driver.rpc_calls() if hasattr(driver, "rpc_calls") else []
@@ -181,7 +191,7 @@ def execute(driver, bench, scenario, context, target, directory, reference, time
                 )
                 row.update(status=status, expected=expected, actual=actual, **evidence)
             else:
-                passed, expected, actual = check_step(driver, bench, context, step, timeout, state)
+                passed, expected, actual = check_step(driver, bench, context, step, step.get("timeout", timeout), state)
                 row.update(status="PASS" if passed else "FAIL", expected=expected, actual=actual)
                 if not passed and verb == "route_is":
                     blocked = index
@@ -211,12 +221,13 @@ def execute(driver, bench, scenario, context, target, directory, reference, time
 def scenario_needs_fixture(scenario):
     fixture_actions = {
         "open_list_row", "set_field", "click_action", "add_tag", "add_comment", "assign_to",
+        "choose_link", "grid_action",
     }
     for step in scenario["steps"]:
         if step.get("action") in fixture_actions or step.get("assert") == "server_state":
             return True
     serialized = json.dumps(scenario["steps"])
-    return any(token in serialized for token in ("{document}", "{original}", "{comment}"))
+    return any(token in serialized for token in ("{document}", "{original}", "{comment}", "{customer}", "{order}"))
 
 
 def run_target(factory, bench, scenario, context, target, directory, reference):
@@ -229,7 +240,33 @@ def run_target(factory, bench, scenario, context, target, directory, reference):
             if needs_fixture:
                 if scenario["name"] == "form_tag":
                     cleanup.enter_context(bench.test_tag())
-                cleanup.enter_context(bench.fixture(context["document"], context["original"], context["comment"]))
+                if scenario["name"] in {"form_select_link", "form_grid"}:
+                    cleanup.enter_context(bench.fixture(context["document"], context["original"], context["comment"], stock=True))
+                else:
+                    cleanup.enter_context(bench.fixture(context["document"], context["original"], context["comment"]))
+                if scenario["name"] == "form_select_link":
+                    alternatives = bench.rows("Item Group", [
+                        ["is_group", "=", 0], ["name", "!=", bench.item_defaults["item_group"]],
+                    ], limit=1)
+                    if not alternatives:
+                        raise SetupError("The Link scenario needs a second leaf Item Group")
+                    context["item_group"] = alternatives[0]["name"]
+                if scenario["name"] == "form_quick_entry":
+                    context["stock_uom"] = bench.item_defaults["stock_uom"]
+                order_scenario = scenario["name"] in {"form_lifecycle", "form_grid_totals"}
+                if order_scenario or scenario["name"] == "form_connections":
+                    context["customer"] = cleanup.enter_context(
+                        bench.customer_fixture(context["document"].lower()),
+                    )
+                if order_scenario:
+                    context["order"] = cleanup.enter_context(bench.sales_order_fixture(
+                        context["document"].lower(), context["document"], context["customer"],
+                        tax_rate=10 if scenario["name"] == "form_grid_totals" else None,
+                    ))
+                fixtures = context.setdefault("fixtures", {})
+                for key in ("customer", "order"):
+                    if key in context:
+                        fixtures[key] = context[key]
                 started_fixture = True
             driver = factory(context)
             try:
@@ -508,11 +545,12 @@ def run_main(argv):
     scenarios = load_scenarios(SCENARIO_DIRS)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", choices=("web", "native", "both"), default="both")
-    parser.add_argument("--scenario", choices=[*scenarios, "all"], default="all")
+    parser.add_argument("--scenario", choices=[*scenarios, "all"], action="append",
+                        help="Scenario to run, repeatable. Defaults to all scenarios.")
     add_common_arguments(parser)
     args = parser.parse_args(argv)
     targets = ("web", "native") if args.target == "both" else (args.target,)
-    names = list(scenarios) if args.scenario == "all" else [args.scenario]
+    names = list(scenarios) if not args.scenario or "all" in args.scenario else list(dict.fromkeys(args.scenario))
     run = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
     directory = (args.out or ROOT / "test-results" / f"{run}-{uuid4().hex[:6]}").resolve()
     _reports, _metadata, status = run_batch(args, scenarios, names, targets, run, directory)

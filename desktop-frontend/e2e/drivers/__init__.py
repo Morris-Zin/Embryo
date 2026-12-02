@@ -1,5 +1,6 @@
 """Live desktop and browser adapters for the shared scenario vocabulary."""
 
+import re
 import time
 from urllib.parse import quote, unquote, urlsplit
 
@@ -60,6 +61,11 @@ class ActionError(RuntimeError):
 
 class SetupError(ActionError):
     """The target could not start the requested journey."""
+
+
+def numeric_value(text):
+    match = re.search(r"-?\d[\d,]*(?:\.\d+)?", text or "")
+    return float(match.group().replace(",", "")) if match else None
 
 
 def until(probe, predicate=bool, timeout=7):

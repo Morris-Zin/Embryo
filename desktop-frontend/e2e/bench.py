@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from html import unescape
 from http.cookiejar import CookieJar
 import json
@@ -152,6 +153,11 @@ class Bench:
 
     def check(self, name, check):
         kind = check["kind"]
+        if kind == "field":
+            return self.get(check.get("doctype", "Item"), check.get("document", name)).get(check["field"])
+        if kind == "grid_values":
+            rows = self.get("Item", name).get(check["table"], [])
+            return [row.get(check["field"]) for row in rows]
         if kind == "description":
             return plain_text(self.get("Item", name).get("description"))
         if kind == "tag":
@@ -213,7 +219,7 @@ class Bench:
                     self.delete("Tag", tag)
 
     @contextmanager
-    def fixture(self, name, description, comment):
+    def fixture(self, name, description, comment, stock=False):
         if not re.fullmatch(r"E2E-[a-f0-9]{12}", name):
             raise ValueError("Expected a unique E2E Item code")
         existing = self.rows("Item", [["name", "=", name]], limit=1)
@@ -229,7 +235,8 @@ class Bench:
             item = self.request("POST", self.resource("Item"), data={
                 "item_code": name, "item_name": name, "description": description,
                 **self.item_defaults,
-                "is_stock_item": 0,
+                "is_stock_item": int(stock),
+                **({"valuation_method": "Moving Average"} if stock else {}),
             })["data"]
             if item["name"] != name:
                 if item["item_name"] == name:
@@ -238,3 +245,80 @@ class Bench:
             yield
         finally:
             self.cleanup(name, comment)
+
+    @contextmanager
+    def customer_fixture(self, name):
+        if not re.fullmatch(r"e2e-[a-f0-9]{12}", name):
+            raise ValueError("Expected a unique disposable customer name")
+        filters = [["customer_name", "=", name]]
+        if self.rows("Customer", filters, limit=1):
+            raise RuntimeError("Disposable customer already exists")
+        defaults = self.rows("Customer", [], ("customer_group", "territory"), limit=1)
+        if not defaults:
+            raise RuntimeError("Bench needs a customer group and territory")
+        try:
+            data = {"customer_name": name, "customer_type": "Company", **defaults[0]}
+            yield self.request("POST", self.resource("Customer"), data=data)["data"]["name"]
+        finally:
+            for row in self.rows("Customer", filters):
+                self.delete("Customer", row["name"])
+
+    @contextmanager
+    def sales_order_fixture(self, token, item, customer, *, tax_rate=None):
+        if not re.fullmatch(r"e2e-[a-f0-9]{12}", token):
+            raise ValueError("Expected a unique disposable order token")
+        filters = [["po_no", "=", token]]
+        if self.rows("Sales Order", filters, limit=1):
+            raise RuntimeError("Disposable sales order already exists")
+        companies = self.rows("Company", [["is_group", "=", 0]],
+                              ("name", "default_currency"), limit=1)
+        price_lists = self.rows("Price List", [["selling", "=", 1], ["enabled", "=", 1]],
+                                ("name", "currency"), limit=1)
+        if not companies or not price_lists:
+            raise RuntimeError("Bench needs a company and enabled selling price list")
+        company, price_list = companies[0], price_lists[0]
+        taxes = {}
+        if tax_rate is not None:
+            accounts = self.rows("Account", [
+                ["company", "=", company["name"]], ["is_group", "=", 0],
+                ["account_type", "=", "Tax"], ["disabled", "=", 0],
+            ], limit=1)
+            if not accounts:
+                raise RuntimeError("The taxed Sales Order fixture needs an enabled Tax account")
+            taxes["taxes"] = [{
+                "account_head": accounts[0]["name"], "charge_type": "On Net Total",
+                "description": "E2E Tax", "rate": tax_rate,
+            }]
+        delivery = (date.today() + timedelta(days=1)).isoformat()
+        try:
+            doc = self.request("POST", self.resource("Sales Order"), data={
+                "naming_series": token + "-",
+                "po_no": token,
+                "company": company["name"],
+                "customer": customer,
+                "transaction_date": date.today().isoformat(),
+                "delivery_date": delivery,
+                "order_type": "Sales",
+                "currency": company["default_currency"],
+                "conversion_rate": 1,
+                "selling_price_list": price_list["name"],
+                "price_list_currency": price_list["currency"],
+                "plc_conversion_rate": 1,
+                "ignore_pricing_rule": 1,
+                **taxes,
+                "items": [{
+                    "item_code": item, "qty": 1, "rate": 1, "delivery_date": delivery,
+                    "uom": self.item_defaults["stock_uom"], "conversion_factor": 1,
+                }],
+            })["data"]
+            if not doc["name"].startswith(token + "-"):
+                raise RuntimeError("Bench did not name the order with the disposable prefix")
+            yield doc["name"]
+        finally:
+            for row in self.rows("Sales Order", filters, ("name", "docstatus")):
+                if row["docstatus"] == 1:
+                    if not row["name"].startswith(token + "-"):
+                        raise RuntimeError("Unexpected submitted order in fixture cleanup")
+                    self.request("POST", "/api/method/frappe.client.cancel",
+                                 data={"doctype": "Sales Order", "name": row["name"]})
+                self.delete("Sales Order", row["name"])
