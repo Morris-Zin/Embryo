@@ -41,9 +41,32 @@ class NormalizationTests(unittest.TestCase):
         self.assertEqual(request_key("GET", "/a?tag=a&tag=b")["args"], {"tag": ["a", "b"]})
         self.assertNotEqual(request_key("GET", "/a?tag=a&tag=b"), request_key("GET", "/a?tag=b&tag=a"))
 
+    def test_volatile_arguments_do_not_change_request_identity(self):
+        first = canonical_json({
+            "doc": {"modified": "2026-12-02 10:00:00.123", "creation": "2026-12-02 09:00:00"},
+            "csrf_token": "first", "client_voucher_id": "db6c5a48-8f38-4d69-a392-dd32a8f86f7d",
+            "posting_date": "2026-12-02",
+        })
+        second = canonical_json({
+            "doc": {"modified": "2026-12-02 10:00:01.456", "creation": "2026-12-02 09:00:01"},
+            "csrf_token": "second", "client_voucher_id": "7f78ec37-7d8c-462d-a1bb-d9905df35d3f",
+            "posting_date": "2026-12-02",
+        })
+        key = request_key("POST", "/api/method/save?_=17000000000.9", first, JSON)
+        self.assertEqual(key, request_key("POST", "/api/method/save?_=other", second, JSON))
+        self.assertNotIn("csrf_token", key["args"])
+        self.assertEqual(key["args"]["doc"]["modified"], "[timestamp]")
+        changed = json.loads(second)
+        changed["posting_date"] = "2026-12-03"
+        self.assertNotEqual(key, request_key("POST", "/api/method/save", canonical_json(changed), JSON))
+        self.assertNotEqual(
+            request_key("POST", "/api/method/rename", canonical_json({"name": "E2E-fixed"}), JSON),
+            request_key("POST", "/api/method/rename", canonical_json({"name": "E2E-other"}), JSON),
+        )
+
     def test_secrets_removed_from_request_and_response(self):
         key = request_key("POST", "/api/method/login?sid=secret", b'{"pwd":"secret","usr":"a"}', JSON)
-        self.assertEqual(key["args"], {"pwd": "[redacted]", "sid": "[redacted]", "usr": "a"})
+        self.assertEqual(key["args"], {"pwd": "[redacted]", "usr": "a"})
         confidential = b'{"message":{"csrf_token":"secret","value":"literal-token","API Secret":"x"}}'
         result = json.loads(response_body(confidential, JSON, ("literal-token",)))
         self.assertEqual(set(result["message"].values()), {"[redacted]"})
