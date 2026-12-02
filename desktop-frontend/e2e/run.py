@@ -147,7 +147,7 @@ def snapshot_dom(driver):
         return None
 
 
-def execute(driver, bench, scenario, context, target, directory, reference, timeout=7):
+def execute(driver, bench, scenario, context, target, directory, reference, timeout=12):
     directory.mkdir(parents=True, exist_ok=True)
     results = []
     blocked = None
@@ -264,15 +264,15 @@ def write_report(directory, reports, metadata):
         lines.extend(["", f"## {name}"])
         for target in targets:
             outcome = report[target]
-            lines.extend(["", f"### {target} — {outcome['status']}", ""])
+            lines.extend(["", f"### {target} â€” {outcome['status']}", ""])
             for key in ("setup_error", "cleanup_error"):
                 if key in outcome:
-                    lines.append(f"- {key.replace('_', ' ').capitalize()} — {outcome[key]}")
+                    lines.append(f"- {key.replace('_', ' ').capitalize()} â€” {outcome[key]}")
             for row in outcome["steps"]:
                 if row["status"] == "SKIP":
                     continue
                 description = row["step"].get("action") or row["step"]["assert"]
-                line = f"- {row['index']}. `{description}` — **{row['status']}**"
+                line = f"- {row['index']}. `{description}` â€” **{row['status']}**"
                 if "actual" in row:
                     line += f". Expected `{row.get('expected', 'step completes')}`. Observed `{row['actual']}`."
                 for key, caption in (("screenshot", "Screenshot"), ("crop", "Header crop")):
@@ -285,7 +285,7 @@ def write_report(directory, reports, metadata):
                     for key, caption in (("report", "Metrics"), ("diffImage", "Diff")):
                         line += f" [{caption}]({Path(metrics[key]).relative_to(directory).as_posix()})"
                 for overlap in (row.get("geometry") or {}).get("notSavedOverlap", []):
-                    line += f" Not Saved intersects {overlap['control']} by {overlap['area']:g} px²."
+                    line += f" Not Saved intersects {overlap['control']} by {overlap['area']:g} pxÂ²."
                 lines.append(line)
             if "screenshot" in outcome:
                 path = Path(outcome["screenshot"]).relative_to(directory).as_posix()

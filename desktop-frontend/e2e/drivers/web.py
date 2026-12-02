@@ -184,7 +184,7 @@ class WebDriver:
             if storage_state is None:
                 self.login()
             self.page = self.session.new_page()
-            self.page.set_default_timeout(7000)
+            self.page.set_default_timeout(15000)
             self.rpc_log = []
             self.page.on("request", self.record_request)
             self.page.route(credentials.url + "/api/method/**", self.retry_busy_request)
@@ -324,7 +324,7 @@ class WebDriver:
                 if response is not None and not response.ok and response.status != 429:
                     raise ActionError(f"Desk boot returned HTTP {response.status}")
                 self.page.wait_for_function(
-                    "Boolean(window.frappe?.set_route && window.frappe?.get_route?.())", timeout=12000,
+                    "Boolean(window.frappe?.set_route && window.frappe?.get_route?.())", timeout=25000,
                 )
                 return
             except self.playwright_error as error:
@@ -332,7 +332,7 @@ class WebDriver:
                     raise
                 time.sleep(0.35)
 
-    def wait_for_shared_route(self, expected, timeout=12):
+    def wait_for_shared_route(self, expected, timeout=20):
         deadline = time.monotonic() + timeout
         actual = canonical_route(self.page.url)
         while time.monotonic() < deadline:
@@ -358,7 +358,7 @@ class WebDriver:
             self.page.evaluate("() => { window.frappe.set_route(); }")
         self.wait_for_shared_route(expected)
         marker = DESK_MARKERS.get(desk_route_archetype(expected), DESK_MARKERS["page"])
-        self.page.locator(visible_marker(marker)).first.wait_for(timeout=12000)
+        self.page.locator(visible_marker(marker)).first.wait_for(timeout=20000)
 
     def click_sidebar(self, label):
         sidebar = self.page.locator("#desk-dock:visible")

@@ -411,7 +411,7 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(driver.page.gotos, [("/app", "domcontentloaded", 20000)])
         self.assertEqual(driver.page.router_calls, [["List", "Account", "Tree"]])
         wait.assert_called_once_with("/app/account/view/tree")
-        self.assertEqual(driver.page.visible_waits, [(".tree:visible, .tree-node:visible", 12000)])
+        self.assertEqual(driver.page.visible_waits, [(".tree:visible, .tree-node:visible", 20000)])
 
     def test_login_backoff_honors_retry_after_and_uses_bounded_exponential_delays(self):
         error = SimpleNamespace(headers={"Retry-After": "6"})
