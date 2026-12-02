@@ -113,8 +113,8 @@ pub fn default_state_path() -> PathBuf {
 }
 
 /// Isolate credentials and route forwarding alongside the desktop snapshot.
-pub(super) fn profile_id() -> String {
-    let path = default_state_path();
+pub(super) fn profile_id(path: &Path) -> String {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     let path = path.to_string_lossy();
     #[cfg(windows)]
     let path = path.replace('/', "\\").to_lowercase();

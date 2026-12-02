@@ -13,7 +13,7 @@ pub use routes::{
 };
 pub use session::{
     decide_after_validation, decide_startup_auth, delete_stored_session, load_stored_session,
-    save_stored_session, validate_sid, EnvAuthConfig, KeyringSessionStore,
+    save_stored_session, session_store, validate_sid, EnvAuthConfig,
     PostValidationDecision, SessionCredentialStore, SessionValidation, StartupAuthDecision,
     StoredSession,
 };
