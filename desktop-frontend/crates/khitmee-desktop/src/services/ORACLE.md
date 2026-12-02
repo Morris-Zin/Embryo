@@ -13,8 +13,9 @@ that the current account data did not exercise.
 `frappe.show_alert` rendered the green “Saved” and red “Could not save” test
 messages on the same dark surface (RGB 56, 56, 56), with white 14 px text,
 10 px corners, a leading status icon and a close button. Single-line toasts
-were 280 × 44 px with an 8 px gap, anchored at the bottom right. The newest
-appeared at the bottom. Both were still present after 3 seconds.
+were 280 × 44 px with an 8 px gap, anchored 20 px from the right and 12 px
+from the bottom. The newest appeared at the bottom. Both were present after
+3.3 seconds and gone by 7.6 seconds.
 `ui/messages.js` sets the default to 7 seconds and maps green/red/orange or
 yellow/blue to success/error/warning/info. `ui/components/toast.js` pauses
 expiration on hover or focus and starts the full duration again on exit. The
@@ -27,17 +28,23 @@ The installed implementation binds Enter to the primary action.
 
 ## Request progress
 
-Frappe's ordinary request path can run without a freeze overlay. Form calls
-that explicitly set `freeze` can show a blocking overlay. The desktop
-specification also calls for a thin top-edge request indicator. Its lifecycle
-must follow outstanding work, with no idle animation or repeated timer.
+A `frappe.call` to the logged-user endpoint, held open for 1.2 seconds by
+Playwright, produced no visible top-edge progress bar or freeze overlay on
+the captured build. Form calls that explicitly set `freeze` can show a
+blocking overlay. The thin native top-edge indicator follows the desktop
+specification. Its lifecycle must follow outstanding work, with no idle
+animation or repeated timer.
 
 ## Notifications
 
 The Home session started with `frappe.boot.notification_unread_count = 0`.
 Desk issued GET
 `frappe.desk.doctype.notification_log.notification_log.get_notification_logs`
-with `limit=20` during startup. Installed
+with `limit=20` during startup. The dock bell opened a full-height panel
+360 px wide next to the sidebar, headed “Notifications” with “All” and
+“Events”. Opening it requested the log again, fetched today's events,
+set the notification seen flag and signaled other sessions. The badge was
+hidden for the observed zero count. Installed
 `ui/notifications/notifications.js` shows a bell count only above zero, capped
 visually at `99+`. The Notifications panel offers All and Events, Mark all
 as read, Notification Settings, and either recent links plus See all Activity
@@ -69,7 +76,8 @@ permission-aware boot DocTypes, reports, pages, workspaces, dashboards and
 recent routes locally. The boot flag `has_awesomebar_search` was false. If
 that flag is true, the toolbar calls `frappe.desk.search.awesomebar_search`
 with `txt` and merges hook results by rank. The explicit “Search for”
-action and Ctrl+G enter Global Search, whose results use
+action enters Global Search, whose results use
 `frappe.utils.global_search.search`. `frappe.desk.search.search_link` is
 used by Link pickers and did not run for any of the observed Awesomebar
-queries.
+queries. The Awesomebar footer advertises Ctrl+G for Global Search. The
+tested Ctrl+G from Home with the palette closed did not open anything.

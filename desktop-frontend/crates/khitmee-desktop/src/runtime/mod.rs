@@ -14,6 +14,9 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, OnceLock};
 use std::thread;
 
+#[path = "../services/mod.rs"]
+pub mod services;
+
 type ErasedJob = Box<dyn FnOnce() -> Box<dyn Any + Send> + Send>;
 type ErasedTask = Box<dyn FnOnce() + Send>;
 
