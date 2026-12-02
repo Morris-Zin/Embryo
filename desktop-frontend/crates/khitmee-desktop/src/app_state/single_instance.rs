@@ -90,12 +90,12 @@ mod windows_imp {
     use std::ptr;
     use std::thread;
     use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
-        HANDLE, INVALID_HANDLE_VALUE,
+        CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_NO_DATA, ERROR_PIPE_BUSY,
+        ERROR_PIPE_CONNECTED, GENERIC_READ, HANDLE, INVALID_HANDLE_VALUE,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_WRITE_DATA,
-        OPEN_EXISTING, PIPE_ACCESS_INBOUND,
+        CreateFileW, FlushFileBuffers, ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE,
+        FILE_WRITE_DATA, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
     };
     use windows_sys::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId,
@@ -147,10 +147,10 @@ mod windows_imp {
         let handle = unsafe {
             CreateNamedPipeW(
                 wide(pipe_name).as_ptr(),
-                PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
                 PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                 1,
-                0,
+                1,
                 MAX_MESSAGE as u32,
                 3000,
                 ptr::null(),
@@ -176,7 +176,7 @@ mod windows_imp {
             let handle = unsafe {
                 CreateFileW(
                     pipe_name_wide.as_ptr(),
-                    FILE_WRITE_DATA,
+                    GENERIC_READ | FILE_WRITE_DATA,
                     0,
                     ptr::null(),
                     OPEN_EXISTING,
@@ -220,14 +220,29 @@ mod windows_imp {
         } else if written as usize != bytes.len() {
             Err(io::ErrorKind::WriteZero.into())
         } else {
+            // Keep the connection open until the listener has consumed the message.
+            let mut ack = 0u8;
+            let mut read = 0;
+            if unsafe { ReadFile(client.raw(), &mut ack, 1, &mut read, ptr::null_mut()) } == 0 {
+                return Err(last_error());
+            }
+            if read != 1 || ack != 1 {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
             Ok(())
         }
     }
 
     fn read_message(server: &OwnedHandle) -> io::Result<Option<String>> {
         let connected = unsafe { ConnectNamedPipe(server.raw(), ptr::null_mut()) };
-        if connected == 0 && unsafe { GetLastError() } != ERROR_PIPE_CONNECTED {
-            return Err(last_error());
+        if connected == 0 {
+            let error = unsafe { GetLastError() };
+            if error == ERROR_NO_DATA {
+                unsafe { DisconnectNamedPipe(server.raw()) };
+            }
+            if error != ERROR_PIPE_CONNECTED {
+                return Err(io::Error::from_raw_os_error(error as i32));
+            }
         }
         let mut buffer = [0u8; MAX_MESSAGE];
         let mut read = 0u32;
@@ -240,20 +255,30 @@ mod windows_imp {
                 ptr::null_mut(),
             )
         };
-        let error = (ok == 0).then(last_error);
-        unsafe { DisconnectNamedPipe(server.raw()) };
-        if let Some(error) = error {
-            return Err(error);
-        }
-        let payload = std::str::from_utf8(&buffer[..read as usize])
-            .map_err(|_| io::ErrorKind::InvalidData)?;
-        if payload == "\n" {
-            Ok(None)
+        let message = if ok == 0 {
+            Err(last_error())
         } else {
-            parse_route_argument(payload)
-                .map(Some)
-                .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
+            parse_message(&buffer[..read as usize])
+        };
+        let ack = u8::from(message.is_ok());
+        unsafe {
+            let mut written = 0;
+            if WriteFile(server.raw(), &ack, 1, &mut written, ptr::null_mut()) != 0 {
+                FlushFileBuffers(server.raw());
+            }
+            DisconnectNamedPipe(server.raw());
         }
+        message
+    }
+
+    fn parse_message(bytes: &[u8]) -> io::Result<Option<String>> {
+        let payload = std::str::from_utf8(bytes).map_err(|_| io::ErrorKind::InvalidData)?;
+        if payload == "\n" {
+            return Ok(None);
+        }
+        parse_route_argument(payload)
+            .map(Some)
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
     }
 
     pub fn spawn_listener(
