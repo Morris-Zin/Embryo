@@ -122,3 +122,22 @@ The preview is **HTML in an iframe**, not a PDF: builder formats use
 `frappe.www.printview.get_html_and_style`. "Download PDF" opens `download_pdf`; on this bench PDF
 generation fails (`502` for the builder format, `503 Server is busy` for Standard), so a PDF-based
 preview would be blank here. Native therefore renders the same preview HTML as the web.
+"Download PDF" uses the web's endpoint (`print_format_generator.download_pdf` for builder formats)
+and shows the server's failure as a banner.
+
+## Native differences and what is deferred
+
+Controls are only drawn when they do something; these need wiring in files other shards own
+(see the pull request, "Contract amendment needed") or are not reproduced yet.
+
+* Dashboard: the timespan / interval are shown as text (no dropdowns), no filter or card menus, no
+  Customize. A number card opens the DocType list without the card's filters.
+* Kanban: no standard-filter row, Group, Duplicate, "+ Add", column "+", assignment or context
+  menus. Long columns page with a "Load more" button (the view sends the card name `__more__`
+  through `card-moved`; the controller turns it into `get_kanban_column_page`). Mouse drag moves
+  cards, so the board pans with the wheel or the scrollbar.
+* Calendar: no create by dragging a slot, no "+ Add", filter or sort controls, no "now" line;
+  multi-day events repeat per day instead of spanning.
+* Print: the page is laid out natively from the preview HTML (text, fields and tables; no letter head
+  images, print styles or page breaks); no language, paper or print-setting fields, no Email.
+* Bench `429` busy replies are retried briefly by the view requests.
