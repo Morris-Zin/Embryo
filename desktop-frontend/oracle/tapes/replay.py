@@ -35,8 +35,9 @@ class ReplayCredentials:
 
 
 class HeadlessDriver(NativeDriver):
-    def __init__(self, credentials, executable, context, viewport, diagnostics):
+    def __init__(self, credentials, executable, context, viewport, diagnostics, renderer):
         super().__init__(credentials, executable, context, viewport)
+        self.renderer = renderer
         self.diagnostics = diagnostics
         self.observed_tree = None
 
@@ -48,7 +49,7 @@ class HeadlessDriver(NativeDriver):
         env = {key: value for key, value in os.environ.items()
                if not key.upper().startswith(("KHITMEE_", "SLINT_"))}
         env.update({
-            "SLINT_BACKEND": "headless-skia", "SLINT_MCP_PORT": str(port),
+            "SLINT_BACKEND": f"headless-{self.renderer}", "SLINT_MCP_PORT": str(port),
             "SLINT_EMIT_DEBUG_INFO": "1", "SLINT_SCALE_FACTOR": "1",
             "KHITMEE_ALLOW_MULTIPLE_INSTANCES": "1",
             "KHITMEE_ERP_URL": self.credentials.url, "KHITMEE_ERP_USER": self.credentials.user,
@@ -119,7 +120,7 @@ def compare_outcome(expected, actual):
     return diff
 
 
-def replay_scenario(store, tape, executable, directory):
+def replay_scenario(store, tape, executable, directory, renderer):
     start = time.monotonic()
     directory.mkdir(parents=True, exist_ok=True)
     replay = Replay(store, tape)
@@ -127,7 +128,7 @@ def replay_scenario(store, tape, executable, directory):
     steps = []
     with serve(replay) as url:
         driver = HeadlessDriver(ReplayCredentials(url, login["args"]["usr"]), executable,
-                                tape["context"], tuple(tape["viewport"]), directory / "native.log")
+                                tape["context"], tuple(tape["viewport"]), directory / "native.log", renderer)
         blocked = False
         try:
             for index, row in enumerate(tape["steps"]):
@@ -151,7 +152,12 @@ def replay_scenario(store, tape, executable, directory):
                     actual = driver.observe(expected["feedback"])
                     result["outcome_diff"] = compare_outcome(expected, actual)
                     image = row["image"]
+                    if opener:
+                        result["viewport"] = driver.actual_viewport
                     if step.get("assert") == "ssim_vs_web":
+                        size = driver.actual_viewport
+                        if (size["width"], size["height"]) != driver.viewport:
+                            raise SetupError(f"Visual comparison requires viewport {driver.viewport}, got {size}")
                         reference = directory / f"{index + 1}-web.png"
                         reference.write_bytes(store.read("png", image["png"]))
                         candidate = capture_header(driver, directory, f"{index + 1}-native")
@@ -174,7 +180,7 @@ def replay_scenario(store, tape, executable, directory):
             "seconds": round(time.monotonic() - start, 3), "steps": steps, "traffic": replay.requests()}
 
 
-def run_matrix(store, names, scenarios, executable, out, workers):
+def run_matrix(store, names, scenarios, executable, out, workers, renderer):
     start = time.monotonic()
     manifest = store.manifest()
     results = {}
@@ -193,7 +199,7 @@ def run_matrix(store, names, scenarios, executable, out, workers):
             except (KeyError, OSError, ValueError) as error:
                 results[name] = {"status": "BLOCKED", "error": str(error)}
                 continue
-            jobs[pool.submit(replay_scenario, store, tape, executable, out / name)] = name
+            jobs[pool.submit(replay_scenario, store, tape, executable, out / name, renderer)] = name
         for job in as_completed(jobs):
             name = jobs[job]
             try:
@@ -202,7 +208,7 @@ def run_matrix(store, names, scenarios, executable, out, workers):
                 results[name] = {"status": "BLOCKED", "error": f"{type(error).__name__}: {error}"}
             print(f"{name}: {results[name]['status']} ({results[name].get('seconds', 0):.2f}s)", flush=True)
     totals = dict(Counter(result["status"] for result in results.values()))
-    report = {"oracle": manifest["oracle"], "workers": workers, "seconds": round(time.monotonic() - start, 3),
+    report = {"oracle": manifest["oracle"], "workers": workers, "renderer": renderer, "seconds": round(time.monotonic() - start, 3),
               "counts": totals, "scenarios": results}
     atomic_write(out / "report.json", canonical_json(report) + b"\n")
     print(f"{len(names)} selected in {report['seconds']:.2f}s, {totals}", flush=True)
@@ -215,6 +221,7 @@ def main():
     parser.add_argument("--corpus", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--native-exe", type=Path, default=PACKAGE / "khitmee-desktop.exe")
+    parser.add_argument("--renderer", choices=("skia", "software"), default="skia")
     parser.add_argument("--workers", type=int, choices=range(1, 9), default=4)
     parser.add_argument("--scenario", action="append", choices=scenarios)
     parser.add_argument("--base", help="Select the impact of the Git merge-base diff")
@@ -232,7 +239,7 @@ def main():
         print("No impacted Desk scenarios")
         return 0
     return run_matrix(Store(args.corpus), names, scenarios,
-                      args.native_exe.resolve(), args.out.resolve(), args.workers)
+                      args.native_exe.resolve(), args.out.resolve(), args.workers, args.renderer)
 
 
 if __name__ == "__main__":

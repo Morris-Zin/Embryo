@@ -38,7 +38,7 @@ class RecordingBench(Bench):
 
     def request(self, method, path, **kwargs):
         result = super().request(method, path, **kwargs)
-        if path in {LOGIN, SESSION_USER}:
+        if path in {LOGIN, SESSION_USER, "/app"}:
             arguments = kwargs.get("form", {})
             self.bootstrap.append((
                 request_key(method, path, canonical_json(arguments) if arguments else b"", "application/json"),
@@ -88,13 +88,17 @@ class Traffic:
 
     def settle(self, timeout=12):
         deadline = time.monotonic() + timeout
-        while self.pending or time.monotonic() - self.last_change < 0.18:
+        while any(not urlsplit(request.url).path.startswith("/socket.io/") for request in self.pending) or (
+            time.monotonic() - self.last_change < 0.18
+        ):
             if time.monotonic() >= deadline:
                 raise RuntimeError(f"Desk network did not settle ({len(self.pending)} pending)")
             self.page.wait_for_timeout(50)
 
     def drain(self):
-        rows, self.rows = self.rows, []
+        pending = [row for row in self.rows if any(row is item for item in self.pending.values())]
+        rows = [row for row in self.rows if not any(row is item for item in pending)]
+        self.rows = pending
         for row in rows:
             if "_response" not in row:
                 continue
@@ -103,7 +107,11 @@ class Traffic:
                 raise RuntimeError("Desk recording exhausted HTTP 429 retries")
             headers = {key: value for key, value in response.headers.items() if key in SAFE_HEADERS}
             media = headers.get("content-type", "")
-            body = b"" if 300 <= response.status < 400 or response.status == 204 else response.body()
+            try:
+                body = b"" if 300 <= response.status < 400 or response.status == 204 else response.body()
+            except Exception as error:
+                raise RuntimeError(f"Could not read HTTP {response.status} body at {row['request']['path']} "
+                                   f"({type(error).__name__})") from None
             row["response"] = {
                 "status": response.status, "headers": redact(headers, self.secrets),
                 "body": self.store.put("http", response_body(body, media, self.secrets)),

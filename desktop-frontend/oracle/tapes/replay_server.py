@@ -99,6 +99,12 @@ class ReplayHandler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def handle(self):
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def handle_request(self):
         try:
             length = int(self.headers.get("Content-Length", 0))
