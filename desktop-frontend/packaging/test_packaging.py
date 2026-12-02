@@ -223,6 +223,9 @@ class PackagingTests(unittest.TestCase):
             "DateTimeOffset]::new(1980, 1, 1",
             "LastWriteTime.DateTime",
             "MaxZipBytes = 26437222",
+            "uiautomationcore.dll",
+            "dwrite.dll",
+            "opengl32.dll",
             "Khitmee-Desktop-win64",
         ):
             self.assertIn(token, script_text, f"Missing expected token in PS script: {token}")
