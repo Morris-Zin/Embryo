@@ -134,8 +134,10 @@ def request_allowed(method, path, query, body, resource_type):
         rpc = path.removeprefix(prefix)
         if rpc not in READ_METHODS:
             return False
-        if rpc == "frappe.desk.query_report.run" and not bounded_report({**query, **body}.get("filters")):
-            return False
+        if rpc == "frappe.desk.query_report.run":
+            filters = [args["filters"] for args in (query, body) if "filters" in args]
+            if len(filters) != 1 or not bounded_report(filters[0]):
+                return False
         return all("cmd" not in args or args["cmd"] == rpc for args in (query, body))
     if "cmd" in query or "cmd" in body or method == "POST":
         return False

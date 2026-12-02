@@ -8,10 +8,11 @@
         || element.getAttribute("title") || element.getAttribute("data-original-title") || element.textContent || ""
     ).trim().replace(/\s+/g, " ").slice(0, 96);
     const controls = ".frappe-control[data-fieldtype], .frappe-control[data-fieldname]";
+    const gridOpen = ".btn-open-row, .grid-body .grid-row .row-index";
     const selector = [
         "button", "a[href]", "[role=button]", "[role=menuitem]", "[role=tab]", "summary",
         "input:not([type=hidden])", "select", "textarea", "[contenteditable=true]",
-        ".section-head.collapsible", ".btn-open-row", ".grid-row-check",
+        ".section-head.collapsible", gridOpen, ".grid-row-check",
         ".sort-selector .btn", ".list-row-head .list-row-col", ".filter-button", ".tree-link", ".node-parent",
     ].join(",");
     let sequence = 0;
@@ -34,7 +35,7 @@
             else if (element.matches(".section-head.collapsible, [role=tab], [data-toggle=tab], summary")) kind = "section";
             else if (element.closest(".dropdown-menu")) kind = "menu-item";
             else if (element.matches(".dropdown-toggle, [data-toggle=dropdown]")) kind = "menu";
-            const rawLabel = element.matches(".btn-open-row") ? "Expand row" : label(element);
+            const rawLabel = element.matches(gridOpen) ? "Expand row" : label(element);
             const fieldLabel = field?.querySelector(".control-label");
             if (!element.dataset.crawlerId) element.dataset.crawlerId = String(++sequence);
             return {
@@ -50,7 +51,7 @@
                 disabled: Boolean(element.disabled || element.closest("[aria-disabled=true], .disabled")),
                 editable,
                 modal: Boolean(element.closest(".modal")),
-                expandable: element.matches(".grid-row-open, .btn-open-row, .tree-link, .node-parent, [aria-expanded]"),
+                expandable: element.matches(gridOpen + ", .tree-link, .node-parent, [aria-expanded]"),
             };
         });
         const active = window.cur_frm;
