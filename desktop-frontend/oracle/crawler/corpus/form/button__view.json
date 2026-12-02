@@ -88,6 +88,6 @@
       "source_route": "/app/sales-invoice/{latest}"
     }
   ],
-  "observed_count": 4,
+  "observed_count": 6,
   "schema": 1
 }

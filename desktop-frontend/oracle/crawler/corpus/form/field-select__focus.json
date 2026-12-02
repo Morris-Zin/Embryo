@@ -8,11 +8,13 @@
     "Journal Entry",
     "Payment Entry",
     "Sales Invoice",
-    "Stock Entry"
+    "Stock Entry",
+    "Supplier"
   ],
   "example_routes": [
     "/app/account/new",
     "/app/account/{latest}",
+    "/app/customer/new",
     "/app/customer/{latest}",
     "/app/journal-entry/new",
     "/app/payment-entry/new",
@@ -20,6 +22,40 @@
     "/app/stock-entry/new"
   ],
   "observations": [
+    {
+      "calls": [
+        {
+          "form": {
+            "customer": "string"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        }
+      ],
+      "element": {
+        "control_type": "Select",
+        "data_label": null,
+        "fieldname": "customer_type",
+        "kind": "field",
+        "label": "Customer Type",
+        "role": "select"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 11,
+          "rows": -41
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/customer/new",
+      "route_changed": false,
+      "source_route": "/app/customer/new"
+    },
     {
       "calls": [
         {
@@ -214,29 +250,8 @@
       "result_route": "/app/account/new",
       "route_changed": false,
       "source_route": "/app/account/new"
-    },
-    {
-      "calls": [],
-      "element": {
-        "control_type": "Select",
-        "data_label": null,
-        "fieldname": "account_type",
-        "kind": "field",
-        "label": "Account Type",
-        "role": "select"
-      },
-      "feedback": {
-        "alerts": [],
-        "dialogs_opened": [],
-        "dom": {},
-        "indicators_after": [],
-        "indicators_before": []
-      },
-      "result_route": "/app/account/{latest}",
-      "route_changed": false,
-      "source_route": "/app/account/{latest}"
     }
   ],
-  "observed_count": 10,
+  "observed_count": 12,
   "schema": 1
 }

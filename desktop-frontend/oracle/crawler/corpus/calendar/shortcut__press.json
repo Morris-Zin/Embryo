@@ -12,6 +12,7 @@
     "Purchase Invoice",
     "Stock Entry",
     "Stock Ledger Entry",
+    "Supplier",
     "Warehouse"
   ],
   "example_routes": [
@@ -48,8 +49,32 @@
       "result_route": "/app/account",
       "route_changed": true,
       "source_route": "/app/account/view/calendar"
+    },
+    {
+      "calls": [],
+      "element": {
+        "keys": "Control+k",
+        "kind": "shortcut"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [
+          {
+            "fields": [],
+            "title": "Search"
+          }
+        ],
+        "dom": {
+          "dialogs": 1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/supplier",
+      "route_changed": true,
+      "source_route": "/app/supplier/view/calendar"
     }
   ],
-  "observed_count": 10,
+  "observed_count": 11,
   "schema": 1
 }

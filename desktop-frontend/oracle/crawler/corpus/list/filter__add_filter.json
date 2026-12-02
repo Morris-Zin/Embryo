@@ -3,11 +3,13 @@
   "archetype": "list",
   "control_type": "filter",
   "example_doctypes": [
+    "Customer",
     "Journal Entry",
     "Payment Entry",
     "Stock Entry"
   ],
   "example_routes": [
+    "/app/customer",
     "/app/journal-entry",
     "/app/payment-entry",
     "/app/stock-entry"
@@ -83,6 +85,6 @@
       "source_route": "/app/payment-entry"
     }
   ],
-  "observed_count": 3,
+  "observed_count": 4,
   "schema": 1
 }

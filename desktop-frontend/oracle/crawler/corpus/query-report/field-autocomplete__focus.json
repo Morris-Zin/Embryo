@@ -3,10 +3,12 @@
   "archetype": "query-report",
   "control_type": "Autocomplete",
   "example_doctypes": [
-    "Purchase Invoice"
+    "Purchase Invoice",
+    "Sales Invoice"
   ],
   "example_routes": [
-    "/app/query-report/Accounts%20Payable"
+    "/app/query-report/Accounts%20Payable",
+    "/app/query-report/Accounts%20Receivable"
   ],
   "observations": [
     {
@@ -29,8 +31,29 @@
       "result_route": "/app/query-report/Accounts%20Payable",
       "route_changed": false,
       "source_route": "/app/query-report/Accounts%20Payable"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Autocomplete",
+        "data_label": null,
+        "fieldname": "party_type",
+        "kind": "field",
+        "label": null,
+        "role": "control"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/query-report/Accounts%20Receivable",
+      "route_changed": false,
+      "source_route": "/app/query-report/Accounts%20Receivable"
     }
   ],
-  "observed_count": 1,
+  "observed_count": 2,
   "schema": 1
 }

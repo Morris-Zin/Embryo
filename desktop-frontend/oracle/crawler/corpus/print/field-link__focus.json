@@ -1,85 +1,113 @@
 {
   "action": "focus",
-  "archetype": "form",
+  "archetype": "print",
   "control_type": "Link",
   "example_doctypes": [
     "Account",
+    "Customer",
+    "GL Entry",
     "Item",
-    "Journal Entry",
-    "Payment Entry",
     "Sales Invoice",
     "Stock Entry",
     "Stock Ledger Entry",
+    "Supplier",
     "Warehouse"
   ],
   "example_routes": [
-    "/app/account/new",
-    "/app/account/{latest}",
-    "/app/item/{latest}",
-    "/app/journal-entry/new",
-    "/app/payment-entry/new",
-    "/app/sales-invoice/new",
-    "/app/stock-entry/new",
-    "/app/stock-ledger-entry/{latest}"
+    "/app/print/account/{latest}",
+    "/app/print/customer/{latest}",
+    "/app/print/gl-entry/{latest}",
+    "/app/print/item/{latest}",
+    "/app/print/sales-invoice/{latest}",
+    "/app/print/stock-entry/{latest}",
+    "/app/print/stock-ledger-entry/{latest}",
+    "/app/print/supplier/{latest}"
   ],
   "observations": [
     {
       "calls": [
         {
           "form": {
-            "routes": "array"
+            "_lang": "string",
+            "doc": "object",
+            "letterhead": "string",
+            "no_letterhead": "integer",
+            "print_format": "string",
+            "settings": "object",
+            "style": "string"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.www.printview.get_html_and_style",
+          "query": {},
+          "status": 200
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.search.search_link",
+          "query": {
+            "doctype": "string",
+            "filters": "object",
+            "link_fieldname": "string",
+            "page_length": "integer",
+            "reference_doctype": "string",
+            "txt": "string"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "Link",
+        "data_label": null,
+        "fieldname": "print_format",
+        "kind": "field",
+        "label": "Print Format",
+        "role": "control"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/print/customer/{latest}",
+      "route_changed": false,
+      "source_route": "/app/print/customer/{latest}"
+    },
+    {
+      "calls": [
+        {
+          "form": {
+            "docname": "string",
+            "doctype": "string"
           },
           "method": "POST",
           "path": "/api/{unclassified}",
           "query": {},
           "status": "blocked"
-        },
-        {
-          "form": {},
-          "method": "GET",
-          "path": "/api/method/frappe.desk.reportview.get_count",
-          "query": {
-            "distinct": "boolean",
-            "doctype": "string",
-            "fields": "array",
-            "filters": "array",
-            "limit": "integer"
-          },
-          "status": 200
-        },
-        {
-          "form": {},
-          "method": "GET",
-          "path": "/api/method/frappe.desk.search.search_link",
-          "query": {
-            "doctype": "string",
-            "ignore_user_permissions": "integer",
-            "link_fieldname": "string",
-            "page_length": "integer",
-            "reference_doctype": "string",
-            "txt": "string"
-          },
-          "status": 200
         }
       ],
       "element": {
         "control_type": "Link",
         "data_label": null,
-        "fieldname": "item_code",
+        "fieldname": "print_format",
         "kind": "field",
-        "label": null,
+        "label": "Print Format",
         "role": "control"
       },
       "feedback": {
         "alerts": [],
         "dialogs_opened": [],
-        "dom": {},
+        "dom": {
+          "controls": 2
+        },
         "indicators_after": [],
         "indicators_before": []
       },
-      "result_route": "/app/stock-ledger-entry/{latest}",
+      "result_route": "/app/print/sales-invoice/{latest}",
       "route_changed": false,
-      "source_route": "/app/stock-ledger-entry/{latest}"
+      "source_route": "/app/print/sales-invoice/{latest}"
     },
     {
       "calls": [
@@ -90,67 +118,6 @@
           "query": {
             "doctype": "string",
             "filters": "object",
-            "ignore_user_permissions": "integer",
-            "link_fieldname": "string",
-            "page_length": "integer",
-            "query": "string",
-            "reference_doctype": "string",
-            "txt": "string"
-          },
-          "status": 200
-        },
-        {
-          "form": {},
-          "method": "GET",
-          "path": "/api/method/frappe.desk.form.load.getdoctype",
-          "query": {
-            "_": "integer",
-            "doctype": "string",
-            "with_parent": "integer"
-          },
-          "status": 200
-        },
-        {
-          "form": {},
-          "method": "GET",
-          "path": "/api/method/frappe.desk.form.load.getdoctype",
-          "query": {
-            "_": "integer",
-            "doctype": "string",
-            "with_parent": "integer"
-          },
-          "status": 200
-        }
-      ],
-      "element": {
-        "control_type": "Link",
-        "data_label": null,
-        "fieldname": "customer",
-        "kind": "field",
-        "label": "Customer",
-        "role": "control"
-      },
-      "feedback": {
-        "alerts": [],
-        "dialogs_opened": [],
-        "dom": {},
-        "indicators_after": [],
-        "indicators_before": []
-      },
-      "result_route": "/app/sales-invoice/new",
-      "route_changed": false,
-      "source_route": "/app/sales-invoice/new"
-    },
-    {
-      "calls": [
-        {
-          "form": {},
-          "method": "GET",
-          "path": "/api/method/frappe.desk.search.search_link",
-          "query": {
-            "doctype": "string",
-            "filters": "object",
-            "ignore_user_permissions": "integer",
             "link_fieldname": "string",
             "page_length": "integer",
             "reference_doctype": "string",
@@ -184,9 +151,9 @@
       "element": {
         "control_type": "Link",
         "data_label": null,
-        "fieldname": "bank_account",
+        "fieldname": "print_format",
         "kind": "field",
-        "label": null,
+        "label": "Print Format",
         "role": "control"
       },
       "feedback": {
@@ -196,11 +163,11 @@
         "indicators_after": [],
         "indicators_before": []
       },
-      "result_route": "/app/payment-entry/new",
+      "result_route": "/app/print/item/{latest}",
       "route_changed": false,
-      "source_route": "/app/payment-entry/new"
+      "source_route": "/app/print/item/{latest}"
     }
   ],
-  "observed_count": 18,
+  "observed_count": 24,
   "schema": 1
 }

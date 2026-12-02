@@ -1,0 +1,89 @@
+{
+  "action": "focus",
+  "archetype": "query-report",
+  "control_type": "Date",
+  "example_doctypes": [
+    "Customer",
+    "Journal Entry",
+    "Payment Entry",
+    "Purchase Invoice",
+    "Sales Invoice",
+    "Stock Ledger Entry"
+  ],
+  "example_routes": [
+    "/app/query-report/Accounts%20Payable",
+    "/app/query-report/Accounts%20Receivable",
+    "/app/query-report/Accounts%20Receivable%20Summary",
+    "/app/query-report/Available%20Batch%20Report",
+    "/app/query-report/Bank%20Clearance%20Summary",
+    "/app/query-report/Cheques%20and%20Deposits%20Incorrectly%20cleared",
+    "/app/query-report/Customer%20Acquisition%20and%20Loyalty"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Date",
+        "data_label": null,
+        "fieldname": "report_date",
+        "kind": "field",
+        "label": null,
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/query-report/Accounts%20Payable",
+      "route_changed": false,
+      "source_route": "/app/query-report/Accounts%20Payable"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Date",
+        "data_label": null,
+        "fieldname": "report_date",
+        "kind": "field",
+        "label": null,
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/query-report/Accounts%20Receivable",
+      "route_changed": false,
+      "source_route": "/app/query-report/Accounts%20Receivable"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Date",
+        "data_label": null,
+        "fieldname": "report_date",
+        "kind": "field",
+        "label": null,
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/query-report/Accounts%20Receivable%20Summary",
+      "route_changed": false,
+      "source_route": "/app/query-report/Accounts%20Receivable%20Summary"
+    }
+  ],
+  "observed_count": 7,
+  "schema": 1
+}

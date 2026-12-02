@@ -81,17 +81,17 @@
         "alerts": [],
         "dialogs_opened": [],
         "dom": {
-          "buttons": 14,
-          "menu_items": 14
+          "buttons": 12,
+          "menu_items": 12
         },
         "indicators_after": [],
         "indicators_before": []
       },
-      "result_route": "/app/supplier/{latest}",
+      "result_route": "/app/stock-entry/{latest}",
       "route_changed": false,
-      "source_route": "/app/supplier/{latest}"
+      "source_route": "/app/stock-entry/{latest}"
     }
   ],
-  "observed_count": 6,
+  "observed_count": 8,
   "schema": 1
 }

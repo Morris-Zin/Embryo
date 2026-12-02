@@ -1,23 +1,23 @@
 {
-  "action": "focus",
-  "archetype": "query-report",
-  "control_type": "Data",
+  "action": "week",
+  "archetype": "calendar",
+  "control_type": "button",
   "example_doctypes": [
-    "Purchase Invoice"
+    "Sales Invoice"
   ],
   "example_routes": [
-    "/app/query-report/Accounts%20Payable"
+    "/app/sales-invoice/view/calendar"
   ],
   "observations": [
     {
       "calls": [],
       "element": {
-        "control_type": "Data",
+        "control_type": "button",
         "data_label": null,
-        "fieldname": "range",
-        "kind": "field",
-        "label": null,
-        "role": "input"
+        "fieldname": null,
+        "kind": "button",
+        "label": "Week",
+        "role": "control"
       },
       "feedback": {
         "alerts": [],
@@ -26,9 +26,9 @@
         "indicators_after": [],
         "indicators_before": []
       },
-      "result_route": "/app/query-report/Accounts%20Payable",
+      "result_route": "/app/sales-invoice/view/calendar",
       "route_changed": false,
-      "source_route": "/app/query-report/Accounts%20Payable"
+      "source_route": "/app/sales-invoice/view/calendar"
     }
   ],
   "observed_count": 1,

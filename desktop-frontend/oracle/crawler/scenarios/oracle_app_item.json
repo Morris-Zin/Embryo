@@ -4,11 +4,11 @@
   "steps": [
     {
       "action": "open_route",
-      "route": "/desk/selling/item"
+      "route": "/app/item"
     },
     {
       "assert": "route_is",
-      "route": "/app/selling/item"
+      "route": "/app/item"
     }
   ]
 }

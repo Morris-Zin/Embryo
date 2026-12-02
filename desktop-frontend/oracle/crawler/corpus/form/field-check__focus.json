@@ -16,12 +16,12 @@
   "example_routes": [
     "/app/account/new",
     "/app/customer/{latest}",
+    "/app/item/new",
     "/app/item/{latest}",
     "/app/journal-entry/new",
     "/app/purchase-invoice/new",
     "/app/sales-invoice/new",
-    "/app/stock-entry/new",
-    "/app/supplier/{latest}"
+    "/app/stock-entry/new"
   ],
   "observations": [
     {
@@ -131,6 +131,6 @@
       "source_route": "/app/sales-invoice/new"
     }
   ],
-  "observed_count": 9,
+  "observed_count": 11,
   "schema": 1
 }

@@ -1,0 +1,89 @@
+{
+  "action": "focus",
+  "archetype": "query-report",
+  "control_type": "Check",
+  "example_doctypes": [
+    "Account",
+    "GL Entry",
+    "Journal Entry",
+    "Purchase Invoice",
+    "Sales Invoice",
+    "Stock Ledger Entry"
+  ],
+  "example_routes": [
+    "/app/query-report/Accounts%20Payable%20Summary",
+    "/app/query-report/Accounts%20Receivable%20Summary",
+    "/app/query-report/Available%20Batch%20Report",
+    "/app/query-report/Balance%20Sheet",
+    "/app/query-report/Bank%20Reconciliation%20Statement",
+    "/app/query-report/Cash%20Flow",
+    "/app/query-report/Consolidated%20Financial%20Statement"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Check",
+        "data_label": null,
+        "fieldname": "based_on_payment_terms",
+        "kind": "field",
+        "label": null,
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/query-report/Accounts%20Payable%20Summary",
+      "route_changed": false,
+      "source_route": "/app/query-report/Accounts%20Payable%20Summary"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Check",
+        "data_label": null,
+        "fieldname": "based_on_payment_terms",
+        "kind": "field",
+        "label": null,
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/query-report/Accounts%20Receivable%20Summary",
+      "route_changed": false,
+      "source_route": "/app/query-report/Accounts%20Receivable%20Summary"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Check",
+        "data_label": null,
+        "fieldname": "include_expired_batches",
+        "kind": "field",
+        "label": null,
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/query-report/Available%20Batch%20Report",
+      "route_changed": false,
+      "source_route": "/app/query-report/Available%20Batch%20Report"
+    }
+  ],
+  "observed_count": 7,
+  "schema": 1
+}
