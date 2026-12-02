@@ -2395,7 +2395,9 @@ pub(crate) fn refresh_frappe_form_with_document(
     } else {
         String::new()
     };
-    let title = if title.is_empty() {
+    let title = if title.is_empty() && document_name.is_empty() {
+        format!("New {doctype}")
+    } else if title.is_empty() {
         document_name.to_owned()
     } else {
         title
