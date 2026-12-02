@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, SharedString};
@@ -10,7 +11,7 @@ use crate::{AppWindow, FullDeskControllers};
 
 use super::{
     decide_after_validation, decide_startup_auth, load_stored_session, validate_sid, EnvAuthConfig,
-    KeyringSessionStore, PostValidationDecision, StartupAuthDecision,
+    PostValidationDecision, SessionCredentialStore, StartupAuthDecision,
 };
 
 slint::slint! {
@@ -31,6 +32,7 @@ pub(crate) fn create_splash(
     app: &AppWindow,
     env_auth: EnvAuthConfig,
     redirect_to: String,
+    store: Arc<dyn SessionCredentialStore>,
 ) -> Result<StartupSplash, slint::PlatformError> {
     let splash = StartupSplash::new()?;
     splash.set_server(app.get_login_server_url());
@@ -39,7 +41,7 @@ pub(crate) fn create_splash(
     let weak_splash = splash.as_weak();
     splash.on_retry(move || {
         if let (Some(app), Some(splash)) = (weak_app.upgrade(), weak_splash.upgrade()) {
-            check_saved_session(&app, &splash, env_auth.clone(), redirect_to.clone());
+            check_saved_session(&app, &splash, env_auth.clone(), redirect_to.clone(), store.clone());
         }
     });
     let weak_app = app.as_weak();
@@ -57,13 +59,14 @@ fn check_saved_session(
     splash: &StartupSplash,
     env_auth: EnvAuthConfig,
     redirect_to: String,
+    store: Arc<dyn SessionCredentialStore>,
 ) {
     splash.set_connection_error("".into());
     let splash = splash.as_weak();
     crate::runtime::spawn_erp(
         app.as_weak(),
         move || {
-            let stored = load_stored_session(&KeyringSessionStore::new()).unwrap_or_else(|error| {
+            let stored = load_stored_session(store.as_ref()).unwrap_or_else(|error| {
                 eprintln!("khitmee-desktop: {error}");
                 None
             });

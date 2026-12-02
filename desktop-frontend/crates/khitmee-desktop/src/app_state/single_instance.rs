@@ -1,4 +1,5 @@
 use std::io;
+use std::path::Path;
 
 pub const INSTANCE_PIPE_NAME: &str = r"\\.\pipe\KhitmeeDesktop.SingleInstance";
 const MAX_MESSAGE: usize = 4096;
@@ -52,10 +53,10 @@ pub struct PrimaryInstance {
     _private: (),
 }
 
-pub fn acquire_single_instance(route: Option<&str>) -> io::Result<InstanceAcquisition> {
+pub fn acquire_single_instance(state_path: &Path, route: Option<&str>) -> io::Result<InstanceAcquisition> {
     #[cfg(windows)]
     {
-        let pipe_name = windows_imp::session_pipe_name()?;
+        let pipe_name = windows_imp::session_pipe_name(state_path)?;
         match windows_imp::try_create_first_pipe(&pipe_name)? {
             Some(first_pipe) => {
                 return Ok(InstanceAcquisition::Primary(PrimaryInstance { first_pipe }));
@@ -68,7 +69,7 @@ pub fn acquire_single_instance(route: Option<&str>) -> io::Result<InstanceAcquis
     }
     #[cfg(not(windows))]
     {
-        let _ = route;
+        let _ = (state_path, route);
         Ok(InstanceAcquisition::Primary(PrimaryInstance {
             _private: (),
         }))
@@ -137,12 +138,12 @@ mod windows_imp {
         io::Error::last_os_error()
     }
 
-    pub fn session_pipe_name() -> io::Result<String> {
+    pub fn session_pipe_name(state_path: &Path) -> io::Result<String> {
         let mut session = 0;
         if unsafe { ProcessIdToSessionId(std::process::id(), &mut session) } == 0 {
             return Err(last_error());
         }
-        Ok(format!("{INSTANCE_PIPE_NAME}.{session}.{}", super::super::local_state::profile_id()))
+        Ok(format!("{INSTANCE_PIPE_NAME}.{session}.{}", super::super::local_state::profile_id(state_path)))
     }
 
     pub fn try_create_first_pipe(pipe_name: &str) -> io::Result<Option<OwnedHandle>> {
