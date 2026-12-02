@@ -9,21 +9,44 @@ export component DeskSurface inherits Rectangle {
     in property <bool> dark: false;
     in property <string> visual-state: "default";
     in property <string> text;
+    in property <bool> fit-content: false;
     in property <DeskAdjustment> adjustment: DeskTokens.adjust(kind, visual-state, dark);
     property <DeskStyle> appearance: DeskTokens.style(kind, visual-state, dark);
+    in property <color> fill: appearance.fill;
+    in property <color> outline: appearance.stroke;
+    in property <length> outline-width: max(0px, appearance.stroke-width + adjustment.stroke-width);
+    in property <color> shadow-color: appearance.shadow;
+    in property <length> shadow-y: appearance.shadow-y;
+    in property <length> shadow-blur: appearance.shadow-blur;
     property <bool> leading-icon: (kind == "alert-toast" || kind == "form-sidebar-block") && appearance.icon-count > 0;
     property <length> leading-text-x: leading-icon ? appearance.icon-x + appearance.icon-size + 8px : appearance.left;
     property <length> trailing-icon-reserve: kind == "alert-toast" && appearance.icon-count > 1 ? appearance.icon-size + 10px : 0px;
-    preferred-width: appearance.outer-width;
+    preferred-width: fit-content ?
+        (root.visible ? caption.preferred-width + appearance.left + appearance.right : 0px) : appearance.outer-width;
     preferred-height: appearance.outer-height;
     DeskPaint {
         width: parent.width;
         height: parent.height;
         appearance: root.appearance;
         adjustment: root.adjustment;
+        background: root.fill;
+        border-color: root.outline;
+        border-width: root.outline-width;
+        drop-shadow-color: root.shadow-color;
+        drop-shadow-offset-y: root.shadow-y;
+        drop-shadow-blur: root.shadow-blur;
         opacity: appearance.opacity;
     }
-    if root.text != "": Text {
+    if appearance.bottom-rule-width > 0px: Rectangle {
+        height: max(0px, appearance.bottom-rule-width + adjustment.stroke-width);
+        y: parent.height - self.height;
+        width: parent.width;
+        background: root.outline;
+        border-bottom-left-radius: min(self.height, appearance.radius-bl);
+        border-bottom-right-radius: min(self.height, appearance.radius-br);
+    }
+    caption := Text {
+        visible: root.text != "";
         x: max(0px, root.leading-text-x + adjustment.left);
         y: max(0px, appearance.top + adjustment.top);
         width: max(0px, parent.width - self.x - max(0px, appearance.right + adjustment.right) - root.trailing-icon-reserve);
@@ -38,7 +61,7 @@ export component DeskSurface inherits Rectangle {
         color: appearance.ink;
         horizontal-alignment: appearance.align == "center" ? center : appearance.align == "right" ? right : left;
         vertical-alignment: center;
-        wrap: word-wrap;
+        wrap: root.fit-content ? no-wrap : word-wrap;
         overflow: elide;
     }
     if root.kind == "alert-toast" && appearance.icon-count > 0: Image {
@@ -84,6 +107,10 @@ export component DeskButton inherits FocusScope {
     in property <bool> loading: false;
     in property <bool> dark: false;
     in property <string> visual-state;
+    in property <image> leading-icon;
+    in property <bool> show-leading-icon: false;
+    in property <bool> split: false;
+    in property <bool> flat: false;
     in property <string> kind: variant == "ghost" ? "ghost-button" :
         variant == "secondary" ? "secondary-button" : "primary-button";
     in property <DeskAdjustment> adjustment: DeskTokens.adjust(kind, state, dark);
@@ -91,9 +118,13 @@ export component DeskButton inherits FocusScope {
     property <string> state: visual-state != "" ? visual-state : !root.enabled || loading ? "disabled" :
         root.has-focus ? "focus" : hit.has-hover ? "hover" : "default";
     property <DeskStyle> appearance: DeskTokens.style(kind, state, dark);
-    property <length> button-icon-size: max(0px, appearance.icon-size + adjustment.icon-size);
-    property <bool> has-leading-icon: (kind == "primary-button" || kind == "secondary-button") && appearance.icon-count > 0 && button-icon-size > 0px;
-    preferred-width: max(appearance.outer-width, caption.preferred-width + appearance.left + appearance.right);
+    property <bool> round-right: kind == "primary-button" && !split;
+    property <length> button-icon-size: max(0px, (appearance.icon-size > 0px ? appearance.icon-size : 16px) + adjustment.icon-size);
+    property <length> icon-inset: appearance.icon-count > 0 ? appearance.icon-x : appearance.left;
+    property <length> label-inset: kind == "field-button" ? 0px :
+        root.show-leading-icon ? icon-inset + button-icon-size + 4px : appearance.left;
+    property <length> label-end-inset: kind == "field-button" ? 0px : appearance.right + adjustment.right;
+    preferred-width: text == "" ? appearance.outer-width : caption.preferred-width + label-inset + appearance.right;
     preferred-height: size == "sm" ? min(28px, appearance.inner-height) : appearance.inner-height;
     accessible-role: button;
     accessible-label: accessible-name != "" ? accessible-name : text;
@@ -110,20 +141,24 @@ export component DeskButton inherits FocusScope {
         height: parent.height;
         appearance: root.appearance;
         adjustment: root.adjustment;
+        border-top-right-radius: max(0px, (round-right ? appearance.radius-tl : appearance.radius-tr) + adjustment.radius);
+        border-bottom-right-radius: max(0px, (round-right ? appearance.radius-bl : appearance.radius-br) + adjustment.radius);
+        background: root.flat && (state == "default" || state == "disabled") ? transparent : appearance.fill;
         opacity: appearance.opacity;
     }
-    if root.has-leading-icon: Image {
-        x: (appearance.icon-count > 0 ? appearance.icon-x : appearance.left) + adjustment.icon-x;
-        y: (appearance.icon-count > 0 ? appearance.icon-y : (parent.height - root.button-icon-size) / 2) + adjustment.icon-y;
+    if root.show-leading-icon: Image {
+        x: (root.text == "" ? (parent.width - root.button-icon-size) / 2 : icon-inset) + adjustment.icon-x;
+        y: (appearance.icon-count > 0 ? appearance.icon-y + (parent.height - appearance.inner-height) / 2 :
+            (parent.height - root.button-icon-size) / 2) + adjustment.icon-y;
         width: root.button-icon-size;
         height: root.button-icon-size;
-        source: kind == "secondary-button" ? @image-url("../icons/chevron-left.svg") : @image-url("../icons/plus.svg");
+        source: root.leading-icon;
         colorize: appearance.ink;
     }
     caption := Text {
-        x: (root.has-leading-icon ? appearance.icon-x + root.button-icon-size + 4px : 0px) + adjustment.left;
+        x: root.label-inset + adjustment.left;
         y: adjustment.top;
-        width: max(0px, parent.width - self.x);
+        width: max(0px, parent.width - self.x - root.label-end-inset);
         height: parent.height;
         text: root.loading ? "…" : root.text;
         font-family: appearance.font;
@@ -132,7 +167,7 @@ export component DeskButton inherits FocusScope {
         letter-spacing: appearance.letter-spacing + adjustment.letter-spacing;
         line-height-factor: max(0.5, appearance.line-height + adjustment.line-height);
         color: appearance.ink;
-        horizontal-alignment: center;
+        horizontal-alignment: root.show-leading-icon ? left : center;
         vertical-alignment: center;
         overflow: elide;
         accessible-role: none;
@@ -152,6 +187,7 @@ export component DeskButton inherits FocusScope {
     }
     hit := TouchArea {
         enabled: root.enabled && !root.loading;
+        mouse-cursor: pointer;
         clicked => { root.focus(); root.clicked(); }
     }
 }
@@ -213,6 +249,7 @@ export component DeskSidebarItem inherits DeskSurface {
 
 export component DeskBreadcrumb inherits DeskSurface {
     kind: "breadcrumb";
+    fit-content: true;
 }
 
 export component DeskIndicatorPill inherits DeskSurface {
@@ -221,6 +258,7 @@ export component DeskIndicatorPill inherits DeskSurface {
 
 export component DeskPrimaryButton inherits DeskButton {
     kind: "primary-button";
+    leading-icon: @image-url("../icons/plus.svg");
 }
 
 export component DeskSecondaryButton inherits DeskButton {
