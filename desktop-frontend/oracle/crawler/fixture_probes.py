@@ -200,14 +200,11 @@ def observe_grid_fixture(oracle, corpus, navigate):
             lambda: page.locator(grid + " .grid-add-row:visible").first.click(),
         )
         def fill_added_row():
-            editors = page.locator(grid + ' [data-fieldname="column_name"] input:visible')
-            try:
-                added = editors.nth(before_count)
-                added.fill("e2e-crawler-row", timeout=1500)
-                added.press("Tab")
-            except Exception:
-                page.keyboard.type("e2e-crawler-row")
-                page.keyboard.press("Tab")
+            # Frappe focuses the first editable input in the newly added row.
+            # Use that focus rather than positional inputs, which also occur in open row forms.
+            added = page.locator(grid + ' [data-fieldname="column_name"] input:focus:visible').first
+            added.fill("e2e-crawler-row", timeout=2000)
+            added.press("Tab")
 
         capture_probe(
             oracle, target, corpus, "Data", "edit",
@@ -216,7 +213,12 @@ def observe_grid_fixture(oracle, corpus, navigate):
         )
         columns = grid_columns(page)
         if len(columns) != before_count + 1 or "e2e-crawler-row" not in columns:
-            raise CrawlError("Grid add did not create the controlled child row")
+            details = page.evaluate(
+                "({columns: (window.cur_frm?.doc?.columns || []).map((row) => row.column_name), "
+                "rows: document.querySelectorAll('" + grid + " .grid-body .rows > .grid-row').length, "
+                "focused: document.activeElement?.dataset?.fieldname || document.activeElement?.className || ''})"
+            )
+            raise CrawlError("Grid add did not create the controlled child row: " + str(details))
         page.keyboard.press("Escape")
         page.wait_for_timeout(180)
         saved = save_grid_fixture(oracle, target, corpus, fixture, permission)
