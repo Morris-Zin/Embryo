@@ -9,6 +9,7 @@ import re
 import socket
 import subprocess
 import time
+from http.client import HTTPException
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
@@ -146,6 +147,43 @@ def type_names(tree):
     return {name for element in tree for name in element_types(element)}
 
 
+MCP_TRANSIENT_ERRORS = (HTTPException, OSError, TimeoutError, URLError)
+LAUNCH_RETRYABLE_FRAGMENTS = (
+    "Slint MCP",
+    "authenticated window",
+    "test-process window",
+    "Native process exited",
+    "Native viewport",
+    "Desk did not become visible",
+)
+AUTHENTICATED_SIDEBAR_LABELS = {
+    "accounting", "accounts", "buying", "crm", "hr", "manufacturing", "payroll",
+    "projects", "quality management", "selling", "setup", "stock", "support",
+}
+WINDOW_POLL_ERRORS = (ActionError, HTTPException, OSError, TimeoutError, URLError)
+
+
+def retryable_launch_setup(message):
+    return any(fragment in message for fragment in LAUNCH_RETRYABLE_FRAGMENTS)
+
+
+def wait_for_tcp_port(port, process, timeout=20):
+    """Wait for a child-process TCP listener with bounded exponential backoff."""
+    deadline = time.monotonic() + timeout
+    delay = 0.05
+    while True:
+        if process.poll() is not None:
+            raise SetupError(f"Native process exited with code {process.returncode}")
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.25):
+                return True
+        except OSError:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(delay)
+            delay = min(delay * 2, 0.5)
+
+
 class NativeDriver:
     def __init__(self, credentials, executable, context, viewport=(1366, 768)):
         self.credentials = credentials
@@ -158,7 +196,11 @@ class NativeDriver:
     def close(self):
         if self.process is not None and self.process.poll() is None:
             self.process.terminate()
-            self.process.wait(timeout=8)
+            try:
+                self.process.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=4)
         self.process = None
 
     def open_route(self, route):
@@ -170,6 +212,7 @@ class NativeDriver:
         self.builder_heading = (
             f"Report: {launch['doctype']}" if launch["screen"] == "frappe-report" else ""
         )
+        launch_retries = 0
         for attempt in range(5):
             try:
                 self.launch(launch)
@@ -178,11 +221,17 @@ class NativeDriver:
                 return
             except SetupError as error:
                 message = str(error)
-                retryable = "sign-in returned HTTP 429" in message or "Slint MCP did not initialize" in message
-                if not retryable or attempt == 4:
+                rate_limited = "sign-in returned HTTP 429" in message
+                retry_launch = retryable_launch_setup(message) and launch_retries == 0
+                if rate_limited and attempt < 4:
+                    delay = min(2.0 ** attempt, 10.0)
+                elif retry_launch and attempt < 4:
+                    launch_retries += 1
+                    delay = 1.0
+                else:
                     raise
                 self.close()
-                time.sleep(min(2.0 ** attempt, 10.0))
+                time.sleep(delay)
             except Exception as error:
                 raise SetupError(f"Native launch failed: {error}") from error
 
@@ -205,32 +254,71 @@ class NativeDriver:
             env["KHITMEE_FRAPPE_DOCUMENT"] = launch["document"]
         if launch["report"]:
             env["KHITMEE_REPORT_NAME"] = launch["report"]
-        self.process = subprocess.Popen(
-            [str(self.executable)], env=env, cwd=self.executable.parent,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
+        try:
+            self.process = subprocess.Popen(
+                [str(self.executable)], env=env, cwd=self.executable.parent,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        except OSError as error:
+            raise SetupError(f"Native executable could not start: {error}") from error
         self.mcp = Mcp(port)
 
-        def connect():
-            if self.process.poll() is not None:
-                raise ActionError(f"Native process exited with code {self.process.returncode}")
-            try:
-                return self.mcp.initialize()
-            except (URLError, TimeoutError):
-                return False
-
-        if not until(connect, timeout=15):
-            raise ActionError("Native Slint MCP did not initialize")
-        windows = until(lambda: self.mcp.data("list_windows")["windowHandles"], timeout=12)
-        if not windows:
-            raise ActionError("Native app did not expose a window via Slint MCP")
-        self.window = windows[0]
+        if not wait_for_tcp_port(port, self.process, timeout=20):
+            raise SetupError("Native Slint MCP port did not open")
+        try:
+            self.mcp.initialize()
+        except MCP_TRANSIENT_ERRORS as error:
+            raise SetupError(f"Native Slint MCP did not initialize: {type(error).__name__}") from error
+        self.window = self.wait_for_authenticated_window(timeout=25)
+        if self.window is None:
+            raise SetupError("Native app did not expose an authenticated window via Slint MCP")
         self.resize()
+
+    def window_tree(self, window):
+        properties = self.mcp.data("get_window_properties", windowHandle=window)
+        return self.mcp.data(
+            "get_element_tree", elementHandle=properties["rootElementHandle"], maxElements=3000,
+        )["elements"]
+
+    def window_authenticated(self, window):
+        try:
+            tree = self.window_tree(window)
+        except WINDOW_POLL_ERRORS:
+            return False
+        labels = {label(element).strip() for element in tree}
+        buttons = {label(element) for element in tree if element.get("accessibleRole") == "Button"}
+        if "Login" in buttons:
+            self.check_login_failure(tree)
+            return False
+        if "Guest" in labels:
+            return False
+        user = self.credentials.user.strip().casefold() if self.credentials else ""
+        if user and any(value.casefold() == user for value in labels):
+            return True
+        return bool({value.casefold() for value in labels} & AUTHENTICATED_SIDEBAR_LABELS)
+
+    def wait_for_authenticated_window(self, timeout=25):
+        deadline = time.monotonic() + timeout
+        delay = 0.1
+        while True:
+            if self.process.poll() is not None:
+                raise SetupError(f"Native process exited with code {self.process.returncode}")
+            try:
+                windows = self.mcp.data("list_windows")["windowHandles"]
+            except WINDOW_POLL_ERRORS:
+                windows = []
+            for window in windows:
+                if self.window_authenticated(window):
+                    return window
+            if time.monotonic() >= deadline:
+                return None
+            time.sleep(delay)
+            delay = min(delay * 1.5, 0.5)
 
     def desk_ready(self):
         try:
             tree = self.tree()
-        except TimeoutError:
+        except WINDOW_POLL_ERRORS:
             return False
         buttons = {label(element) for element in tree if element.get("accessibleRole") == "Button"}
         if "Back" in buttons:
@@ -242,11 +330,15 @@ class NativeDriver:
                 return self.builder_heading in labels and "Running report..." not in labels
             return True
         if "Login" in buttons:
-            for element in tree:
-                failure = re.match(r"HTTP (\d{3})\b", label(element))
-                if failure:
-                    raise SetupError(f"Native Desk sign-in returned HTTP {failure[1]}")
+            self.check_login_failure(tree)
         return False
+
+    @staticmethod
+    def check_login_failure(tree):
+        for element in tree:
+            failure = re.match(r"HTTP (\d{3})\b", label(element))
+            if failure:
+                raise SetupError(f"Native Desk sign-in returned HTTP {failure[1]}")
 
     def window_properties(self):
         return self.mcp.data("get_window_properties", windowHandle=self.window)

@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 from bench import Credentials, rate_limit_delay
 from drivers import ActionError, SetupError
 from drivers import canonical_route
-from drivers.native import NativeDriver, launch_environment
+from drivers.native import NativeDriver, launch_environment, wait_for_tcp_port
 from drivers.web import WebDriver, desk_route, storage_state_from_cookies
 from run import ROOT, SCENARIO_DIRS, check_step, execute, run_target, scenario_archetype, write_matrix
 from scenario import ScenarioError, interpolate, load_scenarios, parse_step
@@ -465,6 +465,70 @@ class DriverTests(unittest.TestCase):
         ) as sleep:
             native.open_route("/app/item")
         self.assertEqual(launch.call_count, 2)
+        sleep.assert_called_once_with(1.0)
+
+    def test_tcp_port_wait_retries_with_backoff(self):
+        class Connection:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        process = Mock()
+        process.poll.return_value = None
+        with patch("drivers.native.socket.create_connection",
+                   side_effect=[OSError("refused"), OSError("refused"), Connection()]) as connect, patch(
+            "drivers.native.time.sleep"
+        ) as sleep:
+            self.assertTrue(wait_for_tcp_port(49321, process, timeout=1))
+        self.assertEqual(connect.call_count, 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [0.05, 0.1])
+
+    def test_native_authenticated_window_accepts_user_and_rejects_guest_or_login(self):
+        native = NativeDriver(Credentials("http://bench.invalid", "Administrator", "password"), None, CONTEXT)
+        authenticated = [
+            {"accessibleRole": "Button", "accessibleLabel": "Back"},
+            {"accessibleRole": "Text", "accessibleLabel": "Administrator"},
+        ]
+        guest = [{"accessibleRole": "Text", "accessibleLabel": "Guest"}]
+        login = [{"accessibleRole": "Button", "accessibleLabel": "Login"}]
+        with patch.object(native, "window_tree", return_value=authenticated):
+            self.assertTrue(native.window_authenticated("window"))
+        for tree in (guest, login):
+            with self.subTest(tree=tree), patch.object(native, "window_tree", return_value=tree):
+                self.assertFalse(native.window_authenticated("window"))
+
+    def test_native_authenticated_window_can_use_workspace_sidebar_evidence(self):
+        native = NativeDriver(Credentials("http://bench.invalid", "erp-user", "password"), None, CONTEXT)
+        tree = [
+            {"accessibleRole": "Button", "accessibleLabel": "Back"},
+            {"accessibleRole": "Button", "accessibleLabel": "Selling"},
+        ]
+        with patch.object(native, "window_tree", return_value=tree):
+            self.assertTrue(native.window_authenticated("window"))
+
+    def test_native_waits_past_unauthenticated_windows(self):
+        native = NativeDriver.__new__(NativeDriver)
+        native.credentials = Credentials("http://bench.invalid", "erp-user", "password")
+        native.process = Mock()
+        native.process.poll.return_value = None
+        native.mcp = Mock()
+        native.mcp.data.return_value = {"windowHandles": ["splash", "desk"]}
+        with patch.object(native, "window_authenticated", side_effect=lambda window: window == "desk"):
+            self.assertEqual(native.wait_for_authenticated_window(timeout=1), "desk")
+
+    def test_native_failed_launch_retries_once_then_blocks_setup(self):
+        native = NativeDriver.__new__(NativeDriver)
+        native.context = CONTEXT
+        native.process = None
+        with patch.object(
+            native, "launch", side_effect=SetupError("Native Slint MCP port did not open")
+        ) as launch, patch.object(native, "close") as close, patch("drivers.native.time.sleep") as sleep:
+            with self.assertRaisesRegex(SetupError, "Slint MCP port"):
+                native.open_route("/app/item")
+        self.assertEqual(launch.call_count, 2)
+        close.assert_called_once_with()
         sleep.assert_called_once_with(1.0)
 
     def test_native_doctype_report_route_uses_report_view_suffix(self):
