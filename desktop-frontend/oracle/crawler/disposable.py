@@ -211,7 +211,7 @@ def disposable_kanban(oracle, *, grid=False):
                 cards.append(card)
         board = fixture_document(oracle, "POST", KANBAN_RESOURCE, headers=headers, data={
             "kanban_board_name": board_name, "reference_doctype": "ToDo", "field_name": "status",
-            "private": 0, "use_kanban_v2": 1,
+            "private": 0, "use_kanban_v2": 1, "title_field": "name",
             "columns": [{"column_name": "Open"}, {"column_name": "Closed"}],
         })
         if not owned_kanban_board(board, board_name):
