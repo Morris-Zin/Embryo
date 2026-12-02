@@ -13,7 +13,7 @@ from bench import Credentials, rate_limit_delay
 from drivers import ActionError, SetupError
 from drivers import canonical_route
 from drivers.native import NativeDriver, launch_environment, wait_for_tcp_port
-from drivers.web import WebDriver, desk_route, storage_state_from_cookies
+from drivers.web import WebDriver, desk_route, desk_route_parts, storage_state_from_cookies, visible_marker
 from run import ROOT, SCENARIO_DIRS, check_step, execute, run_target, scenario_archetype, write_matrix
 from scenario import ScenarioError, interpolate, load_scenarios, parse_step
 
@@ -161,6 +161,10 @@ class ScenarioTests(unittest.TestCase):
             "/app/query-report/Accounts Payable",
         )
         self.assertEqual(canonical_route("/app/selling"), "/app/selling")
+        self.assertEqual(
+            canonical_route("/desk/selling/journal-entry/view/list"),
+            "/app/journal-entry",
+        )
 
     def test_native_launch_environment_covers_crawler_route_shapes(self):
         self.assertEqual(launch_environment("/desk/selling/gl-entry/view/dashboard"), {
@@ -346,6 +350,69 @@ class MatrixTests(unittest.TestCase):
 
 
 class DriverTests(unittest.TestCase):
+    def test_web_open_routes_translate_shared_vocabulary_to_frappe_router(self):
+        self.assertEqual(desk_route_parts("/desk/selling/account/view/tree"), ["List", "Account", "Tree"])
+        self.assertEqual(desk_route_parts("/desk/selling/stock-ledger-entry"),
+                         ["List", "Stock Ledger Entry", "List"])
+        self.assertEqual(desk_route_parts("/app/item/E2E-1"), ["Form", "Item", "E2E-1"])
+        self.assertEqual(desk_route_parts("/desk/selling/query-report/Accounts%20Payable"),
+                         ["query-report", "Accounts Payable"])
+        self.assertEqual(desk_route_parts("/desk/desktop"), ["desktop"])
+        self.assertEqual(visible_marker(".tree, .tree-node"), ".tree:visible, .tree-node:visible")
+
+    def test_web_open_route_boots_app_and_uses_client_side_router(self):
+        class Response:
+            ok = True
+            status = 200
+
+        class VisibleLocator:
+            def __init__(self, page, selector):
+                self.page = page
+                self.selector = selector
+
+            @property
+            def first(self):
+                return self
+
+            def wait_for(self, timeout):
+                self.page.visible_waits.append((self.selector, timeout))
+
+        class Page:
+            def __init__(self):
+                self.url = "about:blank"
+                self.ready = False
+                self.gotos = []
+                self.router_calls = []
+                self.visible_waits = []
+
+            def evaluate(self, script, argument=None):
+                if script.startswith("Boolean(window.frappe"):
+                    return self.ready
+                if "set_route" in script:
+                    self.router_calls.append(argument)
+                return None
+
+            def goto(self, route, wait_until, timeout):
+                self.gotos.append((route, wait_until, timeout))
+                return Response()
+
+            def wait_for_function(self, script, timeout):
+                self.ready = True
+
+            def locator(self, selector):
+                return VisibleLocator(self, selector)
+
+        driver = WebDriver.__new__(WebDriver)
+        driver.playwright_error = RuntimeError
+        driver.timeout_error = TimeoutError
+        driver.page = Page()
+        with patch.object(driver, "wait_for_shared_route") as wait:
+            driver.open_route("/desk/selling/account/view/tree")
+        self.assertEqual(driver.page.gotos, [("/app", "domcontentloaded", 20000)])
+        self.assertEqual(driver.page.router_calls, [["List", "Account", "Tree"]])
+        wait.assert_called_once_with("/app/account/view/tree")
+        self.assertEqual(driver.page.visible_waits, [(".tree:visible, .tree-node:visible", 12000)])
+
     def test_login_backoff_honors_retry_after_and_uses_bounded_exponential_delays(self):
         error = SimpleNamespace(headers={"Retry-After": "6"})
         self.assertEqual(rate_limit_delay(error, 0, login=True), 6.0)
