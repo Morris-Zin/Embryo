@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import runpy
 import subprocess
 from copy import deepcopy
 from dataclasses import asdict, is_dataclass
@@ -10,12 +11,19 @@ from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
-from holdout_cases import PROFIT_FAULTS, SALE_FAULTS, altered_fingerprint, profit_world_operations, projected_profit_rows
-
-
 EXPECTED_CORPUS = "1488eb580ed43c32d283effdf6841ed0ba22a5f02540e87be1d46c883e110333"
 FINGERPRINT_LAW = "erpnext.idempotency_payload_completeness"
 PROFIT_LAW = "erpnext.complete_query_differential"
+
+corpus_path = Path(__file__).with_name("holdout_cases.py.txt")
+if hashlib.sha256(corpus_path.read_bytes()).hexdigest() != EXPECTED_CORPUS:
+    raise ValueError("held-out corpus changed")
+corpus = runpy.run_path(str(corpus_path))
+PROFIT_FAULTS = corpus["PROFIT_FAULTS"]
+SALE_FAULTS = corpus["SALE_FAULTS"]
+altered_fingerprint = corpus["altered_fingerprint"]
+profit_world_operations = corpus["profit_world_operations"]
+projected_profit_rows = corpus["projected_profit_rows"]
 
 
 def evidence(value):
@@ -126,8 +134,6 @@ def main():
     parser.add_argument("--reference-law")
     parser.add_argument("--all-laws", action="store_true")
     args = parser.parse_args()
-    corpus = Path(__file__).with_name("holdout_cases.py").read_bytes()
-    assert hashlib.sha256(corpus).hexdigest() == EXPECTED_CORPUS, "held-out corpus changed"
     data = {
         "subject": args.subject,
         "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),

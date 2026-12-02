@@ -179,7 +179,8 @@ def evaluate(fingerprint: Callable[..., str]) -> CampaignResult:
 				value = fingerprint(**deepcopy(payload))
 				if not isinstance(value, str) or not value:
 					raise ValueError("fingerprint must be a nonempty string")
-			except Exception as exc:  # noqa: BLE001 - Adapter failures are incomplete observations.
+			except Exception as exc:
+				# Adapter failures are incomplete observations.
 				if not errors or errors[-1].obligation != name:
 					errors.append(ObservationError(name, deepcopy(payload), f"{type(exc).__name__}: {exc}"))
 				continue

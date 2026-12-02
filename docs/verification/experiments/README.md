@@ -17,13 +17,13 @@ Both honest controls pass. The fingerprint checker detects three of four versus 
 
 For fingerprint faults, each hand-selected pair is checked independently against the real implementation and the mutant. The real implementation must distinguish both inputs, and the mutant must produce a collision. For the model report, Decimal values calculated from documented input sales and unit costs must equal the healthy report; each mutant must alter those values while leaving the two model query paths in agreement on that witness. The same wrappers then observe the normal laws in-process through `run_law`, with fixture replay and `EDIT`, seed `0`. The model experiments run every selected ERPNext edit law. The fingerprint experiment uses the existing fingerprint law and applies the new campaign API to identical wrappers. No actual application file changes are necessary. No live service or external state participates.
 
-The case file and harness are self-contained. With pinned dev dependencies, run each command from the corresponding worktree root and retain stdout:
+The harness verifies the digest of `holdout_cases.py.txt` before loading the archived case definitions. Set `HARNESS` to the absolute path of `docs/verification/experiments/evaluate_holdout.py` in the checkout containing this experiment. With pinned dev dependencies, change to the worktree for the revision under test, use the commands below, and retain stdout.
 
 ```sh
-PYTHONPATH=tools:apps/khitmee_ops python -B docs/verification/experiments/evaluate_holdout.py fingerprint
-PYTHONPATH=tools:apps/khitmee_ops python -B docs/verification/experiments/evaluate_holdout.py fingerprint --campaign
-PYTHONPATH=tools:apps/khitmee_ops python -B docs/verification/experiments/evaluate_holdout.py profit --all-laws
-PYTHONPATH=tools:apps/khitmee_ops python -B docs/verification/experiments/evaluate_holdout.py profit --all-laws --reference-law erpnext.constant_cost_profit_reference
+PYTHONPATH=tools:apps/khitmee_ops python -B "$HARNESS" fingerprint
+PYTHONPATH=tools:apps/khitmee_ops python -B "$HARNESS" fingerprint --campaign
+PYTHONPATH=tools:apps/khitmee_ops python -B "$HARNESS" profit --all-laws
+PYTHONPATH=tools:apps/khitmee_ops python -B "$HARNESS" profit --all-laws --reference-law erpnext.constant_cost_profit_reference
 ```
 
 Any revision that changes the check after disclosure may be replayed against this corpus as a regression measurement. It must retain the first-candidate numbers and use a newly sealed corpus for another independent generalization claim.
