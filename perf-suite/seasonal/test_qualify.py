@@ -394,7 +394,7 @@ class QualifyEntryPointTests(unittest.TestCase):
                 {"event": "measured_window_end", "at": "2026-01-01T10:10:00Z"},
             ]
             log.write_text("".join("noise KHITMEE_SEASONAL_EVENT " + json.dumps(event) + chr(10) for event in events))
-            start, end = module.measured_window_from_log(log)
+            start, end = module.measured_window(module.verify_run.parse_events(log)["events"])
             self.assertIsNotNone(start)
             self.assertIsNotNone(end)
             window_rows = [
@@ -549,6 +549,17 @@ class QualifyEntryPointTests(unittest.TestCase):
                 unmatched = json.loads((artifact / "attribution-summary.json").read_text(encoding="utf-8"))
                 self.assertNotIn("no nginx upstream address", " ".join(unmatched["collection_problems"]))
                 self.assertIn("nginx_only", (artifact / "request-attribution.csv").read_text(encoding="utf-8"))
+
+                nginx_lines, gunicorn_lines = native_nginx, native_gunicorn
+                conflicting_log = artifact / "conflicting-k6.log"
+                conflicting_log.write_bytes(
+                    (fixtures / "k6-console.log").read_bytes()
+                    + b'\nKHITMEE_SEASONAL_EVENT {"event":"config","config":{"run_id":"different-run"}}\n'
+                )
+                args.k6_log = str(conflicting_log)
+                self.assertEqual(module.cmd_finish(args), 1)
+                conflict = json.loads((artifact / "attribution-summary.json").read_text(encoding="utf-8"))
+                self.assertIn("disagrees with the attribution run_id", " ".join(conflict["collection_problems"]))
         finally:
             module.snapshot, module.run = old_snapshot, old_run
         self.assertEqual(result, 0)
@@ -560,6 +571,8 @@ class QualifyEntryPointTests(unittest.TestCase):
         self.assertTrue(summary["window_coverage"]["passed"], summary["window_coverage"]["problems"])
         self.assertEqual(summary["collection_problems"], [])
         self.assertTrue(summary["collection_passed"])
+        self.assertEqual(summary["k6_log_sha256"], hashlib.sha256((fixtures / "k6-console.log").read_bytes()).hexdigest())
+        self.assertEqual(summary["k6_summary_sha256"], hashlib.sha256((fixtures / "k6-summary.json").read_bytes()).hexdigest())
 
     def test_real_gunicorn_spaced_resource_path_is_joined(self):
         spec = importlib.util.spec_from_file_location("attribution", ROOT / "attribution.py")
@@ -613,7 +626,7 @@ class QualifyEntryPointTests(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         fixture = ROOT / "fixtures" / "real" / "k6-console.log"
-        start, end = module.measured_window_from_log(fixture)
+        start, end = module.measured_window(module.verify_run.parse_events(fixture)["events"])
         self.assertIsNotNone(start)
         self.assertIsNotNone(end)
         self.assertGreater(end, start)
@@ -680,6 +693,8 @@ class QualifyEntryPointTests(unittest.TestCase):
         events = [{"event": "config", "config": config}, start, dict(start, event="voucher_complete", voucher_no="SI-001")]
         log = "".join("noise KHITMEE_SEASONAL_EVENT " + json.dumps(event) + "\n" for event in events).encode("utf-8")
         (artifact / "k6.log").write_bytes(log)
+        summary = b'{"metrics":{}}\n'
+        (artifact / "k6-summary.json").write_bytes(summary)
         def proof(restart=0, oom=False):
             return {
                 "measurement_passed": True,
@@ -763,6 +778,8 @@ class QualifyEntryPointTests(unittest.TestCase):
             "schema_version": "seasonal-request-attribution-v2",
             "run_id": "run-1",
             "request_id_prefix": "run-1-vu",
+            "k6_log_sha256": hashlib.sha256(log).hexdigest(),
+            "k6_summary_sha256": hashlib.sha256(summary).hexdigest(),
             "collection_passed": True,
             "collection_problems": [],
             "nginx_rows": 20,
@@ -1136,6 +1153,25 @@ class QualifyEntryPointTests(unittest.TestCase):
             result = module.decide(td, 0, "run-1", "acceptance")
             self.assertFalse(result["independent_database_correctness_ok"], result)
             self.assertEqual(result["qualified"], "NO-GO")
+
+    def test_qualification_attribution_binds_exact_k6_log_and_summary(self):
+        module = self.decision_module()
+        for filename in ("k6.log", "k6-summary.json"):
+            with self.subTest(filename=filename), tempfile.TemporaryDirectory() as td:
+                self.write_decision_artifact(td)
+                self.assertEqual(module.decide(td, 0, "run-1", "acceptance")["qualified"], "GO")
+                artifact = Path(td)
+                changed = (artifact / filename).read_bytes() + b"\n"
+                (artifact / filename).write_bytes(changed)
+                if filename == "k6.log":
+                    verifier_path = artifact / "seasonal-verification.json"
+                    database_receipt = json.loads(verifier_path.read_bytes())
+                    database_receipt["k6_log_sha256"] = hashlib.sha256(changed).hexdigest()
+                    verifier_path.write_text(json.dumps(database_receipt))
+                result = module.decide(td, 0, "run-1", "acceptance")
+                self.assertTrue(result["independent_database_correctness_ok"], result)
+                self.assertFalse(result["attribution_collection_ok"], result)
+                self.assertEqual(result["qualified"], "NO-GO")
 
     def test_smoke_workload_pass_can_never_qualify_as_2gb(self):
         module = self.decision_module()

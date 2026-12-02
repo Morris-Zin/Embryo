@@ -365,14 +365,6 @@ def k6_endpoint_counts(summary):
     return counts
 
 
-def configured_run_id(k6_log):
-    try:
-        config = verify_run.parse_events(k6_log).get("config") or {}
-    except Exception:
-        return ""
-    return str(config.get("run_id") or "").strip()
-
-
 def scope_rows_to_run(nginx_rows, gunicorn_rows, run_id):
     prefix = str(run_id or "").strip() + "-vu"
     if not str(run_id or "").strip():
@@ -398,7 +390,7 @@ def filter_rows_to_window(rows, measured_start, measured_end, tolerance_seconds=
     return scoped, excluded
 
 
-def required_endpoint_classes(k6_log, expected_counts):
+def required_endpoint_classes(k6_config, expected_counts):
     """cashier_status is mandatory only for ADR-0008-aware runs.
 
     Older real fixtures predate background posting and remain useful regression
@@ -408,9 +400,8 @@ def required_endpoint_classes(k6_log, expected_counts):
     required = [endpoint_class for endpoint_class in EXPECTED_ENDPOINT_CLASSES if endpoint_class != "cashier_status"]
     background_enabled = False
     try:
-        config = verify_run.parse_events(k6_log).get("config") or {}
-        background_enabled = int(config.get("background_sale_min_lines") or 0) >= 100
-    except Exception:
+        background_enabled = int(k6_config.get("background_sale_min_lines") or 0) >= 100
+    except (TypeError, ValueError):
         background_enabled = False
     if background_enabled or int(expected_counts.get("cashier_status") or 0) > 0:
         required.append("cashier_status")
@@ -447,14 +438,10 @@ def endpoint_coverage(joined, expected_counts, minimum_ratio=MIN_JOIN_RATIO, req
     return {"classes": rows, "problems": problems}
 
 
-def measured_window_from_log(path):
+def measured_window(events):
     start = None
     end = None
-    try:
-        parsed = verify_run.parse_events(path)
-    except Exception:
-        return None, None
-    for event in parsed.get("events") or []:
+    for event in events:
         if event.get("event") == "measured_window_start":
             start = parse_iso_time(event.get("at"))
         elif event.get("event") == "measured_window_end":
@@ -554,8 +541,14 @@ def cmd_finish(args):
         start = {}
     raw_nginx_rows = parse_nginx_log(artifact / "nginx-attribution.log")
     raw_gunicorn_rows = parse_gunicorn_log(artifact / "gunicorn.log")
-    measured_start, measured_end = measured_window_from_log(args.k6_log) if args.k6_log else (None, None)
-    run_id = str(getattr(args, "run_id", "") or "").strip() or configured_run_id(args.k6_log)
+    try:
+        k6_events = verify_run.parse_events(args.k6_log)
+    except (TypeError, ValueError):
+        k6_events = {}
+    k6_config = k6_events.get("config") or {}
+    measured_start, measured_end = measured_window(k6_events.get("events", []))
+    configured_run_id = k6_config.get("run_id")
+    run_id = str(getattr(args, "run_id", "") or "").strip() or str(configured_run_id or "").strip()
     run_nginx_rows, run_gunicorn_rows, out_of_run_rows = scope_rows_to_run(raw_nginx_rows, raw_gunicorn_rows, run_id)
     nginx_rows, out_of_window_rows = filter_rows_to_window(run_nginx_rows, measured_start, measured_end)
     joined, missing, join_problems = join_rows(nginx_rows, run_gunicorn_rows)
@@ -567,18 +560,24 @@ def cmd_finish(args):
         writer.writeheader()
         writer.writerows(joined)
     joined_count = len(joined) - missing
+    k6_summary_sha256 = None
     try:
-        k6_summary = json.loads(pathlib.Path(args.k6_summary).read_text(encoding="utf-8")) if args.k6_summary else {}
-    except Exception:
+        summary_bytes, k6_summary_sha256 = verify_run.read_hashed_input(args.k6_summary)
+        k6_summary = json.loads(summary_bytes.decode("utf-8"))
+    except (OSError, TypeError, ValueError):
         k6_summary = {}
     expected_counts = k6_endpoint_counts(k6_summary)
-    coverage = endpoint_coverage(joined, expected_counts, required_classes=required_endpoint_classes(args.k6_log, expected_counts))
+    coverage = endpoint_coverage(joined, expected_counts, required_classes=required_endpoint_classes(k6_config, expected_counts))
     window = nginx_window_coverage(nginx_rows, measured_start, measured_end)
     coverage_problems = [f"cashier request {request_id}: {problem}" for request_id, problem in join_problems.items()]
     if not expected_counts:
         coverage_problems.append("k6 summary is missing per-endpoint-class http_reqs counts")
     if not run_id:
         coverage_problems.append("run-scoped request-id prefix is missing")
+    # Older diagnostic logs use an explicit collector run ID. Qualification also
+    # requires the public run ID in its copied k6 config.
+    if not k6_events or (configured_run_id is not None and configured_run_id != run_id):
+        coverage_problems.append("k6 log is missing or disagrees with the attribution run_id")
     if run_id and not run_nginx_rows:
         coverage_problems.append("no nginx attribution rows match the run-scoped request-id prefix")
     coverage_problems.extend(coverage["problems"])
@@ -599,6 +598,8 @@ def cmd_finish(args):
         "minimum_join_ratio": status["minimum_join_ratio"],
         "queue_time_semantics": "estimated_dispatch_to_entry_ms = nginx upstream_response_time minus Gunicorn service duration; includes transport/proxy dispatch and is not a true nginx upstream_queue_time",
         "run_id": run_id,
+        "k6_log_sha256": k6_events.get("k6_log_sha256"),
+        "k6_summary_sha256": k6_summary_sha256,
         "request_id_prefix": (run_id + "-vu") if run_id else "",
         "nginx_rows": len(nginx_rows),
         "gunicorn_rows": len(run_gunicorn_rows),

@@ -135,6 +135,12 @@ def decide(artifact_dir, workload_exit, run_id, seasonal_profile, preflight=Fals
         k6_config = k6_events.get('config') or {}
     except Exception:
         k6_config = {}
+    k6_summary_sha256 = None
+    if k6_events is not None:
+        try:
+            _, k6_summary_sha256 = verify_run.read_hashed_input(artifact / 'k6-summary.json')
+        except OSError:
+            pass
 
     workload_passed = workload_exit == 0
     foreign_counts = [foreign_start.get('foreign_count', -1), foreign_end.get('foreign_count', -1)]
@@ -205,9 +211,13 @@ def decide(artifact_dir, workload_exit, run_id, seasonal_profile, preflight=Fals
         and attribution.get('collection_passed') is True
         and attribution.get('run_id') == run_id
         and attribution.get('request_id_prefix') == f'{run_id}-vu'
+        and k6_events is not None
+        and attribution.get('k6_log_sha256') == k6_events['k6_log_sha256']
+        and k6_summary_sha256 is not None
+        and attribution.get('k6_summary_sha256') == k6_summary_sha256
     )
     if not attribution_ok:
-        evidence_problems.append('request attribution collection evidence missing, failed, or belongs to another run')
+        evidence_problems.append('request attribution collection evidence missing, failed, or disagrees with the k6 run')
     environment_generator = environment.get('load_generator') or {}
     environment_generator_ok = (
         environment_generator.get('checked') is True
