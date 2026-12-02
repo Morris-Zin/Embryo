@@ -24,6 +24,17 @@ if not defined VCVARS (
 
 call "%VCVARS%" >nul
 set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
+if not defined RUSTC_WRAPPER if not "%KHITMEE_NO_SCCACHE%"=="1" (
+    where sccache.exe >nul 2>&1 && set "RUSTC_WRAPPER=sccache.exe"
+)
+if /i "%RUSTC_WRAPPER%"=="sccache.exe" (
+    if not defined SCCACHE_DIR if exist "D:\khitmee-sccache\" set "SCCACHE_DIR=D:\khitmee-sccache"
+    if not defined SCCACHE_DIR set "SCCACHE_DIR=%LOCALAPPDATA%\Khitmee\sccache"
+    if not defined SCCACHE_CACHE_SIZE set "SCCACHE_CACHE_SIZE=2G"
+    if not defined SCCACHE_BASEDIRS for %%I in ("%~dp0.") do set "SCCACHE_BASEDIRS=%%~fI"
+    if not defined SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS set "SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS=CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH"
+    if not defined SCCACHE_ALLOW_INCREMENTAL set "SCCACHE_ALLOW_INCREMENTAL=1"
+)
 if exist "C:\Program Files\OpenSSL-Win64" (
     set "OPENSSL_DIR=C:\Program Files\OpenSSL-Win64"
     set "OPENSSL_INCLUDE_DIR=C:\Program Files\OpenSSL-Win64\include"
