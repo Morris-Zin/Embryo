@@ -7,12 +7,33 @@ export struct DeskAlertRow {
     text: string,
 }
 
+export struct DeskNotificationRow {
+    id: string,
+    title: string,
+    timestamp: string,
+    unread: bool,
+    sender: string,
+    doctype: string,
+    docname: string,
+    link: string,
+}
+
 export global Theme {
     in-out property <bool> dark: false;
     in-out property <[DeskAlertRow]> desk-alerts;
     in-out property <int> erp-requests-in-flight: 0;
     callback dismiss-desk-alert(int);
     callback pause-desk-alert(int, bool);
+    in-out property <[DeskNotificationRow]> desk-notification-rows;
+    in-out property <int> desk-notification-unread: 0;
+    in-out property <bool> desk-notifications-open: false;
+    in-out property <bool> desk-notifications-loading: false;
+    in-out property <bool> desk-notifications-error: false;
+    callback refresh-desk-notifications();
+    callback mark-desk-notification-read(string);
+    callback mark-desk-notifications-read();
+    callback navigate-desk-notification(string, string, string);
+    callback open-desk-notification-settings();
 
     out property <color> desk-alert-surface: #383838;
     out property <color> desk-alert-text: #ffffff;

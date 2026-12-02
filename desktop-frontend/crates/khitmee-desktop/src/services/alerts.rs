@@ -109,7 +109,7 @@ fn update(change: impl FnOnce(&mut AlertQueue) -> bool) {
     let snapshot = HOST.with_borrow_mut(|host| {
         let app = host.app.upgrade()?;
         change(&mut host.queue).then(|| {
-            let rows = host
+            let rows: Vec<_> = host
                 .queue
                 .entries
                 .iter()
