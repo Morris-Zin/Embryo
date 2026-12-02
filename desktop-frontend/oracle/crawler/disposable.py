@@ -12,6 +12,7 @@ SAVE_RPC = "/api/method/frappe.desk.form.save.savedocs"
 PREFIX = "e2e-crawler-"
 MARKER = "Desk crawler disposable fixture"
 EDIT = "Desk crawler disposable edit"
+SYNC_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z")
 
 
 def permits_save(name, baseline, method, path, query, body):
@@ -30,6 +31,7 @@ def permits_save(name, baseline, method, path, query, body):
         return False
     return all(
         key in fixed or (key == "__unsaved" and value in (0, 1))
+        or (key == "__last_sync_on" and isinstance(value, str) and SYNC_TIME.fullmatch(value))
         or (not key.startswith("__") and key in baseline and baseline[key] == value)
         for key, value in doc.items()
     )
@@ -52,7 +54,25 @@ def fixture_document(oracle, method, path, **options):
 
 def owned(doc, name):
     return (doc.get("name") == name == doc.get("uom_name")
-            and doc.get("description") in {MARKER, EDIT} and doc.get("enabled") == 0)
+            and doc.get("description") in {MARKER, EDIT}
+            and doc.get("enabled") == 0 and doc.get("docstatus") == 0)
+
+
+def remove_fixture(oracle, path, name, headers):
+    # A response can be lost after the server commits. Check ownership again
+    # before a retry and require an absent record even after a successful call.
+    for _ in range(2):
+        current = fixture_document(oracle, "GET", path)
+        if current is None:
+            return
+        if not owned(current, name):
+            raise CrawlError("Disposable cleanup refused an identity mismatch")
+        try:
+            fixture_document(oracle, "DELETE", path, headers=headers)
+        except Exception:
+            pass
+    if fixture_document(oracle, "GET", path) is not None:
+        raise CrawlError("Disposable cleanup readback still found the document")
 
 
 @contextmanager
@@ -71,10 +91,4 @@ def disposable_uom(oracle):
             raise CrawlError("Bench did not preserve the disposable UOM identity")
         yield name, doc
     finally:
-        current = fixture_document(oracle, "GET", path)
-        if current is not None:
-            if not owned(current, name):
-                raise CrawlError("Disposable cleanup refused an identity mismatch")
-            fixture_document(oracle, "DELETE", path, headers=headers)
-            if fixture_document(oracle, "GET", path) is not None:
-                raise CrawlError("Disposable cleanup readback still found the document")
+        remove_fixture(oracle, path, name, headers)
