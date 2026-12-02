@@ -63,25 +63,6 @@ def executable() -> Path:
 	raise RuntimeError("khitmee-desktop.exe is missing; build the native shell first")
 
 
-def require_native_slot() -> None:
-	if os.name != "nt":
-		return
-	# The Windows app forwards launches to an instance in the same session.
-	# Check the pipe without connecting to it or activating someone else's window.
-	import ctypes
-	from ctypes import wintypes
-
-	kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-	kernel.ProcessIdToSessionId.argtypes = (wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
-	kernel.WaitNamedPipeW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD)
-	session = wintypes.DWORD()
-	if not kernel.ProcessIdToSessionId(os.getpid(), ctypes.byref(session)):
-		raise RuntimeError("could not identify the Windows session for native verification")
-	pipe = fr"\\.\pipe\KhitmeeDesktop.SingleInstance.{session.value}"
-	if kernel.WaitNamedPipeW(pipe, 1) or ctypes.get_last_error() != 2:  # ERROR_FILE_NOT_FOUND
-		raise RuntimeError("native verification requires the current Windows session's Khitmee instance slot")
-
-
 def pace_native_login() -> None:
 	# The local bench admits 12 logins per minute per IP with a six-request burst.
 	# Pace sequential cold profiles before starting the measured process.
@@ -240,6 +221,7 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 	pace_native_login()
 	started = time.perf_counter()
 	process = subprocess.Popen([str(exe)], cwd=FRONTEND, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+	timings = {"native_process_spawn_ms": (time.perf_counter() - started) * 1000}
 	try:
 		deadline = started + 18
 		while time.perf_counter() < deadline:
@@ -250,6 +232,7 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 			time.sleep(0.025)
 		else:
 			raise RuntimeError("native process did not expose the Slint MCP server within 18 seconds")
+		timings["native_mcp_ready_ms"] = (time.perf_counter() - started) * 1000
 		subprocess.run(
 			[sys.executable, str(FRONTEND / "tools/perf/process_evidence.py"), "--resize", str(process.pid), str(width), str(height)],
 			check=True, timeout=8, capture_output=True,
@@ -265,6 +248,7 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 			raise RuntimeError(f"native oracle did not reach the requested route and viewport: {reason}")
 		if wait_for_data and not wait_for_data(1):
 			raise RuntimeError("native data request did not complete with the configured fixture inputs")
+		timings["native_route_ready_ms"] = (time.perf_counter() - started) * 1000
 		run_capture_native_mcp(port, screen, native_dir)
 		labels = []
 		elements = []
@@ -293,6 +277,7 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 			"breadcrumb": [],
 			"visible_text": unique,
 			"values": _native_invoice_page_values(elements) if fixed_invoice_page else unique,
+			"timings": timings,
 			"content_region": [0, 0, width, height],
 		}
 	finally:
@@ -302,6 +287,7 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 			process.wait(timeout=5)
 		except subprocess.TimeoutExpired:
 			pass
+		(native_dir / "timings.json").write_text(json.dumps(timings, indent=2) + "\n", encoding="utf-8")
 
 
 def capture_web(base_url: str, route: str, width: int, height: int, theme: str, work: Path, browser: str, *, fixed_invoice_page: bool = False) -> dict:

@@ -51,6 +51,18 @@ def main() -> int:
 
 
 def run_probe(args) -> int:
+	if args.mode == "settings":
+		settings = prepare_user_settings_probe(args.base_url)
+		try:
+			return run(args, args.base_url, [], settings_seeded=settings["seeded"])
+		finally:
+			restore = restore_user_settings_probe(args.base_url, settings["original"])
+			if args.out.exists():
+				output = json.loads(args.out.read_text(encoding="utf-8"))
+				output["restore"] = restore
+				args.out.write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
+			elif not restore["restored_exactly"]:
+				print("settings probe failed to restore the original preferences", file=sys.stderr)
 	startup = measure_native_startup(args) if args.mode == "perf" else {}
 	if args.mode in {"idle", "perf"}:
 		observer = observe_erp_requests(args.base_url, time_documents=args.mode == "perf")
@@ -166,9 +178,15 @@ def restore_user_settings_probe(base_url: str, original: dict) -> dict:
 	try:
 		user_settings_save(base_url, "Sales Invoice", copy.deepcopy(original))
 		restored = user_settings_get(base_url, "Sales Invoice")
-		return {"restored_exactly": restored == original}
-	except Exception:
-		return {"restored_exactly": False}
+		changed = sorted(key for key in original.keys() & restored.keys() if original[key] != restored[key])
+		return {
+			"restored_exactly": restored == original,
+			"missing_keys": sorted(original.keys() - restored.keys()),
+			"extra_keys": sorted(restored.keys() - original.keys()),
+			"changed_keys": changed,
+		}
+	except Exception as error:
+		return {"restored_exactly": False, "error_type": type(error).__name__}
 
 
 def collect_frames(stream, samples):
@@ -218,7 +236,7 @@ def measure_native_startup(args):
 	return json.loads(output.read_text(encoding="utf-8"))
 
 
-def run(args, native_url, frames):
+def run(args, native_url, frames, *, settings_seeded=None):
 	pace_native_login()
 	port = free_port()
 	trace = args.out.with_suffix(".native-trace.jsonl")
@@ -239,7 +257,6 @@ def run(args, native_url, frames):
 		env["SLINT_DEBUG_PERFORMANCE"] = "refresh_lazy,console"
 	actions = json.loads(args.action_file.read_text(encoding="utf-8")) if args.action_file else []
 	timeout = args.seconds + 70 if idle else DRIVER_BUDGETS[args.mode]
-	settings_probe = prepare_user_settings_probe(args.base_url) if args.mode == "settings" else None
 	with subprocess.Popen(
 		[str(executable())], cwd=ROOT / "desktop-frontend", env=env,
 		stdin=subprocess.DEVNULL,
@@ -254,8 +271,8 @@ def run(args, native_url, frames):
 				"mode": args.mode, "port": port, "pid": process.pid, "output": str(args.out),
 				"python": sys.executable, "baseUrl": args.base_url, "seconds": args.seconds, "actions": actions,
 			}
-			if settings_probe:
-				config["settingsSeeded"] = settings_probe["seeded"]
+			if settings_seeded is not None:
+				config["settingsSeeded"] = settings_seeded
 			shared_port = os.environ.get("KHITMEE_VERIFY_EDGE_PORT")
 			if shared_port:
 				config.update(edgePort=int(shared_port), edgeJob=os.environ["KHITMEE_VERIFY_EDGE_JOB"])
@@ -276,14 +293,6 @@ def run(args, native_url, frames):
 				process.kill()
 			if collector:
 				collector.join(timeout=3)
-			if settings_probe:
-				restore = restore_user_settings_probe(args.base_url, settings_probe["original"])
-				if args.out.exists():
-					output = json.loads(args.out.read_text(encoding="utf-8"))
-					output["restore"] = restore
-					args.out.write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
-				elif not restore["restored_exactly"]:
-					print("settings probe failed to restore the original preferences", file=sys.stderr)
 
 
 if __name__ == "__main__":

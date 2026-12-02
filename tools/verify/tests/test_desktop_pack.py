@@ -172,17 +172,34 @@ class DesktopPackSkeletonTests(unittest.TestCase):
 
 
 class DesktopNativeTelemetryTests(unittest.TestCase):
-	def test_repaint_evidence_rejects_gaps_and_keeps_positive_counts(self):
+	def setUp(self):
 		loader = importlib.util.spec_from_file_location("desktop_live_probe", ORACLE_DIR / "live_probe.py")
-		probe = importlib.util.module_from_spec(loader)
+		self.probe = importlib.util.module_from_spec(loader)
 		with mock.patch.object(sys, "path", [str(ORACLE_DIR), *sys.path]):
-			loader.loader.exec_module(probe)
+			loader.loader.exec_module(self.probe)
+
+	def test_repaint_evidence_rejects_gaps_and_keeps_positive_counts(self):
+		probe = self.probe
 		complete = [(float(second), 0) for second in range(1, 62)]
 		self.assertEqual(probe.frame_evidence(complete, 0.5, 60.5)["repaints"], 0)
 		missing = complete[:29] + complete[30:]
 		self.assertIsNone(probe.frame_evidence(missing, 0.5, 60.5)["repaints"])
 		self.assertEqual(probe.frame_evidence([*missing, (31.1, 2)], 0.5, 60.5)["repaints"], 2)
 		self.assertIsNone(probe.frame_evidence([], 0.5, 60.5)["repaints"])
+
+	def test_settings_fixture_is_restored_if_native_launch_fails(self):
+		with tempfile.TemporaryDirectory() as directory:
+			args = mock.Mock(mode="settings", base_url="http://127.0.0.1:18087", out=Path(directory) / "probe.json")
+			original = {"List": {"page_length": 20}}
+			seeded = {"List": {"page_length": 100}}
+			with (
+				mock.patch.object(self.probe, "prepare_user_settings_probe", return_value={"original": original, "seeded": seeded}),
+				mock.patch.object(self.probe, "run", side_effect=OSError("native process could not start")),
+				mock.patch.object(self.probe, "restore_user_settings_probe", return_value={"restored_exactly": True}) as restore,
+				self.assertRaisesRegex(OSError, "native process could not start"),
+			):
+				self.probe.run_probe(args)
+			restore.assert_called_once_with(args.base_url, original)
 
 
 class DesktopVisualLawTests(unittest.TestCase):
