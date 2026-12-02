@@ -349,6 +349,23 @@ class WebDriver:
         # server entry points even though they are valid SPA destinations.
         expected = canonical_route(route)
         internal = desk_route_parts(expected)
+        if len(internal) == 3 and internal[0] == "Form":
+            # Owner form scenarios exercise the document's interactive controls.
+            # A fresh deep link mounts the full form view; the SPA router can expose
+            # the title/breadcrumb before those controls are interactable.
+            deep_route = "/desk/stock" + expected.removeprefix("/app") if internal[1] == "Item" else expected
+            for attempt in range(3):
+                try:
+                    response = self.page.goto(deep_route, wait_until="commit", timeout=20000)
+                    if response is not None and not response.ok and response.status != 429:
+                        raise ActionError(f"Desk navigation returned HTTP {response.status}")
+                    self.page.locator(".page-head:visible").first.wait_for(timeout=20000)
+                    return
+                except self.playwright_error as error:
+                    if attempt == 2 or not (isinstance(error, self.timeout_error) or "net::ERR_ABORTED" in str(error)):
+                        raise
+                    time.sleep(0.35)
+            return
         self.boot_desk()
         if len(internal) == 3 and internal[0] == "Form" and internal[2] == "new":
             self.page.evaluate("(parts) => { window.frappe.new_doc(parts[1]); }", internal)
