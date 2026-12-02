@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from artifacts import Corpus
+from artifacts import Corpus, entry_name
 from behavior import delta, identity, route_example, safe_action
 from crawl import action_candidates, probe, reached, runner_route
 from discovery import Target, plan
@@ -167,6 +167,9 @@ class PageTests(unittest.TestCase):
 
 
 class ArtifactTests(unittest.TestCase):
+    def test_frappe_and_dom_control_names_have_distinct_buckets(self):
+        self.assertNotEqual(entry_name("Button", "click"), entry_name("button", "click"))
+
     def test_dedup_uses_archetype_control_action_and_is_order_independent(self):
         item = Target("Item", "form", "/app/item/new", ("Form", "Item", "@new"))
         customer = Target("Customer", "form", "/app/customer/{latest}", ("Form", "Customer", "private"), False)

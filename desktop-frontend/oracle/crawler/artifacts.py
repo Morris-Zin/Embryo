@@ -16,6 +16,13 @@ def effect(example):
     return canonical({key: example.get(key) for key in ("calls", "result_route", "route_changed", "feedback")})
 
 
+def entry_name(control, action):
+    # Frappe's Link and Button types share words with generic DOM kinds.
+    # Filesystem case-folding must not collapse their observation buckets.
+    prefix = "field-" if control[0].isupper() else ""
+    return prefix + slug(control) + "__" + action
+
+
 class Corpus:
     def __init__(self):
         self.entries = {}
@@ -82,7 +89,7 @@ class Corpus:
         output = {}
         matrix = defaultdict(dict)
         for (archetype, control, action), entry in sorted(self.entries.items()):
-            key = slug(control) + "__" + action
+            key = entry_name(control, action)
             example_keys = sorted(entry["examples"], key=lambda shape: (
                 not bool(entry["examples"][shape].get("calls")), shape,
             ))[:3]
