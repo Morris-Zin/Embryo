@@ -1,6 +1,9 @@
 // Khitmee Desktop native Frappe rendering engine.
 #![allow(dead_code)]
 
+use std::collections::BTreeMap;
+use std::fmt::{Display, Formatter};
+
 /// Canonical route mapping for `AppWindow.current-screen`.
 ///
 /// Screen IDs are shared across all shards:
@@ -24,6 +27,11 @@ pub enum Route {
         workspace: String,
     },
     List {
+        doctype: String,
+    },
+    /// The report-builder view of a doctype (`/app/<doctype>/view/report`).
+    /// `Report` below is the named query-report page (`/app/query-report/<name>`).
+    ListReport {
         doctype: String,
     },
     Form {
@@ -54,18 +62,232 @@ pub enum Route {
         name: String,
         format: String,
     },
+    Page {
+        page: String,
+    },
     Counter(i32),
     Login,
+}
+
+/// Exact inverse tables for Desk slugs. `frappe.router.slug` is deliberately
+/// lossy (`Sales Invoice` and `sales invoice` have the same slug), so the web
+/// router also resolves segments through boot registries rather than by trying
+/// to reverse the slug transformation.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RouteTables {
+    pub doctypes_by_slug: BTreeMap<String, String>,
+    pub workspaces_by_slug: BTreeMap<String, String>,
+    pub pages_by_slug: BTreeMap<String, String>,
+}
+
+impl RouteTables {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn insert_doctype(&mut self, doctype: impl Into<String>) {
+        let doctype = doctype.into();
+        self.doctypes_by_slug
+            .insert(frappe_router_slug(&doctype), doctype);
+    }
+
+    pub fn insert_workspace(&mut self, workspace: impl Into<String>) {
+        let workspace = workspace.into();
+        self.workspaces_by_slug
+            .insert(frappe_router_slug(&workspace), workspace);
+    }
+
+    pub fn insert_page(&mut self, page: impl Into<String>) {
+        let page = page.into();
+        self.pages_by_slug
+            .insert(frappe_router_slug(&page), page);
+    }
+
+    pub fn from_routes(routes: &[Route]) -> Self {
+        let mut tables = Self::new();
+        for route in routes {
+            match route {
+                Route::Home { workspace } if !workspace.is_empty() => {
+                    tables.insert_workspace(workspace.clone())
+                }
+                Route::List { doctype }
+                | Route::ListReport { doctype }
+                | Route::Form { doctype, .. }
+                | Route::NewForm { doctype }
+                | Route::Tree { doctype }
+                | Route::Dashboard { doctype }
+                | Route::Kanban { doctype, .. }
+                | Route::Calendar { doctype }
+                | Route::Print { doctype, .. } => tables.insert_doctype(doctype.clone()),
+                Route::Page { page } => tables.insert_page(page.clone()),
+                Route::Home { .. } | Route::Report { .. } | Route::Counter(_) | Route::Login => {}
+            }
+        }
+        tables
+    }
+
+    fn resolve_doctype(&self, slug: &str) -> String {
+        self.doctypes_by_slug
+            .get(slug)
+            .cloned()
+            .unwrap_or_else(|| humanize_slug_fallback(slug))
+    }
+
+    fn resolve_workspace(&self, slug: &str) -> Option<String> {
+        self.workspaces_by_slug.get(slug).cloned()
+    }
+
+    fn resolve_page(&self, slug: &str) -> Option<String> {
+        self.pages_by_slug.get(slug).cloned()
+    }
+
+    fn knows_doctype(&self, slug: &str) -> bool {
+        self.doctypes_by_slug.contains_key(slug)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RouteParseError {
+    pub path: String,
+    pub reason: String,
+}
+
+impl Display for RouteParseError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "invalid Desk route `{}`: {}", self.path, self.reason)
+    }
+}
+
+impl std::error::Error for RouteParseError {}
+
+/// `frappe.router.slug` in Frappe: lowercase and replace literal spaces with
+/// hyphens. It intentionally does not strip punctuation or underscores.
+pub fn frappe_router_slug(name: &str) -> String {
+    name.to_lowercase().replace(' ', "-")
+}
+
+fn humanize_slug_fallback(slug: &str) -> String {
+    slug.split('-')
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn encode_path_segment(segment: &str) -> String {
+    let mut encoded = String::new();
+    for byte in segment.as_bytes() {
+        let byte = *byte;
+        let unreserved = byte.is_ascii_alphanumeric()
+            || matches!(byte, b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')');
+        if unreserved {
+            encoded.push(byte as char);
+        } else {
+            encoded.push('%');
+            encoded.push_str(&format!("{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+fn decode_path_segment(segment: &str) -> Result<String, RouteParseError> {
+    fn decode(input: &str) -> Option<String> {
+        let bytes = input.as_bytes();
+        let mut output = Vec::with_capacity(bytes.len());
+        let mut index = 0;
+        while index < bytes.len() {
+            if bytes[index] == b'%' {
+                if index + 2 >= bytes.len() {
+                    return None;
+                }
+                let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).ok()?;
+                let value = u8::from_str_radix(hex, 16).ok()?;
+                output.push(value);
+                index += 3;
+            } else {
+                output.push(bytes[index]);
+                index += 1;
+            }
+        }
+        String::from_utf8(output).ok()
+    }
+
+    // Frappe keeps the original spelling when decodeURIComponent throws on a
+    // malformed legacy URL. Mirror that leniency; well-formed routes still decode exactly.
+    Ok(decode(segment).unwrap_or_else(|| segment.to_owned()))
+}
+
+fn encode_query_value(value: &str) -> String {
+    encode_path_segment(value)
+}
+
+fn decode_query_value(value: &str) -> String {
+    decode_path_segment(value).unwrap_or_else(|_| value.to_owned())
+}
+
+fn split_desk_path(path: &str) -> Result<(Vec<String>, Vec<(String, String)>), RouteParseError> {
+    let original = path.trim();
+    let without_hash = original.split('#').next().unwrap_or(original);
+    let (path_only, query) = without_hash
+        .split_once('?')
+        .map(|(path, query)| (path, query))
+        .unwrap_or((without_hash, ""));
+    let trimmed = path_only.trim_matches('/');
+    if trimmed.is_empty() || trimmed == "app" || trimmed == "desk" {
+        return Ok((Vec::new(), parse_query(query)));
+    }
+    let mut segments = trimmed
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .map(decode_path_segment)
+        .collect::<Result<Vec<_>, _>>()?;
+    if segments.is_empty() {
+        return Ok((segments, parse_query(query)));
+    }
+    if segments[0] == "app" || segments[0] == "desk" {
+        segments.remove(0);
+    } else {
+        return Err(RouteParseError {
+            path: path.to_owned(),
+            reason: "path does not start with /app".to_owned(),
+        });
+    }
+    Ok((segments, parse_query(query)))
+}
+
+fn parse_query(query: &str) -> Vec<(String, String)> {
+    query
+        .split('&')
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let (key, value) = part.split_once('=').unwrap_or((part, ""));
+            (decode_query_value(key), decode_query_value(value))
+        })
+        .collect()
+}
+
+fn query_value<'a>(query: &'a [(String, String)], keys: &[&str]) -> Option<&'a str> {
+    keys.iter().find_map(|wanted| {
+        query
+            .iter()
+            .find(|(key, _)| key == wanted)
+            .map(|(_, value)| value.as_str())
+    })
 }
 
 impl Route {
     pub fn screen_id(&self) -> i32 {
         match self {
-            Self::Home { .. } => 9,
+            Self::Home { .. } | Self::Page { .. } => 9,
             Self::List { .. } => 5,
             Self::Form { .. } | Self::NewForm { .. } => 6,
             Self::Tree { .. } => 7,
-            Self::Report { .. } => 10,
+            Self::Report { .. } | Self::ListReport { .. } => 10,
             Self::Dashboard { .. } => 11,
             Self::Kanban { .. } => 12,
             Self::Calendar { .. } => 13,
@@ -122,11 +344,182 @@ impl Route {
         }
     }
 
+    /// The canonical `/app` spelling for routes that exist in Desk. Counter and
+    /// login are application-local shell states rather than Desk URLs.
+    pub fn desk_path(&self) -> Option<String> {
+        match self {
+            Self::Home { workspace } if workspace.trim().is_empty() => Some("/app".to_owned()),
+            Self::Home { workspace } => Some(format!(
+                "/app/{}",
+                encode_path_segment(&frappe_router_slug(workspace))
+            )),
+            Self::List { doctype } => Some(format!(
+                "/app/{}",
+                encode_path_segment(&frappe_router_slug(doctype))
+            )),
+            Self::ListReport { doctype } => Some(format!(
+                "/app/{}/view/report",
+                encode_path_segment(&frappe_router_slug(doctype))
+            )),
+            Self::Form { doctype, name } if name.is_empty() => Some(format!(
+                "/app/{}",
+                encode_path_segment(&frappe_router_slug(doctype))
+            )),
+            Self::Form { doctype, name } => Some(format!(
+                "/app/{}/{}",
+                encode_path_segment(&frappe_router_slug(doctype)),
+                encode_path_segment(name)
+            )),
+            Self::NewForm { doctype } => Some(format!(
+                "/app/{}/new",
+                encode_path_segment(&frappe_router_slug(doctype))
+            )),
+            Self::Tree { doctype } => Some(format!(
+                "/app/{}/view/tree",
+                encode_path_segment(&frappe_router_slug(doctype))
+            )),
+            Self::Report { name } => Some(format!(
+                "/app/query-report/{}",
+                encode_path_segment(name)
+            )),
+            Self::Dashboard { doctype } => Some(format!(
+                "/app/{}/view/dashboard",
+                encode_path_segment(&frappe_router_slug(doctype))
+            )),
+            Self::Kanban { doctype, board } if board.is_empty() => Some(format!(
+                "/app/{}/view/kanban",
+                encode_path_segment(&frappe_router_slug(doctype))
+            )),
+            Self::Kanban { doctype, board } => Some(format!(
+                "/app/{}/view/kanban/{}",
+                encode_path_segment(&frappe_router_slug(doctype)),
+                encode_path_segment(board)
+            )),
+            Self::Calendar { doctype } => Some(format!(
+                "/app/{}/view/calendar",
+                encode_path_segment(&frappe_router_slug(doctype))
+            )),
+            Self::Print {
+                doctype,
+                name,
+                format,
+            } => {
+                let mut path = format!(
+                    "/app/print/{}/{}",
+                    encode_path_segment(&frappe_router_slug(doctype)),
+                    encode_path_segment(name)
+                );
+                if !format.trim().is_empty() {
+                    path.push_str("?print-format=");
+                    path.push_str(&encode_query_value(format));
+                }
+                Some(path)
+            }
+            Self::Page { page } => Some(format!(
+                "/app/{}",
+                encode_path_segment(&frappe_router_slug(page))
+            )),
+            Self::Counter(_) | Self::Login => None,
+        }
+    }
+
+    pub fn format(&self) -> String {
+        self.desk_path().unwrap_or_else(|| "/app".to_owned())
+    }
+
+    /// Parse a Desk path using the same registry disambiguation as the web
+    /// router: workspace first, then doctype, then page for a lone segment.
+    pub fn parse_with_tables(path: &str, tables: &RouteTables) -> Result<Self, RouteParseError> {
+        let (segments, query) = split_desk_path(path)?;
+        if segments.is_empty() {
+            return Ok(Self::Home {
+                workspace: String::new(),
+            });
+        }
+
+        if segments[0] == "query-report" && segments.len() >= 2 {
+            return Ok(Self::Report {
+                name: segments[1..].join("/"),
+            });
+        }
+
+        if segments[0] == "print" && segments.len() >= 3 {
+            let doctype = tables.resolve_doctype(&segments[1]);
+            return Ok(Self::Print {
+                doctype,
+                name: segments[2..].join("/"),
+                format: query_value(&query, &["print-format", "format"])
+                    .unwrap_or_default()
+                    .to_owned(),
+            });
+        }
+
+        let first_slug = segments[0].to_ascii_lowercase();
+        if segments.len() >= 3 && segments[1] == "view" {
+            let doctype = tables.resolve_doctype(&first_slug);
+            let view = segments[2].to_ascii_lowercase();
+            return match view.as_str() {
+                "report" => Ok(Self::ListReport { doctype }),
+                "kanban" => Ok(Self::Kanban {
+                    doctype,
+                    board: if segments.len() > 3 {
+                        segments[3..].join("/")
+                    } else {
+                        String::new()
+                    },
+                }),
+                "calendar" => Ok(Self::Calendar { doctype }),
+                "dashboard" => Ok(Self::Dashboard { doctype }),
+                "tree" => Ok(Self::Tree { doctype }),
+                _ => Err(RouteParseError {
+                    path: path.to_owned(),
+                    reason: format!("unsupported list view `{}`", segments[2]),
+                }),
+            };
+        }
+
+        if segments.len() == 2 && segments[1] == "new" {
+            return Ok(Self::NewForm {
+                doctype: tables.resolve_doctype(&first_slug),
+            });
+        }
+
+        if segments.len() == 1 {
+            if let Some(workspace) = tables.resolve_workspace(&first_slug) {
+                return Ok(Self::Home { workspace });
+            }
+            if tables.knows_doctype(&first_slug) || tables.pages_by_slug.is_empty() {
+                return Ok(Self::List {
+                    doctype: tables.resolve_doctype(&first_slug),
+                });
+            }
+            if let Some(page) = tables.resolve_page(&first_slug) {
+                return Ok(Self::Page { page });
+            }
+            return Ok(Self::List {
+                doctype: tables.resolve_doctype(&first_slug),
+            });
+        }
+
+        Ok(Self::Form {
+            doctype: tables.resolve_doctype(&first_slug),
+            name: segments[1..].join("/"),
+        })
+    }
+
+    /// Parse without a boot registry. This is useful as a fallback before boot
+    /// arrives; exact case/space recovery uses `parse_with_tables` once the
+    /// registry is known, just like Desk.
+    pub fn parse(path: &str) -> Result<Self, RouteParseError> {
+        Self::parse_with_tables(path, &RouteTables::default())
+    }
+
     pub fn page_title(&self) -> String {
         match self {
             Self::Home { workspace } if workspace.is_empty() => "Home".to_string(),
             Self::Home { workspace } => workspace.clone(),
             Self::List { doctype } => format!("{doctype} List"),
+            Self::ListReport { doctype } => format!("{doctype} Report"),
             Self::Form { doctype, name } if name.is_empty() => doctype.clone(),
             Self::Form { doctype, name } => format!("{doctype} / {name}"),
             Self::NewForm { doctype } => format!("New {doctype}"),
@@ -138,6 +531,7 @@ impl Route {
             Self::Calendar { doctype } => format!("{doctype} Calendar"),
             Self::Print { doctype, name, .. } if name.is_empty() => format!("Print {doctype}"),
             Self::Print { doctype, name, .. } => format!("Print {doctype} / {name}"),
+            Self::Page { page } => page.clone(),
             Self::Counter(1) => "Stock Transfer".to_string(),
             Self::Counter(2) => "Invoices".to_string(),
             Self::Counter(3) => "Invoice Detail".to_string(),
@@ -155,6 +549,7 @@ impl Route {
             Self::Home { workspace } if workspace.is_empty() => "Home".to_string(),
             Self::Home { workspace } => format!("Home / {workspace}"),
             Self::List { doctype } => format!("Home / {doctype}"),
+            Self::ListReport { doctype } => format!("Home / {doctype} / Report"),
             Self::Form { doctype, name } if name.is_empty() => format!("Home / {doctype}"),
             Self::Form { doctype, name } => format!("Home / {doctype} / {name}"),
             Self::NewForm { doctype } => format!("Home / {doctype} / New"),
@@ -170,6 +565,7 @@ impl Route {
                 format!("Home / {doctype} / Print")
             }
             Self::Print { doctype, name, .. } => format!("Home / {doctype} / {name} / Print"),
+            Self::Page { page } => format!("Home / {page}"),
             Self::Counter(_) | Self::Login => self.page_title(),
         }
     }
@@ -255,7 +651,7 @@ impl Default for Router {
 
 #[cfg(test)]
 mod tests {
-    use super::{Route, Router};
+    use super::{frappe_router_slug, Route, RouteTables, Router};
 
     fn list(doctype: &str) -> Route {
         Route::List {
@@ -306,6 +702,13 @@ mod tests {
             10
         );
         assert_eq!(
+            Route::ListReport {
+                doctype: "Sales Invoice".into()
+            }
+            .screen_id(),
+            10
+        );
+        assert_eq!(
             Route::Dashboard {
                 doctype: "Sales Invoice".into()
             }
@@ -336,6 +739,164 @@ mod tests {
             .screen_id(),
             14
         );
+    }
+
+    #[test]
+    fn frappe_slug_matches_router_js() {
+        assert_eq!(frappe_router_slug("Sales Invoice"), "sales-invoice");
+        assert_eq!(frappe_router_slug("BOM"), "bom");
+        assert_eq!(frappe_router_slug("Shift & Attendance"), "shift-&-attendance");
+        assert_eq!(frappe_router_slug("POS Invoice"), "pos-invoice");
+    }
+
+    #[test]
+    fn desk_paths_match_route_grammar_examples() {
+        assert_eq!(
+            Route::Home {
+                workspace: String::new()
+            }
+            .format(),
+            "/app"
+        );
+        assert_eq!(
+            Route::Home {
+                workspace: "Selling".into()
+            }
+            .format(),
+            "/app/selling"
+        );
+        assert_eq!(list("Sales Invoice").format(), "/app/sales-invoice");
+        assert_eq!(
+            Route::ListReport {
+                doctype: "Sales Invoice".into()
+            }
+            .format(),
+            "/app/sales-invoice/view/report"
+        );
+        assert_eq!(
+            Route::Form {
+                doctype: "Sales Invoice".into(),
+                name: "ACC-SINV-2026-00001".into()
+            }
+            .format(),
+            "/app/sales-invoice/ACC-SINV-2026-00001"
+        );
+        assert_eq!(
+            Route::NewForm {
+                doctype: "Sales Invoice".into()
+            }
+            .format(),
+            "/app/sales-invoice/new"
+        );
+        assert_eq!(
+            Route::Report {
+                name: "General Ledger".into()
+            }
+            .format(),
+            "/app/query-report/General%20Ledger"
+        );
+        assert_eq!(
+            Route::Print {
+                doctype: "Sales Invoice".into(),
+                name: "ACC-SINV-2026-00001".into(),
+                format: String::new(),
+            }
+            .format(),
+            "/app/print/sales-invoice/ACC-SINV-2026-00001"
+        );
+        assert_eq!(
+            Route::Page {
+                page: "khitmee-sales".into()
+            }
+            .format(),
+            "/app/khitmee-sales"
+        );
+    }
+
+    #[test]
+    fn parse_format_roundtrips_generated_desk_routes() {
+        let doctypes = ["Sales Invoice", "Item", "POS Invoice", "Shift & Attendance"];
+        let names = [
+            "ACC-SINV-2026-00001",
+            "name with spaces",
+            "unicode-သေတ္တာ",
+            "slash/inside/name",
+        ];
+        let mut routes = vec![
+            Route::Home {
+                workspace: String::new(),
+            },
+            Route::Home {
+                workspace: "Selling".into(),
+            },
+            Route::Report {
+                name: "General Ledger".into(),
+            },
+            Route::Page {
+                page: "khitmee-sales".into(),
+            },
+        ];
+        for doctype in doctypes {
+            routes.push(Route::List {
+                doctype: doctype.into(),
+            });
+            routes.push(Route::ListReport {
+                doctype: doctype.into(),
+            });
+            routes.push(Route::NewForm {
+                doctype: doctype.into(),
+            });
+            routes.push(Route::Tree {
+                doctype: doctype.into(),
+            });
+            routes.push(Route::Dashboard {
+                doctype: doctype.into(),
+            });
+            routes.push(Route::Kanban {
+                doctype: doctype.into(),
+                board: "Default Board".into(),
+            });
+            routes.push(Route::Calendar {
+                doctype: doctype.into(),
+            });
+            for name in names {
+                routes.push(Route::Form {
+                    doctype: doctype.into(),
+                    name: name.into(),
+                });
+                routes.push(Route::Print {
+                    doctype: doctype.into(),
+                    name: name.into(),
+                    format: "Standard Print".into(),
+                });
+            }
+        }
+        let tables = RouteTables::from_routes(&routes);
+        for route in routes {
+            let formatted = route.format();
+            let parsed = Route::parse_with_tables(&formatted, &tables)
+                .unwrap_or_else(|error| panic!("failed to parse {formatted}: {error}"));
+            assert_eq!(parsed, route, "roundtrip failed for {formatted}");
+        }
+    }
+
+    #[test]
+    fn parse_uses_workspace_before_doctype_before_page_like_desk() {
+        let mut tables = RouteTables::new();
+        tables.insert_workspace("Sales");
+        tables.insert_doctype("Sales");
+        tables.insert_page("Sales");
+        assert_eq!(
+            Route::parse_with_tables("/app/sales", &tables),
+            Ok(Route::Home {
+                workspace: "Sales".into()
+            })
+        );
+    }
+
+    #[test]
+    fn parse_rejects_non_desk_paths() {
+        assert!(Route::parse("/setup-wizard").is_err());
     }
 
     #[test]

@@ -183,8 +183,9 @@ pub(crate) fn route_doctype(route: &Route) -> Option<&str> {
         | Route::Dashboard { doctype }
         | Route::Kanban { doctype, .. }
         | Route::Calendar { doctype }
+        | Route::ListReport { doctype }
         | Route::Print { doctype, .. } => Some(doctype.as_str()),
-        Route::Home { .. } | Route::Report { .. } | Route::Counter(_) | Route::Login => None,
+        Route::Home { .. } | Route::Report { .. } | Route::Page { .. } | Route::Counter(_) | Route::Login => None,
     }
 }
 
@@ -430,6 +431,13 @@ fn restore_route_context(
         Route::List { .. } | Route::Tree { .. } => {
             refresh_frappe_list(app, state);
         }
+        Route::ListReport { doctype } => {
+            let client = active_client(state, desk);
+            let _ = desk
+                .views
+                .switch_view(FrappeViewMode::Report, doctype, client.as_ref());
+            sync_views_to_ui(app, desk);
+        }
         Route::Form { doctype, name } => {
             let resolved_name = if !name.trim().is_empty() {
                 Some(name.clone())
@@ -499,7 +507,7 @@ fn restore_route_context(
             let _ = desk.views.open_print_preview(doctype, name, client.as_ref());
             sync_views_to_ui(app, desk);
         }
-        Route::Counter(_) | Route::Login => {}
+        Route::Page { .. } | Route::Counter(_) | Route::Login => {}
     }
 }
 
