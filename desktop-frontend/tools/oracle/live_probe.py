@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import os
 import re
 import subprocess
 import sys
@@ -11,7 +10,7 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 
-from capture_pair import ROOT, executable, free_port, native_environment
+from capture_pair import ROOT, executable, free_port, native_environment, require_native_slot
 from idle_gateway import observe_erp_requests
 
 
@@ -23,6 +22,9 @@ def main() -> int:
 	parser.add_argument("--seconds", type=int, default=60)
 	parser.add_argument("--action-file", type=Path)
 	args = parser.parse_args()
+	args.out = args.out.resolve()
+	args.out.parent.mkdir(parents=True, exist_ok=True)
+	startup = measure_native_startup(args) if args.mode == "perf" else {}
 	if args.mode in {"idle", "perf"}:
 		observer = observe_erp_requests(args.base_url, time_documents=args.mode == "perf")
 	else:
@@ -37,6 +39,7 @@ def main() -> int:
 				output["native"]["network_requests"] = observed(start, end)
 				output["native"].update(frame_evidence(frames, start, end))
 			else:
+				output["native"].update(startup)
 				requested = output.pop("native_uncached_documents", [])
 				timings = observed()
 				matched = [(name, elapsed) for name, elapsed in timings if name in requested]
@@ -70,9 +73,30 @@ def frame_evidence(samples, start, end):
 	return {"repaints": count if count else 0 if complete else None, "frame_samples": len(covering)}
 
 
+def run_driver(config, timeout, env=None):
+	config_path = Path(config["output"]).with_suffix(".config.json")
+	config_path.write_text(json.dumps(config), encoding="utf-8")
+	return subprocess.run(
+		["node", str(Path(__file__).with_suffix(".mjs")), str(config_path)], cwd=ROOT,
+		stdin=subprocess.DEVNULL, timeout=timeout, env=env,
+	).returncode
+
+
+def measure_native_startup(args):
+	require_native_slot()
+	output = args.out.with_suffix(".startup.json")
+	config = {
+		"mode": "cold-native", "startupPort": free_port(), "output": str(output),
+		"nativeExe": str(executable()), "baseUrl": args.base_url,
+	}
+	status = run_driver(config, timeout=80, env=native_environment())
+	if status:
+		return {"startup_error": "native cold startup driver failed"}
+	return json.loads(output.read_text(encoding="utf-8"))
+
+
 def run(args, native_url, frames):
-	args.out = args.out.resolve()
-	args.out.parent.mkdir(parents=True, exist_ok=True)
+	require_native_slot()
 	port = free_port()
 	env = native_environment() | {
 		"SLINT_MCP_PORT": str(port),
@@ -86,7 +110,6 @@ def run(args, native_url, frames):
 	idle = args.mode == "idle"
 	if idle:
 		env["SLINT_DEBUG_PERFORMANCE"] = "refresh_lazy,console"
-	config_path = args.out.with_suffix(".config.json")
 	actions = json.loads(args.action_file.read_text(encoding="utf-8")) if args.action_file else []
 	with subprocess.Popen(
 		[str(executable())], cwd=ROOT / "desktop-frontend", env=env,
@@ -100,16 +123,9 @@ def run(args, native_url, frames):
 		try:
 			config = {
 				"mode": args.mode, "port": port, "pid": process.pid, "output": str(args.out),
-				"nativeExe": str(executable()), "nativeUrl": native_url,
-				"startupPort": free_port(),
 				"python": sys.executable, "baseUrl": args.base_url, "seconds": args.seconds, "actions": actions,
 			}
-			config_path.write_text(json.dumps(config), encoding="utf-8")
-			return subprocess.run(
-				["node", str(Path(__file__).with_suffix(".mjs")), str(config_path)],
-				cwd=ROOT, stdin=subprocess.DEVNULL, timeout=args.seconds + 180,
-				env=os.environ | {key: value for key, value in env.items() if key in {"KHITMEE_ERP_USER", "KHITMEE_ERP_USERNAME", "KHITMEE_ERP_PASS", "KHITMEE_ERP_PASSWORD"}},
-			).returncode
+			return run_driver(config, timeout=args.seconds + 180)
 		finally:
 			if process.poll() is None:
 				process.kill()

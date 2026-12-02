@@ -304,7 +304,6 @@ async function perf(config, slint, page, edge, nativeSample, edgeSample) {
     },
   };
   const result = { native: {}, web: {} };
-  await collectMetrics(result.native, 'startup', () => coldNative(config, result.native));
   await collectMetrics(result.web, 'startup', () => coldWeb(edge, config.baseUrl, result.web));
   const documents = otherInvoices.slice(0, 5);
   if (documents.length !== 5) {
@@ -321,6 +320,12 @@ async function perf(config, slint, page, edge, nativeSample, edgeSample) {
 
 async function main() {
   const config = JSON.parse(await fs.readFile(process.argv[2], 'utf8'));
+  if (config.mode === 'cold-native') {
+    const result = {};
+    await collectMetrics(result, 'startup', () => coldNative(config, result));
+    await fs.writeFile(config.output, JSON.stringify(result, null, 2) + '\n');
+    return;
+  }
   const slint = await connectSlint(config.port);
   await exec(config.python, [counterScript, '--resize', String(config.pid), '1366', '768'], { timeout: 8000 });
   if (config.mode !== 'idle') {

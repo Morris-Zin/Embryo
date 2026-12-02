@@ -61,6 +61,25 @@ def executable() -> Path:
 	raise RuntimeError("khitmee-desktop.exe is missing; build the native shell first")
 
 
+def require_native_slot() -> None:
+	if os.name != "nt":
+		return
+	# The Windows app forwards launches to an instance in the same session.
+	# Check the pipe without connecting to it or activating someone else's window.
+	import ctypes
+	from ctypes import wintypes
+
+	kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+	kernel.ProcessIdToSessionId.argtypes = (wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+	kernel.WaitNamedPipeW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD)
+	session = wintypes.DWORD()
+	if not kernel.ProcessIdToSessionId(os.getpid(), ctypes.byref(session)):
+		raise RuntimeError("could not identify the Windows session for native verification")
+	pipe = fr"\\.\pipe\KhitmeeDesktop.SingleInstance.{session.value}"
+	if kernel.WaitNamedPipeW(pipe, 1) or ctypes.get_last_error() != 2:  # ERROR_FILE_NOT_FOUND
+		raise RuntimeError("native verification requires the current Windows session's Khitmee instance slot")
+
+
 def native_environment() -> dict[str, str]:
 	env = os.environ.copy()
 	for secret in ("KHITMEE_VERIFY_SID", "KHITMEE_VERIFY_EDGE_STORAGE"):
@@ -160,6 +179,7 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 	}), encoding="utf-8")
 	native_dir = work / "native"
 	native_dir.mkdir(parents=True, exist_ok=True)
+	require_native_slot()
 	started = time.perf_counter()
 	process = subprocess.Popen([str(exe)], cwd=FRONTEND, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 	try:
