@@ -76,3 +76,15 @@ symbol `$`, `#,###.##`, symbol on the left. Per the owner's report the native to
 site/company currency (never a literal), so native renders money through
 `format::format_currency` → `$ 82.44`. `frappe.boot.sysdefaults.currency` is `INR` on this site and
 is **not** what money fields use.
+
+## Native mapping and deliberate differences
+
+| Web | Native | Why |
+| --- | --- | --- |
+| Standalone page | Content inside the Desk shell; F11 hides the shell | `desktop-app-layer-v1.md` A1.7 |
+| Bare numbers | Site/company currency (`$ 82.44`) | Owner report: totals showed the wrong currency |
+| Server search per keystroke | Local encrypted catalog synced at counter boot | Existing native design; same rows, stock and rates observed |
+| Filter input + select + "Load more customers" | One filterable customer field | `desktop-polish-v1.md` R12.3 |
+| Rate is read-only | Rate is read-only | Matches web (replaces the earlier editable cell) |
+| Status coloured by kind | One muted colour | The shell hands the page plain status text only |
+| F2 selects the search text | F2 focuses it | `SearchInput` has no select-all |
