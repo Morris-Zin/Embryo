@@ -1,3 +1,4 @@
+use crate::frappe_core::router::{Route, RouteTables};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -34,6 +35,12 @@ pub struct DesktopState {
     pub theme: String,
     #[serde(default)]
     pub workspace_slugs: Vec<String>,
+    #[serde(default)]
+    pub workspace_names: Vec<String>,
+    #[serde(default)]
+    pub doctype_names: Vec<String>,
+    #[serde(default)]
+    pub last_page: Option<String>,
 }
 
 impl Default for DesktopState {
@@ -45,11 +52,34 @@ impl Default for DesktopState {
             sidebar_collapsed: false,
             theme: "system".to_owned(),
             workspace_slugs: Vec::new(),
+            workspace_names: Vec::new(),
+            doctype_names: Vec::new(),
+            last_page: None,
         }
     }
 }
 
 impl DesktopState {
+    pub fn route_tables(&self) -> RouteTables {
+        let mut tables = RouteTables::new();
+        // Old snapshots saved only workspace slugs.
+        for slug in &self.workspace_slugs {
+            if let Ok(Route::List { doctype: name }) = Route::parse(&format!("/app/{slug}")) {
+                tables.workspaces_by_slug.insert(slug.clone(), name);
+            }
+        }
+        for name in &self.workspace_names {
+            tables.insert_workspace(name.clone());
+        }
+        for name in &self.doctype_names {
+            tables.insert_doctype(name.clone());
+        }
+        if let Some(page) = &self.last_page {
+            tables.insert_page(page.clone());
+        }
+        tables
+    }
+
     pub fn normalized(mut self) -> Self {
         if self.schema_version != DESKTOP_STATE_SCHEMA_VERSION {
             return Self::default();

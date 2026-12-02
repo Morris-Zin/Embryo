@@ -11,7 +11,10 @@ use std::collections::HashMap;
 use std::env;
 use std::rc::Rc;
 
-use app_state::desktop_ui::{create_splash, focus, show_settings, SettingsDialog, StartupSplash, SETTINGS_ROUTE};
+use app_state::desktop_ui::{
+    create_splash, focus, set_theme, show_settings, SettingsDialog, StartupSplash, SETTINGS_ROUTE,
+};
+use frappe_core::integration::sync_views_to_ui;
 
 slint::include_modules!();
 
@@ -283,7 +286,7 @@ thread_local! {
     static SETTINGS_DIALOG: RefCell<Option<SettingsDialog>> = const { RefCell::new(None) };
 }
 
-fn open_settings(app: &AppWindow, desk: &FullDeskControllers) {
+fn open_settings(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>) {
     match show_settings(app, desk) {
         Ok(settings) => SETTINGS_DIALOG.with(|slot| {
             if let Some(previous) = slot.replace(Some(settings)) {
@@ -307,22 +310,53 @@ fn handle_forwarded_route(path: Option<String>) {
         let Some(app) = context.app.upgrade() else { return };
         focus(app.window());
         let Some(path) = path else { return };
-        let mut desk = context.desk.borrow_mut();
         if path == SETTINGS_ROUTE {
-            open_settings(&app, &desk);
+            open_settings(&app, &context.desk);
+            return;
+        }
+        let mut desk = context.desk.borrow_mut();
+        let mut state = context.state.borrow_mut();
+        let mut tables = frappe_core::router::RouteTables::from_routes(
+            &desk.router.history().cloned().collect::<Vec<_>>(),
+        );
+        for item in &desk.workspace.workspace.sidebar_items {
+            tables.insert_workspace(item.name.clone());
+        }
+        for name in &state.frappe_doctypes {
+            tables.insert_doctype(name.clone());
+        }
+        let Some(route) = app_state::route_from_frappe_path(&path, &tables) else {
+            return;
+        };
+        if let Route::Counter(screen) = route {
+            ensure_counter_data_loaded(&mut state);
+            navigate_route(&app, &mut state, &mut desk, Route::Counter(screen));
+            if screen == 2 {
+                refresh_invoice_rows(&app, &mut state);
+            }
             return;
         }
         if desk.workspace.client().is_none() {
             return;
         }
-        let workspace_slugs = desk.workspace.workspace.sidebar_items.iter()
-            .map(|item| crate::app_state::frappe_slug(&item.name))
-            .collect::<Vec<_>>();
-        if let Some(target) = crate::app_state::route_from_frappe_path(&path, &workspace_slugs)
-            .as_ref()
-            .and_then(crate::app_state::navigation_target_for_route)
-        {
-            dispatch_navigation_target(&app, &mut context.state.borrow_mut(), &mut desk, target);
+        match route {
+            Route::Home { ref workspace } if workspace.is_empty() => {
+                drop(state);
+                drop(desk);
+                app.invoke_shell_open_desk();
+            }
+            Route::Print { ref doctype, ref name, ref format } => {
+                desk.views.print_preview.active_print_format.clone_from(format);
+                let client = desk.workspace.client().cloned();
+                let _ = desk.views.open_print_preview(doctype, name, client.as_ref());
+                sync_views_to_ui(&app, &desk);
+                navigate_route(&app, &mut state, &mut desk, route);
+            }
+            route => {
+                if let Some(target) = app_state::navigation_target_for_route(&route) {
+                    dispatch_navigation_target(&app, &mut state, &mut desk, target);
+                }
+            }
         }
     });
 }
@@ -351,8 +385,14 @@ fn main() -> Result<(), slint::PlatformError> {
         .or_else(|| persisted_state.as_ref().map(|state| state.last_route.as_str()));
     let restore_path = requested_path.unwrap_or("/app");
     let restored_route = if env::var("KHITMEE_INITIAL_SCREEN").is_err() {
+        let mut tables = desktop_state.route_tables();
+        if let Ok(doctypes) = env::var("KHITMEE_FRAPPE_DOCTYPES") {
+            for name in doctypes.split(',').map(str::trim).filter(|name| !name.is_empty()) {
+                tables.insert_doctype(name);
+            }
+        }
         requested_path
-            .and_then(|path| crate::app_state::route_from_frappe_path(path, &desktop_state.workspace_slugs))
+            .and_then(|path| app_state::route_from_frappe_path(path, &tables))
             .filter(|route| !matches!(route, Route::Login))
     } else {
         None
@@ -597,11 +637,16 @@ fn main() -> Result<(), slint::PlatformError> {
         }
         crate::app_state::StartupAuthDecision::AutomationLogin => {}
     }
-    app.global::<Theme>().set_dark(match desktop_state.theme.as_str() {
-        "dark" => true,
-        "light" => false,
-        _ => desk.borrow().workspace.dark_mode(),
-    });
+    let theme = match desktop_state.theme.as_str() {
+        "dark" => Some(true),
+        "light" => Some(false),
+        _ => None,
+    };
+    let mut desk_ref = desk.borrow_mut();
+    if let Err(error) = set_theme(&app, &mut desk_ref, theme) {
+        app.set_status_text(format!("Dark mode preference was not saved: {error}").into());
+    }
+    drop(desk_ref);
     let initial_screen = resolve_initial_screen_and_bootstrap(&app, &state, &desk);
     let initial_route = desk.borrow().router.current().clone();
     apply_router_route(&app, &initial_route, false, false);
@@ -672,8 +717,13 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
-            match desk_ref.workspace.toggle_dark_mode() {
-                Ok(dark) => app.global::<Theme>().set_dark(dark),
+            let dark = !app.global::<Theme>().get_dark();
+            match set_theme(&app, &mut desk_ref, Some(dark)) {
+                Ok(()) => SETTINGS_DIALOG.with(|slot| {
+                    if let Some(settings) = slot.borrow().as_ref() {
+                        app_state::desktop_ui::apply_settings_theme(settings, dark);
+                    }
+                }),
                 Err(error) => {
                     app.set_status_text(format!("Dark mode preference was not saved: {error}").into());
                 }
@@ -1073,7 +1123,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     state.print_format.clone(),
                 )
             };
-            app.set_status_text("Submitting voucherâ€¦".into());
+            app.set_status_text("Submitting voucher…".into());
             let result = ErpClient::login(&config.base_url, &config.username, &config.password)
                 .and_then(|client| {
                     if sales_mode {
@@ -1093,13 +1143,13 @@ fn main() -> Result<(), slint::PlatformError> {
                         if let Some(payload) = response.get("receipt_payload") {
                             match ErpClient::print_receipt(&state.print_endpoint, &state.print_token, payload) {
                                 Ok(body) if body.get("dry_run").and_then(|value| value.as_bool()).unwrap_or(false) => {
-                                    " â€” print companion dry-run (nothing printed).".to_owned()
+                                    " — print companion dry-run (nothing printed).".to_owned()
                                 }
                                 Ok(_) => " and sent to printer.".to_owned(),
-                                Err(error) => format!(" â€” print companion failed: {error}"),
+                                Err(error) => format!(" — print companion failed: {error}"),
                             }
                         } else {
-                            " â€” print status unclear; receipt payload missing.".to_owned()
+                            " — print status unclear; receipt payload missing.".to_owned()
                         }
                     };
                     app.set_status_text(format!("Submitted {voucher_no}{print_note}").into());
@@ -1713,6 +1763,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let app = app.as_weak();
         let desk = desk.clone();
         let desktop_state_path = desktop_state_path.clone();
+        let state = state.clone();
         let restore_path = restore_path.to_owned();
         move || {
             if let Some(app) = app.upgrade() {
@@ -1720,25 +1771,28 @@ fn main() -> Result<(), slint::PlatformError> {
                 let position = app.window().position();
                 let desk = desk.borrow();
                 let route = desk.router.current();
-                let mut workspace_slugs: Vec<String> = desk
-                    .workspace
-                    .workspace
-                    .sidebar_items
+                let last_route = if matches!(route, Route::Login) {
+                    desk.router.history().filter(|route| !matches!(route, Route::Login)).last()
+                } else {
+                    Some(route)
+                };
+                let mut workspace_names: Vec<String> = desk.workspace.workspace.sidebar_items
                     .iter()
-                    .map(|item| crate::app_state::frappe_slug(&item.name))
+                    .map(|item| item.name.clone())
                     .collect();
-                if workspace_slugs.is_empty() {
-                    workspace_slugs.clone_from(&desktop_state.workspace_slugs);
+                if workspace_names.is_empty() {
+                    workspace_names.clone_from(&desktop_state.workspace_names);
                 }
-                let snapshot = crate::app_state::DesktopState {
-                    last_route: if matches!(route, Route::Login) {
-                        desk.router.history().iter().rev()
-                            .find(|route| !matches!(route, Route::Login))
-                            .map(crate::app_state::route_to_frappe_path)
-                            .unwrap_or_else(|| restore_path.clone())
-                    } else {
-                        crate::app_state::route_to_frappe_path(route)
-                    },
+                let mut doctype_names = desktop_state.doctype_names.clone();
+                for name in &state.borrow().frappe_doctypes {
+                    if !doctype_names.contains(name) {
+                        doctype_names.push(name.clone());
+                    }
+                }
+                let snapshot = app_state::DesktopState {
+                    last_route: last_route
+                        .map(app_state::route_to_frappe_path)
+                        .unwrap_or_else(|| restore_path.clone()),
                     window: crate::app_state::WindowState {
                         width: size.width.max(1024),
                         height: size.height.max(680),
@@ -1752,8 +1806,15 @@ fn main() -> Result<(), slint::PlatformError> {
                     } else {
                         "light".to_owned()
                     },
-                    workspace_slugs,
-                    ..crate::app_state::DesktopState::default()
+                    workspace_slugs: desktop_state.workspace_slugs.clone(),
+                    workspace_names,
+                    doctype_names,
+                    last_page: match last_route {
+                        Some(Route::Page { page }) => Some(page.clone()),
+                        None => desktop_state.last_page.clone(),
+                        _ => None,
+                    },
+                    ..app_state::DesktopState::default()
                 };
                 if let Err(error) = crate::app_state::save_state_atomic(&desktop_state_path, &snapshot) {
                     eprintln!("khitmee-desktop: {error}");
@@ -1775,7 +1836,7 @@ fn main() -> Result<(), slint::PlatformError> {
     } else {
         app.show()?;
         if show_initial_settings {
-            open_settings(&app, &desk.borrow());
+            open_settings(&app, &desk);
         }
     }
     let result = slint::run_event_loop();

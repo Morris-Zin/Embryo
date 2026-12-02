@@ -1,3 +1,6 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, SharedString};
 
@@ -91,27 +94,50 @@ fn show_sign_in(app: &AppWindow, splash: &StartupSplash, message: &str) {
     }
 }
 
-pub(crate) fn show_settings(
+pub(crate) fn set_theme(
     app: &AppWindow,
-    desk: &FullDeskControllers,
-) -> Result<SettingsDialog, slint::PlatformError> {
-    let settings = SettingsDialog::new()?;
-    settings.set_server(desk.workspace.login.server_url.clone().into());
-    settings.set_user(desk.workspace.login.user_display_name().into());
-    settings.set_app_version(env!("CARGO_PKG_VERSION").into());
-    settings.set_signed_in(desk.workspace.client().is_some());
-    let dark = app.global::<crate::Theme>().get_dark();
+    desk: &mut FullDeskControllers,
+    preference: Option<bool>,
+) -> Result<(), String> {
+    let current = desk.workspace.dark_mode();
+    let dark = match preference {
+        Some(dark) if dark != current => desk.workspace.toggle_dark_mode()?,
+        _ => current,
+    };
+    app.global::<crate::Theme>().set_dark(dark);
+    Ok(())
+}
+
+pub(crate) fn apply_settings_theme(settings: &SettingsDialog, dark: bool) {
     settings.set_dark(dark);
     settings.global::<Theme>().set_dark(dark);
+}
+
+pub(crate) fn show_settings(
+    app: &AppWindow,
+    desk: &Rc<RefCell<FullDeskControllers>>,
+) -> Result<SettingsDialog, slint::PlatformError> {
+    let settings = SettingsDialog::new()?;
+    let desk_ref = desk.borrow();
+    settings.set_server(desk_ref.workspace.login.server_url.clone().into());
+    settings.set_user(desk_ref.workspace.login.user_display_name().into());
+    settings.set_app_version(env!("CARGO_PKG_VERSION").into());
+    settings.set_signed_in(desk_ref.workspace.client().is_some());
+    let dark = app.global::<crate::Theme>().get_dark();
+    apply_settings_theme(&settings, dark);
     let weak_app = app.as_weak();
     let weak_settings = settings.as_weak();
+    let weak_desk = Rc::downgrade(desk);
     settings.on_theme_changed(move |dark| {
-        if let Some(app) = weak_app.upgrade() {
-            app.global::<crate::Theme>().set_dark(dark);
-        }
-        if let Some(settings) = weak_settings.upgrade() {
-            settings.set_dark(dark);
-            settings.global::<Theme>().set_dark(dark);
+        if let (Some(app), Some(settings), Some(desk)) =
+            (weak_app.upgrade(), weak_settings.upgrade(), weak_desk.upgrade())
+        {
+            match set_theme(&app, &mut desk.borrow_mut(), Some(dark)) {
+                Ok(()) => apply_settings_theme(&settings, dark),
+                Err(error) => {
+                    settings.set_sign_out_error(format!("Could not save theme. {error}").into());
+                }
+            }
         }
     });
     let weak_app = app.as_weak();
@@ -126,7 +152,7 @@ pub(crate) fn show_settings(
             let _ = settings.hide();
         }
     });
-    if let Some(client) = desk.workspace.client().cloned() {
+    if let Some(client) = desk_ref.workspace.client().cloned() {
         settings.set_server_versions("Loading server versions…".into());
         let weak_settings = settings.as_weak();
         crate::runtime::spawn_erp(
