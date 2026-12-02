@@ -72,9 +72,9 @@ class Replay:
                 response, match = self.bootstrap[identity], "bootstrap"
             elif self.active.get(identity):
                 response, match = self.active[identity].popleft(), "step"
-                if key["method"] in {"GET", "HEAD"}:
+                if key["method"] in {"GET", "HEAD", "READ"}:
                     self.reads[identity] = response
-            elif key["method"] in {"GET", "HEAD"} and identity in self.reads:
+            elif key["method"] in {"GET", "HEAD", "READ"} and identity in self.reads:
                 response, match = self.reads[identity], "repeated_read"
             else:
                 match = "unmatched"
