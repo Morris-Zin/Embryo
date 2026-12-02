@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 import time
+from collections import Counter
 from datetime import datetime, timezone
 
 try:
@@ -31,6 +32,7 @@ PROJECT = "khitmee-perf"
 MIN_JOIN_RATIO = 0.95
 HTTP_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 EXPECTED_ENDPOINT_CLASSES = ["cashier_submit", "cashier_status", "search", "login/bootstrap", "manager_summary", "manager_detail", "manager_export"]
+CASHIER_ENDPOINT_CLASSES = frozenset({"cashier_submit", "cashier_status"})
 WINDOW_FILTER_TOLERANCE_SECONDS = 1.0
 
 
@@ -155,6 +157,7 @@ def parse_nginx_log(path):
             "method": row.get("method") or "",
             "uri": row.get("uri") or "",
             "status": int(row.get("status") or 0),
+            "upstream_addr": row.get("upstream_addr"),
             "request_time_ms": (finite_float(row.get("request_time")) or 0) * 1000,
             "upstream_connect_ms": (finite_float(row.get("upstream_connect_time")) or 0) * 1000,
             "upstream_header_ms": (finite_float(row.get("upstream_header_time")) or 0) * 1000,
@@ -204,6 +207,7 @@ def parse_gunicorn_log(path):
                 raise ValueError("unparseable gunicorn pid " + pid)
             rows[request_id] = {
                 "request_id": request_id,
+                "duplicate": request_id in rows,
                 "endpoint_class": endpoint_class,
                 "method": method,
                 "path": path_part,
@@ -217,23 +221,46 @@ def parse_gunicorn_log(path):
     return rows
 
 
+def cashier_join_problems(nginx_rows, gunicorn_rows):
+    counts = Counter(row["request_id"] for row in nginx_rows)
+    problems = {}
+    for row in nginx_rows:
+        if row["endpoint_class"] not in CASHIER_ENDPOINT_CLASSES:
+            continue
+        request_id = row["request_id"]
+        app = gunicorn_rows.get(request_id)
+        # Every cashier HTTP attempt gets a new ID and disables redirects. Missing
+        # upstream evidence still uses the ordinary coverage threshold.
+        if counts[request_id] != 1:
+            problems[request_id] = "duplicate nginx rows"
+        elif app:
+            if app["duplicate"]:
+                problems[request_id] = "duplicate Gunicorn rows"
+            elif app["method"] != row["method"] or app["endpoint_class"] != row["endpoint_class"]:
+                problems[request_id] = "nginx and Gunicorn disagree on the method or endpoint class"
+            elif row["status"] == 429 and (app["status"] != 429 or row["upstream_addr"] == "-"):
+                problems[request_id] = "nginx 429 contradicts its paired Gunicorn response"
+    return problems
+
+
 def join_rows(nginx_rows, gunicorn_rows):
+    problems = cashier_join_problems(nginx_rows, gunicorn_rows)
     joined = []
     missing = 0
     for row in nginx_rows:
         out = dict(row)
         app = gunicorn_rows.get(row["request_id"])
-        if app:
+        if app and row["request_id"] not in problems:
             out["gunicorn_service_ms"] = app["service_ms"]
             out["estimated_dispatch_to_entry_ms"] = max(0.0, row["upstream_response_ms"] - app["service_ms"])
             out["join_status"] = "joined"
         else:
             out["gunicorn_service_ms"] = None
             out["estimated_dispatch_to_entry_ms"] = None
-            out["join_status"] = "nginx_only"
+            out["join_status"] = "inconsistent" if row["request_id"] in problems else "nginx_only"
             missing += 1
         joined.append(out)
-    return joined, missing
+    return joined, missing, problems
 
 
 def endpoint_summary(joined):
@@ -525,7 +552,7 @@ def cmd_finish(args):
     run_id = str(getattr(args, "run_id", "") or "").strip() or configured_run_id(args.k6_log)
     run_nginx_rows, run_gunicorn_rows, out_of_run_rows = scope_rows_to_run(raw_nginx_rows, raw_gunicorn_rows, run_id)
     nginx_rows, out_of_window_rows = filter_rows_to_window(run_nginx_rows, measured_start, measured_end)
-    joined, missing = join_rows(nginx_rows, run_gunicorn_rows)
+    joined, missing, join_problems = join_rows(nginx_rows, run_gunicorn_rows)
     with (artifact / "request-attribution.csv").open("w", newline="") as handle:
         preferred = ["time", "request_id", "endpoint_class", "method", "uri", "status", "request_time_ms", "upstream_connect_ms", "upstream_header_ms", "upstream_response_ms", "gunicorn_service_ms", "estimated_dispatch_to_entry_ms", "join_status"]
         present = sorted({key for row in joined for key in row.keys()})
@@ -541,7 +568,7 @@ def cmd_finish(args):
     expected_counts = k6_endpoint_counts(k6_summary)
     coverage = endpoint_coverage(joined, expected_counts, required_classes=required_endpoint_classes(args.k6_log, expected_counts))
     window = nginx_window_coverage(nginx_rows, measured_start, measured_end)
-    coverage_problems = []
+    coverage_problems = [f"cashier request {request_id}: {problem}" for request_id, problem in join_problems.items()]
     if not expected_counts:
         coverage_problems.append("k6 summary is missing per-endpoint-class http_reqs counts")
     if not run_id:

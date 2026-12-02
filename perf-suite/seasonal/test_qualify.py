@@ -298,8 +298,9 @@ class QualifyEntryPointTests(unittest.TestCase):
             (root / "gunicorn.log").write_text("r1|search|GET|api/method/search|q=x|200|100000|<42>" + chr(10))
             nginx = module.parse_nginx_log(root / "nginx.log")
             gunicorn = module.parse_gunicorn_log(root / "gunicorn.log")
-            joined, missing = module.join_rows(nginx, gunicorn)
+            joined, missing, problems = module.join_rows(nginx, gunicorn)
             self.assertEqual(missing, 0)
+            self.assertEqual(problems, {})
             self.assertEqual(gunicorn["r1"]["pid"], 42)
             self.assertEqual(joined[0]["gunicorn_service_ms"], 100.0)
             self.assertEqual(joined[0]["estimated_dispatch_to_entry_ms"], 80.0)
@@ -443,6 +444,10 @@ class QualifyEntryPointTests(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         fixtures = ROOT / "fixtures" / "real"
+        native_nginx = (fixtures / "nginx-attribution.log").read_text(encoding="utf-8").splitlines()
+        native_gunicorn = (fixtures / "gunicorn.log").read_text(encoding="utf-8").splitlines()
+        nginx_lines = native_nginx
+        gunicorn_lines = native_gunicorn
         lock_rows = chr(10).join([
             "Innodb_row_lock_current_waits" + chr(9) + "0",
             "Innodb_row_lock_time" + chr(9) + "0",
@@ -464,9 +469,9 @@ class QualifyEntryPointTests(unittest.TestCase):
         def fake_run(cmd, timeout=20):
             text = " ".join(str(part) for part in cmd)
             if "seasonal-attribution.log" in text:
-                return {"ok": True, "rc": 0, "stdout": (fixtures / "nginx-attribution.log").read_text(encoding="utf-8"), "stderr": ""}
-            if "logs" in text:
-                return {"ok": True, "rc": 0, "stdout": (fixtures / "gunicorn.log").read_text(encoding="utf-8"), "stderr": ""}
+                return {"ok": True, "rc": 0, "stdout": "\n".join(nginx_lines) + "\n", "stderr": ""}
+            if "logs" in text and "backend-1" in text:
+                return {"ok": True, "rc": 0, "stdout": "\n".join(gunicorn_lines) + "\n", "stderr": ""}
             return {"ok": True, "rc": 0, "stdout": "", "stderr": ""}
 
         old_snapshot, old_run = module.snapshot, module.run
@@ -482,6 +487,34 @@ class QualifyEntryPointTests(unittest.TestCase):
                 result = module.cmd_finish(args)
                 csv_text = (artifact / "request-attribution.csv").read_text(encoding="utf-8")
                 summary = json.loads((artifact / "attribution-summary.json").read_text(encoding="utf-8"))
+                cashier_nginx = json.loads(native_nginx[0])
+                cashier_gunicorn = native_gunicorn[0]
+                nginx_429 = json.dumps(dict(cashier_nginx, status="429"))
+                gunicorn_429 = cashier_gunicorn.replace("|200|", "|429|")
+                for nginx_lines, gunicorn_lines, problem in (
+                    ([*native_nginx, native_nginx[0]], native_gunicorn, "duplicate nginx"),
+                    (native_nginx, [*native_gunicorn, cashier_gunicorn], "duplicate Gunicorn"),
+                    ([nginx_429, *native_nginx[1:]], native_gunicorn, "nginx 429 contradicts"),
+                    (
+                        [json.dumps(dict(cashier_nginx, status="429", upstream_addr="-")), *native_nginx[1:]],
+                        [gunicorn_429, *native_gunicorn[1:]], "nginx 429 contradicts",
+                    ),
+                    (
+                        [json.dumps(dict(cashier_nginx, method="POST")), *native_nginx[1:]],
+                        native_gunicorn, "method or endpoint class",
+                    ),
+                    ([nginx_429, *native_nginx[1:]], [gunicorn_429, *native_gunicorn[1:]], None),
+                    ([json.dumps(dict(cashier_nginx, status="499")), *native_nginx[1:]], native_gunicorn, None),
+                ):
+                    with self.subTest(problem=problem):
+                        code = module.cmd_finish(args)
+                        observed = json.loads((artifact / "attribution-summary.json").read_text(encoding="utf-8"))
+                        self.assertEqual(code, 1 if problem else 0)
+                        self.assertEqual(observed["collection_passed"], problem is None)
+                        if problem:
+                            self.assertIn(problem, " ".join(observed["collection_problems"]))
+                            self.assertEqual(observed["endpoint_coverage"]["cashier_submit"]["joined_rows"], 0)
+                            self.assertIn("inconsistent", (artifact / "request-attribution.csv").read_text(encoding="utf-8"))
         finally:
             module.snapshot, module.run = old_snapshot, old_run
         self.assertEqual(result, 0)
