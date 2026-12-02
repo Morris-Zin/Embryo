@@ -1,0 +1,38 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "embryo-assurance"
+version = "0.1.0"
+description = "Embryo's verification kernel and Autoloop workflow tools"
+requires-python = ">=3.11"
+dependencies = ["hypothesis==6.160.0"]
+
+[project.scripts]
+embryo-verify = "verify.cli:main"
+autoloop = "autoloop.cli:main"
+
+[tool.hatch.build]
+exclude = [
+    "**/__pycache__/",
+    "**/test_*.py",
+    "/tools/autoloop/fixtures/",
+    "/tools/autoloop/integration_tests/",
+    "/tools/autoloop/proofs/fixtures/",
+    "/tools/autoloop/scripts/",
+    "/tools/autoloop/skill/",
+    "/tools/autoloop/supervision/fixtures/",
+    "/tools/verify/bench/",
+    "/tools/verify/campaigns/",
+    "/tools/verify/fixtures/",
+    "/tools/verify/integration/",
+    "/tools/verify/packs/erpnext/",
+    "/tools/verify/tests/",
+]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["pyproject.toml", "tools/autoloop", "tools/verify"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["tools/autoloop", "tools/verify"]
