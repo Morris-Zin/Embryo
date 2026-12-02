@@ -98,6 +98,7 @@ component DialogTextField inherits Rectangle {
     forward-focus: input;
     accessible-role: text-input;
     accessible-label: accessible-name != "" ? accessible-name : placeholder-text;
+    accessible-value: root.text;
     accessible-enabled: !read-only;
 
     input := TextInput {

@@ -372,8 +372,12 @@ export component FrappeFormView inherits Rectangle {
     background: Theme.bg;
     clip: true;
 
-    Rectangle {
-        x: 0px; y: 0px; width: root.width; height: root.header-height; background: FrappeTokens.surface;
+    Rectangle { width: root.width; height: root.header-height; background: FrappeTokens.surface; }
+    header-chrome := Rectangle {
+        x: root.shell-sidebar-collapsed ? 0px : 21px;
+        y: 0px;
+        width: root.width - self.x - 10px;
+        height: root.header-height;
         accessible-role: groupbox;
         accessible-label: "Form header";
         header-row := HorizontalLayout {
@@ -653,6 +657,7 @@ export component FrappeFormView inherits Rectangle {
                 if entry.removable-comment != "" && root.comment-menu == entry.removable-comment: Button {
                     x: parent.width - self.width - Theme.control-height-sm; y: 0px; size: "sm";
                     text: "Delete"; variant: "secondary";
+                    accessible-name: "Delete comment";
                     clicked => {
                         root.pending-comment-deletion = entry.removable-comment;
                         root.comment-menu = "";
@@ -748,7 +753,7 @@ export component FrappeFormView inherits Rectangle {
     }
 
     if root.actions-open: Rectangle {
-        x: header-row.x + menu-button.x + menu-button.width - self.width;
+        x: header-chrome.x + header-row.x + menu-button.x + menu-button.width - self.width;
         y: root.header-height; width: 176px; height: 130px;
         border-radius: Theme.radius-lg; border-width: 1px; border-color: Theme.border; background: Theme.surface;
         accessible-role: list; accessible-label: "Document actions";
