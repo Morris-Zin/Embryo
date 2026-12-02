@@ -4,7 +4,7 @@
 # accessibility snapshots, network requests and performance traces.
 set -euo pipefail
 
-BASE_URL="${1:-http://127.0.0.1:18086}"
+BASE_URL="${1:-http://127.0.0.1:18087}"
 ROUTE="${2:-/khitmee_sales}"
 OUT_DIR="${3:-desktop-frontend/evidence/web-reference/devtools}"
 ROUTE_ID="${ROUTE#/}"

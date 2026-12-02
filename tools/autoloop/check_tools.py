@@ -19,15 +19,25 @@ from typing import Any
 
 
 def _run_check_command(
-    command: list[str] | str, cwd: Path, *, shell: bool = False, input_text: str | None = None,
+    command: list[str] | str, cwd: Path, *, input_text: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(
-        command, cwd=cwd, shell=shell, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         encoding="utf-8", errors="replace", input=input_text,
     )
     if result.stdout:
         print(result.stdout, end="", file=sys.stderr)
     return result
+
+
+def run_shard_check_command(command: str, worktree: Path, *, desktop: bool) -> subprocess.CompletedProcess[str]:
+    from autoloop.desktop_checks import desktop_cargo_environment
+
+    with desktop_cargo_environment(worktree, command, desktop=desktop) as env:
+        return subprocess.run(
+            command, cwd=worktree, shell=True, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            encoding="utf-8", errors="replace", check=False,
+        )
 
 
 def _adapter_args(action: str, tooling: Path, worktree: Path) -> list[str]:
@@ -62,7 +72,7 @@ def verify_with_trusted_tooling(
 
 def time_check_commands(
     tooling: Path, worktree: Path, commands: list[tuple[str, str]], steps: dict[str, float], *, skip_fast_check: bool,
-    lint_scope: dict[str, Any] | None,
+    lint_scope: dict[str, Any] | None, desktop_shards: frozenset[str] = frozenset(),
 ) -> bool:
     from autoloop.guard import CheckCommandError, GuardError
 
@@ -87,7 +97,9 @@ def time_check_commands(
         name = f"{shard_id} #{index}: {command}"
         started = monotonic()
         try:
-            proc = _run_check_command(command, worktree, shell=True)
+            proc = run_shard_check_command(command, worktree, desktop=shard_id in desktop_shards)
+            if proc.stdout:
+                print(proc.stdout, end="", file=sys.stderr)
         finally:
             steps[name] = round(monotonic() - started, 3)
         if proc.returncode:

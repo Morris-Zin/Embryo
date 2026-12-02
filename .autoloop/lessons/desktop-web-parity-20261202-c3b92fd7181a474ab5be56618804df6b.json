@@ -1,0 +1,35 @@
+{
+  "applies_to": [
+    "desktop-frontend/**"
+  ],
+  "created_at": "2026-12-02T04:46:32Z",
+  "draft": false,
+  "evidence": "Owner feedback 2026-12-02 with screenshot of Item KM-BUNDLE-0097 form",
+  "guards": [
+    {
+      "proof": {
+        "detail": "not mechanized: The both-target runner can test a named scenario. The frozen contract has no feature-to-scenario mapping or receipt tying the live result to the gated executable, so a gate cannot establish per-feature coverage or prove that the web behavior was observed first.",
+        "tree": "7d82d89c41187d659ca887516b34792b05f963f6"
+      },
+      "ref": "",
+      "status": "active",
+      "type": "none",
+      "why_not": "The both-target runner can test a named scenario. The frozen contract has no feature-to-scenario mapping or receipt tying the live result to the gated executable, so a gate cannot establish per-feature coverage or prove that the web behavior was observed first."
+    }
+  ],
+  "id": "L-a2e120302f5e",
+  "invariant": "No desktop feature merges without a differential E2E scenario (web vs native) covering it that passes on both sides.",
+  "kind": "process",
+  "occurrences": [
+    {
+      "created_at": "2026-12-02T04:46:32Z",
+      "evidence": "Owner feedback 2026-12-02 with screenshot of Item KM-BUNDLE-0097 form",
+      "run_id": "desktop-web-parity-20261202"
+    }
+  ],
+  "run_id": "desktop-web-parity-20261202",
+  "schema": 2,
+  "status": "active",
+  "summary": "Owner (2026-12-02): screens were built from specs without observing the running web Desk, so basic behaviours (sidebar switch, save, tags, comments) silently failed and polish never converged. Every feature must start from the web Desk oracle: observe/record the web behaviour (route, feedback, HTTP methods, server state, screenshot), then implement until the differential E2E scenario and SSIM pass.",
+  "theme": "desktop-oracle-first"
+}

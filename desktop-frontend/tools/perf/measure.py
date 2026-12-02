@@ -500,7 +500,7 @@ def measure_web(args: argparse.Namespace) -> dict[str, Any]:
 
     env_file = Path(args.env_file).resolve() if args.env_file else default_env_file()
     env_values = parse_env_file(env_file)
-    base_url = (args.url or env_values.get("KHITMEE_ERP_URL") or "http://127.0.0.1:18086").rstrip("/")
+    base_url = (args.url or env_values.get("KHITMEE_ERP_URL") or "http://127.0.0.1:18087").rstrip("/")
     route = args.route if args.route.startswith("/") else "/" + args.route
     url = base_url + route
     start = time.perf_counter()

@@ -62,7 +62,7 @@ def login_opener(base_url: str, username: str, password: str) -> urllib.request.
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--base-url", default="http://127.0.0.1:18086")
+    parser.add_argument("--base-url", default="http://127.0.0.1:18087")
     parser.add_argument("--username", default="Administrator")
     parser.add_argument("--password", default="")
     parser.add_argument("--fixture", required=True, help="JSON sale fixture with warehouse/customer/price_list/items")

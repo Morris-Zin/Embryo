@@ -924,7 +924,7 @@ fn main() -> Result<(), slint::PlatformError> {
     PILOT_STATE.with(|slot| *slot.borrow_mut() = Some(state.clone()));
     let (initial_screen, auto_login_pending) = resolve_initial_screen_and_bootstrap(&app, &state, &desk);
     let initial_route = desk.borrow().router.current().clone();
-    if matches!(initial_route, Route::Counter(_)) && auto_login_pending {
+    if auto_login_pending {
         apply_router_route(&app, &Route::Login, false, false);
     } else {
         apply_router_route(&app, &initial_route, false, false);
@@ -1828,7 +1828,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut state = state.borrow_mut();
             state.frappe_active_tab = index as usize;
             let document = state.frappe_current_document.clone();
-            if !document.is_empty() {
+            if state.frappe_current_document_payload.is_some() {
                 refresh_frappe_form(&app, &mut state, &document);
             }
         }
@@ -1837,7 +1837,6 @@ fn main() -> Result<(), slint::PlatformError> {
     app.on_frappe_field_edited({
         let app = app.as_weak();
         let state = state.clone();
-        let desk = desk.clone();
         move |key, value| {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
@@ -1858,35 +1857,6 @@ fn main() -> Result<(), slint::PlatformError> {
                 .unwrap_or_else(|| "Data".to_owned());
             if !edit_frappe_form_field(&app, &mut state, key.as_str(), &fieldtype, value.as_str()) {
                 return;
-            }
-            if fieldtype == "Link" || fieldtype == "Dynamic Link" {
-                let link_target = state
-                    .frappe_metadata
-                    .get(&doctype)
-                    .and_then(|payload| frappe_root_meta(payload, &doctype))
-                    .and_then(|meta| {
-                        frappe_fields(&meta)
-                            .iter()
-                            .find(|field| field.get("fieldname").and_then(|item| item.as_str()) == Some(key.as_str()))
-                            .and_then(|field| field.get("options"))
-                            .and_then(|value| value.as_str())
-                            .map(str::to_owned)
-                    })
-                    .unwrap_or_default();
-                if !link_target.is_empty() {
-                    if let Some(client) = live_erp_client(&mut state) {
-                        let mut desk_ref = desk.borrow_mut();
-                        let _ = desk_ref.write.trigger_link_search(
-                            &client,
-                            key.as_str(),
-                            key.as_str(),
-                            &link_target,
-                            value.as_str(),
-                            Some(&doctype),
-                        );
-                        crate::frappe_core::integration::sync_write_dialogs_to_ui(&app, &desk_ref);
-                    }
-                }
             }
             if fieldtype == "Check" {
                 let document_name = state.frappe_current_document.clone();
@@ -1920,20 +1890,8 @@ fn main() -> Result<(), slint::PlatformError> {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             let doctype = active_frappe_doctype(&state).to_owned();
-            state.frappe_current_document = String::new();
-            state.frappe_current_document_payload = Some(serde_json::json!({
-                "doctype": doctype,
-                "docstatus": 0,
-            }));
-            state.frappe_form_dirty = true;
-            state.frappe_active_tab = 0;
-            refresh_frappe_form(&app, &mut state, "");
-            let mut desk_ref = desk.borrow_mut();
-            navigate_route(
-                &app,
-                &mut state,
-                &mut desk_ref,
-                Route::NewForm { doctype },
+            crate::frappe_core::integration::desk_writes::open_entry(
+                &app, &mut state, &mut desk.borrow_mut(), doctype, None,
             );
         }
     });

@@ -3,15 +3,15 @@ const require = createRequire(new URL('../../perf-suite/browser/package.json', i
 const { chromium } = require('@playwright/test');
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1180, height: 760 } });
-await page.goto('http://127.0.0.1:18086/login');
+await page.goto('http://127.0.0.1:18087/login');
 await page.fill('#login_email', 'Administrator');
 await page.fill('#login_password', process.env.ADMIN_PASSWORD);
 await page.click('.btn-login, button[type="submit"]');
 await page.waitForTimeout(2500);
-await page.goto('http://127.0.0.1:18086/app/scheduled-job-log');
+await page.goto('http://127.0.0.1:18087/app/scheduled-job-log');
 await page.waitForTimeout(4500);
 await page.screenshot({ path: '/tmp/r2-oracle-list.png' });
-await page.goto('http://127.0.0.1:18086/app/scheduled-job-log/bvnv13nftq');
+await page.goto('http://127.0.0.1:18087/app/scheduled-job-log/bvnv13nftq');
 await page.waitForTimeout(4500);
 await page.screenshot({ path: '/tmp/r2-oracle-form.png' });
 await browser.close();

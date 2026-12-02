@@ -235,7 +235,7 @@ def search_keys(name: str, sample: dict) -> tuple[str, ...]:
     return tuple(dict.fromkeys(keys))
 
 
-def score_case(process, request, reference, output, passes, sample):
+def score_case(process, request, reference, output, passes, sample, prior=None):
     compare_candidate = quick_comparator(reference)
     cache = {}
 
@@ -248,13 +248,14 @@ def score_case(process, request, reference, output, passes, sample):
         return cache[adjustment]
 
     zero = dict.fromkeys(ADJUSTMENTS, 0)
+    initial = {**zero, **(prior or {})}
     zero_result = measure(zero)
     baseline = zero_result["meanSsim"]
     if baseline >= 0.985 or baseline < 0.88:
-        best, optimum = zero, zero_result
+        best, optimum = initial, measure(initial)
     else:
         best, optimum = multi_start_coordinate_search(
-            measure, zero, passes, SEARCH_STARTS, search_keys(request["kind"], sample))
+            measure, initial, passes, SEARCH_STARTS, search_keys(request["kind"], sample))
     native = output / "best.png"
     render(process, {**request, "adjustment": [best[key] for key in ADJUSTMENTS], "out": str(native)})
     result = compare(reference, native, output / "best.json")
@@ -284,6 +285,7 @@ def run(executable: Path, evidence: Path, specs: Path, report: Path, passes: int
 
     results = {}
     tuning = {}
+    prior_tuning = read_json(report.with_name("tuning.json")) if report.with_name("tuning.json").exists() else {}
     with subprocess.Popen([str(executable)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as process:
         try:
@@ -317,7 +319,9 @@ def run(executable: Path, evidence: Path, specs: Path, report: Path, passes: int
                             "checked": preview["checked"],
                             "read_only": state == "disabled" or preview.get("readOnly", sample["input"] is None),
                         }
-                        scores[name][state], best = score_case(process, request, reference, output, passes, sample)
+                        scores[name][state], best = score_case(
+                            process, request, reference, output, passes, sample,
+                            prior_tuning.get(theme, {}).get(name + "/" + state))
                         if best is not None:
                             adjustments[name + "/" + state] = best
                 print(f"Scored {theme}: {sum(map(len, scores.values()))} crops", flush=True)

@@ -49,7 +49,7 @@ pub fn format_cell_value(value: &Value, column: &ReportColumn, default_currency:
                 Value::String(s) => matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"),
                 _ => false,
             };
-            if checked { "Ã¢Å“â€œ".to_owned() } else { String::new() }
+            if checked { "\u{2713}".to_owned() } else { String::new() }
         }
         _ => strip_html_tags(&value_to_text(value)),
     }

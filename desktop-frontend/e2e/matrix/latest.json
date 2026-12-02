@@ -1,0 +1,1181 @@
+{
+  "schema": 1,
+  "run": "20261202T115133",
+  "summary": {
+    "total": 75,
+    "web_pass": 67,
+    "native_pass": 47,
+    "both_pass": 40,
+    "archetypes": {
+      "form": {
+        "total": 6,
+        "web_pass": 6,
+        "native_pass": 0,
+        "both_pass": 0
+      },
+      "list": {
+        "total": 12,
+        "web_pass": 9,
+        "native_pass": 10,
+        "both_pass": 8
+      },
+      "dashboard": {
+        "total": 20,
+        "web_pass": 20,
+        "native_pass": 12,
+        "both_pass": 12
+      },
+      "report": {
+        "total": 12,
+        "web_pass": 12,
+        "native_pass": 0,
+        "both_pass": 0
+      },
+      "tree": {
+        "total": 2,
+        "web_pass": 0,
+        "native_pass": 2,
+        "both_pass": 0
+      },
+      "page": {
+        "total": 3,
+        "web_pass": 0,
+        "native_pass": 3,
+        "both_pass": 0
+      },
+      "query-report": {
+        "total": 20,
+        "web_pass": 20,
+        "native_pass": 20,
+        "both_pass": 20
+      }
+    }
+  },
+  "rows": [
+    {
+      "scenario": "form_assign",
+      "archetype": "form",
+      "control_action": "assignment/add_remove",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "FAIL",
+        "failure_reason": "step 5 assign_to: No Button matching 'Assign|Assign To' in native window (matching labels exposed as Text)",
+        "screenshot": "../test-results/full-matrix-live4/form_assign/native/05-assign_to.png"
+      }
+    },
+    {
+      "scenario": "form_comment",
+      "archetype": "form",
+      "control_action": "comment/add_delete",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "FAIL",
+        "failure_reason": "step 7 click_action: No Button matching 'Delete comment' in native window",
+        "screenshot": "../test-results/full-matrix-live4/form_comment/native/07-click_action.png"
+      }
+    },
+    {
+      "scenario": "form_header_visual",
+      "archetype": "form",
+      "control_action": "form-header/ssim_vs_web",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": "../test-results/full-matrix-live4/form_header_visual/web/08-ssim_vs_web.png"
+      },
+      "native": {
+        "status": "FAIL",
+        "failure_reason": "step 8 ssim_vs_web: 0.6979069602743567",
+        "screenshot": "../test-results/full-matrix-live4/form_header_visual/native/08-ssim_vs_web.png"
+      }
+    },
+    {
+      "scenario": "form_save",
+      "archetype": "form",
+      "control_action": "save/shortcut_and_button",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "FAIL",
+        "failure_reason": "step 8 feedback_shown: Saved: hidden",
+        "screenshot": "../test-results/full-matrix-live4/form_save/native/08-feedback_shown.png"
+      }
+    },
+    {
+      "scenario": "form_tag",
+      "archetype": "form",
+      "control_action": "tag/add_remove",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "FAIL",
+        "failure_reason": "step 5 add_tag: No Button matching 'Add Tag|Tags' in native window (matching labels exposed as Text)",
+        "screenshot": "../test-results/full-matrix-live4/form_tag/native/05-add_tag.png"
+      }
+    },
+    {
+      "scenario": "list_open_back",
+      "archetype": "list",
+      "control_action": "list-row/open_row",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "FAIL",
+        "failure_reason": "step 5 title_contains: ",
+        "screenshot": "../test-results/full-matrix-live4/list_open_back/native/05-title_contains.png"
+      }
+    },
+    {
+      "scenario": "sidebar_switch",
+      "archetype": "form",
+      "control_action": "sidebar/navigate",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "FAIL",
+        "failure_reason": "step 5 route_is: /app/item/E2E-c6cc6e4122aa",
+        "screenshot": "../test-results/full-matrix-live4/sidebar_switch/native/05-route_is.png"
+      }
+    },
+    {
+      "scenario": "oracle_app_account_view_dashboard",
+      "archetype": "dashboard",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_account_view_dashboard_sidebar_selling",
+      "archetype": "dashboard",
+      "control_action": "sidebar/navigate",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "FAIL",
+        "failure_reason": "step 3 route_is: /app/account/view/dashboard",
+        "screenshot": "../test-results/full-matrix-live4/oracle_app_account_view_dashboard_sidebar_selling/native/03-route_is.png"
+      }
+    },
+    {
+      "scenario": "oracle_app_account_view_report",
+      "archetype": "report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "FAIL",
+        "failure_reason": "step 2 route_is: timed out",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_account_view_tree",
+      "archetype": "tree",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "FAIL",
+        "failure_reason": "step 1 open_route: Page.goto: Timeout 20000ms exceeded.\nCall log:\n  - navigating to \"http://127.0.0.1:18086/desk/selling/account/view/tree\", waiting until \"commit\"\n",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_customer",
+      "archetype": "list",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_customer_view_dashboard",
+      "archetype": "dashboard",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_customer_view_dashboard_sidebar_selling",
+      "archetype": "dashboard",
+      "control_action": "sidebar/navigate",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "FAIL",
+        "failure_reason": "step 3 route_is: /app/customer/view/dashboard",
+        "screenshot": "../test-results/full-matrix-live4/oracle_app_customer_view_dashboard_sidebar_selling/native/03-route_is.png"
+      }
+    },
+    {
+      "scenario": "oracle_app_customer_view_report",
+      "archetype": "report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "BLOCKED",
+        "failure_reason": "step 1 open_route: Native launch failed: Native Slint MCP did not initialize",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_desktop",
+      "archetype": "page",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "FAIL",
+        "failure_reason": "step 1 open_route: Locator.wait_for: Timeout 12000ms exceeded.\nCall log:\n  - waiting for locator(\".page-head:visible\").first to be visible\n",
+        "screenshot": "../test-results/full-matrix-live4/oracle_app_desktop/web/01-open_route.png"
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_gl_entry",
+      "archetype": "list",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_gl_entry_view_dashboard",
+      "archetype": "dashboard",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_gl_entry_view_report",
+      "archetype": "report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "BLOCKED",
+        "failure_reason": "step 1 open_route: Native launch failed: Native Slint MCP did not initialize",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_item",
+      "archetype": "list",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_item_new",
+      "archetype": "list",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_item_view_dashboard",
+      "archetype": "dashboard",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_item_view_dashboard_sidebar_selling",
+      "archetype": "dashboard",
+      "control_action": "sidebar/navigate",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "FAIL",
+        "failure_reason": "step 3 route_is: /app/item/view/dashboard",
+        "screenshot": "../test-results/full-matrix-live4/oracle_app_item_view_dashboard_sidebar_selling/native/03-route_is.png"
+      }
+    },
+    {
+      "scenario": "oracle_app_item_view_report",
+      "archetype": "report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "BLOCKED",
+        "failure_reason": "step 1 open_route: Native launch failed: Native Slint MCP did not initialize",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_journal_entry",
+      "archetype": "list",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "FAIL",
+        "failure_reason": "step 1 open_route: Desk navigation returned HTTP 500",
+        "screenshot": "../test-results/full-matrix-live4/oracle_app_journal_entry/web/01-open_route.png"
+      },
+      "native": {
+        "status": "BLOCKED",
+        "failure_reason": "step 1 open_route: Native launch failed: Native Slint MCP did not initialize",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_journal_entry_view_dashboard",
+      "archetype": "dashboard",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_journal_entry_view_dashboard_sidebar_selling",
+      "archetype": "dashboard",
+      "control_action": "sidebar/navigate",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "FAIL",
+        "failure_reason": "step 3 route_is: /app/journal-entry/view/dashboard",
+        "screenshot": "../test-results/full-matrix-live4/oracle_app_journal_entry_view_dashboard_sidebar_selling/native/03-route_is.png"
+      }
+    },
+    {
+      "scenario": "oracle_app_journal_entry_view_report",
+      "archetype": "report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "BLOCKED",
+        "failure_reason": "step 1 open_route: Native launch failed: Native Slint MCP did not initialize",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_modules",
+      "archetype": "page",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "FAIL",
+        "failure_reason": "step 1 open_route: Locator.wait_for: Timeout 12000ms exceeded.\nCall log:\n  - waiting for locator(\".page-head:visible\").first to be visible\n",
+        "screenshot": "../test-results/full-matrix-live4/oracle_app_modules/web/01-open_route.png"
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_payment_entry",
+      "archetype": "list",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_payment_entry_view_dashboard",
+      "archetype": "dashboard",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_payment_entry_view_dashboard_sidebar_selling",
+      "archetype": "dashboard",
+      "control_action": "sidebar/navigate",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "FAIL",
+        "failure_reason": "step 3 route_is: /app/payment-entry/view/dashboard",
+        "screenshot": "../test-results/full-matrix-live4/oracle_app_payment_entry_view_dashboard_sidebar_selling/native/03-route_is.png"
+      }
+    },
+    {
+      "scenario": "oracle_app_payment_entry_view_report",
+      "archetype": "report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "BLOCKED",
+        "failure_reason": "step 1 open_route: Native launch failed: Native Slint MCP did not initialize",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_purchase_invoice",
+      "archetype": "list",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_purchase_invoice_view_dashboard",
+      "archetype": "dashboard",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_purchase_invoice_view_report",
+      "archetype": "report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "BLOCKED",
+        "failure_reason": "step 1 open_route: Native launch failed: Native Slint MCP did not initialize",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_query_report_accounts_20payable",
+      "archetype": "query-report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_query_report_accounts_20payable_20summary",
+      "archetype": "query-report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_query_report_accounts_20receivable",
+      "archetype": "query-report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_query_report_accounts_20receivable_20summary",
+      "archetype": "query-report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_query_report_available_20batch_20report",
+      "archetype": "query-report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_query_report_available_20serial_20no",
+      "archetype": "query-report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_query_report_balance_20sheet",
+      "archetype": "query-report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_query_report_bank_20clearance_20summary",
+      "archetype": "query-report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_query_report_bank_20reconciliation_20statement",
+      "archetype": "query-report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_query_report_bom_20variance_20report",
+      "archetype": "query-report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_query_report_cash_20flow",
+      "archetype": "query-report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_query_report_cheques_20and_20deposits_20incorrectly_20cleared",
+      "archetype": "query-report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_query_report_consolidated_20financial_20statement",
+      "archetype": "query-report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_query_report_customer_20acquisition_20and_20loyalty",
+      "archetype": "query-report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_query_report_customer_20credit_20balance",
+      "archetype": "query-report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_query_report_financial_20ratios",
+      "archetype": "query-report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_query_report_irs_201099",
+      "archetype": "query-report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_query_report_item_20price_20stock",
+      "archetype": "query-report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_query_report_item_20variant_20details",
+      "archetype": "query-report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_query_report_requested_20items_20to_20be_20transferred",
+      "archetype": "query-report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_sales_invoice",
+      "archetype": "list",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_sales_invoice_view_dashboard",
+      "archetype": "dashboard",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_sales_invoice_view_report",
+      "archetype": "report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "BLOCKED",
+        "failure_reason": "step 1 open_route: Native launch failed: Native Slint MCP did not initialize",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_stock_entry",
+      "archetype": "list",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_stock_entry_view_dashboard",
+      "archetype": "dashboard",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_stock_entry_view_dashboard_sidebar_selling",
+      "archetype": "dashboard",
+      "control_action": "sidebar/navigate",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "FAIL",
+        "failure_reason": "step 3 route_is: /app/stock-entry/view/dashboard",
+        "screenshot": "../test-results/full-matrix-live4/oracle_app_stock_entry_view_dashboard_sidebar_selling/native/03-route_is.png"
+      }
+    },
+    {
+      "scenario": "oracle_app_stock_entry_view_report",
+      "archetype": "report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "BLOCKED",
+        "failure_reason": "step 1 open_route: Native launch failed: timed out",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_stock_ledger_entry",
+      "archetype": "list",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "FAIL",
+        "failure_reason": "step 1 open_route: Page.goto: Timeout 20000ms exceeded.\nCall log:\n  - navigating to \"http://127.0.0.1:18086/desk/selling/stock-ledger-entry\", waiting until \"commit\"\n",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_stock_ledger_entry_view_dashboard",
+      "archetype": "dashboard",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_stock_ledger_entry_view_report",
+      "archetype": "report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "FAIL",
+        "failure_reason": "step 2 route_is: timed out",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_supplier",
+      "archetype": "list",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "FAIL",
+        "failure_reason": "step 1 open_route: Page.goto: Timeout 20000ms exceeded.\nCall log:\n  - navigating to \"http://127.0.0.1:18086/desk/selling/supplier\", waiting until \"commit\"\n",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_supplier_view_dashboard",
+      "archetype": "dashboard",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_supplier_view_dashboard_sidebar_selling",
+      "archetype": "dashboard",
+      "control_action": "sidebar/navigate",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "FAIL",
+        "failure_reason": "step 3 route_is: /app/supplier/view/dashboard",
+        "screenshot": "../test-results/full-matrix-live4/oracle_app_supplier_view_dashboard_sidebar_selling/native/03-route_is.png"
+      }
+    },
+    {
+      "scenario": "oracle_app_supplier_view_report",
+      "archetype": "report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "BLOCKED",
+        "failure_reason": "step 1 open_route: Native launch failed: Native Slint MCP did not initialize",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_user_profile",
+      "archetype": "page",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "FAIL",
+        "failure_reason": "step 1 open_route: Desk navigation returned HTTP 500",
+        "screenshot": "../test-results/full-matrix-live4/oracle_app_user_profile/web/01-open_route.png"
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_warehouse_view_dashboard",
+      "archetype": "dashboard",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_warehouse_view_dashboard_sidebar_selling",
+      "archetype": "dashboard",
+      "control_action": "sidebar/navigate",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "FAIL",
+        "failure_reason": "step 3 route_is: /app/warehouse/view/dashboard",
+        "screenshot": "../test-results/full-matrix-live4/oracle_app_warehouse_view_dashboard_sidebar_selling/native/03-route_is.png"
+      }
+    },
+    {
+      "scenario": "oracle_app_warehouse_view_report",
+      "archetype": "report",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "FAIL",
+        "failure_reason": "step 2 route_is: timed out",
+        "screenshot": ""
+      }
+    },
+    {
+      "scenario": "oracle_app_warehouse_view_tree",
+      "archetype": "tree",
+      "control_action": "route/open_route",
+      "web": {
+        "status": "FAIL",
+        "failure_reason": "step 1 open_route: Page.goto: Timeout 20000ms exceeded.\nCall log:\n  - navigating to \"http://127.0.0.1:18086/desk/selling/warehouse/view/tree\", waiting until \"commit\"\n",
+        "screenshot": ""
+      },
+      "native": {
+        "status": "PASS",
+        "failure_reason": "",
+        "screenshot": ""
+      }
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "applies_to": [
+    "desktop-frontend/**"
+  ],
+  "created_at": "2026-12-02T11:28:14Z",
+  "draft": false,
+  "evidence": "PR #98 report; fix on feat/desktop-polish",
+  "guards": [
+    {
+      "proof": {
+        "detail": "desktop-isolate-automation-startup passes HEAD and flags its bad-example fixture",
+        "tree": "7d82d89c41187d659ca887516b34792b05f963f6"
+      },
+      "ref": ".autoloop/rules/desktop.py::desktop-isolate-automation-startup",
+      "status": "proven",
+      "type": "static_rule",
+      "why_not": ""
+    }
+  ],
+  "id": "L-9893d6e6aa0a",
+  "invariant": "Any launch with SLINT_MCP_PORT set runs as an independent instance with state outside the owner's profile.",
+  "kind": "process",
+  "occurrences": [
+    {
+      "created_at": "2026-12-02T11:28:14Z",
+      "evidence": "PR #98 report; fix on feat/desktop-polish",
+      "run_id": "desktop-web-parity-20261202"
+    }
+  ],
+  "run_id": "desktop-web-parity-20261202",
+  "schema": 2,
+  "status": "guarded",
+  "summary": "After single-instance landed, Slint MCP test launches were forwarded to the owner's open window and exited, blocking E2E/verifier runs and risking the owner's saved state; automation launches must bypass single-instance and use isolated state.",
+  "theme": "desktop-automation-isolation"
+}

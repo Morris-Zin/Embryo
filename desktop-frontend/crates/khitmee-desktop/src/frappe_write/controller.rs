@@ -23,6 +23,7 @@ fn desk_editor_html(text: &str) -> String {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConfirmedActionOutcome {
+    Submitted { doc: Value },
     Deleted { doctype: String, name: String },
     Cancelled { doctype: String, name: String },
     Amended { doc: Value },
@@ -404,6 +405,12 @@ impl FrappeWriteController {
                     name: docname.clone(),
                 })
                 .map_err(|err| khitmee_erp::friendly_message(err.as_ref())),
+            ConfirmActionKind::Submit => {
+                let doc = current_doc.ok_or_else(|| "Open the document before submitting.".to_owned())?;
+                khitmee_erp::views::retry_when_busy(|| client.savedocs(doc, "Submit"))
+                    .map(|doc| ConfirmedActionOutcome::Submitted { doc })
+                    .map_err(|err| khitmee_erp::friendly_message(err.as_ref()))
+            }
             ConfirmActionKind::Amend => {
                 let source = current_doc.ok_or_else(|| {
                     "Current document is required to create an amendment".to_owned()

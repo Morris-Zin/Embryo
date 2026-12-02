@@ -81,7 +81,7 @@ def main():
     workers = int(args[args.index("--workers") + 1]) if "--workers" in args else 3
     env = sw.load_env()
     password = env.get("ADMIN_PASSWORD", "")
-    base = "http://127.0.0.1:18086"
+    base = "http://127.0.0.1:18087"
     session = requests.Session()
     session.post(base + "/api/method/login", json={"usr": "Administrator", "pwd": password}, timeout=15).raise_for_status()
     response = session.get(base + "/api/resource/DocType", params={"fields": json.dumps(["name", "istable", "issingle"]), "limit_page_length": 0, "order_by": "name"}, timeout=30)

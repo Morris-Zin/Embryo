@@ -15,6 +15,35 @@ const wanted = (id) => !only || only.includes(id);
 const empty = () => Object.fromEntries(themes.map((theme) => [theme, {}]));
 const captures = empty();
 
+async function writeCaptures() {
+  for (const theme of themes) {
+    const file = path.join(evidence, theme + '-samples.json');
+    const prior = only ? await fs.readFile(file, 'utf8').then(JSON.parse, () => ({})) : {};
+    for (const [name, states] of Object.entries(captures[theme])) {
+      if (Object.keys(states).length) prior[name] = { ...prior[name], ...states };
+    }
+    const temporary = file + '.tmp';
+    await fs.writeFile(temporary, JSON.stringify(prior));
+    await fs.rename(temporary, file);
+  }
+}
+
+async function dismissDialogs(page) {
+  await page.evaluate(() => {
+    for (let index = 0; index < 3; index++) window.frappe?.hide_msgprint?.();
+    document.querySelectorAll('.modal.show [data-dismiss=modal], .modal.show [data-bs-dismiss=modal], .modal.show .close, .modal.show .btn-close')
+      .forEach((button) => button.click());
+  });
+  await locator(page, '.modal.show').waitFor({ state: 'hidden', timeout: 1500 }).catch(() => {});
+}
+
+async function removeAlerts(page) {
+  await page.evaluate(() => {
+    document.querySelectorAll('.es-toast, .desk-alert, .frappe-alert, [data-sonner-toast], #alert-container .alert, [role=alert]')
+      .forEach((item) => item.remove());
+  });
+}
+
 function locator(page, selector) {
   return page.locator(selector).filter({ visible: true }).first();
 }
@@ -29,7 +58,10 @@ async function runStates(page, element, theme, id, source, states, field = false
     if (capture[state]) continue;
     try {
       const row = await sample(page, element, evidence, theme + '--' + id, state, source, field);
-      if (row) capture[state] = row;
+      if (row) {
+        capture[state] = row;
+        await writeCaptures();
+      }
     } catch (error) {
       if (error.name !== 'TimeoutError') throw error;
       console.log(theme + ' ' + id + ' ' + state + ' could not be captured');
@@ -39,7 +71,8 @@ async function runStates(page, element, theme, id, source, states, field = false
 
 async function activateFieldState(page, name, state) {
   return page.evaluate(({ name, state }) => {
-    const control = cur_frm.fields_dict[name];
+    const control = cur_frm.fields_dict[name] ??
+      document.querySelector('.frappe-control[data-fieldname="' + name + '"]')?.fieldobj;
     if (!control) return false;
     const prior = { required: control.df.reqd ?? 0, readOnly: control.df.read_only ?? 0 };
     if (state === 'required') {
@@ -54,7 +87,9 @@ async function activateFieldState(page, name, state) {
 
 async function restoreField(page, name, prior) {
   await page.evaluate(({ name, prior }) => {
-    const control = cur_frm.fields_dict[name];
+    const control = cur_frm.fields_dict[name] ??
+      document.querySelector('.frappe-control[data-fieldname="' + name + '"]')?.fieldobj;
+    if (!control) return;
     control.df.reqd = prior.required;
     control.df.read_only = prior.readOnly;
     control.refresh();
@@ -149,7 +184,63 @@ async function captureField(page, element, id, candidate, source, structural) {
   }
 }
 
+async function makeSyntheticField(page, id, type) {
+  return page.evaluate(({ id, type }) => {
+    const host = [...document.querySelectorAll('.form-column')]
+      .find((item) => item.getClientRects().length) ?? document.querySelector('.form-layout');
+    if (!host || !window.frappe?.ui?.form?.make_control) return null;
+    const parent = document.createElement('div');
+    parent.className = 'codegen-synthetic-field';
+    host.appendChild(parent);
+    const name = 'capture_' + id.replaceAll('-', '_');
+    const df = {
+      fieldname: name, fieldtype: type, label: type, hidden: 0, read_only: 0, reqd: 0, permlevel: 0,
+    };
+    const control = frappe.ui.form.make_control({ parent, df, doc: {} });
+    if (!control) {
+      parent.remove();
+      return null;
+    }
+    control.refresh();
+    if (type === 'Percent') {
+      control.set_input('12.5');
+      const input = control.$wrapper?.find('input').get(0);
+      if (input) input.value = '12.5';
+    }
+    return { name };
+  }, { id, type });
+}
+
+async function removeSyntheticField(page, name) {
+  await page.evaluate((key) => {
+    const control = document.querySelector('.frappe-control[data-fieldname="' + key + '"]');
+    control?.remove();
+  }, name);
+}
+
+async function captureSyntheticFields(page) {
+  const synthetic = { percent: 'Percent', attach: 'Attach' };
+  for (const [id, type] of Object.entries(synthetic)) {
+    if (!wanted(id) || themes.every((theme) => captures[theme][id]?.default)) continue;
+    const candidate = await makeSyntheticField(page, id, type);
+    if (!candidate) continue;
+    const selector = '.frappe-control[data-fieldname="' + candidate.name + '"]';
+    const element = locator(page, selector);
+    const source = {
+      view: 'form', doctype: 'Sales Invoice', fieldType: type, selector,
+      fieldName: candidate.name, setup: 'temporary local control; no metadata or document saved',
+    };
+    try {
+      if (await element.count()) await captureField(page, element, id, candidate, source, false);
+    } finally {
+      await removeSyntheticField(page, candidate.name);
+    }
+    console.log('synthetic ' + id);
+  }
+}
+
 async function captureFields(page) {
+  await captureSyntheticFields(page);
   for (const doctype of forms) {
     const pending = Object.values(inventory.fields).filter((id) =>
       wanted(id) && !themes.every((theme) => captures[theme][id]?.default));
@@ -223,6 +314,7 @@ async function captureChrome(page, group, fallbacks = {}) {
 
 async function capture(page) {
   await home(page);
+  await dismissDialogs(page);
   await locator(page, '.number-widget-box, .standard-sidebar-item').waitFor();
   for (const theme of themes) {
     await setDeskTheme(page, theme);
@@ -239,8 +331,12 @@ async function capture(page) {
   const row = locator(page, '.list-row a[data-doctype="Sales Invoice"][data-name]');
   await row.waitFor();
   await captureChrome(page, 'list');
+  await captureChrome(page, 'list', {
+    'indicator-pill': '.list-row .indicator-pill, .list-row .indicator',
+  });
   const menu = locator(page, inventory.chrome['ghost-button'][1]);
   if (await menu.count() && wanted('dropdown-menu')) {
+    await dismissDialogs(page);
     await menu.click();
     await captureChrome(page, 'menu');
     await page.keyboard.press('Escape');
@@ -256,27 +352,20 @@ async function capture(page) {
     await page.evaluate(() => { frappe.show_alert({ message: 'Reference alert', indicator: 'green' }, 30); });
     await locator(page, inventory.chrome['alert-toast'][1]).waitFor({ timeout: 5000 }).catch(() => {});
     await captureChrome(page, 'toast');
-    await page.evaluate((selector) => document.querySelectorAll(selector).forEach((item) => item.remove()),
-      inventory.chrome['alert-toast'][1]);
+    await removeAlerts(page);
   }
+  await removeAlerts(page);
   const documentName = await row.getAttribute('data-name');
   await route(page, 'Form', 'Sales Invoice', documentName);
   await locator(page, '.form-layout').waitFor();
   const fallbackChrome = {
-    breadcrumb: '.page-head a.es-breadcrumbs__item, .page-head .navbar-breadcrumbs li, #navbar-breadcrumbs a',
+    breadcrumb: '.page-head a.es-breadcrumbs__item, #navbar-breadcrumbs a, .page-head .navbar-breadcrumbs a',
     'secondary-button': '.page-actions .secondary-action, .page-actions .btn-default:not(.menu-btn-group *)',
   };
   await captureChrome(page, 'document', Object.fromEntries(Object.entries(fallbackChrome).filter(
     ([name]) => !captures.light[name]?.default)));
   await captureFields(page);
-  for (const theme of themes) {
-    const file = path.join(evidence, theme + '-samples.json');
-    const prior = only ? await fs.readFile(file, 'utf8').then(JSON.parse, () => ({})) : {};
-    for (const [name, states] of Object.entries(captures[theme])) {
-      if (Object.keys(states).length) prior[name] = { ...prior[name], ...states };
-    }
-    await fs.writeFile(file, JSON.stringify(prior));
-  }
+  await writeCaptures();
 }
 
 await fs.mkdir(evidence, { recursive: true, mode: 0o700 });

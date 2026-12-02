@@ -1,0 +1,35 @@
+{
+  "applies_to": [
+    "desktop-frontend/**"
+  ],
+  "created_at": "2026-12-02T13:33:22Z",
+  "draft": false,
+  "evidence": "PR #112/#113 worker reports 2026-12-02",
+  "guards": [
+    {
+      "proof": {
+        "detail": "tools/autoloop/test_desktop_checks.py::DesktopCheckTests.test_release_check_holds_host_lease_caps_jobs_and_refuses_contention passes (OK)",
+        "tree": "7d82d89c41187d659ca887516b34792b05f963f6"
+      },
+      "ref": "tools/autoloop/test_desktop_checks.py::DesktopCheckTests.test_release_check_holds_host_lease_caps_jobs_and_refuses_contention",
+      "status": "proven",
+      "type": "process_guard",
+      "why_not": ""
+    }
+  ],
+  "id": "L-244cb0a08865",
+  "invariant": "At most one Rust release build runs on the host at a time (cargo-release lease).",
+  "kind": "perf_insight",
+  "occurrences": [
+    {
+      "created_at": "2026-12-02T13:33:22Z",
+      "evidence": "PR #112/#113 worker reports 2026-12-02",
+      "run_id": "desktop-web-parity-20261202"
+    }
+  ],
+  "run_id": "desktop-web-parity-20261202",
+  "schema": 2,
+  "status": "guarded",
+  "summary": "With ~12 parallel workers on a 16 GB host, concurrent Rust release builds exhausted Windows commit memory (0.6 GB free, 10 cargo/rustc processes); release builds of #112 and #113 died and verification stalled. Release builds must be serialized through a shared 'cargo-release' lease with CARGO_BUILD_JOBS<=2.",
+  "theme": "host-build-memory"
+}

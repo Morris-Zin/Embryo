@@ -7,7 +7,7 @@ use crate::runtime::services::alerts::show_alert;
 use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
 use khitmee_catalog::{CatalogIndex, CatalogItem};
 use khitmee_erp::{ErpClient, SaleItem};
-use slint::{ModelRc, SharedString, VecModel};
+use slint::{Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::env;
@@ -930,6 +930,8 @@ pub(crate) fn append_frappe_child_table(
         .get("options")
         .and_then(|value| value.as_str())
         .unwrap_or_default();
+    let table_read_only = form_read_only || frappe_boolish(table.get("read_only"));
+    let table_title = table.get("label").and_then(|value| value.as_str()).unwrap_or(table_fieldname);
     let mut child_title = table.get("label").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
     if child_title == section_label {
         child_title.clear();
@@ -941,7 +943,7 @@ pub(crate) fn append_frappe_child_table(
     {
         let in_list = frappe_fields(child_meta)
             .iter()
-            .filter(|field| frappe_boolish(field.get("in_list_view")))
+            .filter(|field| frappe_boolish(field.get("in_list_view")) && !frappe_boolish(field.get("hidden")))
             .filter_map(|field| {
                 let fieldname = field
                     .get("fieldname")
@@ -1007,6 +1009,8 @@ pub(crate) fn append_frappe_child_table(
                     precision,
                     column_width,
                     frappe_boolish(field.get("reqd")),
+                    !table_read_only && !frappe_boolish(field.get("read_only"))
+                        && !matches!(fieldtype, "Read Only" | "HTML" | "Button" | "Check"),
                 ))
             })
             .collect::<Vec<_>>();
@@ -1020,8 +1024,8 @@ pub(crate) fn append_frappe_child_table(
         let fill_scale = if width_sum > 0.0 && width_sum < available { available / width_sum } else { 1.0 };
         let in_list: Vec<_> = in_list
             .into_iter()
-            .map(|(fieldname, label, numeric, fieldtype, precision, width, reqd)| {
-                (fieldname, label, numeric, fieldtype, precision, width * fill_scale, reqd)
+            .map(|(fieldname, label, numeric, fieldtype, precision, width, reqd, editable)| {
+                (fieldname, label, numeric, fieldtype, precision, width * fill_scale, reqd, editable)
             })
             .collect();
         let grid_x = child_x + selector_width + number_width;
@@ -1034,7 +1038,7 @@ pub(crate) fn append_frappe_child_table(
             reqd: false,
         });
         let mut column_x = grid_x;
-        for (_, label, numeric, _, _, column_width, reqd) in in_list.iter() {
+        for (_, label, numeric, _, _, column_width, reqd, _) in in_list.iter() {
             child_columns.push(FrappeChildColumn {
                 label: label.clone().into(),
                 x: column_x,
@@ -1053,8 +1057,15 @@ pub(crate) fn append_frappe_child_table(
                 row_count += 1;
                 let y = table_y + 33.0 + row_index as f32 * 44.0;
                 child_rows.push(FrappeChildRow {
+                    table_key: table_fieldname.into(),
+                    table_title: table_title.into(),
                     row_index: row_index as i32,
+                    x: child_x,
                     y,
+                    width: child_width,
+                    reorderable: !table_read_only && items.len() > 1,
+                    selectable: !table_read_only && !frappe_boolish(table.get("cannot_delete_rows")),
+                    selected: false,
                 });
                 child_cells.push(FrappeChildCell {
                     row_index: row_index as i32,
@@ -1063,9 +1074,10 @@ pub(crate) fn append_frappe_child_table(
                     width: number_width,
                     text: (row_index + 1).to_string().into(),
                     numeric: false,
+                    ..Default::default()
                 });
                 let mut cell_x = grid_x;
-                for (fieldname, _, numeric, fieldtype, precision, column_width, _) in in_list.iter() {
+                for (fieldname, label, numeric, fieldtype, precision, column_width, _, editable) in in_list.iter() {
                     // oracle grid rows render Check fields as checkbox glyphs,
                     // never the raw 0/1 value; unchecked cells are empty.
                     let cell_text = if fieldtype == "Check" {
@@ -1076,6 +1088,11 @@ pub(crate) fn append_frappe_child_table(
                         frappe_scalar_text_with_type(item.get(fieldname), fieldtype, *precision, default_currency_symbol)
                     };
                     child_cells.push(FrappeChildCell {
+                        table_key: table_fieldname.into(),
+                        field_key: fieldname.clone().into(),
+                        label: label.clone().into(),
+                        value: crate::frappe_write::state::json_value_to_display_string(item.get(fieldname)).into(),
+                        editable: *editable && cell_x + *column_width <= child_x + child_width - 29.0,
                         row_index: row_index as i32,
                         x: cell_x,
                         y,
@@ -1095,17 +1112,20 @@ pub(crate) fn append_frappe_child_table(
     let desc_height = frappe_html_description_height(description, child_width);
     let show_add_multiple = frappe_child_table_multiple_add(metadata_payload, table_fieldname);
     child_tables.push(FrappeChildTable {
+        key: table_fieldname.into(),
+        label: table_title.into(),
         title: child_title.into(),
         description: frappe_html_description_text(description).into(),
         desc_height,
-        show_add_row: !form_read_only,
-        show_add_multiple: show_add_multiple && !form_read_only,
-        show_upload: show_add_multiple && !form_read_only,
+        show_add_row: !table_read_only && !frappe_boolish(table.get("cannot_add_rows")),
+        show_add_multiple: show_add_multiple && !table_read_only,
+        show_upload: show_add_multiple && !table_read_only,
         x: child_x,
         y: table_y,
         width: child_width,
         height,
         empty: row_count == 0,
+        selected_count: 0,
     });
     table_y + height + 35.0
 }
@@ -1368,7 +1388,15 @@ pub(crate) fn save_frappe_form(
     let name = state.frappe_current_document.clone();
     let action = app.get_frappe_primary_action_text();
     let (action, confirmation) = match action.as_str() {
-        "Submit" => ("Submit", "Submitted"),
+        "Submit" => {
+            desk.write.request_confirm(ConfirmActionKind::Submit, &doctype, &name);
+            crate::frappe_core::integration::sync_write_dialogs_to_ui(app, desk);
+            return;
+        }
+        "Amend" => {
+            crate::frappe_core::integration::desk_writes::amend_form(app, state, desk);
+            return;
+        }
         "Cancel" => {
             desk.write.request_confirm(ConfirmActionKind::Cancel, &doctype, &name);
             crate::frappe_core::integration::sync_write_dialogs_to_ui(app, desk);
@@ -1555,6 +1583,44 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
     refresh_frappe_form_with_document(app, state, document_name, None);
 }
 
+fn load_dashboard_counts(
+    app: &AppWindow,
+    client: khitmee_erp::ErpClient,
+    doctype: String,
+    name: String,
+    links: &slint::ModelRc<FrappeDashboardLink>,
+) {
+    let queries: Vec<_> = links.iter()
+        .filter(|link| !link.report && !link.filter_field.is_empty())
+        .map(|link| (link.target.to_string(), link.filter_field.to_string()))
+        .collect();
+    if queries.is_empty() || name.is_empty() {
+        return;
+    }
+    let request_name = name.clone();
+    crate::runtime::spawn_erp(app.as_weak(), move || {
+        queries.into_iter().filter_map(|(target, field)| {
+            let filters = serde_json::json!([[target, field, "=", request_name]]);
+            let count = client.document_count_raw(&target, filters).ok()?;
+            (count > 0).then_some(((target, field), count))
+        }).collect::<std::collections::HashMap<_, _>>()
+    }, move |app, counts| {
+        if app.get_current_screen() != 6 || app.get_frappe_document_name().as_str() != name
+            || app.get_frappe_doctype_title().as_str() != doctype
+        {
+            return;
+        }
+        let links = app.get_frappe_dashboard_links();
+        for (index, mut link) in links.iter().enumerate() {
+            let key = (link.target.to_string(), link.filter_field.to_string());
+            if let Some(count) = counts.get(&key) {
+                link.text = format!("{} {count}", link.target).into();
+                links.set_row_data(index, link);
+            }
+        }
+    });
+}
+
 pub(crate) fn refresh_frappe_form_with_document(
     app: &AppWindow,
     state: &mut PilotState,
@@ -1624,7 +1690,24 @@ pub(crate) fn refresh_frappe_form_with_document(
     let form_js_hidden_fields = frappe_form_js_hidden_fields(&meta, boot.as_ref(), &document);
     let form_js_read_only_fields = frappe_form_js_read_only_fields(&meta, boot.as_ref(), &document);
     let form_js_disabled = frappe_form_js_disables_form(&meta, boot.as_ref(), &document);
-    let form_can_write = frappe_boot_user_can(boot.as_ref(), "can_write", &doctype);
+    let can = |permission| frappe_boot_user_can(boot.as_ref(), permission, &doctype);
+    let has_form_permission = |permission: &str| boot.as_ref().is_some_and(|boot| {
+        let user = &boot["user"];
+        user["name"].as_str() == Some("Administrator")
+            || meta["permissions"].as_array().is_some_and(|permissions| {
+                permissions.iter().any(|perm| {
+                    frappe_boolish(perm.get(permission))
+                        && perm["permlevel"].as_i64().unwrap_or(0) == 0
+                        && (!frappe_boolish(perm.get("if_owner")) || document["owner"] == user["name"])
+                        && user["roles"].as_array().is_some_and(|roles| roles.contains(&perm["role"]))
+                })
+            })
+    });
+    let form_can_write = if is_unsaved_new {
+        can("can_create") || has_form_permission("create")
+    } else {
+        can("can_write") || has_form_permission("write")
+    };
     let form_read_only = !form_can_write
         || form_js_disabled
         || frappe_form_js_global_read_only(&meta, &document)
@@ -1649,12 +1732,31 @@ pub(crate) fn refresh_frappe_form_with_document(
     app.set_frappe_banner_text(intro_text.clone().into());
     let show_cancel_action = frappe_boolish(meta.get("is_submittable"))
         && document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) == 1;
+    let docstatus = document["docstatus"].as_i64().unwrap_or(0);
+    let mut actions: Vec<SharedString> = Vec::new();
+    if !is_unsaved_new {
+        if can("can_print") {
+            actions.push("Print".into());
+        }
+        if docstatus < 2 && can("can_email") {
+            actions.push("Email".into());
+        }
+        actions.push("Reload".into());
+    }
+    app.set_frappe_can_duplicate(!is_unsaved_new && can("can_create"));
+    actions.push("Copy to Clipboard".into());
+    if !is_unsaved_new && docstatus != 1 && !frappe_boolish(meta.get("issingle")) && can("can_delete") {
+        actions.push("Delete".into());
+    }
+    app.set_frappe_form_actions(slint_model(actions));
     app.set_frappe_primary_action_text(
-        if show_cancel_action {
+        if docstatus == 2 {
+            "Amend"
+        } else if show_cancel_action {
             "Cancel"
         } else if is_unsaved_new || state.frappe_form_dirty {
             "Save"
-        } else if show_submit_banner {
+        } else if show_submit_banner && can("can_submit") {
             "Submit"
         } else {
             "Save"
@@ -1662,7 +1764,11 @@ pub(crate) fn refresh_frappe_form_with_document(
         .into(),
     );
     let form_js_save_disabled = frappe_form_js_save_disabled(&meta, &document);
-    app.set_frappe_show_primary_action(form_can_write && !form_js_disabled && (!form_js_save_disabled || show_cancel_action));
+    app.set_frappe_show_primary_action(match docstatus {
+        2 => has_form_permission("amend"),
+        1 => show_cancel_action && can("can_cancel"),
+        _ => form_can_write && !form_js_disabled && !form_js_save_disabled,
+    });
     app.set_frappe_show_form_sidebar(!single_column_form);
     let mut tabs: Vec<FrappeFormTab> = Vec::new();
     let has_tabbed_layout = frappe_fields(&meta).iter().any(|field| {
@@ -1704,11 +1810,6 @@ pub(crate) fn refresh_frappe_form_with_document(
         }
     }
 
-    let mut active_tab = if tabs.is_empty() { 0 } else { state.frappe_active_tab.min(tabs.len() - 1) };
-    for (index, tab) in tabs.iter_mut().enumerate() {
-        tab.active = index == active_tab;
-    }
-
     // The polished form renderer owns outer chrome and docking; layout coordinates
     // are therefore content-local rather than legacy absolute screen pixels.
     let base_x = 0.0;
@@ -1727,20 +1828,15 @@ pub(crate) fn refresh_frappe_form_with_document(
     );
 
     if !tabs.is_empty() {
-        let previous_active_tab = active_tab;
         let mut visible_tabs = Vec::new();
         let mut visible_layouts = Vec::new();
-        let mut active_before_filter = None;
-        for (index, (tab, layout)) in tabs.into_iter().zip(tab_layouts.into_iter()).enumerate() {
+        for (tab, layout) in tabs.into_iter().zip(tab_layouts.into_iter()) {
             let tab_has_dashboard = all_form_fields.iter().any(|field| {
                 field.get("fieldtype").and_then(|value| value.as_str()) == Some("Tab Break")
                     && field.get("label").and_then(|value| value.as_str()) == Some(tab.label.as_str())
                     && frappe_boolish(field.get("show_dashboard"))
             });
             if !layout.is_empty() || tab_has_dashboard {
-                if index == previous_active_tab {
-                    active_before_filter = Some(visible_tabs.len());
-                }
                 visible_tabs.push(tab);
                 visible_layouts.push(layout);
             }
@@ -1750,13 +1846,11 @@ pub(crate) fn refresh_frappe_form_with_document(
         if tabs.is_empty() {
             tabs.push(FrappeFormTab { width: 58.0, x: 296.0, active: true, label: "Details".into() });
             tab_layouts.push(Vec::new());
-            active_tab = 0;
-        } else {
-            active_tab = active_before_filter.unwrap_or(0).min(tabs.len() - 1);
         }
-        for (index, tab) in tabs.iter_mut().enumerate() {
-            tab.active = index == active_tab;
-        }
+    }
+    let active_tab = state.frappe_active_tab.min(tabs.len().saturating_sub(1));
+    for (index, tab) in tabs.iter_mut().enumerate() {
+        tab.active = index == active_tab;
     }
     let layout_sections = std::mem::take(&mut tab_layouts[active_tab]);
 
@@ -1886,7 +1980,9 @@ pub(crate) fn refresh_frappe_form_with_document(
                     let mut items = Vec::new();
                     for item in group.get("items").and_then(|value| value.as_array()).cloned().unwrap_or_default() {
                         let Some(target) = item.as_str() else { continue };
-                        if !frappe_boot_user_can(boot.as_ref(), "can_read", target) {
+                        if !["can_read", "can_write", "can_create"].into_iter()
+                            .any(|permission| frappe_boot_user_can(boot.as_ref(), permission, target))
+                        {
                             if std::env::var("KHITMEE_DEBUG_DASHBOARD").is_ok() {
                                 eprintln!("dashboard skip {}: no can_read (boot present: {})", target, boot.is_some());
                             }
@@ -1895,6 +1991,7 @@ pub(crate) fn refresh_frappe_form_with_document(
                         let fieldname = group.get("fieldnames")
                             .and_then(|value| value.get(target))
                             .and_then(|value| value.as_str())
+                            .or_else(|| dashboard["non_standard_fieldnames"][target].as_str())
                             .or_else(|| group.get("fieldname").and_then(|value| value.as_str()))
                             .or_else(|| dashboard.get("fieldname").and_then(|value| value.as_str()))
                             .unwrap_or_default()
@@ -1920,7 +2017,6 @@ pub(crate) fn refresh_frappe_form_with_document(
             }
             let column_count = 3.0;
             let column_width = (content_width + 30.0) / column_count;
-            let document_name_value = document.get("name").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
             let mut row_groups: Vec<(String, Vec<(String, String)>, bool)> = Vec::new();
             if std::env::var("KHITMEE_DEBUG_DASHBOARD").is_ok() {
                 eprintln!("dashboard groups: {:?}", groups.iter().map(|(l,i,_)| (l.clone(), i.len())).collect::<Vec<_>>());
@@ -1942,14 +2038,14 @@ pub(crate) fn refresh_frappe_form_with_document(
                         let card_width = (column_width - 30.0).min(250.0);
                         let mut link_y = row_start_y + if label_empty { 8.0 } else { 31.0 };
                         for (target, fieldname) in items {
-                            let count = if transactional && !fieldname.is_empty() && !document_name_value.is_empty() {
-                                client.document_count_raw(&target, serde_json::json!([[target.clone(), fieldname, "=", document_name_value.clone()]])).unwrap_or(0)
-                            } else { 0 };
-                            let text = if count > 0 { format!("{target} {count}") } else { target.clone() };
+                            let text = target.clone();
                             let estimated_lines = ((text.chars().count() as f32 * 6.8) / (card_width - if transactional { 54.0 } else { 18.0 })).ceil().max(1.0);
                             let height = 20.0 + estimated_lines * 19.5;
                             dashboard_links.push(FrappeDashboardLink {
                                 text: text.into(),
+                                target: target.clone().into(),
+                                filter_field: fieldname.into(),
+                                report: !transactional,
                                 x: x + 1.0,
                                 y: link_y,
                                 width: card_width,
@@ -1978,14 +2074,14 @@ pub(crate) fn refresh_frappe_form_with_document(
                     let card_width = (column_width - 30.0).min(250.0);
                     let mut link_y = row_start_y + if label_empty { 8.0 } else { 31.0 };
                     for (target, fieldname) in items {
-                        let count = if transactional && !fieldname.is_empty() && !document_name_value.is_empty() {
-                            client.document_count_raw(&target, serde_json::json!([[target.clone(), fieldname, "=", document_name_value.clone()]])).unwrap_or(0)
-                        } else { 0 };
-                        let text = if count > 0 { format!("{target} {count}") } else { target.clone() };
+                        let text = target.clone();
                         let estimated_lines = ((text.chars().count() as f32 * 6.8) / (card_width - if transactional { 54.0 } else { 18.0 })).ceil().max(1.0);
                         let height = 20.0 + estimated_lines * 19.5;
                         dashboard_links.push(FrappeDashboardLink {
                             text: text.into(),
+                            target: target.clone().into(),
+                            filter_field: fieldname.into(),
+                            report: !transactional,
                             x: x + 1.0,
                             y: link_y,
                             width: card_width,
@@ -2215,6 +2311,12 @@ pub(crate) fn refresh_frappe_form_with_document(
                     description_y += part_height;
                     previous_margin = margin_after;
                 }
+                let select_options: Vec<SharedString> = field["options"].as_str()
+                    .filter(|_| fieldtype == "Select")
+                    .map(|options| options.split('\n').map(|option| option.trim().into()).collect())
+                    .unwrap_or_default();
+                let select_index = select_options.iter().position(|option| option.as_str() == display_value)
+                    .map_or(-1, |index| index as i32);
                 fields.push(FrappeField {
                     key: fieldname.into(),
                     label: label.into(),
@@ -2226,6 +2328,8 @@ pub(crate) fn refresh_frappe_form_with_document(
                             .and_then(|key| document[key].as_str()).unwrap_or_default(),
                         _ => "",
                     }.into(),
+                    select_options: slint_model(select_options),
+                    select_index,
                     x,
                     y,
                     width: column_width,
@@ -2291,7 +2395,9 @@ pub(crate) fn refresh_frappe_form_with_document(
     } else {
         String::new()
     };
-    let title = if title.is_empty() {
+    let title = if title.is_empty() && document_name.is_empty() {
+        format!("New {doctype}")
+    } else if title.is_empty() {
         document_name.to_owned()
     } else {
         title
@@ -2304,6 +2410,7 @@ pub(crate) fn refresh_frappe_form_with_document(
     let module = frappe_shell_for_doctype(boot.as_ref(), &doctype, metadata_module);
     app.set_frappe_module_title(frappe_sidebar_title(boot.as_ref(), &module).into());
     app.set_frappe_doctype_title(doctype.clone().into());
+    app.set_frappe_document_doctype(doctype.as_str().into());
     app.set_frappe_document_title(title.clone().into());
     app.set_frappe_document_name(document_name.into());
     app.set_frappe_status_text(status.into());
@@ -2403,7 +2510,9 @@ pub(crate) fn refresh_frappe_form_with_document(
     ));
     app.set_frappe_form_tabs(slint_model(tabs));
     app.set_frappe_dashboard_groups(slint_model(dashboard_groups));
-    app.set_frappe_dashboard_links(slint_model(dashboard_links));
+    let dashboard_links = slint_model(dashboard_links);
+    load_dashboard_counts(app, client, doctype.clone(), document_name.to_owned(), &dashboard_links);
+    app.set_frappe_dashboard_links(dashboard_links);
     app.set_frappe_heatmap_cells(slint_model(heatmap_cells));
     app.set_frappe_heatmap_months(slint_model(heatmap_months));
     app.set_frappe_heatmap_message(heatmap_message.into());
@@ -2447,7 +2556,10 @@ pub(crate) fn show_form_pick_document_empty_state(
     app.set_frappe_form_tags(slint_model(Vec::<SharedString>::new()));
     app.set_frappe_document_title(format!("Pick a {doctype}").into());
     app.set_frappe_document_name("".into());
+    app.set_frappe_document_doctype("".into());
     app.set_frappe_status_text("".into());
+    app.set_frappe_can_duplicate(false);
+    app.set_frappe_form_actions(slint_model(Vec::<SharedString>::new()));
     app.set_frappe_banner_text("Open a document from the list, or create a new one.".into());
     app.set_frappe_show_submit_banner(false);
     app.set_frappe_show_primary_action(false);
