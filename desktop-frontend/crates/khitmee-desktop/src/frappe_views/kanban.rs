@@ -5,6 +5,7 @@
 //! assignees) and `meta` (age).
 
 use crate::format;
+use crate::frappe_views::tidy_error;
 use crate::frappe_core::boot::frappe_tz_offset_secs;
 use chrono::NaiveDateTime;
 use khitmee_erp::sysdefaults::SysDefaults;
@@ -497,7 +498,7 @@ impl KanbanViewState {
 
     fn load_board(&mut self, name: &str) -> Result<(), String> {
         let source = self.source.as_ref().ok_or("Not signed in.")?;
-        let failed = |err: String| format!("Failed to load Kanban board {name}: {err}");
+        let failed = |err: String| tidy_error(&format!("Failed to load Kanban board {name}: {err}"));
         let board = source
             .client
             .get_kanban_board(name)
@@ -634,7 +635,7 @@ impl KanbanViewState {
             }
             Err(err) => {
                 self.columns = before;
-                self.status_message = format!("Could not move {card_name}: {err}");
+                self.status_message = tidy_error(&format!("Could not move {card_name}: {err}"));
                 Err(self.status_message.clone())
             }
         }

@@ -1123,13 +1123,310 @@ export component FrappeKanbanView inherits Rectangle {
     }
 }
 
+// ----------------------------------------------------------------- calendar
+
+component EventPill inherits Rectangle {
+    in property <FrappeCalendarEventPill> event;
+    callback open(string);
+    property <color> tone: root.event.color-theme == "green" ? Theme.success : (root.event.color-theme == "red" ? Theme.danger : (root.event.color-theme == "amber" ? Theme.warning : Theme.info));
+    height: 22px;
+    min-width: 0px;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius-md;
+    background: root.event.color-theme == "green" ? Theme.success-soft : (root.event.color-theme == "red" ? Theme.danger-soft : (root.event.color-theme == "amber" ? Theme.warning-soft : Theme.info-soft));
+    border-width: touch.has-hover ? 1px : 0px;
+    border-color: root.tone;
+    accessible-role: button;
+    accessible-label: root.event.time-label + " " + root.event.title;
+    accessible-action-default => { root.open(root.event.id); }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.open(root.event.id); }
+    }
+    ViewLabel {
+        x: Theme.spacing-2;
+        width: max(0px, parent.width - Theme.spacing-3);
+        text: root.event.time-label == "" ? root.event.title : root.event.time-label + " " + root.event.title;
+        color: root.tone;
+        font-size: Theme.font-size-12;
+    }
+}
+
+component Segment inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+    width: 56px;
+    border-radius: Theme.radius-md;
+    background: root.active ? Theme.surface : (touch.has-hover ? Theme.surface-hover : transparent);
+    border-width: root.active || focus.has-focus ? 1px : 0px;
+    border-color: focus.has-focus ? Theme.focus-ring : Theme.border;
+    accessible-role: button;
+    accessible-label: root.text + " view";
+    accessible-action-default => { root.clicked(); }
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    ViewLabel {
+        text: root.text;
+        horizontal-alignment: center;
+        color: root.active ? Theme.text : Theme.text-muted;
+    }
+}
+
+component CellBorders inherits Rectangle {
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: Theme.border;
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+component MonthCell inherits Rectangle {
+    in property <FrappeCalendarCell> cell;
+    callback open(string);
+    clip: true;
+    background: root.cell.col == 0 ? ViewTokens.calendar-weekend-bg : Theme.surface;
+    accessible-role: text;
+    accessible-label: root.cell.date-iso;
+    CellBorders { }
+    if root.cell.is-today: Rectangle {
+        x: Theme.spacing-2;
+        y: Theme.spacing-1;
+        width: 24px;
+        height: 22px;
+        border-radius: Theme.radius-md;
+        background: ViewTokens.calendar-today-bg;
+    }
+    ViewLabel {
+        x: Theme.spacing-2;
+        y: Theme.spacing-1;
+        width: 24px;
+        height: 22px;
+        text: root.cell.day-number;
+        horizontal-alignment: center;
+        color: root.cell.is-today ? Theme.surface : (root.cell.in-current-month ? Theme.text : Theme.text-subtle);
+    }
+    VerticalLayout {
+        y: 30px;
+        height: self.preferred-height;
+        padding-left: Theme.spacing-1;
+        padding-right: Theme.spacing-2;
+        spacing: Theme.spacing-1;
+        for event in root.cell.events: EventPill {
+            event: event;
+            open(id) => { root.open(id); }
+        }
+    }
+}
+
+component MonthGrid inherits Rectangle {
+    in property <[FrappeCalendarCell]> cells;
+    in property <bool> hide-weekends;
+    callback open(string);
+
+    pure function day-width(col: int) -> length {
+        if (root.hide-weekends && (col == 0 || col == 6)) {
+            return 0px;
+        }
+        return root.width / (root.hide-weekends ? 5 : 7);
+    }
+    pure function week-height(week: int) -> length {
+        return 36px + 26px * max(
+            root.cells[week * 7].events.length, root.cells[week * 7 + 1].events.length,
+            root.cells[week * 7 + 2].events.length, root.cells[week * 7 + 3].events.length,
+            root.cells[week * 7 + 4].events.length, root.cells[week * 7 + 5].events.length,
+            root.cells[week * 7 + 6].events.length);
+    }
+    property <[string]> weekdays: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+    for name[col] in root.weekdays: Rectangle {
+        x: root.hide-weekends ? max(0, col - 1) * root.day-width(1) : col * root.day-width(1);
+        y: 0px;
+        width: root.day-width(col);
+        height: 36px;
+        visible: self.width > 0px;
+        CellBorders { }
+        ViewLabel {
+            text: name;
+            horizontal-alignment: center;
+        }
+    }
+    rows := Flickable {
+        y: 36px;
+        height: parent.height - 36px;
+        content-height: max(self.height, weeks.min-height);
+        weeks := VerticalLayout {
+            width: rows.width;
+            height: rows.content-height;
+            for week in 6: Rectangle {
+                min-height: root.week-height(week);
+                preferred-height: root.week-height(week);
+                vertical-stretch: 1;
+                for col in 7: MonthCell {
+                    x: root.hide-weekends ? max(0, col - 1) * root.day-width(1) : col * root.day-width(1);
+                    y: 0px;
+                    width: root.day-width(col);
+                    height: parent.height;
+                    visible: self.width > 0px;
+                    cell: root.cells[week * 7 + col];
+                    open(id) => { root.open(id); }
+                }
+            }
+        }
+    }
+}
+
+component TimeGrid inherits Rectangle {
+    in property <[FrappeCalendarCell]> cells;
+    in property <int> days: 7;
+    in property <bool> hide-weekends;
+    callback open(string);
+
+    property <length> axis: 56px;
+    property <length> hour-height: 48px;
+    property <int> shown-days: root.days == 7 && root.hide-weekends ? 5 : root.days;
+    pure function day-width(col: int) -> length {
+        if (root.days == 7 && root.hide-weekends && (col == 0 || col == 6)) {
+            return 0px;
+        }
+        return (root.width - root.axis) / root.shown-days;
+    }
+    pure function day-x(col: int) -> length {
+        return root.axis + (root.days == 7 && root.hide-weekends ? max(0, col - 1) : col) * (root.width - root.axis) / root.shown-days;
+    }
+    property <length> all-day-height: 16px + 26px * max(1,
+        root.cells[0].events.length, root.days > 1 ? root.cells[1].events.length : 0,
+        root.days > 1 ? root.cells[2].events.length : 0, root.days > 1 ? root.cells[3].events.length : 0,
+        root.days > 1 ? root.cells[4].events.length : 0, root.days > 1 ? root.cells[5].events.length : 0,
+        root.days > 1 ? root.cells[6].events.length : 0);
+
+    CellBorders {
+        width: root.axis;
+        height: 36px;
+        x: 0px;
+        y: 0px;
+    }
+    for col in root.days: Rectangle {
+        x: root.day-x(col);
+        y: 0px;
+        width: root.day-width(col);
+        height: 36px;
+        visible: self.width > 0px;
+        CellBorders { }
+        ViewLabel {
+            text: root.cells[col].day-number;
+            horizontal-alignment: center;
+            font-weight: root.cells[col].is-today ? Theme.font-weight-semibold : Theme.font-weight-regular;
+        }
+    }
+    CellBorders {
+        x: 0px;
+        y: 36px;
+        width: root.axis;
+        height: root.all-day-height;
+    }
+    ViewLabel {
+        x: 0px;
+        y: 36px;
+        width: root.axis - Theme.spacing-2;
+        height: root.all-day-height;
+        text: "all-day";
+        color: Theme.text-muted;
+        font-size: Theme.font-size-12;
+        horizontal-alignment: right;
+    }
+    for col in root.days: Rectangle {
+        x: root.day-x(col);
+        y: 36px;
+        width: root.day-width(col);
+        height: root.all-day-height;
+        visible: self.width > 0px;
+        clip: true;
+        CellBorders { }
+        VerticalLayout {
+            y: Theme.spacing-2;
+            height: self.preferred-height;
+            padding-left: Theme.spacing-1;
+            padding-right: Theme.spacing-2;
+            spacing: Theme.spacing-1;
+            for event in root.cells[col].events: EventPill {
+                event: event;
+                open(id) => { root.open(id); }
+            }
+        }
+    }
+    hours := Flickable {
+        y: 36px + root.all-day-height;
+        height: parent.height - self.y;
+        content-height: 24 * root.hour-height;
+        init => {
+            // The web opens week and day views at 6am.
+            self.content-y = -6 * root.hour-height;
+        }
+        for hour in 24: Rectangle {
+            y: hour * root.hour-height;
+            width: root.width;
+            height: root.hour-height;
+            CellBorders {
+                x: 0px;
+                width: root.axis;
+            }
+            ViewLabel {
+                x: 0px;
+                y: Theme.spacing-1;
+                width: root.axis - Theme.spacing-2;
+                height: 16px;
+                text: root.cells[root.days + hour * root.days].day-number;
+                color: Theme.text-muted;
+                font-size: Theme.font-size-12;
+                horizontal-alignment: right;
+            }
+            for col in root.days: Rectangle {
+                property <FrappeCalendarCell> cell: root.cells[root.days + hour * root.days + col];
+                x: root.day-x(col);
+                width: root.day-width(col);
+                visible: self.width > 0px;
+                clip: true;
+                CellBorders { }
+                HorizontalLayout {
+                    y: 2px;
+                    height: 22px;
+                    padding-left: Theme.spacing-1;
+                    padding-right: Theme.spacing-2;
+                    spacing: 2px;
+                    for event in cell.events: EventPill {
+                        event: event;
+                        open(id) => { root.open(id); }
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component FrappeCalendarView inherits Rectangle {
     in property <bool> embedded: false;
     in property <string> module-title;
     in property <string> doctype-title;
     in property <[FrappeNavItem]> nav-items;
     in property <[FrappeDockItem]> dock-items;
-    in property <string> period-label: "";
+    in property <string> period-label;
     in property <string> view-mode: "month";
     in property <[FrappeCalendarCell]> cells;
     in property <string> status-message: "";
@@ -1145,220 +1442,128 @@ export component FrappeCalendarView inherits Rectangle {
     callback date-clicked(string);
     callback refresh-clicked();
 
-    property <length> grid-width: max(630px, root.width - 322px);
-    property <length> cell-width: root.grid-width / 7;
-    property <int> row-count: root.view-mode == "week" ? 1 : 6;
-    property <length> grid-height: max(320px, root.height - 156px);
-    property <length> cell-height: root.grid-height / root.row-count;
+    property <bool> hide-weekends;
 
-    function event-bg(theme: string) -> color {
-        if theme == "green" { return FrappeTokens.status-green-bg; }
-        if theme == "red" { return FrappeTokens.status-red-bg; }
-        if theme == "amber" { return FrappeTokens.status-amber-bg; }
-        if theme == "purple" { return ViewTokens.status-purple-bg; }
-        return FrappeTokens.status-blue-bg;
-    }
+    background: Theme.surface;
 
-    function event-fg(theme: string) -> color {
-        if theme == "green" { return FrappeTokens.status-green-text; }
-        if theme == "red" { return FrappeTokens.status-red-text; }
-        if theme == "amber" { return FrappeTokens.status-amber-text; }
-        if theme == "purple" { return ViewTokens.status-purple-text; }
-        return FrappeTokens.status-blue-text;
-    }
-
-    shell := FrappeShell {
-        embedded: root.embedded;
-        width: root.width;
-        height: root.height;
-        module-title: root.module-title;
-        title-prefix: root.doctype-title != "" ? root.doctype-title + " / " : "";
-        title: "Calendar";
-        nav-items: root.nav-items;
-        dock-items: root.dock-items;
-        nav-selected(index) => { root.nav-selected(index); }
-
-        refresh-btn := ViewActionButton {
-            x: parent.width - 104px;
-            y: 10px;
-            width: 80px;
-            text: root.loading ? "Loading..." : "↻ Refresh";
-            enabled: !root.loading;
-            clicked => { root.refresh-clicked(); }
+    VerticalLayout {
+        padding-left: ViewTokens.chrome-inset;
+        PageHead {
+            title: root.doctype-title == "" ? "Calendar" : root.doctype-title + " Calendar";
+            ViewSwitcher {
+                view: "calendar";
+                view-selected(v) => { root.view-selected(v); }
+            }
+            IconButton {
+                icon: @image-url("icons/refresh-cw.svg");
+                accessible-name: "Refresh calendar";
+                variant: "secondary";
+                loading: root.loading;
+                clicked => { root.refresh-clicked(); }
+            }
         }
-
-        FrappeViewSwitcherBar {
-            x: refresh-btn.x - 404px;
-            y: 7px;
-            width: 392px;
-            active-view: "calendar";
-            view-selected(v) => { root.view-selected(v); }
+        if root.status-message != "": ErrorBanner {
+            message: root.status-message;
+            retry => { root.refresh-clicked(); }
         }
-
-        // Calendar navigation bar
         HorizontalLayout {
-            x: 298px;
-            y: 58px;
-            width: root.grid-width;
-            height: 30px;
-            spacing: 8px;
-
-            ViewActionButton {
-                width: 34px;
-                text: "‹";
+            height: 48px;
+            padding-left: Theme.spacing-4;
+            padding-right: Theme.spacing-4;
+            padding-top: Theme.spacing-2;
+            padding-bottom: Theme.spacing-2;
+            spacing: Theme.spacing-2;
+            IconButton {
+                icon: @image-url("icons/chevron-left.svg");
+                accessible-name: "Previous period";
                 clicked => { root.prev-period(); }
             }
-            ViewActionButton {
-                width: 68px;
-                text: "Today";
-                clicked => { root.today-clicked(); }
+            ViewLabel {
+                text: root.period-label;
+                font-size: Theme.font-size-14;
+                horizontal-alignment: center;
+                min-width: 170px;
             }
-            ViewActionButton {
-                width: 34px;
-                text: "›";
+            IconButton {
+                icon: @image-url("icons/chevron-right.svg");
+                accessible-name: "Next period";
                 clicked => { root.next-period(); }
             }
-            Text {
+            Rectangle {
                 horizontal-stretch: 1;
-                text: root.period-label;
-                color: FrappeTokens.text-strong;
-                font-family: "Inter";
-                font-size: 15px;
-                font-weight: 600;
-                vertical-alignment: center;
-                overflow: elide;
             }
-            if root.status-message != "": Text {
-                width: 180px;
-                text: root.status-message;
-                color: FrappeTokens.info-banner-text;
-                font-family: "Inter";
-                font-size: 12px;
-                horizontal-alignment: right;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            ViewActionButton {
+            Button {
+                text: "Today";
+                variant: "secondary";
                 width: 72px;
-                text: "Month";
-                active: root.view-mode == "month";
-                clicked => { root.mode-changed("month"); }
+                // The views controller marks a range that contains today.
+                enabled: !(root.cells.length > 0 && root.cells[0].overflow-text == "current");
+                clicked => { root.today-clicked(); }
             }
-            ViewActionButton {
-                width: 72px;
-                text: "Week";
-                active: root.view-mode == "week";
-                clicked => { root.mode-changed("week"); }
+            Rectangle {
+                width: 176px;
+                border-radius: Theme.radius-lg;
+                background: Theme.surface-muted;
+                HorizontalLayout {
+                    padding: 2px;
+                    spacing: 2px;
+                    Segment {
+                        text: "Month";
+                        active: root.view-mode == "month";
+                        clicked => { root.mode-changed("month"); }
+                    }
+                    Segment {
+                        text: "Week";
+                        active: root.view-mode == "week";
+                        clicked => { root.mode-changed("week"); }
+                    }
+                    Segment {
+                        text: "Day";
+                        active: root.view-mode == "day";
+                        clicked => { root.mode-changed("day"); }
+                    }
+                }
             }
         }
-
-        // Weekday headers
         HorizontalLayout {
-            x: 298px;
-            y: 96px;
-            width: root.grid-width;
-            height: 28px;
-            for day-name in ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]: Rectangle {
-                horizontal-stretch: 1;
-                background: FrappeTokens.control-bg;
+            vertical-stretch: 1;
+            padding-left: Theme.spacing-4;
+            padding-right: Theme.spacing-4;
+            Rectangle {
                 border-width: 1px;
-                border-color: FrappeTokens.border;
-                Text {
-                    width: parent.width;
-                    height: parent.height;
-                    text: day-name;
-                    color: FrappeTokens.text;
-                    font-family: "Inter";
-                    font-size: 12px;
-                    font-weight: 600;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                border-color: Theme.border;
+                clip: true;
+                if root.view-mode == "month": MonthGrid {
+                    cells: root.cells;
+                    hide-weekends: root.hide-weekends;
+                    open(id) => { root.event-clicked(id); }
+                }
+                if root.view-mode == "week": TimeGrid {
+                    cells: root.cells;
+                    days: 7;
+                    hide-weekends: root.hide-weekends;
+                    open(id) => { root.event-clicked(id); }
+                }
+                if root.view-mode == "day": TimeGrid {
+                    cells: root.cells;
+                    days: 1;
+                    open(id) => { root.event-clicked(id); }
                 }
             }
         }
-
-        // Calendar date cells grid
-        Rectangle {
-            x: 298px;
-            y: 124px;
-            width: root.grid-width;
-            height: root.grid-height;
-            border-width: 1px;
-            border-color: FrappeTokens.border;
-            background: FrappeTokens.surface;
-            clip: true;
-
-            for cell in root.cells: Rectangle {
-                x: cell.col * root.cell-width;
-                y: cell.row * root.cell-height;
-                width: root.cell-width;
-                height: root.cell-height;
-                border-width: 0.5px;
-                border-color: FrappeTokens.border;
-                background: (cell.col == 0 || cell.col == 6) ? ViewTokens.calendar-weekend-bg : FrappeTokens.surface;
-                clip: true;
-
-                TouchArea {
-                    clicked => { root.date-clicked(cell.date-iso); }
-                }
-
-                Rectangle {
-                    x: 6px;
-                    y: 5px;
-                    width: 22px;
-                    height: 22px;
-                    border-radius: 11px;
-                    background: cell.is-today ? ViewTokens.calendar-today-bg : transparent;
-                    Text {
-                        width: parent.width;
-                        height: parent.height;
-                        text: cell.day-number;
-                        color: cell.is-today ? FrappeTokens.surface : (cell.in-current-month ? FrappeTokens.text-strong : FrappeTokens.placeholder);
-                        font-family: "Inter";
-                        font-size: 11.5px;
-                        font-weight: cell.is-today ? 700 : 500;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
-
-                VerticalLayout {
-                    x: 4px;
-                    y: 30px;
-                    width: parent.width - 8px;
-                    spacing: 3px;
-                    for ev in cell.events: Rectangle {
-                        height: 20px;
-                        border-radius: 4px;
-                        background: root.event-bg(ev.color-theme);
-                        accessible-role: button;
-                        accessible-label: ev.title;
-                        accessible-enabled: true;
-                        TouchArea {
-                            clicked => { root.event-clicked(ev.id); }
-                        }
-                        Text {
-                            x: 5px;
-                            width: parent.width - 10px;
-                            height: parent.height;
-                            text: ev.time-label != "" ? ev.time-label + " " + ev.title : ev.title;
-                            color: root.event-fg(ev.color-theme);
-                            font-family: "Inter";
-                            font-size: 11px;
-                            font-weight: 500;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                    }
-                    if cell.overflow-text != "": Text {
-                        height: 15px;
-                        text: cell.overflow-text;
-                        color: FrappeTokens.description-text;
-                        font-family: "Inter";
-                        font-size: 10.5px;
-                        font-weight: 500;
-                    }
-                }
+        HorizontalLayout {
+            height: 44px;
+            padding-left: Theme.spacing-4;
+            padding-right: Theme.spacing-4;
+            padding-top: Theme.spacing-2;
+            padding-bottom: Theme.spacing-2;
+            alignment: end;
+            Button {
+                width: 128px;
+                size: "sm";
+                variant: "secondary";
+                text: root.hide-weekends ? "Show Weekends" : "Hide Weekends";
+                clicked => { root.hide-weekends = !root.hide-weekends; }
             }
         }
     }

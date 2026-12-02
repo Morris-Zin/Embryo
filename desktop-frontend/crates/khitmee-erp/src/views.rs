@@ -82,7 +82,7 @@ pub struct CalendarFieldMap {
     pub end: String,
     pub id: String,
     pub title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "allDay", skip_serializing_if = "Option::is_none")]
     pub all_day: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
@@ -100,6 +100,31 @@ impl Default for CalendarFieldMap {
             all_day: None,
             status: Some("status".to_owned()),
             color: None,
+        }
+    }
+}
+
+/// A DocType's `frappe.views.calendar[...]` settings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarConfig {
+    pub field_map: CalendarFieldMap,
+    pub events_method: String,
+}
+
+impl Default for CalendarConfig {
+    /// What the web assumes for a DocType without a calendar script.
+    fn default() -> Self {
+        Self {
+            field_map: CalendarFieldMap {
+                start: "start".to_owned(),
+                end: "end".to_owned(),
+                id: "name".to_owned(),
+                title: "name".to_owned(),
+                all_day: Some("allDay".to_owned()),
+                status: None,
+                color: None,
+            },
+            events_method: "frappe.desk.calendar.get_events".to_owned(),
         }
     }
 }
@@ -396,21 +421,21 @@ impl ErpClient {
         doctype: &str,
         start: &str,
         end: &str,
-        field_map: &CalendarFieldMap,
-        filters: Option<&Value>,
+        config: &CalendarConfig,
     ) -> ErpResult<Vec<CalendarEvent>> {
-        let field_map_json = serde_json::to_string(field_map)
+        let field_map = serde_json::to_string(&config.field_map)
             .map_err(|err| Box::new(ErpError(format!("invalid calendar field_map: {err}"))))?;
-        let mut body = serde_json::Map::new();
-        body.insert("doctype".to_owned(), json!(doctype));
-        body.insert("start".to_owned(), json!(start));
-        body.insert("end".to_owned(), json!(end));
-        body.insert("field_map".to_owned(), json!(field_map_json));
-        if let Some(filters) = filters {
-            body.insert("filters".to_owned(), json!(filters.to_string()));
-        }
-        let payload = self.post_method("frappe.desk.calendar.get_events", &Value::Object(body))?;
-        Ok(parse_calendar_events(&payload, field_map))
+        let payload = self.get_method(
+            &config.events_method,
+            &[
+                ("doctype", doctype),
+                ("start", start),
+                ("end", end),
+                ("filters", "[]"),
+                ("field_map", field_map.as_str()),
+            ],
+        )?;
+        Ok(parse_calendar_events(&payload, &config.field_map))
     }
 
     pub fn list_print_formats(&self, doctype: &str) -> ErpResult<Vec<PrintFormatInfo>> {
@@ -821,6 +846,78 @@ fn parse_kanban_column(item: &Value) -> Option<KanbanColumn> {
     })
 }
 
+/// Reads the field mapping and events method out of a DocType's
+/// `__calendar_js`; `None` when the script does not configure `doctype`.
+pub fn parse_calendar_script(script: &str, doctype: &str) -> Option<CalendarConfig> {
+    let start = ['"', '\'']
+        .iter()
+        .find_map(|quote| script.find(&format!("frappe.views.calendar[{quote}{doctype}{quote}]")))
+        .or_else(|| script.find(&format!("frappe.views.calendar.{doctype} ")))?;
+    let script = &script[start..];
+    let map_start = script.find("field_map")?;
+    let open = map_start + script[map_start..].find('{')?;
+    let close = open + script[open..].find('}')?;
+    let quoted = |source: &str| -> Option<String> {
+        let source = source.trim_start();
+        let quote = source.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let body = &source[1..];
+        Some(body[..body.find(quote)?].to_owned())
+    };
+    let mut entries = std::collections::HashMap::new();
+    for entry in script[open + 1..close].split([',', '\n']) {
+        if let Some((key, value)) = entry.split_once(':') {
+            if let Some(value) = quoted(value) {
+                entries.insert(key.trim().trim_matches(['"', '\'']).to_owned(), value);
+            }
+        }
+    }
+    let events_method = script
+        .find("get_events_method")
+        .and_then(|at| script[at..].split_once(':'))
+        .and_then(|(_, rest)| quoted(rest));
+    let mut config = CalendarConfig::default();
+    let map = &mut config.field_map;
+    for (key, slot) in [
+        ("start", &mut map.start),
+        ("end", &mut map.end),
+        ("id", &mut map.id),
+        ("title", &mut map.title),
+    ] {
+        if let Some(value) = entries.remove(key) {
+            *slot = value;
+        }
+    }
+    map.all_day = entries.remove("allDay");
+    map.status = entries.remove("status");
+    map.color = entries.remove("color");
+    if let Some(method) = events_method {
+        config.events_method = method;
+    }
+    Some(config)
+}
+
+/// Visible text of a title that may be Text Editor HTML.
+fn plain_title(raw: &str) -> String {
+    let mut text = String::new();
+    let mut in_tag = false;
+    for character in raw.chars() {
+        match character {
+            '<' => in_tag = true,
+            '>' if in_tag => {
+                in_tag = false;
+                text.push(' ');
+            }
+            _ if !in_tag => text.push(character),
+            _ => {}
+        }
+    }
+    text.replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub fn parse_calendar_events(payload: &Value, field_map: &CalendarFieldMap) -> Vec<CalendarEvent> {
     let Some(items) = payload.as_array() else {
         return Vec::new();
@@ -838,9 +935,9 @@ pub fn parse_calendar_events(payload: &Value, field_map: &CalendarFieldMap) -> V
                 .or_else(|| item.get("title"))
                 .or_else(|| item.get("subject"))
                 .and_then(Value::as_str)
+                .map(plain_title)
                 .filter(|s| !s.is_empty())
-                .unwrap_or(&id)
-                .to_owned();
+                .unwrap_or_else(|| id.clone());
             let start = item
                 .get(&field_map.start)
                 .or_else(|| item.get("starts_on"))
@@ -863,7 +960,9 @@ pub fn parse_calendar_events(payload: &Value, field_map: &CalendarFieldMap) -> V
                 .or_else(|| item.get("allDay"))
                 .or_else(|| item.get("all_day"))
                 .map(|v| value_to_bool(Some(v)))
-                .unwrap_or(false);
+                .unwrap_or(false)
+                // A date without a time is an all-day event on the web.
+                || start.len() == 10;
             let status = field_map
                 .status
                 .as_deref()
@@ -878,7 +977,7 @@ pub fn parse_calendar_events(payload: &Value, field_map: &CalendarFieldMap) -> V
                 .and_then(|key| item.get(key))
                 .or_else(|| item.get("color"))
                 .and_then(Value::as_str)
-                .unwrap_or("blue")
+                .unwrap_or_default()
                 .to_owned();
             Some(CalendarEvent {
                 id,

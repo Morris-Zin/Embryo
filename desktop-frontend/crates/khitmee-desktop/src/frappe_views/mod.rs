@@ -23,6 +23,27 @@ pub use windows_print::{
     PrintDispatchOutcome,
 };
 
+/// Drops transport noise from an ERP error so the sentence the web's message
+/// dialog shows remains.
+pub fn tidy_error(message: &str) -> String {
+    if let Some(start) = message.find("HTTP ") {
+        let rest = &message[start..];
+        if let Some(at) = rest.find("frappe.exceptions.") {
+            if let Some((_, sentence)) = rest[at..].split_once(": ") {
+                return format!("{}{sentence}", &message[..start]);
+            }
+        }
+    }
+    // Raw downloads quote the response body (HTML or a traceback).
+    if let Some(start) = message.find("ERP request ") {
+        if let Some((_, status)) = message[start..].split_once("failed with ") {
+            let status = status.split(':').next().unwrap_or(status);
+            return format!("{}the server answered {status}", &message[..start]);
+        }
+    }
+    message.to_owned()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FrappeViewMode {
     List,
@@ -203,6 +224,19 @@ impl FrappeViewsController {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tidies_transport_noise_out_of_errors() {
+        assert_eq!(
+            tidy_error("HTTP 417 Expectation Failed: frappe.exceptions.ValidationError: start is not a valid field of Sales Invoice"),
+            "start is not a valid field of Sales Invoice"
+        );
+        assert_eq!(
+            tidy_error("PDF download failed: ERP request api/x?y=1 failed with HTTP 502 Bad Gateway: <html>"),
+            "PDF download failed: the server answered HTTP 502 Bad Gateway"
+        );
+        assert_eq!(tidy_error("Not signed in."), "Not signed in.");
+    }
 
     #[test]
     fn maps_view_modes_to_scaffold_screen_ids() {

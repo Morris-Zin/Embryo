@@ -7,6 +7,7 @@
 
 use crate::format;
 use crate::frappe_core::boot::frappe_extract_boot;
+use crate::frappe_views::tidy_error;
 use chrono::Datelike;
 use khitmee_erp::sysdefaults::SysDefaults;
 use khitmee_erp::views::parse_dashboard_chart_response;
@@ -159,7 +160,9 @@ pub fn merged_filters(doc: &Value, context: &DynamicContext) -> Value {
 
 impl DashboardViewState {
     pub fn load_from_erp(client: &ErpClient, doctype: &str) -> Result<Self, String> {
-        let failed = |what: &str, err: String| format!("Failed to load {what} for {doctype}: {err}");
+        let failed = |what: &str, err: String| {
+            tidy_error(&format!("Failed to load {what} for {doctype}: {err}"))
+        };
         let card_docs = client
             .number_cards_for_doctype(doctype)
             .map_err(|err| failed("number cards", err.to_string()))?;
@@ -224,7 +227,7 @@ impl DashboardViewState {
             let currency = is_currency_field(&meta, doctype, text(chart, "value_based_on"));
             let mut vm = build_chart_card_vm(chart, data.as_ref().ok(), currency, &defaults);
             if let Err(err) = data {
-                vm.subtitle = format!("Could not load: {err}");
+                vm.subtitle = tidy_error(&format!("Could not load: {err}"));
             }
             state.chart_cards.push(vm);
         }
