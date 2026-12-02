@@ -2,7 +2,6 @@ import "fonts/Inter-VariableFont.ttf";
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { EmptyState, Skeleton, TextInput as DSTextInput, Button as DSButton } from "design-system.slint";
-import { DeskIndicatorPill, DeskNumberCard, DeskShortcutCard, DeskSidebarItem } from "generated/desk_chrome.slint";
 
 // Native Frappe Login, Desk Workspace Home, and Ctrl+K Awesomebar Overlay.
 // Strictly uses centralized Design / FrappeTokens tokens (zero raw hex literals
@@ -419,18 +418,20 @@ export component FrappeWorkspaceView inherits Rectangle {
             content-width: self.width;
             content-height: max(self.height, root.sidebar-items.length * 34px + 12px);
 
-            for item[idx] in root.sidebar-items: DeskSidebarItem {
+            for item[idx] in root.sidebar-items: Rectangle {
                 x: item.indent * 12px;
                 y: idx * 34px;
                 width: parent.width - item.indent * 12px;
                 height: 30px;
-                dark: Theme.dark;
-                visual-state: item.active ? "checked" : item-touch.has-hover ? "hover" : "default";
+                border-radius: 7px;
+                background: item.active ? Theme.surface : transparent;
+                border-width: item.active ? 1px : 0px;
+                border-color: Theme.border;
                 accessible-role: button;
                 accessible-label: item.label;
                 accessible-enabled: true;
 
-                item-touch := TouchArea { clicked => { root.workspace-selected(item.name); } }
+                TouchArea { clicked => { root.workspace-selected(item.name); } }
 
                 WorkspaceIcon {
                     x: 10px;
@@ -711,13 +712,15 @@ export component FrappeWorkspaceView inherits Rectangle {
                     property <length> tile-height: 46px;
                     height: floor((root.shortcuts.length + cols - 1) / cols) * (tile-height + gap);
 
-                    for tile[idx] in root.shortcuts: DeskShortcutCard {
+                    for tile[idx] in root.shortcuts: Rectangle {
                         x: mod(idx, parent.cols) * (parent.tile-width + parent.gap);
                         y: floor(idx / parent.cols) * (parent.tile-height + parent.gap);
                         width: parent.tile-width;
                         height: parent.tile-height;
-                        dark: Theme.dark;
-                        visual-state: tile-touch.has-hover ? "hover" : "default";
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        background: tile-touch.has-hover ? Theme.surface-hover : Theme.surface;
                         accessible-role: button;
                         accessible-label: tile.label;
                         accessible-enabled: true;
@@ -749,13 +752,13 @@ export component FrappeWorkspaceView inherits Rectangle {
                             overflow: elide;
                         }
 
-                        if tile.count-text != "": DeskIndicatorPill {
+                        if tile.count-text != "": Rectangle {
                             x: parent.width - 66px;
                             y: 12px;
                             width: 44px;
                             height: 22px;
-                            dark: Theme.dark;
-                            fill: tile.badge-theme == "green" ? Theme.success-soft
+                            border-radius: 7px;
+                            background: tile.badge-theme == "green" ? Theme.success-soft
                                 : tile.badge-theme == "red" ? Theme.danger-soft
                                 : tile.badge-theme == "amber" ? Theme.warning-soft
                                 : Theme.info-soft;
@@ -805,12 +808,15 @@ export component FrappeWorkspaceView inherits Rectangle {
                     property <length> card-height: 92px;
                     height: floor((root.number-cards.length + cols - 1) / cols) * (card-height + gap);
 
-                    for card[idx] in root.number-cards: DeskNumberCard {
+                    for card[idx] in root.number-cards: Rectangle {
                         x: mod(idx, parent.cols) * (parent.card-width + parent.gap);
                         y: floor(idx / parent.cols) * (parent.card-height + parent.gap);
                         width: parent.card-width;
                         height: parent.card-height;
-                        dark: Theme.dark;
+                        border-radius: 10px;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.border;
                         accessible-role: button;
                         accessible-label: card.label;
                         accessible-enabled: true;
