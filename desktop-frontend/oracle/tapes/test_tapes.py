@@ -19,7 +19,7 @@ from ratchet import FORMAT, compare
 from replay import SCENARIO_DIRS, load_scenarios, request_diff, scenario_archetype
 from native_extra import NativeExtraRecorder, substitute_fixture
 from replay_server import Replay, serve
-from tape import Store, canonical_json, live_read, match_key, read_request, request_key, response_body
+from tape import Store, canonical_json, digest, live_read, match_key, read_request, request_key, response_body
 
 
 JSON = "application/json"
@@ -579,6 +579,20 @@ class CorpusArtifactTests(unittest.TestCase):
             with patch.object(ci_artifact, "oracle_variable", return_value=None), redirect_stderr(errors):
                 self.assertFalse(ci_artifact.corpus_digest_current("example/repo", out))
             self.assertIn("re-record tapes", errors.getvalue())
+
+    def test_manifest_missing_oracle_metadata_is_rejected(self):
+        with TemporaryDirectory() as scratch:
+            out = Path(scratch)
+            oracle = {"erpnext": "16.60.0"}
+            (out / "manifest.json").write_text(json.dumps({
+                "schema": 1, "oracle": oracle, "oracle_key": digest(canonical_json(oracle)),
+                "scenarios": {}, "failures": {},
+            }), encoding="utf-8")
+            errors = StringIO()
+            with patch.object(ci_artifact, "oracle_variable", return_value=None), redirect_stderr(errors):
+                self.assertFalse(ci_artifact.corpus_digest_current("example/repo", out))
+            self.assertIn("missing digest metadata", errors.getvalue())
+            self.assertIn("Re-record tapes", errors.getvalue())
 
     def test_stale_digest_fails_with_re_record_message(self):
         with TemporaryDirectory() as scratch:
