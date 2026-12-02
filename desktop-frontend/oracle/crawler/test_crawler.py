@@ -327,5 +327,5 @@ class ArtifactTests(unittest.TestCase):
         )
         self.assertIn(("query-report", "Accounts Receivable"),
                       {(target.archetype, target.desk[-1]) for target in targets})
-        self.assertIn("/app/print-format/{print-format}", {target.route for target in targets})
+        self.assertIn("/app/print-format/{print-format-1}", {target.route for target in targets})
         self.assertFalse(any("private" in target.route for target in targets))

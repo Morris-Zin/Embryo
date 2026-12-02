@@ -168,10 +168,10 @@ def plan(oracle, sample_size, related_limit, *, sample=None):
     formats = print_formats(oracle)
     if formats:
         add(Target("Print Format", "list", "/app/print-format", ("List", "Print Format", "list")))
-    for row in formats:
+    for index, row in enumerate(formats, 1):
         name = row.get("name")
         if name:
-            add(Target("Print Format", "form", "/app/print-format/{print-format}",
+            add(Target("Print Format", "form", f"/app/print-format/{{print-format-{index}}}",
                        ("Form", "Print Format", name), False))
 
     for page in ("desktop", "modules", "user-profile"):
