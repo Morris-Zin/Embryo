@@ -117,13 +117,12 @@ Defaults (page source):
   ("Company Letterhead - Grey"); empty means no letter head;
 * language = document, format, user.
 
-The preview is **HTML in an iframe**, not a PDF: builder formats use
-`GET /printpreview?doctype&name&print_format&_lang&letterhead`, classic formats use
-`frappe.www.printview.get_html_and_style`. "Download PDF" opens `download_pdf`; on this bench PDF
-generation fails (`502` for the builder format, `503 Server is busy` for Standard), so a PDF-based
-preview would be blank here. Native therefore renders the same preview HTML as the web.
-"Download PDF" uses the web's endpoint (`print_format_generator.download_pdf` for builder formats)
-and shows the server's failure as a banner.
+Native uses the ERPNext PDF download endpoint to retain the server's paper sizes,
+page breaks, letterhead and print styles. Builder formats use
+`print_format_generator.download_pdf`. The preview keeps the PDF bytes for
+download and printing, and rasterizes the selected page at the selected zoom.
+Print saves those bytes and opens the default PDF handler. The bench setup is
+described in [PDF generation on the perf bench](../../../../docs/bench-pdf.md).
 
 ## Native differences and what is deferred
 
@@ -138,6 +137,6 @@ Controls are only drawn when they do something; these need wiring in files other
   cards, so the board pans with the wheel or the scrollbar.
 * Calendar: no create by dragging a slot, no "+ Add", filter or sort controls, no "now" line;
   multi-day events repeat per day instead of spanning.
-* Print: the page is laid out natively from the preview HTML (text, fields and tables; no letter head
-  images, print styles or page breaks); no language, paper or print-setting fields, no Email.
+* Print: paper and style come from the selected ERPNext format and site defaults.
+  Desk's per-job paper and style overrides and Email are outside the native preview.
 * Bench `429` busy replies are retried briefly by the view requests.
