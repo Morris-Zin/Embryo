@@ -327,6 +327,80 @@ kbd {
 }
 .line-item span { color: var(--muted); overflow-wrap: anywhere; }
 
+@media screen and (pointer: fine) and (forced-colors: none) and (not (any-pointer: coarse)) {
+	@supports (container-type: inline-size) and
+		(grid-template-columns: round(down, calc(27cqi * (100cqi / 99px)), .015625px)) {
+		.lines-table.has-chromium-grid {
+			display: block;
+			container-type: inline-size;
+			padding-block-end: .5px;
+		}
+
+		.lines-table.has-chromium-grid thead,
+		.lines-table.has-chromium-grid tbody { display: block; }
+
+		.lines-table.has-chromium-grid tr {
+			/* Match the fixed table's distribution of rounded column shares. */
+			--column-quantum: .015625px;
+			--raw-item: round(down, 27cqi, var(--column-quantum));
+			--raw-quantity: round(down, 29cqi, var(--column-quantum));
+			--raw-unit: round(down, 7cqi, var(--column-quantum));
+			--raw-rate: round(down, 12cqi, var(--column-quantum));
+			--raw-amount: round(down, 16cqi, var(--column-quantum));
+			--raw-actions: round(down, 9cqi, var(--column-quantum));
+			--raw-width: calc(var(--raw-item) + var(--raw-quantity) + var(--raw-unit) + var(--raw-rate) + var(--raw-amount) + var(--raw-actions));
+			--column-normalization: calc(100cqi / var(--raw-width));
+			--item-width: round(down, calc(var(--raw-item) * var(--column-normalization)), var(--column-quantum));
+			display: grid;
+			position: relative;
+			grid-template-columns:
+				var(--item-width)
+				round(down, calc(var(--raw-quantity) * var(--column-normalization)), var(--column-quantum))
+				round(down, calc(var(--raw-unit) * var(--column-normalization)), var(--column-quantum))
+				round(down, calc(var(--raw-rate) * var(--column-normalization)), var(--column-quantum))
+				round(down, calc(var(--raw-amount) * var(--column-normalization)), var(--column-quantum))
+				minmax(0, 1fr);
+		}
+
+		.lines-table.has-chromium-grid thead th:nth-child(n) { inline-size: auto; }
+		.lines-table.has-chromium-grid th,
+		.lines-table.has-chromium-grid td {
+			min-inline-size: 0;
+			align-content: center;
+		}
+
+		/* Reserve the same half-border spacing and paint the shared divider once. */
+		.lines-table.has-chromium-grid th {
+			border-block-end: 0;
+			padding-block-end: calc(.55rem + .5px);
+		}
+
+		.lines-table.has-chromium-grid td:not(.line-item) {
+			border-block-end: 0;
+			padding-block: calc(.55rem + .5px);
+		}
+
+		.lines-table.has-chromium-grid .line-item {
+			align-self: start;
+			align-content: start;
+		}
+
+		.lines-table.has-chromium-grid tbody tr:first-child .line-item { margin-block-start: .5px; }
+
+		.lines-table.has-chromium-grid tr::after {
+			content: "";
+			position: absolute;
+			inset-inline: 0;
+			inset-block-end: -.5px;
+			block-size: 1px;
+			background: #e8edf2;
+			pointer-events: none;
+		}
+
+		.lines-table.has-chromium-grid tbody tr::after { inset-inline-start: var(--item-width); }
+	}
+}
+
 .qty-stepper {
 	display: grid;
 	grid-template-columns: var(--target-size) 4.5rem var(--target-size);

@@ -118,6 +118,11 @@
 			clear: document.getElementById("clear-lines"),
 		};
 
+		// The grid tracks reproduce Chromium's fixed table rounding.
+		if (window.navigator?.userAgentData?.brands?.some(({ brand }) => brand === "Chromium")) {
+			els.linesBody.closest(".lines-table")?.classList.add("has-chromium-grid");
+		}
+
 		const state = {
 			context: null,
 			lines: [],
