@@ -53,8 +53,8 @@ async function main() {
     await assertDeskRendered(page);
     const dom = await page.evaluate(() => {
       const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
-      const breadcrumb = [...document.querySelectorAll('.breadcrumb a, .breadcrumb li, .breadcrumb-item')]
-        .map((element) => clean(element.innerText)).filter(Boolean);
+      const breadcrumb = [...document.querySelectorAll('.navbar-breadcrumbs .es-breadcrumbs__item')]
+        .map((element) => clean(element.innerText || element.getAttribute('aria-label'))).filter(Boolean);
       const listValues = [...document.querySelectorAll('.list-row .list-row-col, .list-row-container .list-row-col')]
         .map((element) => clean(element.innerText)).filter(Boolean);
       const reportValues = [...document.querySelectorAll('.report-wrapper td, .datatable td')]

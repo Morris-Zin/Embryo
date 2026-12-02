@@ -35,6 +35,8 @@ export async function serializeDeskReads(context, baseUrl, { fixedInvoicePage = 
   });
 }
 
+const verifiedContexts = new Map();
+
 function checkSessionOrigin(baseUrl) {
   const configured = process.env.KHITMEE_VERIFY_DESK_URL || process.env.KHITMEE_ERP_URL || 'http://127.0.0.1:18086';
   if (new URL(configured).origin !== new URL(baseUrl).origin) {
@@ -44,7 +46,7 @@ function checkSessionOrigin(baseUrl) {
 
 export function verifiedStorage(baseUrl) {
   const state = process.env.KHITMEE_VERIFY_EDGE_STORAGE;
-  if (!state) return undefined;
+  if (!state) return verifiedContexts.get(new URL(baseUrl).origin);
   checkSessionOrigin(baseUrl);
   try {
     return JSON.parse(state);
@@ -64,7 +66,7 @@ async function withRateLimitRetry(send) {
 }
 
 export async function authenticate(context, baseUrl) {
-  if (process.env.KHITMEE_VERIFY_EDGE_STORAGE) return;
+  if (verifiedStorage(baseUrl)) return;
   const expectedUser = process.env.KHITMEE_ERP_USER || process.env.KHITMEE_ERP_USERNAME || process.env.ERPNEXT_USERNAME;
   const password = process.env.KHITMEE_ERP_PASS || process.env.KHITMEE_ERP_PASSWORD || process.env.ERPNEXT_PASSWORD || process.env.ADMIN_PASSWORD;
   const options = { timeout: 10000, maxRedirects: 0 };
@@ -87,6 +89,7 @@ export async function authenticate(context, baseUrl) {
   if (!activeUser || activeUser === 'Guest' || (expectedUser && activeUser.toLowerCase() !== expectedUser.toLowerCase())) {
     throw new Error('web oracle did not authenticate the configured user');
   }
+  verifiedContexts.set(new URL(baseUrl).origin, await context.storageState());
 }
 
 export async function openDesk(page, baseUrl, route) {

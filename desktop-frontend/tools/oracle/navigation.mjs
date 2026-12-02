@@ -67,10 +67,12 @@ export async function webObservation(page) {
   const route = await deskRoute(page);
   return page.evaluate((route) => {
     const visible = (element) => element.getClientRects().length > 0;
-    const breadcrumb = [...document.querySelectorAll('.navbar-breadcrumbs li')].filter(visible)
-      .map((element) => element.textContent.trim()).filter(Boolean);
-    const heading = [...document.querySelectorAll('.page-head .title-text, .page-head .page-title')].find(visible);
-    const title = heading?.textContent.trim();
+    const crumbNodes = [...document.querySelectorAll('.navbar-breadcrumbs .es-breadcrumbs__item')].filter(visible);
+    const breadcrumb = crumbNodes.map((node) => (node.innerText || node.getAttribute('aria-label') || '').trim())
+      .filter(Boolean);
+    // Current Desk renders the page title as the last breadcrumb item.
+    const title = breadcrumb.at(-1) ||
+      [...document.querySelectorAll('.page-head .title-text')].find(visible)?.textContent.trim();
     if (!title) throw new Error('web route has no visible title');
     const parts = route.split('/');
     return { route, title, breadcrumb, selected: parts[2] === 'sales-invoice' && parts[3] ? decodeURIComponent(parts[3]) : '' };
