@@ -227,6 +227,7 @@ pub struct ProjectedReportView {
     pub filters: Vec<FilterRowDto>,
     pub summary_cards: Vec<SummaryCardDto>,
     pub columns: Vec<GridColumnDto>,
+    pub row_count: usize,
     pub rows: Vec<GridRowDto>,
     pub cells: Vec<GridCellDto>,
     pub total_cells: Vec<TotalCellDto>,
@@ -380,6 +381,41 @@ impl ReportController {
                 None
             },
         );
+    }
+
+    pub(crate) fn begin_route_load(&mut self, name: String, builder: bool) {
+        self.builder_metadata = None;
+        self.state = ReportViewState {
+            report_name: name,
+            report_type: if builder { "Report Builder" } else { "Query Report" }.into(),
+            is_loading: true,
+            default_currency: self.state.default_currency.clone(),
+            available_reports: std::mem::take(&mut self.state.available_reports),
+            ..ReportViewState::default()
+        };
+    }
+
+    pub(crate) fn for_run(&self) -> Self {
+        Self {
+            builder_metadata: self.builder_metadata.clone(),
+            state: ReportViewState {
+                report_name: self.state.report_name.clone(),
+                report_type: self.state.report_type.clone(),
+                ref_doctype: self.state.ref_doctype.clone(),
+                mode: self.state.mode.clone(),
+                filters: self.state.filters.clone(),
+                default_currency: self.state.default_currency.clone(),
+                ..ReportViewState::default()
+            },
+        }
+    }
+
+    pub(crate) fn finish_run(&mut self, mut run: Self) {
+        if let Some(result) = run.state.result.take() {
+            self.apply_report_result(result);
+        }
+        self.state.is_loading = false;
+        self.state.error_message = run.state.error_message;
     }
 
     /// Loads report metadata + filters from Frappe and immediately runs the report if mandatory filters are present.
@@ -697,9 +733,8 @@ impl ReportController {
         }
     }
 
-    /// Projects current controller state into flat DTO vectors ready for Slint `ModelRc` binding.
-    pub fn project_view(&self) -> ProjectedReportView {
-        let filters: Vec<FilterRowDto> = self
+    pub fn project_filters(&self) -> Vec<FilterRowDto> {
+        self
             .state
             .filters
             .iter()
@@ -718,7 +753,16 @@ impl ReportController {
                     String::new()
                 },
             })
-            .collect();
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub fn project_view(&self) -> ProjectedReportView {
+        self.project_view_window(0, usize::MAX)
+    }
+
+    pub fn project_view_window(&self, first: usize, size: usize) -> ProjectedReportView {
+        let filters = self.project_filters();
 
         let Some(result) = self.state.result.as_ref() else {
             return ProjectedReportView {
@@ -734,6 +778,7 @@ impl ReportController {
                 filters,
                 summary_cards: Vec::new(),
                 columns: Vec::new(),
+                row_count: 0,
                 rows: Vec::new(),
                 cells: Vec::new(),
                 total_cells: Vec::new(),
@@ -762,16 +807,64 @@ impl ReportController {
             })
             .collect();
 
+        let row_count = self.body_row_count();
+        let (body_rows, cells) = self.project_body_window(first, size);
+        let explicit_total_row = result.rows.iter().rev().find(|row| row.is_total_row);
+
+        let total_cells = if result.skip_total_row {
+            Vec::new()
+        } else if let Some(total_row) = explicit_total_row {
+            project_explicit_total_row(total_row, &result.columns, &currency)
+        } else if result.add_total_row && !result.rows.is_empty() {
+            compute_sticky_totals(&result.rows, &result.columns, &currency)
+        } else {
+            Vec::new()
+        };
+
+        let meta_subtitle = match result.execution_time {
+            Some(secs) => format!("{} rows · {:.2}s", row_count, secs),
+            None => format!("{row_count} rows"),
+        };
+
+        ProjectedReportView {
+            report_name: self.state.report_name.clone(),
+            report_type: self.state.report_type.clone(),
+            meta_subtitle,
+            is_loading: self.state.is_loading,
+            error_message: self.state.error_message.clone().unwrap_or_default(),
+            status_message: self.state.status_message.clone().unwrap_or_default(),
+            skip_total_row: result.skip_total_row,
+            sort_column_index: self.state.sort_column.map(|i| i as i32).unwrap_or(-1),
+            sort_ascending: self.state.sort_ascending,
+            filters,
+            summary_cards,
+            columns,
+            row_count,
+            rows: body_rows,
+            cells,
+            total_cells,
+        }
+    }
+    pub fn body_row_count(&self) -> usize {
+        self.state.result.as_ref().map_or(0, |result| {
+            if result.skip_total_row {
+                result.rows.len()
+            } else {
+                result.rows.iter().filter(|row| !row.is_total_row).count()
+            }
+        })
+    }
+
+    pub fn project_body_window(&self, first: usize, size: usize) -> (Vec<GridRowDto>, Vec<GridCellDto>) {
+        let Some(result) = self.state.result.as_ref() else { return (Vec::new(), Vec::new()) };
+        let first = first.min(self.body_row_count().saturating_sub(size));
+        let currency = self.effective_currency();
         let mut body_rows = Vec::new();
         let mut cells = Vec::new();
-        let mut explicit_total_row: Option<&ReportRow> = None;
-
-        for row in &result.rows {
-            if !result.skip_total_row && row.is_total_row {
-                explicit_total_row = Some(row);
-                continue;
-            }
-            let row_index = body_rows.len() as i32;
+        for (index, row) in result.rows.iter().filter(|row| result.skip_total_row || !row.is_total_row)
+            .enumerate().skip(first).take(size)
+        {
+            let row_index = index as i32;
             body_rows.push(GridRowDto {
                 row_index,
                 indent: row.indent as i32,
@@ -796,40 +889,9 @@ impl ReportController {
                 });
             }
         }
-
-        let total_cells = if result.skip_total_row {
-            Vec::new()
-        } else if let Some(total_row) = explicit_total_row {
-            project_explicit_total_row(total_row, &result.columns, &currency)
-        } else if result.add_total_row && !result.rows.is_empty() {
-            compute_sticky_totals(&result.rows, &result.columns, &currency)
-        } else {
-            Vec::new()
-        };
-
-        let meta_subtitle = match result.execution_time {
-            Some(secs) => format!("{} rows · {:.2}s", body_rows.len(), secs),
-            None => format!("{} rows", body_rows.len()),
-        };
-
-        ProjectedReportView {
-            report_name: self.state.report_name.clone(),
-            report_type: self.state.report_type.clone(),
-            meta_subtitle,
-            is_loading: self.state.is_loading,
-            error_message: self.state.error_message.clone().unwrap_or_default(),
-            status_message: self.state.status_message.clone().unwrap_or_default(),
-            skip_total_row: result.skip_total_row,
-            sort_column_index: self.state.sort_column.map(|i| i as i32).unwrap_or(-1),
-            sort_ascending: self.state.sort_ascending,
-            filters,
-            summary_cards,
-            columns,
-            rows: body_rows,
-            cells,
-            total_cells,
-        }
+        (body_rows, cells)
     }
+
 }
 
 fn builder_fieldname(column: &ReportColumn) -> &str {
@@ -1114,6 +1176,13 @@ mod tests {
         assert_eq!(view.total_cells.len(), 3);
         assert_eq!(view.total_cells[0].text, "Total");
         assert_eq!(view.total_cells[1].text, "MMK 10,000.00");
+
+        let window = ctrl.project_view_window(1, 1);
+        assert_eq!(window.row_count, 3);
+        assert_eq!(window.rows.len(), 1);
+        assert_eq!(window.rows[0].row_index, 1);
+        assert_eq!(window.cells[0].text, "Bank");
+        assert_eq!(window.total_cells, view.total_cells);
 
         // Sort by Debit ascending: Cash (2000), Bank (3000), Assets (5000), Total stays pinned.
         ctrl.toggle_sort(1);

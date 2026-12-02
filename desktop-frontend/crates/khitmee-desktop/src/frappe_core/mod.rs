@@ -3,6 +3,7 @@ pub mod counter;
 pub mod form;
 pub mod integration;
 pub mod list;
+pub(crate) mod route_cache;
 pub mod router;
 pub mod state;
 pub mod tree;

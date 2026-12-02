@@ -382,9 +382,21 @@ class NativeDriver:
 
     def tree(self):
         properties = self.window_properties()
-        return self.mcp.data(
-            "get_element_tree", elementHandle=properties["rootElementHandle"], maxElements=3000,
-        )["elements"]
+        root = properties["rootElementHandle"]
+        result = self.mcp.data("get_element_tree", elementHandle=root, maxElements=1000)
+        elements = result["elements"]
+        if result.get("truncated"):
+            # Embedded list rows can consume MCP's traversal budget before it
+            # visits the shell. Read the same rendered controls at their root.
+            shells = self.mcp.data(
+                "find_elements_by_id", windowHandle=self.window, elementsId="AppWindow::shell-chrome",
+            )["elementHandles"]
+            seen = {json.dumps(element["handle"], sort_keys=True) for element in elements}
+            for shell in shells:
+                shell_tree = self.mcp.data("get_element_tree", elementHandle=shell, maxElements=1000)
+                elements.extend(element for element in shell_tree["elements"]
+                                if json.dumps(element["handle"], sort_keys=True) not in seen)
+        return elements
 
     def find(self, pattern, role=None, timeout=7):
         candidates = []
@@ -442,6 +454,8 @@ class NativeDriver:
                 self.key(text, "Release")
 
     def form_control(self, pattern, role):
+        # Form routes expose their shell before the async document load completes.
+        self.find("Duplicate", "Button")
         back = self.find("Back to list", "Button")
         cursor = {"x": back["absolutePosition"]["x"] + 200, "y": self.viewport[1] // 2}
         for attempt in range(14):

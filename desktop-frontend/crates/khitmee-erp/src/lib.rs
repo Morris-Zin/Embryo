@@ -30,6 +30,7 @@ pub type ErpResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 #[derive(Clone)]
 pub struct ErpClient {
     base_url: String,
+    username: String,
     client: Client,
     session_cookies: Option<Arc<Jar>>,
     csrf_token: Arc<RwLock<Option<String>>>,
@@ -47,27 +48,8 @@ pub struct SaleItem {
 
 impl ErpClient {
     pub fn login(base_url: &str, username: &str, password: &str) -> ErpResult<Self> {
-        let client = Client::builder().cookie_store(true).build()?;
-        let response = client
-            .post(format!(
-                "{}/api/method/login",
-                base_url.trim_end_matches('/')
-            ))
-            .json(&json!({"usr": username, "pwd": password}))
-            .send()?;
-        if !response.status().is_success() {
-            return Err(Box::new(ErpError(format!(
-                "ERP login failed with HTTP {}",
-                response.status()
-            ))));
-        }
         let base_url = base_url.trim_end_matches('/').to_owned();
-        // Frappe rotates/validates CSRF tokens in a browser-specific way. Reusing the
-        // first token as a static default header makes subsequent POSTs fail with
-        // CSRFTokenError; cookie-authenticated API calls are accepted without that
-        // stale header.
         let client = Client::builder().cookie_store(true).build()?;
-        // Re-login through the CSRF-aware client so its cookie jar is authoritative for calls.
         let response = client
             .post(format!("{base_url}/api/method/login"))
             .json(&json!({"usr": username, "pwd": password}))
@@ -80,6 +62,7 @@ impl ErpClient {
         }
         Ok(Self {
             base_url,
+            username: username.to_owned(),
             client,
             session_cookies: None,
             csrf_token: Arc::new(RwLock::new(None)),
@@ -89,6 +72,15 @@ impl ErpClient {
 
     pub fn base_url(&self) -> &str {
         &self.base_url
+    }
+
+    pub fn username(&self) -> &str {
+        &self.username
+    }
+
+    pub fn with_verified_username(mut self, username: &str) -> Self {
+        self.username = username.to_owned();
+        self
     }
 
     pub fn session_sid(&self) -> Option<String> {
@@ -121,6 +113,7 @@ impl ErpClient {
         let client = Client::builder().cookie_provider(jar.clone()).build()?;
         Ok(Self {
             base_url,
+            username: String::new(),
             client,
             session_cookies: Some(jar),
             csrf_token: Arc::new(RwLock::new(None)),

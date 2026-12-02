@@ -93,7 +93,7 @@ fn check_saved_session(
                                 full_name: session.full_name,
                                 authenticated: true,
                             };
-                            SavedSessionOutcome::Authenticated(AuthenticatedSession::load(client, info))
+                            SavedSessionOutcome::Authenticated(AuthenticatedSession::load(client.with_verified_username(&info.user), info))
                         }
                         Err(error) => SavedSessionOutcome::Offline(
                             session.server_url, session.username, error.to_string(),

@@ -717,6 +717,10 @@ impl Router {
         self.history[self.cursor].view = view;
     }
 
+    pub(crate) fn replace_current(&mut self, route: Route) {
+        self.history[self.cursor] = HistoryEntry::new(route);
+    }
+
     pub fn navigate(&mut self, route: Route) -> &Route {
         if self.current() == &route {
             return self.current();
@@ -725,10 +729,6 @@ impl Router {
         self.history.push(HistoryEntry::new(route));
         self.cursor += 1;
         self.current()
-    }
-
-    pub(crate) fn replace_current(&mut self, route: Route) {
-        self.history[self.cursor].route = route;
     }
 
     pub fn back(&mut self) -> Option<&Route> {

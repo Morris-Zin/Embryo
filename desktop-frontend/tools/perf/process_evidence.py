@@ -60,10 +60,15 @@ def main():
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--tree", type=int)
     action.add_argument("--pids", type=int, nargs="+")
+    action.add_argument("--job", help="Sample the dedicated Edge job by name")
     action.add_argument("--resize", type=int, nargs=3, metavar=("PID", "WIDTH", "HEIGHT"))
     args = parser.parse_args()
     if args.resize:
         resize_client(*args.resize)
+    elif args.job:
+        from edge_job import job_snapshot
+
+        print(json.dumps({"time": time.perf_counter(), "processes": {"edge-job": job_snapshot(args.job)}}))
     else:
         print(json.dumps(snapshot(process_tree(args.tree) if args.tree else args.pids)))
 

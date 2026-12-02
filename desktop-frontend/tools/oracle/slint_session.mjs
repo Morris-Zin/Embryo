@@ -49,9 +49,28 @@ export async function connectSlint(port, { minimumWidth = 0, timeout = 18000 } =
   if (!root) throw new Error('native oracle window has no root element');
   return {
     properties,
+    async find(label, role) {
+      const queryStack = [{ matchDescendants: true }, { matchElementAccessibleLabel: label }];
+      if (role) queryStack.push({ matchElementAccessibleRole: role });
+      const { elementHandles = [] } = await structured('query_element_descendants', {
+        elementHandle: root, queryStack,
+      });
+      const [handle] = elementHandles;
+      return handle ? { handle } : null;
+    },
     async elements() {
       const result = await structured('get_element_tree', { elementHandle: root, maxElements: 1000 });
       if (!Array.isArray(result.elements)) throw new Error('native oracle did not return an element tree');
+      if (result.truncated) {
+        const { elementHandles } = await structured('find_elements_by_id', {
+          windowHandle, elementsId: 'AppWindow::shell-chrome',
+        });
+        const seen = new Set(result.elements.map((element) => JSON.stringify(element.handle)));
+        for (const handle of elementHandles) {
+          const shell = await structured('get_element_tree', { elementHandle: handle, maxElements: 1000 });
+          result.elements.push(...shell.elements.filter((element) => !seen.has(JSON.stringify(element.handle))));
+        }
+      }
       return result.elements;
     },
     click: (element) => call('click_element', { elementHandle: element.handle }),

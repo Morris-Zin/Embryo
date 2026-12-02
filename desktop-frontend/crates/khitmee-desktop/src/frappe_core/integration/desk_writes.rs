@@ -530,6 +530,11 @@ pub(super) fn start_quick_entry(app: &AppWindow, desk: &mut FullDeskControllers)
                     String::new()
                 }
             };
+            if !name.is_empty() {
+                crate::frappe_core::route_cache::invalidate_after_write(
+                    &app, &mut state.borrow_mut(), &doctype, &name,
+                );
+            }
             if !desk.write.state.quick_entry.busy || desk.write.state.quick_entry.doctype != doctype
             {
                 return;
