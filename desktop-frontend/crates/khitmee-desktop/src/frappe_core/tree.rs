@@ -45,6 +45,47 @@ pub(crate) fn frappe_js_string_setting(js: &str, key: &str) -> Option<String> {
     Some(rest[..end].to_owned())
 }
 
+fn frappe_tree_settings_title(js: &str, doctype: &str) -> Option<String> {
+    use std::sync::LazyLock;
+
+    static COMMENTS_OR_STRINGS: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r#"(?s)"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|//[^\r\n]*|/\*.*?\*/"#).unwrap()
+    });
+    static SETTINGS: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r#"frappe\.treeview_settings\s*\[\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')\s*\]\s*=\s*\{"#,
+        ).unwrap()
+    });
+    let js = COMMENTS_OR_STRINGS.replace_all(js, |capture: &regex::Captures<'_>| {
+        let text = &capture[0];
+        if text.starts_with('/') { " ".to_owned() } else { text.to_owned() }
+    });
+    let settings = SETTINGS.captures_iter(&js).find(|capture| {
+        matches!(frappe_js_lex(&capture[1]).as_slice(),
+            [FrappeJsToken::String(name), FrappeJsToken::End] if name == doctype)
+    })?;
+    let start = settings.get(0)?.end() - 1;
+    let (properties, _) = frappe_js_balanced_block(&js, start, '{', '}')?;
+    let title = frappe_js_split_top_level_commas(&properties)
+        .into_iter()
+        .find_map(|property| {
+            let (name, value) = property.split_once(':')?;
+            (name.trim().trim_matches(['\'', '"']) == "title").then(|| value.trim().to_owned())
+        })?;
+    match frappe_js_lex(&title).as_slice() {
+        [FrappeJsToken::String(text), FrappeJsToken::End] => Some(text.clone()),
+        [FrappeJsToken::Identifier(function), FrappeJsToken::Operator("("), FrappeJsToken::String(text), ..]
+            if function == "__" => Some(text.clone()),
+        _ => None,
+    }
+}
+
+fn frappe_tree_title(js: &str, doctype: &str) -> String {
+    frappe_tree_settings_title(js, doctype)
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| format!("{doctype} Tree"))
+}
+
 pub(crate) fn frappe_state_is_tree(state: &PilotState) -> bool {
     let doctype = active_frappe_doctype(state);
     state
@@ -144,7 +185,9 @@ pub(crate) fn refresh_frappe_tree(
     app.set_frappe_tree_loading(true);
     app.set_frappe_tree_error_message("".into());
     let js = meta.get("__tree_js").and_then(|value| value.as_str()).unwrap_or_default();
-    let title = frappe_js_string_setting(js, "title").unwrap_or_else(|| format!("{doctype} Tree"));
+    let title = frappe_tree_title(js, doctype);
+    app.set_shell_window_title(format!("Khitmee ERPNext — {title}").into());
+    app.set_shell_page_title(title.into());
     let method = frappe_js_string_setting(js, "get_tree_nodes")
         .unwrap_or_else(|| "frappe.desk.treeview.get_children".to_owned());
     let uses_company_filter = js.contains("fieldname: \"company\"") || js.contains("fieldname:\"company\"");
@@ -184,10 +227,48 @@ pub(crate) fn refresh_frappe_tree(
         &state.frappe_tree_expanded,
         &mut nodes,
     );
-    app.set_frappe_tree_title(title.into());
     app.set_frappe_tree_company(company.into());
     app.set_frappe_tree_nodes(slint_model(nodes));
     app.set_frappe_tree_loading(false);
     app.set_frappe_tree_error_message("".into());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::frappe_tree_title;
+
+    #[test]
+    fn tree_title_uses_the_settings_title() {
+        assert_eq!(
+            frappe_tree_title(r#"
+              frappe.treeview_settings["Cost Center"] = { title: "Cost Center" };
+              frappe.treeview_settings["Account"] = {
+                // Use the site's chart title.
+                title: __("Chart of Accounts"),
+                onload(tree) { tree.show({ title: __("Nested title") }); },
+                // The user's settings may contain apostrophes.
+            };"#, "Account"),
+            "Chart of Accounts",
+        );
+        assert_eq!(
+            frappe_tree_title("frappe.treeview_settings['BOM'] = { 'title': 'BOM' };", "BOM"),
+            "BOM",
+        );
+    }
+
+    #[test]
+    fn tree_title_defaults_when_no_top_level_title_is_set() {
+        assert_eq!(
+            frappe_tree_title(r#"frappe.treeview_settings["Warehouse"] = {
+                onload(tree) { tree.show({ title: __("Nested title") }); },
+            };"#, "Warehouse"),
+            "Warehouse Tree",
+        );
+        assert_eq!(frappe_tree_title("", "Department"), "Department Tree");
+        assert_eq!(
+            frappe_tree_title(r#"frappe.treeview_settings["Cost Center"] = { title: "" };"#, "Cost Center"),
+            "Cost Center Tree",
+        );
+    }
 }
 

@@ -73,7 +73,11 @@ class HeadlessDriver(NativeDriver):
         launch = launch_environment(route)
         self.builder_heading = f"Report: {launch['doctype']}" if launch["screen"] == "frappe-report" else ""
         standalone = canonical_route(route) in {"/app/desktop", "/app/modules", "/app/user-profile"}
-        if not self.crawler or (launch["screen"] != "workspace" and not standalone):
+        if launch["screen"] == "frappe-tree":
+            # The native router opens the canonical path directly, even on tapes
+            # without a captured Desk boot response to resolve the sidebar shell.
+            route = canonical_route(route)
+        elif not self.crawler or (launch["screen"] != "workspace" and not standalone):
             env.update({
                 "KHITMEE_INITIAL_SCREEN": launch["screen"], "KHITMEE_FRAPPE_DOCTYPE": launch["doctype"],
                 "KHITMEE_FRAPPE_DOCUMENT": launch["document"], "KHITMEE_REPORT_NAME": launch["report"],
@@ -212,9 +216,13 @@ def replay_scenario(store, tape, executable, directory, renderer, record_miss=No
                 continue
             result["requests"] = request_diff(request_rows(tape["steps"][index]["traffic"]),
                                               replay.requests(index), replay.fixture_id)
+            tree_route = tape["steps"][index]["outcome"]["route"].endswith("/view/tree")
+            tree_chrome_diff = tree_route and {"route", "title", "breadcrumb"}.intersection(
+                result.get("outcome_diff", {})
+            )
             if (result.get("error") or not result["requests"]["passed"]
                     or not result.get("assertion", {}).get("passed", True)
-                    or not result.get("ssim", {}).get("passed", True)):
+                    or not result.get("ssim", {}).get("passed", True) or tree_chrome_diff):
                 result["status"] = "FAIL"
     if record_miss is not None:
         tape["native_extra"] = sorted(replay.extra.values(), key=lambda row: canonical_json(row["request"]))

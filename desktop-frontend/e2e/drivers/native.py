@@ -654,6 +654,11 @@ class NativeDriver:
             if crumbs:
                 return f"/app/{desk_slug(crumbs[-1])}/view/report"
 
+        if "FrappeTreeView" in types:
+            heading = self.tree_header(tree)
+            if heading and heading.get("accessibleValue"):
+                return heading["accessibleValue"]
+
         for type_name, view in (
             ("FrappeTreeView", "tree"), ("FrappeDashboardView", "dashboard"),
             ("FrappeKanbanView", "kanban"), ("FrappeCalendarView", "calendar"),
@@ -681,7 +686,15 @@ class NativeDriver:
         tree = self.tree()
         if any(label(element) == "Back to list" for element in tree):
             return self.form_title(tree)
+        heading = self.tree_header(tree)
+        if heading:
+            return label(heading)
         return " / ".join(self.shell_breadcrumb(tree))
+
+    @staticmethod
+    def tree_header(tree):
+        return next((element for element in tree
+                     if "FrappeTreeView::tree-heading" in element_types(element)), None)
 
     @staticmethod
     def form_header(tree):

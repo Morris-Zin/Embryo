@@ -1079,6 +1079,7 @@ export component FrappeTreeView inherits Rectangle {
     in property <bool> embedded: false;
     in property <string> module-title;
     in property <string> tree-title;
+    in property <string> desk-path;
     in property <string> add-label;
     in property <string> company;
     in property <[FrappeNavItem]> nav-items;
@@ -1104,10 +1105,12 @@ export component FrappeTreeView inherits Rectangle {
         height: 32px;
         spacing: 8px;
 
-        Text {
+        tree-heading := Text {
             width: 300px;
             height: 32px;
             text: root.tree-title;
+            accessible-label: self.text;
+            accessible-value: root.desk-path;
             color: FrappeTokens.text-strong;
             font-family: "Inter";
             font-size: 16px;
