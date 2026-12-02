@@ -164,6 +164,10 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 	screen = screen_env["KHITMEE_INITIAL_SCREEN"]
 	env = native_environment()
 	env.update(screen_env)
+	if screen == "frappe-form" and route.startswith("/app/sales-invoice/") and screen_env.get("KHITMEE_FRAPPE_DOCUMENT"):
+		# Open the named row through the authenticated router. The legacy form
+		# startup screen can lose its document while async login restores the route.
+		env["KHITMEE_INITIAL_SCREEN"] = "frappe-list"
 	env.update({
 		"SLINT_MCP_PORT": str(port),
 		"SLINT_EMIT_DEBUG_INFO": "1",

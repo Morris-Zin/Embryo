@@ -78,7 +78,11 @@ export async function webObservation(page) {
       [...document.querySelectorAll('.page-head .title-text')].find(visible)?.textContent.trim();
     if (!title) throw new Error('web route has no visible title');
     const parts = route.split('/');
-    return { route, title, breadcrumb, selected: parts[2] === 'sales-invoice' && parts[3] ? decodeURIComponent(parts[3]) : '' };
+    const selected = parts[2] === 'sales-invoice' && parts[3] ? decodeURIComponent(parts[3]) : '';
+    if (selected && (window.cur_frm?.doc?.name !== selected || crumbNodes.length < 2)) {
+      throw new Error('Edge has not rendered the selected invoice');
+    }
+    return { route, title, breadcrumb, selected };
   }, route);
 }
 

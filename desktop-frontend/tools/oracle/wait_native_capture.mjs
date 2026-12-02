@@ -1,6 +1,6 @@
 import { connectSlint, eventually, requireElement } from './slint_session.mjs';
 
-import { nativeObservation, openNativeHome } from './navigation.mjs';
+import { nativeAction, nativeObservation, openNativeHome } from './navigation.mjs';
 
 const [port, route, width, height] = process.argv.slice(2);
 const slint = await connectSlint(Number(port));
@@ -12,6 +12,12 @@ const parts = url.pathname.split('/').slice(2).map(decodeURIComponent);
 const reportFields = [['Company', 'company'], ['From Date', 'from_date'], ['To Date', 'to_date']];
 const reportField = (label) => (element) => element.accessibleRole === 'TextInput' && element.accessibleLabel === label;
 if (parts[0] === 'home' || !parts.length) await openNativeHome(slint);
+
+if (parts[0] === 'sales-invoice' && parts[1] && parts[1] !== 'view' && parts[1] !== 'new') {
+  await eventually(async () => (await slint.elements()).some((element) =>
+    element.accessibleRole === 'ListItem' && element.accessibleLabel === parts[1]), 'calibrated invoice row', 15000);
+  await nativeAction(slint, { op: 'row', document: parts[1] });
+}
 
 await eventually(async () => {
   const elements = await slint.elements();
