@@ -418,6 +418,14 @@ class DriverTests(unittest.TestCase):
             with self.assertRaisesRegex(SetupError, "sign-in returned HTTP 429"):
                 native.desk_ready()
 
+    def test_native_query_report_route_strips_home_reports_breadcrumb(self):
+        native = NativeDriver.__new__(NativeDriver)
+        tree = [{"typeNamesAndIds": ["FrappeReportView"]}]
+        with patch.object(native, "tree", return_value=tree), patch.object(
+            native, "shell_breadcrumb", return_value=["Home", "Reports", "Accounts Payable"]
+        ):
+            self.assertEqual(native.route(), "/app/query-report/Accounts Payable")
+
     def test_native_breadcrumb_reads_combined_and_split_workspace_labels(self):
         def element(label, role, x, y=0, height=48, types=()):
             position = {"x": x} if y == 0 else {"x": x, "y": y}
