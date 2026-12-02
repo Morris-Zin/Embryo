@@ -149,18 +149,18 @@ export component InvoiceScreen inherits Rectangle {
             Text { text: root.invoice-count-text; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-12; }
         }
         SearchInput {
-            x: parent.width - 424px;
+            x: parent.width - 556px;
             y: 15px;
-            width: 250px;
+            width: 280px;
             text <=> root.invoice-filter-text;
             placeholder-text: "Filter invoice, customer or status…";
             accessible-name: "Filter sales invoices";
             edited(text) => { root.invoice-filter-edited(text); }
         }
         Button {
-            x: parent.width - 162px;
+            x: parent.width - 264px;
             y: 15px;
-            width: 146px;
+            width: 160px;
             text: root.invoice-sort-label;
             variant: "secondary";
             accessible-name: "Toggle invoice sort order";
@@ -438,20 +438,20 @@ export component InvoiceDetailScreen inherits Rectangle {
         VerticalLayout {
             x: 54px;
             y: 9px;
-            width: parent.width - 500px;
+            width: parent.width - 590px;
             spacing: 1px;
             Text { text: root.detail-title + (root.detail-name == "" ? "" : " · " + root.detail-name); color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-20; font-weight: Theme.font-weight-semibold; }
             Text { text: root.detail-customer-title; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-12; overflow: elide; }
         }
         StatusBadge {
-            x: parent.width - 364px;
+            x: parent.width - 452px;
             y: 22px;
             width: 84px;
             height: 20px;
             status: root.display-status;
         }
         Button {
-            x: parent.width - 268px;
+            x: parent.width - 356px;
             y: 15px;
             width: 82px;
             text: "Cancel";
@@ -460,7 +460,7 @@ export component InvoiceDetailScreen inherits Rectangle {
             clicked => { root.detail-cancel(); }
         }
         Button {
-            x: parent.width - 174px;
+            x: parent.width - 262px;
             y: 15px;
             width: 74px;
             text: "Save";
@@ -469,7 +469,7 @@ export component InvoiceDetailScreen inherits Rectangle {
             clicked => { root.detail-save(); }
         }
         Button {
-            x: parent.width - 92px;
+            x: parent.width - 180px;
             y: 15px;
             width: 76px;
             text: "Submit";

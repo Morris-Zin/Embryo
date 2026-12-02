@@ -510,16 +510,81 @@ pub(crate) fn detail_check(doc: &serde_json::Value, key: &str) -> String {
     }
 }
 
+pub(crate) fn fixture_invoice_detail_doc(invoices: &[crate::frappe_core::state::InvoiceSeed], invoice_name: &str) -> serde_json::Value {
+    let seed = invoices
+        .iter()
+        .find(|invoice| invoice.name == invoice_name)
+        .or_else(|| invoices.first())
+        .cloned()
+        .unwrap_or_else(|| crate::frappe_core::state::InvoiceSeed {
+            name: invoice_name.to_owned(),
+            customer: "Walk-in Customer".into(),
+            posting_date: "2026-11-27".into(),
+            due_date: "2026-12-11".into(),
+            total: 0.0,
+            status: "Draft".into(),
+        });
+    let first_rate = seed.total * 0.6;
+    let second_rate = seed.total - first_rate;
+    let outstanding = if seed.status == "Paid" { 0.0 } else { seed.total };
+    serde_json::json!({
+        "name": seed.name,
+        "customer": seed.customer,
+        "customer_name": seed.customer,
+        "posting_date": seed.posting_date,
+        "posting_time": "12:30:00",
+        "due_date": seed.due_date,
+        "set_posting_time": 1,
+        "is_pos": 0,
+        "is_return": if seed.status == "Return" { 1 } else { 0 },
+        "is_debit_note": 0,
+        "apply_tds": 0,
+        "scan_barcode": "",
+        "set_warehouse": "Dist Hub 1",
+        "update_stock": 1,
+        "total_qty": 2.0,
+        "total": seed.total,
+        "grand_total": seed.total,
+        "in_words": "Fixture total only",
+        "rounding_adjustment": 0.0,
+        "rounded_total": seed.total,
+        "total_advance": 0.0,
+        "outstanding_amount": outstanding,
+        "status": seed.status,
+        "docstatus": if seed.status == "Draft" { 0 } else { 1 },
+        "currency": "MMK",
+        "items": [
+            {
+                "item_code": "KM-00001",
+                "item_name": "Fixture retail item",
+                "qty": 1.0,
+                "rate": first_rate,
+                "amount": first_rate,
+                "warehouse": "Dist Hub 1"
+            },
+            {
+                "item_code": "KM-00002",
+                "item_name": "Fixture service item",
+                "qty": 1.0,
+                "rate": second_rate,
+                "amount": second_rate,
+                "warehouse": "Dist Hub 1"
+            }
+        ]
+    })
+}
+
 pub(crate) fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, invoice_name: &str) {
-    if state.runtime_config.is_none() {
-        app.set_status_text("Sales Invoice detail requires live ERP configuration".into());
-        return;
-    }
-    let Some(client) = live_erp_client(state) else {
-        app.set_status_text("ERP login failed while loading Sales Invoice detail".into());
-        return;
+    let detail_result = if state.runtime_config.is_none() {
+        Ok(fixture_invoice_detail_doc(&state.invoices, invoice_name))
+    } else {
+        let Some(client) = live_erp_client(state) else {
+            app.set_status_text("ERP login failed while loading Sales Invoice detail".into());
+            return;
+        };
+        client.sales_invoice_detail(invoice_name)
     };
-    match client.sales_invoice_detail(invoice_name) {
+    match detail_result {
         Ok(mut doc) => {
             app.set_invoice_detail_error_text("".into());
             if let Some(time) = doc
@@ -1981,7 +2046,7 @@ pub(crate) fn apply_counter_boot_data(app: &AppWindow, state: &mut PilotState, d
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_counter_context, pos_profile_warehouse};
+    use super::{fixture_invoice_detail_doc, fixture_invoices, parse_counter_context, pos_profile_warehouse};
     use serde_json::json;
 
     #[test]
@@ -2008,6 +2073,17 @@ mod tests {
         assert_eq!(parts.customers.len(), 1);
         assert_eq!(parts.payment_modes.len(), 1);
         assert_eq!(parts.price_list, "Standard Selling");
+    }
+
+
+    #[test]
+    fn fixture_invoice_detail_doc_populates_totals_and_items() {
+        let invoices = fixture_invoices(2);
+        let doc = fixture_invoice_detail_doc(&invoices, &invoices[0].name);
+        assert_eq!(doc["name"].as_str(), Some(invoices[0].name.as_str()));
+        assert_eq!(doc["customer"].as_str(), Some(invoices[0].customer.as_str()));
+        assert_eq!(doc["items"].as_array().map(|rows| rows.len()), Some(2));
+        assert_eq!(doc["grand_total"].as_f64(), Some(invoices[0].total));
     }
 
     #[test]
