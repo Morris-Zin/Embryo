@@ -104,11 +104,17 @@ def observe_kanban_fixture(oracle, corpus, playwright_error, navigate, observe):
         def open_first_card():
             try:
                 page.wait_for_selector(".kn-card-title", timeout=2500)
-                page.locator(".kn-card-title:visible, .kanban-card a:visible").first.click(timeout=5000)
+                # Keyboard activation is the accessible equivalent of the title link and
+                # avoids flaky pointer hit-tests while the virtualized board rerenders.
+                page.locator(".kn-card-title:visible, .kanban-card a:visible").first.evaluate(
+                    "(element) => element.focus()"
+                )
+                page.keyboard.press("Enter")
             except playwright_error:
                 print("  kanban card diagnostics: " + str(page.evaluate(
                     "({cards: document.querySelectorAll('.kn-card').length, "
                     "titles: document.querySelectorAll('.kn-card-title').length, "
+                    "dialogs: document.querySelectorAll('.modal.show').length, "
                     "children: document.querySelector('.kn-card')?.childElementCount || 0})"
                 )), flush=True)
                 page.locator(".kn-card:visible, .kanban-card:visible").first.dblclick(timeout=2000)
