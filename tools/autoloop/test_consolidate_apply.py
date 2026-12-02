@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from autoloop import consolidation_writes
+from autoloop import consolidate, consolidation_writes
 from autoloop.consolidate import apply, lesson_set_digest, plan
 from autoloop.guard import GuardError
 from autoloop.lessons import iter_lessons, matching_lessons
@@ -137,6 +137,24 @@ class ConsolidationApplyTests(unittest.TestCase):
         (canonical,) = matching_lessons(self.repo.root, [])
         self.assertEqual(len(canonical["occurrences"]), 2)
         self.assertTrue(self.apply(data)["already_applied"])
+
+    def test_edit_during_write_preparation_is_not_overwritten(self):
+        self.repo.lesson_file("a.json", V1)
+        self.repo.lesson_file("b.json", {**V1, "run_id": "run-b"})
+        data = plan(self.repo.root)
+        canonical = consolidate._canonical
+
+        def record_another_observation(group):
+            self.repo.lesson_file("a.json", {**V1, "evidence": "additional observation"})
+            return canonical(group)
+
+        with patch.object(consolidate, "_canonical", side_effect=record_another_observation):
+            with self.assertRaises(GuardError):
+                self.apply(data)
+        lessons = {path.name: lesson for path, lesson in iter_lessons(self.repo.root, drafts=False)}
+        self.assertEqual(set(lessons), {"a.json", "b.json"})
+        self.assertEqual(lessons["a.json"]["evidence"], "additional observation")
+        self.assertEqual({lesson["status"] for lesson in lessons.values()}, {"active"})
 
 
 if __name__ == "__main__":
