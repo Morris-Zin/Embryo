@@ -148,11 +148,18 @@ if [[ -n "$STEADY_RATE" ]]; then
     125) SEASONAL_REGULAR_VOUCHERS_PER_MINUTE=110 ;;
     *) echo "steady rate must be 100 or 125 total vouchers/min" >&2; exit 2 ;;
   esac
+  if [[ "${SEASONAL_PREAUTHENTICATE_ACTORS:-0}" == 1 ]]; then
+    echo "steady qualification requires an independent session for each active client" >&2
+    exit 2
+  fi
+  if [[ "${SEASONAL_MANAGER_TARGET_URL:-}" =~ [^[:space:]] ]]; then
+    echo "steady qualification requires managers to use the same benchmark target as cashiers" >&2
+    exit 2
+  fi
   SEASONAL_PROFILE_VALUE=acceptance
   export SEASONAL_REGULAR_VOUCHERS_PER_MINUTE SEASONAL_BASELINE_DURATION=60m SEASONAL_BASELINE_ONLY=1
   SEASONAL_STEADY_TARGET_RATE="$STEADY_RATE"
   SEASONAL_BACKGROUND_SALE_MIN_LINES=0
-  export SEASONAL_PREAUTHENTICATE_ACTORS=1
   export SEASONAL_EXPORT_TIMEOUT_SECONDS=3500
 fi
 case "$SEASONAL_BACKGROUND_SALE_MIN_LINES" in

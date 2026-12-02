@@ -1010,6 +1010,8 @@ class QualifyEntryPointTests(unittest.TestCase):
             "export_enabled": True,
             "steady_target_rate": 125,
             "background_sale_min_lines": 0,
+            "preauthenticated_actors": False,
+            "manager_target_override": False,
             "phases": [{"name": "baseline", "duration_seconds": 3600, "steady_schedule": {"total": 7500}}],
         }
         self.assertEqual(module.acceptance_config_ok(config), (True, []))
@@ -1019,6 +1021,28 @@ class QualifyEntryPointTests(unittest.TestCase):
         )
         del config["background_sale_min_lines"]
         self.assertFalse(module.acceptance_config_ok(config)[0])
+
+    def test_steady_acceptance_fails_without_per_client_sessions_and_joint_target(self):
+        module = self.decision_module()
+        config = {
+            "profile": "acceptance",
+            "managers_enabled": True,
+            "export_enabled": True,
+            "steady_target_rate": 125,
+            "background_sale_min_lines": 0,
+            "preauthenticated_actors": False,
+            "manager_target_override": False,
+            "phases": [{"name": "baseline", "duration_seconds": 3600, "steady_schedule": {"total": 7500}}],
+        }
+        self.assertEqual(module.acceptance_config_ok(config), (True, []))
+        for field, reason in (
+            ("preauthenticated_actors", "steady acceptance requires evidence of independent client sessions"),
+            ("manager_target_override", "steady acceptance requires evidence that managers used the cashier target"),
+        ):
+            with self.subTest(field=field):
+                self.assertEqual(module.acceptance_config_ok({**config, field: True}), (False, [reason]))
+                missing = {key: value for key, value in config.items() if key != field}
+                self.assertEqual(module.acceptance_config_ok(missing), (False, [reason]))
 
     def test_steady_guest_resources_cover_entire_window_and_check_counter_deltas(self):
         import guest_resources

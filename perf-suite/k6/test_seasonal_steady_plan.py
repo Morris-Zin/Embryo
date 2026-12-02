@@ -66,6 +66,8 @@ console.log(JSON.stringify([schedule(100, 88), schedule(125, 110), wrongRateReje
         baseline_config, margin_config, wrong_rate_rejected = json.loads(result.stdout)
         for config in (baseline_config, margin_config):
             self.assertEqual(config["background_sale_min_lines"], 0)
+            self.assertIs(config["preauthenticated_actors"], False)
+            self.assertIs(config["manager_target_override"], False)
             self.assertEqual(len(config["phases"]), 1)
             phase = config["phases"][0]
             self.assertEqual(phase["duration_seconds"], 3600)
@@ -79,6 +81,35 @@ console.log(JSON.stringify([schedule(100, 88), schedule(125, 110), wrongRateReje
         self.assertEqual((margin["total"], margin["regularIterations"], margin["contentionIterations"]), (7500, 6600, 75))
         self.assertEqual([baseline["counts"][key] for key in ("sale_small", "sale_medium", "sale_large")], [3600, 960, 240])
         self.assertEqual([margin["counts"][key] for key in ("sale_small", "sale_medium", "sale_large")], [4500, 1200, 300])
+
+    def test_steady_plan_rejects_shared_sessions_and_alternate_manager_target(self):
+        node = shutil.which("node") or shutil.which("node.exe")
+        if not node:
+            self.skipTest("node is unavailable")
+        module = (ROOT / "lib/seasonal_plan.js").as_uri()
+        script = f"""
+import {{ seasonalSettings }} from {json.dumps(module)};
+const diagnostics = {{
+  SEASONAL_PREAUTHENTICATE_ACTORS: '1',
+  SEASONAL_MANAGER_TARGET_URL: 'https://manager.example.invalid',
+}};
+const diagnosticSettings = seasonalSettings(diagnostics);
+const rejected = [];
+for (const [key, value] of Object.entries(diagnostics)) {{
+  try {{
+    seasonalSettings({{SEASONAL_STEADY_TARGET_RATE: '100', [key]: value}});
+  }} catch (error) {{
+    rejected.push(error.message);
+  }}
+}}
+console.log(JSON.stringify([diagnosticSettings.preauthenticateActors, diagnosticSettings.managerTargetUrl, rejected]));
+"""
+        result = subprocess.run([node, "--input-type=module", "-"], input=script, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), [True, "https://manager.example.invalid", [
+            "Steady qualification requires an independent session for each active client",
+            "Steady qualification requires managers to use the same benchmark target as cashiers",
+        ]])
 
     def test_explicit_seed_matches_workload_across_run_ids(self):
         node = shutil.which("node") or shutil.which("node.exe")

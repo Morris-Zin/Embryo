@@ -144,6 +144,14 @@ export function seasonalSettings(env) {
     throw new Error('SEASONAL_OVERLOAD_MULTIPLIERS must contain at least one multiplier greater than 1');
   }
   const steadyTargetRate = envNumber(env, 'SEASONAL_STEADY_TARGET_RATE', 0);
+  const preauthenticateActors = String(env.SEASONAL_PREAUTHENTICATE_ACTORS || '0').toLowerCase() === '1';
+  const managerTargetUrl = String(env.SEASONAL_MANAGER_TARGET_URL || '').trim();
+  if (steadyTargetRate && preauthenticateActors) {
+    throw new Error('Steady qualification requires an independent session for each active client');
+  }
+  if (steadyTargetRate && managerTargetUrl) {
+    throw new Error('Steady qualification requires managers to use the same benchmark target as cashiers');
+  }
   return {
     profile,
     runId: String(env.RUN_ID || 'local-run'),
@@ -174,7 +182,8 @@ export function seasonalSettings(env) {
     steadyTargetRate,
     adr0006LargeSaleAmendment: [100, 125].includes(steadyTargetRate)
       && env.SEASONAL_ADR0006_LARGE_SALE_AMENDMENT === '1',
-    preauthenticateActors: String(env.SEASONAL_PREAUTHENTICATE_ACTORS || '0').toLowerCase() === '1',
+    preauthenticateActors,
+    managerTargetUrl,
     regularVouchersPerMinute: envNumber(env, 'SEASONAL_REGULAR_VOUCHERS_PER_MINUTE', 88),
     backgroundSaleMinLines: steadyTargetRate ? 0 : Math.max(0, Math.floor(envNumber(env, 'SEASONAL_BACKGROUND_SALE_MIN_LINES', 0))),
     saleStatusPollIntervalMs: Math.max(100, envNumber(env, 'SEASONAL_SALE_STATUS_POLL_INTERVAL_MS', 1000)),
@@ -783,6 +792,7 @@ export function publicPlanConfig(plan) {
     steady_target_rate: plan.settings.steadyTargetRate,
     adr0006_large_sale_amendment: plan.settings.adr0006LargeSaleAmendment,
     preauthenticated_actors: plan.settings.preauthenticateActors,
+    manager_target_override: Boolean(plan.settings.managerTargetUrl),
     background_sale_min_lines: plan.settings.backgroundSaleMinLines,
     sale_status_poll_interval_ms: plan.settings.saleStatusPollIntervalMs,
     sale_status_timeout_ms: plan.settings.saleStatusTimeoutMs,

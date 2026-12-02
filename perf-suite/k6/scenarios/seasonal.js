@@ -213,7 +213,7 @@ function loginActor(actorKey) {
   if (!actor) {
     throw new Error(`No configured seasonal actor '${actorKey}'`);
   }
-  const managerTarget = String(__ENV.SEASONAL_MANAGER_TARGET_URL || '').trim();
+  const managerTarget = settings.managerTargetUrl;
   return actorKey !== 'cashier' && managerTarget
     ? login(managerTarget, actor.user, actor.password)
     : authenticate(actor.user, actor.password);
