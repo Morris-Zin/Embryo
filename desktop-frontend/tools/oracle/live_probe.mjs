@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { authenticate, chromium, openCaptureRoute, openIdleHome, serializeDeskReads, verifiedStorage } from './desk_session.mjs';
-import { invoiceListLink, invoiceRowLink, matchingInvoice, nativeAction, nativeObservation, openNativeHome, waitForRoute, webAction, webObservation } from './navigation.mjs';
+import { invoiceListLink, invoiceRowLink, matchingInvoices, nativeAction, nativeObservation, openNativeHome, waitForRoute, webAction, webObservation } from './navigation.mjs';
 import { connectSlint, eventually, requireElement } from './slint_session.mjs';
 
 const exec = promisify(execFile);
@@ -47,7 +47,7 @@ async function navigation(config, slint, page) {
   }, `${side} navigation observation`, 12000);
   const [web, native] = await Promise.all([read(readWeb, 'Edge'), read(readNative, 'native')]);
   const initial = { web, native };
-  const document = await matchingInvoice(page);
+  const [document] = await matchingInvoices(page, slint);
   const steps = [];
   for (const input of config.actions) {
     const action = { ...input, document };
@@ -268,7 +268,7 @@ async function uncachedJourneys(probe, documents) {
 }
 
 async function perf(config, slint, page, edge, nativeSample, edgeSample) {
-  const document = await matchingInvoice(page);
+  const [document, ...otherInvoices] = await matchingInvoices(page, slint);
   const native = {
     name: 'native', sample: nativeSample,
     observe: () => nativeObservation(slint), paint: () => slint.screenshot(),
@@ -306,11 +306,7 @@ async function perf(config, slint, page, edge, nativeSample, edgeSample) {
   const result = { native: {}, web: {} };
   await collectMetrics(result.native, 'startup', () => coldNative(config, result.native));
   await collectMetrics(result.web, 'startup', () => coldWeb(edge, config.baseUrl, result.web));
-  const webNames = await page.locator('.list-row a[data-doctype="Sales Invoice"]:visible').evaluateAll((links) =>
-    links.map((link) => decodeURIComponent(new URL(link.href).pathname.split('/').at(-1))));
-  const nativeNames = new Set((await slint.elements()).filter((el) => el.accessibleRole === 'ListItem')
-    .map((el) => el.accessibleLabel));
-  const documents = [...new Set(webNames)].filter((name) => name !== document && nativeNames.has(name)).slice(0, 5);
+  const documents = otherInvoices.slice(0, 5);
   if (documents.length !== 5) {
     result.native.network_error = result.web.network_error = 'five distinct invoices must appear in both lists';
   } else {

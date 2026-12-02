@@ -135,10 +135,15 @@ export function invoiceRowLink(page, document) {
   return page.locator(`.list-row a[href$="/sales-invoice/${encodeURIComponent(document)}"]:visible`).first();
 }
 
-export async function matchingInvoice(page) {
-  const link = page.locator('.list-row a[data-doctype="Sales Invoice"][href*="/sales-invoice/"]:visible').first();
-  await link.waitFor({ timeout: 10000 });
-  return decodeURIComponent((await link.getAttribute('href')).split('/').at(-1));
+export async function matchingInvoices(page, slint) {
+  const links = page.locator('.list-row a[data-doctype="Sales Invoice"][href*="/sales-invoice/"]:visible');
+  await links.first().waitFor({ timeout: 10000 });
+  const webNames = await links.evaluateAll((elements) =>
+    elements.map((element) => decodeURIComponent(new URL(element.href).pathname.split('/').at(-1))));
+  const nativeNames = new Set((await slint.elements()).filter(isRow).map((element) => element.accessibleLabel));
+  const shared = [...new Set(webNames)].filter((name) => nativeNames.has(name));
+  if (!shared.length) throw new Error('Edge and native lists have no common rendered Sales Invoice');
+  return shared;
 }
 
 export function waitForRoute(read, route, side) {
