@@ -1632,7 +1632,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if !state.invoice_detail_can_edit(app.get_current_screen()) {
                 return;
             }
-            edit_invoice_detail_item_qty(&app, &mut state, index, value.as_str());
+            edit_invoice_detail_item(&app, &mut state, index, "qty", value.as_str());
         }
     });
 
@@ -1645,7 +1645,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if !state.invoice_detail_can_edit(app.get_current_screen()) {
                 return;
             }
-            edit_invoice_detail_item_rate(&app, &mut state, index, value.as_str());
+            edit_invoice_detail_item(&app, &mut state, index, "rate", value.as_str());
         }
     });
 

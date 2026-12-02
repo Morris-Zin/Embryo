@@ -1013,131 +1013,130 @@ pub(crate) fn open_invoice_detail_item(app: &AppWindow, state: &mut PilotState, 
     }
 }
 
-pub(crate) fn edit_invoice_detail_item_qty(app: &AppWindow, state: &mut PilotState, index: i32, value: &str) {
-    if app.get_invoice_detail_status() != "Draft" || index < 0 {
-        return;
-    }
-    let Ok(new_qty) = value.trim().parse::<f64>() else {
-        return;
-    };
-    let Some(doc) = state.invoice_detail_doc.as_mut() else {
-        return;
-    };
-    let mut updated_amount = None;
-    if let Some(row) = doc
-        .get_mut("items")
-        .and_then(|rows| rows.as_array_mut())
-        .and_then(|rows| rows.get_mut(index as usize))
-    {
-        let amount = new_qty * detail_number(row, "rate");
-        row["qty"] = serde_json::json!(new_qty);
-        row["amount"] = serde_json::json!(amount);
-        updated_amount = Some(amount);
-    }
-    let Some(amount) = updated_amount else {
-        return;
-    };
-    let total_qty = doc
-        .get("items")
-        .and_then(|rows| rows.as_array())
-        .map(|rows| {
-            rows.iter()
-                .map(|item| detail_number(item, "qty"))
-                .sum::<f64>()
-        })
-        .unwrap_or(new_qty);
-    let total = doc
-        .get("items")
-        .and_then(|rows| rows.as_array())
-        .map(|rows| {
-            rows.iter()
-                .map(|item| detail_number(item, "amount"))
-                .sum::<f64>()
-        })
-        .unwrap_or(amount);
-    doc["total_qty"] = serde_json::json!(total_qty);
-    doc["total"] = serde_json::json!(total);
-    doc["net_total"] = serde_json::json!(total);
-    doc["grand_total"] = serde_json::json!(total);
-    doc["rounded_total"] = serde_json::json!(total);
-    doc["outstanding_amount"] = serde_json::json!(total);
-    let doc_snapshot = doc.clone();
-    let amount_text = detail_amount_text(&doc_snapshot, amount, &state.sysdefaults);
-    if let Some(item) = state.invoice_detail_items.get_mut(index as usize) {
-        item.qty_text = qty(new_qty).into();
-        item.amount_text = amount_text.into();
-        item.qty_value = format!("{new_qty:.3}").into();
-        item.amount_value = money(amount).into();
-    }
-    if total < 0.0 {
-        if let Some(field) = detail_field_mut(&mut state.invoice_detail_fields, "In Words") {
-            field.value = "".into();
-        }
-    }
-    set_detail_numeric_fields(state, &doc_snapshot);
-    state.invoice_detail_dirty = true;
-    app.set_invoice_detail_dirty(true);
-    refresh_detail_item_model(app, state);
-    app.set_status_text("Edited item quantity; save before submitting.".into());
+fn matching_invoice_preview(
+    current: Option<&serde_json::Value>,
+    original: &serde_json::Value,
+    preview: serde_json::Value,
+) -> Option<serde_json::Value> {
+    (current == Some(original) && preview["name"] == original["name"]
+        && preview["doctype"] == "Sales Invoice" && preview["docstatus"].as_i64() == Some(0))
+        .then_some(preview)
 }
 
-pub(crate) fn edit_invoice_detail_item_rate(app: &AppWindow, state: &mut PilotState, index: i32, value: &str) {
-    if app.get_invoice_detail_status() != "Draft" || index < 0 {
+#[cfg(test)]
+mod invoice_preview_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn invoice_preview_keeps_taxed_totals_from_erpnext() {
+        let draft = json!({"name": "INV-1", "items": [{"qty": 1, "rate": 100}]});
+        let preview = json!({
+            "name": "INV-1", "doctype": "Sales Invoice", "docstatus": 0,
+            "items": [{"qty": 2, "rate": 100, "amount": 200}],
+            "total": 200, "total_taxes_and_charges": 20, "grand_total": 220,
+            "rounded_total": 220, "outstanding_amount": 220,
+        });
+        let applied = matching_invoice_preview(Some(&draft), &draft, preview.clone()).unwrap();
+        assert_eq!(detail_number(&applied, "total"), 200.0);
+        assert_eq!(detail_number(&applied, "grand_total"), 220.0);
+        assert_eq!(detail_number(&applied, "rounded_total"), 220.0);
+        let mut newer = draft.clone();
+        newer["items"][0]["qty"] = json!(3);
+        assert!(matching_invoice_preview(Some(&newer), &draft, preview).is_none());
+    }
+
+    #[test]
+    fn invoice_preview_keeps_outstanding_amount_after_payment_and_advance() {
+        let draft = json!({"name": "INV-1", "paid_amount": 50, "total_advance": 25});
+        let preview = json!({
+            "name": "INV-1", "doctype": "Sales Invoice", "docstatus": 0,
+            "total": 200, "grand_total": 220, "rounded_total": 220,
+            "paid_amount": 50, "total_advance": 25, "outstanding_amount": 145,
+        });
+        let applied = matching_invoice_preview(Some(&draft), &draft, preview).unwrap();
+        assert_eq!(detail_number(&applied, "outstanding_amount"), 145.0);
+        assert_eq!(detail_number(&applied, "total_advance"), 25.0);
+    }
+}
+
+pub(crate) fn edit_invoice_detail_item(
+    app: &AppWindow,
+    state: &mut PilotState,
+    index: i32,
+    field: &'static str,
+    value: &str,
+) {
+    let Ok(value) = value.trim().parse::<f64>() else { return };
+    if !value.is_finite() || index < 0 {
         return;
     }
-    let Ok(new_rate) = value.trim().parse::<f64>() else {
+    let (Some(client), Some(original)) = (state.erp_client.clone(), state.invoice_detail_doc.clone()) else {
         return;
     };
-    let Some(doc) = state.invoice_detail_doc.as_mut() else {
+    let mut draft = original.clone();
+    let Some(row) = draft["items"].as_array_mut().and_then(|rows| rows.get_mut(index as usize)) else {
         return;
     };
-    let mut updated_amount = None;
-    if let Some(row) = doc
-        .get_mut("items")
-        .and_then(|rows| rows.as_array_mut())
-        .and_then(|rows| rows.get_mut(index as usize))
-    {
-        let amount = detail_number(row, "qty") * new_rate;
-        row["rate"] = serde_json::json!(new_rate);
-        row["amount"] = serde_json::json!(amount);
-        updated_amount = Some(amount);
-    }
-    let Some(amount) = updated_amount else {
+    if detail_number(row, field) == value {
         return;
-    };
-    let total = doc
-        .get("items")
-        .and_then(|rows| rows.as_array())
-        .map(|rows| {
-            rows.iter()
-                .map(|item| detail_number(item, "amount"))
-                .sum::<f64>()
-        })
-        .unwrap_or(amount);
-    doc["total"] = serde_json::json!(total);
-    doc["net_total"] = serde_json::json!(total);
-    doc["grand_total"] = serde_json::json!(total);
-    doc["rounded_total"] = serde_json::json!(total);
-    doc["outstanding_amount"] = serde_json::json!(total);
-    let doc_snapshot = doc.clone();
-    let rate_text = detail_amount_text(&doc_snapshot, new_rate, &state.sysdefaults);
-    let amount_text = detail_amount_text(&doc_snapshot, amount, &state.sysdefaults);
-    if let Some(item) = state.invoice_detail_items.get_mut(index as usize) {
-        item.rate_text = rate_text.into();
-        item.amount_text = amount_text.into();
-        item.rate_value = money(new_rate).into();
-        item.amount_value = money(amount).into();
     }
-    if total < 0.0 {
-        if let Some(field) = detail_field_mut(&mut state.invoice_detail_fields, "In Words") {
-            field.value = "".into();
-        }
-    }
-    set_detail_numeric_fields(state, &doc_snapshot);
-    state.invoice_detail_dirty = true;
-    app.set_invoice_detail_dirty(true);
-    refresh_detail_item_model(app, state);
-    app.set_status_text("Edited item rate; save before submitting.".into());
+    row[field] = serde_json::json!(value);
+    let generation = state.invoice_generation.current();
+    state.invoice_item_lookup_pending = true;
+    app.set_invoice_item_lookup_busy(true);
+    app.set_status_text("Calculating invoice totals…".into());
+    crate::runtime::spawn_erp(
+        app.as_weak(),
+        move || khitmee_erp::views::retry_when_busy(|| {
+            client.preview_transaction_item_edit(&draft, index as usize + 1, field)
+        }),
+        move |app, result| PILOT_STATE.with(|slot| {
+            let slot = slot.borrow();
+            let Some(state) = slot.as_ref() else { return };
+            let mut state = state.borrow_mut();
+            if !state.is_current_invoice_load(app.get_current_screen(), generation) {
+                return;
+            }
+            state.invoice_item_lookup_pending = false;
+            app.set_invoice_item_lookup_busy(false);
+            match result {
+                Ok(preview) => {
+                    let Some(preview) = matching_invoice_preview(state.invoice_detail_doc.as_ref(), &original, preview) else {
+                        app.set_status_text("ERPNext returned a preview for a different invoice revision.".into());
+                        return;
+                    };
+                    let name = state.invoice_detail_name.clone();
+                    let editing = state.invoice_detail_editing_index;
+                    let row_ids = |doc: &serde_json::Value| {
+                        doc["items"].as_array().into_iter().flatten()
+                            .map(|row| (row["name"].clone(), row["item_code"].clone()))
+                            .collect::<Vec<_>>()
+                    };
+                    let selection = (row_ids(&original) == row_ids(&preview)).then(|| {
+                        state.invoice_detail_items.iter().map(|item| item.selected).collect::<Vec<_>>()
+                    });
+                    apply_invoice_detail(&app, &mut state, &name, Ok(preview));
+                    if let Some(selection) = selection {
+                        for (item, selected) in state.invoice_detail_items.iter_mut().zip(selection) {
+                            item.selected = selected;
+                        }
+                        state.invoice_detail_editing_index = editing;
+                        app.set_invoice_detail_editing_index(editing);
+                        refresh_detail_item_model(&app, &state);
+                    }
+                    app.set_invoice_detail_item_selected(state.invoice_detail_items.iter().any(|item| item.selected));
+                    state.invoice_detail_dirty = true;
+                    app.set_invoice_detail_dirty(true);
+                    app.set_status_text("Invoice totals updated. Save before submitting.".into());
+                }
+                Err(error) => {
+                    refresh_detail_item_model(&app, &state);
+                    app.set_status_text(khitmee_erp::friendly_message(error.as_ref()).into());
+                }
+            }
+        }),
+    );
 }
 
 fn invoice_item_lookup_request(
