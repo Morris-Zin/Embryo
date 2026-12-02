@@ -142,7 +142,7 @@ mod windows_imp {
         if unsafe { ProcessIdToSessionId(std::process::id(), &mut session) } == 0 {
             return Err(last_error());
         }
-        Ok(format!("{INSTANCE_PIPE_NAME}.{session}"))
+        Ok(format!("{INSTANCE_PIPE_NAME}.{session}.{}", super::super::local_state::profile_id()))
     }
 
     pub fn try_create_first_pipe(pipe_name: &str) -> io::Result<Option<OwnedHandle>> {

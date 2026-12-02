@@ -5,6 +5,8 @@ pub mod workspace;
 pub mod write_path;
 
 use reqwest::blocking::Client;
+use reqwest::cookie::{CookieStore, Jar};
+use reqwest::Url;
 use serde_json::{json, Value};
 use std::error::Error;
 use std::sync::{Arc, RwLock};
@@ -28,6 +30,7 @@ pub type ErpResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 pub struct ErpClient {
     base_url: String,
     client: Client,
+    session_cookies: Option<Arc<Jar>>,
     csrf_token: Arc<RwLock<Option<String>>>,
     sysdefaults_cache: Arc<RwLock<Option<SysDefaults>>>,
 }
@@ -42,22 +45,6 @@ pub struct SaleItem {
 }
 
 impl ErpClient {
-    pub fn from_session_cookie(base_url: &str, sid: &str) -> ErpResult<Self> {
-        let base_url = workspace::normalize_server_url(base_url).map_err(ErpError)?;
-        if sid.is_empty() || sid.bytes().any(|byte| !byte.is_ascii_alphanumeric() && byte != b'-' && byte != b'_') {
-            return Err(Box::new(ErpError("Invalid session cookie".into())));
-        }
-        let origin = reqwest::Url::parse(&base_url)?;
-        let jar = Arc::new(reqwest::cookie::Jar::default());
-        jar.add_cookie_str(&format!("sid={sid}; Path=/"), &origin);
-        Ok(Self {
-            base_url,
-            client: Client::builder().cookie_provider(jar).build()?,
-            csrf_token: Arc::new(RwLock::new(None)),
-            sysdefaults_cache: Arc::new(RwLock::new(None)),
-        })
-    }
-
     pub fn login(base_url: &str, username: &str, password: &str) -> ErpResult<Self> {
         let client = Client::builder().cookie_store(true).build()?;
         let response = client
@@ -93,6 +80,7 @@ impl ErpClient {
         Ok(Self {
             base_url,
             client,
+            session_cookies: None,
             csrf_token: Arc::new(RwLock::new(None)),
             sysdefaults_cache: Arc::new(RwLock::new(None)),
         })
@@ -100,6 +88,43 @@ impl ErpClient {
 
     pub fn base_url(&self) -> &str {
         &self.base_url
+    }
+
+    pub fn session_sid(&self) -> Option<String> {
+        let url = Url::parse(&format!("{}/", self.base_url)).ok()?;
+        let cookies = self.session_cookies.as_ref()?.cookies(&url)?;
+        cookies
+            .to_str()
+            .ok()?
+            .split(';')
+            .find_map(|entry| entry.trim().strip_prefix("sid="))
+            .filter(|sid| !sid.is_empty() && !sid.eq_ignore_ascii_case("Guest"))
+            .map(str::to_owned)
+    }
+
+    /// Attach a previously validated Frappe SID to a normal session cookie jar.
+    pub fn from_session_sid(base_url: &str, sid: &str) -> ErpResult<Self> {
+        let base_url = workspace::normalize_server_url(base_url).map_err(ErpError)?;
+        let url = Url::parse(&format!("{base_url}/"))?;
+        if sid.is_empty()
+            || sid.eq_ignore_ascii_case("Guest")
+            || sid.bytes().any(|byte| {
+                !byte.is_ascii_graphic() || matches!(byte, b';' | b',' | b'"' | b'\\')
+            })
+        {
+            return Err(ErpError("Invalid ERP session cookie".into()).into());
+        }
+        let jar = Arc::new(Jar::default());
+        let secure = if url.scheme() == "https" { "; Secure" } else { "" };
+        jar.add_cookie_str(&format!("sid={sid}; Path=/; HttpOnly{secure}"), &url);
+        let client = Client::builder().cookie_provider(jar.clone()).build()?;
+        Ok(Self {
+            base_url,
+            client,
+            session_cookies: Some(jar),
+            csrf_token: Arc::new(RwLock::new(None)),
+            sysdefaults_cache: Arc::new(RwLock::new(None)),
+        })
     }
 
     pub fn http_client(&self) -> &Client {

@@ -532,69 +532,17 @@ fn handle_forwarded_route(path: Option<String>) {
     LIFECYCLE_CONTEXT.with(|slot| {
         let context = slot.borrow();
         let Some(context) = context.as_ref() else { return };
-        if let Some(splash) = context.splash.as_ref().and_then(slint::Weak::upgrade) {
-            if splash.window().is_visible() {
-                focus(splash.window());
-                return;
-            }
-        }
         let Some(app) = context.app.upgrade() else { return };
-        focus(app.window());
+        let splash = context.splash.as_ref().and_then(slint::Weak::upgrade);
+        let visible_splash = splash.as_ref().filter(|splash| splash.window().is_visible());
+        focus(visible_splash.map_or_else(|| app.window(), |splash| splash.window()));
         let Some(path) = path else { return };
         if path == SETTINGS_ROUTE {
             open_settings(&app, &context.desk);
-            return;
-        }
-        let mut desk = context.desk.borrow_mut();
-        let mut state = context.state.borrow_mut();
-        let mut tables = frappe_core::router::RouteTables::from_routes(
-            &desk.router.history().cloned().collect::<Vec<_>>(),
-        );
-        for item in &desk.workspace.workspace.sidebar_items {
-            tables.insert_workspace(item.name.clone());
-        }
-        for name in &state.frappe_doctypes {
-            tables.insert_doctype(name.clone());
-        }
-        let Some(route) = app_state::route_from_frappe_path(&path, &tables) else {
-            return;
-        };
-        if let Route::Counter(screen) = route {
-            if desk.workspace.client().is_some() {
-                navigate_route(&app, &mut state, &mut desk, Route::Counter(screen));
-            } else {
-                desk.pending_initial_route = Some(Route::Counter(screen));
-            }
-            return;
-        }
-        if desk.workspace.client().is_none() {
-            return;
-        }
-        match route {
-            Route::Home { ref workspace } if workspace.is_empty() => {
-                drop(state);
-                drop(desk);
-                frappe_core::integration::open_desk_home(&app, &context.state, &context.desk);
-            }
-            Route::Print { doctype, name, format } => {
-                let client = desk.workspace.client().cloned();
-                let _ = desk.views.open_print_preview(&doctype, &name, None);
-                let preview = &mut desk.views.print_preview;
-                if !format.is_empty() {
-                    preview.active_print_format = format;
-                }
-                if let Some(client) = client.as_ref() {
-                    let _ = preview.load_from_erp(client);
-                }
-                let format = preview.active_print_format.clone();
-                sync_views_to_ui(&app, &desk);
-                navigate_route(&app, &mut state, &mut desk, Route::Print { doctype, name, format });
-            }
-            route => {
-                if let Some(target) = app_state::navigation_target_for_route(&route) {
-                    dispatch_navigation_target(&app, &mut state, &mut desk, target);
-                }
-            }
+        } else {
+            frappe_core::integration::open_desk_path(
+                &app, &mut context.state.borrow_mut(), &mut context.desk.borrow_mut(), path,
+            );
         }
     });
 }
@@ -622,31 +570,12 @@ fn main() -> Result<(), slint::PlatformError> {
         .filter(|path| *path != SETTINGS_ROUTE)
         .or_else(|| persisted_state.as_ref().map(|state| state.last_route.as_str()));
     let restore_path = requested_path.unwrap_or("/app");
-    let restored_route = if env::var("KHITMEE_INITIAL_SCREEN").is_err() {
-        let mut tables = desktop_state.route_tables();
-        if let Ok(doctypes) = env::var("KHITMEE_FRAPPE_DOCTYPES") {
-            for name in doctypes.split(',').map(str::trim).filter(|name| !name.is_empty()) {
-                tables.insert_doctype(name);
-            }
-        }
-        requested_path
-            .and_then(|path| app_state::route_from_frappe_path(path, &tables))
-            .filter(|route| !matches!(route, Route::Login))
-    } else {
-        None
-    };
-    if let Some(restored_route) = &restored_route {
-        let launch = crate::app_state::legacy_launch_for_route(restored_route);
-        env::set_var("KHITMEE_INITIAL_SCREEN", launch.initial_screen.to_string());
-        if let Some(doctype) = launch.doctype {
-            env::set_var("KHITMEE_FRAPPE_DOCTYPE", doctype);
-        }
-        if let Some(document) = launch.document {
-            env::set_var("KHITMEE_FRAPPE_DOCUMENT", document);
-        }
-        if let Some(report) = launch.report {
-            env::set_var("KHITMEE_REPORT_NAME", report);
-        }
+    let requested_path = requested_path.filter(|_| env::var_os("KHITMEE_INITIAL_SCREEN").is_none());
+    let route_tables = desktop_state.route_tables();
+    if let Some(route) = requested_path.and_then(|path| app_state::route_from_frappe_path(path, &route_tables)) {
+        // Bootstrap only needs the screen. Authentication resolves the original path
+        // against the live Desk registry before requesting any route data.
+        env::set_var("KHITMEE_INITIAL_SCREEN", route.screen_id().to_string());
     }
     let env_auth = crate::app_state::EnvAuthConfig {
         server_url: env::var("KHITMEE_ERP_URL")
@@ -661,20 +590,6 @@ fn main() -> Result<(), slint::PlatformError> {
             .ok()
             .is_some_and(|value| !value.trim().is_empty()),
     };
-    let stored_session = if env_auth.has_complete_credentials() {
-        None
-    } else {
-        crate::app_state::load_stored_session(&crate::app_state::KeyringSessionStore::new())
-            .unwrap_or_else(|error| {
-                eprintln!("khitmee-desktop: {error}");
-                None
-            })
-    };
-    let startup_auth_decision = crate::app_state::decide_startup_auth(
-        &env_auth,
-        stored_session,
-        restore_path,
-    );
     let catalog_rows = env::var("KHITMEE_CATALOG_ROWS")
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
@@ -686,7 +601,6 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let initial_screen = env::var("KHITMEE_INITIAL_SCREEN").ok();
     let preload_counter_data = env_auth.server_url.is_none()
-        && !matches!(startup_auth_decision, crate::app_state::StartupAuthDecision::ValidateStoredSession { .. })
         && should_preload_counter_data(
         initial_screen.as_deref(),
         env::var("KHITMEE_ERP_WAREHOUSE").is_ok(),
@@ -833,68 +747,27 @@ fn main() -> Result<(), slint::PlatformError> {
             ("Receive from transit".to_owned(), "receive".to_owned()),
         ]));
     }
-    let stored_server_url = match &startup_auth_decision {
-        crate::app_state::StartupAuthDecision::ValidateStoredSession { session } => {
-            Some(session.server_url.clone())
-        }
-        crate::app_state::StartupAuthDecision::ShowLogin { server_url, .. }
-            if !server_url.trim().is_empty() =>
-        {
-            Some(server_url.clone())
-        }
-        _ => None,
-    };
-    let default_server_url = env::var("KHITMEE_ERP_URL")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .or(stored_server_url)
-        .unwrap_or_else(|| "http://127.0.0.1:18086".to_owned());
-    let desk = Rc::new(RefCell::new(FullDeskControllers::new(&default_server_url)));
-    match restored_route {
-        Some(Route::Home { workspace }) => {
-            desk.borrow_mut().workspace.workspace.active_workspace = workspace;
-        }
-        Some(Route::Form { name, .. } | Route::Print { name, .. }) => {
-            state.borrow_mut().frappe_current_document = name.clone();
-            desk.borrow_mut().active_document = name;
-        }
-        _ => {}
-    }
-    match &startup_auth_decision {
-        crate::app_state::StartupAuthDecision::ValidateStoredSession { session } => {
-            let mut desk_ref = desk.borrow_mut();
-            desk_ref.workspace.login.server_url = session.server_url.clone();
-            desk_ref.workspace.login.username = session.username.clone();
-        }
-        crate::app_state::StartupAuthDecision::ShowLogin {
-            server_url,
-            username,
-            ..
-        } => {
-            let mut desk_ref = desk.borrow_mut();
-            if !server_url.trim().is_empty() {
-                desk_ref.workspace.login.server_url = server_url.clone();
-            }
-            if !username.trim().is_empty() {
-                desk_ref.workspace.login.username = username.clone();
-            }
-        }
-        crate::app_state::StartupAuthDecision::AutomationLogin => {}
+    let desk = Rc::new(RefCell::new(FullDeskControllers::new(
+        env_auth.server_url.as_deref().unwrap_or_default(),
+    )));
+    {
+        let mut desk = desk.borrow_mut();
+        desk.pending_desk_path = requested_path.map(str::to_owned);
+        desk.saved_route_tables = route_tables;
     }
     let theme = match desktop_state.theme.as_str() {
         "dark" => Some(true),
         "light" => Some(false),
         _ => None,
     };
-    let mut desk_ref = desk.borrow_mut();
-    if let Err(error) = set_theme(&app, &mut desk_ref, theme) {
-        app.set_status_text(format!("Dark mode preference was not saved: {error}").into());
+    if let Some(theme) = theme {
+        desk.borrow_mut().workspace.restore_dark_mode(theme);
     }
-    drop(desk_ref);
+    app.global::<Theme>().set_dark(desk.borrow().workspace.dark_mode());
     PILOT_STATE.with(|slot| *slot.borrow_mut() = Some(state.clone()));
-    let initial_screen = resolve_initial_screen_and_bootstrap(&app, &state, &desk);
+    let (initial_screen, auto_login_pending) = resolve_initial_screen_and_bootstrap(&app, &state, &desk);
     let initial_route = desk.borrow().router.current().clone();
-    if matches!(initial_route, Route::Counter(_)) && desk.borrow().workspace.login.busy {
+    if matches!(initial_route, Route::Counter(_)) && auto_login_pending {
         apply_router_route(&app, &Route::Login, false, false);
     } else {
         apply_router_route(&app, &initial_route, false, false);
@@ -903,10 +776,10 @@ fn main() -> Result<(), slint::PlatformError> {
         load_counter_route(&app, &mut state.borrow_mut(), &desk.borrow(), screen, false);
     }
     bind_full_desk_callbacks(&app, &state, &desk);
-    let startup_splash = match startup_auth_decision {
-        crate::app_state::StartupAuthDecision::ValidateStoredSession { session }
-            if initial_screen == 8 => Some(create_splash(&app, session, restore_path.to_owned())?),
-        _ => None,
+    let startup_splash = if initial_screen == 8 && !env_auth.has_complete_credentials() {
+        Some(create_splash(&app, env_auth, restore_path.to_owned())?)
+    } else {
+        None
     };
     LIFECYCLE_CONTEXT.with(|slot| {
         *slot.borrow_mut() = Some(LifecycleContext {
@@ -921,7 +794,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     // Async login restores its pending route with the authenticated client.
     // Starting these legacy loaders here can block the first window on a second login.
-    let login_pending = desk.borrow().workspace.login.busy;
+    let login_pending = auto_login_pending;
     if !login_pending && matches!(initial_screen, 5 | 7) {
         let mut state_ref = state.borrow_mut();
         let mut desk_ref = desk.borrow_mut();
@@ -2043,8 +1916,9 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
                 let snapshot = app_state::DesktopState {
-                    last_route: last_route
-                        .map(app_state::route_to_frappe_path)
+                    last_route: desk.pending_desk_path.clone()
+                        .filter(|_| matches!(route, Route::Login))
+                        .or_else(|| last_route.map(app_state::route_to_frappe_path))
                         .unwrap_or_else(|| restore_path.clone()),
                     window: crate::app_state::WindowState {
                         width: size.width.max(1024),
@@ -2090,6 +1964,9 @@ fn main() -> Result<(), slint::PlatformError> {
         if show_initial_settings {
             open_settings(&app, &desk);
         }
+    }
+    if auto_login_pending {
+        frappe_core::integration::start_automatic_login(&app, &desk);
     }
     let result = slint::run_event_loop();
     // The workspace callback context retains the controllers in thread-local storage.

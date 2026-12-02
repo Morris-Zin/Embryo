@@ -122,6 +122,24 @@ impl RouteTables {
             .insert(frappe_router_slug(&page), page);
     }
 
+    pub fn extend_from_boot(&mut self, boot: &serde_json::Value) {
+        for name in boot["user"]["can_read"].as_array().into_iter().flatten() {
+            if let Some(name) = name.as_str() {
+                self.insert_doctype(name);
+            }
+        }
+        for page in boot["workspaces"]["pages"].as_array().into_iter().flatten() {
+            if let Some(name) = page["name"].as_str().or_else(|| page["title"].as_str()) {
+                self.insert_workspace(name);
+            }
+        }
+        if let Some(pages) = boot["page_info"].as_object() {
+            for (name, page) in pages {
+                self.insert_page(page["route"].as_str().filter(|route| !route.is_empty()).unwrap_or(name));
+            }
+        }
+    }
+
     pub fn from_routes(routes: &[Route]) -> Self {
         let mut tables = Self::new();
         for route in routes {
@@ -486,7 +504,7 @@ impl Route {
         }
 
         if segments[0] == "print" && segments.len() >= 3 {
-            let doctype = tables.resolve_doctype(&segments[1]);
+            let doctype = tables.resolve_doctype(&segments[1].to_lowercase());
             return Ok(Self::Print {
                 doctype,
                 name: segments[2..].join("/"),
@@ -501,6 +519,7 @@ impl Route {
             let doctype = tables.resolve_doctype(&first_slug);
             let view = segments[2].to_ascii_lowercase();
             return match view.as_str() {
+                "list" => Ok(Self::List { doctype }),
                 "report" => Ok(Self::ListReport { doctype }),
                 "kanban" => Ok(Self::Kanban {
                     doctype,
