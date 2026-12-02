@@ -4,12 +4,18 @@ import sys
 import unittest
 from pathlib import Path
 
+from hypothesis import Phase
+
 TOOLS_DIR = Path(__file__).resolve().parents[2]
 if str(TOOLS_DIR) not in sys.path:
 	sys.path.insert(0, str(TOOLS_DIR))
 
+from verify.kernel.context import LawContext
+from verify.kernel.model import Outcome, Tier
 from verify.kernel.registry import Registry
+from verify.kernel.runner import run_law
 from verify.packs.desktop import register
+from verify.packs.desktop.laws.visual_ssim import visual_ssim
 from verify.packs.desktop.protocol import (
 	CaptureRequest,
 	DeskRoute,
@@ -17,7 +23,12 @@ from verify.packs.desktop.protocol import (
 	format_route,
 	parse_route,
 )
-from verify.packs.desktop.worlds import FakeDesktopPairWorld, LiveDesktopPairWorld
+from verify.packs.desktop.visual import VisualCalibration
+from verify.packs.desktop.worlds import (
+	FakeDesktopPairWorld,
+	FakeVisualRegressionWorld,
+	LiveDesktopPairWorld,
+)
 
 
 class DesktopPackSkeletonTests(unittest.TestCase):
@@ -29,7 +40,7 @@ class DesktopPackSkeletonTests(unittest.TestCase):
 			query_reports=("General Ledger",),
 		)
 
-	def test_register_worlds(self):
+	def test_register_worlds_and_visual_law(self):
 		registry = Registry()
 		register(registry)
 		self.assertIsInstance(registry.world("desktop.fake")(), FakeDesktopPairWorld)
@@ -44,6 +55,10 @@ class DesktopPackSkeletonTests(unittest.TestCase):
 		):
 			with self.subTest(world=name):
 				self.assertTrue(callable(registry.world(name)))
+		spec = registry.get("desktop.visual_ssim")
+		self.assertTrue(spec.needs_bench)
+		self.assertTrue(spec.live)
+		self.assertEqual(spec.world, "desktop.live")
 
 	def test_route_reference_parser_round_trip_examples(self):
 		routes = (
@@ -73,6 +88,35 @@ class DesktopPackSkeletonTests(unittest.TestCase):
 		self.assertTrue(Path(first.native.screenshot_path).exists())
 		self.assertIsNotNone(first.web.memory_bytes)
 		self.assertIsNotNone(first.native.cpu_percent)
+
+
+class DesktopVisualLawTests(unittest.TestCase):
+	def test_visual_law_accepts_deterministic_fake_pair(self):
+		world = FakeDesktopPairWorld()
+		request = CaptureRequest(DeskRoute("list", doctype="Sales Invoice"), 1366, 768, "light")
+		ctx = LawContext(world, lambda strategy: request)
+		visual_ssim(ctx)
+		self.assertTrue(ctx.commit())
+
+	def test_visual_law_rejects_synthetic_structural_regression(self):
+		registry = Registry()
+		register(registry)
+		spec = registry.get("desktop.visual_ssim")
+		result = run_law(
+			spec,
+			FakeVisualRegressionWorld,
+			tier=Tier.PR,
+			max_examples=1,
+			seed=0,
+			phases=(Phase.generate,),
+		)
+		self.assertEqual(result.outcome, Outcome.FAIL)
+		self.assertIsNotNone(result.counterexample)
+
+	def test_committed_calibration_is_strict_and_fails_closed_when_unmeasured(self):
+		calibration = VisualCalibration.load()
+		with self.assertRaisesRegex(RuntimeError, "no measured web-vs-web SSIM calibration"):
+			calibration.threshold("/app", 1366, 768, "light")
 
 
 if __name__ == "__main__":

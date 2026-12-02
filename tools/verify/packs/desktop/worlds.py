@@ -83,7 +83,7 @@ class FakeDesktopPairWorld:
 		breadcrumb = breadcrumb_for(request.route)
 		regression = side == "native" and self.defect == "visual"
 		pixels = _png_pixels_for(
-			f"{route_text}|{request.width}x{request.height}|{request.theme}|{side}",
+			f"{route_text}|{request.width}x{request.height}|{request.theme}",
 			regression=regression,
 		)
 		key = hashlib.sha256(f"{side}|{route_text}|{request.width}|{request.theme}".encode()).hexdigest()[:12]
@@ -128,6 +128,12 @@ class FakeDesktopPairWorld:
 
 	def capture_pair(self, request: CaptureRequest) -> CapturePair:
 		return CapturePair(web=self._capture_side(request, "web"), native=self._capture_side(request, "native"))
+
+	def visual_threshold(self, route: str, width: int, height: int, theme: str) -> float:
+		# Deterministic fake captures are identical unless a defect is injected. The
+		# high threshold is test-only calibration supplied by the fixture world; live
+		# captures never use it and must use the committed web-vs-web noise floor.
+		return 0.995
 
 	def observe_navigation(self) -> NavObservation:
 		if self.defect == "nav_unsupported":

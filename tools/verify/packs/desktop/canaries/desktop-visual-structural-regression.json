@@ -1,0 +1,8 @@
+{
+  "case_id": "desktop-visual-structural-regression",
+  "description": "The native capture has a large structural content-region regression that blurred SSIM must reject.",
+  "law_ids": [
+    "desktop.visual_ssim"
+  ],
+  "world": "desktop.fake.visual_regression"
+}
