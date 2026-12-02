@@ -366,6 +366,7 @@ export component CounterScreen inherits FocusScope {
     // Bump to submit from outside the page (F9 while the shell has focus).
     in property <int> submit-request;
     in property <bool> submit-busy: false;
+    in property <bool> pricing-ready: false;
     in property <bool> print-retry: false;
     // A quantity typed into a line but not yet applied.
     property <string> pending-quantity-code: "";
@@ -951,7 +952,7 @@ export component CounterScreen inherits FocusScope {
             height: Theme.control-height-lg;
             text: "Submit & Print   F9";
             accessible-name: "Submit & Print";
-            enabled: !root.submit-busy && root.voucher-lines.length > 0;
+            enabled: !root.submit-busy && root.pricing-ready && root.voucher-lines.length > 0;
             clicked => { root.submit-voucher(); }
         }
         retry := Button {

@@ -247,6 +247,7 @@ fn reset_counter_draft(app: &AppWindow, state: &mut PilotState) {
         .unwrap_or_default();
     if state.warehouse != default_warehouse || !state.customer.is_empty() {
         state.counter_boot_mode = None;
+        app.set_counter_pricing_ready(false);
         state.catalog = CatalogIndex::rebuild(Vec::new());
         state.by_code.clear();
         state.catalog_size = 0;
@@ -276,6 +277,7 @@ fn clear_counter_session(app: &AppWindow, state: &mut PilotState) {
     state.counter_submit_generation.bump();
     state.pending_counter_prints.clear();
     app.set_counter_submit_busy(false);
+    app.set_counter_pricing_ready(false);
     app.set_counter_print_retry(false);
     state.counter_boot_pending = None;
     state.counter_boot_mode = None;
@@ -297,11 +299,13 @@ fn refresh_context_catalog_async(app: &AppWindow, state: &PilotState, desk: &Ful
     let warehouse = state.warehouse.clone();
     let customer = state.customer.clone();
     let generation = state.catalog_generation.bump();
+    app.set_counter_pricing_ready(false);
+    app.set_shell_busy(true);
     crate::runtime::spawn_erp(
         app.as_weak(),
-        move || load_live_catalog_scoped(
+        move || khitmee_erp::views::retry_when_busy(|| load_live_catalog_scoped(
             &client, &config, &warehouse, (!customer.is_empty()).then_some(customer.as_str()),
-        ),
+        )),
         move |app, result| {
             PILOT_STATE.with(|slot| {
                 let slot = slot.borrow();
@@ -310,13 +314,20 @@ fn refresh_context_catalog_async(app: &AppWindow, state: &PilotState, desk: &Ful
                 if !state.catalog_generation.is_current(generation) {
                     return;
                 }
+                if matches!(app.get_current_screen(), 0 | 1 | 4) {
+                    app.set_shell_busy(false);
+                }
                 match result {
                     Ok(rows) => {
+                        app.set_counter_pricing_ready(true);
                         apply_context_catalog(&mut state, rows);
                         app.set_search_open(false);
                         refresh_voucher(&app, &state);
                     }
-                    Err(error) => app.set_status_text(format!("Catalog refresh failed: {}", khitmee_erp::friendly_message(error.as_ref())).into()),
+                    Err(error) => {
+                        state.counter_boot_mode = None;
+                        app.set_status_text(format!("Catalog refresh failed: {}", khitmee_erp::friendly_message(error.as_ref())).into());
+                    }
                 }
             });
         },
@@ -356,6 +367,7 @@ fn load_counter_route(
                 if state.counter_boot_pending.take().is_some() {
                     state.counter_boot_generation.bump();
                 }
+                app.set_counter_pricing_ready(true);
                 if state.pending_counter_prints.is_empty() {
                     app.set_status_text("Ready. Scan a barcode or press F2 to search.".into());
                 }
@@ -369,6 +381,7 @@ fn load_counter_route(
             let customer = if refresh { state.customer.clone() } else { String::new() };
             let generation = state.counter_boot_generation.bump();
             state.counter_boot_pending = Some(mode);
+            app.set_counter_pricing_ready(false);
             app.set_shell_busy(true);
             app.set_status_text("Loading counter data…".into());
             crate::runtime::spawn_erp(
@@ -393,7 +406,9 @@ fn load_counter_route(
                                 if warehouse_changed {
                                     reset_counter_draft(&app, &mut state);
                                 }
-                                state.counter_boot_mode = data.catalog.is_ok().then_some(mode);
+                                let pricing_ready = data.catalog.is_ok();
+                                state.counter_boot_mode = pricing_ready.then_some(mode);
+                                app.set_counter_pricing_ready(pricing_ready);
                                 apply_counter_boot_data(&app, &mut state, data);
                                 if warehouse_changed {
                                     app.set_status_text("The selected warehouse is unavailable. The draft was cleared.".into());
@@ -451,6 +466,24 @@ fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, invoice_name:
     let invoice_name = invoice_name.to_owned();
     let generation = state.invoice_generation.bump();
     app.set_shell_busy(true);
+    state.invoice_detail_doc = None;
+    state.invoice_detail_fields.clear();
+    state.invoice_detail_items.clear();
+    state.invoice_detail_dirty = false;
+    state.invoice_detail_editing_index = -1;
+    app.set_invoice_detail_name("".into());
+    app.set_invoice_detail_customer_title("".into());
+    app.set_invoice_detail_status("".into());
+    app.set_invoice_detail_dirty(false);
+    app.set_invoice_detail_items(slint_model(Vec::new()));
+    app.set_invoice_detail_fields(slint_model(Vec::new()));
+    app.set_invoice_detail_editing_index(-1);
+    app.set_invoice_detail_item_selected(false);
+    app.set_invoice_detail_show_currency(false);
+    app.set_invoice_detail_error_text("".into());
+    app.set_invoice_detail_validation_text("".into());
+    app.set_invoice_detail_confirm_text("".into());
+
     crate::runtime::spawn_erp(
         app.as_weak(),
         move || {
@@ -1223,6 +1256,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 app.set_status_text("Add at least one item before submitting.".into());
                 return;
             }
+            if !app.get_counter_pricing_ready() {
+                app.set_status_text("Refresh the item catalog before submitting.".into());
+                return;
+            }
             let sales_mode = app.get_current_screen() != 1;
             let (items, client_voucher_id, warehouse, customer, target_warehouse, transfer_mode, outgoing_stock_entry, price_list, payment_mode, print_format) = {
                 let state = state.borrow();
@@ -1397,6 +1434,9 @@ fn main() -> Result<(), slint::PlatformError> {
         move |label, value| {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
+            if state.invoice_detail_doc.is_none() {
+                return;
+            }
             edit_invoice_detail_field(&app, &mut state, label.as_str(), value.as_str());
         }
     });
@@ -1416,6 +1456,9 @@ fn main() -> Result<(), slint::PlatformError> {
         move |index| {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
+            if state.invoice_detail_doc.is_none() {
+                return;
+            }
             open_invoice_detail_item(&app, &mut state, index);
         }
     });
@@ -1426,6 +1469,9 @@ fn main() -> Result<(), slint::PlatformError> {
         move |index, value| {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
+            if state.invoice_detail_doc.is_none() {
+                return;
+            }
             edit_invoice_detail_item_qty(&app, &mut state, index, value.as_str());
         }
     });
@@ -1436,6 +1482,9 @@ fn main() -> Result<(), slint::PlatformError> {
         move |index, value| {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
+            if state.invoice_detail_doc.is_none() {
+                return;
+            }
             edit_invoice_detail_item_rate(&app, &mut state, index, value.as_str());
         }
     });
@@ -1446,6 +1495,9 @@ fn main() -> Result<(), slint::PlatformError> {
         move |index, value| {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
+            if state.invoice_detail_doc.is_none() {
+                return;
+            }
             edit_invoice_detail_item_code(&app, &mut state, index, value.as_str());
         }
     });
@@ -1456,6 +1508,9 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
+            if state.invoice_detail_doc.is_none() {
+                return;
+            }
             add_invoice_detail_item(&app, &mut state);
         }
     });
@@ -1466,6 +1521,9 @@ fn main() -> Result<(), slint::PlatformError> {
         move |index| {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
+            if state.invoice_detail_doc.is_none() {
+                return;
+            }
             select_invoice_detail_item(&app, &mut state, index);
         }
     });
@@ -1476,6 +1534,9 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
+            if state.invoice_detail_doc.is_none() {
+                return;
+            }
             delete_invoice_detail_items(&app, &mut state);
         }
     });
@@ -1486,6 +1547,9 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             let app = app.unwrap();
             let state = state.borrow();
+            if state.invoice_detail_doc.is_none() {
+                return;
+            }
             request_cancel_invoice_detail(&app, &state);
         }
     });
@@ -1504,6 +1568,9 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
+            if state.invoice_detail_doc.is_none() {
+                return;
+            }
             confirm_cancel_invoice_detail(&app, &mut state);
         }
     });
@@ -1514,6 +1581,9 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
+            if state.invoice_detail_doc.is_none() {
+                return;
+            }
             save_invoice_detail(&app, &mut state, false);
         }
     });
@@ -1524,6 +1594,9 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
+            if state.invoice_detail_doc.is_none() {
+                return;
+            }
             save_invoice_detail(&app, &mut state, true);
         }
     });

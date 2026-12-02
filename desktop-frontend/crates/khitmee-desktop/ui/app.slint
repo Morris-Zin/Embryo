@@ -80,6 +80,7 @@ export component AppWindow inherits Window {
     in-out property <int> active-search-index: 0;
     in-out property <string> print-format: "voucher";
     in property <bool> counter-submit-busy: false;
+    in property <bool> counter-pricing-ready: false;
     in property <bool> counter-print-retry: false;
     in property <string> frappe-module-title: "";
     in property <string> frappe-active-workspace: "";
@@ -464,6 +465,7 @@ export component AppWindow inherits Window {
         print-format-selected(value) => { root.print-format-selected(value); }
         submit-request: root.counter-submit-request;
         submit-busy: root.counter-submit-busy || root.shell-busy;
+        pricing-ready: root.counter-pricing-ready;
         print-retry: root.counter-print-retry;
         focus-search-request: root.counter-focus-request;
         search-results: root.search-results;
@@ -500,6 +502,7 @@ export component AppWindow inherits Window {
         outgoing-stock-entry <=> root.counter-outgoing-entry;
         submit-request: root.counter-submit-request;
         submit-busy: root.counter-submit-busy || root.shell-busy;
+        pricing-ready: root.counter-pricing-ready;
         print-retry: root.counter-print-retry;
         print-format <=> root.print-format;
         print-format-selected(value) => { root.print-format-selected(value); }
