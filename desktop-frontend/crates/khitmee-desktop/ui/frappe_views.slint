@@ -905,8 +905,7 @@ export component FrappeKanbanView inherits Rectangle {
             padding-right: Theme.spacing-4;
             spacing: Theme.spacing-2;
             for filter in root.filter-fields: TextInput {
-                min-width: 70px;
-                preferred-width: 140px;
+                width: 140px;
                 placeholder-text: filter.label;
                 accessible-name: filter.label;
                 text: filter.value;
