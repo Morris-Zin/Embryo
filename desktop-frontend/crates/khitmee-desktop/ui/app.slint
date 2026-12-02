@@ -2040,10 +2040,10 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 9: FrappeWorkspaceView {
-        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 244px;
-        y: -4px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 244px;
-        height: parent.height + 4px;
+        x: root.shell-sidebar-collapsed ? 0px : 260px;
+        y: 48px;
+        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px);
+        height: parent.height - 48px;
         clip: true;
         workspace-title: root.workspace-title;
         user-display: root.workspace-user-display;

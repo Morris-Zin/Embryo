@@ -826,6 +826,7 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
                 name: item.name.into(),
                 label: item.label.into(),
                 module: item.module.into(),
+                icon: item.icon.into(),
                 active: item.active,
                 indent: item.indent,
             })
@@ -845,6 +846,7 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
                 count_text: tile.count_text.into(),
                 badge_theme: tile.badge_theme.into(),
                 doc_view: tile.doc_view.into(),
+                icon: tile.icon.into(),
             })
             .collect(),
     ));
@@ -855,9 +857,11 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
                 name: card.name.into(),
                 label: card.label.into(),
                 value_text: card.value_text.into(),
+                full_value_text: card.full_value_text.into(),
                 subtitle: card.subtitle.into(),
                 accent_theme: card.accent_theme.into(),
                 document_type: card.document_type.into(),
+                icon: card.icon.into(),
             })
             .collect(),
     ));
@@ -875,6 +879,7 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
             .into_iter()
             .map(|link| WorkspaceLinkEntry {
                 group_index: link.group_index,
+                row_index: link.row_index,
                 label: link.label.into(),
                 link_to: link.link_to.into(),
                 link_type: link.link_type.into(),
@@ -890,12 +895,21 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
                 label: chart.label.into(),
                 chart_type: chart.chart_type.into(),
                 summary_text: chart.summary_text.into(),
-                bar_1: chart.bars[0],
-                bar_2: chart.bars[1],
-                bar_3: chart.bars[2],
-                bar_4: chart.bars[3],
-                bar_5: chart.bars[4],
-                bar_6: chart.bars[5],
+                legend_text: chart.legend_text.into(),
+                max_text: chart.max_text.into(),
+                mid_text: chart.mid_text.into(),
+                points: slint_model(
+                    chart
+                        .points
+                        .into_iter()
+                        .map(|point| WorkspaceChartPoint {
+                            label: point.label.into(),
+                            value_text: point.value_text.into(),
+                            ratio: point.ratio,
+                            show_label: point.show_label,
+                        })
+                        .collect(),
+                ),
             })
             .collect(),
     ));

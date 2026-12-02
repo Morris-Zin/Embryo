@@ -12,6 +12,7 @@ pub struct WorkspaceSidebarViewModel {
     pub name: String,
     pub label: String,
     pub module: String,
+    pub icon: String,
     pub active: bool,
     pub indent: i32,
 }
@@ -24,6 +25,7 @@ pub struct WorkspaceShortcutViewModel {
     pub count_text: String,
     pub badge_theme: String,
     pub doc_view: String,
+    pub icon: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,9 +33,11 @@ pub struct WorkspaceNumberCardViewModel {
     pub name: String,
     pub label: String,
     pub value_text: String,
+    pub full_value_text: String,
     pub subtitle: String,
     pub accent_theme: String,
     pub document_type: String,
+    pub icon: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,10 +49,19 @@ pub struct WorkspaceLinkCardGroupViewModel {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceLinkEntryViewModel {
     pub group_index: i32,
+    pub row_index: i32,
     pub label: String,
     pub link_to: String,
     pub link_type: String,
     pub description: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorkspaceChartPointViewModel {
+    pub label: String,
+    pub value_text: String,
+    pub ratio: f32,
+    pub show_label: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -57,7 +70,10 @@ pub struct WorkspaceChartCardViewModel {
     pub label: String,
     pub chart_type: String,
     pub summary_text: String,
-    pub bars: [f32; 6],
+    pub legend_text: String,
+    pub max_text: String,
+    pub mid_text: String,
+    pub points: Vec<WorkspaceChartPointViewModel>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -304,7 +320,37 @@ impl WorkspaceController {
     pub fn hydrate_workspace_page(client: &ErpClient, page: &mut WorkspacePage) {
         // Hydrate live number card values and shortcut counts when available.
         for card in &mut page.number_cards {
-            if card.value_text == "â€”" || card.value_text.is_empty() {
+            if let Ok(doc) = client.get_document("Number Card", &card.name) {
+                if card.function.is_empty() {
+                    card.function = doc
+                        .get("function")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                }
+                if card.document_type.is_empty() {
+                    card.document_type = doc
+                        .get("document_type")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                }
+                if card.filters_json.is_empty() {
+                    card.filters_json = doc
+                        .get("filters_json")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                }
+                if card.color.is_empty() {
+                    card.color = doc
+                        .get("color")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                }
+            }
+            if card.value_text == "â€”" || card.value_text.is_empty() || card.value_text == "—" {
                 if let Ok(live) = client.workspace_number_card_value(
                     &card.name,
                     Some(&card.document_type),
@@ -323,6 +369,21 @@ impl WorkspaceController {
                     client.workspace_shortcut_count(&shortcut.link_to, &shortcut.stats_filter)
                 {
                     shortcut.count_text = count.to_string();
+                }
+            }
+        }
+        for chart in &mut page.charts {
+            if let Ok(data) = client.dashboard_chart_get(
+                &chart.chart_name,
+                &chart.chart_type,
+                None,
+                false,
+            ) {
+                if let Some(series) = data.datasets.first() {
+                    chart.series_values = series.values.clone();
+                    chart.series_labels = data.labels.clone();
+                    chart.series_name = series.name.clone();
+                    chart.chart_type = data.chart_type.clone();
                 }
             }
         }
@@ -493,6 +554,7 @@ impl WorkspaceController {
                 name: item.name.clone(),
                 label: item.label.clone(),
                 module: item.module.clone(),
+                icon: workspace_icon_key(&item.icon, &item.label, &item.module),
                 active: item.name == self.workspace.active_workspace,
                 indent: if item.parent_page.is_empty() { 0 } else { 1 },
             })
@@ -510,23 +572,34 @@ impl WorkspaceController {
                         count_text: s.count_text.clone(),
                         badge_theme: normalize_theme_color(&s.color),
                         doc_view: s.doc_view.clone(),
+                        icon: shortcut_icon_key(&s.shortcut_type, &s.doc_view, &s.link_to, &s.label),
                     })
                     .collect();
 
+                let defaults = crate::format::site_sysdefaults();
                 let number_cards = page
                     .number_cards
                     .iter()
-                    .map(|c| WorkspaceNumberCardViewModel {
-                        name: c.name.clone(),
-                        label: c.label.clone(),
-                        value_text: c.value_text.clone(),
-                        subtitle: if c.document_type.is_empty() {
-                            c.function.clone()
-                        } else {
-                            c.document_type.clone()
-                        },
-                        accent_theme: normalize_theme_color(&c.color),
-                        document_type: c.document_type.clone(),
+                    .map(|c| {
+                        let display = format_number_card_value_display(
+                            &c.value_text,
+                            &c.function,
+                            &defaults,
+                        );
+                        WorkspaceNumberCardViewModel {
+                            name: c.name.clone(),
+                            label: c.label.clone(),
+                            value_text: display.compact,
+                            full_value_text: display.full,
+                            subtitle: if c.document_type.is_empty() {
+                                c.function.clone()
+                            } else {
+                                c.document_type.clone()
+                            },
+                            accent_theme: normalize_theme_color(&c.color),
+                            document_type: c.document_type.clone(),
+                            icon: display.icon,
+                        }
                     })
                     .collect();
 
@@ -537,9 +610,10 @@ impl WorkspaceController {
                         title: card.label.clone(),
                         item_count: card.links.len() as i32,
                     });
-                    for link in &card.links {
+                    for (row_idx, link) in card.links.iter().enumerate() {
                         links.push(WorkspaceLinkEntryViewModel {
                             group_index: group_idx as i32,
+                            row_index: row_idx as i32,
                             label: link.label.clone(),
                             link_to: link.link_to.clone(),
                             link_type: link.link_type.clone(),
@@ -555,8 +629,11 @@ impl WorkspaceController {
                         chart_name: c.chart_name.clone(),
                         label: c.label.clone(),
                         chart_type: c.chart_type.clone(),
-                        summary_text: c.summary_text.clone(),
-                        bars: normalize_six_bars(&c.series_values),
+                        summary_text: chart_summary_text(c),
+                        legend_text: if c.series_name.is_empty() { c.label.clone() } else { c.series_name.clone() },
+                        max_text: chart_axis_texts(&c.series_values).0,
+                        mid_text: chart_axis_texts(&c.series_values).1,
+                        points: build_chart_points(&c.series_values, &c.series_labels),
                     })
                     .collect();
 
@@ -581,6 +658,135 @@ impl WorkspaceController {
     }
 }
 
+
+
+pub fn workspace_icon_key(icon: &str, label: &str, module: &str) -> String {
+    let haystack = format!("{} {} {}", icon, label, module).to_ascii_lowercase();
+    let normalized = haystack.replace('_', "-");
+    let has = |needle: &str| normalized.contains(needle);
+    if has("home") || has("dashboard") {
+        "home"
+    } else if has("account") || has("finance") || has("ledger") {
+        "chart-column"
+    } else if has("selling") || has("sales") || has("crm") || has("pos") {
+        "shopping-cart"
+    } else if has("buying") || has("purchase") || has("invoice") || has("billing") {
+        "receipt"
+    } else if has("warehouse") {
+        "warehouse"
+    } else if has("stock") || has("inventory") {
+        "boxes"
+    } else if has("item") || has("product") {
+        "package"
+    } else if has("project") || has("task") {
+        "clipboard-list"
+    } else if has("hr") || has("human-resource") || has("payroll") || has("employee") || has("user") {
+        "users"
+    } else if has("quality") || has("check") {
+        "check"
+    } else if has("calendar") {
+        "calendar"
+    } else if has("setup") || has("setting") || has("tool") || has("customize") {
+        "settings"
+    } else if has("support") || has("help") || has("issue") {
+        "info"
+    } else if has("report") || has("analytics") {
+        "bar-chart"
+    } else if has("manufacturing") || has("production") || has("asset") {
+        "boxes"
+    } else {
+        "file-text"
+    }
+    .to_owned()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NumberCardValueDisplay {
+    pub compact: String,
+    pub full: String,
+    pub icon: String,
+}
+
+pub fn format_number_card_value_display(
+    raw: &str,
+    function: &str,
+    defaults: &khitmee_erp::sysdefaults::SysDefaults,
+) -> NumberCardValueDisplay {
+    let trimmed = raw.trim();
+    let Some(value) = parse_number_card_numeric(trimmed) else {
+        let fallback = if trimmed.is_empty() { "—" } else { trimmed };
+        return NumberCardValueDisplay {
+            compact: fallback.to_owned(),
+            full: fallback.to_owned(),
+            icon: "chart-column".to_owned(),
+        };
+    };
+
+    let function_key = function.trim().to_ascii_lowercase();
+    let is_count = function_key.is_empty() || function_key.contains("count");
+    let is_currency_like = !is_count
+        && matches!(function_key.as_str(), "sum" | "average" | "avg" | "min" | "max");
+    let precision = if (value.fract()).abs() < f64::EPSILON {
+        0
+    } else if is_currency_like {
+        defaults.currency_precision
+    } else {
+        defaults.float_precision
+    };
+    let full = if is_currency_like {
+        crate::format::format_currency(value, None, defaults)
+    } else {
+        crate::format::format_number(value, precision, defaults)
+    };
+    let compact = if is_currency_like {
+        if value.abs() >= 1_000.0 {
+            format!(
+                "{} {}",
+                crate::format::format_compact(value),
+                defaults.default_currency
+            )
+        } else {
+            full.clone()
+        }
+    } else if value.abs() >= 1_000.0 {
+        crate::format::format_compact(value)
+    } else {
+        full.clone()
+    };
+    NumberCardValueDisplay {
+        compact,
+        full,
+        icon: if is_count {
+            "clipboard-list".to_owned()
+        } else {
+            "chart-column".to_owned()
+        },
+    }
+}
+
+fn parse_number_card_numeric(raw: &str) -> Option<f64> {
+    if raw.is_empty() || raw == "—" || raw == "â€”" {
+        return None;
+    }
+    let mut cleaned = String::with_capacity(raw.len());
+    let mut seen_digit = false;
+    for ch in raw.chars() {
+        match ch {
+            '0'..='9' => {
+                seen_digit = true;
+                cleaned.push(ch);
+            }
+            '.' | '-' | '+' => cleaned.push(ch),
+            ',' | ' ' | '\u{00a0}' => {}
+            _ => {}
+        }
+    }
+    if !seen_digit {
+        return None;
+    }
+    cleaned.parse::<f64>().ok().filter(|value| value.is_finite())
+}
+
 fn normalize_theme_color(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         "green" | "emerald" | "teal" => "green".to_owned(),
@@ -591,20 +797,72 @@ fn normalize_theme_color(raw: &str) -> String {
     }
 }
 
-fn normalize_six_bars(values: &[f64]) -> [f32; 6] {
-    if values.is_empty() {
-        return [0.35, 0.55, 0.45, 0.72, 0.62, 0.85];
+fn shortcut_icon_key(shortcut_type: &str, doc_view: &str, link_to: &str, label: &str) -> String {
+    let kind = shortcut_type.trim().to_ascii_lowercase();
+    if kind == "report" {
+        "bar-chart".to_owned()
+    } else if kind == "page" {
+        "file-text".to_owned()
+    } else if doc_view.trim().eq_ignore_ascii_case("tree") {
+        "boxes".to_owned()
+    } else {
+        workspace_icon_key("", label, link_to)
     }
-    let max_val = values
+}
+
+fn build_chart_points(values: &[f64], labels: &[String]) -> Vec<WorkspaceChartPointViewModel> {
+    let count = values.len().min(10);
+    if count == 0 {
+        return Vec::new();
+    }
+    let start = values.len() - count;
+    let max_value = values[start..]
         .iter()
         .copied()
         .map(f64::abs)
-        .fold(0.0_f64, f64::max)
-        .max(1.0);
-    let mut bars = [0.12_f32; 6];
-    let take_start = values.len().saturating_sub(6);
-    for (slot, val) in values[take_start..].iter().enumerate() {
-        bars[slot] = ((val.abs() / max_val) as f32).clamp(0.08, 1.0);
+        .fold(0.0_f64, f64::max);
+    let mid_index = count / 2;
+    (0..count)
+        .map(|index| {
+            let value = values[start + index];
+            WorkspaceChartPointViewModel {
+                label: labels
+                    .get(start + index)
+                    .cloned()
+                    .filter(|label| !label.trim().is_empty())
+                    .unwrap_or_else(|| format!("#{}", index + 1)),
+                value_text: crate::format::format_compact(value),
+                ratio: if max_value > 0.0 {
+                    (value.abs() / max_value) as f32
+                } else {
+                    0.0
+                },
+                show_label: index == 0 || index == mid_index || index + 1 == count,
+            }
+        })
+        .collect()
+}
+
+fn chart_axis_texts(values: &[f64]) -> (String, String) {
+    let max_value = values
+        .iter()
+        .copied()
+        .map(f64::abs)
+        .fold(0.0_f64, f64::max);
+    (
+        crate::format::format_compact(max_value),
+        crate::format::format_compact(max_value / 2.0),
+    )
+}
+
+fn chart_summary_text(chart: &khitmee_erp::workspace::WorkspaceChart) -> String {
+    if chart.series_values.is_empty() {
+        return "No chart data".to_owned();
     }
-    bars
+    let total: f64 = chart.series_values.iter().sum();
+    format!(
+        "Total {} across {} points",
+        crate::format::format_compact(total),
+        chart.series_values.len()
+    )
 }

@@ -2,9 +2,10 @@ pub mod controller;
 pub mod state;
 
 pub use controller::{
-    AwesomebarItemViewModel, WorkspaceChartCardViewModel, WorkspaceController,
-    WorkspaceLinkCardGroupViewModel, WorkspaceLinkEntryViewModel, WorkspaceNumberCardViewModel,
-    WorkspaceShortcutViewModel, WorkspaceSidebarViewModel, WorkspaceViewSnapshot,
+    format_number_card_value_display, workspace_icon_key, AwesomebarItemViewModel, NumberCardValueDisplay,
+    WorkspaceChartCardViewModel, WorkspaceController, WorkspaceLinkCardGroupViewModel,
+    WorkspaceLinkEntryViewModel, WorkspaceNumberCardViewModel, WorkspaceShortcutViewModel,
+    WorkspaceSidebarViewModel, WorkspaceViewSnapshot,
 };
 pub use state::{
     awesomebar_result_to_target, default_config_path, load_remembered_server,
@@ -134,7 +135,7 @@ mod tests {
                 },
                 "charts": {
                     "items": [
-                        { "chart_name": "Revenue", "label": "Revenue", "type": "Bar", "values": [20.0, 50.0, 100.0] }
+                        { "chart_name": "Revenue", "label": "Revenue", "type": "Bar", "values": [20.0, 50.0, 100.0], "labels": ["Jan", "Feb", "Mar"], "series_name": "Revenue" }
                     ]
                 }
             }),
@@ -150,11 +151,17 @@ mod tests {
         assert_eq!(snap.sidebar_items[1].indent, 1);
         assert_eq!(snap.shortcuts.len(), 2);
         assert_eq!(snap.shortcuts[0].badge_theme, "green");
-        assert_eq!(snap.number_cards[0].value_text, "9,876");
+        assert_eq!(snap.number_cards[0].value_text, "9.9K");
+        assert_eq!(snap.number_cards[0].full_value_text, "9,876");
+        assert_eq!(snap.number_cards[0].icon, "clipboard-list");
         assert_eq!(snap.link_groups.len(), 1);
         assert_eq!(snap.links.len(), 1);
         assert_eq!(snap.charts.len(), 1);
-        assert!((snap.charts[0].bars[2] - 1.0).abs() < 0.001);
+        assert_eq!(snap.charts[0].points.len(), 3);
+        assert!((snap.charts[0].points[2].ratio - 1.0).abs() < 0.001);
+        assert_eq!(snap.charts[0].max_text, "100");
+        assert_eq!(snap.charts[0].points[0].label, "Jan");
+        assert_eq!(snap.charts[0].legend_text, "Revenue");
 
         assert_eq!(
             controller.handle_shortcut_click("DocType", "Account", "Tree"),
@@ -175,6 +182,47 @@ mod tests {
                 view: None
             }
         );
+    }
+
+    #[test]
+    fn workspace_icons_map_frappe_workspace_names_to_bundled_keys() {
+        assert_eq!(workspace_icon_key("home", "Home", ""), "home");
+        assert_eq!(workspace_icon_key("accounting", "Accounting", "Accounts"), "chart-column");
+        assert_eq!(workspace_icon_key("selling", "Selling", "Selling"), "shopping-cart");
+        assert_eq!(workspace_icon_key("stock", "Stock", "Stock"), "boxes");
+        assert_eq!(workspace_icon_key("", "Unknown Workspace", ""), "file-text");
+    }
+
+    #[test]
+    fn number_card_values_are_compact_with_grouped_full_values() {
+        let defaults = khitmee_erp::sysdefaults::SysDefaults::default();
+
+        let count = format_number_card_value_display("14,828", "Count", &defaults);
+        assert_eq!(count.compact, "14.8K");
+        assert_eq!(count.full, "14,828");
+        assert_eq!(count.icon, "clipboard-list");
+
+        let small_count = format_number_card_value_display("987", "Count", &defaults);
+        assert_eq!(small_count.compact, "987");
+        assert_eq!(small_count.full, "987");
+    }
+
+    #[test]
+    fn currency_number_cards_use_compact_currency_and_full_currency_tooltip() {
+        let defaults = khitmee_erp::sysdefaults::SysDefaults::default();
+
+        let sum = format_number_card_value_display("35567862.52", "Sum", &defaults);
+        assert_eq!(sum.compact, "35.6M MMK");
+        assert_eq!(sum.full, "MMK 35,567,862.52");
+        assert_eq!(sum.icon, "chart-column");
+    }
+
+    #[test]
+    fn nonnumeric_number_card_values_survive_without_fabricating_zero() {
+        let defaults = khitmee_erp::sysdefaults::SysDefaults::default();
+        let display = format_number_card_value_display("No data", "Sum", &defaults);
+        assert_eq!(display.compact, "No data");
+        assert_eq!(display.full, "No data");
     }
 
     #[test]

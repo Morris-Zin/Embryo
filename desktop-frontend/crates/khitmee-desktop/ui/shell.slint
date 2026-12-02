@@ -2,9 +2,8 @@
 // with history navigation, breadcrumb, awesomebar/reload actions, and a
 // content slot. Chrome is token-driven and intentionally minimal; embedded
 // screens suppress their own dock/sidebar when hosted inside it.
-import { Design, Theme } from "theme.slint";
-import { FrappeTokens } from "frappe.slint";
-import { WorkspaceSidebarEntry } from "frappe_workspace.slint";
+import { Theme } from "theme.slint";
+import { WorkspaceSidebarEntry, WorkspaceIcon } from "frappe_workspace.slint";
 
 component ShellBarButton inherits Rectangle {
     in property <string> label;
@@ -14,7 +13,7 @@ component ShellBarButton inherits Rectangle {
     width: 30px;
     height: 30px;
     border-radius: 8px;
-    background: touch.has-hover && root.enabled ? Design.surface-hover : transparent;
+    background: touch.has-hover && root.enabled ? Theme.surface-hover : transparent;
     opacity: root.enabled ? 1.0 : 0.38;
     accessible-role: button;
     accessible-label: root.accessible-name != "" ? root.accessible-name : root.label;
@@ -27,9 +26,9 @@ component ShellBarButton inherits Rectangle {
         width: parent.width;
         height: parent.height;
         text: root.label;
-        color: Design.text-secondary;
-        font-family: Design.font-family;
-        font-size: 15px;
+        color: Theme.text-muted;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-16;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -54,6 +53,7 @@ export component AppShell inherits Rectangle {
     callback toggle-dark-mode();
 
     property <bool> user-menu-open: false;
+    property <int> sidebar-key-index: 0;
 
     out property <length> sidebar-width: root.sidebar-collapsed ? 0px : 260px;
     out property <length> content-x: root.sidebar-width;
@@ -66,16 +66,16 @@ export component AppShell inherits Rectangle {
         y: 0px;
         width: 260px;
         height: root.height;
-        background: FrappeTokens.muted-bg;
-        Rectangle { x: 259px; y: 0px; width: 1px; height: parent.height; background: FrappeTokens.border; }
+        background: Theme.surface-muted;
+        Rectangle { x: 259px; y: 0px; width: 1px; height: parent.height; background: Theme.border; }
 
-        Rectangle { x: 16px; y: 12px; width: 24px; height: 24px; border-radius: 6px; background: FrappeTokens.brand; }
+        Rectangle { x: 16px; y: 12px; width: 24px; height: 24px; border-radius: 6px; background: Theme.primary; }
         Text {
             x: 16px; y: 12px; width: 24px; height: 24px;
             text: "E";
-            color: FrappeTokens.surface;
-            font-family: Design.font-family;
-            font-size: 13px;
+            color: Theme.surface;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size-13;
             font-weight: 700;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -83,44 +83,82 @@ export component AppShell inherits Rectangle {
         Text {
             x: 48px; y: 12px; width: 180px; height: 24px;
             text: "Khitmee ERPNext";
-            color: FrappeTokens.text-strong;
-            font-family: Design.font-family;
-            font-size: 13px;
+            color: Theme.text;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size-13;
             font-weight: 600;
             vertical-alignment: center;
             overflow: elide;
         }
 
-        Flickable {
+        sidebar-key-scope := FocusScope {
             x: 0px;
             y: 48px;
             width: 260px;
             height: parent.height - 48px - 76px;
-            content-height: max(self.height, root.sidebar-items.length * 30px + 8px);
-            interactive: true;
-            for item[index] in root.sidebar-items: Rectangle {
-                x: 8px;
-                y: 4px + index * 30px;
-                width: 244px;
-                height: 28px;
-                border-radius: 6px;
-                background: item.active ? FrappeTokens.surface : transparent;
-                border-width: item.active ? 1px : 0px;
-                border-color: FrappeTokens.border;
-                accessible-role: button;
-                accessible-label: item.label;
-                TouchArea { clicked => { root.sidebar-selected(index); } }
-                Text {
-                    x: 12px + item.indent * 14px;
-                    width: parent.width - 20px - item.indent * 14px;
+
+            key-pressed(event) => {
+                if (event.text == Key.UpArrow && root.sidebar-items.length > 0) {
+                    root.sidebar-key-index = max(0, root.sidebar-key-index - 1);
+                    accept
+                } else if (event.text == Key.DownArrow && root.sidebar-items.length > 0) {
+                    root.sidebar-key-index = min(root.sidebar-items.length - 1, root.sidebar-key-index + 1);
+                    accept
+                } else if ((event.text == Key.Return || event.text == " ") && root.sidebar-items.length > 0) {
+                    root.sidebar-selected(root.sidebar-key-index);
+                    accept
+                } else {
+                    reject
+                }
+            }
+
+            Flickable {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                content-height: max(self.height, root.sidebar-items.length * 30px + 8px);
+                interactive: true;
+                for item[index] in root.sidebar-items: Rectangle {
+                    x: 8px;
+                    y: 4px + index * 30px;
+                    width: 244px;
                     height: 28px;
-                    text: item.label;
-                    color: item.active ? FrappeTokens.text-strong : FrappeTokens.text;
-                    font-family: Design.font-family;
-                    font-size: 13px;
-                    font-weight: item.active ? 560 : 420;
-                    vertical-alignment: center;
-                    overflow: elide;
+                    border-radius: 6px;
+                    background: item.active ? Theme.surface : (row-touch.has-hover ? Theme.surface-hover : transparent);
+                    border-width: item.active || (sidebar-key-scope.has-focus && index == root.sidebar-key-index) ? 1px : 0px;
+                    border-color: sidebar-key-scope.has-focus && index == root.sidebar-key-index ? Theme.focus-ring : Theme.border;
+                    accessible-role: button;
+                    accessible-label: item.label;
+                    accessible-item-selected: item.active;
+                    row-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.sidebar-key-index = index;
+                            sidebar-key-scope.focus();
+                            root.sidebar-selected(index);
+                        }
+                    }
+                    WorkspaceIcon {
+                        x: 12px + item.indent * 14px;
+                        y: 6px;
+                        width: 16px;
+                        height: 16px;
+                        icon: item.icon;
+                        foreground: item.active ? Theme.primary : Theme.text-muted;
+                    }
+                    Text {
+                        x: 36px + item.indent * 14px;
+                        width: parent.width - 44px - item.indent * 14px;
+                        height: 28px;
+                        text: item.label;
+                        color: item.active ? Theme.text : Theme.text-muted;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-size-13;
+                        font-weight: item.active ? 560 : 420;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
                 }
             }
         }
@@ -130,15 +168,15 @@ export component AppShell inherits Rectangle {
             y: parent.height - 76px;
             width: 260px;
             height: 76px;
-            background: FrappeTokens.muted-bg;
-            Rectangle { x: 0px; y: 0px; width: 260px; height: 1px; background: FrappeTokens.border; }
-            Rectangle { x: 12px; y: 14px; width: 30px; height: 30px; border-radius: 15px; background: FrappeTokens.avatar-bg; }
+            background: Theme.surface-muted;
+            Rectangle { x: 0px; y: 0px; width: 260px; height: 1px; background: Theme.border; }
+            Rectangle { x: 12px; y: 14px; width: 30px; height: 30px; border-radius: 15px; background: Theme.success-soft; }
             Text {
                 x: 12px; y: 14px; width: 30px; height: 30px;
                 text: root.user-initial;
-                color: FrappeTokens.text-strong;
-                font-family: Design.font-family;
-                font-size: 13px;
+                color: Theme.text;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-13;
                 font-weight: 600;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -146,9 +184,9 @@ export component AppShell inherits Rectangle {
             Text {
                 x: 50px; y: 12px; width: 148px; height: 18px;
                 text: root.user-name;
-                color: FrappeTokens.text-strong;
-                font-family: Design.font-family;
-                font-size: 12px;
+                color: Theme.text;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-12;
                 font-weight: 560;
                 vertical-alignment: center;
                 overflow: elide;
@@ -156,9 +194,9 @@ export component AppShell inherits Rectangle {
             Text {
                 x: 50px; y: 30px; width: 148px; height: 16px;
                 text: root.server-url;
-                color: FrappeTokens.placeholder;
-                font-family: Design.font-family;
-                font-size: 11px;
+                color: Theme.text-subtle;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-11;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -173,9 +211,9 @@ export component AppShell inherits Rectangle {
             Text {
                 x: 210px; y: 16px; width: 30px; height: 30px;
                 text: root.user-menu-open ? "▴" : "▾";
-                color: Design.text-secondary;
-                font-family: Design.font-family;
-                font-size: 13px;
+                color: Theme.text-muted;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-13;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
@@ -188,13 +226,13 @@ export component AppShell inherits Rectangle {
             height: 94px;
             border-radius: 8px;
             border-width: 1px;
-            border-color: FrappeTokens.border;
-            background: FrappeTokens.surface;
+            border-color: Theme.border;
+            background: Theme.surface;
 
             Rectangle {
                 x: 0px; y: 0px; width: parent.width; height: 46px;
                 border-radius: 8px;
-                background: dark-mode-touch.has-hover ? Design.surface-hover : transparent;
+                background: dark-mode-touch.has-hover ? Theme.surface-hover : transparent;
                 accessible-role: button;
                 accessible-label: "Toggle dark mode";
                 dark-mode-touch := TouchArea {
@@ -206,27 +244,27 @@ export component AppShell inherits Rectangle {
                 Text {
                     x: 14px; y: 0px; width: 168px; height: 46px;
                     text: "Dark mode";
-                    color: FrappeTokens.text;
-                    font-family: Design.font-family;
-                    font-size: 13px;
+                    color: Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-13;
                     vertical-alignment: center;
                 }
                 Text {
                     x: 200px; y: 0px; width: 30px; height: 46px;
                     text: Theme.dark ? "✓" : "";
                     color: Theme.primary;
-                    font-family: Design.font-family;
-                    font-size: 13px;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-13;
                     font-weight: 600;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
             }
-            Rectangle { x: 8px; y: 46px; width: parent.width - 16px; height: 1px; background: FrappeTokens.border; }
+            Rectangle { x: 8px; y: 46px; width: parent.width - 16px; height: 1px; background: Theme.border; }
             Rectangle {
                 x: 0px; y: 47px; width: parent.width; height: 46px;
                 border-radius: 8px;
-                background: menu-logout-touch.has-hover ? Design.surface-hover : transparent;
+                background: menu-logout-touch.has-hover ? Theme.surface-hover : transparent;
                 accessible-role: button;
                 accessible-label: "Log out";
                 menu-logout-touch := TouchArea {
@@ -238,9 +276,9 @@ export component AppShell inherits Rectangle {
                 Text {
                     x: 14px; y: 0px; width: 200px; height: 46px;
                     text: "Log out";
-                    color: FrappeTokens.text;
-                    font-family: Design.font-family;
-                    font-size: 13px;
+                    color: Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-13;
                     vertical-alignment: center;
                 }
             }
@@ -252,8 +290,8 @@ export component AppShell inherits Rectangle {
         y: 0px;
         width: root.width - root.sidebar-width;
         height: 48px;
-        background: FrappeTokens.surface;
-        Rectangle { x: 0px; y: 47px; width: parent.width; height: 1px; background: FrappeTokens.border; }
+        background: Theme.surface;
+        Rectangle { x: 0px; y: 47px; width: parent.width; height: 1px; background: Theme.border; }
 
         ShellBarButton {
             x: 8px; y: 9px;
@@ -275,9 +313,9 @@ export component AppShell inherits Rectangle {
             width: max(120px, parent.width - 80px - 260px);
             height: 48px;
             text: root.breadcrumb;
-            color: FrappeTokens.text-strong;
-            font-family: Design.font-family;
-            font-size: 14px;
+            color: Theme.text;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size-14;
             font-weight: 500;
             vertical-alignment: center;
             overflow: elide;
@@ -289,8 +327,8 @@ export component AppShell inherits Rectangle {
             height: 30px;
             border-radius: 8px;
             border-width: 1px;
-            border-color: FrappeTokens.border;
-            background: awesome-touch.has-hover ? Design.surface-hover : FrappeTokens.surface;
+            border-color: Theme.border;
+            background: awesome-touch.has-hover ? Theme.surface-hover : Theme.surface;
             accessible-role: button;
             accessible-label: "Search or jump to";
             awesome-touch := TouchArea { clicked => { root.open-awesomebar(); } }
@@ -299,9 +337,9 @@ export component AppShell inherits Rectangle {
                 width: parent.width - 20px;
                 height: parent.height;
                 text: "Search or jump to…  Ctrl+K";
-                color: FrappeTokens.placeholder;
-                font-family: Design.font-family;
-                font-size: 11.5px;
+                color: Theme.text-subtle;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-12;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -320,7 +358,7 @@ export component AppShell inherits Rectangle {
             height: 18px;
             border-radius: 9px;
             border-width: 2px;
-            border-color: Design.accent;
+            border-color: Theme.success;
             opacity: 0.9;
         }
     }

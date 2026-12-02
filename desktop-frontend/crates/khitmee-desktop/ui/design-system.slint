@@ -323,6 +323,7 @@ component DSLineInput inherits Rectangle {
     in property <string> accessible-name: "";
     in property <bool> enabled: true;
     in property <bool> read-only: false;
+    in property <bool> password: false;
     out property <bool> has-focus: input.has-focus;
     callback edited(string);
     callback accepted(string);
@@ -346,6 +347,7 @@ component DSLineInput inherits Rectangle {
         height: parent.height;
         enabled: root.enabled;
         read-only: root.read-only;
+        input-type: root.password ? InputType.password : InputType.text;
         color: root.enabled ? Theme.text : Theme.text-subtle;
         selection-foreground-color: Theme.on-primary;
         selection-background-color: Theme.primary;
