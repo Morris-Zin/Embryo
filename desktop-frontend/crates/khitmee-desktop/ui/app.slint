@@ -80,13 +80,13 @@ component SearchResultRow inherits Rectangle {
         border-radius: 10px;
         background: active || touch.has-hover ? Design.accent-soft : transparent;
         accessible-role: button;
-        accessible-label: item.item-code + " " + item.item-name + " Stock " + item.quantity-text + " " + (show-rates ? item.rate-text : "—");
+        accessible-label: item.item-code + " " + item.item-name + " Stock " + item.quantity-text + " " + (show-rates ? item.rate-text : "â€”");
         accessible-enabled: true;
 
         Rectangle {
             x: 0px; y: 0px; width: 100%; height: 100%;
             accessible-role: list-item;
-            accessible-label: item.item-code + " " + item.item-name + " Stock " + item.quantity-text + " " + (show-rates ? item.rate-text : "—");
+            accessible-label: item.item-code + " " + item.item-name + " Stock " + item.quantity-text + " " + (show-rates ? item.rate-text : "â€”");
             accessible-enabled: true;
             accessible-item-selected: root.active;
         }
@@ -125,7 +125,7 @@ component SearchResultRow inherits Rectangle {
         x: root.width - 132px;
         y: 30px;
         width: 120px;
-        text: show-rates ? item.rate-text : "—";
+        text: show-rates ? item.rate-text : "â€”";
         color: Design.accent-strong;
         font-size: 13px;
         font-weight: 800;
@@ -149,7 +149,7 @@ component VoucherLineRow inherits Rectangle {
         x: root.qty-x; y: 8.328125px; width: 40px; height: 40px;
         border-radius: 10px; border-color: Design.line; border-width: 1px; background: Design.panel;
         accessible-role: button; accessible-label: "Decrease quantity"; accessible-enabled: true;
-        Text { text: "−"; color: Design.text; font-size: 18px; horizontal-alignment: center; vertical-alignment: center; }
+        Text { text: "âˆ’"; color: Design.text; font-size: 18px; horizontal-alignment: center; vertical-alignment: center; }
         TouchArea { clicked => { root.decrease(line.item-code); } }
     }
     LineEdit {
@@ -180,7 +180,7 @@ component VoucherLineRow inherits Rectangle {
         x: root.width - 101.953125px; y: 8.328125px; width: 40px; height: 40px;
         border-radius: 10px; border-color: Design.line; border-width: 1px; background: Design.panel;
         accessible-role: button; accessible-label: "Remove line"; accessible-enabled: true;
-        Text { text: "×"; color: Design.danger; font-size: 18px; horizontal-alignment: center; vertical-alignment: center; }
+        Text { text: "Ã—"; color: Design.danger; font-size: 18px; horizontal-alignment: center; vertical-alignment: center; }
         TouchArea { clicked => { root.remove(line.item-code); } }
     }
 }
@@ -310,7 +310,7 @@ component CounterScreen inherits FocusScope {
             visible: root.sales-mode;
             x: 16px; y: 148.78125px; width: root.field-width; height: 48px;
             input-type: search;
-            placeholder-text: "Filter customers…";
+            placeholder-text: "Filter customersâ€¦";
             accessible-label: "Customer Choose customer Load more customers";
             font-size: 17.28px;
         }
@@ -379,7 +379,7 @@ component CounterScreen inherits FocusScope {
         item-search := LineEdit {
             x: 16.4375px; y: 95.171875px; width: root.content-width - 32.453125px; height: 48px;
             input-type: search;
-            placeholder-text: "Scan barcode or type item name…";
+            placeholder-text: "Scan barcode or type item nameâ€¦";
             accessible-label: "Barcode / item search F2";
             accessible-expanded: root.search-open;
             font-size: 17px;
@@ -1199,7 +1199,7 @@ component InvoiceDetailScreen inherits Rectangle {
         x: root.content-x + 14px; y: 10px; width: 32px; height: 32px;
         border-radius: 8px; accessible-role: button; accessible-label: "Back to Sales Invoice list"; accessible-enabled: true;
         touch := TouchArea { clicked => { root.back-to-list(); } }
-        Text { width: parent.width; height: parent.height; text: "‹"; color: Design.text; font-size: 20px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+        Text { width: parent.width; height: parent.height; text: "â€¹"; color: Design.text; font-size: 20px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
     }
     Text { x: root.content-x + 58px; y: 10px; width: 170px; height: 28px; text: root.detail-title; color: Design.text; font-size: 16px; font-weight: 700; vertical-alignment: center; accessible-label: root.detail-title; }
     Text { x: root.content-x + 58px; y: 39px; width: 280px; height: 24px; text: root.detail-customer-title; color: Design.text; font-size: 15px; font-weight: 650; vertical-alignment: center; accessible-label: root.detail-customer-title; }
@@ -1267,7 +1267,7 @@ component InvoiceDetailScreen inherits Rectangle {
             edited(label, value) => { root.detail-field-edited(label, value); }
         }
 
-        Text { x: 20px; y: 240px; width: 240px; height: 24px; text: "Currency and Price List  ›"; visible: root.detail-show-currency; color: Design.text; font-size: 13px; font-weight: 650; vertical-alignment: center; accessible-label: "Currency and Price List"; }
+        Text { x: 20px; y: 240px; width: 240px; height: 24px; text: "Currency and Price List  â€º"; visible: root.detail-show-currency; color: Design.text; font-size: 13px; font-weight: 650; vertical-alignment: center; accessible-label: "Currency and Price List"; }
         Text { x: 20px; y: root.items-top; width: 180px; height: 24px; text: "Items"; color: Design.text; font-size: 13px; font-weight: 700; vertical-alignment: center; accessible-label: "Items"; }
         Rectangle { x: 20px; y: root.grid-header-top; width: root.content-width - 40px; height: 34px; background: Design.surface-subtle; border-color: Design.line-soft; border-width: 1px; }
         Text { x: 28px; y: root.grid-header-top; width: 34px; height: 34px; text: "No."; color: Design.muted; font-size: 11px; font-weight: 700; vertical-alignment: center; }
@@ -1288,7 +1288,7 @@ component InvoiceDetailScreen inherits Rectangle {
                 background: item.selected ? Design.accent : Design.panel; border-color: item.selected ? Design.accent : Design.line; border-width: 1px; border-radius: 3px;
                 accessible-role: button; accessible-label: "Select row \{item.index-text}"; accessible-enabled: item.editable;
                 TouchArea { enabled: item.editable; clicked => { root.detail-item-select(index); } }
-                if item.selected: Text { width: parent.width; height: parent.height; text: "✓"; color: Design.panel; font-size: 10px; horizontal-alignment: center; vertical-alignment: center; }
+                if item.selected: Text { width: parent.width; height: parent.height; text: "âœ“"; color: Design.panel; font-size: 10px; horizontal-alignment: center; vertical-alignment: center; }
             }
             if root.detail-editing-index != index: Rectangle {
                 width: parent.width; height: parent.height;
@@ -1324,7 +1324,7 @@ component InvoiceDetailScreen inherits Rectangle {
             BrowserButton { x: 328px; y: 0px; width: 78px; height: 30px; text: "Upload"; visible: root.detail-item-selected; enabled: false; }
         }
 
-        Text { x: 20px; y: root.taxes-top; width: 240px; height: 26px; text: "Taxes and Charges  ›"; visible: root.detail-status == "Draft"; color: Design.text; font-size: 13px; font-weight: 700; vertical-alignment: center; accessible-label: "Taxes and Charges"; }
+        Text { x: 20px; y: root.taxes-top; width: 240px; height: 26px; text: "Taxes and Charges  â€º"; visible: root.detail-status == "Draft"; color: Design.text; font-size: 13px; font-weight: 700; vertical-alignment: center; accessible-label: "Taxes and Charges"; }
         Text { x: 20px; y: root.totals-heading-top; width: 240px; height: 26px; text: "Totals (USD)"; color: Design.text; font-size: 13px; font-weight: 700; vertical-alignment: center; accessible-label: "Totals (USD)"; }
         Text { x: 20px; y: root.totals-top + 168px; width: 240px; height: 26px; text: "Time Sheet List"; visible: root.detail-status == "Draft"; color: Design.text; font-size: 13px; font-weight: 700; vertical-alignment: center; accessible-label: "Time Sheet List"; }
     }
@@ -1428,7 +1428,7 @@ export component AppWindow inherits Window {
     in-out property <length> subtotal-width: 47.34375px;
     in-out property <int> current-screen: 0;
     in property <string> shell-page-title: "Home";
-    in property <string> shell-window-title: "Khitmee ERPNext — Home";
+    in property <string> shell-window-title: "Khitmee ERPNext â€” Home";
     in property <string> shell-breadcrumb: "Home";
     in property <bool> shell-can-go-back: false;
     in property <bool> shell-can-go-forward: false;
@@ -1504,7 +1504,16 @@ export component AppWindow inherits Window {
     in property <bool> frappe-show-load-more: false;
     in property <bool> frappe-show-add: true;
     in property <int> frappe-active-filter-count: 0;
-    in property <length> frappe-table-top: 102px;
+    in property <length> frappe-table-top: 100px;
+    in property <string> frappe-sort-label: "Created On";
+    in property <bool> frappe-sort-ascending: false;
+    in property <int> frappe-page-size: 20;
+    in property <bool> frappe-list-loading: false;
+    in property <string> frappe-list-error-message: "";
+    in property <string> frappe-list-empty-title: "No records yet";
+    in property <string> frappe-list-empty-description: "Create the first document to see it here.";
+    in property <bool> frappe-tree-loading: false;
+    in property <string> frappe-tree-error-message: "";
 
     // Shard 1: Login, Desk Workspace, Awesomebar
     in-out property <string> login-server-url: "http://127.0.0.1:18086";
@@ -1657,6 +1666,7 @@ export component AppWindow inherits Window {
     callback frappe-tree-toggle(string);
     callback frappe-tree-open(string);
     callback frappe-load-more();
+    callback frappe-page-size-selected(int);
     callback frappe-back-to-list();
     callback frappe-tab-selected(int);
     callback frappe-field-edited(string, string);
@@ -1847,9 +1857,9 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 5: FrappeListView {
-        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 281px;
+        x: root.shell-sidebar-collapsed ? 0px : 260px;
         y: 48px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 281px;
+        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px);
         height: parent.height - 48px;
         clip: true;
         embedded: true;
@@ -1868,6 +1878,14 @@ export component AppWindow inherits Window {
         show-add: root.frappe-show-add;
         active-filter-count: root.frappe-active-filter-count;
         table-top: root.frappe-table-top;
+        active-view: root.frappe-active-view;
+        sort-label: root.frappe-sort-label;
+        sort-ascending: root.frappe-sort-ascending;
+        page-size: root.frappe-page-size;
+        loading: root.frappe-list-loading;
+        error-message: root.frappe-list-error-message;
+        empty-title: root.frappe-list-empty-title;
+        empty-description: root.frappe-list-empty-description;
         nav-selected(index) => { root.frappe-nav-selected(index); }
         filter-edited(text) => { root.frappe-filter-edited(text); }
         filter-field-edited(key, text) => { root.frappe-filter-field-edited(key, text); }
@@ -1876,12 +1894,14 @@ export component AppWindow inherits Window {
         load-more => { root.frappe-load-more(); }
         add-clicked => { root.frappe-add-clicked(); }
         refresh-clicked => { root.frappe-refresh-clicked(); }
+        view-selected(view) => { root.frappe-view-selected(view); }
+        page-size-selected(size) => { root.frappe-page-size-selected(size); }
     }
 
     if current-screen == 7: FrappeTreeView {
-        x: (root.shell-sidebar-collapsed ? 0px : 260px) - 281px;
+        x: root.shell-sidebar-collapsed ? 0px : 260px;
         y: 48px;
-        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px) + 281px;
+        width: parent.width - (root.shell-sidebar-collapsed ? 0px : 260px);
         height: parent.height - 48px;
         clip: true;
         embedded: true;
@@ -1892,6 +1912,8 @@ export component AppWindow inherits Window {
         nav-items: root.frappe-nav-items;
         dock-items: root.frappe-dock-items;
         nodes: root.frappe-tree-nodes;
+        loading: root.frappe-tree-loading;
+        error-message: root.frappe-tree-error-message;
         nav-selected(index) => { root.frappe-nav-selected(index); }
         toggle-node(value) => { root.frappe-tree-toggle(value); }
         open-node(value) => { root.frappe-tree-open(value); }
@@ -2225,16 +2247,6 @@ export component AppWindow inherits Window {
             horizontal-alignment: center;
             vertical-alignment: center;
         }
-    }
-
-    // Floating View Switcher Bar on Frappe List screen
-    if current-screen == 5: FrappeViewSwitcherBar {
-        x: parent.width - self.width - 16px;
-        y: 8px;
-        active-view: root.frappe-active-view;
-        show-print-button: false;
-        view-selected(v) => { root.frappe-view-selected(v); }
-        print-clicked => { root.frappe-open-print-preview(); }
     }
 
     // Shard 3 Collaboration Panel Overlay
