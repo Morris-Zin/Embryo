@@ -84,6 +84,27 @@ The sustained scenario reports scan latencies and the before-clear and after-cle
 
 For live runs, use the same workload without `--fixture`, with `BENCH_URL`, the isolated bench credentials, and `--dataset-id` identifying the exact seeded data. Set `--catalog-items` when using a live catalogue larger than the 512-item smoke seed. Use the same browser version, profiles, seed, workload, and trace mode on both sides.
 
+### Search and scan response phases
+
+Run the diagnostic on the same serial host with the same Chromium executable, dataset, and app inputs for each arm. The fixture keeps server data fixed. The live mode reads from an isolated loopback ERPNext site and verifies the SHA-256 of the core script served to each context.
+
+```bash
+node run_response_phases.mjs --fixture-app-root "$BASE_APP" \
+  --samples 16 --output /path/to/baseline-phases.json
+
+BENCH_ENV_FILE=/path/to/private/bench.env node run_response_phases.mjs --live \
+  --dataset-id "$SEED_ID" --live-core-sha256 "$CORE_SHA256" \
+  --samples 16 --output /path/to/live-phases.json
+```
+
+Each run measures Sales and Transfer search and first-time scans at 4× CPU throttling with and without the 400 ms / 50 KiB/s link profile. The existing interaction metric remains in `productMs`. The probe separately records the time from the trusted input to fetch initiation, the fetch queue, the server and transfer up to the response headers, receipt of the body, and the time from response completion to the expected DOM update. The two frame callbacks bracket a rendering opportunity. A frame callback does not establish when pixels reached the display.
+
+A lookup can start while a scanner's text is present but before Enter, especially when the runner stalls. The probe marks that case with `requestAlreadyStarted` and retains the signed input-to-fetch duration. Keep those samples distinct when attributing first-scan latency. The output also counts other item lookups that finished within the sample, such as prefix searches during typing. Run both profile orders, using `--slow-first` on alternate repetitions, to expose order effects.
+
+Each action must produce one matching same-origin lookup, use the selected warehouse, customer, and price list scope, and display the corresponding order and values when the DOM is observed. The output includes request, response, and display fingerprints to check before comparing the same workflow across runs. The standard timing and the phase probe use different frame callbacks, so their endpoints can differ.
+
+Use these phases to locate work, then measure candidate acceptance with the uninstrumented benchmark, repeat enough pairs to characterize variation, and run behavioral and visual parity separately.
+
 ### Candidate checks
 
 Freeze the workload and acceptance tolerances before implementing a candidate. Give the runner the `apps/khitmee_ops/khitmee_ops` package in each worktree. It alternates baseline-first and candidate-first pairs, checks that the assets stay fixed during the runs, and retains each raw artifact under `perf-suite/results/browser/`.
