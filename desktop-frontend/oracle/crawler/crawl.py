@@ -1,0 +1,188 @@
+"""Collect bounded, read-only observations from the ERPNext Desk in Edge."""
+
+import argparse
+import os
+from pathlib import Path
+import re
+import sys
+import time
+
+from artifacts import Corpus
+from behavior import SHORTCUTS, delta, identity, route_example, safe_action
+from discovery import CORE, RANK_CANDIDATES, plan
+from transport import Credentials, CrawlError, Desk
+
+
+ROOT = Path(__file__).resolve().parent
+LOCAL_INIT = "(parts) => window.frappe.new_doc(parts[1])"
+NAVIGATE = "(parts) => { window.frappe.set_route(...parts); }"
+
+
+def snapshot(page):
+    return page.evaluate("window.__deskCrawlerInspect()")
+
+
+def reached(target, state):
+    route = tuple(str(part).casefold() for part in state["route"])
+    expected = tuple(part.casefold() for part in target.desk)
+    if expected[-1] == "@new":
+        matched = state["formType"].casefold() == expected[1] and state["formNew"]
+    elif target.archetype == "list":
+        matched = route in {expected, expected[:2]}
+    elif target.archetype == "tree":
+        matched = route in {expected, ("tree", expected[1])}
+    elif target.archetype == "workspace":
+        matched = route in {expected, expected[1:], ("workspace", expected[1])}
+    else:
+        matched = route[:len(expected)] == expected
+    return matched and (state["markers"][target.archetype] or
+                        (expected[-1] == "@new" and bool(state["dialogFields"])))
+
+
+def navigate(page, target):
+    if target.desk[-1] == "@new":
+        # The JS wrapper deliberately discards the promise. Rendering is checked below.
+        page.evaluate("(parts) => { window.frappe.new_doc(parts[1]); }", target.desk)
+    else:
+        page.evaluate(NAVIGATE, target.desk)
+    deadline = time.monotonic() + 3.5
+    while True:
+        state = snapshot(page)
+        if reached(target, state):
+            return state
+        if time.monotonic() >= deadline:
+            return None
+        page.wait_for_timeout(180)
+
+
+def probe(page, element, action):
+    if action == "press":
+        page.keyboard.press(element["keys"])
+        return
+    locator = page.locator(f'[data-crawler-id="{element["id"]}"]')
+    if action == "focus":
+        locator.focus(timeout=1000)
+    else:
+        locator.click(timeout=1200)
+
+
+def action_candidates(state):
+    for element in state["elements"]:
+        action = safe_action(element)
+        if action:
+            yield element, action
+    for shortcut in state["shortcuts"]:
+        keys = SHORTCUTS.get(shortcut["keys"].casefold())
+        if keys:
+            yield {"kind": "shortcut", "keys": keys}, "press"
+
+
+def inspect_shortcuts(state):
+    return sorted({shortcut["keys"].lower() for shortcut in state["shortcuts"]
+                   if re.fullmatch(r"[a-zA-Z0-9_+ -]{1,32}", shortcut["keys"])})
+
+
+def observe(oracle, target, state, corpus, stable_pages, limit, playwright_error):
+    page = oracle.page
+    tried = set()
+    for _ in range(limit):
+        # Refresh the inventory after every interaction. New menu and dialog
+        # controls are eligible once visible, within the same page budget.
+        choice = None
+        for element, action in action_candidates(state):
+            label = identity(element) if action != "press" else {"kind": "shortcut", "keys": element["keys"]}
+            category = label.get("control_type", "shortcut")
+            key = category, action, label.get("label"), label.get("keys")
+            if key not in tried:
+                choice = element, action, label, category, key
+                break
+        if choice is None:
+            return
+        element, action, label, category, key = choice
+        tried.add(key)
+        oracle.calls = []
+        try:
+            probe(page, element, action)
+            page.wait_for_timeout(300)
+            after = snapshot(page)
+            # Allow in-flight Desk callbacks to update the visible UI.
+            if oracle.calls:
+                page.wait_for_timeout(350)
+                after = snapshot(page)
+            calls = oracle.calls
+        except playwright_error:
+            state = snapshot(page)
+            continue
+        finally:
+            oracle.calls = None
+        changed = after["route"] != state["route"]
+        result = route_example(after["route"], stable_pages) if changed else target.route
+        corpus.record(target, category, action, {
+            "element": label, "calls": calls, "result_route": result, "route_changed": changed,
+            "feedback": delta(state, after),
+        })
+        if changed:
+            corpus.add_scenario(target, result, element)
+            state = navigate(page, target)
+            if state is None:
+                return
+        else:
+            state = after
+        if getattr(oracle, "cooldown", False):
+            raise CrawlError("Server requested a longer cooldown during the crawl")
+
+
+def main():
+    from playwright.sync_api import Error, sync_playwright
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--core", type=int, default=len(CORE), choices=range(6, len(CORE) + 1))
+    parser.add_argument("--top", type=int, default=2, choices=range(len(RANK_CANDIDATES) + 1))
+    parser.add_argument("--related-per-doctype", type=int, default=2, choices=range(11))
+    parser.add_argument("--actions-per-route", type=int, default=20, choices=range(1, 61))
+    parser.add_argument("--headed", action="store_true")
+    args = parser.parse_args()
+    try:
+        # Playwright debug traffic may include authentication headers.
+        for key in ("DEBUG", "PWDEBUG"):
+            os.environ.pop(key, None)
+        with sync_playwright() as playwright, Desk(playwright, Credentials.load(), args.headed) as oracle:
+            page = oracle.page
+            page.add_init_script(path=ROOT / "inspect.js")
+            page.goto("/app", wait_until="domcontentloaded", timeout=25000)
+            page.wait_for_function("Boolean(window.frappe?.set_route && window.frappe?.get_route)", timeout=20000)
+            sample, targets = plan(oracle, args.core, args.top, args.related_per_doctype)
+            print("Sample: " + ", ".join(sample), flush=True)
+            stable_pages = {target.route for target in targets if target.stable_route}
+            corpus = Corpus()
+            shortcuts = set()
+            for target in targets:
+                try:
+                    state = navigate(page, target)
+                except Error:
+                    state = None
+                corpus.visit(target, "observed" if state else "unavailable")
+                print(f"{'Observed' if state else 'Unavailable'} {target.route}", flush=True)
+                if state:
+                    shortcuts.update(inspect_shortcuts(state))
+                    corpus.add_scenario(target, route_example(state["route"], stable_pages))
+                    observe(oracle, target, state, corpus, stable_pages, args.actions_per_route, Error)
+                if getattr(oracle, "cooldown", False):
+                    raise CrawlError("Server requested a longer cooldown during the crawl")
+            print("Blocked RPCs: " + ", ".join(sorted(oracle.blocked)), flush=True)
+            print("Shortcut registrations: " + ", ".join(sorted(shortcuts)), flush=True)
+            if sum(outcome == "observed" for outcome in corpus.visits["list"].values()) < 6:
+                raise CrawlError("Fewer than six DocType lists rendered. Corpus left untouched.")
+            corpus.write(ROOT)
+            print(f"Wrote {len(corpus.entries)} corpus entries and {len(corpus.scenarios)} scenarios.", flush=True)
+    except CrawlError as error:
+        print(error, file=sys.stderr)
+        return 1
+    except Exception as error:
+        print(f"Crawl stopped ({type(error).__name__}); sensitive browser details omitted.", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
