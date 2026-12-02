@@ -86,7 +86,7 @@ export component DeskButton inherits FocusScope {
         colorize: appearance.ink;
     }
     caption := Text {
-        x: (root.has-leading-icon ? root.button-icon-size + 4px : 0px) + adjustment.left;
+        x: (root.has-leading-icon ? appearance.icon-x + root.button-icon-size + 4px : 0px) + adjustment.left;
         y: adjustment.top;
         width: max(0px, parent.width - self.x);
         height: parent.height;

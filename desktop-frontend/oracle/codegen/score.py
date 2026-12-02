@@ -264,7 +264,19 @@ def score_case(process, request, reference, output, passes, sample):
     }, best if best != zero else None
 
 
-def run(executable: Path, evidence: Path, specs: Path, report: Path, passes: int) -> None:
+def preview_value(name: str, preview: dict, sample: dict) -> str:
+    if name == "check":
+        return preview["label"] or preview["text"]
+    text = preview["text"]
+    label = preview["label"]
+    if sample.get("input") is None and label:
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if len(lines) > 1 and lines[0] == label.strip():
+            return lines[1]
+    return text
+
+
+def run(executable: Path, evidence: Path, specs: Path, report: Path, passes: int, only: set[str] | None = None) -> None:
     from PIL import Image
 
     results = {}
@@ -279,6 +291,9 @@ def run(executable: Path, evidence: Path, specs: Path, report: Path, passes: int
                 scores = results[theme] = {}
                 adjustments = tuning[theme] = {}
                 for name, states in spec["components"].items():
+                    if only and name not in only:
+                        scores[name] = {}
+                        continue
                     scores[name] = {}
                     for state, sample in states.items():
                         raw = observed[name][state]
@@ -294,7 +309,7 @@ def run(executable: Path, evidence: Path, specs: Path, report: Path, passes: int
                             "kind": name, "state": state, "dark": theme == "dark",
                             "width": width, "height": height,
                             "surface": composite_surface(sample["surfaces"], tokens["background"]),
-                            "text": (preview["label"] or preview["text"]) if name == "check" else preview["text"],
+                            "text": preview_value(name, preview, sample),
                             "label": preview["label"], "placeholder": preview["placeholder"],
                             "checked": preview["checked"],
                             "read_only": state == "disabled" or preview.get("readOnly", sample["input"] is None),
@@ -319,5 +334,7 @@ if __name__ == "__main__":
     parser.add_argument("--specs", type=Path, default=HERE / "specs")
     parser.add_argument("--report", type=Path, default=HERE / "report.md")
     parser.add_argument("--passes", type=int, choices=range(4), default=2)
+    parser.add_argument("--only")
     args = parser.parse_args()
-    run(args.preview.resolve(), args.evidence.resolve(), args.specs, args.report, args.passes)
+    run(args.preview.resolve(), args.evidence.resolve(), args.specs, args.report, args.passes,
+        set(args.only.split(",")) if args.only else None)

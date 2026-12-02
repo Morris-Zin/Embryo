@@ -136,11 +136,17 @@ def style(sample: dict | None, tokens: dict, name: str, required: bool = False) 
     shadow_color, shadow_x, shadow_y, shadow_blur, shadow_spread = shadow(box["shadow"])
     label_x, label_y = sample.get("labelOffset") or (label["rect"][:2] if label else [0, 0])
     input_x, input_y = sample.get("inputOffset") or [0, 0]
+    inputless_field = sample.get("input") is None and label is not None and name in FIELDS
+    if inputless_field:
+        input_x = 0
+        input_y = label["rect"][1] + label["rect"][3] + (sample.get("labelGap") or 6)
+    inner_width = box["rect"][2]
+    inner_height = outer["rect"][3] - input_y if inputless_field else box["rect"][3]
     icons = sample.get("icons") or []
     icon = icons[0] if icons else [0, 0, 0, 0]
     return {
         "outer-width": outer["rect"][2], "outer-height": outer["rect"][3],
-        "inner-width": box["rect"][2], "inner-height": box["rect"][3],
+        "inner-width": inner_width, "inner-height": inner_height,
         "input-x": input_x, "input-y": input_y,
         "left": left + border_width, "right": right + border_width,
         "top": top + border_width, "bottom": bottom + border_width,
