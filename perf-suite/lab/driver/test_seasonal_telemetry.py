@@ -3,11 +3,12 @@
 
 import hashlib
 import json
-from pathlib import Path
 import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -30,6 +31,7 @@ MESSAGE = {
     "fixture_sha256": "f" * 64,
     "target": TARGET,
 }
+DIGEST_LOST = seasonal_telemetry.telemetry.DIGEST_LOST_STATUS
 
 
 def cgroup_sample(second, usage, memory, io_bytes):
@@ -64,8 +66,9 @@ def sql_snapshot(uptime, questions, lock_ms, count, timer_ps):
         "server": {"SERVER_UUID": "server-1", "PERFORMANCE_SCHEMA": "ON", "VERSION": "11.8"},
         "status": {"UPTIME": str(uptime), "UPTIME_SINCE_FLUSH_STATUS": str(uptime),
                    "QUESTIONS": str(questions), "INNODB_ROW_LOCK_WAITS": "0",
-                   "INNODB_ROW_LOCK_TIME": str(lock_ms), "INNODB_DEADLOCKS": "0"},
-        "digest": {"supported": True, "reason": None, "rows": [{
+                   "INNODB_ROW_LOCK_TIME": str(lock_ms), "INNODB_DEADLOCKS": "0", DIGEST_LOST: "0"},
+        "digest": {"supported": True, "reason": None, "digest_lost_after": "0",
+                   "overflow_before": [], "overflow_after": [], "rows": [{
             "SCHEMA_NAME": "site", "DIGEST": "digest-1", "DIGEST_TEXT": "SELECT ...",
             "COUNT_STAR": str(count), "SUM_TIMER_WAIT": str(timer_ps),
             "SUM_ROWS_EXAMINED": "1", "SUM_ROWS_SENT": "1", "SUM_ROWS_AFFECTED": "0",
@@ -183,6 +186,174 @@ class SeasonalTelemetryTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "digest"):
                 with seasonal_telemetry.measure(SSH, MESSAGE, Path(temp), interval=0.01):
                     pass
+
+    def digest_window(self, mutate=None):
+        start = boundary(0, 1000, 100, 1000)
+        end = boundary(2, 1200, 110, 1300, sql_end=True)
+        if mutate is not None:
+            mutate(start["sql"], end["sql"])
+        sample = RemoteFake()(SSH, MESSAGE, suffix="telemetry_sample(message)")
+        return seasonal_telemetry.build_window(start, end, [sample], 2.0, expected_target=TARGET)
+
+    def window_with_digest_loss(self, start_values, end_values):
+        def set_loss(start, end):
+            for snapshot, (before, after) in ((start, start_values), (end, end_values)):
+                for fields, key, value in (
+                    (snapshot["status"], DIGEST_LOST, before),
+                    (snapshot["digest"], "digest_lost_after", after),
+                ):
+                    if value is None:
+                        fields.pop(key)
+                    else:
+                        fields[key] = value
+        return self.digest_window(set_loss)
+
+    def assert_unavailable_digest(self, evidence, problems, reason):
+        self.assertFalse(evidence["complete"])
+        self.assertTrue(any(reason in problem for problem in problems))
+        self.assertIsNone(evidence["metrics"]["sql_seconds"])
+        self.assertFalse(any(row["metric"] == "sql_digest_time_delta_ms" and row["entries"]
+                             for row in evidence["rankings"]))
+
+    def test_zero_new_digest_losses_keep_measured_sql(self):
+        for count in ("0", "10"):
+            with self.subTest(count=count):
+                evidence, problems = self.window_with_digest_loss((count, count), (count, count))
+                self.assertTrue(evidence["complete"])
+                self.assertEqual(problems, [])
+                self.assertEqual(evidence["metrics"]["sql_seconds"], 2.0)
+
+    def test_digest_loss_windows_withhold_attribution(self):
+        for start, end, reason in (
+            (("10", "10"), ("110", "110"), "increased by 100"),
+            (("0", "0"), ("0", "1"), "increased by 1"),
+            (("0", "1"), ("1", "1"), "increased by 1"),
+            ((None, "0"), ("0", "0"), "missing before the start"),
+            (("0", None), ("0", "0"), "missing after the start"),
+            (("0", "0"), (None, "0"), "missing before the end"),
+            (("0", "0"), ("0", None), "missing after the end"),
+            (("10", "10"), ("1", "10"), "decreased or wrapped"),
+            (("10", "10"), ("1", "1"), "decreased or wrapped"),
+            (("0", "0"), ("0", str(1 << 64)), "invalid or saturated"),
+            (("0", "0"), ("0", str((1 << 64) - 1)), "invalid or saturated"),
+            (("0", "0"), ("0", "-1"), "invalid or saturated"),
+            (("0", "0"), ("0", "NaN"), "invalid or saturated"),
+            (("0", "0"), ("0", "+0"), "invalid or saturated"),
+            (("0", "0"), ("0", False), "invalid or saturated"),
+            (("0", "0"), ("0", 0.0), "invalid or saturated"),
+        ):
+            with self.subTest(start=start, end=end):
+                evidence, problems = self.window_with_digest_loss(start, end)
+                self.assert_unavailable_digest(evidence, problems, f"{DIGEST_LOST} {reason}")
+                self.assertTrue(evidence["raw"]["end"]["sql"]["digest"]["rows"])
+                missing = evidence["coverage"]["missing"]
+                self.assertTrue(any(DIGEST_LOST in entry["reason"] and reason in entry["reason"] for entry in missing))
+                if reason == "decreased or wrapped":
+                    self.assertTrue(any(item["counter"] == "sql." + DIGEST_LOST for item in evidence["coverage"]["resets"]))
+
+    def test_overflow_bucket_catches_first_loss_even_with_stable_loss_status(self):
+        overflow = [{"SCHEMA_NAME": None, "DIGEST": None, "COUNT_STAR": "1", "FIRST_SEEN": "2026-01-01 00:00:02"}]
+
+        def first_overflow(_start, end):
+            end["digest"]["overflow_after"] = overflow
+
+        evidence, problems = self.digest_window(first_overflow)
+        self.assert_unavailable_digest(evidence, problems, "digest overflow COUNT_STAR increased by 1")
+        self.assertEqual(evidence["raw"]["end"]["sql"]["digest"]["overflow_after"], overflow)
+        raw_sql = {"start": evidence["raw"]["start"]["sql"], "end": evidence["raw"]["end"]["sql"]}
+        report = seasonal_telemetry.telemetry.build_report({"sql": raw_sql}, require_digest_integrity=True)
+        self.assertEqual(report["status"], "incomplete")
+        self.assertEqual(report["sql"]["statements"]["top_by_time"], [])
+
+    def test_existing_overflow_must_stay_identifiable_and_unchanged(self):
+        old = {"SCHEMA_NAME": None, "DIGEST": None, "COUNT_STAR": "10", "FIRST_SEEN": "2026-01-01 00:00:00"}
+        for after, reason in (
+            ([old], None),
+            ([], "digest overflow COUNT_STAR decreased or wrapped"),
+            ([{**old, "FIRST_SEEN": "2026-01-01 00:00:02"}], "digest overflow bucket appeared, reset or changed identity"),
+            (None, "digest overflow bucket missing or malformed"),
+            ([old, old], "digest overflow bucket missing or malformed"),
+            ([{key: value for key, value in old.items() if key != "DIGEST"}], "digest overflow bucket missing or malformed"),
+            ([{**old, "COUNT_STAR": "bad"}], "digest overflow bucket missing or malformed"),
+        ):
+            with self.subTest(after=after):
+                def set_overflow(start, end, sampled_after=after):
+                    start["digest"].update(overflow_before=[old], overflow_after=[old])
+                    end["digest"].update(overflow_before=[old], overflow_after=sampled_after)
+
+                evidence, problems = self.digest_window(set_overflow)
+                if reason is None:
+                    self.assertTrue(evidence["complete"])
+                    self.assertEqual(evidence["metrics"]["sql_seconds"], 2.0)
+                else:
+                    self.assert_unavailable_digest(evidence, problems, reason)
+
+    def test_bad_digest_row_cannot_be_dropped_and_total_the_remaining_rows(self):
+        for patch_row, reason in (
+            ({"DIGEST": "digest-2", "SUM_TIMER_WAIT": None}, "digest row counters missing, malformed or saturated"),
+            ({"DIGEST": "digest-2", "COUNT_STAR": -1}, "digest row counters missing, malformed or saturated"),
+            ({"FIRST_SEEN": None}, "digest row identity missing or malformed"),
+            ({}, "digest row identity is duplicated"),
+        ):
+            with self.subTest(patch_row=patch_row):
+                def add_row(_start, end, fields=patch_row):
+                    rows = end["digest"]["rows"]
+                    rows.append({**rows[0], **fields})
+
+                evidence, problems = self.digest_window(add_row)
+                self.assert_unavailable_digest(evidence, problems, reason)
+                self.assertEqual(len(evidence["raw"]["end"]["sql"]["digest"]["rows"]), 2)
+
+    def test_nonboolean_digest_support_cannot_skip_completeness_checks(self):
+        def malformed_support(_start, end):
+            end["digest"]["supported"] = "yes"
+            end["digest"].pop("overflow_after")
+
+        evidence, problems = self.digest_window(malformed_support)
+        self.assert_unavailable_digest(evidence, problems, "missing sql_statement_digest")
+
+    def test_unavailable_start_loss_counter_prevents_workload(self):
+        def missing_loss(data):
+            data["sql"]["status"].pop(DIGEST_LOST)
+
+        fake = RemoteFake(mutate_start=missing_loss)
+        self.install_remote(fake)
+        with (
+            tempfile.TemporaryDirectory() as temp,
+            self.assertRaisesRegex(ValueError, DIGEST_LOST),
+            seasonal_telemetry.measure(SSH, MESSAGE, Path(temp), interval=0.01),
+        ):
+            self.fail("workload must not start without the digest loss counter")
+        self.assertEqual([call for _, call in fake.calls], ["telemetry_boundary(message)"])
+
+    def test_collector_reads_loss_status_before_and_after_digest_scan(self):
+        collector = seasonal_telemetry.telemetry.LinuxCollector(MESSAGE["namespace"], ["db"])
+        db = {"Name": "/db", "State": {"Running": True}, "Config": {"Labels": {"com.docker.compose.service": "db"}}}
+        loss_before = {"VARIABLE_NAME": "Performance_schema_digest_lost", "VARIABLE_VALUE": "10"}
+        loss_after = {**loss_before, "VARIABLE_VALUE": "110"}
+        columns = [{"COLUMN_NAME": name} for name in sorted(seasonal_telemetry.telemetry.DIGEST_REQUIRED_COLUMNS)]
+        rows = [{"SCHEMA_NAME": "site", "DIGEST": "A", "COUNT_STAR": "1", "SUM_TIMER_WAIT": "5"}]
+        overflow = [{"SCHEMA_NAME": None, "DIGEST": None, "COUNT_STAR": "1", "FIRST_SEEN": "2026-01-01 00:00:01"}]
+        resultsets = [
+            [[{"VARIABLE_NAME": "PERFORMANCE_SCHEMA", "VARIABLE_VALUE": "ON"}], [loss_before], columns],
+            [[], rows, overflow, [loss_after]],
+        ]
+        with patch.object(collector, "project_containers", return_value=[db]), patch.object(
+            collector, "mariadb_xml_query", side_effect=resultsets,
+        ) as query:
+            snapshot = collector.sql_snapshot()
+        self.assertEqual(snapshot["status"][DIGEST_LOST], "10")
+        self.assertEqual(snapshot["digest"]["digest_lost_after"], "110")
+        self.assertEqual(snapshot["digest"]["overflow_before"], [])
+        self.assertEqual(snapshot["digest"]["overflow_after"], overflow)
+        self.assertEqual(snapshot["digest"]["rows"], rows)
+        before, after = [call.args[1] for call in query.call_args_list]
+        self.assertIn(DIGEST_LOST, before)
+        scan_before, scan, scan_after, loss, _ = after.split(";")
+        for probe in (scan_before, scan_after):
+            self.assertIn("WHERE `SCHEMA_NAME` IS NULL AND `DIGEST` IS NULL", probe)
+        self.assertIn("events_statements_summary_by_digest", scan)
+        self.assertIn(DIGEST_LOST, loss)
 
     def test_sql_counter_reset_fails_closed(self):
         def decrease_digest(data):
