@@ -354,8 +354,8 @@ pub(crate) fn invoice_model(rows: &[InvoiceSeed], filter: &str, defaults: &SysDe
         .map(|row| InvoiceRow {
             name: row.name.clone().into(),
             customer: row.customer.clone().into(),
-            posting_date: row.posting_date.clone().into(),
-            due_date: row.due_date.clone().into(),
+            posting_date: crate::format::format_date(&row.posting_date, defaults).into(),
+            due_date: crate::format::format_date(&row.due_date, defaults).into(),
             total_text: crate::format::format_currency(row.total, None, defaults).into(),
             status: row.status.clone().into(),
             customer_width: match row.customer.as_str() {
@@ -1913,6 +1913,12 @@ pub(crate) fn sync_counter_choice_models(app: &AppWindow, state: &PilotState) {
     app.set_warehouse_options(label_model(&state.warehouses));
     app.set_customer_options(label_model(&state.customers));
     app.set_payment_options(label_model(&state.payment_modes));
+    let print_rows = if state.print_formats.is_empty() {
+        vec![("POS receipt".to_owned(), "voucher".to_owned()), ("A4".to_owned(), "a4".to_owned())]
+    } else {
+        state.print_formats.iter().cloned().map(|name| (name.clone(), name)).collect()
+    };
+    app.set_print_format_options(label_model(&print_rows));
     let mut target_rows = vec![("Choose target warehouse".to_owned(), String::new())];
     target_rows.extend(state.warehouses.iter().cloned());
     app.set_target_warehouse_options(label_model(&target_rows));
@@ -1930,6 +1936,12 @@ pub(crate) fn apply_counter_boot_data(app: &AppWindow, state: &mut PilotState, d
     state.print_endpoint = data.print_endpoint;
     state.print_token = data.print_token;
     state.warehouse = data.default_warehouse;
+    if !state.warehouse.is_empty() {
+        if let Some(position) = state.warehouses.iter().position(|(_, value)| value == &state.warehouse) {
+            let selected = state.warehouses.remove(position);
+            state.warehouses.insert(0, selected);
+        }
+    }
     if let Some(rows) = data.catalog_rows {
         state.by_code = rows
             .iter()

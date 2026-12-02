@@ -426,6 +426,28 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    app.on_customer_filter_edited({
+        let app = app.as_weak();
+        let state = state.clone();
+        move |filter| {
+            let app = app.unwrap();
+            let state = state.borrow();
+            let folded = filter.trim().to_lowercase();
+            let rows = state
+                .customers
+                .iter()
+                .filter(|(label, value)| {
+                    folded.is_empty()
+                        || value.is_empty()
+                        || label.to_lowercase().contains(&folded)
+                        || value.to_lowercase().contains(&folded)
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            app.set_customer_options(label_model(&rows));
+        }
+    });
+
     app.on_payment_selected({
         let state = state.clone();
         move |label| {
@@ -612,10 +634,12 @@ fn main() -> Result<(), slint::PlatformError> {
     app.on_print_format_selected({
         let state = state.clone();
         move |value| {
-            state.borrow_mut().print_format = if value == "a4" {
+            state.borrow_mut().print_format = if value == "A4" || value == "a4" {
                 "a4".into()
-            } else {
+            } else if value == "POS receipt" {
                 "voucher".into()
+            } else {
+                value.to_string()
             };
         }
     });

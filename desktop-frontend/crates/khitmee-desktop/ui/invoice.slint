@@ -1,0 +1,646 @@
+import { Theme } from "theme.slint";
+import { Button, IconButton, SearchInput, TextInput, Badge, Card, EmptyState, Tabs } from "design-system.slint";
+import { InvoiceRow, DetailField, InvoiceDetailItem } from "counter_types.slint";
+
+component StatusBadge inherits Badge {
+    in property <string> status;
+    text: root.status == "" ? "Unknown" : root.status;
+    indicator: root.status == "Paid" || root.status == "Submitted" ? "green" :
+        root.status == "Overdue" || root.status == "Cancelled" ? "red" :
+        root.status == "Draft" ? "grey" : "orange";
+}
+
+component InvoiceListRow inherits Rectangle {
+    in property <InvoiceRow> invoice;
+    in property <int> index;
+    callback open(string);
+    height: 46px;
+    background: touch.has-hover ? Theme.surface-hover : (mod(root.index, 2) == 1 ? Theme.surface-muted : transparent);
+    touch := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: pointer;
+        clicked => { root.open(root.invoice.name); }
+    }
+    Rectangle {
+        x: 0px;
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: Theme.border;
+    }
+    Text {
+        x: Theme.spacing-3;
+        width: parent.width * 0.24;
+        height: parent.height;
+        text: root.invoice.name;
+        color: Theme.primary;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-12;
+        font-weight: Theme.font-weight-medium;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: parent.width * 0.25;
+        width: parent.width * 0.25;
+        height: parent.height;
+        text: root.invoice.customer;
+        color: Theme.text;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-12;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: parent.width * 0.51;
+        width: parent.width * 0.12;
+        height: parent.height;
+        text: root.invoice.posting-date;
+        color: Theme.text-muted;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-12;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: parent.width * 0.64;
+        width: parent.width * 0.12;
+        height: parent.height;
+        text: root.invoice.due-date;
+        color: Theme.text-muted;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-12;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: parent.width * 0.77;
+        width: parent.width * 0.12;
+        height: parent.height;
+        text: root.invoice.total-text;
+        color: Theme.text;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-12;
+        font-weight: Theme.font-weight-semibold;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    StatusBadge {
+        x: parent.width - 92px;
+        y: parent.height / 2 - 10px;
+        width: 82px;
+        height: 20px;
+        status: root.invoice.status;
+    }
+}
+
+component ColumnHeading inherits Text {
+    in property <string> label;
+    text: root.label;
+    color: Theme.text-muted;
+    font-family: Theme.font-family;
+    font-size: Theme.font-size-12;
+    font-weight: Theme.font-weight-semibold;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component InvoiceScreen inherits Rectangle {
+    in property <[InvoiceRow]> invoice-rows;
+    in-out property <string> invoice-filter-text;
+    in property <string> invoice-count-text;
+    in property <string> invoice-error-text;
+    in property <string> invoice-sort-label;
+    callback invoice-filter-edited(string);
+    callback invoice-load-more();
+    callback invoice-sort-toggle();
+    callback invoice-open(string);
+    callback invoice-detail-field-edited(string, string);
+    callback invoice-detail-save();
+    callback invoice-detail-submit();
+    callback invoice-detail-item-open(int);
+    callback invoice-detail-item-qty-edited(int, string);
+    callback invoice-detail-item-rate-edited(int, string);
+    callback invoice-detail-item-code-edited(int, string);
+    callback invoice-detail-item-add();
+    callback invoice-detail-item-select(int);
+    callback invoice-detail-item-delete();
+    callback invoice-detail-validation-close();
+    callback invoice-detail-cancel();
+    callback invoice-detail-cancel-yes();
+    callback invoice-detail-cancel-no();
+
+    background: Theme.bg;
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 64px;
+        background: Theme.surface;
+        Rectangle { x: 0px; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+        VerticalLayout {
+            x: Theme.spacing-4;
+            y: 9px;
+            spacing: 1px;
+            Text { text: "Sales Invoices"; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-20; font-weight: Theme.font-weight-semibold; }
+            Text { text: root.invoice-count-text; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-12; }
+        }
+        SearchInput {
+            x: parent.width - 424px;
+            y: 15px;
+            width: 250px;
+            text <=> root.invoice-filter-text;
+            placeholder-text: "Filter invoice, customer or status…";
+            accessible-name: "Filter sales invoices";
+            edited(text) => { root.invoice-filter-edited(text); }
+        }
+        Button {
+            x: parent.width - 162px;
+            y: 15px;
+            width: 146px;
+            text: root.invoice-sort-label;
+            variant: "secondary";
+            accessible-name: "Toggle invoice sort order";
+            clicked => { root.invoice-sort-toggle(); }
+        }
+    }
+
+    Card {
+        x: Theme.spacing-4;
+        y: 80px;
+        width: parent.width - Theme.spacing-6;
+        height: parent.height - 96px;
+        title: "Recent invoices";
+        content-padding: Theme.spacing-3;
+
+        if root.invoice-error-text != "": EmptyState {
+            width: parent.width;
+            height: parent.height;
+            icon: @image-url("icons/circle-alert.svg");
+            title: "Unable to load invoices";
+            description: root.invoice-error-text;
+        }
+        if root.invoice-error-text == "": Rectangle {
+            width: parent.width;
+            height: parent.height;
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: 38px;
+                border-radius: Theme.radius-sm;
+                background: Theme.surface-muted;
+                ColumnHeading { x: Theme.spacing-3; width: parent.width * 0.24; height: parent.height; label: "Invoice"; }
+                ColumnHeading { x: parent.width * 0.25; width: parent.width * 0.25; height: parent.height; label: "Customer"; }
+                ColumnHeading { x: parent.width * 0.51; width: parent.width * 0.12; height: parent.height; label: "Posting date"; }
+                ColumnHeading { x: parent.width * 0.64; width: parent.width * 0.12; height: parent.height; label: "Due date"; }
+                ColumnHeading { x: parent.width * 0.77; width: parent.width * 0.12; height: parent.height; label: "Total"; horizontal-alignment: right; }
+                ColumnHeading { x: parent.width - 92px; width: 82px; height: parent.height; label: "Status"; horizontal-alignment: center; }
+            }
+            if root.invoice-rows.length == 0: EmptyState {
+                x: 0px;
+                y: 38px;
+                width: parent.width;
+                height: parent.height - 90px;
+                icon: @image-url("icons/receipt.svg");
+                title: "No invoices match";
+                description: "Adjust the filter or load more rows from ERPNext.";
+            }
+            if root.invoice-rows.length > 0: Flickable {
+                x: 0px;
+                y: 38px;
+                width: parent.width;
+                height: parent.height - 88px;
+                content-height: root.invoice-rows.length * 46px;
+                for row[index] in root.invoice-rows: InvoiceListRow {
+                    x: 0px;
+                    y: index * 46px;
+                    width: parent.width;
+                    invoice: row;
+                    index: index;
+                    open(name) => { root.invoice-open(name); }
+                }
+            }
+            Rectangle {
+                x: 0px;
+                y: parent.height - 46px;
+                width: parent.width;
+                height: 46px;
+                background: Theme.surface;
+                Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px; background: Theme.border; }
+                Button {
+                    x: parent.width - 118px;
+                    y: 7px;
+                    width: 102px;
+                    text: "Load more";
+                    variant: "secondary";
+                    clicked => { root.invoice-load-more(); }
+                }
+            }
+        }
+    }
+}
+
+component DetailFieldView inherits Rectangle {
+    in property <DetailField> field;
+    callback edited(string, string);
+    height: 58px;
+    Text {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 18px;
+        text: root.field.label;
+        color: Theme.text-muted;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-11;
+        font-weight: Theme.font-weight-medium;
+        overflow: elide;
+    }
+    if root.field.checkbox: Rectangle {
+        x: 0px;
+        y: 25px;
+        width: 18px;
+        height: 18px;
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: root.field.editable ? Theme.primary : Theme.border;
+        background: root.field.value == "checked" ? Theme.primary : Theme.surface;
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            enabled: root.field.editable;
+            mouse-cursor: root.field.editable ? pointer : default;
+            clicked => { root.edited(root.field.label, root.field.value == "checked" ? "unchecked" : "checked"); }
+        }
+        if root.field.value == "checked": Image {
+            x: 2px;
+            y: 2px;
+            width: 14px;
+            height: 14px;
+            source: @image-url("icons/check.svg");
+            colorize: Theme.on-primary;
+        }
+    }
+    if !root.field.checkbox && root.field.editable: TextInput {
+        x: 0px;
+        y: 21px;
+        width: parent.width;
+        height: Theme.control-height-sm;
+        text: root.field.value;
+        accessible-name: root.field.label;
+        edited(text) => { root.edited(root.field.label, text); }
+        accepted(text) => { root.edited(root.field.label, text); }
+    }
+    if !root.field.checkbox && !root.field.editable: Text {
+        x: 0px;
+        y: 21px;
+        width: parent.width;
+        height: 32px;
+        text: root.field.value == "" ? "—" : root.field.value;
+        color: root.field.emphasized ? Theme.text : Theme.text-muted;
+        font-family: Theme.font-family;
+        font-size: root.field.emphasized ? Theme.font-size-14 : Theme.font-size-13;
+        font-weight: root.field.emphasized ? Theme.font-weight-semibold : Theme.font-weight-regular;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+component DetailItemRow inherits Rectangle {
+    in property <InvoiceDetailItem> item;
+    in property <int> row-index;
+    in property <bool> editing;
+    callback open(int);
+    callback select(int);
+    callback qty-edited(int, string);
+    callback rate-edited(int, string);
+    callback code-edited(int, string);
+    height: root.editing ? 82px : 42px;
+    background: root.item.selected ? Theme.primary-soft : (touch.has-hover ? Theme.surface-hover : transparent);
+    touch := TouchArea {
+        width: parent.width;
+        height: 42px;
+        mouse-cursor: pointer;
+        clicked => { root.select(root.row-index); }
+        double-clicked => { root.open(root.row-index); }
+    }
+    Rectangle { x: 0px; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+    Text { x: Theme.spacing-2; width: 34px; height: 42px; text: root.item.index-text; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-11; vertical-alignment: center; }
+    Text { x: 44px; width: parent.width - 418px; height: 42px; text: root.item.item-text; color: Theme.primary; font-family: Theme.font-family; font-size: Theme.font-size-12; font-weight: Theme.font-weight-medium; vertical-alignment: center; overflow: elide; }
+    Text { x: parent.width - 366px; width: 58px; height: 42px; text: root.item.qty-text; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-12; horizontal-alignment: right; vertical-alignment: center; }
+    Text { x: parent.width - 300px; width: 86px; height: 42px; text: root.item.rate-text; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-12; horizontal-alignment: right; vertical-alignment: center; }
+    Text { x: parent.width - 204px; width: 96px; height: 42px; text: root.item.amount-text; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-12; font-weight: Theme.font-weight-semibold; horizontal-alignment: right; vertical-alignment: center; }
+    Text { x: parent.width - 100px; width: 92px; height: 42px; text: root.item.warehouse; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-11; vertical-alignment: center; overflow: elide; }
+
+    if root.editing: Rectangle {
+        x: 44px;
+        y: 46px;
+        width: parent.width - 56px;
+        height: 30px;
+        TextInput {
+            x: 0px;
+            y: 0px;
+            width: parent.width - 220px;
+            height: parent.height;
+            text: root.item.item-code;
+            accessible-name: "Item code";
+            edited(text) => { root.code-edited(root.row-index, text); }
+        }
+        TextInput {
+            x: parent.width - 208px;
+            y: 0px;
+            width: 82px;
+            height: parent.height;
+            text: root.item.qty-value;
+            accessible-name: "Quantity";
+            edited(text) => { root.qty-edited(root.row-index, text); }
+        }
+        TextInput {
+            x: parent.width - 116px;
+            y: 0px;
+            width: 108px;
+            height: parent.height;
+            text: root.item.rate-value;
+            accessible-name: "Rate";
+            edited(text) => { root.rate-edited(root.row-index, text); }
+        }
+    }
+}
+
+export component InvoiceDetailScreen inherits Rectangle {
+    in property <string> detail-title: "Sales Invoice";
+    in property <string> detail-name: "";
+    in property <string> detail-customer-title: "";
+    in property <string> detail-status: "";
+    in property <[DetailField]> detail-fields: [];
+    in property <[InvoiceDetailItem]> detail-items: [];
+    in property <bool> detail-dirty: false;
+    in property <string> detail-error-text: "";
+    in property <string> detail-validation-text: "";
+    in property <string> detail-validation-title: "";
+    in property <string> detail-confirm-text: "";
+    callback detail-validation-close();
+    callback detail-cancel();
+    callback detail-cancel-yes();
+    callback detail-cancel-no();
+    callback back-to-list();
+    callback detail-field-edited(string, string);
+    callback detail-save();
+    callback detail-submit();
+    callback detail-item-open(int);
+    callback detail-item-qty-edited(int, string);
+    callback detail-item-rate-edited(int, string);
+    callback detail-item-code-edited(int, string);
+    callback detail-item-add();
+    callback detail-item-select(int);
+    callback detail-item-delete();
+    in property <int> detail-editing-index: -1;
+    in property <bool> detail-item-selected: false;
+    in property <bool> detail-show-currency: true;
+    in property <bool> detail-is-pos: false;
+    in property <bool> detail-is-return: false;
+    in-out property <int> detail-active-tab: 0;
+
+    property <string> display-status: root.detail-dirty ? "Not Saved" : root.detail-status;
+    property <length> content-width: root.width - Theme.spacing-6;
+    property <length> field-width: (root.content-width - 90px) / 3;
+    property <length> item-row-height: 42px;
+    property <length> edit-extra: root.detail-editing-index >= 0 ? 40px : 0px;
+    property <length> totals-y: 330px + root.detail-items.length * root.item-row-height + root.edit-extra + 54px;
+    property <length> content-height: root.totals-y + 210px;
+
+    background: Theme.bg;
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 64px;
+        background: Theme.surface;
+        Rectangle { x: 0px; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+        IconButton {
+            x: Theme.spacing-3;
+            y: 15px;
+            icon: @image-url("icons/chevron-left.svg");
+            accessible-name: "Back to sales invoice list";
+            clicked => { root.back-to-list(); }
+        }
+        VerticalLayout {
+            x: 54px;
+            y: 9px;
+            spacing: 1px;
+            Text { text: root.detail-title + (root.detail-name == "" ? "" : " · " + root.detail-name); color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-20; font-weight: Theme.font-weight-semibold; }
+            Text { text: root.detail-customer-title; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-12; overflow: elide; }
+        }
+        StatusBadge {
+            x: parent.width - 364px;
+            y: 22px;
+            width: 84px;
+            height: 20px;
+            status: root.display-status;
+        }
+        Button {
+            x: parent.width - 268px;
+            y: 15px;
+            width: 82px;
+            text: "Cancel";
+            variant: "secondary";
+            visible: root.detail-name != "" && root.detail-status != "Draft" && root.detail-status != "Cancelled";
+            clicked => { root.detail-cancel(); }
+        }
+        Button {
+            x: parent.width - 174px;
+            y: 15px;
+            width: 74px;
+            text: "Save";
+            variant: "primary";
+            visible: root.detail-status == "Draft" && root.detail-dirty;
+            clicked => { root.detail-save(); }
+        }
+        Button {
+            x: parent.width - 92px;
+            y: 15px;
+            width: 76px;
+            text: "Submit";
+            variant: "primary";
+            visible: root.detail-status == "Draft" && !root.detail-dirty;
+            clicked => { root.detail-submit(); }
+        }
+    }
+
+    if root.detail-error-text != "": EmptyState {
+        x: Theme.spacing-4;
+        y: 100px;
+        width: parent.width - Theme.spacing-6;
+        height: parent.height - 130px;
+        icon: @image-url("icons/circle-alert.svg");
+        title: "Unable to open invoice";
+        description: root.detail-error-text;
+    }
+
+    if root.detail-error-text == "": Flickable {
+        x: Theme.spacing-4;
+        y: 76px;
+        width: parent.width - Theme.spacing-6;
+        height: parent.height - 92px;
+        content-width: parent.width;
+        content-height: root.content-height;
+
+        Card {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: 236px;
+            title: "Details";
+            content-padding: Theme.spacing-4;
+            Tabs {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                model: ["Details", "Payments", "Address & Contact", "Terms", "More Info"];
+                selected-index <=> root.detail-active-tab;
+            }
+            for field[index] in root.detail-fields: DetailFieldView {
+                visible: field.section == 0 && root.detail-active-tab == 0;
+                x: field.column * (root.field-width + Theme.spacing-4);
+                y: 50px + field.row * 62px;
+                width: root.field-width;
+                field: field;
+                edited(label, value) => { root.detail-field-edited(label, value); }
+            }
+        }
+
+        Card {
+            x: 0px;
+            y: 248px;
+            width: parent.width;
+            height: 92px;
+            title: "Stock";
+            content-padding: Theme.spacing-4;
+            for field[index] in root.detail-fields: DetailFieldView {
+                visible: field.section == 1;
+                x: field.column * (root.field-width + Theme.spacing-4);
+                y: field.row * 62px;
+                width: root.field-width;
+                field: field;
+                edited(label, value) => { root.detail-field-edited(label, value); }
+            }
+        }
+
+        Card {
+            x: 0px;
+            y: 352px;
+            width: parent.width;
+            height: 92px + root.detail-items.length * root.item-row-height + root.edit-extra + 46px;
+            title: "Items";
+            content-padding: Theme.spacing-3;
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: 34px;
+                border-radius: Theme.radius-sm;
+                background: Theme.surface-muted;
+                ColumnHeading { x: Theme.spacing-2; width: 34px; height: parent.height; label: "#"; }
+                ColumnHeading { x: 44px; width: parent.width - 418px; height: parent.height; label: "Item"; }
+                ColumnHeading { x: parent.width - 366px; width: 58px; height: parent.height; label: "Qty"; horizontal-alignment: right; }
+                ColumnHeading { x: parent.width - 300px; width: 86px; height: parent.height; label: "Rate"; horizontal-alignment: right; }
+                ColumnHeading { x: parent.width - 204px; width: 96px; height: parent.height; label: "Amount"; horizontal-alignment: right; }
+                ColumnHeading { x: parent.width - 100px; width: 92px; height: parent.height; label: "Warehouse"; }
+            }
+            if root.detail-items.length == 0: EmptyState {
+                x: 0px;
+                y: 38px;
+                width: parent.width;
+                height: 96px;
+                icon: @image-url("icons/package.svg");
+                title: "No items";
+            }
+            for item[index] in root.detail-items: DetailItemRow {
+                x: 0px;
+                y: 34px + index * root.item-row-height;
+                width: parent.width;
+                item: item;
+                row-index: index;
+                editing: index == root.detail-editing-index;
+                open(row) => { root.detail-item-open(row); }
+                select(row) => { root.detail-item-select(row); }
+                qty-edited(row, value) => { root.detail-item-qty-edited(row, value); }
+                rate-edited(row, value) => { root.detail-item-rate-edited(row, value); }
+                code-edited(row, value) => { root.detail-item-code-edited(row, value); }
+            }
+            Button {
+                x: 0px;
+                y: 42px + root.detail-items.length * root.item-row-height + root.edit-extra;
+                width: 94px;
+                text: "Add row";
+                variant: "secondary";
+                size: "sm";
+                visible: root.detail-status == "Draft";
+                clicked => { root.detail-item-add(); }
+            }
+            Button {
+                x: 104px;
+                y: 42px + root.detail-items.length * root.item-row-height + root.edit-extra;
+                width: 94px;
+                text: "Delete";
+                variant: "danger";
+                size: "sm";
+                visible: root.detail-status == "Draft" && root.detail-item-selected;
+                clicked => { root.detail-item-delete(); }
+            }
+        }
+
+        Card {
+            x: parent.width - 430px;
+            y: 502px + root.detail-items.length * root.item-row-height + root.edit-extra;
+            width: 430px;
+            height: 194px;
+            title: "Totals";
+            content-padding: Theme.spacing-4;
+            for field[index] in root.detail-fields: DetailFieldView {
+                visible: field.section == 2 && field.emphasized;
+                x: 0px;
+                y: index * 31px;
+                width: parent.width;
+                height: 30px;
+                field: field;
+                edited(label, value) => { root.detail-field-edited(label, value); }
+            }
+        }
+    }
+
+    if root.detail-validation-text != "": Rectangle {
+        x: parent.width / 2 - 210px;
+        y: parent.height / 2 - 92px;
+        width: 420px;
+        height: 184px;
+        z: 200;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.surface;
+        Text { x: Theme.spacing-4; y: Theme.spacing-4; width: parent.width - Theme.spacing-6; text: root.detail-validation-title == "" ? "Validation" : root.detail-validation-title; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-16; font-weight: Theme.font-weight-semibold; }
+        Text { x: Theme.spacing-4; y: 52px; width: parent.width - Theme.spacing-6; height: 76px; text: root.detail-validation-text; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-13; wrap: word-wrap; }
+        Button { x: parent.width - 102px; y: parent.height - 48px; width: 86px; text: "Close"; clicked => { root.detail-validation-close(); } }
+    }
+    if root.detail-confirm-text != "": Rectangle {
+        x: parent.width / 2 - 210px;
+        y: parent.height / 2 - 92px;
+        width: 420px;
+        height: 184px;
+        z: 200;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.surface;
+        Text { x: Theme.spacing-4; y: Theme.spacing-4; width: parent.width - Theme.spacing-6; text: "Cancel invoice?"; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-16; font-weight: Theme.font-weight-semibold; }
+        Text { x: Theme.spacing-4; y: 52px; width: parent.width - Theme.spacing-6; height: 66px; text: root.detail-confirm-text; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-13; wrap: word-wrap; }
+        Button { x: parent.width - 196px; y: parent.height - 48px; width: 86px; text: "No"; variant: "secondary"; clicked => { root.detail-cancel-no(); } }
+        Button { x: parent.width - 102px; y: parent.height - 48px; width: 86px; text: "Yes"; variant: "danger"; clicked => { root.detail-cancel-yes(); } }
+    }
+}

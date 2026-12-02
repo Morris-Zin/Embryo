@@ -1,0 +1,54 @@
+export struct CatalogChoice {
+    item-code: string,
+    item-name: string,
+    uom: string,
+    rate-text: string,
+    quantity-text: string,
+    barcode: string,
+}
+
+export struct VoucherLine {
+    item-code: string,
+    item-name: string,
+    qty-text: string,
+    uom: string,
+    rate-text: string,
+    amount-text: string,
+}
+
+export struct InvoiceRow {
+    name: string,
+    customer: string,
+    posting-date: string,
+    due-date: string,
+    total-text: string,
+    status: string,
+    customer-width: length,
+    name-width: length,
+}
+
+export struct DetailField {
+    label: string,
+    value: string,
+    column: int,
+    row: int,
+    section: int,
+    emphasized: bool,
+    checkbox: bool,
+    editable: bool,
+}
+
+export struct InvoiceDetailItem {
+    index-text: string,
+    item-text: string,
+    qty-text: string,
+    rate-text: string,
+    amount-text: string,
+    warehouse: string,
+    editable: bool,
+    item-code: string,
+    qty-value: string,
+    rate-value: string,
+    amount-value: string,
+    selected: bool,
+}
