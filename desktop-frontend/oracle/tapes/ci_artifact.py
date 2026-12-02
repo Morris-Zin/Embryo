@@ -181,8 +181,6 @@ def baseline(repo, out, branch, head, corpus=None):
 
 
 def desktop(repo, out, head, base, pull_request, wait):
-    if not Path(".github/workflows/desktop-build.yml").is_file():
-        return False
     event, profile = ("pull_request", "verify") if pull_request else ("push", "release")
     deadline = time.monotonic() + wait
     while True:
