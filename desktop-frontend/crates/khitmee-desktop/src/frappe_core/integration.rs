@@ -351,6 +351,9 @@ pub(crate) fn apply_router_route(
     app.set_shell_form_crumb(matches!(route, Route::Form { name, .. } if !name.is_empty()));
     app.set_shell_can_go_back(can_go_back);
     app.set_shell_can_go_forward(can_go_forward);
+    if Route::is_frappe_screen(route.screen_id()) && route.screen_id() != 8 {
+        app.invoke_focus_desk_shortcuts();
+    }
 }
 
 fn apply_route_context(state: &mut PilotState, desk: &mut FullDeskControllers, route: &Route) {
