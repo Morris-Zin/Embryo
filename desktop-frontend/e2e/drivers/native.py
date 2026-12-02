@@ -8,6 +8,7 @@ import os
 import re
 import socket
 import subprocess
+import time
 from urllib.error import URLError
 from urllib.parse import unquote, urlsplit
 from urllib.request import Request, urlopen
@@ -108,14 +109,19 @@ class NativeDriver:
             screen, document = "9", ""
         else:
             raise ActionError(f"No startup screen mapped to {path}")
-        try:
-            self.launch(screen, document)
-            if not until(self.desk_ready, timeout=15):
-                raise SetupError("Native Desk did not become visible after sign-in")
-        except SetupError:
-            raise
-        except Exception as error:
-            raise SetupError(f"Native launch failed: {error}") from error
+        for attempt in range(3):
+            try:
+                self.launch(screen, document)
+                if not until(self.desk_ready, timeout=15):
+                    raise SetupError("Native Desk did not become visible after sign-in")
+                return
+            except SetupError as error:
+                if str(error) != "Native Desk sign-in returned HTTP 429" or attempt == 2:
+                    raise
+                self.close()
+                time.sleep(2 * (attempt + 1))
+            except Exception as error:
+                raise SetupError(f"Native launch failed: {error}") from error
 
     def launch(self, screen, document):
         self.close()
