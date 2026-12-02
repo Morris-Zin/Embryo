@@ -172,6 +172,30 @@ fn contextual_route_doctype(screen: i32, doctype: &str, state: &PilotState) -> S
     choose_context_doctype(screen, current, configured_doctype_override().as_deref())
 }
 
+fn configured_report_name() -> String {
+    env::var("KHITMEE_REPORT_NAME")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "General Ledger".to_owned())
+}
+
+fn report_route_name_with_default(current_name: &str, default_name: &str) -> String {
+    let trimmed = current_name.trim();
+    if trimmed.is_empty() || trimmed == "Report" {
+        default_name.to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn report_route_name(current_name: &str) -> String {
+    report_route_name_with_default(current_name, &configured_report_name())
+}
+
+fn should_open_report_route(current_name: &str, has_result: bool, route_name: &str) -> bool {
+    !route_name.trim().is_empty() && (current_name != route_name || !has_result)
+}
+
 pub(crate) fn route_for_screen(
     screen: i32,
     state: &PilotState,
@@ -201,7 +225,7 @@ pub(crate) fn route_for_screen(
             workspace: desk.workspace.workspace.active_workspace.clone(),
         },
         10 => Route::Report {
-            name: desk.report.state().report_name.clone(),
+            name: report_route_name(&desk.report.state().report_name),
         },
         11 => Route::Dashboard {
             doctype: active_doctype(),
@@ -396,7 +420,11 @@ fn restore_route_context(
             refresh_frappe_form(app, state, "");
         }
         Route::Report { name } => {
-            if !name.is_empty() && desk.report.state().report_name != *name {
+            if should_open_report_route(
+                &desk.report.state().report_name,
+                desk.report.state().result.is_some(),
+                name,
+            ) {
                 if let Some(client) = active_client(state, desk) {
                     let _ = desk.report.open_query_report(&client, name);
                     sync_report_to_ui(app, desk);
@@ -1493,10 +1521,7 @@ pub fn resolve_initial_screen_and_bootstrap(
     match screen {
         9 => {}
         10 => {
-            let report_name = env::var("KHITMEE_REPORT_NAME")
-                .ok()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| "General Ledger".to_owned());
+            let report_name = configured_report_name();
             if let Some(client) = active_client(&mut state_ref, &desk_ref) {
                 let _ = desk_ref.report.open_query_report(&client, &report_name);
                 sync_report_to_ui(app, &desk_ref);
@@ -2865,5 +2890,41 @@ mod tests {
     fn report_key_normalization_accepts_tab_prefixed_keys() {
         assert_eq!(normalized_report_key("`tabSales Invoice`.`name`"), "name");
         assert_eq!(normalized_report_key("name"), "name");
+    }
+
+    #[test]
+    fn report_route_name_replaces_placeholder_but_preserves_selected_report() {
+        assert_eq!(
+            report_route_name_with_default("Report", "General Ledger"),
+            "General Ledger"
+        );
+        assert_eq!(
+            report_route_name_with_default("", "General Ledger"),
+            "General Ledger"
+        );
+        assert_eq!(
+            report_route_name_with_default("Stock Balance", "General Ledger"),
+            "Stock Balance"
+        );
+    }
+
+    #[test]
+    fn report_route_restore_opens_when_same_named_report_never_loaded() {
+        assert!(should_open_report_route(
+            "General Ledger",
+            false,
+            "General Ledger"
+        ));
+        assert!(!should_open_report_route(
+            "General Ledger",
+            true,
+            "General Ledger"
+        ));
+        assert!(should_open_report_route(
+            "Report",
+            false,
+            "General Ledger"
+        ));
+        assert!(!should_open_report_route("Report", false, ""));
     }
 }
