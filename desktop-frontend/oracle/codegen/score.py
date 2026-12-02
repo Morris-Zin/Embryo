@@ -167,7 +167,8 @@ def report_markdown(results: dict, executable: Path, passes: int) -> str:
          f"The repository comparator uses a 7 × 7 luminance window and blur sigma {BLUR:g}."),
         (f"Multi-start coordinate search used up to {passes} passes with bounded changes to text padding and "
          "position, font size, line height, letter spacing, label spacing, borders, corner radii and icon "
-         "geometry. SSIM ranks candidates first, followed by mean channel delta. Each local side-by-side "
+         "geometry. Crops already above 0.985 or below 0.88 are not searched. SSIM ranks "
+         "candidates first, followed by mean channel delta. Each local side-by-side "
          "image shows Edge on the left and Slint on the right."),
         "",
         (f"Compiled all registered components using the Slint 1.19.1 compiler through `slint-build` "
@@ -218,8 +219,6 @@ def pair_preview(reference: Path, native: Path, output: Path) -> None:
 
 SEARCH_STARTS = (
     {"top": -1, "font-size": -0.5},
-    {"top": 1, "line-height": -0.05},
-    {"left": 1, "letter-spacing": 0.1},
     {"font-size": 0.5, "line-height": 0.05, "label-size": 0.5},
 )
 
@@ -249,9 +248,13 @@ def score_case(process, request, reference, output, passes, sample):
         return cache[adjustment]
 
     zero = dict.fromkeys(ADJUSTMENTS, 0)
-    baseline = measure(zero)["meanSsim"]
-    best, optimum = multi_start_coordinate_search(
-        measure, zero, passes, SEARCH_STARTS, search_keys(request["kind"], sample))
+    zero_result = measure(zero)
+    baseline = zero_result["meanSsim"]
+    if baseline >= 0.985 or baseline < 0.88:
+        best, optimum = zero, zero_result
+    else:
+        best, optimum = multi_start_coordinate_search(
+            measure, zero, passes, SEARCH_STARTS, search_keys(request["kind"], sample))
     native = output / "best.png"
     render(process, {**request, "adjustment": [best[key] for key in ADJUSTMENTS], "out": str(native)})
     result = compare(reference, native, output / "best.json")
