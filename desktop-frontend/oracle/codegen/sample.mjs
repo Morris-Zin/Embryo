@@ -68,8 +68,8 @@ export async function sample(page, element, evidence, id, state, provenance, fie
       };
     };
     const rect = node.getBoundingClientRect();
-    const input = field && [...node.querySelectorAll(inputSelector)].find(visible);
-    const label = field && [...node.querySelectorAll('.control-label, .section-head, .grid-heading, .label-area')].find(visible);
+    const input = field ? [...node.querySelectorAll(inputSelector)].find(visible) : null;
+    const label = field ? [...node.querySelectorAll('.control-label, .section-head, .grid-heading, .label-area')].find(visible) : null;
     const offset = (item) => item ? {
       x: item.getBoundingClientRect().x - rect.x, y: item.getBoundingClientRect().y - rect.y,
     } : null;
