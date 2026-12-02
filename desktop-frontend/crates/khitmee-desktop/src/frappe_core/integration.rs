@@ -45,6 +45,7 @@ pub(crate) struct DeskLoads {
     pub(super) report_columns: std::collections::VecDeque<(Route, Vec<crate::frappe_report::GridColumnDto>)>,
     pub(super) list_route_filters: Option<Vec<serde_json::Value>>,
     pub(super) form: RouteGeneration,
+    pub(super) form_feedback: Option<String>,
     pub(super) form_rendered_tab: Option<usize>,
     pub(super) form_enriched: bool,
     pub(super) hide_empty_read_only_fields: Option<bool>,
@@ -54,7 +55,8 @@ pub(crate) struct DeskLoads {
 }
 
 impl DeskLoads {
-    fn invalidate(&self) {
+    fn invalidate(&mut self) {
+        self.form_feedback = None;
         self.list.bump();
         self.form.bump();
         self.report.bump();
@@ -1408,7 +1410,7 @@ fn submit_frappe_form_comment(
                     app.set_frappe_comment_draft("".into());
                 }
                 refresh_frappe_form(app, state, &name);
-                app.set_frappe_banner_text("Comment posted".into());
+                super::form::set_form_feedback(app, state, "Comment posted");
                 sync_write_dialogs_to_ui(app, desk);
             }
             Err(error) => show_frappe_form_error(app, "Comment", &error),
@@ -3299,7 +3301,7 @@ pub fn bind_full_desk_callbacks(
                             super::route_cache::invalidate_after_write(app, state, &doctype, &name);
                             state.frappe_form_dirty = false;
                             refresh_frappe_form(app, state, &name);
-                            app.set_frappe_banner_text("Cancelled".into());
+                            super::form::set_form_feedback(app, state, "Cancelled");
                         }
                         Ok(ConfirmedActionOutcome::Amended { doc }) => {
                             state.frappe_current_document_payload = Some(doc);

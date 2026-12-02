@@ -1342,6 +1342,11 @@ pub(crate) fn show_frappe_form_error(app: &AppWindow, action: &str, message: &st
     app.set_frappe_banner_text(format!("{action} failed: {message}").into());
 }
 
+pub(super) fn set_form_feedback(app: &AppWindow, state: &mut PilotState, message: &str) {
+    state.desk_loads.form_feedback = Some(message.to_owned());
+    app.set_frappe_banner_text(message.into());
+}
+
 fn form_document_for_save(
     current: Option<&serde_json::Value>,
     dirty: bool,
@@ -1433,7 +1438,7 @@ pub(crate) fn save_frappe_form(
                 }
                 let saved = form_document_matches(&saved, &doctype, &name).then_some(saved);
                 refresh_frappe_form_with_document(app, state, &name, saved);
-                app.set_frappe_banner_text(confirmation.into());
+                set_form_feedback(app, state, confirmation);
             }
             Err(message) => show_frappe_form_error(app, action, &message),
         },
@@ -1544,7 +1549,7 @@ pub(crate) fn delete_frappe_form_comment(
         |app, state, _, result| match result {
             Ok(name) => {
                 refresh_frappe_form(app, state, &name);
-                app.set_frappe_banner_text("Comment deleted".into());
+                set_form_feedback(app, state, "Comment deleted");
             }
             Err(message) => show_frappe_form_error(app, action, &message),
         },
@@ -1851,7 +1856,7 @@ fn apply_frappe_form(
         && document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) == 0;
     app.set_frappe_show_submit_banner(show_submit_banner);
     let intro_text = frappe_form_intro_text(&meta, &document).unwrap_or_default();
-    app.set_frappe_banner_text(intro_text.clone().into());
+    app.set_frappe_banner_text(state.desk_loads.form_feedback.as_deref().unwrap_or(&intro_text).into());
     let show_cancel_action = frappe_boolish(meta.get("is_submittable"))
         && document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) == 1;
     app.set_frappe_primary_action_text(
