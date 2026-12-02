@@ -304,6 +304,30 @@ class GroupingTests(unittest.TestCase):
         (suggestion,) = data["candidates"]
         self.assertIn("disjoint scopes", suggestion["reason"])
 
+    def test_overlapping_scope_sets_cannot_combine_guarded_recurrence(self):
+        paths = [f"apps/{name}.py" for name in ("ship", "stock", "returns")]
+        for path in paths:
+            (self.repo.root / path).touch()
+        self.repo.git("add", "apps")
+        for index in range(len(paths)):
+            self.repo.lesson_file(f"{index}.json", {
+                **V1, "run_id": f"run-{index}", "applies_to": [paths[index], paths[(index + 1) % len(paths)]],
+                "theme": "posting", "invariant": "Every accepted posting is recorded once", "status": "guarded",
+                "guards": [{"type": "unit_test", "ref": "apps/test_posting.py::T.test_case", "status": "proven"}],
+            })
+        data = plan(self.repo.root)
+        self.assertEqual(data["clusters"], [])
+        self.assertEqual(data["retire"], [])
+        self.assertEqual([pair["reason"] for pair in data["candidates"]], ["lessons have different scopes"] * 3)
+
+    def test_same_normalized_scope_can_consolidate(self):
+        self.repo.lesson_file("a.json", {**V1, "applies_to": ["./apps/ship.py", r"apps\stock.py"]})
+        self.repo.lesson_file("b.json", {
+            **V1, "run_id": "run-b", "applies_to": ["apps/stock.py", "apps/ship.py", "apps/stock.py"],
+        })
+        (cluster,) = plan(self.repo.root)["clusters"]
+        self.assertEqual(cluster["canonical"]["applies_to"], ["apps/ship.py", "apps/stock.py"])
+
     def test_shared_theme_without_matching_claims_is_for_review(self):
         self.repo.lesson_file("a.json", {**V1, "theme": "verification", "summary": "Worker lease renewal heartbeat"})
         self.repo.lesson_file("b.json", {

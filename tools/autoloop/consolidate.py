@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from .consolidation_writes import consolidation_mutex_path, read_consolidation, resume_transaction, write_transaction
-from .guard import GuardError, assert_safe_local_path, matches_any_glob
+from .guard import GuardError, _normalize_posix_path, assert_safe_local_path, matches_any_glob
 from .leases import acquire_mutex
 from .lessons import (
     LESSONS_DIR,
@@ -49,6 +49,7 @@ STOPWORDS = frozenset(
     """.split()
 )
 _WORD_RE = re.compile(r"[a-z0-9]+")
+_DISJOINT_SCOPES = "lessons have disjoint scopes"
 
 
 def _stem(word: str) -> str:
@@ -84,9 +85,21 @@ def _invariant(lesson: dict[str, Any]) -> str:
     return (lesson.get("invariant") or "").strip()
 
 
+def _same_invariant(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    invariant = _invariant(left)
+    return bool(invariant and invariant == _invariant(right))
+
+
+def _scope(lesson: dict[str, Any]) -> frozenset[str]:
+    return frozenset(map(_normalize_posix_path, lesson["applies_to"])) - {""}
+
+
 def _pair_scope_blocker(left: dict[str, Any], right: dict[str, Any]) -> str | None:
-    if not any(globs_overlap(a, b) for a in left["applies_to"] for b in right["applies_to"]):
-        return "lessons have disjoint scopes"
+    left_scope, right_scope = _scope(left), _scope(right)
+    if not any(globs_overlap(a, b) for a in left_scope for b in right_scope):
+        return _DISJOINT_SCOPES
+    if left_scope != right_scope:
+        return "lessons have different scopes"
     left_invariant, right_invariant = _invariant(left), _invariant(right)
     if left_invariant and right_invariant and left_invariant != right_invariant:
         return "lessons state different invariants"
@@ -110,8 +123,7 @@ def _claim_similarity(left: dict[str, Any], right: dict[str, Any]) -> float:
 def _same_mistake(left: dict[str, Any], right: dict[str, Any]) -> bool:
     if _pair_scope_blocker(left, right):
         return False
-    invariant = _invariant(left)
-    return bool(invariant and invariant == _invariant(right)) or _claim_similarity(left, right) >= SIMILARITY_THRESHOLD
+    return _same_invariant(left, right) or _claim_similarity(left, right) >= SIMILARITY_THRESHOLD
 
 
 def lesson_set_digest(repo: Path) -> str:
@@ -176,7 +188,7 @@ def _canonical(group: list[dict[str, Any]]) -> dict[str, Any]:
     token_sets = [tokens(_lesson_text(lesson)) for lesson in group]
     scores = [sum(jaccard(token_sets[i], other) for other in token_sets) for i in range(len(group))]
     best = group[max(range(len(group)), key=lambda i: (scores[i], len(group[i]["summary"])))]
-    applies_to = sorted({glob for lesson in group for glob in lesson["applies_to"]})
+    applies_to = sorted({glob for lesson in group for glob in _scope(lesson)})
     occurrences = sorted(
         (occ for lesson in group for occ in lesson["occurrences"]),
         key=lambda occ: (occ.get("created_at", ""), occ.get("run_id", "")),
@@ -245,8 +257,8 @@ def plan(repo: Path) -> dict[str, Any]:
         score = _claim_similarity(left, right)
         reason = _pair_scope_blocker(left, right)
         same_mistake = reason is None and _same_mistake(left, right)
-        threshold = SIMILARITY_THRESHOLD if reason else CANDIDATE_THRESHOLD
-        if not same_theme and not same_mistake and score < threshold:
+        threshold = SIMILARITY_THRESHOLD if reason == _DISJOINT_SCOPES else CANDIDATE_THRESHOLD
+        if not (same_theme or same_mistake or _same_invariant(left, right) or score >= threshold):
             continue
         if reason is None:
             if same_mistake:
