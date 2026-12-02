@@ -2,7 +2,7 @@
 /* Batch web-vs-web oracle capture used for SSIM noise-floor calibration. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { authenticate, chromium, openCaptureRoute, setDeskTheme } from './desk_session.mjs';
+import { authenticate, chromium, openCaptureRoute, serializeDeskReads, setDeskTheme } from './desk_session.mjs';
 
 function arg(name, fallback = '') {
   const index = process.argv.indexOf(`--${name}`);
@@ -44,6 +44,7 @@ async function main() {
       });
       try {
         await authenticate(context, baseUrl);
+        await serializeDeskReads(context, baseUrl);
         for (const item of items) {
           const captures = {};
           for (const label of ['a', 'b']) {

@@ -3,6 +3,22 @@ import { createRequire } from 'node:module';
 const require = createRequire(new URL('../../../perf-suite/browser/package.json', import.meta.url));
 export const { chromium } = require('@playwright/test');
 
+export async function serializeDeskReads(context, baseUrl) {
+  const origin = new URL(baseUrl).origin;
+  let previous = Promise.resolve();
+  // The perf bench admits one request at a time through its general Desk pool.
+  // Leave static assets and sockets on their normal paths.
+  await context.route((url) => url.origin === origin &&
+    /^\/(?:app|desk|api|files|private\/files)(?:\/|$)/.test(url.pathname), async (route) => {
+    const serve = previous.then(async () => {
+      const response = await route.fetch({ maxRedirects: 0, timeout: 25000 });
+      try { await route.fulfill({ response }); } finally { await response.dispose(); }
+    });
+    previous = serve.catch(() => {});
+    try { await serve; } catch { await route.abort().catch(() => {}); }
+  });
+}
+
 export async function authenticate(context, baseUrl) {
   const expectedUser = process.env.KHITMEE_ERP_USER || process.env.ERPNEXT_USERNAME || process.env.KHITMEE_ERP_USERNAME;
   const password = process.env.KHITMEE_ERP_PASS || process.env.ERPNEXT_PASSWORD || process.env.ADMIN_PASSWORD || process.env.KHITMEE_ERP_PASSWORD;
