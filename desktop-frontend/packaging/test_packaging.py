@@ -221,6 +221,7 @@ class PackagingTests(unittest.TestCase):
             "Write-DeterministicZip",
             "System.IO.Compression.ZipArchive",
             "DateTimeOffset]::new(1980, 1, 1",
+            "LastWriteTime.DateTime",
             "MaxZipBytes = 26437222",
             "Khitmee-Desktop-win64",
         ):

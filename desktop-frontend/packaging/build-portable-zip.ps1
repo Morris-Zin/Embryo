@@ -439,7 +439,9 @@ try {
         throw "Archive verification failed: khitmee-desktop.exe is empty."
     }
 
-    $nonFixedDates = @($entries | Where-Object { $_.LastWriteTime -ne [DateTimeOffset]::new(1980, 1, 1, 0, 0, 0, [TimeSpan]::Zero) })
+    # ZIP stores a timezone-less DOS clock. .NET reads that clock back with the machine's
+    # local offset, so compare the clock value rather than the DateTimeOffset instant.
+    $nonFixedDates = @($entries | Where-Object { $_.LastWriteTime.DateTime -ne [DateTime]::new(1980, 1, 1) })
     if ($nonFixedDates.Count -gt 0) {
         throw "Archive verification failed: ZIP timestamps are not deterministic."
     }
