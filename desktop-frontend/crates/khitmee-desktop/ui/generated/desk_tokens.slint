@@ -252,6 +252,16 @@ export global DeskTokens {
     out property <string> light-font: "InterVariable";
     out property <length> light-font-size: 14px;
     pure function light-adjust(kind: string, state: string) -> DeskAdjustment {
+        if (kind == "alert-toast") {
+            if (state == "default") { return { left: 2px, top: 1px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: -0.1px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 1px, icon-x: -2px, icon-y: 0px }; }
+            if (state == "hover") { return { left: 2px, top: 1px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: -0.1px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 1px, icon-x: -2px, icon-y: 0px }; }
+            return {};
+        }
+        if (kind == "attach") {
+            if (state == "focus") { return { left: -1px, top: 0px, font-size: 0px, radius: -2px, right: -1px, bottom: 0px, letter-spacing: -0.2px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "required") { return { left: -1px, top: 0px, font-size: 0px, radius: 0px, right: -1px, bottom: 0px, letter-spacing: -0.2px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            return {};
+        }
         if (kind == "chart-card") {
             if (state == "default") { return { left: -1px, top: -1px, font-size: -1px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             return {};
@@ -281,23 +291,23 @@ export global DeskTokens {
             return {};
         }
         if (kind == "data") {
-            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 1px, label-x: 0px, label-y: 1px, label-size: 0px, label-gap: 0px, icon-size: -2px, icon-x: 1px, icon-y: 1px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 1px, label-x: 0px, label-y: 1px, label-size: 0px, label-gap: 0px, icon-size: -2px, icon-x: 1px, icon-y: 1px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 1px, label-x: 0px, label-y: 1px, label-size: 0px, label-gap: 0px, icon-size: -2px, icon-x: 1px, icon-y: 1px }; }
+            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 1px, label-x: -2px, label-y: 1px, label-size: 0px, label-gap: 0px, icon-size: -2px, icon-x: 1px, icon-y: 1px }; }
             return {};
         }
         if (kind == "date") {
-            if (state == "default") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "disabled") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "hover") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "default") { return { left: 0px, top: -1px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "disabled") { return { left: 0px, top: -1px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "hover") { return { left: 0px, top: -1px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             return {};
         }
         if (kind == "datetime") {
-            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             return {};
         }
         if (kind == "dynamic-link") {
@@ -320,14 +330,14 @@ export global DeskTokens {
             return {};
         }
         if (kind == "float") {
-            if (state == "default") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "disabled") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "hover") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "default") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 2px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "disabled") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 2px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "hover") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 2px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             return {};
         }
         if (kind == "form-timeline-item") {
-            if (state == "default") { return { left: 0px, top: -2px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "hover") { return { left: 0px, top: -2px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "default") { return { left: 0px, top: -2px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: -0.2px, line-height: -0.1, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "hover") { return { left: 0px, top: -2px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: -0.2px, line-height: -0.1, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             return {};
         }
         if (kind == "ghost-button") {
@@ -355,7 +365,7 @@ export global DeskTokens {
         }
         if (kind == "link") {
             if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             return {};
@@ -371,8 +381,8 @@ export global DeskTokens {
             return {};
         }
         if (kind == "modal") {
-            if (state == "default") { return { left: -1px, top: -1px, font-size: -1px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "hover") { return { left: -1px, top: -1px, font-size: -1px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "default") { return { left: -1px, top: 0px, font-size: -1px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: -0.2px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "hover") { return { left: -1px, top: 0px, font-size: -1px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: -0.2px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             return {};
         }
         if (kind == "number-card") {
@@ -386,9 +396,20 @@ export global DeskTokens {
         }
         if (kind == "primary-button") {
             if (state == "default") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "disabled") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "disabled") { return { left: 0px, top: 0px, font-size: -0.5px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0.1px, line-height: 0.05, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0.5px, label-gap: 0px, icon-size: -2px, icon-x: 1px, icon-y: 1px }; }
             if (state == "focus") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             if (state == "hover") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            return {};
+        }
+        if (kind == "read-only") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: -0.5px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "disabled") { return { left: 0px, top: 0px, font-size: -0.5px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            return {};
+        }
+        if (kind == "secondary-button") {
+            if (state == "disabled") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: -2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             return {};
         }
         if (kind == "section-break") {
@@ -396,11 +417,11 @@ export global DeskTokens {
             return {};
         }
         if (kind == "select") {
-            if (state == "default") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "disabled") { return { left: 1px, top: -2px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "focus") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "hover") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "required") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "default") { return { left: -1px, top: 1px, font-size: 0px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: -0.2px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: -1px, icon-y: 0px }; }
+            if (state == "disabled") { return { left: 0px, top: -1px, font-size: -0.5px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0.1px, line-height: 0.05, stroke-width: 0px, input-x: 0px, input-y: 1px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "focus") { return { left: -1px, top: 1px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: -0.2px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: -1px, icon-y: 0px }; }
+            if (state == "hover") { return { left: -1px, top: 1px, font-size: 0px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: -0.2px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: -1px, icon-y: 0px }; }
+            if (state == "required") { return { left: -1px, top: 1px, font-size: 0px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: -0.2px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: -1px, icon-y: 0px }; }
             return {};
         }
         if (kind == "shortcut-card") {
@@ -429,8 +450,10 @@ export global DeskTokens {
             return {};
         }
         if (kind == "text-editor") {
-            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: -2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: -2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 1px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: -2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: -2px, input-y: 2px, label-x: 0px, label-y: 1px, label-size: 0px, label-gap: 2px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 2px, input-y: -2px, label-x: 0px, label-y: 1px, label-size: 0px, label-gap: -2px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: -2px, label-y: 1px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             return {};
         }
         if (kind == "text") {
@@ -441,9 +464,9 @@ export global DeskTokens {
             return {};
         }
         if (kind == "time") {
-            if (state == "default") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "disabled") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "hover") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "default") { return { left: 0px, top: 0px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: -0.2px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "disabled") { return { left: 0px, top: 0px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: -0.2px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: -0.2px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             return {};
         }
         return {};
@@ -629,6 +652,16 @@ export global DeskTokens {
     out property <string> dark-font: "InterVariable";
     out property <length> dark-font-size: 14px;
     pure function dark-adjust(kind: string, state: string) -> DeskAdjustment {
+        if (kind == "alert-toast") {
+            if (state == "default") { return { left: 2px, top: 1px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: -0.1px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 1px, icon-x: -1px, icon-y: 0px }; }
+            if (state == "hover") { return { left: 2px, top: 1px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: -0.1px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 1px, icon-x: -1px, icon-y: 0px }; }
+            return {};
+        }
+        if (kind == "attach") {
+            if (state == "focus") { return { left: -1px, top: 0px, font-size: 0px, radius: -2px, right: -1px, bottom: 0px, letter-spacing: -0.2px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "required") { return { left: -1px, top: 0px, font-size: 0px, radius: 0px, right: -1px, bottom: 0px, letter-spacing: -0.2px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            return {};
+        }
         if (kind == "chart-card") {
             if (state == "default") { return { left: -2px, top: -2px, font-size: -1px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             return {};
@@ -643,9 +676,9 @@ export global DeskTokens {
             return {};
         }
         if (kind == "code") {
-            if (state == "default") { return { left: 0px, top: 1px, font-size: -1px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "hover") { return { left: 0px, top: 1px, font-size: -1px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "required") { return { left: 0px, top: 1px, font-size: -1px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "default") { return { left: 0px, top: 0px, font-size: -1px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: -1px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "required") { return { left: 0px, top: 0px, font-size: -1px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             return {};
         }
         if (kind == "column-break") {
@@ -654,28 +687,28 @@ export global DeskTokens {
         }
         if (kind == "currency") {
             if (state == "default") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "disabled") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "disabled") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 1px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             if (state == "hover") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             return {};
         }
         if (kind == "data") {
-            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 1px, label-x: 0px, label-y: 1px, label-size: 0px, label-gap: 0px, icon-size: -2px, icon-x: 1px, icon-y: 1px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 1px, label-x: 0px, label-y: 1px, label-size: 0px, label-gap: 0px, icon-size: -2px, icon-x: 1px, icon-y: 1px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 1px, label-x: 0px, label-y: 1px, label-size: 0px, label-gap: 0px, icon-size: -2px, icon-x: 1px, icon-y: 1px }; }
+            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 1px, label-x: -2px, label-y: 1px, label-size: 0px, label-gap: 0px, icon-size: -2px, icon-x: 1px, icon-y: 1px }; }
             return {};
         }
         if (kind == "date") {
-            if (state == "default") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "disabled") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "hover") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "default") { return { left: 0px, top: -1px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "disabled") { return { left: 0px, top: -1px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "hover") { return { left: 0px, top: -1px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             return {};
         }
         if (kind == "datetime") {
-            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             return {};
         }
         if (kind == "dynamic-link") {
@@ -698,14 +731,14 @@ export global DeskTokens {
             return {};
         }
         if (kind == "float") {
-            if (state == "default") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "disabled") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "hover") { return { left: 0px, top: 2px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "default") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 2px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "disabled") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 2px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "hover") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 2px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             return {};
         }
         if (kind == "form-timeline-item") {
-            if (state == "default") { return { left: 0px, top: -2px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "hover") { return { left: 0px, top: -2px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "default") { return { left: 0px, top: -2px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: -0.2px, line-height: -0.1, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "hover") { return { left: 0px, top: -2px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: -0.2px, line-height: -0.1, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             return {};
         }
         if (kind == "ghost-button") {
@@ -749,12 +782,12 @@ export global DeskTokens {
             return {};
         }
         if (kind == "modal") {
-            if (state == "default") { return { left: -1px, top: 0px, font-size: -1px, radius: -2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "hover") { return { left: -1px, top: 0px, font-size: -1px, radius: -2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "default") { return { left: -1px, top: 0px, font-size: -1px, radius: -2px, right: 0px, bottom: 0px, letter-spacing: -0.2px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "hover") { return { left: -1px, top: 0px, font-size: -1px, radius: -2px, right: 0px, bottom: 0px, letter-spacing: -0.2px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             return {};
         }
         if (kind == "number-card") {
-            if (state == "default") { return { left: 2px, top: -2px, font-size: -1px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "default") { return { left: 2px, top: -2px, font-size: -1px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: -0.2px, line-height: 0, stroke-width: -0.5px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             return {};
         }
         if (kind == "page-head") {
@@ -764,9 +797,15 @@ export global DeskTokens {
         }
         if (kind == "primary-button") {
             if (state == "default") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "disabled") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "disabled") { return { left: 0px, top: 0px, font-size: -0.5px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0.1px, line-height: 0.05, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0.5px, label-gap: 0px, icon-size: -2px, icon-x: 1px, icon-y: 1px }; }
             if (state == "focus") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             if (state == "hover") { return { left: 2px, top: 0px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            return {};
+        }
+        if (kind == "secondary-button") {
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "disabled") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             return {};
         }
         if (kind == "section-break") {
@@ -774,11 +813,11 @@ export global DeskTokens {
             return {};
         }
         if (kind == "select") {
-            if (state == "default") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "disabled") { return { left: 1px, top: -2px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "focus") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "hover") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "required") { return { left: -1px, top: 1px, font-size: 0px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "default") { return { left: -1px, top: 1px, font-size: 0px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: -0.2px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: -1px, icon-y: 0px }; }
+            if (state == "disabled") { return { left: 0px, top: -1px, font-size: -0.5px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0.1px, line-height: 0.05, stroke-width: 0px, input-x: 0px, input-y: 1px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "focus") { return { left: -1px, top: 1px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: -0.2px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: -1px, icon-y: 0px }; }
+            if (state == "hover") { return { left: -1px, top: 1px, font-size: 0px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: -0.2px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: -1px, icon-y: 0px }; }
+            if (state == "required") { return { left: -1px, top: 1px, font-size: 0px, radius: 1px, right: 0px, bottom: 0px, letter-spacing: -0.2px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 0px, label-x: -2px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: -1px, icon-y: 0px }; }
             return {};
         }
         if (kind == "shortcut-card") {
@@ -807,8 +846,10 @@ export global DeskTokens {
             return {};
         }
         if (kind == "text-editor") {
-            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: -2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "default") { return { left: 0px, top: 0px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 1px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "focus") { return { left: 0px, top: 0px, font-size: 0px, radius: 2px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: -1px, label-x: 0px, label-y: 1px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 1px, input-y: 1px, label-x: 0px, label-y: 1px, label-size: 0px, label-gap: 1px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "required") { return { left: 0px, top: 0px, font-size: 0px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: -2px, label-y: 1px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             return {};
         }
         if (kind == "text") {
@@ -819,9 +860,9 @@ export global DeskTokens {
             return {};
         }
         if (kind == "time") {
-            if (state == "default") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "disabled") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
-            if (state == "hover") { return { left: 1px, top: -1px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: 0px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "default") { return { left: 0px, top: 0px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: -0.2px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "disabled") { return { left: 0px, top: 0px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: -0.2px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
+            if (state == "hover") { return { left: 0px, top: 0px, font-size: -1px, radius: 0px, right: 0px, bottom: 0px, letter-spacing: -0.2px, line-height: 0, stroke-width: 0px, input-x: 0px, input-y: 0px, label-x: 0px, label-y: 0px, label-size: 0px, label-gap: 0px, icon-size: 0px, icon-x: 0px, icon-y: 0px }; }
             return {};
         }
         return {};
