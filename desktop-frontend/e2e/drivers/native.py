@@ -8,6 +8,7 @@ import os
 import re
 import socket
 import subprocess
+import time
 from urllib.error import URLError
 from urllib.parse import unquote, urlsplit
 from urllib.request import Request, urlopen
@@ -108,14 +109,19 @@ class NativeDriver:
             screen, document = "9", ""
         else:
             raise ActionError(f"No startup screen mapped to {path}")
-        try:
-            self.launch(screen, document)
-            if not until(self.desk_ready, timeout=15):
-                raise SetupError("Native Desk did not become visible after sign-in")
-        except SetupError:
-            raise
-        except Exception as error:
-            raise SetupError(f"Native launch failed: {error}") from error
+        for attempt in range(3):
+            try:
+                self.launch(screen, document)
+                if not until(self.desk_ready, timeout=15):
+                    raise SetupError("Native Desk did not become visible after sign-in")
+                return
+            except SetupError as error:
+                if str(error) != "Native Desk sign-in returned HTTP 429" or attempt == 2:
+                    raise
+                self.close()
+                time.sleep(2 * (attempt + 1))
+            except Exception as error:
+                raise SetupError(f"Native launch failed: {error}") from error
 
     def launch(self, screen, document):
         self.close()
@@ -261,12 +267,12 @@ class NativeDriver:
             for text in reversed(pressed):
                 self.key(text, "Release")
 
-    def form_input(self, pattern):
+    def form_control(self, pattern, role):
         back = self.find("Back to list", "Button")
         cursor = {"x": back["absolutePosition"]["x"] + 200, "y": self.viewport[1] // 2}
         for _ in range(14):
             try:
-                element = self.find(pattern, "TextInput", timeout=0)
+                element = self.find(pattern, role, timeout=0)
             except ActionError:
                 delta = -420
             else:
@@ -276,10 +282,10 @@ class NativeDriver:
                 delta = cursor["y"] - center
             self.mcp.call("dispatch_pointer_scroll", windowHandle=self.window,
                           position=cursor, deltaX=0, deltaY=delta)
-        raise ActionError(f"No visible native form input matching {pattern!r} after scrolling")
+        raise ActionError(f"No visible native form {role} matching {pattern!r} after scrolling")
 
     def input(self, pattern, value, *, body=False):
-        element = self.form_input(pattern) if body else self.find(pattern, "TextInput")
+        element = self.form_control(pattern, "TextInput") if body else self.find(pattern, "TextInput")
         self.click(element)
         # The accessibility value setter does not run custom Slint field edited
         # callbacks on wrapper rectangles. Send the same keys as a Desk user.
@@ -293,15 +299,20 @@ class NativeDriver:
         self.input(re.escape({"description": "Description"}[field]), value, body=True)
 
     def click_action(self, action_name):
+        if action_name == "Delete comment":
+            self.click(self.form_control("Comment actions", "Button"))
+            self.click(self.find("Delete comment", "Button"))
+            self.click(self.find("Yes", "Button"))
+            return
         labels = {
-            "Save": "Save document", "Remove tag": "Remove tag",
-            "Delete comment": "Delete comment", "Remove assignment": "Remove Administrator",
+            "Save": "Save document", "Remove tag": "Remove tag e2e-test",
+            "Remove assignment": "Remove Administrator",
         }
         self.click(self.find(labels[action_name], "Button"))
 
     def add_tag(self, tag):
-        self.click(self.find("Add Tag|Tags", "Button"))
-        self.input("Add Tag|Tag", tag)
+        self.click(self.find("Add Tags", "Button"))
+        self.input("Tag", tag)
         self.press("Enter")
 
     def add_comment(self, text):
@@ -309,9 +320,9 @@ class NativeDriver:
         self.press("Enter")
 
     def assign_to(self, user):
-        self.click(self.find("Assign|Assign To", "Button"))
-        self.input("Assign User|Assign To", user)
-        self.click(self.find("Assign|Add", "Button"))
+        self.click(self.find("Assign To", "Button"))
+        self.input("Assign User", user)
+        self.click(self.find("Add", "Button"))
 
     def back(self):
         self.click(self.find("Back", "Button"))
@@ -345,14 +356,8 @@ class NativeDriver:
 
     @staticmethod
     def form_title(tree):
-        back = next((element for element in tree if label(element) == "Back to list"), None)
-        if back is None:
-            return ""
-        origin = back["absolutePosition"]
         header = next((element for element in tree
-                       if element.get("accessibleRole") == "Text"
-                       and element["absolutePosition"]["x"] == origin["x"] + 40
-                       and element["absolutePosition"]["y"] == origin["y"] - 4), None)
+                       if "FrappeFormView::document-title" in element_types(element)), None)
         return label(header) if header else ""
 
     @staticmethod
@@ -387,16 +392,9 @@ class NativeDriver:
 
     def header(self, path):
         self.screenshot(path)
-        tree = self.tree()
-        back = next(element for element in tree if label(element) == "Back to list")
-        origin = back["absolutePosition"]
-        x, y = origin["x"] - 12, origin["y"] - 12
-        header = next((element for element in tree
-                       if element["absolutePosition"] == {"x": x, "y": y}
-                       and element["size"]["height"] == 56 and element["size"]["width"] >= 300), None)
-        if header is None:
-            raise ActionError("No visible native form header bounds")
-        return (x, y, x + header["size"]["width"], y + 56)
+        header = self.find("Form header")
+        point, size = header["absolutePosition"], header["size"]
+        return (point["x"], point["y"], point["x"] + size["width"], point["y"] + size["height"])
 
     def header_geometry(self):
         labels = {"Not Saved", "Previous document", "Next document"}

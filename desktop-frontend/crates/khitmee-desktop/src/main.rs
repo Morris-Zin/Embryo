@@ -1355,12 +1355,8 @@ fn main() -> Result<(), slint::PlatformError> {
                         .map(str::to_owned)
                 })
                 .unwrap_or_else(|| "Data".to_owned());
-            if let Some(document) = state.frappe_current_document_payload.as_mut() {
-                if let Some(object) = document.as_object_mut() {
-                    object.insert(key.to_string(), frappe_input_json_value(&fieldtype, value.as_str()));
-                    state.frappe_form_dirty = true;
-                    app.set_frappe_form_dirty(true);
-                }
+            if !edit_frappe_form_field(&app, &mut state, key.as_str(), &fieldtype, value.as_str()) {
+                return;
             }
             if fieldtype == "Link" || fieldtype == "Dynamic Link" {
                 let link_target = state
@@ -1446,11 +1442,10 @@ fn main() -> Result<(), slint::PlatformError> {
         let state = state.clone();
         let desk = desk.clone();
         move || {
-            frappe_core::integration::start_primary_action(
-                &app.unwrap(),
-                &state.borrow(),
-                &mut desk.borrow_mut(),
-            );
+            let app = app.unwrap();
+            if app.get_frappe_show_primary_action() {
+                save_frappe_form(&app, &mut state.borrow_mut(), &mut desk.borrow_mut());
+            }
         }
     });
 
@@ -1459,23 +1454,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let state = state.clone();
         let desk = desk.clone();
         move |name| {
-            let app = app.unwrap();
-            let mut state = state.borrow_mut();
-            state.frappe_active_tab = 0;
-            state.frappe_current_document = name.to_string();
-            state.frappe_current_document_payload = None;
-            state.frappe_form_dirty = false;
-            let doctype = active_frappe_doctype(&state).to_owned();
-            refresh_frappe_form(&app, &mut state, name.as_str());
-            let mut desk_ref = desk.borrow_mut();
-            navigate_route(
-                &app,
-                &mut state,
-                &mut desk_ref,
-                Route::Form {
-                    doctype,
-                    name: name.to_string(),
-                },
+            frappe_core::integration::open_frappe_list_document(
+                &app.unwrap(), &state.borrow(), &desk.borrow(), name,
             );
         }
     });

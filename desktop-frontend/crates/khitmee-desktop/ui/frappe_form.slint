@@ -10,6 +10,7 @@ component FormLineInput inherits Rectangle {
     in property <string> accessible-name;
     in property <bool> numeric: false;
     in property <bool> dropdown: false;
+    in property <bool> read-only: false;
     in property <string> placeholder-text: "";
     callback edited(string);
     callback accepted(string);
@@ -26,6 +27,7 @@ component FormLineInput inherits Rectangle {
         x: Theme.spacing-3;
         width: parent.width - Theme.spacing-4 - (root.dropdown ? 18px : 0px);
         height: parent.height;
+        read-only: root.read-only;
         color: Theme.text;
         font-family: Theme.font-family;
         font-size: Theme.font-size-13;
@@ -91,6 +93,7 @@ component FormTextArea inherits Rectangle {
 
 component FormFieldControl inherits Rectangle {
     in property <FrappeField> field;
+    in property <bool> busy: false;
     callback field-edited(string, string);
     property <bool> multiline: field.fieldtype == "Small Text" || field.fieldtype == "Text" || field.fieldtype == "Long Text" || field.fieldtype == "Text Editor" || field.fieldtype == "Markdown Editor" || field.fieldtype == "HTML Editor" || field.fieldtype == "Code" || field.fieldtype == "JSON";
     property <bool> numeric: field.fieldtype == "Int" || field.fieldtype == "Long Int" || field.fieldtype == "Float" || field.fieldtype == "Currency" || field.fieldtype == "Percent" || field.fieldtype == "Duration";
@@ -112,14 +115,14 @@ component FormFieldControl inherits Rectangle {
         text: field.label + (field.required ? " *" : "");
         accessible-name: field.label;
         checked: field.checked;
-        enabled: !field.read-only;
+        enabled: !field.read-only && !root.busy;
         toggled(value) => { root.field-edited(field.key, value ? "1" : "0"); }
     }
     if field.fieldtype != "Check" && root.multiline: FormTextArea {
         x: 0px; y: 24px; width: parent.width; height: field.height;
         text: field.value;
         accessible-name: field.label;
-        read-only: field.read-only;
+        read-only: field.read-only || root.busy;
         monospace: field.fieldtype == "Code" || field.fieldtype == "JSON";
         left-padding: field.code-gutter != "" ? 40px : Theme.spacing-3;
         edited(value) => { root.field-edited(field.key, value); }
@@ -142,6 +145,7 @@ component FormFieldControl inherits Rectangle {
         accessible-name: field.label;
         numeric: root.numeric;
         dropdown: root.choice;
+        read-only: root.busy;
         edited(value) => { root.field-edited(field.key, value); }
     }
     if field.fieldtype != "Check" && field.fieldtype != "HTML" && field.fieldtype != "Heading" && field.read-only: Rectangle {
@@ -322,6 +326,7 @@ export component FrappeFormView inherits Rectangle {
     in property <[FrappeTimelineEntry]> timeline-entries: [];
     in property <[string]> tags: [];
     in property <bool> collaboration-actions-enabled: false;
+    in property <bool> busy: false;
     in-out property <string> comment-draft: "";
     in property <string> avatar-text;
     in property <string> user-initial;
@@ -463,7 +468,7 @@ export component FrappeFormView inherits Rectangle {
                 primary: true;
                 label: root.primary-action-text;
                 accessible-name: root.primary-action-text + " document";
-                clicked => { root.primary-action(); }
+                clicked => { if !root.busy { root.primary-action(); } }
             }
         }
     }
@@ -567,6 +572,7 @@ export component FrappeFormView inherits Rectangle {
             for field in root.fields: FormFieldControl {
                 x: field.x; y: field.y - root.content-top; width: field.width; height: field.height + 28px + field.desc-height;
                 field: field;
+                busy: root.busy;
                 field-edited(key, value) => { root.field-edited(key, value); }
             }
             for block in root.description-blocks: Text {
@@ -622,6 +628,7 @@ export component FrappeFormView inherits Rectangle {
                 placeholder-text: "Type a reply / comment";
                 accessible-name: "Add comment";
                 text <=> root.comment-draft;
+                read-only: root.busy;
                 edited(_) => { }
                 accepted(value) => {
                     if value != "" && root.document-name != "" {
@@ -634,7 +641,7 @@ export component FrappeFormView inherits Rectangle {
                 x: parent.width - self.width; y: comment-input.y;
                 height: comment-input.height;
                 text: "Comment";
-                enabled: root.document-name != "" && comment-input.text != "";
+                enabled: !root.busy && root.document-name != "" && comment-input.text != "";
                 clicked => {
                     root.comment-submitted(comment-input.text);
                     if !root.collaboration-actions-enabled { root.comment-draft = ""; }
@@ -722,6 +729,7 @@ export component FrappeFormView inherits Rectangle {
                 }
                 if root.tag-editor-open: FormLineInput {
                     accessible-name: "Tag";
+                    read-only: root.busy;
                     accepted(tag) => {
                         if tag != "" && root.tag-added(tag) {
                             root.tag-editor-open = false;
