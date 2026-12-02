@@ -1,0 +1,415 @@
+from contextlib import redirect_stderr
+from io import BytesIO, StringIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import ci_artifact
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+from impact import APP, select_scenarios
+from record import LONG_ORACLE_REQUEST_MS, Traffic, optimized_png, retry_busy_request
+from ratchet import compare
+from replay import SCENARIO_DIRS, load_scenarios, request_diff, scenario_archetype
+from replay_server import Replay, serve
+from tape import Store, canonical_json, live_read, match_key, request_key, response_body
+
+
+JSON = "application/json"
+FORM = "application/x-www-form-urlencoded"
+
+
+class NormalizationTests(unittest.TestCase):
+    def test_form_json_and_query_are_equivalent(self):
+        path = "/api/method/frappe.desk.reportview.get"
+        values = {"limit": 20, "filters": [["Item", "disabled", "=", 0]]}
+        query = urlencode({"limit": 20, "filters": json.dumps(values["filters"]), "_": "17000000000"})
+        body = canonical_json(values)
+        expected = request_key("POST", path, body, JSON)
+        self.assertEqual(expected, request_key("post", path + "?" + query))
+        self.assertEqual(expected, request_key("POST", path, query.rsplit("&", 1)[0].encode(), FORM))
+        self.assertEqual(expected, request_key("GET", path + "?" + query))
+        self.assertNotEqual(expected, request_key("POST", path, canonical_json({
+            **values, "filters": [["Item", "disabled", "=", "0"]],
+        }), JSON))
+
+    def test_path_arguments_and_duplicates_remain_distinct(self):
+        self.assertEqual(request_key("GET", "/api/resource/Sales Invoice"),
+                         request_key("GET", "http://example.local/api/resource/Sales%20Invoice"))
+        self.assertNotEqual(request_key("GET", "/api/resource/x%2Fy"), request_key("GET", "/api/resource/x/y"))
+        self.assertEqual(request_key("GET", "/a?tag=a&tag=b")["args"], {"tag": ["a", "b"]})
+        self.assertNotEqual(request_key("GET", "/a?tag=a&tag=b"), request_key("GET", "/a?tag=b&tag=a"))
+
+    def test_volatile_arguments_do_not_change_request_identity(self):
+        first = canonical_json({
+            "doc": {"modified": "2026-12-02 10:00:00.123", "creation": "2026-12-02 09:00:00"},
+            "csrf_token": "first", "client_voucher_id": "db6c5a48-8f38-4d69-a392-dd32a8f86f7d",
+            "posting_date": "2026-12-02",
+        })
+        second = canonical_json({
+            "doc": {"modified": "2026-12-02 10:00:01.456", "creation": "2026-12-02 09:00:01"},
+            "csrf_token": "second", "client_voucher_id": "7f78ec37-7d8c-462d-a1bb-d9905df35d3f",
+            "posting_date": "2026-12-02",
+        })
+        key = request_key("POST", "/api/method/save?_=17000000000.9", first, JSON)
+        self.assertEqual(key, request_key("POST", "/api/method/save?_=other", second, JSON))
+        self.assertNotIn("csrf_token", key["args"])
+        self.assertEqual(key["args"]["doc"]["modified"], "[timestamp]")
+        changed = json.loads(second)
+        changed["posting_date"] = "2026-12-03"
+        self.assertNotEqual(key, request_key("POST", "/api/method/save", canonical_json(changed), JSON))
+        self.assertNotEqual(
+            request_key("POST", "/api/method/rename", canonical_json({"name": "E2E-fixed"}), JSON),
+            request_key("POST", "/api/method/rename", canonical_json({"name": "E2E-other"}), JSON),
+        )
+
+    def test_read_method_transport_is_normalized_but_writes_are_not(self):
+        args = urlencode({"doctype": "Item", "name": "E2E-1"}).encode()
+        read = "/api/method/frappe.desk.form.load.getdoc"
+        self.assertEqual(
+            request_key("GET", "http://oracle" + read, args, "application/x-www-form-urlencoded"),
+            request_key("POST", "http://oracle" + read, args, "application/x-www-form-urlencoded"),
+        )
+        write = "/api/method/frappe.desk.form.save.savedocs"
+        self.assertNotEqual(
+            request_key("GET", "http://oracle" + write, args, "application/x-www-form-urlencoded")["method"],
+            request_key("POST", "http://oracle" + write, args, "application/x-www-form-urlencoded")["method"],
+        )
+
+    def test_secrets_removed_from_request_and_response(self):
+        key = request_key("POST", "/api/method/login?sid=secret", b'{"pwd":"secret","usr":"a"}', JSON)
+        self.assertEqual(key["args"], {"pwd": "[redacted]", "usr": "a"})
+        confidential = b'{"message":{"csrf_token":"secret","value":"literal-token","API Secret":"x"}}'
+        result = json.loads(response_body(confidential, JSON, ("literal-token",)))
+        self.assertEqual(set(result["message"].values()), {"[redacted]"})
+        self.assertEqual(response_body(b'frappe.csrf_token = "private";', "text/html"),
+                         b'frappe.csrf_token = "[redacted]";')
+
+    def test_metadata_defaults_preserve_explicit_parent_lookup(self):
+        path = "/api/method/frappe.desk.form.load.getdoctype?doctype=Item"
+        self.assertEqual(match_key(request_key("GET", path)), match_key(request_key("GET", path + "&with_parent=0")))
+        self.assertNotEqual(match_key(request_key("GET", path)), match_key(request_key("GET", path + "&with_parent=1")))
+
+    def test_fixture_normalization_preserves_business_values(self):
+        first = match_key(request_key("GET", "/api/resource/Item/E2E-123456abcdef"))
+        second = match_key(request_key("GET", "/api/resource/Item/E2E-123456fedcba"))
+        self.assertEqual(first, second)
+        self.assertNotEqual(first, match_key(request_key("GET", "/api/resource/Item/E2E-fixed")))
+        self.assertNotEqual(first, match_key(request_key("GET", "/api/resource/Item/E2E-123456fedcba"),
+                                             "123456abcdef"))
+
+    def test_live_fill_requires_an_explicit_read_even_for_get(self):
+        for path in ("/api/method/frappe.client.delete", "/api/method/custom.get_and_delete"):
+            for method in ("GET", "POST"):
+                self.assertFalse(live_read(method, request_key(method, path)))
+        path = "/api/method/frappe.desk.form.load.getdoctype"
+        self.assertTrue(live_read("POST", request_key("POST", path)))
+
+
+class RecordingSupportTests(unittest.TestCase):
+    def test_account_tree_can_leave_a_read_pending_but_waits_for_a_write(self):
+        with TemporaryDirectory() as scratch:
+            page = SimpleNamespace(on=lambda *_: None)
+            traffic = Traffic(page, "http://desk.example", Store(scratch), (), account_tree=True)
+
+            class RequestEvent:
+                method = "POST"
+                post_data_buffer = None
+                headers = {}
+
+                def __init__(self, rpc):
+                    self.url = "http://desk.example/api/method/" + rpc
+
+            read = RequestEvent("frappe.desk.form.load.getdoc")
+            write = RequestEvent("frappe.client.delete")
+            traffic.start(read)
+            traffic.start(write)
+            self.assertTrue(traffic.background(read, allow_tree_reads=True))
+            self.assertFalse(traffic.background(write, allow_tree_reads=True))
+            self.assertTrue(traffic.drain()[0]["pending"])
+            self.assertIn(write, traffic.pending)
+
+    def test_oracle_method_fetch_allows_long_tree_aggregation(self):
+        class Response:
+            status = 200
+            headers = {}
+
+            def dispose(self):
+                pass
+
+        class Route:
+            def __init__(self):
+                self.timeouts = []
+                self.fulfilled = False
+
+            def fetch(self, timeout, max_redirects):
+                self.timeouts.append(timeout)
+                return Response()
+
+            def fulfill(self, response):
+                self.fulfilled = True
+
+            def abort(self):
+                raise AssertionError("successful response should not abort")
+
+        driver = SimpleNamespace(playwright_error=Exception, page=SimpleNamespace(is_closed=lambda: False))
+        route = Route()
+        retry_busy_request(driver, route)
+        self.assertEqual(route.timeouts, [LONG_ORACLE_REQUEST_MS])
+        self.assertGreaterEqual(route.timeouts[0], 110000)
+        self.assertTrue(route.fulfilled)
+
+    def test_oracle_method_retry_honors_retry_after(self):
+        class Response:
+            def __init__(self, status):
+                self.status = status
+                self.headers = {"retry-after": "0.01"} if status == 429 else {}
+
+            def dispose(self):
+                pass
+
+        class Route:
+            def __init__(self):
+                self.responses = [Response(429), Response(200)]
+
+            def fetch(self, timeout, max_redirects):
+                return self.responses.pop(0)
+
+            def fulfill(self, response):
+                self.fulfilled = True
+
+            def abort(self):
+                raise AssertionError("successful retry should not abort")
+
+        driver = SimpleNamespace(playwright_error=Exception, page=SimpleNamespace(is_closed=lambda: False))
+        with patch("record.time.sleep") as sleep:
+            retry_busy_request(driver, Route())
+        sleep.assert_called_once_with(0.01)
+
+    def test_png_optimizer_is_lossless_and_never_expands(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow is not installed")
+        source = BytesIO()
+        Image.new("RGB", (128, 128), (240, 240, 240)).save(source, format="PNG", compress_level=1)
+        original = source.getvalue()
+        optimized = optimized_png(original)
+        self.assertLessEqual(len(optimized), len(original))
+        with Image.open(BytesIO(optimized)) as image:
+            self.assertEqual((image.size, image.getpixel((64, 64))), ((128, 128), (240, 240, 240)))
+
+
+class ReplayTests(unittest.TestCase):
+    def setUp(self):
+        scratch = self.enterContext(TemporaryDirectory())
+        self.store = Store(Path(scratch))
+
+    def response(self, message):
+        return {"status": 200, "headers": {"content-type": JSON},
+                "body": self.store.put("http", canonical_json({"message": message}))}
+
+    def test_native_client_reads_and_writes_sequence(self):
+        read, write = "/api/resource/Item/X", "/api/method/frappe.desk.form.save.savedocs"
+        data = canonical_json({"doc": {"name": "X", "description": "new"}})
+        read_key, write_key = request_key("GET", read), request_key("POST", write, data, JSON)
+        replay = Replay(self.store, {"bootstrap": [], "steps": [
+            {"traffic": [{"request": read_key, "response": self.response("old")}]},
+            {"traffic": [{"request": write_key, "response": self.response("saved")},
+                         {"request": read_key, "response": self.response("new")}]},
+        ]})
+        url = self.enterContext(serve(replay))
+
+        def call(path, data=None):
+            with urlopen(Request(url + path, data, {"Content-Type": JSON}), timeout=2) as result:
+                return json.load(result)["message"]
+
+        replay.begin(0)
+        self.assertEqual(call(read), "old")
+        replay.begin(1)
+        self.assertEqual(call(write, data), "saved")
+        self.assertEqual(call(read), "new")
+        self.assertTrue(request_diff([write_key, read_key], replay.requests(1))["passed"])
+        with self.assertRaises(HTTPError) as error:
+            call(write, data)
+        self.assertEqual(error.exception.code, 404)
+        error.exception.close()
+        self.assertFalse(request_diff([write_key, read_key], replay.requests(1))["passed"])
+        self.assertEqual(replay.requests(1)[-1]["match"], "unmatched")
+
+    def test_independent_reads_can_be_reordered(self):
+        first, second = request_key("GET", "/api/a"), request_key("GET", "/api/b")
+        actual = [{"request": key, "match": "step"} for key in (second, first)]
+        diff = request_diff([first, second], actual)
+        self.assertTrue(diff["passed"])
+        self.assertEqual((diff["missing"], diff["extra"], diff["unmatched"]), ([], [], []))
+
+    def test_hybrid_read_is_cached_and_cannot_satisfy_a_write(self):
+        read = request_key("POST", "/api/method/frappe.client.get_list")
+        write = request_key("POST", "/api/method/frappe.client.delete")
+        recorder = unittest.mock.Mock(return_value=self.response("extra"))
+        tape = {"bootstrap": [], "steps": [{"traffic": [{"request": write, "response": self.response("saved")}]}]}
+        replay = Replay(self.store, tape, recorder)
+        replay.begin(0)
+        wire = ("POST", read["path"], b"", JSON)
+        self.assertEqual(replay.dispatch(read, wire)[0], 200)
+        self.assertEqual(replay.dispatch(read, wire)[0], 200)
+        recorder.assert_called_once_with(read, *wire)
+        diff = request_diff([write], replay.requests())
+        self.assertFalse(diff["passed"])
+        self.assertEqual(diff["missing"], [write])
+        self.assertEqual(diff["native_extra_reads"], 2)
+        self.assertEqual(replay.dispatch(write)[0], 200)
+        self.assertEqual(replay.dispatch(write, ("POST", write["path"], b"", JSON))[0], 404)
+        recorder.assert_called_once()
+
+    def test_a_web_read_can_arrive_later_on_native_without_looking_ahead(self):
+        read = request_key("POST", "/api/method/frappe.desk.form.load.getdoc")
+        replay = Replay(self.store, {"bootstrap": [], "steps": [
+            {"traffic": []},
+            {"traffic": [{"request": read, "response": self.response("doc")}]},
+            {"traffic": []},
+        ]})
+        replay.begin(0)
+        self.assertEqual(replay.dispatch(read)[0], 404)
+        replay.begin(1)
+        replay.begin(2)
+        self.assertEqual(replay.dispatch(read)[0], 200)
+
+    def test_comment_readback_comes_from_a_matched_web_write(self):
+        add = request_key("POST", "/api/method/frappe.desk.form.utils.add_comment")
+        read = request_key("GET", "/api/resource/Comment/generated")
+        comment = {"name": "generated", "content": "Replay evidence"}
+        replay = Replay(self.store, {"bootstrap": [], "steps": [
+            {"traffic": [{"request": add, "response": self.response(comment)}]},
+        ]})
+        replay.begin(0)
+        self.assertEqual(replay.dispatch(read)[0], 404)
+        self.assertEqual(replay.dispatch(add)[0], 200)
+        self.assertEqual(json.loads(replay.dispatch(read)[2]), {"data": comment})
+        self.assertEqual(replay.requests()[-1]["match"], "write_readback")
+
+    def test_savedocs_normalizes_the_wire_formats_without_masking_an_edit(self):
+        path = "/api/method/frappe.desk.form.save.savedocs"
+        web = {"description": '<div class="ql-editor read-mode"><p>Expected\t</p></div>',
+               "weight_per_unit": "0", "__onload": {"from_web": True}}
+        native = {"description": "Expected", "weight_per_unit": 0.0, "image": None}
+        def key(doc):
+            return match_key(request_key("POST", path, canonical_json({"doc": doc}), JSON))
+        self.assertEqual(key(web), key(native))
+        self.assertNotEqual(key(web), key({**native, "description": "Changed"}))
+
+    def test_content_addressed_objects_reject_corruption(self):
+        identifier = self.store.put("png", b"test fixture")
+        self.assertEqual(self.store.put("png", b"test fixture"), identifier)
+        self.store.path("png", identifier).write_bytes(b"corrupt")
+        with self.assertRaises(ValueError):
+            self.store.read("png", identifier)
+
+    def test_recorder_preserves_response_and_omits_authentication_headers(self):
+        page = SimpleNamespace(on=lambda *_: None)
+        traffic = Traffic(page, "http://desk.example", self.store, ("session-material",))
+        response = SimpleNamespace(
+            status=200, headers={"content-type": JSON, "set-cookie": "sid=session-material"},
+            body=lambda: b'{"message":"ok","csrf_token":"session-material"}',
+        )
+
+        class RequestEvent:
+            method = "GET"
+            url = "https://asset.example/api/example"
+            post_data_buffer = None
+            headers = {"authorization": "session-material"}
+
+            def response(self):
+                return response
+
+        event = RequestEvent()
+        traffic.start(event)
+        response.request = event
+        traffic.response(response)
+        traffic.finish(event)
+        row, = traffic.drain()
+        self.assertTrue(row["external"])
+        self.assertEqual(row["request"]["path"], "/api/example")
+        self.assertEqual(row["response"]["headers"], {"content-type": JSON})
+        self.assertEqual(json.loads(self.store.read("http", row["response"]["body"])),
+                         {"csrf_token": "[redacted]", "message": "ok"})
+
+
+class CorpusArtifactTests(unittest.TestCase):
+    def test_committed_corpus_is_preferred_and_digest_checked(self):
+        with TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            source = root / "committed"
+            source.mkdir()
+            oracle = {"erpnext": "16.60.0", "frappe": "16.60.2", "site": "a" * 64}
+            (source / "manifest.json").write_text(json.dumps({"oracle": oracle}), encoding="utf-8")
+            out = root / "out"
+            env = {
+                "KHITMEE_ORACLE_ERPNEXT_VERSION": "16.60.0",
+                "KHITMEE_ORACLE_FRAPPE_VERSION": "16.60.2",
+                "KHITMEE_ORACLE_SITE_SHA256": "a" * 64,
+            }
+            with patch.object(ci_artifact, "COMMITTED_CORPUS", source), patch.dict("os.environ", env):
+                self.assertTrue(ci_artifact.copy_committed_corpus(out))
+                self.assertTrue((out / "manifest.json").is_file())
+                self.assertTrue(ci_artifact.corpus_digest_current("example/repo", out))
+
+    def test_stale_digest_fails_with_re_record_message(self):
+        with TemporaryDirectory() as scratch:
+            out = Path(scratch)
+            (out / "manifest.json").write_text(json.dumps({"oracle": {
+                "erpnext": "16.60.0", "frappe": "16.60.2", "site": "b" * 64,
+            }}), encoding="utf-8")
+            env = {
+                "KHITMEE_ORACLE_ERPNEXT_VERSION": "16.60.0",
+                "KHITMEE_ORACLE_FRAPPE_VERSION": "16.60.2",
+                "KHITMEE_ORACLE_SITE_SHA256": "a" * 64,
+            }
+            errors = StringIO()
+            with patch.dict("os.environ", env), redirect_stderr(errors):
+                self.assertFalse(ci_artifact.corpus_digest_current("example/repo", out))
+            self.assertIn("re-record tapes", errors.getvalue())
+
+
+class RatchetTests(unittest.TestCase):
+    def test_only_regressions_and_new_write_occurrences_fail(self):
+        request = {"method": "POST", "path": "/api/method/save", "args": {"value": "x"}}
+        def result(status, *writes):
+            return {"status": status, "unmatched_writes": writes}
+
+        base = {"scenarios": {"fixed": result("FAIL"), "broken": result("PASS"),
+                              "known": result("FAIL", request), "old": result("FAIL", request)}}
+        head = {"scenarios": {"fixed": result("PASS"), "broken": result("BLOCKED"),
+                              "known": result("FAIL", request, request), "old": result("FAIL", request),
+                              "new": result("FAIL")}}
+        regressions, improvements = compare(base, head)
+        self.assertEqual(regressions, ["broken: PASS → BLOCKED",
+                                       "known: 1 new unmatched POST /api/method/save"])
+        self.assertEqual(improvements, ["fixed: FAIL → PASS"])
+
+
+class ImpactTests(unittest.TestCase):
+    def test_impact_selection(self):
+        scenarios = load_scenarios(SCENARIO_DIRS)
+
+        def selected(*paths):
+            return select_scenarios(scenarios, paths, scenario_archetype)
+
+        self.assertEqual(selected("docs/architecture.md"), [])
+        self.assertEqual(selected("desktop-frontend/e2e/scenarios/form_save.json"), ["form_save"])
+        form = selected(APP + "ui/frappe_form.slint")
+        self.assertIn("form_save", form)
+        self.assertIn("list_open_back", form)
+        self.assertNotIn("oracle_app_item_view_dashboard", form)
+        self.assertEqual(selected(APP + "ui/shell.slint"), list(scenarios))
+        self.assertEqual(selected("desktop-frontend/e2e/scenarios/removed.json"), list(scenarios))
+
+
+if __name__ == "__main__":
+    unittest.main()

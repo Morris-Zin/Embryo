@@ -1,7 +1,7 @@
 # Desk services oracle
 
 Observed 2026-12-02 in Playwright Chromium with the Microsoft Edge channel, at
-`http://127.0.0.1:18086` on the live v16 Desk. Logged in through
+`http://127.0.0.1:18087` on the live v16 Desk. Logged in through
 `POST /api/method/login` and observed Home at `/desk/setup/home` at 1280 × 800.
 The perf frontend admits one general request at a time and returned HTTP 429
 on overlapping startup requests. The successful capture serialized application

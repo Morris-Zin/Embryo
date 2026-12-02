@@ -1,0 +1,71 @@
+# Load after perf-suite/docker/compose.base.yaml, without a perf profile.
+name: khitmee-oracle
+
+x-oracle-app: &oracle-app
+  image: ${ORACLE_ERP_IMAGE:?Run oracle.sh bootstrap}
+  environment:
+    PYTHONPATH: /home/frappe/frappe-bench/apps/khitmee_ops
+  volumes:
+    - &oracle-app-bind
+      type: bind
+      source: ${ORACLE_STATE_DIR:?Run oracle.sh bootstrap}/khitmee_ops
+      target: /home/frappe/frappe-bench/apps/khitmee_ops
+      read_only: true
+      bind:
+        create_host_path: false
+
+services:
+  configurator: *oracle-app
+
+  db:
+    image: ${ORACLE_DB_IMAGE:?Run oracle.sh bootstrap}
+
+  redis-cache:
+    image: ${ORACLE_CACHE_IMAGE:?Run oracle.sh bootstrap}
+
+  redis-queue:
+    image: ${ORACLE_QUEUE_IMAGE:?Run oracle.sh bootstrap}
+
+  backend:
+    <<: *oracle-app
+    command:
+      - /home/frappe/frappe-bench/env/bin/gunicorn
+      - --chdir=/home/frappe/frappe-bench/sites
+      - --bind=0.0.0.0:8000
+      - --threads=4
+      - --workers=3
+      - --worker-class=gthread
+      - --worker-tmp-dir=/dev/shm
+      - --timeout=120
+      - --keep-alive=65
+      - --preload
+      - --max-requests=1500
+      - --max-requests-jitter=300
+      - frappe.app:application
+
+  frontend:
+    <<: *oracle-app
+    ports: !override
+      - "127.0.0.1:18087:8080"
+
+  websocket: *oracle-app
+  scheduler: *oracle-app
+
+  queue:
+    <<: *oracle-app
+    command: [bench, worker]
+    restart: unless-stopped
+    depends_on:
+      configurator:
+        condition: service_completed_successfully
+    volumes:
+      - perf-sites:/home/frappe/frappe-bench/sites
+      - *oracle-app-bind
+
+volumes:
+  perf-db-data:
+    name: khitmee-oracle-db
+  perf-sites:
+    name: khitmee-oracle-sites
+  perf-redis-queue-data:
+    name: khitmee-oracle-queue

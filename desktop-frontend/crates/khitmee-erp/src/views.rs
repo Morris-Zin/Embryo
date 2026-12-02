@@ -1320,7 +1320,7 @@ mod tests {
     #[test]
     fn builds_encoded_download_pdf_url_and_parses_print_formats() {
         let url = build_download_pdf_url(
-            "http://127.0.0.1:18086/",
+            "http://127.0.0.1:18087/",
             "Sales Invoice",
             "ACC-SINV-2026-0001",
             Some("Pos Invoice Format"),
@@ -1329,11 +1329,11 @@ mod tests {
         );
         assert_eq!(
             url,
-            "http://127.0.0.1:18086/api/method/frappe.utils.print_format.download_pdf?doctype=Sales%20Invoice&name=ACC-SINV-2026-0001&no_letterhead=0&format=Pos%20Invoice%20Format&letterhead=Main%20Letterhead"
+            "http://127.0.0.1:18087/api/method/frappe.utils.print_format.download_pdf?doctype=Sales%20Invoice&name=ACC-SINV-2026-0001&no_letterhead=0&format=Pos%20Invoice%20Format&letterhead=Main%20Letterhead"
         );
 
         let url_no_lh = build_download_pdf_url(
-            "http://127.0.0.1:18086",
+            "http://127.0.0.1:18087",
             "Task",
             "TASK-1",
             None,
@@ -1342,7 +1342,7 @@ mod tests {
         );
         assert_eq!(
             url_no_lh,
-            "http://127.0.0.1:18086/api/method/frappe.utils.print_format.download_pdf?doctype=Task&name=TASK-1&no_letterhead=1"
+            "http://127.0.0.1:18087/api/method/frappe.utils.print_format.download_pdf?doctype=Task&name=TASK-1&no_letterhead=1"
         );
 
         let formats = parse_print_formats(&json!([

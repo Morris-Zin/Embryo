@@ -22,6 +22,10 @@ ACTIONS = {
     "set_field",
     "press",
     "click_action",
+    "click_control",
+    "select_field",
+    "choose_link",
+    "grid_action",
     "add_tag",
     "add_comment",
     "assign_to",
@@ -43,6 +47,8 @@ ASSERTIONS = {
     "breadcrumb_is",
     "breadcrumb_contains",
     "feedback_shown",
+    "control_shown",
+    "form_number",
     "server_state",
     "ssim_vs_web",
     "rpc_shape",
@@ -58,6 +64,10 @@ ACTION_REQUIRED_ARGS = {
     "set_field": ("field", "value"),
     "press": ("keys",),
     "click_action": ("action_name",),
+    "click_control": ("label",),
+    "select_field": ("field", "label", "value"),
+    "choose_link": ("field", "label", "target", "query", "choice"),
+    "grid_action": ("table", "label", "operation"),
     "add_tag": ("tag",),
     "add_comment": ("text",),
     "assign_to": ("user",),
@@ -80,6 +90,7 @@ SHORTHAND = {
     "open_list_row": "index",
     "press": "keys",
     "click_action": "action_name",
+    "click_control": "label",
     "add_tag": "tag",
     "add_comment": "text",
     "assign_to": "user",
@@ -180,10 +191,16 @@ def parse_step(raw: Any, index: int) -> dict[str, Any]:
         assertion = raw["assert"]
         if assertion not in ASSERTIONS:
             raise ScenarioError(f"{where}: unsupported assertion {assertion!r}")
+        if "timeout" in raw:
+            timeout = raw["timeout"]
+            if type(timeout) not in (int, float) or not 0 < timeout <= 60:
+                raise ScenarioError(f"{where}: timeout must be in (0, 60] seconds")
         if assertion not in {"server_state", "ssim_vs_web", "feedback_shown", "rpc_shape", "dom_delta"} and "value" not in raw and assertion != "route_is":
             raise ScenarioError(f"{where}: assertion {assertion!r} missing value")
         if assertion == "route_is" and "route" not in raw and "value" not in raw:
             raise ScenarioError(f"{where}: route_is missing route")
+        if assertion == "form_number" and not all(isinstance(raw.get(key), str) for key in ("field", "label")):
+            raise ScenarioError(f"{where}: form_number requires a field and label")
         if assertion in {"server_state", "rpc_shape", "dom_delta"} and not isinstance(raw.get("check"), dict):
             raise ScenarioError(f"{where}: {assertion} missing object-valued check")
         if assertion in {"server_state", "feedback_shown"} and "value" not in raw:

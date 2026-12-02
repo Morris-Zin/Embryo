@@ -1511,8 +1511,8 @@ mod tests {
     #[test]
     fn normalize_server_url_trims_slashes_and_rejects_invalid_schemes() {
         assert_eq!(
-            normalize_server_url("  http://127.0.0.1:18086/// ").unwrap(),
-            "http://127.0.0.1:18086"
+            normalize_server_url("  http://127.0.0.1:18087/// ").unwrap(),
+            "http://127.0.0.1:18087"
         );
         assert_eq!(
             normalize_server_url("https://erp.example.com/").unwrap(),
@@ -1527,10 +1527,10 @@ mod tests {
     fn login_with_session_validates_inputs_before_network() {
         assert!(ErpClient::login_with_session("", "Administrator", "admin").is_err());
         assert!(
-            ErpClient::login_with_session("http://127.0.0.1:18086", "   ", "admin").is_err()
+            ErpClient::login_with_session("http://127.0.0.1:18087", "   ", "admin").is_err()
         );
         assert!(
-            ErpClient::login_with_session("http://127.0.0.1:18086", "Administrator", "").is_err()
+            ErpClient::login_with_session("http://127.0.0.1:18087", "Administrator", "").is_err()
         );
     }
 

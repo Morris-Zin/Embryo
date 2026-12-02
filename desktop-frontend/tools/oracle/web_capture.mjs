@@ -8,7 +8,7 @@ function arg(name, fallback = '') {
   const index = process.argv.indexOf(`--${name}`);
   return index >= 0 ? process.argv[index + 1] : fallback;
 }
-const baseUrl = arg('base-url', 'http://127.0.0.1:18086').replace(/\/$/, '');
+const baseUrl = arg('base-url', 'http://127.0.0.1:18087').replace(/\/$/, '');
 const route = arg('route', '/app');
 const fixedInvoicePage = process.argv.includes('--fixed-invoice-page');
 const width = Number(arg('width', '1180'));

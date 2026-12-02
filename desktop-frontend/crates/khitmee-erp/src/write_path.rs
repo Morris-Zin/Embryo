@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::error::Error;
 use std::path::Path;
+use std::time::Duration;
 
 pub type WriteResult<T> = ErpResult<T>;
 
@@ -513,6 +514,9 @@ impl ErpClient {
             .http_client()
             .post(format!("{}/api/method/{endpoint}", self.base_url()))
             .form(args);
+        if matches!(endpoint, "frappe.desk.form.save.savedocs" | "frappe.desk.form.save.cancel") {
+            request = request.timeout(Duration::from_secs(90));
+        }
         if let Some(token) = self.csrf_token() {
             request = request.header("X-Frappe-CSRF-Token", token);
         }
@@ -623,6 +627,53 @@ impl ErpClient {
         let response =
             self.post_method("frappe.desk.search.search_link", &Value::Object(payload))?;
         Ok(parse_link_search_results(&response))
+    }
+
+    pub fn validate_link_and_fetch(
+        &self,
+        doctype: &str,
+        name: &str,
+        reference: &str,
+        fields: &[&str],
+    ) -> WriteResult<Value> {
+        let fields = serde_json::to_string(fields)?;
+        self.post_form_method("frappe.client.validate_link_and_fetch", &[
+            ("doctype", doctype),
+            ("docname", name),
+            ("reference_doctype", reference),
+            ("fields_to_fetch", &fields),
+        ])
+    }
+
+    pub fn process_transaction_item(
+        &self,
+        doc: &Value,
+        parentfield: &str,
+        index: usize,
+    ) -> WriteResult<Option<Value>> {
+        let args = json!({
+            "item_idx": index,
+            "reset_item_details": true,
+            "parentfield": parentfield,
+        }).to_string();
+        let payload = self.post_form_method("run_doc_method", &[
+            ("method", "process_item_selection"),
+            ("docs", &doc.to_string()),
+            ("args", &args),
+        ])?;
+        Ok(payload["docs"].as_array().and_then(|docs| docs.first()).cloned())
+    }
+
+    pub fn preview_transaction_item_edit(
+        &self,
+        doc: &Value,
+        index: usize,
+        field: &str,
+    ) -> WriteResult<Value> {
+        self.post_method(
+            "khitmee_ops.api.transaction_preview.recalculate",
+            &json!({"document": doc, "item_idx": index, "field": field}),
+        )
     }
 
     pub fn delete_document(&self, doctype: &str, name: &str) -> WriteResult<Value> {
@@ -900,6 +951,19 @@ mod tests {
             assert_eq!(Value::Object(args), json!({"doc":doc.to_string(),"action":action}));
             assert_eq!(response, saved);
         }
+    }
+
+    #[test]
+    fn validates_link_and_returns_the_unwrapped_fields() {
+        let expected = json!({"name":"Baby Care","description":"Catalog group"});
+        let (args, validated) = capture_form_post(
+            "frappe.client.validate_link_and_fetch",
+            json!({"message":expected}),
+            |client| client.validate_link_and_fetch("Item Group", "Baby Care", "Item", &["description"]),
+        );
+        assert_eq!(args["fields_to_fetch"], "[\"description\"]");
+        assert_eq!(args["reference_doctype"], "Item");
+        assert_eq!(validated, expected);
     }
 
     #[test]

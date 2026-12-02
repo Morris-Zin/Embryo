@@ -5,11 +5,80 @@ import re
 import time
 from urllib.parse import parse_qsl, urlsplit
 
-from drivers import ActionError, canonical_route
+from drivers import ActionError, SetupError, canonical_route, numeric_value, route_parts
 
 
 def desk_route(url):
     return canonical_route(url)
+
+ACRONYMS = {"pos": "POS", "uom": "UOM", "gst": "GST", "hsn": "HSN", "bom": "BOM", "gl": "GL"}
+WORKSPACE_SLUGS = {
+    "accounting", "assets", "buying", "crm", "hr", "manufacturing", "payroll",
+    "projects", "quality-management", "selling", "setup", "stock", "support", "users",
+}
+PAGE_SLUGS = {"desktop", "modules", "user-profile"}
+VIEW_NAMES = {
+    "report": "Report", "dashboard": "Dashboard", "tree": "Tree",
+    "kanban": "Kanban", "calendar": "Calendar", "list": "List",
+}
+DESK_MARKERS = {
+    "list": ".list-view, .list-row-container, .frappe-list, .result, .no-result",
+    "form": ".form-layout",
+    "report": ".report-wrapper, .frappe-report, .datatable, .report-view",
+    "query-report": ".query-report, .report-wrapper, .report-summary, .datatable",
+    "print": ".print-preview, .print-format, .print-wrapper, .print-preview-wrapper, .preview-beta-wrapper, .print-preview-sidebar",
+    "kanban": ".kanban-board, .kanban-column",
+    "calendar": ".fc, .calendar",
+    "dashboard": ".dashboard-view, .dashboard-charts",
+    "tree": ".tree, .tree-node",
+    "workspace": ".workspace, .workspace-page, .widget-group, .codex-editor",
+    "page": ".page-head, .page-content, .desktop-container",
+}
+
+
+def humanize_slug(value):
+    return " ".join(ACRONYMS.get(part, part.capitalize()) for part in value.split("-"))
+
+
+def visible_marker(selector):
+    return ", ".join(part.strip() + ":visible" for part in selector.split(","))
+
+
+def desk_route_archetype(route):
+    parts = route_parts(canonical_route(route))
+    if not parts:
+        return "workspace"
+    if parts[0] == "query-report":
+        return "query-report"
+    if parts[0] == "print":
+        return "print"
+    if len(parts) == 1:
+        return "workspace" if parts[0] in WORKSPACE_SLUGS else (
+            "page" if parts[0] in PAGE_SLUGS else "list"
+        )
+    if len(parts) >= 3 and parts[1] == "view":
+        return parts[2]
+    return "form"
+
+
+def desk_route_parts(route):
+    """Translate the shared `/app` route vocabulary to Frappe's internal route tuple."""
+    parts = route_parts(canonical_route(route))
+    if not parts:
+        return []
+    if len(parts) == 1:
+        if parts[0] in WORKSPACE_SLUGS or parts[0] in PAGE_SLUGS:
+            return [parts[0]]
+        return ["List", humanize_slug(parts[0]), "List"]
+    if parts[0] == "query-report" and len(parts) >= 2:
+        return ["query-report", parts[1]]
+    if parts[0] == "print" and len(parts) >= 3:
+        return ["print", humanize_slug(parts[1]), parts[2]]
+    if len(parts) >= 3 and parts[1] == "view":
+        return ["List", humanize_slug(parts[0]), VIEW_NAMES.get(parts[2], parts[2].capitalize())]
+    if len(parts) == 2:
+        return ["Form", humanize_slug(parts[0]), parts[1]]
+    raise ActionError(f"No Desk route mapping for {route}")
 
 
 def argument_shape(value):
@@ -115,7 +184,7 @@ class WebDriver:
             if storage_state is None:
                 self.login()
             self.page = self.session.new_page()
-            self.page.set_default_timeout(7000)
+            self.page.set_default_timeout(15000)
             self.rpc_log = []
             self.page.on("request", self.record_request)
             self.page.route(credentials.url + "/api/method/**", self.retry_busy_request)
@@ -161,9 +230,11 @@ class WebDriver:
     def retry_busy_request(self, route):
         # Retry the bench proxy's admission rejection. Keep the original
         # method, headers and body, and forward the real response to Desk.
+        method = urlsplit(route.request.url).path.rsplit("/", 1)[-1]
+        timeout = 45000 if method in {"frappe.desk.form.save.savedocs", "frappe.desk.form.save.cancel"} else 15000
         for attempt in range(6):
             try:
-                response = route.fetch(timeout=15000, max_redirects=0)
+                response = route.fetch(timeout=timeout, max_redirects=0)
             except self.playwright_error:
                 # Playwright includes authenticated request headers in fetch errors.
                 if not self.page.is_closed():
@@ -240,20 +311,79 @@ class WebDriver:
                 }))"""
         )
 
-    def open_route(self, route):
-        if route == "/app/item" or route.startswith("/app/item/"):
-            route = "/desk/stock" + route.removeprefix("/app")
-        for attempt in range(3):
+    def boot_desk(self):
+        try:
+            ready = self.page.evaluate(
+                "Boolean(window.frappe?.set_route && window.frappe?.get_route?.())"
+            )
+        except self.playwright_error:
+            ready = False
+        if ready:
+            return
+        self.navigate("/app", wait_until="domcontentloaded")
+        self.page.wait_for_function(
+            "Boolean(window.frappe?.set_route && window.frappe?.get_route?.())", timeout=25000,
+        )
+
+    def navigate(self, route, wait_until="commit"):
+        for attempt in range(5):
             try:
-                response = self.page.goto(route, wait_until="commit", timeout=20000)
-                if response is not None and not response.ok and response.status != 429:
-                    raise ActionError(f"Desk navigation returned HTTP {response.status}")
-                self.page.locator(".page-head:visible").first.wait_for(timeout=12000)
-                return
+                response = self.page.goto(route, wait_until=wait_until, timeout=20000)
             except self.playwright_error as error:
-                if attempt == 2 or not (isinstance(error, self.timeout_error) or "net::ERR_ABORTED" in str(error)):
+                if attempt == 4 or not (isinstance(error, self.timeout_error) or "net::ERR_ABORTED" in str(error)):
                     raise
                 time.sleep(0.35)
+                continue
+            if response is None or response.ok:
+                return
+            if response.status != 429:
+                raise ActionError(f"Desk navigation returned HTTP {response.status}")
+            if attempt == 4:
+                raise SetupError("Desk navigation remained rate-limited after five attempts")
+            time.sleep(min(3 * (2 ** attempt), 15))
+
+    def wait_for_shared_route(self, expected, timeout=20):
+        deadline = time.monotonic() + timeout
+        actual = canonical_route(self.page.url)
+        while time.monotonic() < deadline:
+            actual = canonical_route(self.page.url)
+            if actual == expected:
+                return actual
+            time.sleep(0.12)
+        raise ActionError(f"Desk navigation ended at {actual}")
+
+    def open_route(self, route):
+        # The oracle crawler navigates through Desk's client-side router after
+        # booting `/app`. Directly requesting deep `/desk/<module>/...` URLs is
+        # not equivalent: several tree/list/page routes are slow or invalid as
+        # server entry points even though they are valid SPA destinations.
+        expected = canonical_route(route)
+        internal = desk_route_parts(expected)
+        module = {"Item": "stock", "Customer": "selling", "Sales Order": "selling"}.get(
+            internal[1] if len(internal) == 3 else None,
+        )
+        if module and internal[0] == "List" and internal[2] == "List":
+            self.navigate(f"/desk/{module}" + expected.removeprefix("/app"))
+            self.page.locator(visible_marker(DESK_MARKERS["list"])).first.wait_for(timeout=20000)
+            return
+        if len(internal) == 3 and internal[0] == "Form" and internal[2] != "new":
+            # Owner form scenarios exercise the document's interactive controls.
+            # A fresh deep link mounts the full form view; the SPA router can expose
+            # the title/breadcrumb before those controls are interactable.
+            deep_route = f"/desk/{module}" + expected.removeprefix("/app") if module else expected
+            self.navigate(deep_route)
+            self.page.locator(".page-head:visible").first.wait_for(timeout=20000)
+            return
+        self.boot_desk()
+        if len(internal) == 3 and internal[0] == "Form" and internal[2] == "new":
+            self.page.evaluate("(parts) => { window.frappe.new_doc(parts[1]); }", internal)
+        elif internal:
+            self.page.evaluate("(parts) => { window.frappe.set_route(...parts); }", internal)
+        else:
+            self.page.evaluate("() => { window.frappe.set_route(); }")
+        self.wait_for_shared_route(expected)
+        marker = DESK_MARKERS.get(desk_route_archetype(expected), DESK_MARKERS["page"])
+        self.page.locator(visible_marker(marker)).first.wait_for(timeout=20000)
 
     def click_sidebar(self, label):
         sidebar = self.page.locator("#desk-dock:visible")
@@ -275,16 +405,124 @@ class WebDriver:
     def set_field(self, field, value):
         if self.route() != f"/app/item/{self.fixture['document']}":
             raise ActionError("Field edits require the disposable Item")
-        control = self.page.locator(f'.form-layout .frappe-control[data-fieldname="{field}"]').first
-        control.wait_for(state="attached")
-        if not control.is_visible():
-            section = control.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' form-section ')][1]")
-            section.locator(".section-head.collapsed").click()
+        control = self.form_field(field)
         editor = control.locator('[contenteditable="true"], textarea, input:not([type="hidden"])').first
         editor.click()
         editor.press("Control+a")
         self.page.keyboard.insert_text(value)
         editor.press("Tab")
+
+    def form_field(self, field):
+        control = self.page.locator(f'.form-layout .frappe-control[data-fieldname="{field}"]').first
+        control.wait_for(state="attached")
+        if not control.is_visible():
+            pane = control.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' tab-pane ')][1]")
+            if pane.count() and not pane.is_visible():
+                tab = pane.get_attribute("id")
+                self.page.locator(f'[href="#{tab}"]:visible, [data-bs-target="#{tab}"]:visible, [aria-controls="{tab}"]:visible').first.click(timeout=4000)
+        if not control.is_visible():
+            section = control.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' form-section ')][1]")
+            section.locator(".section-head.collapsed:visible").click()
+        return control
+
+    def select_field(self, field, label, value):
+        if self.route() != f"/app/item/{self.fixture['document']}":
+            raise ActionError("Select edits require the disposable Item")
+        select = self.form_field(field).locator("select:visible")
+        select.focus()
+        options = select.locator("option").all_text_contents()
+        current = select.evaluate("el => el.selectedIndex")
+        index = options.index(value)
+        for _ in range(abs(current - index)):
+            select.press("ArrowDown" if current < index else "ArrowUp")
+        select.press("Tab")
+        if select.input_value() != value:
+            raise ActionError(f"{label} did not select {value}")
+
+    def choose_link(self, field, label, target, query, choice):
+        if self.route() != f"/app/item/{self.fixture['document']}":
+            raise ActionError("Link edits require the disposable Item")
+        control = self.form_field(field)
+        editor = control.locator("input:visible").first
+        editor.fill(query)
+        if choice is not None:
+            self.page.get_by_text(choice, exact=True).filter(visible=True).last.click()
+
+    def control_shown(self, label):
+        text = self.page.get_by_text(label, exact=True).or_(
+            self.page.get_by_role("textbox", name=label, exact=True),
+        )
+        return any(node.is_visible() for node in text.all())
+
+    def grid_action(self, table, label, operation, row=1, field=None, value=None):
+        if self.route() not in {f"/app/item/{self.fixture['document']}",
+                                f"/app/sales-order/{self.fixture.get('order')}"}:
+            raise ActionError("Grid edits require a disposable fixture")
+        self.page.wait_for_function(
+            "table => Boolean(window.cur_frm?.fields_dict[table]?.grid?.grid_rows)", arg=table,
+        )
+        grid = self.form_field(table)
+        if operation == "add":
+            grid.locator(".grid-add-row:visible").first.click()
+            return
+        editor_title = self.page.get_by_text(f"Editing Row #{row}", exact=True).filter(visible=True).first
+        entry = grid.locator(f'.grid-row[data-idx="{row}"]:visible').first
+        if operation == "inline":
+            if editor_title.is_visible():
+                self.page.keyboard.press("Escape")
+                editor_title.wait_for(state="hidden")
+            cell = entry.locator(f'.grid-static-col[data-fieldname="{field}"]').first
+            cell.click()
+            editor = entry.locator(f'input[data-fieldname="{field}"]:visible').first
+            editor.fill(value)
+            editor.press("Tab")
+            if editor_title.is_visible():
+                self.page.keyboard.press("Escape")
+                editor_title.wait_for(state="hidden")
+        elif operation == "move_up":
+            previous = grid.locator(f'.grid-row[data-idx="{row - 1}"]:visible').first
+            entry.locator(".row-index").first.drag_to(previous.locator(".row-index").first)
+        else:
+            if not editor_title.is_visible():
+                entry.locator(".btn-open-row:visible").first.click()
+            editor_title.wait_for()
+            if operation == "delete":
+                self.page.get_by_role("button", name="Delete", exact=True).filter(visible=True).first.click()
+            elif operation == "open":
+                self.page.keyboard.press("Escape")
+                editor_title.wait_for(state="hidden")
+            else:
+                raise ActionError(f"Unknown grid operation {operation}")
+
+    def form_number(self, field, label, table=None, row=1):
+        if table:
+            grid = self.form_field(table)
+            cell = grid.locator(
+                f'.grid-row[data-idx="{row}"]:visible .grid-static-col[data-fieldname="{field}"]',
+            ).first
+            return numeric_value(cell.evaluate("""cell => {
+                const input = [...cell.querySelectorAll('input')].find(node => node.getClientRects().length);
+                return input ? input.value : cell.innerText;
+            }"""))
+        return numeric_value(self.form_field(field).locator(".control-value:visible").first.inner_text())
+
+    def click_control(self, label, scope=None):
+        if scope == "connection":
+            self.page.locator(f'.document-link-badge[data-doctype="{label}"]:visible .badge-link').click()
+        elif scope == "create_connection":
+            self.page.locator(f'.document-link[data-doctype="{label}"]:visible .btn-new:visible').click()
+        elif label == "Document actions":
+            self.page.locator(".page-head:visible .menu-btn-group button").first.click()
+        elif label == "Close Quick Entry":
+            self.page.locator(".modal:visible .modal-header .btn-modal-close").first.click()
+        elif label == "Close Email":
+            self.page.locator(".modal:visible .modal-header .btn-modal-close").first.click()
+        else:
+            button = self.page.get_by_role("button", name=label, exact=True)
+            if button.count():
+                button.first.click()
+            else:
+                self.page.get_by_text(label, exact=True).first.click()
 
     def field_editor(self, field):
         control = self.page.locator(f'.frappe-control[data-fieldname="{field}"]').first
@@ -334,9 +572,18 @@ class WebDriver:
     def press(self, keys):
         self.page.keyboard.press(keys)
 
+    def service_pending_requests(self):
+        # Calls into synchronous Playwright dispatch intercepted browser requests.
+        self.page.evaluate("() => undefined")
+
     def click_action(self, action_name):
         if action_name == "Save":
             self.page.locator(".page-head:visible").get_by_role("button", name="Save", exact=True).click()
+        elif action_name in {"Submit", "Cancel", "Amend"}:
+            order = self.fixture.get("order", "")
+            if not order.startswith("e2e-") or self.route() != f"/app/sales-order/{order}":
+                raise ActionError("Lifecycle actions require the disposable Sales Order")
+            self.page.locator(".page-head:visible").get_by_role("button", name=action_name, exact=True).click(timeout=45000)
         elif action_name == "Remove tag":
             row = self.page.locator(".form-tags:visible .form-tag-row").filter(
                 has=self.page.get_by_text("e2e-test", exact=True)
@@ -357,6 +604,19 @@ class WebDriver:
             row = section.locator('[data-user="Administrator"]:visible')
             row.hover()
             row.locator(".remove-btn").click()
+        elif action_name in {"Duplicate", "Delete", "Print", "Reload", "Email", "Copy to Clipboard"}:
+            if self.route() != f"/app/item/{self.fixture['document']}":
+                raise ActionError("Document actions require the disposable Item")
+            if action_name == "Print":
+                icon = self.page.locator('.form-print :is(button, a):visible').first
+                if icon.count():
+                    icon.click()
+                    return
+            if action_name == "Duplicate":
+                self.page.locator(".page-head:visible").get_by_role("button", name="Duplicate", exact=True).click()
+                return
+            self.click_control("Document actions")
+            self.page.get_by_text(re.compile("^" + re.escape(action_name) + r"(?:\s|$)")).filter(visible=True).last.click()
         else:
             raise ActionError(f"No Desk action mapped to {action_name}")
 
