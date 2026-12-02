@@ -14,7 +14,10 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+from contextlib import nullcontext
 from pathlib import Path
+
+from idle_gateway import observe_erp_requests
 
 ROOT = Path(__file__).resolve().parents[3]
 FRONTEND = ROOT / "desktop-frontend"
@@ -83,11 +86,7 @@ def route_environment(route: str) -> dict[str, str]:
 	if segments[1] == "home":
 		return env
 	if segments[1] == "query-report" and len(segments) >= 3:
-		filters = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(route).query))
-		return {
-			"KHITMEE_INITIAL_SCREEN": "report", "KHITMEE_REPORT_NAME": segments[2],
-			"KHITMEE_REPORT_FILTERS": json.dumps(filters),
-		}
+		return {"KHITMEE_INITIAL_SCREEN": "report", "KHITMEE_REPORT_NAME": segments[2]}
 	if segments[1] == "print" and len(segments) >= 4:
 		return {
 			"KHITMEE_INITIAL_SCREEN": "print",
@@ -122,7 +121,14 @@ def run_capture_native_mcp(port: int, screen: str, out_dir: Path) -> None:
 		raise RuntimeError("native MCP capture failed; see capture stderr artifact")
 
 
-def capture_native(route: str, width: int, height: int, theme: str, work: Path) -> dict:
+def capture_native(route: str, width: int, height: int, theme: str, work: Path, base_url: str) -> dict:
+	filters = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(route).query))
+	gateway = observe_erp_requests(base_url, report_filters=filters) if filters else nullcontext((base_url, None))
+	with gateway as (native_url, wait_for_report):
+		return _capture_native(route, width, height, theme, work, native_url, wait_for_report)
+
+
+def _capture_native(route, width, height, theme, work, native_url, wait_for_report):
 	exe = executable()
 	port = free_port()
 	screen_env = route_environment(route)
@@ -132,7 +138,7 @@ def capture_native(route: str, width: int, height: int, theme: str, work: Path) 
 	env.update({
 		"SLINT_MCP_PORT": str(port),
 		"SLINT_EMIT_DEBUG_INFO": "1",
-		"KHITMEE_ERP_URL": os.environ.get("KHITMEE_VERIFY_DESK_URL", "http://127.0.0.1:18086"),
+		"KHITMEE_ERP_URL": native_url,
 		"APPDATA": str(work / "native-profile"),
 		"KHITMEE_NATIVE_DATA_DIR": str(work / "native-data"),
 	})
@@ -165,7 +171,10 @@ def capture_native(route: str, width: int, height: int, theme: str, work: Path) 
 			capture_output=True, timeout=22, check=False,
 		)
 		if ready.returncode:
+			(native_dir / "readiness-stderr.txt").write_bytes(ready.stderr)
 			raise RuntimeError("native oracle did not expose the requested Desk data and viewport via MCP")
+		if wait_for_report and not wait_for_report(12):
+			raise RuntimeError("native General Ledger did not execute with the calibrated one-day filters")
 		run_capture_native_mcp(port, screen, native_dir)
 		labels = []
 		tree_path = native_dir / "element-tree.json"
@@ -243,7 +252,7 @@ def main() -> int:
 				raise RuntimeError("General Ledger is missing the calibrated one-day filters")
 			route += "?" + query
 		web = capture_web(args.base_url, route, args.width, args.height, args.theme, work, args.browser)
-		native = capture_native(route, args.width, args.height, args.theme, work)
+		native = capture_native(route, args.width, args.height, args.theme, work, args.base_url)
 	except Exception as exc:
 		print(f"capture failed: {exc}", file=sys.stderr)
 		return 1
