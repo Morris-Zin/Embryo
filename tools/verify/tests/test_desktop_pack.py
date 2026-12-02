@@ -100,6 +100,22 @@ class DesktopPackSkeletonTests(unittest.TestCase):
 			self.assertEqual(_desk_json(opener, url), {"message": "Logged In"})
 		sleep.assert_called_once_with(4)
 
+	def test_failed_login_does_not_poison_the_next_probe(self):
+		url = "http://localhost:18099"
+		env = {"KHITMEE_VERIFY_DESK_URL": url, "KHITMEE_ERP_USER": "oracle", "KHITMEE_ERP_PASS": "test-only"}
+		module = "verify.packs.desktop.worlds"
+		with (
+			mock.patch.dict(os.environ, env, clear=True),
+			mock.patch(f"{module}._env_file_candidates", return_value=()),
+			mock.patch(f"{module}._SESSION_CACHE", {}),
+			mock.patch(f"{module}._login_storage", side_effect=[RuntimeError("busy"), "verified-session"]) as login,
+		):
+			with self.assertRaisesRegex(RuntimeError, "busy"):
+				_oracle_env(include_session=True)
+			self.assertEqual(_oracle_env(include_session=True)["KHITMEE_VERIFY_EDGE_STORAGE"], "verified-session")
+			self.assertEqual(_oracle_env(include_session=True)["KHITMEE_VERIFY_EDGE_STORAGE"], "verified-session")
+		self.assertEqual(login.call_count, 2)
+
 	def test_identity_read_retries_a_transport_timeout(self):
 		url = "http://localhost:18099/api/method/frappe.auth.get_logged_user"
 		opener = mock.Mock()

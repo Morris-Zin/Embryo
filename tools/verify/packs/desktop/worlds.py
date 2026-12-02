@@ -396,7 +396,7 @@ def _env_file_candidates() -> tuple[Path, ...]:
 
 _DEFAULT_DESK_URL = "http://127.0.0.1:18087"
 _DESK_AUTH_BUDGET_S = 40
-_SESSION_CACHE: dict[tuple[str, str], str | RuntimeError] = {}
+_SESSION_CACHE: dict[tuple[str, str], str] = {}
 _LOGIN_SCHEDULE: tempfile.TemporaryDirectory[str] | None = None
 _FIXED_PROBE_CACHE: dict[tuple[str, Path, str, int, str], dict[str, Any]] = {}
 _PAIR_CAPTURES: dict[tuple[str, Path, CaptureRequest, bool], CapturePair | str] = {}
@@ -452,14 +452,10 @@ def _desk_storage(base_url: str, username: str, password: str) -> str:
 	"""Mint and verify one session per worker, then export its in-memory browser state."""
 	key = (base_url, username)
 	if key not in _SESSION_CACHE:
-		try:
-			_SESSION_CACHE[key] = _login_storage(base_url, username, password)
-		except RuntimeError as exc:
-			_SESSION_CACHE[key] = exc
-	result = _SESSION_CACHE[key]
-	if isinstance(result, RuntimeError):
-		raise RuntimeError(str(result))
-	return result
+		# A later law may run after bench admission recovers. Reuse only a
+		# verified session, so one failed login cannot poison the whole worker.
+		_SESSION_CACHE[key] = _login_storage(base_url, username, password)
+	return _SESSION_CACHE[key]
 
 
 def _login_storage(base_url: str, username: str, password: str) -> str:
@@ -796,7 +792,9 @@ class LiveDesktopPairWorld:
 		try:
 			completed = self._run_oracle(command, output, mode, timeout)
 		except RuntimeError as exc:
-			return {"error": str(exc)}
+			error = {"error": str(exc)}
+			output.write_text(json.dumps(error), encoding="utf-8")
+			return error
 		if completed.returncode != 0:
 			detail = (completed.stderr or completed.stdout).strip().splitlines()
 			error = {"error": f"{mode} probe failed: {detail[-1] if detail else 'no output'}"}
