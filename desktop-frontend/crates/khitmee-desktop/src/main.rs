@@ -13,6 +13,7 @@ use std::rc::Rc;
 
 slint::include_modules!();
 
+pub mod app_state;
 pub mod frappe_core;
 pub mod format;
 pub mod runtime;
