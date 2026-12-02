@@ -10,53 +10,81 @@ export async function nativeObservation(slint) {
   const elements = await slint.elements();
   const shellSearch = requireElement(elements, 'shell search', labelIs('Search or jump to'));
   const { x: searchX = 0, y: searchY = 0 } = shellSearch.absolutePosition || {};
-  // The packaged MCP server exposes rendered Text and geometry but has no testable properties.
-  // Protobuf JSON omits a coordinate when its value is zero.
-  const shellCrumb = requireElement(elements, 'shell breadcrumb', (element) => {
+  const back = requireElement(elements, 'shell back button', labelIs('Back'));
+  const shellX = (back.absolutePosition?.x ?? 0) - 8;
+  const crumbY = searchY - 9;
+  const inCrumb = (element) => {
     const { x = 0, y = 0 } = element.absolutePosition || {};
-    return element.accessibleRole === 'Text' && y === searchY - 9 &&
-      x < searchX && /^Home(?: \/ |$)/.test(element.accessibleLabel || '');
-  });
-  const breadcrumb = shellCrumb.accessibleLabel.split(' / ').map(clean);
-  const { x: crumbX = 0, y: crumbY = 0 } = shellCrumb.absolutePosition || {};
-  const contentX = crumbX - 80;
-  const form = elements.some(labelIs('Back to list'));
-  const workspace = elements.some(labelIs('Refresh workspace'));
-  let selected = '';
-  const slug = (text) => text.toLowerCase().replaceAll(' ', '-');
-  let title = breadcrumb.at(-1);
-  let route = `/app/${slug(title)}`;
-  if (!workspace && breadcrumb[1] === 'Sales Invoice') {
-    if (form) {
-      const heading = requireElement(elements, 'form heading', (element) =>
-        element.accessibleRole === 'Text' && element.absolutePosition?.x === contentX + 52 &&
-        element.absolutePosition?.y === crumbY + 56);
-      const prefix = 'Sales Invoice / ';
-      const identifier = requireElement(elements, 'form invoice identifier', (element) =>
-        element.accessibleRole === 'Text' && element.absolutePosition?.x === contentX + 52 &&
-        element.absolutePosition?.y === crumbY + 80 && element.accessibleLabel?.startsWith(prefix));
-      selected = clean(identifier.accessibleLabel.slice(prefix.length));
-      if (!selected) throw new Error('native form has no selected invoice');
-      title = clean(heading.accessibleLabel);
-    }
-    route = `${listRoute}${selected ? '/' + encodeURIComponent(selected) : ''}`;
-  } else if (!workspace) {
+    return y === crumbY && x >= shellX + 80 && x < searchX && clean(element.accessibleLabel);
+  };
+  const workspaceButton = elements.find((element) => element.accessibleRole === 'Button' && inCrumb(element));
+  const crumbText = elements.find((element) => element.accessibleRole === 'Text' && inCrumb(element));
+  const routeSegments = crumbText ? clean(crumbText.accessibleLabel).split(' / ') : [];
+  const activeWorkspace = workspaceButton && clean(workspaceButton.accessibleLabel).replace(/ *\/$/, '');
+  const breadcrumb = [...(activeWorkspace ? [activeWorkspace] : []), ...routeSegments];
+  if (!breadcrumb.length) throw new Error('native oracle could not read the shell breadcrumb');
+
+  if (!routeSegments.length) {
+    const title = activeWorkspace;
+    return { route: `/app/${title.toLowerCase().replaceAll(' ', '-')}`, title, breadcrumb, selected: '' };
+  }
+  if (routeSegments[0] === 'Stock Entry' && routeSegments.length === 1) {
+    return { route: '/app/stock-entry', title: routeSegments[0], breadcrumb, selected: '' };
+  }
+  if (routeSegments[0] !== 'Sales Invoice') {
     throw new Error('native navigation probe could not identify the rendered screen');
   }
+  const selected = routeSegments[1] || '';
+  let title = routeSegments[0];
+  if (selected) {
+    const listBack = requireElement(elements, 'Back to list', labelIs('Back to list'));
+    requireElement(elements, 'loaded invoice actions', labelIs('Duplicate'));
+    const { x, y } = listBack.absolutePosition;
+    const heading = requireElement(elements, 'form heading', (element) =>
+      element.accessibleRole === 'Text' && element.absolutePosition?.x > x &&
+      Math.abs((element.absolutePosition?.y ?? 0) - y) <= 3 &&
+      clean(element.accessibleLabel) && element.accessibleLabel !== '/');
+    title = clean(heading.accessibleLabel);
+  }
+  const route = `${listRoute}${selected ? '/' + encodeURIComponent(selected) : ''}`;
   return { route, title, breadcrumb, selected };
+}
+
+export async function openNativeHome(slint) {
+  const ready = async () => {
+    const observation = await nativeObservation(slint).catch(() => null);
+    if (observation?.route !== '/app/home' || observation.title !== 'Home') return false;
+    const elements = await slint.elements();
+    return elements.some((element) => ['Your Shortcuts', 'Key Metrics', 'Charts', 'Reports & Masters']
+      .includes(element.accessibleLabel)) && !elements.some(labelIs('Guest'));
+  };
+  const active = await eventually(async () => nativeObservation(slint).catch(() => null), 'authenticated native workspace', 18000);
+  if (active.route !== '/app/home') {
+    await eventually(async () => (await slint.elements()).find((element) =>
+      element.accessibleRole === 'Button' && element.accessibleLabel === 'Home' &&
+      (element.absolutePosition?.y ?? 0) >= 48), 'native Home sidebar item', 8000);
+    await nativeAction(slint, { op: 'sidebar', title: 'Home' });
+  }
+  await eventually(ready, 'native Home workspace data', 18000);
 }
 
 export async function webObservation(page) {
   const route = await deskRoute(page);
   return page.evaluate((route) => {
     const visible = (element) => element.getClientRects().length > 0;
-    const breadcrumb = [...document.querySelectorAll('.page-head .navbar-breadcrumbs li')].filter(visible)
-      .map((element) => element.textContent.trim()).filter(Boolean);
-    const heading = [...document.querySelectorAll('.page-head .title-text, .page-head .page-title')].find(visible);
-    const title = heading?.textContent.trim();
+    const crumbNodes = [...document.querySelectorAll('.navbar-breadcrumbs .es-breadcrumbs__item')].filter(visible);
+    const breadcrumb = crumbNodes.map((node) => (node.innerText || node.getAttribute('aria-label') || '').trim())
+      .filter(Boolean);
+    // Current Desk renders the page title as the last breadcrumb item.
+    const title = breadcrumb.at(-1) ||
+      [...document.querySelectorAll('.page-head .title-text')].find(visible)?.textContent.trim();
     if (!title) throw new Error('web route has no visible title');
     const parts = route.split('/');
-    return { route, title, breadcrumb, selected: parts[2] === 'sales-invoice' && parts[3] ? decodeURIComponent(parts[3]) : '' };
+    const selected = parts[2] === 'sales-invoice' && parts[3] ? decodeURIComponent(parts[3]) : '';
+    if (selected && (window.cur_frm?.doc?.name !== selected || crumbNodes.length < 2)) {
+      throw new Error('Edge has not rendered the selected invoice');
+    }
+    return { route, title, breadcrumb, selected };
   }, route);
 }
 
@@ -72,8 +100,11 @@ export async function nativeAction(slint, action) {
   const control = { back: 'Back', forward: 'Forward', breadcrumb: 'Back to list' }[action.op];
   if (control) return slint.click(requireElement(elements, control, labelIs(control)));
   if (action.op === 'sidebar' || action.op === 'link') {
-    return slint.click(requireElement(elements, action.title,
-      (element) => element.accessibleRole === 'Button' && element.accessibleLabel === action.title));
+    const target = await eventually(async () => (await slint.elements()).find((element) =>
+      element.accessibleRole === 'Button' && element.accessibleLabel === action.title &&
+      (element.absolutePosition?.y ?? 0) >= 48),
+    `native ${action.op} control ${action.title}`, 8000);
+    return slint.click(target);
   }
   if (action.op === 'row') {
     return slint.click(requireElement(elements, 'matching Sales Invoice row',
@@ -87,13 +118,21 @@ export async function webAction(page, action) {
   if (action.op === 'forward') return page.goForward({ waitUntil: 'commit', timeout: 8000 });
   if (action.op === 'key') return page.keyboard.press(action.key === 'ctrl+b' ? 'Control+b' : 'Escape');
   if (action.op === 'sidebar') {
-    return page.locator('.workspace-sidebar-item:visible, .standard-sidebar-item:visible')
-      .filter({ has: page.getByText(action.title, { exact: true }) }).first().click({ timeout: 8000 });
+    const label = { name: action.title, exact: true };
+    const sidebar = page.locator('.workspace-sidebar-item:visible, .standard-sidebar-item:visible')
+      .filter({ has: page.getByText(action.title, { exact: true }) }).first();
+    if (await sidebar.isVisible()) return sidebar.click({ timeout: 8000 });
+    // The current Desk puts other workspace shells in an edge-reveal dock.
+    await page.mouse.move(0, Math.floor(page.viewportSize().height / 2));
+    return page.locator('#desk-dock').getByRole('button', label).click({ timeout: 8000 });
   }
   if (action.op === 'breadcrumb') {
     return invoiceListLink(page).click({ timeout: 8000 });
   }
-  if (action.op === 'link') return page.getByRole('link', { name: action.title, exact: true }).first().click({ timeout: 8000 });
+  if (action.op === 'link') {
+    const label = { name: action.title, exact: true };
+    return page.getByRole('link', label).or(page.getByRole('button', label)).first().click({ timeout: 8000 });
+  }
   if (action.op === 'row') {
     return invoiceRowLink(page, action.document).click({ timeout: 8000 });
   }
@@ -109,10 +148,15 @@ export function invoiceRowLink(page, document) {
   return page.locator(`.list-row a[href$="/sales-invoice/${encodeURIComponent(document)}"]:visible`).first();
 }
 
-export async function matchingInvoice(page) {
-  const link = page.locator('.list-row a[data-doctype="Sales Invoice"][href*="/sales-invoice/"]:visible').first();
-  await link.waitFor({ timeout: 10000 });
-  return decodeURIComponent((await link.getAttribute('href')).split('/').at(-1));
+export async function matchingInvoices(page, slint) {
+  const links = page.locator('.list-row a[data-doctype="Sales Invoice"][href*="/sales-invoice/"]:visible');
+  await links.first().waitFor({ timeout: 10000 });
+  const webNames = await links.evaluateAll((elements) =>
+    elements.map((element) => decodeURIComponent(new URL(element.href).pathname.split('/').at(-1))));
+  const nativeNames = new Set((await slint.elements()).filter(isRow).map((element) => element.accessibleLabel));
+  const shared = [...new Set(webNames)].filter((name) => nativeNames.has(name));
+  if (!shared.length) throw new Error('Edge and native lists have no common rendered Sales Invoice');
+  return shared;
 }
 
 export function waitForRoute(read, route, side) {

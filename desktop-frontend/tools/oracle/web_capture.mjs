@@ -2,7 +2,7 @@
 /* Web Desk oracle capture for the verification kernel. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { assertDeskRendered, authenticate, chromium, deskRoute, openCaptureRoute, serializeDeskReads, setDeskTheme } from './desk_session.mjs';
+import { assertDeskRendered, authenticate, chromium, deskRoute, openCaptureRoute, serializeDeskReads, setDeskTheme, verifiedStorage } from './desk_session.mjs';
 
 function arg(name, fallback = '') {
   const index = process.argv.indexOf(`--${name}`);
@@ -10,6 +10,7 @@ function arg(name, fallback = '') {
 }
 const baseUrl = arg('base-url', 'http://127.0.0.1:18086').replace(/\/$/, '');
 const route = arg('route', '/app');
+const fixedInvoicePage = process.argv.includes('--fixed-invoice-page');
 const width = Number(arg('width', '1180'));
 const height = Number(arg('height', '760'));
 const theme = arg('theme', 'light');
@@ -22,6 +23,7 @@ async function main() {
   const browser = await chromium.launch({ headless: true, channel: browserChannel });
   try {
     const context = await browser.newContext({
+      storageState: verifiedStorage(baseUrl),
       viewport: { width, height },
       deviceScaleFactor: 1,
       locale: 'en-US',
@@ -31,19 +33,33 @@ async function main() {
     });
     const page = await context.newPage();
     await authenticate(context, baseUrl);
-    await serializeDeskReads(context, baseUrl);
-    await openCaptureRoute(page, baseUrl, route);
+    await serializeDeskReads(context, baseUrl, { fixedInvoicePage });
+    const invoiceResponse = fixedInvoicePage ? page.waitForResponse((response) =>
+      new URL(response.url()).pathname.endsWith('/frappe.desk.reportview.get'), { timeout: 20000 }) : null;
+    const [invoicePage] = await Promise.all([invoiceResponse, openCaptureRoute(page, baseUrl, route)]);
+    if (invoicePage) {
+      const body = await invoicePage.json();
+      const rows = body.message?.values;
+      if (!invoicePage.ok() || body.exc || !Array.isArray(rows) || !rows.length || rows.length > 20) {
+        throw new Error('Edge did not return a populated fixed Sales Invoice page');
+      }
+      // Locator readiness must include all returned rows, not the first skeleton or stale row.
+      await page.waitForFunction((count) => document.querySelectorAll(
+        '.list-row a[data-doctype="Sales Invoice"][href*="/sales-invoice/"]').length === count, rows.length);
+    }
     await setDeskTheme(page, theme);
     await assertDeskRendered(page);
     await page.screenshot({ path: screenshotPath, fullPage: false, animations: 'disabled' });
     await assertDeskRendered(page);
-    const dom = await page.evaluate(() => {
+    const dom = await page.evaluate((fixedInvoicePage) => {
       const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
-      const breadcrumb = [...document.querySelectorAll('.breadcrumb a, .breadcrumb li, .breadcrumb-item')]
-        .map((element) => clean(element.innerText)).filter(Boolean);
+      const breadcrumb = [...document.querySelectorAll('.navbar-breadcrumbs .es-breadcrumbs__item')]
+        .map((element) => clean(element.innerText || element.getAttribute('aria-label'))).filter(Boolean);
       const listValues = [...document.querySelectorAll('.list-row .list-row-col, .list-row-container .list-row-col')]
         .map((element) => clean(element.innerText)).filter(Boolean);
-      const reportValues = [...document.querySelectorAll('.report-wrapper td, .datatable td')]
+      const reportValues = [...document.querySelectorAll(
+        '.report-wrapper td, .datatable td, .datatable .dt-row:not(.dt-row-header) .dt-cell__content'
+      )]
         .map((element) => clean(element.innerText)).filter(Boolean);
       const controlValues = [...document.querySelectorAll('.form-control, input, select, textarea')]
         .filter((element) => {
@@ -54,7 +70,23 @@ async function main() {
         .filter(Boolean);
       const labels = [...document.querySelectorAll('.form-column .control-label, label.control-label')]
         .map((element) => clean(element.innerText)).filter(Boolean);
-      const values = [...new Set([...listValues, ...reportValues, ...labels, ...controlValues])].slice(0, 120);
+      const invoiceRows = () => {
+        const links = [...document.querySelectorAll(
+          '.list-row a[data-doctype="Sales Invoice"][href*="/sales-invoice/"]'
+        )];
+        const seen = new Set();
+        return links.flatMap((link) => {
+          const row = link.closest('.list-row');
+          if (seen.has(row)) return [];
+          seen.add(row);
+          const invoice = decodeURIComponent(new URL(link.href).pathname.split('/').at(-1));
+          const cells = [...row.querySelectorAll('.list-row-col')]
+            .filter((cell) => cell.getClientRects().length > 0).map((cell) => clean(cell.innerText));
+          return [JSON.stringify([invoice, ...cells])];
+        });
+      };
+      const values = fixedInvoicePage ? invoiceRows() :
+        [...new Set([...listValues, ...reportValues, ...labels, ...controlValues])].slice(0, 120);
       const visibleText = clean(document.body.innerText).split(/ (?=[A-Z0-9])/).filter(Boolean).slice(0, 120);
       return {
         title: document.title || clean(document.querySelector('h1')?.innerText),
@@ -62,7 +94,8 @@ async function main() {
         values,
         visibleText,
       };
-    });
+    }, fixedInvoicePage);
+    if (fixedInvoicePage && !dom.values.length) throw new Error('Edge did not expose the rendered Sales Invoice cells');
     const current = new URL(page.url());
     const output = {
       route: await deskRoute(page),

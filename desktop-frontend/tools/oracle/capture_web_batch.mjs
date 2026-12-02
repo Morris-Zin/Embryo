@@ -3,7 +3,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { assertDeskRendered, authenticate, chromium, openCaptureRoute, serializeDeskReads, setDeskTheme } from './desk_session.mjs';
+import { assertDeskRendered, authenticate, chromium, openCaptureRoute, serializeDeskReads, setDeskTheme, verifiedStorage } from './desk_session.mjs';
 
 function arg(name, fallback = '') {
   const index = process.argv.indexOf(`--${name}`);
@@ -67,6 +67,7 @@ async function main() {
   const browser = await chromium.launch({ headless: true, channel: browserChannel });
   try {
     const context = await browser.newContext({
+      storageState: verifiedStorage(baseUrl),
       viewport: { width: 1366, height: 768 },
       deviceScaleFactor: 1,
       locale: 'en-US',

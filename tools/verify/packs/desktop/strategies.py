@@ -92,14 +92,14 @@ def route_case_batch(batch_size: int = 8):
 
 
 @st.composite
-def data_capture_cases(draw: Any) -> CaptureRequest:
+def data_capture_cases(draw: Any, invoice: str = DOCUMENT_NAMES[0]) -> CaptureRequest:
 	"""Draw a data-bearing list/form/report capture case."""
 
 	route = draw(
 		st.sampled_from(
 			(
 				DeskRoute("list", doctype="Sales Invoice"),
-				DeskRoute("form", doctype="Sales Invoice", name="ACC-SINV-2026-0001"),
+				DeskRoute("form", doctype="Sales Invoice", name=invoice),
 				DeskRoute("report", report="General Ledger"),
 			)
 		)
@@ -112,7 +112,7 @@ def data_capture_cases(draw: Any) -> CaptureRequest:
 @st.composite
 def nav_sequences(draw: Any) -> tuple[dict[str, str], ...]:
 	"""Exercise each action from a page where its control should exist."""
-	workspace = draw(st.sampled_from(("Selling", "Stock")))
+	workspace, linked_doctype = draw(st.sampled_from((("Selling", "Sales Invoice"), ("Stock", "Stock Entry"))))
 	key = draw(st.sampled_from(("ctrl+b", "escape")))
 	return (
 		{"op": "row", "target": "/app/sales-invoice/seed-invoice", "title": "Sales Invoice"},
@@ -120,7 +120,7 @@ def nav_sequences(draw: Any) -> tuple[dict[str, str], ...]:
 		{"op": "row", "target": "/app/sales-invoice/seed-invoice", "title": "Sales Invoice"},
 		{"op": "back"},
 		{"op": "forward"},
-		{"op": "key", "key": key},
 		{"op": "sidebar", "target": f"/app/{workspace.lower()}", "title": workspace},
-		{"op": "link", "target": "/app/sales-invoice", "title": "Sales Invoice"},
+		{"op": "link", "target": f"/app/{linked_doctype.lower().replace(' ', '-')}", "title": linked_doctype},
+		{"op": "key", "key": key},
 	)
