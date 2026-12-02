@@ -623,6 +623,10 @@ impl Router {
         self.current()
     }
 
+    pub(crate) fn replace_current(&mut self, route: Route) {
+        self.history[self.cursor].route = route;
+    }
+
     pub fn back(&mut self) -> Option<&Route> {
         if self.can_go_back() {
             self.cursor -= 1;

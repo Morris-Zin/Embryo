@@ -11,7 +11,7 @@ import { FrappeFormView } from "frappe_form.slint";
 import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, WorkspaceLinkCardGroup, WorkspaceLinkEntry, WorkspaceChartCard, AwesomebarItem, FrappeLoginView, FrappeWorkspaceView, FrappeAwesomebarOverlay } from "frappe_workspace.slint";
 import { ReportFilterItem, ReportSummaryCard, ReportGridColumn, ReportGridRow, ReportGridCell, ReportTotalCell, FrappeReportView } from "frappe_report.slint";
 import { FrappeLinkOption, FrappeDialogField, FrappeAttachmentItem, FrappeCommentItem, FrappeAssignmentItem, FrappeLinkAutocompletePopup, FrappeQuickEntryDialog, FrappeChildRowModal, FrappeConfirmDialog, FrappeCommentAssignPanel } from "frappe_dialogs.slint";
-import { FrappeNumberCard, FrappeChartPoint, FrappeChartCard, FrappeKanbanCard, FrappeKanbanColumn, FrappeCalendarEventPill, FrappeCalendarCell, FrappePrintBlock, FrappeViewSwitcherBar, FrappeDashboardView, FrappeKanbanView, FrappeCalendarView, FrappePrintPreviewView } from "frappe_views.slint";
+import { FrappeNumberCard, FrappeChartPoint, FrappeChartCard, FrappeKanbanCard, FrappeKanbanColumn, FrappeCalendarEventPill, FrappeCalendarCell, FrappePrintBlock, FrappeKanbanFilter, FrappeDashboardView, FrappeKanbanView, FrappeCalendarView, FrappePrintPreviewView } from "frappe_views.slint";
 import { AppShell } from "shell.slint";
 
 export { Theme }
@@ -245,6 +245,7 @@ export component AppWindow inherits Window {
     in property <string> dashboard-status-message: "";
     in property <bool> dashboard-loading: false;
     in property <[string]> kanban-boards: [];
+    in property <[FrappeKanbanFilter]> kanban-filter-fields: [];
     in property <string> kanban-active-board: "";
     in property <[FrappeKanbanColumn]> kanban-columns: [];
     in property <string> kanban-status-message: "";
@@ -391,6 +392,9 @@ export component AppWindow inherits Window {
     callback frappe-open-print-preview();
     callback dashboard-refresh-clicked();
     callback dashboard-card-clicked(string);
+    callback dashboard-chart-option-selected(string, bool, string);
+    callback kanban-filter-changed(string, string);
+    callback kanban-add-clicked(string);
     callback kanban-board-selected(string);
     callback kanban-card-opened(string);
     callback kanban-card-moved(string, string, string);
@@ -400,7 +404,7 @@ export component AppWindow inherits Window {
     callback calendar-today-clicked();
     callback calendar-mode-changed(string);
     callback calendar-event-clicked(string);
-    callback calendar-date-clicked(string);
+    callback calendar-date-clicked(string, int, int);
     callback calendar-refresh-clicked();
     callback print-preview-close-clicked();
     callback print-format-changed(string);
@@ -843,7 +847,8 @@ export component AppWindow inherits Window {
         nav-selected(idx) => { root.frappe-nav-selected(idx); }
         view-selected(v) => { root.frappe-view-selected(v); }
         refresh-clicked => { root.dashboard-refresh-clicked(); }
-        card-clicked(dt) => { root.dashboard-card-clicked(dt); }
+        card-clicked(name) => { root.dashboard-card-clicked(name); }
+        chart-option-selected(name, timespan, value) => { root.dashboard-chart-option-selected(name, timespan, value); }
     }
 
     if current-screen == 12: FrappeKanbanView {
@@ -858,6 +863,7 @@ export component AppWindow inherits Window {
         nav-items: root.frappe-nav-items;
         dock-items: root.frappe-dock-items;
         boards: root.kanban-boards;
+        filter-fields: root.kanban-filter-fields;
         active-board: root.kanban-active-board;
         columns: root.kanban-columns;
         status-message: root.kanban-status-message;
@@ -868,6 +874,8 @@ export component AppWindow inherits Window {
         card-opened(name) => { root.kanban-card-opened(name); }
         card-moved(name, from-col, to-col) => { root.kanban-card-moved(name, from-col, to-col); }
         refresh-clicked => { root.kanban-refresh-clicked(); }
+        filter-changed(key, text) => { root.kanban-filter-changed(key, text); }
+        add-clicked(column) => { root.kanban-add-clicked(column); }
     }
 
     if current-screen == 13: FrappeCalendarView {
@@ -893,7 +901,8 @@ export component AppWindow inherits Window {
         today-clicked => { root.calendar-today-clicked(); }
         mode-changed(m) => { root.calendar-mode-changed(m); }
         event-clicked(name) => { root.calendar-event-clicked(name); }
-        date-clicked(d) => { root.calendar-date-clicked(d); }
+        date-clicked(d, start, end) => { root.calendar-date-clicked(d, start, end); }
+        add-clicked => { root.calendar-date-clicked("", -1, -1); }
         refresh-clicked => { root.calendar-refresh-clicked(); }
     }
 

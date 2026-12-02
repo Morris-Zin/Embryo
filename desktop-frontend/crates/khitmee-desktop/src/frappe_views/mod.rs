@@ -138,7 +138,12 @@ impl FrappeViewsController {
             match view {
                 FrappeViewMode::Dashboard => {
                     // Callers ignore the error, so it must also reach the view.
-                    match DashboardViewState::load_from_erp(client, doctype) {
+                    let choices = if self.dashboard.doctype == doctype {
+                        self.dashboard.chart_choices.clone()
+                    } else {
+                        Default::default()
+                    };
+                    match DashboardViewState::load_from_erp(client, doctype, choices) {
                         Ok(dashboard) => self.dashboard = dashboard,
                         Err(message) => {
                             self.dashboard = DashboardViewState::failed(doctype, &message);
@@ -150,7 +155,12 @@ impl FrappeViewsController {
                     // A route may preselect a board; the loader ignores unknown names.
                     let preferred = Some(self.kanban.active_board_name.as_str())
                         .filter(|name| !name.is_empty());
-                    match KanbanViewState::load_from_erp(client, doctype, preferred) {
+                    let filters = if self.kanban.doctype == doctype {
+                        self.kanban.standard_filters.clone()
+                    } else {
+                        Default::default()
+                    };
+                    match KanbanViewState::load_from_erp(client, doctype, preferred, filters) {
                         Ok(kanban) => self.kanban = kanban,
                         Err(message) => {
                             self.kanban = KanbanViewState::failed(doctype, &message);

@@ -71,6 +71,7 @@ pub struct KanbanViewState {
     pub columns: Vec<KanbanColumnViewModel>,
     pub status_message: String,
     pub loading: bool,
+    pub standard_filters: std::collections::BTreeMap<String, String>,
     pub(super) source: Option<KanbanSource>,
 }
 
@@ -459,12 +460,14 @@ impl KanbanViewState {
         client: &ErpClient,
         doctype: &str,
         preferred_board: Option<&str>,
+        standard_filters: std::collections::BTreeMap<String, String>,
     ) -> Result<Self, String> {
         let boards = retry_when_busy(|| client.get_kanban_boards(doctype))
             .map_err(|err| format!("Failed to load Kanban boards for {doctype}: {err}"))?;
         let mut state = Self {
             doctype: doctype.to_owned(),
             boards,
+            standard_filters,
             ..Self::default()
         };
         let Some(first) = state.boards.first() else {
@@ -500,7 +503,8 @@ impl KanbanViewState {
         let board = retry_when_busy(|| source.client.get_kanban_board(name))
             .map_err(|err| failed(err.to_string()))?;
         let fields = source.context.query_fields(&board);
-        let data = retry_when_busy(|| source.client.kanban_board_data(&board, &self.doctype, &fields))
+        let query_board = self.with_standard_filters(&board);
+        let data = retry_when_busy(|| source.client.kanban_board_data(&query_board, &self.doctype, &fields))
             .map_err(|err| failed(err.to_string()))?;
         self.columns = build_kanban_columns(&board, &data, &source.context);
         self.active_board_name = board.name.clone();
@@ -522,10 +526,37 @@ impl KanbanViewState {
         true
     }
 
-    fn active_board(&self) -> Option<&KanbanBoard> {
+    pub fn active_board(&self) -> Option<&KanbanBoard> {
         self.boards
             .iter()
             .find(|board| board.name == self.active_board_name)
+    }
+
+    pub fn standard_filter_fields(&self) -> impl Iterator<Item = (&str, &str, &str)> {
+        self.source.iter().flat_map(|source| &source.context.fields)
+            .filter(|field| flagged(field, "in_standard_filter"))
+            .filter_map(|field| {
+                let key = field["fieldname"].as_str()?;
+                Some((key, field["label"].as_str().unwrap_or(key),
+                    self.standard_filters.get(key).map(String::as_str).unwrap_or_default()))
+            })
+    }
+
+    fn with_standard_filters(&self, board: &KanbanBoard) -> KanbanBoard {
+        let mut board = board.clone();
+        let mut filters = serde_json::from_str::<Vec<Value>>(&board.filters).unwrap_or_default();
+        filters.extend(self.standard_filters.iter().map(|(field, value)| {
+            let fieldtype = self.source.as_ref()
+                .and_then(|source| source.context.fields.iter().find(|item| item["fieldname"] == *field))
+                .and_then(|field| field["fieldtype"].as_str());
+            if fieldtype == Some("Data") {
+                serde_json::json!([self.doctype, field, "like", format!("%{value}%")])
+            } else {
+                serde_json::json!([self.doctype, field, "=", value])
+            }
+        }));
+        board.filters = serde_json::Value::Array(filters).to_string();
+        board
     }
 
     /// Appends the next page of a column.
@@ -537,7 +568,7 @@ impl KanbanViewState {
             return Ok(());
         };
         let page = source.client.kanban_column_page(
-            board,
+            &self.with_standard_filters(board),
             &self.doctype,
             &source.context.query_fields(board),
             column_name,

@@ -18,8 +18,9 @@ use serde_json::{json, Value};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NumberCardViewModel {
-    /// DocType opened when the card is clicked.
     pub name: String,
+    pub doctype: String,
+    pub filters: Value,
     pub label: String,
     pub value: String,
     pub subtitle: String,
@@ -43,6 +44,8 @@ pub struct ChartCardViewModel {
     pub name: String,
     pub title: String,
     pub chart_type: String,
+    pub timespan: String,
+    pub interval: String,
     pub subtitle: String,
     pub total_text: String,
     pub points: Vec<ChartPointViewModel>,
@@ -53,6 +56,7 @@ pub struct DashboardViewState {
     pub doctype: String,
     pub number_cards: Vec<NumberCardViewModel>,
     pub chart_cards: Vec<ChartCardViewModel>,
+    pub chart_choices: std::collections::HashMap<String, (String, String)>,
     pub status_message: String,
     pub loading: bool,
 }
@@ -158,7 +162,11 @@ pub fn merged_filters(doc: &Value, context: &DynamicContext) -> Value {
 }
 
 impl DashboardViewState {
-    pub fn load_from_erp(client: &ErpClient, doctype: &str) -> Result<Self, String> {
+    pub fn load_from_erp(
+        client: &ErpClient,
+        doctype: &str,
+        chart_choices: std::collections::HashMap<String, (String, String)>,
+    ) -> Result<Self, String> {
         let failed = |what: &str, err: String| {
             tidy_error(&format!("Failed to load {what} for {doctype}: {err}"))
         };
@@ -168,6 +176,7 @@ impl DashboardViewState {
             .map_err(|err| failed("dashboard charts", err.to_string()))?;
         let mut state = Self {
             doctype: doctype.to_owned(),
+            chart_choices,
             ..Self::default()
         };
         if card_docs.is_empty() && chart_docs.is_empty() {
@@ -210,18 +219,27 @@ impl DashboardViewState {
             );
             let mut vm = build_number_card_vm(card, result, currency, percentage, &defaults);
             vm.accent_index = (index % 6) as i32;
+            vm.filters = filters;
             state.number_cards.push(vm);
         }
 
         for chart in &chart_docs {
             let name = text(chart, "name");
             let filters = merged_filters(chart, &context);
+            let (timespan, interval) = state.chart_choices.get(name)
+                .map(|(timespan, interval)| (timespan.as_str(), interval.as_str()))
+                .unwrap_or_default();
+            let override_value = |value: &str| (!value.is_empty()).then_some(value.to_owned());
+            let timespan = override_value(timespan);
+            let interval = override_value(interval);
             let data = retry_when_busy(|| {
-                client.dashboard_chart_get_raw(name, Some(&filters), true, None, None, None, None)
+                client.dashboard_chart_get_raw(name, Some(&filters), true, interval.as_deref(), timespan.as_deref(), None, None)
             })
             .map(|payload| parse_dashboard_chart_response(name, text(chart, "type"), &payload));
             let currency = is_currency_field(&meta, doctype, text(chart, "value_based_on"));
             let mut vm = build_chart_card_vm(chart, data.as_ref().ok(), currency, &defaults);
+            if let Some(value) = timespan { vm.timespan = value; }
+            if let Some(value) = interval { vm.interval = value; }
             if let Err(err) = data {
                 vm.subtitle = tidy_error(&format!("Could not load: {err}"));
             }
@@ -339,7 +357,9 @@ pub fn build_number_card_vm(
         })
         .unwrap_or_default();
     NumberCardViewModel {
-        name: meta.document_type.clone(),
+        name: meta.name.clone(),
+        doctype: meta.document_type.clone(),
+        filters: json!([]),
         label: meta.label.clone(),
         value,
         subtitle: if trend.is_empty() {
@@ -444,6 +464,8 @@ pub fn build_chart_card_vm(
         name: String::new(),
         title: title.to_owned(),
         chart_type: chart_type.clone(),
+        timespan: text(chart, "timespan").to_owned(),
+        interval: text(chart, "time_interval").to_owned(),
         subtitle: "Last synced just now".to_owned(),
         total_text: if timeseries {
             format!(
