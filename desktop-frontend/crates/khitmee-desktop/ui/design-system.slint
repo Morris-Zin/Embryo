@@ -1,4 +1,7 @@
-import { Design } from "theme.slint";
+import { DatePickerPopup, Date } from "std-widgets.slint";
+import { Design, Theme } from "theme.slint";
+
+export { Date }
 
 // Reusable ERPNext-native primitives. Styling belongs here or in theme.slint,
 // not in individual migration screens.
@@ -142,3 +145,1283 @@ export component PanelBox inherits Rectangle {
     clip: false;
     @children
 }
+
+// R3 primitives. Interactive controls expose hover, pressed, focus-visible and
+// disabled states and are token-driven so light/dark switching is automatic.
+export component Spinner inherits Rectangle {
+    in property <color> foreground: Theme.primary;
+    in property <color> track-color: Theme.border-strong;
+    in property <length> thickness: 2px;
+    width: 18px;
+    height: 18px;
+    accessible-role: progress-indicator;
+    accessible-label: "Loading";
+
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: self.width / 2;
+        border-width: root.thickness;
+        border-color: root.track-color;
+        opacity: 0.35;
+    }
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        transform-rotation: 360deg * animation-tick() / 900ms;
+        Rectangle {
+            x: parent.width / 2 - root.thickness;
+            y: 0px;
+            width: root.thickness * 2;
+            height: root.thickness * 2;
+            border-radius: root.thickness;
+            background: root.foreground;
+        }
+    }
+}
+
+export component Button inherits FocusScope {
+    in property <string> text;
+    in property <string> accessible-name: "";
+    in property <string> variant: "primary";
+    in property <string> size: "md";
+    in property <bool> loading: false;
+    callback clicked;
+
+    width: root.size == "sm" ? 72px : 88px;
+    height: root.size == "sm" ? Theme.control-height-sm : Theme.control-height-md;
+    accessible-role: button;
+    accessible-label: root.accessible-name != "" ? root.accessible-name : root.text;
+    accessible-enabled: root.enabled && !root.loading;
+
+    key-pressed(event) => {
+        if ((event.text == Key.Return || event.text == " ") && root.enabled && !root.loading) {
+            root.clicked();
+            accept
+        } else {
+            reject
+        }
+    }
+
+    body := Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: Theme.radius-md;
+        border-width: root.variant == "secondary" || root.has-focus ? 1px : 0px;
+        border-color: root.has-focus ? Theme.focus-ring : (root.variant == "secondary" ? Theme.border-strong : transparent);
+        opacity: root.enabled ? 1.0 : 0.56;
+        background: !root.enabled ? Theme.surface-muted :
+            root.variant == "danger" ? (touch.pressed ? Theme.danger-active : (touch.has-hover ? Theme.danger-hover : Theme.danger)) :
+            root.variant == "secondary" ? (touch.pressed ? Theme.surface-muted : (touch.has-hover ? Theme.surface-hover : Theme.surface)) :
+            root.variant == "ghost" ? (touch.pressed ? Theme.surface-muted : (touch.has-hover ? Theme.surface-hover : transparent)) :
+            (touch.pressed ? Theme.primary-active : (touch.has-hover ? Theme.primary-hover : Theme.primary));
+
+        touch := TouchArea {
+            width: parent.width;
+            height: parent.height;
+            enabled: root.enabled && !root.loading;
+            mouse-cursor: root.enabled ? pointer : not-allowed;
+            clicked => { root.clicked(); }
+        }
+
+        HorizontalLayout {
+            padding-left: Theme.spacing-3;
+            padding-right: Theme.spacing-3;
+            spacing: Theme.spacing-2;
+            alignment: center;
+
+            if root.loading: Spinner {
+                width: root.size == "sm" ? 12px : 14px;
+                height: root.size == "sm" ? 12px : 14px;
+                foreground: root.variant == "primary" || root.variant == "danger" ? Theme.on-primary : Theme.primary;
+                track-color: root.variant == "primary" || root.variant == "danger" ? Theme.on-primary : Theme.border-strong;
+                thickness: 2px;
+            }
+            Text {
+                text: root.text;
+                color: !root.enabled ? Theme.text-subtle :
+                    root.variant == "primary" ? Theme.on-primary :
+                    root.variant == "danger" ? Theme.on-danger :
+                    root.variant == "ghost" ? Theme.primary : Theme.text;
+                font-family: Theme.font-family;
+                font-size: root.size == "sm" ? Theme.font-size-12 : Theme.font-size-13;
+                font-weight: Theme.font-weight-medium;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component IconButton inherits FocusScope {
+    in property <image> icon;
+    in property <string> accessible-name;
+    in property <string> variant: "ghost";
+    in property <string> size: "md";
+    in property <bool> loading: false;
+    callback clicked;
+
+    width: root.size == "sm" ? Theme.control-height-sm : Theme.control-height-md;
+    height: root.size == "sm" ? Theme.control-height-sm : Theme.control-height-md;
+    accessible-role: button;
+    accessible-label: root.accessible-name;
+    accessible-enabled: root.enabled && !root.loading;
+
+    key-pressed(event) => {
+        if ((event.text == Key.Return || event.text == " ") && root.enabled && !root.loading) {
+            root.clicked();
+            accept
+        } else {
+            reject
+        }
+    }
+
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: Theme.radius-md;
+        border-width: root.has-focus ? 1px : 0px;
+        border-color: root.has-focus ? Theme.focus-ring : transparent;
+        opacity: root.enabled ? 1.0 : 0.48;
+        background: !root.enabled ? transparent :
+            root.variant == "primary" ? (touch.pressed ? Theme.primary-active : (touch.has-hover ? Theme.primary-hover : Theme.primary)) :
+            root.variant == "danger" ? (touch.pressed ? Theme.danger-active : (touch.has-hover ? Theme.danger-hover : Theme.danger)) :
+            root.variant == "secondary" ? (touch.pressed ? Theme.surface-muted : (touch.has-hover ? Theme.surface-hover : Theme.surface)) :
+            (touch.pressed ? Theme.surface-muted : (touch.has-hover ? Theme.surface-hover : transparent));
+
+        touch := TouchArea {
+            width: parent.width;
+            height: parent.height;
+            enabled: root.enabled && !root.loading;
+            mouse-cursor: root.enabled ? pointer : not-allowed;
+            clicked => { root.clicked(); }
+        }
+
+        if root.loading: Spinner {
+            x: parent.width / 2 - 7px;
+            y: parent.height / 2 - 7px;
+            width: 14px;
+            height: 14px;
+            foreground: root.variant == "primary" || root.variant == "danger" ? Theme.on-primary : Theme.primary;
+        }
+        if !root.loading: Image {
+            x: parent.width / 2 - (root.size == "sm" ? 7px : 8px);
+            y: parent.height / 2 - (root.size == "sm" ? 7px : 8px);
+            width: root.size == "sm" ? 14px : 16px;
+            height: root.size == "sm" ? 14px : 16px;
+            source: root.icon;
+            colorize: !root.enabled ? Theme.text-subtle :
+                root.variant == "primary" || root.variant == "danger" ? Theme.on-primary : Theme.text-muted;
+        }
+    }
+}
+
+component DSLineInput inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder-text: "";
+    in property <string> accessible-name: "";
+    in property <bool> enabled: true;
+    in property <bool> read-only: false;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(string);
+    callback accepted(string);
+
+    width: 220px;
+    height: Theme.control-height-md;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.focus-ring : Theme.border;
+    background: !root.enabled || root.read-only ? Theme.surface-muted : Theme.surface;
+    opacity: root.enabled ? 1.0 : 0.62;
+    forward-focus: input;
+    accessible-role: text-input;
+    accessible-label: root.accessible-name != "" ? root.accessible-name : root.placeholder-text;
+    accessible-enabled: root.enabled;
+    accessible-value: root.text;
+
+    input := TextInput {
+        x: Theme.spacing-3;
+        width: parent.width - Theme.spacing-3 * 2;
+        height: parent.height;
+        enabled: root.enabled;
+        read-only: root.read-only;
+        color: root.enabled ? Theme.text : Theme.text-subtle;
+        selection-foreground-color: Theme.on-primary;
+        selection-background-color: Theme.primary;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-13;
+        font-weight: Theme.font-weight-regular;
+        vertical-alignment: center;
+        accessible-role: none;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(self.text); }
+    }
+    if root.text == "": Text {
+        x: Theme.spacing-3;
+        width: parent.width - Theme.spacing-3 * 2;
+        height: parent.height;
+        text: root.placeholder-text;
+        color: Theme.text-subtle;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-13;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+}
+
+export { DSLineInput as TextInput }
+
+
+component DSSearchInput inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder-text: "Search";
+    in property <string> accessible-name: "";
+    in property <bool> enabled: true;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(string);
+    callback accepted(string);
+    callback cleared();
+
+    width: 240px;
+    height: Theme.control-height-md;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.focus-ring : Theme.border;
+    background: root.enabled ? Theme.surface : Theme.surface-muted;
+    opacity: root.enabled ? 1.0 : 0.62;
+    forward-focus: input;
+    accessible-role: text-input;
+    accessible-label: root.accessible-name != "" ? root.accessible-name : root.placeholder-text;
+    accessible-enabled: root.enabled;
+    accessible-value: root.text;
+
+    Image {
+        x: Theme.spacing-3;
+        y: parent.height / 2 - 7px;
+        width: 14px;
+        height: 14px;
+        source: @image-url("icons/search.svg");
+        colorize: Theme.text-subtle;
+    }
+    input := TextInput {
+        x: Theme.spacing-6;
+        width: parent.width - Theme.spacing-6 - (root.text == "" ? Theme.spacing-3 : Theme.control-height-sm);
+        height: parent.height;
+        enabled: root.enabled;
+        color: root.enabled ? Theme.text : Theme.text-subtle;
+        selection-foreground-color: Theme.on-primary;
+        selection-background-color: Theme.primary;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-13;
+        vertical-alignment: center;
+        accessible-role: none;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(self.text); }
+    }
+    if root.text == "": Text {
+        x: Theme.spacing-6;
+        width: parent.width - Theme.spacing-6 - Theme.spacing-3;
+        height: parent.height;
+        text: root.placeholder-text;
+        color: Theme.text-subtle;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-13;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+    if root.text != "": IconButton {
+        x: parent.width - Theme.control-height-sm - 2px;
+        y: parent.height / 2 - Theme.control-height-sm / 2;
+        size: "sm";
+        icon: @image-url("icons/x.svg");
+        accessible-name: "Clear search";
+        enabled: root.enabled;
+        clicked => {
+            input.text = "";
+            root.edited("");
+            root.cleared();
+            input.focus();
+        }
+    }
+}
+
+export { DSSearchInput as SearchInput }
+
+export component Select inherits FocusScope {
+    in property <[string]> model;
+    in property <string> placeholder-text: "Select…";
+    in property <string> accessible-name: "";
+    in-out property <int> selected-index: -1;
+    out property <string> current-value: root.selected-index >= 0 && root.selected-index < root.model.length ? root.model[root.selected-index] : "";
+    out property <bool> open: popup.is-open;
+    callback selected(string);
+
+    width: 220px;
+    height: Theme.control-height-md;
+    accessible-role: combobox;
+    accessible-label: root.accessible-name != "" ? root.accessible-name : root.placeholder-text;
+    accessible-enabled: root.enabled;
+    accessible-value: root.current-value;
+
+    key-pressed(event) => {
+        if (!root.enabled) {
+            reject
+        } else if (event.text == Key.Return || event.text == " ") {
+            if (popup.is-open) { popup.close(); } else { popup.show(); }
+            accept
+        } else if (event.text == Key.DownArrow && root.model.length > 0) {
+            if (!popup.is-open) { popup.show(); }
+            root.selected-index = root.selected-index + 1 >= root.model.length ? 0 : root.selected-index + 1;
+            root.selected(root.current-value);
+            accept
+        } else if (event.text == Key.UpArrow && root.model.length > 0) {
+            if (!popup.is-open) { popup.show(); }
+            root.selected-index = root.selected-index <= 0 ? root.model.length - 1 : root.selected-index - 1;
+            root.selected(root.current-value);
+            accept
+        } else {
+            reject
+        }
+    }
+
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: root.has-focus || popup.is-open ? Theme.focus-ring : Theme.border;
+        background: root.enabled ? Theme.surface : Theme.surface-muted;
+        opacity: root.enabled ? 1.0 : 0.62;
+
+        touch := TouchArea {
+            width: parent.width;
+            height: parent.height;
+            enabled: root.enabled;
+            mouse-cursor: root.enabled ? pointer : not-allowed;
+            clicked => {
+                if (popup.is-open) { popup.close(); } else { popup.show(); }
+            }
+        }
+        Text {
+            x: Theme.spacing-3;
+            width: parent.width - Theme.spacing-6;
+            height: parent.height;
+            text: root.current-value == "" ? root.placeholder-text : root.current-value;
+            color: root.current-value == "" || !root.enabled ? Theme.text-subtle : Theme.text;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size-13;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Image {
+            x: parent.width - Theme.spacing-4 - 6px;
+            y: parent.height / 2 - 5px;
+            width: 12px;
+            height: 12px;
+            source: @image-url("icons/chevron-down.svg");
+            colorize: Theme.text-subtle;
+            transform-rotation: popup.is-open ? 180deg : 0deg;
+        }
+    }
+
+    popup := PopupWindow {
+        x: 0px;
+        y: root.height + Theme.spacing-1;
+        width: root.width;
+        height: root.model.length == 0 ? 40px : (root.model.length < 5 ? root.model.length : 5) * 30px + Theme.spacing-2;
+        close-policy: close-on-click-outside;
+
+        Rectangle {
+            width: parent.width;
+            height: parent.height;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: Theme.surface;
+            clip: true;
+
+            if root.model.length == 0: Text {
+                width: parent.width;
+                height: parent.height;
+                text: "No options";
+                color: Theme.text-subtle;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-12;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            Flickable {
+                width: parent.width;
+                height: parent.height;
+                content-height: root.model.length * 30px + Theme.spacing-2;
+                interactive: root.model.length > 5;
+
+                for item[index] in root.model: Rectangle {
+                    x: Theme.spacing-1;
+                    y: Theme.spacing-1 + index * 30px;
+                    width: parent.width - Theme.spacing-2;
+                    height: 28px;
+                    border-radius: Theme.radius-sm;
+                    background: index == root.selected-index ? Theme.primary-soft : (row-touch.has-hover ? Theme.surface-hover : transparent);
+                    accessible-role: list-item;
+                    accessible-label: item;
+                    accessible-item-selected: index == root.selected-index;
+
+                    row-touch := TouchArea {
+                        width: parent.width;
+                        height: parent.height;
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.selected-index = index;
+                            root.selected(item);
+                            popup.close();
+                        }
+                    }
+                    Text {
+                        x: Theme.spacing-2;
+                        width: parent.width - Theme.spacing-4;
+                        height: parent.height;
+                        text: item;
+                        color: index == root.selected-index ? Theme.primary : Theme.text;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-size-13;
+                        font-weight: index == root.selected-index ? Theme.font-weight-medium : Theme.font-weight-regular;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component Checkbox inherits FocusScope {
+    in property <string> text: "";
+    in property <string> accessible-name: "";
+    in-out property <bool> checked: false;
+    callback toggled(bool);
+
+    width: row.preferred-width;
+    height: Theme.control-height-sm;
+    accessible-role: checkbox;
+    accessible-label: root.accessible-name != "" ? root.accessible-name : root.text;
+    accessible-enabled: root.enabled;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+
+    function toggle-value() {
+        if (root.enabled) {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+
+    key-pressed(event) => {
+        if ((event.text == Key.Return || event.text == " ") && root.enabled) {
+            root.toggle-value();
+            accept
+        } else {
+            reject
+        }
+    }
+
+    row := HorizontalLayout {
+        spacing: Theme.spacing-2;
+        alignment: center;
+
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            y: parent.height / 2 - 8px;
+            border-radius: Theme.radius-sm;
+            border-width: root.has-focus ? 2px : 1px;
+            border-color: root.has-focus ? Theme.focus-ring : (root.checked ? Theme.primary : Theme.checkbox-border);
+            background: !root.enabled ? Theme.surface-muted : (root.checked ? Theme.primary : Theme.surface);
+            opacity: root.enabled ? 1.0 : 0.58;
+
+            if root.checked: Image {
+                x: 2px;
+                y: 2px;
+                width: 12px;
+                height: 12px;
+                source: @image-url("icons/check.svg");
+                colorize: Theme.on-primary;
+            }
+        }
+        if root.text != "": Text {
+            text: root.text;
+            color: root.enabled ? Theme.text : Theme.text-subtle;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size-13;
+            vertical-alignment: center;
+        }
+    }
+
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : not-allowed;
+        clicked => { root.toggle-value(); }
+    }
+}
+
+export component Badge inherits Rectangle {
+    in property <string> text;
+    in property <string> indicator: "grey";
+    in property <bool> show-dot: true;
+
+    property <color> badge-bg: root.indicator == "green" ? Theme.success-soft :
+        root.indicator == "orange" ? Theme.warning-soft :
+        root.indicator == "red" ? Theme.danger-soft :
+        root.indicator == "blue" ? Theme.info-soft : Theme.surface-muted;
+    property <color> badge-fg: root.indicator == "green" ? Theme.success :
+        root.indicator == "orange" ? Theme.warning :
+        root.indicator == "red" ? Theme.danger :
+        root.indicator == "blue" ? Theme.info : Theme.text-muted;
+    property <color> badge-border: root.indicator == "green" ? Theme.success-border :
+        root.indicator == "orange" ? Theme.warning-border :
+        root.indicator == "red" ? Theme.danger-border :
+        root.indicator == "blue" ? Theme.info-border : Theme.border;
+
+    width: row.preferred-width;
+    height: 20px;
+    border-radius: Theme.radius-full;
+    border-width: 1px;
+    border-color: root.badge-border;
+    background: root.badge-bg;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+
+    row := HorizontalLayout {
+        padding-left: Theme.spacing-2;
+        padding-right: Theme.spacing-2;
+        spacing: 6px;
+        alignment: center;
+
+        if root.show-dot: Rectangle {
+            width: 6px;
+            height: 6px;
+            y: parent.height / 2 - 3px;
+            border-radius: 3px;
+            background: root.badge-fg;
+        }
+        Text {
+            text: root.text;
+            color: root.badge-fg;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size-11;
+            font-weight: Theme.font-weight-medium;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component Card inherits Rectangle {
+    in property <string> title: "";
+    in property <length> content-padding: Theme.spacing-4;
+    in property <bool> muted: false;
+
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: root.muted ? Theme.surface-muted : Theme.surface;
+    accessible-role: root.title == "" ? AccessibleRole.none : AccessibleRole.groupbox;
+    accessible-label: root.title;
+
+    if root.title != "": Text {
+        x: root.content-padding;
+        y: Theme.spacing-3;
+        width: parent.width - root.content-padding * 2;
+        height: Theme.font-size-16 + 6px;
+        text: root.title;
+        color: Theme.text;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-14;
+        font-weight: Theme.font-weight-semibold;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    Rectangle {
+        x: root.content-padding;
+        y: root.content-padding + (root.title == "" ? 0px : Theme.spacing-5);
+        width: parent.width - root.content-padding * 2;
+        height: parent.height - root.content-padding * 2 - (root.title == "" ? 0px : Theme.spacing-5);
+        background: transparent;
+        clip: false;
+        @children
+    }
+}
+
+export component Tabs inherits FocusScope {
+    in property <[string]> model;
+    in property <string> accessible-name: "Tabs";
+    in-out property <int> selected-index: 0;
+    callback selected(int);
+
+    width: tabs-row.preferred-width;
+    height: Theme.control-height-md;
+    accessible-role: tab-list;
+    accessible-label: root.accessible-name;
+    accessible-enabled: root.enabled;
+
+    key-pressed(event) => {
+        if (!root.enabled || root.model.length == 0) {
+            reject
+        } else if (event.text == Key.LeftArrow) {
+            root.selected-index = root.selected-index <= 0 ? root.model.length - 1 : root.selected-index - 1;
+            root.selected(root.selected-index);
+            accept
+        } else if (event.text == Key.RightArrow) {
+            root.selected-index = root.selected-index + 1 >= root.model.length ? 0 : root.selected-index + 1;
+            root.selected(root.selected-index);
+            accept
+        } else if (event.text == Key.Return || event.text == " ") {
+            root.selected(root.selected-index);
+            accept
+        } else {
+            reject
+        }
+    }
+
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: transparent;
+        Rectangle {
+            x: 0px;
+            y: parent.height - 1px;
+            width: parent.width;
+            height: 1px;
+            background: Theme.border;
+        }
+
+        tabs-row := HorizontalLayout {
+            spacing: Theme.spacing-1;
+
+            for item[index] in root.model: Rectangle {
+                width: label.preferred-width + Theme.spacing-5;
+                height: parent.height;
+                border-radius: Theme.radius-sm;
+                border-width: root.has-focus && index == root.selected-index ? 1px : 0px;
+                border-color: Theme.focus-ring;
+                background: index == root.selected-index ? Theme.primary-soft : (tab-touch.has-hover ? Theme.surface-hover : transparent);
+                opacity: root.enabled ? 1.0 : 0.56;
+                accessible-role: tab;
+                accessible-label: item;
+                accessible-enabled: root.enabled;
+                accessible-item-selected: index == root.selected-index;
+
+                tab-touch := TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    enabled: root.enabled;
+                    mouse-cursor: root.enabled ? pointer : not-allowed;
+                    clicked => {
+                        root.selected-index = index;
+                        root.selected(index);
+                    }
+                }
+                label := Text {
+                    x: Theme.spacing-3;
+                    width: parent.width - Theme.spacing-5;
+                    height: parent.height;
+                    text: item;
+                    color: index == root.selected-index ? Theme.primary : Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-13;
+                    font-weight: index == root.selected-index ? Theme.font-weight-semibold : Theme.font-weight-medium;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if index == root.selected-index: Rectangle {
+                    x: Theme.spacing-2;
+                    y: parent.height - 2px;
+                    width: parent.width - Theme.spacing-4;
+                    height: 2px;
+                    border-radius: 1px;
+                    background: Theme.primary;
+                }
+            }
+        }
+    }
+}
+
+export component EmptyState inherits Rectangle {
+    in property <image> icon: @image-url("icons/info.svg");
+    in property <string> title;
+    in property <string> description: "";
+    in property <string> action-label: "";
+    in property <string> action-accessible-name: "";
+    callback action();
+
+    width: 320px;
+    height: 200px;
+    background: transparent;
+
+    Image {
+        x: parent.width / 2 - 16px;
+        y: 0px;
+        width: 32px;
+        height: 32px;
+        source: root.icon;
+        colorize: Theme.text-subtle;
+    }
+    Text {
+        x: 0px;
+        y: 44px;
+        width: parent.width;
+        height: 24px;
+        text: root.title;
+        color: Theme.text;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-16;
+        font-weight: Theme.font-weight-semibold;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.description != "": Text {
+        x: 0px;
+        y: 74px;
+        width: parent.width;
+        height: 42px;
+        text: root.description;
+        color: Theme.text-muted;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-13;
+        horizontal-alignment: center;
+        vertical-alignment: top;
+        wrap: word-wrap;
+    }
+    if root.action-label != "": Button {
+        x: parent.width / 2 - 56px;
+        y: 128px;
+        width: 112px;
+        text: root.action-label;
+        accessible-name: root.action-accessible-name != "" ? root.action-accessible-name : root.action-label;
+        variant: "secondary";
+        clicked => { root.action(); }
+    }
+}
+
+export component Skeleton inherits Rectangle {
+    in property <length> radius: Theme.radius-sm;
+
+    width: 120px;
+    height: 16px;
+    border-radius: root.radius;
+    background: Theme.surface-muted;
+    opacity: 0.48 + 0.28 * abs(sin(360deg * animation-tick() / 1400ms));
+    accessible-role: AccessibleRole.none;
+}
+
+component DSTooltip inherits Rectangle {
+    in property <styled-text> text;
+    background: transparent;
+    @children
+    Tooltip {
+        text: root.text;
+    }
+}
+
+export { DSTooltip as Tooltip }
+
+export component Modal inherits FocusScope {
+    in-out property <bool> open: false;
+    in property <string> title;
+    in property <length> dialog-width: 480px;
+    in property <length> dialog-height: 320px;
+    callback close-requested();
+
+    visible: root.open;
+    enabled: root.open;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+
+    function close-modal() {
+        root.open = false;
+        root.close-requested();
+    }
+
+    key-pressed(event) => {
+        if (event.text == Key.Escape) {
+            root.close-modal();
+            accept
+        } else {
+            reject
+        }
+    }
+
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: Theme.overlay;
+        accessible-role: AccessibleRole.none;
+
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            clicked => { root.close-modal(); }
+        }
+    }
+
+    Rectangle {
+        x: parent.width / 2 - root.dialog-width / 2;
+        y: parent.height / 2 - root.dialog-height / 2;
+        width: root.dialog-width;
+        height: root.dialog-height;
+        border-radius: Theme.radius-xl;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.surface;
+        clip: true;
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: 48px;
+            background: Theme.surface;
+            Rectangle {
+                x: 0px;
+                y: parent.height - 1px;
+                width: parent.width;
+                height: 1px;
+                background: Theme.border;
+            }
+            Text {
+                x: Theme.spacing-4;
+                width: parent.width - 76px;
+                height: parent.height;
+                text: root.title;
+                color: Theme.text;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-16;
+                font-weight: Theme.font-weight-semibold;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            IconButton {
+                x: parent.width - Theme.control-height-md - Theme.spacing-2;
+                y: Theme.spacing-2;
+                icon: @image-url("icons/x.svg");
+                accessible-name: "Close dialog";
+                clicked => { root.close-modal(); }
+            }
+        }
+
+        Rectangle {
+            x: Theme.spacing-4;
+            y: 48px + Theme.spacing-3;
+            width: parent.width - Theme.spacing-6;
+            height: parent.height - 48px - Theme.spacing-5;
+            background: transparent;
+            clip: false;
+            @children
+        }
+    }
+}
+
+export struct ToastMessage {
+    id: int,
+    kind: string,
+    text: string,
+}
+
+export component ToastHost inherits Rectangle {
+    in property <[ToastMessage]> toasts;
+    callback dismiss(int);
+
+    background: transparent;
+    accessible-role: groupbox;
+    accessible-label: "Notifications";
+
+    for toast[index] in root.toasts: Rectangle {
+        x: parent.width - 344px;
+        y: parent.height - Theme.spacing-4 - (index + 1) * 52px - index * Theme.spacing-2;
+        width: 328px;
+        height: 52px;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: toast.kind == "success" ? Theme.success-border : (toast.kind == "error" ? Theme.danger-border : Theme.info-border);
+        background: toast.kind == "success" ? Theme.success-soft : (toast.kind == "error" ? Theme.danger-soft : Theme.info-soft);
+        accessible-role: groupbox;
+        accessible-label: toast.text;
+        accessible-live-region: toast.kind == "error" ? AccessibleLiveness.assertive : AccessibleLiveness.polite;
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 4px;
+            height: parent.height;
+            border-radius: Theme.radius-sm;
+            background: toast.kind == "success" ? Theme.success : (toast.kind == "error" ? Theme.danger : Theme.info);
+        }
+        Image {
+            x: Theme.spacing-3;
+            y: parent.height / 2 - 8px;
+            width: 16px;
+            height: 16px;
+            source: toast.kind == "success" ? @image-url("icons/check.svg") : (toast.kind == "error" ? @image-url("icons/alert-circle.svg") : @image-url("icons/info.svg"));
+            colorize: toast.kind == "success" ? Theme.success : (toast.kind == "error" ? Theme.danger : Theme.info);
+        }
+        Text {
+            x: 36px;
+            width: parent.width - 76px;
+            height: parent.height;
+            text: toast.text;
+            color: Theme.text;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size-13;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        IconButton {
+            x: parent.width - Theme.control-height-sm - Theme.spacing-1;
+            y: parent.height / 2 - Theme.control-height-sm / 2;
+            size: "sm";
+            icon: @image-url("icons/x.svg");
+            accessible-name: "Dismiss notification";
+            clicked => { root.dismiss(toast.id); }
+        }
+    }
+}
+
+export struct TableColumn {
+    label: string,
+    numeric: bool,
+}
+
+export struct TableRow {
+    cells: [string],
+}
+
+export component Table inherits Rectangle {
+    in property <[TableColumn]> columns;
+    in property <[TableRow]> rows;
+    in property <string> empty-message: "No rows";
+    in-out property <int> selected-row: -1;
+    callback row-selected(int);
+
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.surface;
+    clip: true;
+    accessible-role: table;
+    accessible-label: "Table";
+
+    if root.columns.length > 0: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 32px;
+        background: Theme.surface-muted;
+        Rectangle {
+            x: 0px;
+            y: parent.height - 1px;
+            width: parent.width;
+            height: 1px;
+            background: Theme.border;
+        }
+        for column[index] in root.columns: Text {
+            x: index * parent.width / root.columns.length + Theme.spacing-3;
+            width: parent.width / root.columns.length - Theme.spacing-4;
+            height: parent.height;
+            text: column.label;
+            color: Theme.text-muted;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size-12;
+            font-weight: Theme.font-weight-semibold;
+            horizontal-alignment: column.numeric ? right : left;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    Flickable {
+        x: 0px;
+        y: 32px;
+        width: parent.width;
+        height: parent.height - 32px;
+        content-height: root.rows.length * 32px;
+        interactive: true;
+
+        for row[row-index] in root.rows: Rectangle {
+            x: 0px;
+            y: row-index * 32px;
+            width: parent.width;
+            height: 32px;
+            background: row-index == root.selected-row ? Theme.primary-soft : (row-touch.has-hover ? Theme.surface-hover : transparent);
+            accessible-role: list-item;
+            accessible-label: row.cells.length > 0 ? row.cells[0] : "Row";
+            accessible-item-selected: row-index == root.selected-row;
+
+            row-touch := TouchArea {
+                width: parent.width;
+                height: parent.height;
+                mouse-cursor: pointer;
+                clicked => {
+                    root.selected-row = row-index;
+                    root.row-selected(row-index);
+                }
+            }
+            if root.columns.length > 0: Rectangle {
+                width: parent.width;
+                height: parent.height;
+                background: transparent;
+                for column[col-index] in root.columns: Text {
+                    x: col-index * parent.width / root.columns.length + Theme.spacing-3;
+                    width: parent.width / root.columns.length - Theme.spacing-4;
+                    height: parent.height;
+                    text: row.cells.length > col-index ? row.cells[col-index] : "";
+                    color: Theme.text;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-13;
+                    horizontal-alignment: column.numeric ? right : left;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            Rectangle {
+                x: 0px;
+                y: parent.height - 1px;
+                width: parent.width;
+                height: 1px;
+                background: Theme.border;
+            }
+        }
+    }
+
+    if root.rows.length == 0: Text {
+        x: 0px;
+        y: 32px;
+        width: parent.width;
+        height: parent.height - 32px;
+        text: root.empty-message;
+        color: Theme.text-subtle;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-13;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component DSDateInput inherits Rectangle {
+    in-out property <string> text;
+    in-out property <Date> date;
+    in property <string> placeholder-text: "YYYY-MM-DD";
+    in property <string> accessible-name: "Date";
+    in property <bool> enabled: true;
+    out property <bool> has-focus: date-input.has-focus;
+    callback edited(string);
+    callback accepted(string);
+    callback date-selected(Date);
+
+    width: 180px;
+    height: Theme.control-height-md;
+    accessible-role: text-input;
+    accessible-label: root.accessible-name;
+    accessible-enabled: root.enabled;
+    accessible-value: root.text;
+
+    function format-date(value: Date) -> string {
+        "\{value.year}-\{value.month < 10 ? "0" : ""}\{value.month}-\{value.day < 10 ? "0" : ""}\{value.day}"
+    }
+
+    date-input := DSLineInput {
+        x: 0px;
+        y: 0px;
+        width: parent.width - Theme.control-height-md - Theme.spacing-1;
+        height: parent.height;
+        text <=> root.text;
+        placeholder-text: root.placeholder-text;
+        accessible-name: root.accessible-name;
+        enabled: root.enabled;
+        edited(value) => { root.edited(value); }
+        accepted(value) => { root.accepted(value); }
+    }
+    IconButton {
+        x: parent.width - Theme.control-height-md;
+        y: 0px;
+        icon: @image-url("icons/calendar.svg");
+        accessible-name: "Choose date";
+        enabled: root.enabled;
+        clicked => { picker.show(); }
+    }
+
+    picker := DatePickerPopup {
+        x: 0px;
+        y: root.height + Theme.spacing-1;
+        title: root.accessible-name;
+        date: root.date;
+        close-policy: close-on-click-outside;
+        accepted(value) => {
+            root.date = value;
+            root.text = root.format-date(value);
+            root.date-selected(value);
+            picker.close();
+        }
+        canceled => {
+            picker.close();
+        }
+    }
+}
+
+export { DSDateInput as DateInput }
+
+component DSLinkInput inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <[string]> options;
+    in property <string> placeholder-text: "Search";
+    in property <string> accessible-name: "Link";
+    in property <bool> enabled: true;
+    in-out property <int> active-index: 0;
+    in-out property <bool> open: false;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(string);
+    callback accepted(string);
+    callback selected(string);
+
+    width: 240px;
+    height: Theme.control-height-md;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.focus-ring : Theme.border;
+    background: root.enabled ? Theme.surface : Theme.surface-muted;
+    opacity: root.enabled ? 1.0 : 0.62;
+    forward-focus: input;
+    accessible-role: combobox;
+    accessible-label: root.accessible-name;
+    accessible-enabled: root.enabled;
+    accessible-value: root.text;
+    clip: false;
+
+    function choose(index: int) {
+        if (index >= 0 && index < root.options.length) {
+            input.text = root.options[index];
+            root.open = false;
+            root.selected(input.text);
+        }
+    }
+
+    input := TextInput {
+        x: Theme.spacing-3;
+        width: parent.width - Theme.spacing-3 * 2;
+        height: parent.height;
+        enabled: root.enabled;
+        color: root.enabled ? Theme.text : Theme.text-subtle;
+        selection-foreground-color: Theme.on-primary;
+        selection-background-color: Theme.primary;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-13;
+        vertical-alignment: center;
+        accessible-role: none;
+        edited => {
+            root.active-index = 0;
+            root.open = true;
+            root.edited(self.text);
+        }
+        accepted => {
+            if (root.open && root.options.length > 0) {
+                root.choose(root.active-index);
+            } else {
+                root.accepted(self.text);
+            }
+        }
+        key-pressed(event) => {
+            if (event.text == Key.DownArrow && root.options.length > 0) {
+                root.open = true;
+                root.active-index = root.active-index + 1 >= root.options.length ? 0 : root.active-index + 1;
+                accept
+            } else if (event.text == Key.UpArrow && root.options.length > 0) {
+                root.open = true;
+                root.active-index = root.active-index <= 0 ? root.options.length - 1 : root.active-index - 1;
+                accept
+            } else if (event.text == Key.Escape && root.open) {
+                root.open = false;
+                accept
+            } else {
+                reject
+            }
+        }
+    }
+    if root.text == "": Text {
+        x: Theme.spacing-3;
+        width: parent.width - Theme.spacing-3 * 2;
+        height: parent.height;
+        text: root.placeholder-text;
+        color: Theme.text-subtle;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-13;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+    Image {
+        x: parent.width - Theme.spacing-4 - 5px;
+        y: parent.height / 2 - 5px;
+        width: 12px;
+        height: 12px;
+        source: @image-url("icons/chevron-down.svg");
+        colorize: Theme.text-subtle;
+    }
+
+    if root.open && root.options.length > 0: Rectangle {
+        x: 0px;
+        y: parent.height + Theme.spacing-1;
+        width: parent.width;
+        height: (root.options.length < 5 ? root.options.length : 5) * 30px + Theme.spacing-2;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.surface;
+        clip: true;
+        z: 20;
+
+        Flickable {
+            width: parent.width;
+            height: parent.height;
+            content-height: root.options.length * 30px + Theme.spacing-2;
+            interactive: root.options.length > 5;
+
+            for item[index] in root.options: Rectangle {
+                x: Theme.spacing-1;
+                y: Theme.spacing-1 + index * 30px;
+                width: parent.width - Theme.spacing-2;
+                height: 28px;
+                border-radius: Theme.radius-sm;
+                background: index == root.active-index ? Theme.primary-soft : (option-touch.has-hover ? Theme.surface-hover : transparent);
+                accessible-role: list-item;
+                accessible-label: item;
+                accessible-item-selected: index == root.active-index;
+
+                option-touch := TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    mouse-cursor: pointer;
+                    clicked => { root.choose(index); }
+                }
+                Text {
+                    x: Theme.spacing-2;
+                    width: parent.width - Theme.spacing-4;
+                    height: parent.height;
+                    text: item;
+                    color: index == root.active-index ? Theme.primary : Theme.text;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-13;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}
+
+export { DSLinkInput as LinkInput }

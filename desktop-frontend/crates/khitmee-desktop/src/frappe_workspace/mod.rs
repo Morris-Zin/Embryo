@@ -55,14 +55,43 @@ mod tests {
             server_url: "http://127.0.0.1:18086".to_owned(),
             last_username: "Administrator".to_owned(),
             remember_server: true,
+            dark_mode: true,
         };
         save_remembered_server(&path, &cfg).expect("save config");
         let loaded = load_remembered_server(&path).expect("load config");
         assert_eq!(loaded, cfg);
+        assert!(loaded.dark_mode);
+        let legacy: RememberedServerConfig = serde_json::from_str(
+            r#"{"server_url":"http://127.0.0.1:18086","last_username":"Administrator","remember_server":true}"#,
+        )
+        .expect("legacy config without dark_mode deserializes");
+        assert!(!legacy.dark_mode);
 
         let controller = WorkspaceController::with_config_path("http://localhost:8000", path.clone());
         assert_eq!(controller.login.server_url, "http://127.0.0.1:18086");
         assert_eq!(controller.login.username, "Administrator");
+        let _ = std::fs::remove_file(&path);
+    }
+
+
+    #[test]
+    fn dark_mode_toggle_persists_in_remembered_server_config() {
+        let path = std::env::temp_dir().join("khitmee_workspace_dark_mode_cfg.json");
+        let _ = std::fs::remove_file(&path);
+        let mut controller = WorkspaceController::with_config_path(
+            "http://127.0.0.1:18086",
+            path.clone(),
+        );
+        assert!(!controller.dark_mode());
+        assert!(controller.toggle_dark_mode().expect("toggle dark mode"));
+        assert!(controller.dark_mode());
+        let loaded = load_remembered_server(&path).expect("load dark mode config");
+        assert!(loaded.dark_mode);
+        let controller = WorkspaceController::with_config_path(
+            "http://127.0.0.1:18086",
+            path.clone(),
+        );
+        assert!(controller.dark_mode());
         let _ = std::fs::remove_file(&path);
     }
 

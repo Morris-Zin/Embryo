@@ -4,7 +4,7 @@ import "fonts/Inter-420.ttf";
 import "fonts/Inter-500.ttf";
 import "fonts/Inter-600.ttf";
 import "fonts/Inter-700.ttf";
-import { Design } from "theme.slint";
+import { Design, Theme } from "theme.slint";
 import { BrowserButton, NavPill, PanelBox, PrintRadio } from "design-system.slint";
 import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeTimelineEntry, FrappeField, FrappeFormTab, FrappeFormView, FrappeSectionBreak, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeTokens } from "frappe.slint";
 import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, WorkspaceLinkCardGroup, WorkspaceLinkEntry, WorkspaceChartCard, AwesomebarItem, FrappeLoginView, FrappeWorkspaceView, FrappeAwesomebarOverlay } from "frappe_workspace.slint";
@@ -12,6 +12,8 @@ import { ReportFilterItem, ReportSummaryCard, ReportGridColumn, ReportGridRow, R
 import { FrappeLinkOption, FrappeDialogField, FrappeAttachmentItem, FrappeCommentItem, FrappeAssignmentItem, FrappeLinkAutocompletePopup, FrappeQuickEntryDialog, FrappeChildRowModal, FrappeConfirmDialog, FrappeCommentAssignPanel } from "frappe_dialogs.slint";
 import { FrappeNumberCard, FrappeChartPoint, FrappeChartCard, FrappeKanbanCard, FrappeKanbanColumn, FrappeCalendarEventPill, FrappeCalendarCell, FrappePrintBlock, FrappeViewSwitcherBar, FrappeDashboardView, FrappeKanbanView, FrappeCalendarView, FrappePrintPreviewView } from "frappe_views.slint";
 import { AppShell } from "shell.slint";
+
+export { Theme }
 
 export struct CatalogChoice {
     item-code: string,
@@ -1678,6 +1680,7 @@ export component AppWindow inherits Window {
     callback awesomebar-open-requested();
     callback workspace-refresh-clicked();
     callback workspace-logout-clicked();
+    callback toggle-dark-mode();
     callback awesomebar-query-edited(string);
     callback awesomebar-move-selection(int);
     callback awesomebar-activate-selected();
@@ -2199,6 +2202,7 @@ export component AppWindow inherits Window {
         open-awesomebar => { root.awesomebar-open-requested(); }
         reload => { root.workspace-refresh-clicked(); }
         logout => { root.workspace-logout-clicked(); }
+        toggle-dark-mode => { root.toggle-dark-mode(); }
         sidebar-selected(index) => { root.workspace-selected(root.workspace-sidebar-items[index].name); }
     }
 

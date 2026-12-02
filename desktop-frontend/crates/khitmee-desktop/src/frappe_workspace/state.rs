@@ -13,6 +13,8 @@ pub struct RememberedServerConfig {
     pub server_url: String,
     pub last_username: String,
     pub remember_server: bool,
+    #[serde(default)]
+    pub dark_mode: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
