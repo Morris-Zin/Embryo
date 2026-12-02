@@ -1,0 +1,8 @@
+{
+  "case_id": "ks-verdict-roundtrip-drop",
+  "law_ids": [
+    "kernel.verdict_json_round_trip"
+  ],
+  "world": "kernelself.verdict-roundtrip-drop",
+  "description": "verdict JSON loading drops binding and candidate evidence"
+}

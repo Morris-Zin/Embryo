@@ -1,0 +1,8 @@
+{
+  "case_id": "cnr-row-order-qty-fingerprint-collision",
+  "description": "The sale fingerprint sorts item rows and canonicalizes quantities through binary floating point.",
+  "law_ids": [
+    "erpnext.idempotency_payload_completeness"
+  ],
+  "world": "erpnext.sale_fingerprint.sorts_rows_floats_qty"
+}

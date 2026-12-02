@@ -1,0 +1,8 @@
+{
+  "case_id": "ks-aggregate-kernel-error-ignored",
+  "law_ids": [
+    "kernel.aggregate_kernel_errors_win"
+  ],
+  "world": "kernelself.aggregate-kernel-error-ignored",
+  "description": "aggregate ignores kernel errors"
+}

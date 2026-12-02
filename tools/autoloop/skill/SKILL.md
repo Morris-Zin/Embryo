@@ -24,6 +24,16 @@ Before locking any contract or writing implementation code:
 
 Save confirmed lessons with `record-lesson --run-id <id> --kind process --summary "<lesson>" --evidence <path-or-link> --applies-to '<glob>'`. Kinds are `dead_end`, `review_finding`, `safeguard`, `perf_insight`, and `process`. Commit confirmed lessons under `.autoloop/lessons/` within approved scope so other worktrees and future runs can read them. `log-dead-end` and `record-safeguard` produce local drafts under the existing ignored `.autoloop/tmp/lessons/` directory. Lesson lookup includes these drafts. Use `record-lesson` to publish a confirmed version.
 
+### Learning: guards and consolidation (ADR 0012)
+
+A lesson is temporary until it is mechanically enforced. When you record one, add `--theme <kebab-key>` and `--invariant "<what must always hold>"`, then run `guard-plan --lesson <id>`. Build the guard it names, choosing the strongest that is feasible: a static rule in `.autoloop/rules/` with a bad-example fixture, a units/type check, a unit test pinning the failing input, a differential or property law with a canary in a `tools/verify` pack, a TLA+ spec with a bug config in `tools/tla/specs/` for ordering, retry, lock or exactly-once mistakes, or a CLI refusal for process mistakes. Then run `guard-attach --lesson <id> --type <type> --ref <ref>`. A lesson counts as `guarded` only while its guard's red proof works. Use `--type none --why-not "..."` only when nothing can be mechanized; such lessons stay at the top of every brief. When you record a safeguard for a finding that produced a lesson, pass `record-safeguard --lesson-id <id>` so the safeguard is the lesson's guard.
+
+Whenever `record-lesson`, `doctor` or run closeout reports `consolidation_due: true`, consolidate before starting the next shard:
+1. `consolidate-lessons --plan .autoloop/tmp/consolidation.json`.
+2. Review the plan. Accept or reword each cluster's canonical `summary`, `invariant` and `theme`. For each pair in `candidates` that is really the same mistake (for example a later "Correction:"), add a cluster with its `sources` and your canonical wording. Lessons in `escalate` repeated without a proven guard and need a stronger guard now.
+3. `consolidate-lessons --apply .autoloop/tmp/consolidation.json`, then commit the changed `.autoloop/lessons/` files. Sources become `superseded`; nothing is deleted.
+Run `guard-verify` (add `--run` to execute canaries) at closeout. A guard that stopped working returns its lesson to briefs and is a regression.
+
 ## Phase 2: Freeze & Publish Contract (`FrozenContractV1`)
 
 1. Initialize the run (`draft`):

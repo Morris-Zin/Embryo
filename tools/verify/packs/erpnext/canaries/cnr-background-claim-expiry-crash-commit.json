@@ -1,0 +1,6 @@
+{
+  "case_id": "cnr-background-claim-expiry-crash-commit",
+  "description": "Claim creation omits its fence token, allowing a superseded worker to modify a replacement attempt.",
+  "law_ids": ["erpnext.posting_exactly_once"],
+  "world": "erpnext.posting.unfenced_claim"
+}

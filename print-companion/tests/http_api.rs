@@ -268,6 +268,32 @@ fn valid_a4_print_writes_self_contained_html() {
 }
 
 #[test]
+fn prints_receipts_without_a_total_in_both_formats() {
+    let (port, dump_dir) = start_test_server();
+    for (printer_type, extension) in [("voucher", ".txt"), ("a4", ".a4.html")] {
+        let mut payload: Value = serde_json::from_str(&sample_payload(printer_type)).unwrap();
+        payload["total"] = Value::Null;
+        let response = http_request(
+            port,
+            "POST",
+            "/print",
+            &[("X-Khitmee-Print-Token", "test-token")],
+            &payload.to_string(),
+        );
+
+        assert_eq!(response.status, 200, "body: {}", response.body);
+        let artifacts = artifact_extensions(&dump_dir);
+        let artifact = artifacts
+            .iter()
+            .find(|name| name.ends_with(extension))
+            .unwrap();
+        let receipt = std::fs::read_to_string(dump_dir.join(artifact)).unwrap();
+        assert!(receipt.contains("Product Sample A"));
+        assert!(!receipt.contains("TOTAL"));
+    }
+}
+
+#[test]
 fn malformed_receipt_json_is_rejected() {
     let (port, _) = start_test_server();
     let response = http_request(

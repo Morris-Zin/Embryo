@@ -1,0 +1,6 @@
+{
+  "case_id": "cnr-redis-loss-scheduler-restart",
+  "description": "The recovery dispatcher skips expired posting claims, stranding accepted sales after wake-ups are lost.",
+  "law_ids": ["erpnext.durable_posting_recovery"],
+  "world": "erpnext.posting.skips_stale_claims"
+}

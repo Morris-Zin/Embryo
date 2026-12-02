@@ -1,0 +1,8 @@
+{
+  "case_id": "ks-manifest-rule-edit-open",
+  "law_ids": [
+    "kernel.manifest_requires_rule_edit"
+  ],
+  "world": "kernelself.manifest-rule-edit-open",
+  "description": "rule-edit classification ignores modified, removed and mode-changed judge files"
+}

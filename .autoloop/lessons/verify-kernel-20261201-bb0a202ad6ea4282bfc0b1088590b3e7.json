@@ -1,0 +1,36 @@
+{
+  "applies_to": [
+    "tools/verify/**"
+  ],
+  "created_at": "2026-12-01T09:22:09Z",
+  "draft": false,
+  "evidence": "kernel.reuse_fail_closed; S10 80065fed",
+  "guards": [
+    {
+      "proof": {
+        "detail": "verify-reuse-cached-law-matches passes HEAD and flags its bad-example fixture",
+        "tree": "10bacab60a69affa54d7c43bbfe36d575d4ecd07"
+      },
+      "ref": ".autoloop/rules/verify_kernel.py::verify-reuse-cached-law-matches",
+      "status": "proven",
+      "type": "static_rule",
+      "why_not": ""
+    }
+  ],
+  "id": "L-79d717134078",
+  "invariant": "",
+  "kind": "review_finding",
+  "occurrences": [
+    {
+      "created_at": "2026-12-01T09:22:09Z",
+      "evidence": "kernel.reuse_fail_closed; S10 80065fed",
+      "run_id": "verify-kernel-20261201"
+    }
+  ],
+  "run_id": "verify-kernel-20261201",
+  "schema": 2,
+  "status": "guarded",
+  "summary": "Cached PASS evidence must be matched to the exact law id before reuse; a pass for another law is never evidence for this law, even when the caller-supplied key collides.",
+  "theme": "review-finding-tools-verify",
+  "theme_derived": true
+}

@@ -1,0 +1,8 @@
+{
+  "case_id": "erpnext-float-valuation",
+  "description": "Stock valuation uses binary floating point, introducing errors in stock ledger values.",
+  "law_ids": [
+    "erpnext.stock_gl_match"
+  ],
+  "world": "erpnext.model.float_valuation"
+}

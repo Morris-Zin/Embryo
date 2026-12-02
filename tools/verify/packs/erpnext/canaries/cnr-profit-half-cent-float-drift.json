@@ -1,0 +1,8 @@
+{
+  "case_id": "cnr-profit-half-cent-float-drift",
+  "description": "Profit formatting uses Python round without Frappe's tie correction, giving 6.87% for a 6.875% margin.",
+  "law_ids": [
+    "erpnext.rounding_exactness"
+  ],
+  "world": "erpnext.profit_rounding.float"
+}

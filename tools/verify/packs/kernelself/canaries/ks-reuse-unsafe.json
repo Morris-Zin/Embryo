@@ -1,0 +1,8 @@
+{
+  "case_id": "ks-reuse-unsafe",
+  "law_ids": [
+    "kernel.reuse_fail_closed"
+  ],
+  "world": "kernelself.reuse-unsafe",
+  "description": "reuse consults the store for ineligible laws and reuses non-pass results"
+}
