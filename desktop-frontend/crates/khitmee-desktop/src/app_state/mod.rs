@@ -9,8 +9,7 @@ pub use local_state::{
     WindowState, DESKTOP_STATE_SCHEMA_VERSION,
 };
 pub use routes::{
-    frappe_slug, legacy_launch_for_route, route_from_frappe_path, route_to_frappe_path,
-    LegacyRouteLaunch, navigation_target_for_route,
+    frappe_slug, route_from_frappe_path, route_to_frappe_path,
 };
 pub use session::{
     decide_after_validation, decide_startup_auth, delete_stored_session, load_stored_session,

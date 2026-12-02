@@ -569,7 +569,8 @@ impl ErpClient {
             return Err(Box::new(ErpError("Password is required".to_owned())));
         }
 
-        let client = Client::builder().cookie_store(true).build()?;
+        let jar = Arc::new(reqwest::cookie::Jar::default());
+        let client = Client::builder().cookie_provider(jar.clone()).build()?;
         let response = client
             .post(format!("{normalized_url}/api/method/login"))
             .json(&json!({ "usr": trimmed_user, "pwd": password }))
@@ -592,13 +593,12 @@ impl ErpClient {
         let erp_client = Self {
             base_url: normalized_url.clone(),
             client,
+            session_cookies: Some(jar),
             csrf_token: Arc::new(RwLock::new(None)),
             sysdefaults_cache: Arc::new(RwLock::new(None)),
         };
 
-        let verified_user = erp_client
-            .get_logged_user()
-            .unwrap_or_else(|_| trimmed_user.to_owned());
+        let verified_user = erp_client.get_logged_user()?;
         let authenticated =
             !verified_user.is_empty() && !verified_user.eq_ignore_ascii_case("Guest");
         if !authenticated {

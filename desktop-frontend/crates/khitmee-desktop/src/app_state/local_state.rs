@@ -112,6 +112,19 @@ pub fn default_state_path() -> PathBuf {
     PathBuf::from("desktop-state.json")
 }
 
+/// Isolate credentials and route forwarding alongside the desktop snapshot.
+pub(super) fn profile_id() -> String {
+    let path = default_state_path();
+    let path = path.to_string_lossy();
+    #[cfg(windows)]
+    let path = path.replace('/', "\\").to_lowercase();
+    // Keep the identifier stable between builds and short enough for a named pipe.
+    let hash = path.bytes().fold(0xcbf29ce484222325u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    });
+    format!("{hash:016x}")
+}
+
 pub fn load_state(path: &Path) -> Result<DesktopState, String> {
     let raw = fs::read_to_string(path)
         .map_err(|err| format!("failed to read {}: {err}", path.display()))?;
