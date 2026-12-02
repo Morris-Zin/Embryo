@@ -342,13 +342,13 @@ class WebDriver:
         grid = self.form_field(table)
         if operation == "add":
             grid.locator(".grid-add-row:visible").first.click()
-            open_editor = self.page.get_by_text(re.compile(r"^Editing Row #"))
-            if open_editor.first.is_visible():
-                self.page.keyboard.press("Escape")
-                open_editor.first.wait_for(state="hidden")
             return
+        editor_title = self.page.get_by_text(f"Editing Row #{row}", exact=True).filter(visible=True).first
         entry = grid.locator(f'.grid-row[data-idx="{row}"]:visible').first
         if operation == "inline":
+            if editor_title.is_visible():
+                self.page.keyboard.press("Escape")
+                editor_title.wait_for(state="hidden")
             cell = entry.locator(f'.grid-static-col[data-fieldname="{field}"]').first
             cell.click()
             editor = entry.locator(f'input[data-fieldname="{field}"]:visible').first
@@ -358,14 +358,14 @@ class WebDriver:
             previous = grid.locator(f'.grid-row[data-idx="{row - 1}"]:visible').first
             entry.locator(".row-index").first.drag_to(previous.locator(".row-index").first)
         else:
-            entry.locator(".btn-open-row:visible").first.click()
-            editor = self.page.get_by_text(f"Editing Row #{row}", exact=True).filter(visible=True).first
-            editor.wait_for()
+            if not editor_title.is_visible():
+                entry.locator(".btn-open-row:visible").first.click()
+            editor_title.wait_for()
             if operation == "delete":
                 self.page.get_by_role("button", name="Delete", exact=True).filter(visible=True).first.click()
             elif operation == "open":
                 self.page.keyboard.press("Escape")
-                editor.wait_for(state="hidden")
+                editor_title.wait_for(state="hidden")
             else:
                 raise ActionError(f"Unknown grid operation {operation}")
 
