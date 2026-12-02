@@ -8,7 +8,7 @@ The pinned CPython 3.14.10 image already uses GCC PGO and LTO. A future matched 
 
 ## Attach to the existing development arm
 
-Use the existing leases and resource windows. Record each service process's `$!` when the existing arm starts it. In the same Linux PID namespace, call the helper twice while those roots are live and at a stable barrier. Compare captures from one arm before comparing the two layouts. Other Docker services can be captured separately in their appropriate PID namespace through the same helper, using their inspected init PID as the root. Continue using the existing inclusive guest cgroup counters for total CPU, memory, kernel and supporting costs. Charge work outside the new process window, including final queue drain, to the unchanged inclusive windows.
+Use the existing leases and resource windows. Record each service process's `$!` when the existing arm starts it. In the same Linux PID namespace, call the helper twice while those roots are live and at a stable barrier. Compare captures from one arm before comparing the two layouts. For other Docker services, use the inspected init PID in the daemon host's namespace or the namespace-local init PID inside that container. Continue using the existing inclusive guest cgroup counters for total CPU, memory, kernel and supporting costs. Charge work outside the new process window, including final queue drain, to the unchanged inclusive windows.
 
 ```bash
 roles=(--root "cashier=$cashier_pid" --root "general=$general_pid" --root "queue=$queue_pid")
