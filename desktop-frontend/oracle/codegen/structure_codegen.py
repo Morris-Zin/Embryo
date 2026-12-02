@@ -568,6 +568,16 @@ def render_node(node: dict, keys: list[tuple[str, str]], assets: dict[str, str],
     return lines
 
 
+def find_input_binding_path(node: dict) -> tuple[int, ...] | None:
+    if node.get("tag") in ("input", "textarea", "select"):
+        return node.get("_path")
+    for child in node.get("children", []):
+        found = find_input_binding_path(child)
+        if found is not None:
+            return found
+    return None
+
+
 def find_text_binding_path(node: dict) -> tuple[int, ...] | None:
     best = None
     best_length = 0
@@ -622,7 +632,7 @@ def structure_components(specs: dict, inventory_fields, inventory_chrome) -> tup
         if tree is None:
             continue
         usable.append(kind)
-        bind_path = find_text_binding_path(tree) if kind in TEXT_BINDING_KINDS else None
+        bind_path = (find_text_binding_path(tree) if kind in TEXT_BINDING_KINDS else None) or find_input_binding_path(tree)
         lines = [
             f"export component {component_name(kind)} inherits Rectangle {{",
             "    in property <bool> dark: false;",

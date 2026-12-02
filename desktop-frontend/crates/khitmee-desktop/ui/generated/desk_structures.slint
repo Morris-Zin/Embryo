@@ -909,6 +909,24 @@ export component DeskStructureListRow inherits Rectangle {
                                                         border-bottom-left-radius: max(0px, 4px + root.adjustment.radius);
                                                         border-width: max(0px, (1px) + root.adjustment.stroke-width);
                                                         border-color: (root.dark ? #424242 : #999999);
+                                                        Text {
+                                                            x: 0px + root.adjustment.left;
+                                                            y: 0px + root.adjustment.top;
+                                                            width: max(1px, 14px);
+                                                            height: max(1px, 21px);
+                                                            text: root.text;
+                                                            color: (root.dark ? #ffffff : #000000);
+                                                            font-family: "Inter";
+                                                            font-size: max(1px, (14px) + root.adjustment.font-size);
+                                                            font-weight: 400;
+                                                            letter-spacing: (0.28px) + root.adjustment.letter-spacing;
+                                                            line-height-factor: max(0.5, 1.25 + root.adjustment.line-height);
+                                                            horizontal-alignment: left;
+                                                            vertical-alignment: center;
+                                                            wrap: no-wrap;
+                                                            overflow: clip;
+                                                            accessible-role: none;
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1511,6 +1529,24 @@ export component DeskStructureListHeader inherits Rectangle {
                                                         border-bottom-left-radius: max(0px, 4px + root.adjustment.radius);
                                                         border-width: max(0px, (1px) + root.adjustment.stroke-width);
                                                         border-color: (root.dark ? #424242 : #999999);
+                                                        Text {
+                                                            x: 0px + root.adjustment.left;
+                                                            y: 0px + root.adjustment.top;
+                                                            width: max(1px, 14px);
+                                                            height: max(1px, 21px);
+                                                            text: root.text;
+                                                            color: (root.dark ? #ffffff : #000000);
+                                                            font-family: "Inter";
+                                                            font-size: max(1px, (14px) + root.adjustment.font-size);
+                                                            font-weight: 400;
+                                                            letter-spacing: (0.28px) + root.adjustment.letter-spacing;
+                                                            line-height-factor: max(0.5, 1.25 + root.adjustment.line-height);
+                                                            horizontal-alignment: left;
+                                                            vertical-alignment: center;
+                                                            wrap: no-wrap;
+                                                            overflow: clip;
+                                                            accessible-role: none;
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1942,6 +1978,24 @@ export component DeskStructureFilterBar inherits Rectangle {
                                                 border-top-left-radius: max(0px, 8px + root.adjustment.radius);
                                                 border-bottom-left-radius: max(0px, 8px + root.adjustment.radius);
                                                 clip: true;
+                                                Text {
+                                                    x: 8px + root.adjustment.left;
+                                                    y: 6px + root.adjustment.top;
+                                                    width: max(1px, 91px);
+                                                    height: max(1px, 21px);
+                                                    text: root.text;
+                                                    color: (root.dark ? #d9d9d9 : #171717);
+                                                    font-family: "Inter";
+                                                    font-size: max(1px, (14px) + root.adjustment.font-size);
+                                                    font-weight: 420;
+                                                    letter-spacing: (0.28px) + root.adjustment.letter-spacing;
+                                                    line-height-factor: max(0.5, 1.25 + root.adjustment.line-height);
+                                                    horizontal-alignment: left;
+                                                    vertical-alignment: center;
+                                                    wrap: word-wrap;
+                                                    overflow: clip;
+                                                    accessible-role: none;
+                                                }
                                             }
                                             Rectangle {
                                                 x: 107px;
@@ -4698,6 +4752,24 @@ export component DeskStructureGridRow inherits Rectangle {
                             border-bottom-left-radius: max(0px, 4px + root.adjustment.radius);
                             border-width: max(0px, (1px) + root.adjustment.stroke-width);
                             border-color: (root.dark ? #383838 : #e2e2e2);
+                            Text {
+                                x: 0px + root.adjustment.left;
+                                y: 0px + root.adjustment.top;
+                                width: max(1px, 14px);
+                                height: max(1px, 19.5px);
+                                text: root.text;
+                                color: (root.dark ? #aaaaaa : #545454);
+                                font-family: "Inter";
+                                font-size: max(1px, (13px) + root.adjustment.font-size);
+                                font-weight: 400;
+                                letter-spacing: (0.26px) + root.adjustment.letter-spacing;
+                                line-height-factor: max(0.5, 1.25 + root.adjustment.line-height);
+                                horizontal-alignment: left;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                                overflow: clip;
+                                accessible-role: none;
+                            }
                         }
                     }
                     Rectangle {
@@ -5878,6 +5950,24 @@ export component DeskStructureData inherits Rectangle {
                             width: max(0px, (root.state == "required" ? 1px : 0px));
                             background: (root.dark ? (root.state == "focus" ? #424242 : (root.state == "disabled" ? #999999 : (root.state == "required" ? #c23838 : #d9d9d9))) : (root.state == "focus" ? #999999 : (root.state == "disabled" ? #525252 : (root.state == "required" ? #f79596 : #171717))));
                         }
+                        Text {
+                            x: 8px + root.adjustment.left;
+                            y: 6px + root.adjustment.top;
+                            width: max(1px, 404px);
+                            height: max(1px, 21px);
+                            text: root.text;
+                            color: (root.dark ? (root.state == "disabled" ? #999999 : #d9d9d9) : (root.state == "disabled" ? #525252 : #171717));
+                            font-family: "Inter";
+                            font-size: max(1px, (14px) + root.adjustment.font-size);
+                            font-weight: 420;
+                            letter-spacing: (0.28px) + root.adjustment.letter-spacing;
+                            line-height-factor: max(0.5, 1.25 + root.adjustment.line-height);
+                            horizontal-alignment: left;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            overflow: clip;
+                            accessible-role: none;
+                        }
                     }
                     Rectangle {
                         x: 394px;
@@ -6044,6 +6134,24 @@ export component DeskStructureInt inherits Rectangle {
                             width: max(0px, (root.state == "required" ? 1px : 0px));
                             background: (root.dark ? (root.state == "focus" ? #424242 : (root.state == "disabled" ? #999999 : (root.state == "required" ? #c23838 : #d9d9d9))) : (root.state == "focus" ? #999999 : (root.state == "disabled" ? #525252 : (root.state == "required" ? #f79596 : #171717))));
                         }
+                        Text {
+                            x: 8px + root.adjustment.left;
+                            y: 6px + root.adjustment.top;
+                            width: max(1px, 404px);
+                            height: max(1px, 21px);
+                            text: root.text;
+                            color: (root.dark ? (root.state == "disabled" ? #999999 : #d9d9d9) : (root.state == "disabled" ? #525252 : #171717));
+                            font-family: "Inter";
+                            font-size: max(1px, (14px) + root.adjustment.font-size);
+                            font-weight: 420;
+                            letter-spacing: (0.28px) + root.adjustment.letter-spacing;
+                            line-height-factor: max(0.5, 1.25 + root.adjustment.line-height);
+                            horizontal-alignment: left;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            overflow: clip;
+                            accessible-role: none;
+                        }
                     }
                 }
             }
@@ -6158,6 +6266,24 @@ export component DeskStructureFloat inherits Rectangle {
                         drop-shadow-blur: 0px;
                         drop-shadow-spread: (root.state == "focus" ? 2px : 0px);
                         clip: true;
+                        Text {
+                            x: 8px + root.adjustment.left;
+                            y: 6px + root.adjustment.top;
+                            width: max(1px, 404px);
+                            height: max(1px, 21px);
+                            text: root.text;
+                            color: (root.dark ? #d9d9d9 : #171717);
+                            font-family: "Inter";
+                            font-size: max(1px, (14px) + root.adjustment.font-size);
+                            font-weight: 420;
+                            letter-spacing: (0.28px) + root.adjustment.letter-spacing;
+                            line-height-factor: max(0.5, 1.25 + root.adjustment.line-height);
+                            horizontal-alignment: left;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            overflow: clip;
+                            accessible-role: none;
+                        }
                     }
                 }
             }
@@ -6290,6 +6416,24 @@ export component DeskStructureCurrency inherits Rectangle {
                             x: 0px; y: 0px; height: parent.height;
                             width: max(0px, (root.state == "required" ? 1px : 0px));
                             background: (root.dark ? (root.state == "focus" ? #424242 : (root.state == "disabled" ? #999999 : (root.state == "required" ? #c23838 : #d9d9d9))) : (root.state == "focus" ? #999999 : (root.state == "disabled" ? #525252 : (root.state == "required" ? #f79596 : #171717))));
+                        }
+                        Text {
+                            x: 8px + root.adjustment.left;
+                            y: 6px + root.adjustment.top;
+                            width: max(1px, 404px);
+                            height: max(1px, 21px);
+                            text: root.text;
+                            color: (root.dark ? (root.state == "disabled" ? #999999 : #d9d9d9) : (root.state == "disabled" ? #525252 : #171717));
+                            font-family: "Inter";
+                            font-size: max(1px, (14px) + root.adjustment.font-size);
+                            font-weight: 600;
+                            letter-spacing: (0.28px) + root.adjustment.letter-spacing;
+                            line-height-factor: max(0.5, 1.25 + root.adjustment.line-height);
+                            horizontal-alignment: left;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            overflow: clip;
+                            accessible-role: none;
                         }
                     }
                 }
@@ -6450,6 +6594,24 @@ export component DeskStructurePercent inherits Rectangle {
                             width: max(0px, (root.state == "required" ? 1px : 0px));
                             background: (root.dark ? (root.state == "focus" ? #424242 : (root.state == "required" ? #c23838 : #d9d9d9)) : (root.state == "focus" ? #999999 : (root.state == "required" ? #f79596 : #171717)));
                         }
+                        Text {
+                            x: 8px + root.adjustment.left;
+                            y: 6px + root.adjustment.top;
+                            width: max(1px, 210px);
+                            height: max(1px, 21px);
+                            text: root.text;
+                            color: (root.dark ? #d9d9d9 : #171717);
+                            font-family: "Inter";
+                            font-size: max(1px, (14px) + root.adjustment.font-size);
+                            font-weight: 420;
+                            letter-spacing: (0.28px) + root.adjustment.letter-spacing;
+                            line-height-factor: max(0.5, 1.25 + root.adjustment.line-height);
+                            horizontal-alignment: left;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            overflow: clip;
+                            accessible-role: none;
+                        }
                     }
                 }
             }
@@ -6583,6 +6745,24 @@ export component DeskStructureDate inherits Rectangle {
                             width: max(0px, (root.dark ? 1px : (root.state == "disabled" ? 1px : (root.state == "required" ? 1px : 0px))));
                             background: (root.dark ? #c23838 : (root.state == "focus" ? #999999 : (root.state == "disabled" ? #f79596 : (root.state == "required" ? #f79596 : #171717))));
                         }
+                        Text {
+                            x: 8px + root.adjustment.left;
+                            y: 6px + root.adjustment.top;
+                            width: max(1px, 253.98px);
+                            height: max(1px, 21px);
+                            text: root.text;
+                            color: (root.dark ? (root.state == "disabled" ? #999999 : #d9d9d9) : (root.state == "disabled" ? #525252 : #171717));
+                            font-family: "Inter";
+                            font-size: max(1px, (14px) + root.adjustment.font-size);
+                            font-weight: 600;
+                            letter-spacing: (0.28px) + root.adjustment.letter-spacing;
+                            line-height-factor: max(0.5, 1.25 + root.adjustment.line-height);
+                            horizontal-alignment: left;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            overflow: clip;
+                            accessible-role: none;
+                        }
                     }
                 }
             }
@@ -6715,6 +6895,24 @@ export component DeskStructureDatetime inherits Rectangle {
                             x: 0px; y: 0px; height: parent.height;
                             width: max(0px, (root.dark ? 1px : (root.state == "disabled" ? 1px : (root.state == "required" ? 1px : 0px))));
                             background: (root.dark ? #c23838 : (root.state == "focus" ? #999999 : (root.state == "disabled" ? #f79596 : (root.state == "required" ? #f79596 : #171717))));
+                        }
+                        Text {
+                            x: 8px + root.adjustment.left;
+                            y: 6px + root.adjustment.top;
+                            width: max(1px, 404px);
+                            height: max(1px, 21px);
+                            text: root.text;
+                            color: (root.dark ? (root.state == "disabled" ? #999999 : #d9d9d9) : (root.state == "disabled" ? #525252 : #171717));
+                            font-family: "Inter";
+                            font-size: max(1px, (14px) + root.adjustment.font-size);
+                            font-weight: 600;
+                            letter-spacing: (0.28px) + root.adjustment.letter-spacing;
+                            line-height-factor: max(0.5, 1.25 + root.adjustment.line-height);
+                            horizontal-alignment: left;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            overflow: clip;
+                            accessible-role: none;
                         }
                     }
                 }
@@ -6870,6 +7068,24 @@ export component DeskStructureSelect inherits Rectangle {
                                 drop-shadow-blur: 0px;
                                 drop-shadow-spread: (root.state == "focus" ? 2px : 0px);
                                 clip: true;
+                                Text {
+                                    x: 8px + root.adjustment.left;
+                                    y: 0px + root.adjustment.top;
+                                    width: max(1px, 233.98px);
+                                    height: max(1px, 21px);
+                                    text: root.text;
+                                    color: (root.dark ? #d9d9d9 : #171717);
+                                    font-family: "Inter";
+                                    font-size: max(1px, (14px) + root.adjustment.font-size);
+                                    font-weight: 600;
+                                    letter-spacing: (0.28px) + root.adjustment.letter-spacing;
+                                    line-height-factor: max(0.5, 1.25 + root.adjustment.line-height);
+                                    horizontal-alignment: left;
+                                    vertical-alignment: center;
+                                    wrap: no-wrap;
+                                    overflow: elide;
+                                    accessible-role: none;
+                                }
                             }
                             Rectangle {
                                 x: 241.98px;
@@ -7040,6 +7256,24 @@ export component DeskStructureLink inherits Rectangle {
                                     x: 0px; y: 0px; height: parent.height;
                                     width: max(0px, (root.dark ? 1px : (root.state == "disabled" ? 1px : (root.state == "required" ? 1px : 0px))));
                                     background: (root.dark ? #c23838 : (root.state == "focus" ? #999999 : (root.state == "disabled" ? #f79596 : (root.state == "required" ? #f79596 : #171717))));
+                                }
+                                Text {
+                                    x: 8px + root.adjustment.left;
+                                    y: 6px + root.adjustment.top;
+                                    width: max(1px, 253.98px);
+                                    height: max(1px, 21px);
+                                    text: root.text;
+                                    color: (root.dark ? #d9d9d9 : #171717);
+                                    font-family: "Inter";
+                                    font-size: max(1px, (14px) + root.adjustment.font-size);
+                                    font-weight: 600;
+                                    letter-spacing: (0.28px) + root.adjustment.letter-spacing;
+                                    line-height-factor: max(0.5, 1.25 + root.adjustment.line-height);
+                                    horizontal-alignment: left;
+                                    vertical-alignment: center;
+                                    wrap: word-wrap;
+                                    overflow: clip;
+                                    accessible-role: none;
                                 }
                             }
                             Rectangle {
@@ -8161,6 +8395,24 @@ export component DeskStructureDynamicLink inherits Rectangle {
                                     width: max(0px, (root.state == "required" ? 1px : 0px));
                                     background: (root.dark ? (root.state == "focus" ? #424242 : (root.state == "required" ? #c23838 : #d9d9d9)) : (root.state == "focus" ? #999999 : (root.state == "required" ? #f79596 : #171717)));
                                 }
+                                Text {
+                                    x: 8px + root.adjustment.left;
+                                    y: 6px + root.adjustment.top;
+                                    width: max(1px, 404px);
+                                    height: max(1px, 21px);
+                                    text: root.text;
+                                    color: (root.dark ? #d9d9d9 : #171717);
+                                    font-family: "Inter";
+                                    font-size: max(1px, (14px) + root.adjustment.font-size);
+                                    font-weight: 420;
+                                    letter-spacing: (0.28px) + root.adjustment.letter-spacing;
+                                    line-height-factor: max(0.5, 1.25 + root.adjustment.line-height);
+                                    horizontal-alignment: left;
+                                    vertical-alignment: center;
+                                    wrap: word-wrap;
+                                    overflow: clip;
+                                    accessible-role: none;
+                                }
                             }
                             Rectangle {
                                 x: 0px;
@@ -8282,6 +8534,24 @@ export component DeskStructureSmallText inherits Rectangle {
                         drop-shadow-offset-y: 0px;
                         drop-shadow-blur: 0px;
                         drop-shadow-spread: (root.state == "focus" ? 2px : 0px);
+                        Text {
+                            x: 8px + root.adjustment.left;
+                            y: 6px + root.adjustment.top;
+                            width: max(1px, 404px);
+                            height: max(1px, 21px);
+                            text: root.text;
+                            color: (root.dark ? (root.state == "disabled" ? #999999 : #d9d9d9) : (root.state == "disabled" ? #525252 : #171717));
+                            font-family: "Inter";
+                            font-size: max(1px, (14px) + root.adjustment.font-size);
+                            font-weight: 600;
+                            letter-spacing: (0.28px) + root.adjustment.letter-spacing;
+                            line-height-factor: max(0.5, 1.25 + root.adjustment.line-height);
+                            horizontal-alignment: left;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            overflow: clip;
+                            accessible-role: none;
+                        }
                     }
                 }
             }
@@ -8394,6 +8664,24 @@ export component DeskStructureText inherits Rectangle {
                         drop-shadow-offset-y: 0px;
                         drop-shadow-blur: 0px;
                         drop-shadow-spread: (root.state == "focus" ? 2px : 0px);
+                        Text {
+                            x: 8px + root.adjustment.left;
+                            y: 6px + root.adjustment.top;
+                            width: max(1px, 404px);
+                            height: max(1px, 21px);
+                            text: root.text;
+                            color: (root.dark ? (root.state == "disabled" ? #999999 : #d9d9d9) : (root.state == "disabled" ? #525252 : #171717));
+                            font-family: "Inter";
+                            font-size: max(1px, (14px) + root.adjustment.font-size);
+                            font-weight: 420;
+                            letter-spacing: (0.28px) + root.adjustment.letter-spacing;
+                            line-height-factor: max(0.5, 1.25 + root.adjustment.line-height);
+                            horizontal-alignment: left;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            overflow: clip;
+                            accessible-role: none;
+                        }
                     }
                 }
             }
@@ -9845,6 +10133,24 @@ export component DeskStructureCode inherits Rectangle {
                             background: #00000000;
                             opacity: 0;
                             clip: true;
+                            Text {
+                                x: 1px + root.adjustment.left;
+                                y: 0px + root.adjustment.top;
+                                width: max(1px, 1px);
+                                height: max(1px, 1px);
+                                text: root.text;
+                                color: (root.dark ? (root.state == "disabled" ? #aaaaaa : #ffffff) : (root.state == "disabled" ? #545454 : #000000));
+                                font-family: "Monaco";
+                                font-size: max(1px, (1px) + root.adjustment.font-size);
+                                font-weight: 400;
+                                letter-spacing: (0.28px) + root.adjustment.letter-spacing;
+                                line-height-factor: max(0.5, 1 + root.adjustment.line-height);
+                                horizontal-alignment: left;
+                                vertical-alignment: center;
+                                wrap: no-wrap;
+                                overflow: clip;
+                                accessible-role: none;
+                            }
                         }
                         Rectangle {
                             x: 1px;
@@ -10493,6 +10799,24 @@ export component DeskStructureTableGrid inherits Rectangle {
                                                 border-bottom-left-radius: max(0px, 4px + root.adjustment.radius);
                                                 border-width: max(0px, (1px) + root.adjustment.stroke-width);
                                                 border-color: (root.dark ? #424242 : #999999);
+                                                Text {
+                                                    x: 0px + root.adjustment.left;
+                                                    y: 0px + root.adjustment.top;
+                                                    width: max(1px, 14px);
+                                                    height: max(1px, 19.5px);
+                                                    text: root.text;
+                                                    color: (root.dark ? #ffffff : #000000);
+                                                    font-family: "Inter";
+                                                    font-size: max(1px, (13px) + root.adjustment.font-size);
+                                                    font-weight: 400;
+                                                    letter-spacing: (0.26px) + root.adjustment.letter-spacing;
+                                                    line-height-factor: max(0.5, 1.25 + root.adjustment.line-height);
+                                                    horizontal-alignment: left;
+                                                    vertical-alignment: center;
+                                                    wrap: word-wrap;
+                                                    overflow: clip;
+                                                    accessible-role: none;
+                                                }
                                             }
                                         }
                                         Rectangle {
@@ -11296,6 +11620,24 @@ export component DeskStructureSectionBreak inherits Rectangle {
                                                         border-bottom-right-radius: max(0px, 8px + root.adjustment.radius);
                                                         border-bottom-left-radius: max(0px, 8px + root.adjustment.radius);
                                                         clip: true;
+                                                        Text {
+                                                            x: 8px + root.adjustment.left;
+                                                            y: 0px + root.adjustment.top;
+                                                            width: max(1px, 233.98px);
+                                                            height: max(1px, 21px);
+                                                            text: root.text;
+                                                            color: (root.dark ? #d9d9d9 : #171717);
+                                                            font-family: "Inter";
+                                                            font-size: max(1px, (14px) + root.adjustment.font-size);
+                                                            font-weight: 600;
+                                                            letter-spacing: (0.28px) + root.adjustment.letter-spacing;
+                                                            line-height-factor: max(0.5, 1.25 + root.adjustment.line-height);
+                                                            horizontal-alignment: left;
+                                                            vertical-alignment: center;
+                                                            wrap: no-wrap;
+                                                            overflow: elide;
+                                                            accessible-role: none;
+                                                        }
                                                     }
                                                     Rectangle {
                                                         x: 241.98px;
@@ -12525,6 +12867,24 @@ export component DeskStructureColumnBreak inherits Rectangle {
                                         border-bottom-right-radius: max(0px, 8px + root.adjustment.radius);
                                         border-bottom-left-radius: max(0px, 8px + root.adjustment.radius);
                                         clip: true;
+                                        Text {
+                                            x: 8px + root.adjustment.left;
+                                            y: 0px + root.adjustment.top;
+                                            width: max(1px, 233.98px);
+                                            height: max(1px, 21px);
+                                            text: root.text;
+                                            color: (root.dark ? #d9d9d9 : #171717);
+                                            font-family: "Inter";
+                                            font-size: max(1px, (14px) + root.adjustment.font-size);
+                                            font-weight: 600;
+                                            letter-spacing: (0.28px) + root.adjustment.letter-spacing;
+                                            line-height-factor: max(0.5, 1.25 + root.adjustment.line-height);
+                                            horizontal-alignment: left;
+                                            vertical-alignment: center;
+                                            wrap: no-wrap;
+                                            overflow: elide;
+                                            accessible-role: none;
+                                        }
                                     }
                                     Rectangle {
                                         x: 241.98px;

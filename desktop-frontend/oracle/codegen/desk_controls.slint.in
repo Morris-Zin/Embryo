@@ -131,14 +131,14 @@ export component DeskField inherits Rectangle {
             font-weight: appearance.font-weight;
             letter-spacing: appearance.letter-spacing + adjustment.letter-spacing;
             line-height-factor: root.text-line-height;
-            color: appearance.ink;
+            color: root.structured ? #00000000 : appearance.ink;
             horizontal-alignment: appearance.align == "center" ? center : appearance.align == "right" ? right : left;
             vertical-alignment: root.multiline ? top : center;
             accessible-role: none;
             edited => { root.edited(self.text); }
             accepted => { root.accepted(self.text); }
         }
-        if ((root.readonly-view && !root.static-content) || (root.text == "" && root.placeholder-text != "")): Text {
+        if ((root.readonly-view && !root.static-content && !root.structured) || (root.text == "" && root.placeholder-text != "")): Text {
             x: edit.x;
             y: edit.y;
             width: edit.width;
