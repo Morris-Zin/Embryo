@@ -13,7 +13,7 @@ from http.client import HTTPException
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
-from drivers import ActionError, SetupError, canonical_route, desk_slug, route_parts, until
+from drivers import ActionError, SetupError, canonical_route, desk_slug, numeric_value, route_parts, until
 
 
 class Mcp:
@@ -513,7 +513,9 @@ class NativeDriver:
         if operation == "add":
             self.click(self.form_control(re.escape(label) + " Add Row", "Button"))
         elif operation == "inline":
-            field_label = {"conversion_factor": "Conversion Factor", "barcode": "Barcode", "qty": "Quantity"}[field]
+            field_label = {
+                "conversion_factor": "Conversion Factor", "barcode": "Barcode", "qty": "Quantity", "rate": "Rate",
+            }[field]
             name = re.escape(f"{field_label} row {row}")
             self.click(self.form_control("Edit " + name, "Button"))
             self.input(name, value, body=True)
@@ -529,6 +531,14 @@ class NativeDriver:
             elif operation != "open":
                 raise ActionError(f"Unknown grid operation {operation}")
             self.click(self.find("Done", "Button"))
+
+    def form_number(self, field, label, table=None, row=1):
+        name = f"{label} row {row}" if table else label
+        self.form_control(re.escape(name), "Text")
+        for element in self.tree():
+            if element.get("accessibleLabel") == name and element.get("accessibleValue"):
+                return numeric_value(element["accessibleValue"])
+        return None
 
     def focus_field(self, field):
         names = [re.escape(field), re.escape(field_label(field))]

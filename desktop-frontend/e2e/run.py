@@ -117,6 +117,8 @@ def check_step(driver, bench, context, step, timeout, state=None):
     elif assertion == "control_shown":
         probe = partial(driver.control_shown, expected)
         expected = step.get("present", True)
+    elif assertion == "form_number":
+        probe = partial(driver.form_number, step["field"], step["label"], step.get("table"), step.get("row", 1))
     elif assertion == "server_state":
         service_pending_requests = getattr(driver, "service_pending_requests", None)
 
@@ -251,13 +253,15 @@ def run_target(factory, bench, scenario, context, target, directory, reference):
                     context["item_group"] = alternatives[0]["name"]
                 if scenario["name"] == "form_quick_entry":
                     context["stock_uom"] = bench.item_defaults["stock_uom"]
-                if scenario["name"] in {"form_connections", "form_lifecycle"}:
+                order_scenario = scenario["name"] in {"form_lifecycle", "form_grid_totals"}
+                if order_scenario or scenario["name"] == "form_connections":
                     context["customer"] = cleanup.enter_context(
                         bench.customer_fixture(context["document"].lower()),
                     )
-                if scenario["name"] == "form_lifecycle":
+                if order_scenario:
                     context["order"] = cleanup.enter_context(bench.sales_order_fixture(
                         context["document"].lower(), context["document"], context["customer"],
+                        tax_rate=10 if scenario["name"] == "form_grid_totals" else None,
                     ))
                 fixtures = context.setdefault("fixtures", {})
                 for key in ("customer", "order"):
@@ -541,11 +545,12 @@ def run_main(argv):
     scenarios = load_scenarios(SCENARIO_DIRS)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", choices=("web", "native", "both"), default="both")
-    parser.add_argument("--scenario", choices=[*scenarios, "all"], default="all")
+    parser.add_argument("--scenario", choices=[*scenarios, "all"], action="append",
+                        help="Scenario to run, repeatable. Defaults to all scenarios.")
     add_common_arguments(parser)
     args = parser.parse_args(argv)
     targets = ("web", "native") if args.target == "both" else (args.target,)
-    names = list(scenarios) if args.scenario == "all" else [args.scenario]
+    names = list(scenarios) if not args.scenario or "all" in args.scenario else list(dict.fromkeys(args.scenario))
     run = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
     directory = (args.out or ROOT / "test-results" / f"{run}-{uuid4().hex[:6]}").resolve()
     _reports, _metadata, status = run_batch(args, scenarios, names, targets, run, directory)

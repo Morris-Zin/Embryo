@@ -189,6 +189,7 @@ component FormFieldControl inherits Rectangle {
             text: field.value;
             accessible-role: text;
             accessible-label: field.label;
+            accessible-value: field.value;
             color: Theme.text;
             font-family: field.fieldtype == "Code" || field.fieldtype == "JSON" ? "monospace" : Theme.font-family;
             font-size: Theme.font-size-13;
@@ -735,6 +736,9 @@ export component FrappeFormView inherits Rectangle {
                 Text {
                     visible: !parent.editing;
                     text: parent.display-text; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-13;
+                    accessible-role: text;
+                    accessible-label: cell.label + " row " + (cell.row-index + 1);
+                    accessible-value: parent.display-text;
                     horizontal-alignment: cell.numeric ? right : left; vertical-alignment: center; overflow: elide;
                 }
                 if cell.editable: TouchArea {

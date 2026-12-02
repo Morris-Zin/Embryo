@@ -264,7 +264,7 @@ class Bench:
                 self.delete("Customer", row["name"])
 
     @contextmanager
-    def sales_order_fixture(self, token, item, customer):
+    def sales_order_fixture(self, token, item, customer, *, tax_rate=None):
         if not re.fullmatch(r"e2e-[a-f0-9]{12}", token):
             raise ValueError("Expected a unique disposable order token")
         filters = [["po_no", "=", token]]
@@ -277,6 +277,18 @@ class Bench:
         if not companies or not price_lists:
             raise RuntimeError("Bench needs a company and enabled selling price list")
         company, price_list = companies[0], price_lists[0]
+        taxes = {}
+        if tax_rate is not None:
+            accounts = self.rows("Account", [
+                ["company", "=", company["name"]], ["is_group", "=", 0],
+                ["account_type", "=", "Tax"], ["disabled", "=", 0],
+            ], limit=1)
+            if not accounts:
+                raise RuntimeError("The taxed Sales Order fixture needs an enabled Tax account")
+            taxes["taxes"] = [{
+                "account_head": accounts[0]["name"], "charge_type": "On Net Total",
+                "description": "E2E Tax", "rate": tax_rate,
+            }]
         delivery = (date.today() + timedelta(days=1)).isoformat()
         try:
             doc = self.request("POST", self.resource("Sales Order"), data={
@@ -293,6 +305,7 @@ class Bench:
                 "price_list_currency": price_list["currency"],
                 "plc_conversion_rate": 1,
                 "ignore_pricing_rule": 1,
+                **taxes,
                 "items": [{
                     "item_code": item, "qty": 1, "rate": 1, "delivery_date": delivery,
                     "uom": self.item_defaults["stock_uom"], "conversion_factor": 1,

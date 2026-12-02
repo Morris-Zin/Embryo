@@ -100,7 +100,7 @@ class ScenarioTests(unittest.TestCase):
             "sidebar_switch", "form_save", "form_tag", "form_comment",
             "form_assign", "list_open_back", "form_header_visual",
             "form_connections", "form_grid", "form_header_actions",
-            "form_quick_entry", "form_select_link", "form_lifecycle",
+            "form_quick_entry", "form_select_link", "form_lifecycle", "form_grid_totals",
         })
         self.assertEqual(interpolate(scenarios["sidebar_switch"]["steps"][0], CONTEXT), {
             "action": "open_route", "route": "/app/item/E2E-000000000001",
@@ -108,7 +108,7 @@ class ScenarioTests(unittest.TestCase):
 
     def test_owner_and_crawler_scenarios_load_together(self):
         scenarios = load_scenarios(SCENARIO_DIRS)
-        self.assertEqual(len(scenarios), 81)
+        self.assertEqual(len(scenarios), 82)
         self.assertIn("form_save", scenarios)
         self.assertIn("oracle_app_account_view_dashboard", scenarios)
         self.assertIn("oracle_app_query_report_accounts_20payable", scenarios)

@@ -20,6 +20,8 @@ Each attempt creates a fresh `E2E-*` Item. The grid and Select scenarios use sto
 
 `form_grid` checks persisted barcode order and deletion. `form_quick_entry` opens Quick Entry from the Customer list and the Item’s UOM Link. `form_connections` uses a disposable Customer to check navigation from Connections. `form_lifecycle` uses a disposable Sales Order for totals, submission, cancellation and amendment. The runner identifies Sales Orders by a unique purchase order reference and checks the document name prefix before cancellation.
 
+`form_grid_totals` uses a disposable Sales Order with a 10% tax row to verify amounts and totals after inline Quantity and Rate edits, before Save. It requires a Tax account and the Khitmee Ops transaction preview endpoint on the bench.
+
 ## Evidence
 
 Each run uses a 1366 × 768 content viewport and writes `report.json`, `report.md`, full screenshots for failed steps, and screenshots of passing scenarios under the ignored `test-results/` directory. These captures are local evidence. The visual scenario crops the rendered dirty form header on each client, resizes the crops to 900 × 56, and compares them using the existing desktop screenshot verifier with a Gaussian blur of 0.8 px. It uses two web captures from the same state to establish the threshold and subtracts a 0.03 SSIM margin. It records the crops, calibration, scores, and pixel differences.

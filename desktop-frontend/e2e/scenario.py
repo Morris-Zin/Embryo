@@ -48,6 +48,7 @@ ASSERTIONS = {
     "breadcrumb_contains",
     "feedback_shown",
     "control_shown",
+    "form_number",
     "server_state",
     "ssim_vs_web",
     "rpc_shape",
@@ -198,6 +199,8 @@ def parse_step(raw: Any, index: int) -> dict[str, Any]:
             raise ScenarioError(f"{where}: assertion {assertion!r} missing value")
         if assertion == "route_is" and "route" not in raw and "value" not in raw:
             raise ScenarioError(f"{where}: route_is missing route")
+        if assertion == "form_number" and not all(isinstance(raw.get(key), str) for key in ("field", "label")):
+            raise ScenarioError(f"{where}: form_number requires a field and label")
         if assertion in {"server_state", "rpc_shape", "dom_delta"} and not isinstance(raw.get("check"), dict):
             raise ScenarioError(f"{where}: {assertion} missing object-valued check")
         if assertion in {"server_state", "feedback_shown"} and "value" not in raw:

@@ -212,10 +212,68 @@ pub(super) fn bind_grid(
                 app.set_frappe_primary_action_text("Save".into());
                 if field == "item_code" && !value.is_empty() {
                     process_grid_item(&app, &state, &desk.borrow(), key.to_string(), row);
+                } else if key == "items" && matches!(field.as_str(), "qty" | "rate") {
+                    refresh_transaction_item_edit(&app, &state, &desk.borrow(), row, field.to_string());
                 }
             }
         }
     });
+}
+
+fn transaction_item_doctype(doctype: &str) -> bool {
+    matches!(
+        doctype,
+        "Quotation" | "Sales Order" | "Delivery Note" | "Sales Invoice"
+            | "Supplier Quotation" | "Purchase Order" | "Purchase Receipt" | "Purchase Invoice"
+    )
+}
+
+fn refresh_transaction_item_edit(
+    app: &AppWindow,
+    state: &PilotState,
+    desk: &FullDeskControllers,
+    index: usize,
+    field: String,
+) {
+    if !transaction_item_doctype(active_frappe_doctype(state)) {
+        return;
+    }
+    let (Some(client), Some(original)) = (
+        state.erp_client.clone(),
+        state.frappe_current_document_payload.clone(),
+    ) else {
+        return;
+    };
+    let draft = original.clone();
+    spawn_form_operation(
+        app,
+        desk,
+        move || {
+            khitmee_erp::views::retry_when_busy(|| {
+                client.preview_transaction_item_edit(&draft, index + 1, &field)
+            })
+            .map_err(|error| friendly_message(error.as_ref()))
+        },
+        move |app, state, _, result| {
+            if state.frappe_current_document_payload.as_ref() != Some(&original) {
+                return;
+            }
+            match result {
+                Ok(mut preview) => {
+                    for key in ["__islocal", "__onload"] {
+                        if let Some(value) = original.get(key) {
+                            preview[key] = value.clone();
+                        }
+                    }
+                    let name = state.frappe_current_document.clone();
+                    crate::frappe_core::form::refresh_frappe_form_with_document(
+                        app, state, &name, Some(preview),
+                    );
+                }
+                Err(error) => show_alert(error, "red"),
+            }
+        },
+    );
 }
 
 pub(super) fn process_grid_item(
@@ -226,8 +284,7 @@ pub(super) fn process_grid_item(
     index: usize,
 ) {
     let doctype = active_frappe_doctype(state);
-    if !matches!(doctype, "Quotation" | "Sales Order" | "Delivery Note" | "Sales Invoice"
-        | "Supplier Quotation" | "Purchase Order" | "Purchase Receipt" | "Purchase Invoice")
+    if !transaction_item_doctype(doctype)
         || value_is_truthy(state.frappe_boot.as_ref().and_then(|boot| {
             boot["sysdefaults"].get("use_legacy_js_reactivity")
         }))

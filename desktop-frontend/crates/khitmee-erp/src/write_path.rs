@@ -664,6 +664,18 @@ impl ErpClient {
         Ok(payload["docs"].as_array().and_then(|docs| docs.first()).cloned())
     }
 
+    pub fn preview_transaction_item_edit(
+        &self,
+        doc: &Value,
+        index: usize,
+        field: &str,
+    ) -> WriteResult<Value> {
+        self.post_method(
+            "khitmee_ops.api.transaction_preview.recalculate",
+            &json!({"document": doc, "item_idx": index, "field": field}),
+        )
+    }
+
     pub fn delete_document(&self, doctype: &str, name: &str) -> WriteResult<Value> {
         self.post_method(
             "frappe.client.delete",

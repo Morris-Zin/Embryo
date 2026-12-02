@@ -5,7 +5,7 @@ import re
 import time
 from urllib.parse import parse_qsl, urlsplit
 
-from drivers import ActionError, SetupError, canonical_route, route_parts
+from drivers import ActionError, SetupError, canonical_route, numeric_value, route_parts
 
 
 def desk_route(url):
@@ -359,11 +359,17 @@ class WebDriver:
         # server entry points even though they are valid SPA destinations.
         expected = canonical_route(route)
         internal = desk_route_parts(expected)
+        module = {"Item": "stock", "Customer": "selling", "Sales Order": "selling"}.get(
+            internal[1] if len(internal) == 3 else None,
+        )
+        if module and internal[0] == "List" and internal[2] == "List":
+            self.navigate(f"/desk/{module}" + expected.removeprefix("/app"))
+            self.page.locator(visible_marker(DESK_MARKERS["list"])).first.wait_for(timeout=20000)
+            return
         if len(internal) == 3 and internal[0] == "Form" and internal[2] != "new":
             # Owner form scenarios exercise the document's interactive controls.
             # A fresh deep link mounts the full form view; the SPA router can expose
             # the title/breadcrumb before those controls are interactable.
-            module = {"Item": "stock", "Customer": "selling", "Sales Order": "selling"}.get(internal[1])
             deep_route = f"/desk/{module}" + expected.removeprefix("/app") if module else expected
             self.navigate(deep_route)
             self.page.locator(".page-head:visible").first.wait_for(timeout=20000)
@@ -452,6 +458,9 @@ class WebDriver:
         if self.route() not in {f"/app/item/{self.fixture['document']}",
                                 f"/app/sales-order/{self.fixture.get('order')}"}:
             raise ActionError("Grid edits require a disposable fixture")
+        self.page.wait_for_function(
+            "table => Boolean(window.cur_frm?.fields_dict[table]?.grid?.grid_rows)", arg=table,
+        )
         grid = self.form_field(table)
         if operation == "add":
             grid.locator(".grid-add-row:visible").first.click()
@@ -484,6 +493,18 @@ class WebDriver:
                 editor_title.wait_for(state="hidden")
             else:
                 raise ActionError(f"Unknown grid operation {operation}")
+
+    def form_number(self, field, label, table=None, row=1):
+        if table:
+            grid = self.form_field(table)
+            cell = grid.locator(
+                f'.grid-row[data-idx="{row}"]:visible .grid-static-col[data-fieldname="{field}"]',
+            ).first
+            return numeric_value(cell.evaluate("""cell => {
+                const input = [...cell.querySelectorAll('input')].find(node => node.getClientRects().length);
+                return input ? input.value : cell.innerText;
+            }"""))
+        return numeric_value(self.form_field(field).locator(".control-value:visible").first.inner_text())
 
     def click_control(self, label, scope=None):
         if scope == "connection":
