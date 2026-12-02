@@ -370,6 +370,7 @@ fn apply_route_context(state: &mut PilotState, desk: &mut FullDeskControllers, r
         Route::Kanban { board, .. } if !board.is_empty() => {
             desk.views.kanban.active_board_name = board.clone();
         }
+        Route::Counter(_) => ensure_counter_data_loaded(state),
         _ => {}
     }
 }

@@ -70,6 +70,45 @@ CPU averages in this short run still include late workspace hydration and the 30
 next step removes that polling source before judging renderer CPU further. Operators can still set
 `SLINT_BACKEND=femtovg` explicitly for comparison or troubleshooting.
 
+
+## Idle polling removal validation (software renderer, before lazy fixture loading)
+
+A 20 second post-settle sample of the no-polling build measured:
+
+| Metric | Result |
+| --- | ---: |
+| Time to first visible window | 1708 ms (first cold launch after rebuild) |
+| Private bytes end | 27.7 MiB |
+| Working set end | 53.5 MiB |
+| Idle CPU average / p95 | 0.0 % / 0.0 % of one core |
+| Threads at end | 13 |
+| Private-memory growth during analysis window | 0.0 MiB |
+
+The workspace login/sidebar/page completions are now delivered directly on Slint's event-loop
+wake-up instead of waking a repeated 30 ms timer. One-second post-settle CPU intervals were flat at
+zero, so idle polling is no longer a measurable CPU source.
+
+## Lazy counter fixture loading and release-profile experiment
+
+Before this change the process eagerly opened and duplicated the 10,000-row encrypted fixture
+catalog and generated 10,000 fixture invoices even when launched directly to a Desk screen. Counter
+fixtures are now materialized at startup only for counter routes; entering a counter route later
+loads them once on demand. HTTP gzip support was enabled for reqwest, and the release profile was
+changed to fat LTO plus `panic = "abort"` (the optimized executable fell from about 36 MiB to
+25 MiB).
+
+Same-build renderer startup probe, three warm launches each on Home:
+
+| Backend | Median time to first visible window | Private bytes end | Idle CPU |
+| --- | ---: | ---: | ---: |
+| software | 58.9 ms | 8.5–11.6 MiB | 0.0 % |
+| femtovg | 601.4 ms | 57.7–57.9 MiB | 0.0–0.52 % |
+
+The first launch immediately after linking still takes roughly 1.7–2.1 seconds on this host, likely
+because the newly written executable is cold to the OS/Defender/file-cache path; subsequent launches
+of the identical executable are the warm numbers above. Software rendering therefore remains the
+measured default: it is both the lowest-memory and fastest-starting backend in the same-build probe.
+
 ## Initial observations
 
 - Memory jumps from about 14 MiB at process spawn to about 174 MiB by first paint, before any route

@@ -153,6 +153,44 @@ pub(crate) fn frappe_should_hide_empty_read_only_fields(
 }
 // END GENERIC FRAPPE RENDERER
 
+
+
+fn should_preload_counter_data(initial_screen: Option<&str>, has_warehouse: bool) -> bool {
+    match initial_screen {
+        Some("sales") | Some("0") | Some("stock-transfer") | Some("transfer") | Some("1")
+        | Some("invoice-list") | Some("invoices") | Some("2") | Some("invoice-detail")
+        | Some("invoice") | Some("3") | Some("item-search") | Some("4") => true,
+        None => has_warehouse,
+        // resolve_initial_screen_and_bootstrap maps unrecognized screens to the sales counter.
+        Some(_) => !matches!(
+            initial_screen,
+            Some("frappe-list") | Some("5") | Some("frappe-form") | Some("6")
+                | Some("frappe-tree") | Some("7") | Some("login") | Some("frappe-login") | Some("8")
+                | Some("workspace") | Some("frappe-workspace") | Some("home") | Some("9")
+                | Some("report") | Some("frappe-report") | Some("10") | Some("dashboard")
+                | Some("frappe-dashboard") | Some("11") | Some("kanban") | Some("frappe-kanban")
+                | Some("12") | Some("calendar") | Some("frappe-calendar") | Some("13")
+                | Some("print") | Some("frappe-print") | Some("14")
+        ),
+    }
+}
+
+pub(crate) fn ensure_counter_data_loaded(state: &mut PilotState) {
+    if state.counter_data_loaded {
+        return;
+    }
+    let rows = load_catalog(state.counter_catalog_rows)
+        .unwrap_or_else(|error| panic!("open the encrypted catalog store: {error}"));
+    state.by_code = rows
+        .iter()
+        .map(|row| (row.item_code.clone(), row.clone()))
+        .collect::<HashMap<_, _>>();
+    state.catalog_size = rows.len();
+    state.catalog = CatalogIndex::rebuild(rows);
+    state.invoices = fixture_invoices(state.counter_invoice_rows);
+    state.counter_data_loaded = true;
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     if env::var_os("SLINT_BACKEND").is_none() {
         env::set_var("SLINT_BACKEND", "software");
@@ -166,8 +204,21 @@ fn main() -> Result<(), slint::PlatformError> {
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(10_000);
 
-    let stored_rows = load_catalog(catalog_rows)
-        .unwrap_or_else(|error| panic!("open the encrypted catalog store: {error}"));
+    let initial_screen = env::var("KHITMEE_INITIAL_SCREEN").ok();
+    let preload_counter_data = should_preload_counter_data(
+        initial_screen.as_deref(),
+        env::var("KHITMEE_ERP_WAREHOUSE").is_ok(),
+    );
+    let (stored_rows, invoice_seed_rows, counter_data_loaded) = if preload_counter_data {
+        (
+            load_catalog(catalog_rows)
+                .unwrap_or_else(|error| panic!("open the encrypted catalog store: {error}")),
+            fixture_invoices(invoice_rows),
+            true,
+        )
+    } else {
+        (Vec::new(), Vec::new(), false)
+    };
     let by_code = stored_rows
         .iter()
         .map(|row| (row.item_code.clone(), row.clone()))
@@ -185,7 +236,10 @@ fn main() -> Result<(), slint::PlatformError> {
         catalog,
         by_code,
         lines: Vec::new(),
-        invoices: fixture_invoices(invoice_rows),
+        invoices: invoice_seed_rows,
+        counter_catalog_rows: catalog_rows,
+        counter_invoice_rows: invoice_rows,
+        counter_data_loaded,
         invoice_filter: String::new(),
         invoice_limit: 20,
         invoice_sort_ascending: false,
@@ -1482,5 +1536,22 @@ mod frappe_condition_tests {
         assert!(frappe_eval_condition_expression("doc.report_type !== 'Report Builder'", &doc));
         assert!(frappe_eval_condition_expression("doc.frequency === 'Monthly' && !doc.repeat_on_last_day", &doc));
         assert!(!frappe_eval_condition_expression("doc.frequency === 'Weekly'", &doc));
+    }
+}
+
+
+#[cfg(test)]
+mod counter_preload_tests {
+    use super::should_preload_counter_data;
+
+    #[test]
+    fn test_should_preload_counter_data() {
+        assert!(should_preload_counter_data(Some("sales"), false));
+        assert!(should_preload_counter_data(Some("4"), false));
+        assert!(should_preload_counter_data(None, true));
+        assert!(should_preload_counter_data(Some("unrecognized"), false));
+        assert!(!should_preload_counter_data(Some("home"), false));
+        assert!(!should_preload_counter_data(Some("report"), true));
+        assert!(!should_preload_counter_data(None, false));
     }
 }
