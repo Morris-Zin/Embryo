@@ -48,6 +48,7 @@ export component AppWindow inherits Window {
     in property <int> invoice-detail-editing-index: -1;
     in property <string> invoice-detail-title: "Sales Invoice";
     in property <string> invoice-detail-name: "";
+    in property <bool> invoice-item-lookup-busy: false;
     in property <string> invoice-detail-customer-title: "";
     in property <string> invoice-detail-status: "";
     in property <[string]> warehouse-options: [];
@@ -83,6 +84,10 @@ export component AppWindow inherits Window {
     in-out property <bool> search-open: false;
     in-out property <int> active-search-index: 0;
     in-out property <string> print-format: "voucher";
+    in property <bool> counter-submit-busy: false;
+    in property <bool> counter-pricing-ready: false;
+    in property <bool> counter-print-retry: false;
+    in property <bool> counter-print-busy: false;
     in property <string> frappe-module-title: "";
     in property <string> frappe-active-workspace: "";
     in property <string> frappe-doctype-title: "";
@@ -285,9 +290,9 @@ export component AppWindow inherits Window {
     callback increase-line(string);
     callback decrease-line(string);
     callback line-quantity-edited(string, string);
-    callback line-rate-edited(string, string);
     callback clear-lines();
     callback submit-print();
+    callback retry-counter-print();
     callback screen-navigated(int);
     callback invoice-filter-edited(string);
     callback invoice-load-more();
@@ -458,33 +463,13 @@ export component AppWindow inherits Window {
     out property <bool> shell-visible: root.current-screen != 8 && !(root.counter-screen && root.counter-focus-mode);
     out property <length> content-left: !root.shell-visible || root.shell-sidebar-collapsed ? 0px : 260px;
     out property <length> content-top: root.shell-visible ? 48px : 0px;
-    property <string> counter-breadcrumb: root.current-screen == 1 ? "Home / Stock Transfer"
-        : root.current-screen == 2 ? "Home / Sales Invoice"
-        : root.current-screen == 3 ? "Home / Sales Invoice" + (root.invoice-detail-name == "" ? "" : " / " + root.invoice-detail-name)
-        : "Home / Sales Counter";
-
-    // Switching the page tab starts a fresh page, as loading the other web page does.
-    function show-counter-page(screen: int) {
-        if (screen != root.current-screen) {
-            root.counter-warehouse-index = 0;
-            root.counter-payment-index = 0;
-            root.counter-target-index = 0;
-            root.counter-mode-index = 0;
-            root.counter-customer-query = "";
-            root.counter-outgoing-entry = "";
-            root.search-open = false;
-            if (root.warehouse-options.length > 0) { root.status-text = "Ready. Scan a barcode or press F2 to search."; }
-            root.current-screen = screen;
-            root.screen-navigated(screen);
-        }
-    }
-
     // Shell router callbacks
     public function focus-desk-shortcuts() { root-keys.focus(); }
     callback shell-doctype-clicked();
+    callback shell-open-desk();
     callback shell-navigate-back();
     callback shell-navigate-forward();
-    callback shell-open-desk();
+    callback invoice-back-to-list();
 
     property <bool> desk-shortcuts: root.current-screen >= 5 && root.current-screen != 8;
     property <bool> desk-modal-open: root.quick-entry-open || root.child-modal-open || root.confirm-dialog-open;
@@ -559,6 +544,10 @@ export component AppWindow inherits Window {
         payment-selected(value) => { root.payment-selected(value); }
         print-format-selected(value) => { root.print-format-selected(value); }
         submit-request: root.counter-submit-request;
+        submit-busy: root.counter-submit-busy || root.shell-busy;
+        pricing-ready: root.counter-pricing-ready;
+        print-retry: root.counter-print-retry;
+        print-busy: root.counter-print-busy;
         focus-search-request: root.counter-focus-request;
         search-results: root.search-results;
         voucher-lines: root.voucher-lines;
@@ -567,7 +556,7 @@ export component AppWindow inherits Window {
         status-text: root.status-text;
         total-qty-text: root.total-qty-text;
         subtotal-text: root.subtotal-text;
-        navigate(screen) => { root.show-counter-page(screen); }
+        navigate(screen) => { root.screen-navigated(screen); }
         warehouse-selected(value) => { root.warehouse-selected(value); }
         search-edited(text) => { root.search-edited(text); }
         sales-scan-accepted(text) => { root.sales-scan-accepted(text); }
@@ -578,6 +567,7 @@ export component AppWindow inherits Window {
         line-quantity-edited(code, value) => { root.line-quantity-edited(code, value); }
         clear-lines => { root.clear-lines(); }
         submit-print => { root.submit-print(); }
+        retry-print-clicked => { root.retry-counter-print(); }
     }
 
     if current-screen == 1: CounterScreen {
@@ -592,8 +582,12 @@ export component AppWindow inherits Window {
         transfer-mode-index <=> root.counter-mode-index;
         outgoing-stock-entry <=> root.counter-outgoing-entry;
         submit-request: root.counter-submit-request;
-        // main.rs always submits transfers as "voucher"; offer A4 once it passes the choice.
-        a4-available: false;
+        submit-busy: root.counter-submit-busy || root.shell-busy;
+        pricing-ready: root.counter-pricing-ready;
+        print-retry: root.counter-print-retry;
+        print-busy: root.counter-print-busy;
+        print-format <=> root.print-format;
+        print-format-selected(value) => { root.print-format-selected(value); }
         target-warehouse-selected(value) => { root.target-warehouse-selected(value); }
         transfer-mode-selected(value) => { root.transfer-mode-selected(value); }
         outgoing-stock-entry-edited(text) => { root.outgoing-stock-entry-edited(text); }
@@ -605,7 +599,7 @@ export component AppWindow inherits Window {
         status-text: root.status-text;
         total-qty-text: root.total-qty-text;
         subtotal-text: root.subtotal-text;
-        navigate(screen) => { root.show-counter-page(screen); }
+        navigate(screen) => { root.screen-navigated(screen); }
         warehouse-selected(value) => { root.warehouse-selected(value); }
         search-edited(text) => { root.search-edited(text); }
         sales-scan-accepted(text) => { root.sales-scan-accepted(text); }
@@ -616,6 +610,7 @@ export component AppWindow inherits Window {
         line-quantity-edited(code, value) => { root.line-quantity-edited(code, value); }
         clear-lines => { root.clear-lines(); }
         submit-print => { root.submit-print(); }
+        retry-print-clicked => { root.retry-counter-print(); }
     }
 
     if current-screen == 2: InvoiceScreen {
@@ -784,6 +779,8 @@ export component AppWindow inherits Window {
         width: parent.width - root.content-left; height: parent.height - root.content-top;
         detail-title: root.invoice-detail-title;
         detail-name: root.invoice-detail-name;
+        detail-ready: !root.shell-busy && root.invoice-detail-name != "";
+        item-lookup-busy: root.invoice-item-lookup-busy;
         detail-customer-title: root.invoice-detail-customer-title;
         detail-status: root.invoice-detail-status;
         detail-fields: root.invoice-detail-fields;
@@ -802,7 +799,7 @@ export component AppWindow inherits Window {
         detail-show-currency: root.invoice-detail-show-currency;
         detail-is-pos: root.invoice-detail-is-pos;
         detail-is-return: root.invoice-detail-is-return;
-        back-to-list => { current-screen = 2; }
+        back-to-list => { root.invoice-back-to-list(); }
         detail-field-edited(label, value) => { root.invoice-detail-field-edited(label, value); }
         detail-save => { root.invoice-detail-save(); }
         detail-submit => { root.invoice-detail-submit(); }
@@ -1016,10 +1013,11 @@ export component AppWindow inherits Window {
         sidebar-items: root.workspace-sidebar-items;
         user-name: root.workspace-user-display;
         server-url: root.workspace-server-display;
-        breadcrumb: root.counter-screen ? root.counter-breadcrumb :
+        breadcrumb: root.counter-screen ? root.shell-breadcrumb :
             (root.shell-form-crumb && root.frappe-document-title != "" ? root.frappe-document-title :
             (root.current-screen == 9 && root.shell-breadcrumb == "" ? root.workspace-title :
             (root.current-screen == 12 && root.kanban-active-board != "" ? root.kanban-active-board : root.shell-breadcrumb)));
+        show-workspace-crumb: root.counter-screen;
         doctype-crumb: root.counter-screen ? "" : root.shell-doctype-crumb;
         doctype-clicked => { root.shell-doctype-clicked(); }
         can-go-back: root.shell-can-go-back;
