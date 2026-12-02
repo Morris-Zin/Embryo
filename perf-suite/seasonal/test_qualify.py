@@ -877,6 +877,53 @@ class QualifyEntryPointTests(unittest.TestCase):
             result["qualification_evidence_problems"],
         )
 
+    def test_steady_decision_checks_independent_voucher_receipt_despite_zero_workload_exit(self):
+        module = self.decision_module()
+        with tempfile.TemporaryDirectory() as td:
+            self.write_decision_artifact(td)
+            artifact = Path(td)
+            path = artifact / "seasonal-verification.json"
+            for rate in (100, 125):
+                expected = rate * 60
+                config = {"steady_target_rate": rate, "run_id": "run-1", "run_prefix": "K6S-this-run"}
+                (artifact / "k6.log").write_text(
+                    "KHITMEE_SEASONAL_EVENT " + json.dumps({"event": "config", "config": config}) + "\n"
+                )
+                by_type = {
+                    name: {
+                        "started": count, "found": count, "confirmed": count,
+                        "missing": 0, "duplicates": 0, "unknown": 0,
+                    }
+                    for name, count in zip(module.EXPECTED_DOCTYPE, (rate * 48, rate * 6, rate * 3, rate * 3))
+                }
+                receipt = {
+                    "passed": True, "defects": [], "verifier": "independent-direct-mariadb-readonly",
+                    "run_id": "run-1", "run_prefix": "K6S-this-run", "started": expected,
+                    "completed": expected, "rejected": 0, "unknown": 0, "by_type": by_type,
+                }
+                cases = {
+                    "exact receipt": (receipt, True),
+                    "unreadable receipt": ([], False),
+                    "unconfirmed voucher": ({**receipt, "completed": expected - 1}, False),
+                    "boolean rejection count": ({**receipt, "rejected": False}, False),
+                    "wrong run": ({**receipt, "run_id": "run-2"}, False),
+                    "wrong database prefix": ({**receipt, "run_prefix": "K6S-other-run"}, False),
+                    "duplicate voucher": ({
+                        **receipt, "by_type": {**by_type, "sale": {**by_type["sale"], "duplicates": 1}},
+                    }, False),
+                    "missing type": ({**receipt, "by_type": {"sale": by_type["sale"]}}, False),
+                }
+                for label, (candidate, accepted) in cases.items():
+                    with self.subTest(rate=rate, case=label):
+                        path.write_text(json.dumps(candidate))
+                        result = module.decide(artifact, 0, "run-1", "acceptance", steady_rate=rate)
+                        self.assertIs(result["steady_voucher_reconciliation_ok"], accepted)
+                        if not accepted:
+                            self.assertEqual(result["qualified"], "NO-GO")
+                            self.assertTrue(any(
+                                problem.startswith("independent ") for problem in result["qualification_evidence_problems"]
+                            ))
+
     def test_steady_export_requires_a_successful_comparator_command(self):
         from unittest.mock import patch
 

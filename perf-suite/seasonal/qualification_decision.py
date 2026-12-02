@@ -9,6 +9,7 @@ import re
 import sys
 
 from csv_export_compare import PINNED_EXPORT_CURRENCY_PRECISION
+from verify_run import EXPECTED_DOCTYPE
 
 REQUIRED_ORACLE_CHECKS = {
     'numbering', 'voucher_rows', 'stock_ledger', 'gl_entries', 'bins',
@@ -109,6 +110,40 @@ def oracle_evidence_ok(evidence, run_id, *, app_commit_sha=None, fixture_sha256=
     missing = sorted(key for key in REQUIRED_ORACLE_CHECKS if checks.get(key) is not True)
     if missing:
         return False, 'oracle checks missing/failing: ' + ','.join(missing)
+    return True, ''
+
+
+def steady_voucher_evidence_ok(verification, config, run_id, rate):
+    """Bind the independent MariaDB reconciliation to this exact steady run."""
+    if (
+        verification.get('passed') is not True or verification.get('defects') != []
+        or verification.get('verifier') != 'independent-direct-mariadb-readonly'
+    ):
+        return False, 'independent steady voucher reconciliation missing or failed'
+    if (
+        verification.get('run_id') != run_id or config.get('run_id') != run_id
+        or not config.get('run_prefix') or verification.get('run_prefix') != config['run_prefix']
+    ):
+        return False, 'independent voucher reconciliation does not identify this workload run'
+    if type(rate) is not int or rate not in (100, 125):
+        return False, 'independent voucher reconciliation has no supported steady rate'
+    expected = rate * 60
+    totals = {'started': expected, 'completed': expected, 'rejected': 0, 'unknown': 0}
+    if any(type(verification.get(key)) is not int or verification[key] != count for key, count in totals.items()):
+        return False, f'independent voucher reconciliation must show exactly {expected} started and completed with zero rejects or unknowns'
+    by_type = verification.get('by_type')
+    if not isinstance(by_type, dict) or set(by_type) != set(EXPECTED_DOCTYPE):
+        return False, 'independent voucher reconciliation is missing a voucher type or has an unexpected type'
+    started_total = 0
+    for voucher_type, row in by_type.items():
+        if not isinstance(row, dict) or type(row.get('started')) is not int or row['started'] <= 0:
+            return False, f'independent {voucher_type} reconciliation has no valid start count'
+        counts = {'found': row['started'], 'confirmed': row['started'], 'missing': 0, 'duplicates': 0, 'unknown': 0}
+        if any(type(row.get(key)) is not int or row[key] != count for key, count in counts.items()):
+            return False, f'independent {voucher_type} reconciliation has missing, duplicate, or unconfirmed vouchers'
+        started_total += row['started']
+    if started_total != expected:
+        return False, 'independent voucher type counts do not reconcile to the scheduled total'
     return True, ''
 
 
@@ -217,6 +252,8 @@ def decide(
 ):
     artifact = pathlib.Path(artifact_dir)
     verification = load_json(artifact / 'seasonal-verification.json')
+    if not isinstance(verification, dict):
+        verification = {}
     before = load_json(artifact / 'resource-proof-before.json')
     after = load_json(artifact / 'resource-proof-after.json')
     foreign_start = load_json(artifact / 'foreign-load-start.json')
@@ -324,6 +361,13 @@ def decide(
         evidence_problems.append('ADR guest envelope attestation missing, failed, or changed')
     if not oracle_ok:
         evidence_problems.append(oracle_problem)
+    steady_voucher_ok = None
+    if steady:
+        steady_voucher_ok, voucher_problem = steady_voucher_evidence_ok(
+            verification, k6_config, run_id, steady_rate if steady_rate is not None else k6_config.get('steady_target_rate'),
+        )
+        if not steady_voucher_ok:
+            evidence_problems.append(voucher_problem)
     if csv_parity_ok is False:
         evidence_problems.append(csv_problem)
     if guest_resource_problem:
@@ -394,7 +438,11 @@ def decide(
     elif seasonal_profile == 'acceptance' and not preflight and not qualified_bool:
         exit_code = workload_exit or 7
 
-    duplicates = sum((row or {}).get('duplicates', 0) for row in (verification.get('by_type') or {}).values())
+    verified_types = verification.get('by_type')
+    duplicates = sum(
+        row['duplicates'] for row in verified_types.values()
+        if isinstance(row, dict) and type(row.get('duplicates')) is int
+    ) if isinstance(verified_types, dict) else 0
     oom = [row.get('service') for row in after.get('services') or [] if row.get('oom_killed')]
     restarts = [
         {'service': row.get('service'), 'restart_count': row.get('restart_count')}
@@ -418,6 +466,7 @@ def decide(
         'managers_enabled': managers_enabled,
         'guest_attestation_ok': guest_attestation_ok,
         'oracle_evidence_ok': oracle_ok,
+        'steady_voucher_reconciliation_ok': steady_voucher_ok,
         'cold_export_parity_ok': csv_parity_ok,
         'guest_resources': guest_resources,
         'load_generator_ok': load_generator_ok,
