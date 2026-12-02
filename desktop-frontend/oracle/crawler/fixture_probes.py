@@ -224,7 +224,7 @@ def observe_grid_fixture(oracle, corpus, navigate):
         index = grid_columns(page).index("e2e-crawler-row")
         row = rows.nth(index)
         capture_probe(
-            oracle, target, corpus, "field-Check", "select_row",
+            oracle, target, corpus, "Check", "select_row",
             {"kind": "field", "control_type": "Check", "role": "input", "fieldname": "__checked"},
             lambda: row.locator(".grid-row-check").first.click(),
         )
