@@ -93,6 +93,27 @@ class LessonSchemaTests(unittest.TestCase):
         self.assertEqual(len(matching_lessons(self.repo.root, [], include_all=True)), 3)
         self.assertEqual([l["summary"] for l in matching_lessons(self.repo.root, [], unguarded_only=True)], ["unguarded one"])
 
+    def test_recurrence_counts_runs_instead_of_repeated_notes(self):
+        def occurrence(run_id, evidence):
+            return {"run_id": run_id, "evidence": evidence, "created_at": V1["created_at"]}
+
+        repeated = {**V1, "summary": "Capture the worker stderr", "evidence": "truncated error output"}
+        distinct = {**V1, "summary": "Preserve integer interval bounds", "evidence": "endpoint overlap"}
+        self.repo.lesson_file("repeated.json", {
+            **repeated, "occurrences": [occurrence("run-a", str(index)) for index in range(3)],
+        })
+        self.repo.lesson_file("distinct.json", {
+            **distinct, "occurrences": [occurrence("run-a", "zero"), occurrence("run-b", "one")],
+        })
+
+        brief = matching_lessons(self.repo.root, ["apps/app.py"])
+        self.assertEqual([entry["summary"] for entry in brief], [distinct["summary"], repeated["summary"]])
+        self.assertEqual([len(entry["occurrences"]) for entry in brief], [2, 3])
+        self.assertEqual(
+            [(item["id"], item["occurrences"], item["runs"]) for item in plan(self.repo.root)["escalate"]],
+            [(brief[0]["id"], 2, 2)],
+        )
+
 
 class ConsolidationTests(unittest.TestCase):
     def setUp(self):
@@ -185,7 +206,7 @@ class ConsolidationTests(unittest.TestCase):
         guarded = {**V1, "theme": "integrity", "status": "guarded", "guards": [
             {"type": "unit_test", "ref": "apps/test_one.py::T.test_case", "status": "proven"},
         ]}
-        unguarded = {**V1, "run_id": "run-b", "theme": "integrity", "summary": "Separate case without a guard"}
+        unguarded = {**V1, "run_id": "run-b", "theme": "integrity", "summary": V1["summary"] + " Repeated."}
         self.repo.lesson_file("a.json", guarded)
         self.repo.lesson_file("b.json", unguarded)
         data = plan(self.repo.root)
@@ -239,6 +260,83 @@ class ConsolidationTests(unittest.TestCase):
         data = plan(self.repo.root)
         self.assertEqual(data["clusters"], [])
         self.assertEqual(len(data["candidates"]), 1)
+
+
+class GroupingTests(unittest.TestCase):
+    def setUp(self):
+        self.repo = Repo()
+        self.addCleanup(self.repo.close)
+
+    def test_bridge_creates_a_review_suggestion_without_merging_unrelated_ends(self):
+        summaries = (
+            "Worker lease renewal heartbeat",
+            "Worker lease renewal heartbeat receipt validation replay fence",
+            "Receipt validation replay fence",
+        )
+        for index, summary in enumerate(summaries):
+            self.repo.lesson_file(f"{index}.json", {
+                **V1, "summary": summary, "evidence": "example", "run_id": f"run-{index}",
+                "created_at": f"2026-11-28T12:00:0{index}Z",
+            })
+        ids = {path.stem: lesson["id"] for path, lesson in iter_lessons(self.repo.root, drafts=False)}
+        data = plan(self.repo.root)
+        self.assertEqual([cluster["sources"] for cluster in data["clusters"]], [[ids["0"], ids["1"]]])
+        suggestions = {frozenset(pair["sources"]): pair["reason"] for pair in data["candidates"]}
+        self.assertIn(frozenset({ids["1"], ids["2"]}), suggestions)
+
+    def test_same_theme_and_opposite_invariants_are_for_review(self):
+        self.repo.lesson_file("a.json", {**V1, "theme": "retry", "invariant": "Retry exactly once"})
+        self.repo.lesson_file("b.json", {
+            **V1, "run_id": "run-b", "theme": "retry", "invariant": "Never retry",
+        })
+        data = plan(self.repo.root)
+        self.assertEqual(data["clusters"], [])
+        (suggestion,) = data["candidates"]
+        self.assertIn("different invariants", suggestion["reason"])
+
+    def test_same_theme_and_disjoint_scope_are_for_review(self):
+        self.repo.lesson_file("a.json", {**V1, "theme": "retry", "applies_to": ["apps/one/**"]})
+        self.repo.lesson_file("b.json", {
+            **V1, "run_id": "run-b", "theme": "retry", "applies_to": ["apps/two/**"],
+        })
+        data = plan(self.repo.root)
+        self.assertEqual(data["clusters"], [])
+        (suggestion,) = data["candidates"]
+        self.assertIn("disjoint scopes", suggestion["reason"])
+
+    def test_overlapping_scope_sets_cannot_combine_guarded_recurrence(self):
+        paths = [f"apps/{name}.py" for name in ("ship", "stock", "returns")]
+        for path in paths:
+            (self.repo.root / path).touch()
+        self.repo.git("add", "apps")
+        for index in range(len(paths)):
+            self.repo.lesson_file(f"{index}.json", {
+                **V1, "run_id": f"run-{index}", "applies_to": [paths[index], paths[(index + 1) % len(paths)]],
+                "theme": "posting", "invariant": "Every accepted posting is recorded once", "status": "guarded",
+                "guards": [{"type": "unit_test", "ref": "apps/test_posting.py::T.test_case", "status": "proven"}],
+            })
+        data = plan(self.repo.root)
+        self.assertEqual(data["clusters"], [])
+        self.assertEqual(data["retire"], [])
+        self.assertEqual([pair["reason"] for pair in data["candidates"]], ["lessons have different scopes"] * 3)
+
+    def test_same_normalized_scope_can_consolidate(self):
+        self.repo.lesson_file("a.json", {**V1, "applies_to": ["./apps/ship.py", r"apps\stock.py"]})
+        self.repo.lesson_file("b.json", {
+            **V1, "run_id": "run-b", "applies_to": ["apps/stock.py", "apps/ship.py", "apps/stock.py"],
+        })
+        (cluster,) = plan(self.repo.root)["clusters"]
+        self.assertEqual(cluster["canonical"]["applies_to"], ["apps/ship.py", "apps/stock.py"])
+
+    def test_shared_theme_without_matching_claims_is_for_review(self):
+        self.repo.lesson_file("a.json", {**V1, "theme": "verification", "summary": "Worker lease renewal heartbeat"})
+        self.repo.lesson_file("b.json", {
+            **V1, "run_id": "run-b", "theme": "verification", "summary": "Receipt validation replay fence",
+        })
+        data = plan(self.repo.root)
+        self.assertEqual(data["clusters"], [])
+        (suggestion,) = data["candidates"]
+        self.assertIn("shared theme", suggestion["reason"])
 
 
 class GuardTests(unittest.TestCase):

@@ -11,7 +11,7 @@ Autoloop lessons today are flat JSON records (`run_id`, `kind`, `summary`, `evid
 
 Separately, review findings already climb a safeguard ladder (`record-safeguard`: `layer_1_architecture`, `layer_2_type`, `layer_3_static_lint`, `layer_4_runtime_test`; static rules carry a bad-example fixture proven by `verify_rule_fixture`). ADR 0011 added stronger mechanisms (property laws with canaries, differential checks against the ERPNext Oracle) and the S16/S17 work added a units lint and fault-tree analysis. Lessons are not connected to any of these.
 
-The goal: a lesson is a temporary state. Each lesson either becomes a **proven guard** that makes the mistake mechanically impossible to repeat, or stays visibly **unguarded** with a stated reason. Lessons are consolidated periodically so the active set stays small.
+The goal is to turn a lesson into a reproducible guard or keep the missing evidence visible. A proven law guard replays its recorded counterexample against both the faulty and healthy worlds. Periodic consolidation reduces repeated guidance while keeping its source evidence.
 
 ## Decision
 
@@ -28,7 +28,7 @@ Existing files stay valid (v1 = no `schema` field). New and consolidated lessons
 | `status` | `active` · `guarded` · `superseded` · `retired` |
 | `consolidates` | ids of lessons merged into this one (consolidated lessons only) |
 | `superseded_by` | id of the consolidated lesson (superseded lessons only) |
-| `occurrences` | list of `{run_id, evidence, created_at}`; recurrence count = len |
+| `occurrences` | list of `{run_id, evidence, created_at}`. Count distinct recorded run IDs for recurrence. |
 | `guards` | list of guard records (§3) |
 | `retired_reason` | why it no longer applies (e.g. paths deleted) |
 
@@ -38,15 +38,15 @@ v1 lessons read as `status=active`, `theme` derived, `guards=[]`. Files are neve
 
 `autoloop consolidate-lessons --plan <out.json>` computes, deterministically and offline (stdlib only):
 
-- **Clusters** of active lessons that describe the same mistake: same `theme`, or overlapping `applies_to` globs plus token similarity of summary+evidence above a frozen threshold (Jaccard over normalized tokens; threshold and stopwords are constants with tests).
-- **Retirement candidates**: lessons whose `applies_to` globs match no tracked file at HEAD, or whose every guard is `proven` (they move to `guarded`; still listed, no longer in briefs).
-- **Recurrence**: lessons with ≥2 occurrences that still have no proven guard are flagged `escalate` (the mistake repeated despite the lesson).
+- **Proposed clusters** require every pair to agree on the normalized `applies_to` scope and match by stated invariant or wording similarity. Shared themes, partial scope overlaps, and ambiguous matches remain visible as review suggestions.
+- **Retirement candidates** have no matching literal path in either `HEAD` or the Git index. Apply checks both again before preparing a retirement. A staged deletion alone leaves the lesson active.
+- **Recurrence** flags an unguarded lesson when at least two recorded runs reported it. The plan retains the total number of notes alongside the number of runs.
 
-The plan lists, per cluster, the proposed canonical lesson (strongest summary, union of `applies_to`, union of `occurrences`, union of `guards`, invariant). The coordinating agent reviews and may edit the plan's summary/invariant/theme text. `autoloop consolidate-lessons --apply <plan.json>` validates the plan against the current lesson set (stale plan → refuse), writes the canonical lessons, and marks sources `superseded`. Apply is idempotent.
+`autoloop consolidate-lessons --apply <plan.json>` rechecks the reviewed groups against their current source records. Wording edits preserve a guard's exact invariant. For a guard without an invariant, the existing summary supplies its recorded claim. The planner and apply retain separate records when guard attachment, scope, stated claims, or archived witnesses disagree. Source notes and guard evidence come from the original records. Reviewers still decide whether similar wording describes the same mistake.
 
-Consolidation rebuilds guard, scope, and occurrence evidence from the original source records. The plan reports blocked groups when some sources have their own executable guards and others still need them, or when a shared guard reference has different archived witnesses. Each source remains available for its own guard to be reviewed. An agent still decides whether the sources describe the same mistake and chooses the canonical wording.
+Apply records the validated writes in local Git metadata before updating any lesson. If the process stops after that point, rerun `--apply` with the original plan to finish the saved writes. This completes the previously validated scope and retirement decisions. Planning and briefs wait for an active writer and report unfinished work after an interruption. Recovery accepts files that match the saved input or completed output, and reports a conflict if a touched file has since changed. Original lessons stay available as superseded or retired records.
 
-**Cadence.** Consolidation is due when either is true: at least `consolidate_every_lessons` (default 8) lessons were recorded since the last apply, or `consolidate_every_closeouts` (default 3) runs closed since the last apply. Settings live in `.autoloop/learning.json`; the last-apply marker is `.autoloop/lessons/.consolidated.json` (counts + tree hash). `record-lesson`, `doctor` and run closeout report `consolidation_due: true`, and the autoloop skill instructs the coordinator to run plan → review → apply before starting the next shard when it is due.
+**Cadence.** Consolidation is due after `consolidate_every_lessons` new lessons (default 8) or `consolidate_every_closeouts` closed runs (default 3). Settings live in `.autoloop/learning.json`. The last-apply counts live in `.autoloop/lessons/.consolidated.json`. `record-lesson`, `doctor`, and run closeout report when consolidation is due.
 
 ### 3. Guards: the escalation ladder
 
