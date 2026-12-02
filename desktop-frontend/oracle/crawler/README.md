@@ -21,7 +21,7 @@ try {
 }
 ```
 
-The default sample is the ten core DocTypes plus two high-count DocTypes from a bounded candidate pool, ranked using live record counts. The crawler walks the list-family views, existing and unsaved forms, print previews, related standard reports, workspaces, and Desk pages. Use `--related-per-doctype` and `--actions-per-route` to control the request budget. `--diagnostics` prints route and RPC diagnostics.
+The default sample is the top 30 non-single, non-child DocTypes ranked using live record counts on the site. The crawler walks the list-family views, existing and unsaved forms, print previews, related standard reports, every readable workspace, query reports linked from those workspaces, print-format routes, and Desk pages. Use `--sample-size`, `--related-per-doctype` and `--actions-per-route` to control the request budget. `--diagnostics` prints route and RPC diagnostics.
 
 Use `--retry-unavailable form print` to fill coverage gaps for selected archetypes on the same bench. The crawler preserves the existing observations and skips routes already marked observed.
 

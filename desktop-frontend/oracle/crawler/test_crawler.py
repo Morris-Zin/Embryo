@@ -256,15 +256,30 @@ class ArtifactTests(unittest.TestCase):
     def test_discovery_ranks_by_count_and_attempts_every_list_archetype(self):
         class Site:
             def get_json(self, path, params):
-                return {"message": {"Sales Invoice": 1000, "Item": 20, "GL Entry": 2000}.get(params["doctype"], 0)}
+                if path == "/api/method/frappe.client.get_count":
+                    return {"message": {"Sales Invoice": 1000, "Item": 20, "GL Entry": 2000}.get(params["doctype"], 0)}
+                if path.startswith("/api/resource/Workspace/"):
+                    return {"data": {"links": [{"link_type": "Report", "link_to": "Accounts Receivable"}]}}
+                return {}
 
             def rows(self, doctype, **params):
+                if doctype == "DocType":
+                    return [{"name": "Sales Invoice"}, {"name": "Item"}, {"name": "GL Entry"}]
+                if doctype == "Workspace":
+                    return [{"name": "Selling"}]
+                if doctype == "Report":
+                    return [{"name": "Accounts Receivable", "ref_doctype": "Sales Invoice"}]
+                if doctype == "Print Format":
+                    return [{"name": "Sales Invoice Classic", "doc_type": "Sales Invoice"}]
                 return [{"name": "private"}]
 
-        sample, targets = plan(Site(), core_limit=6, top=1, related_limit=0)
+        sample, targets = plan(Site(), sample_size=3, related_limit=0)
         self.assertEqual(sample[:3], ["GL Entry", "Sales Invoice", "Item"])
         self.assertCountEqual(
             [target.archetype for target in targets if target.doctype == "Item"],
             ["list", "form", "form", "report", "tree", "kanban", "calendar", "dashboard", "print"],
         )
+        self.assertIn(("query-report", "Accounts Receivable"),
+                      {(target.archetype, target.desk[-1]) for target in targets})
+        self.assertIn("/app/print-format/{print-format}", {target.route for target in targets})
         self.assertFalse(any("private" in target.route for target in targets))

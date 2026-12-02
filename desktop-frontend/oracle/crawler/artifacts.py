@@ -29,6 +29,7 @@ class Corpus:
         self.scenarios = {}
         self.visits = defaultdict(dict)
         self.shortcuts = defaultdict(set)
+        self.sample = []
 
     @classmethod
     def read(cls, root):
@@ -36,6 +37,7 @@ class Corpus:
         coverage = json.loads((root / "coverage.json").read_text(encoding="utf-8"))
         corpus.visits.update(coverage["route_attempts"])
         corpus.shortcuts.update({key: set(values) for key, values in coverage["shortcut_registrations"].items()})
+        corpus.sample = list(coverage.get("usage_sample", []))
         for path in sorted(root.glob("corpus/*/*.json")):
             row = json.loads(path.read_text(encoding="utf-8"))
             corpus.entries[row["archetype"], row["control_type"], row["action"]] = {
@@ -111,7 +113,7 @@ class Corpus:
             output[f"scenarios/{name}.json"] = scenario
         output["coverage.json"] = {
             "schema": 1, "matrix": dict(matrix), "route_attempts": dict(self.visits),
-            "scenarios": len(self.scenarios),
+            "scenarios": len(self.scenarios), "usage_sample": list(self.sample),
             "shortcut_registrations": {key: sorted(values) for key, values in self.shortcuts.items()},
         }
         for relative, value in sorted(output.items()):

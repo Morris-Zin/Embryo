@@ -11,7 +11,7 @@ from urllib.parse import unquote
 
 from artifacts import Corpus
 from behavior import SHORTCUTS, action_name, delta, identity, route_example, safe_action
-from discovery import CORE, RANK_CANDIDATES, Target, plan, slug
+from discovery import Target, plan
 from disposable import EDIT, RESOURCE, SAVE_RPC, disposable_uom, fixture_document, permits_save
 from transport import Credentials, CrawlError, Desk
 
@@ -232,8 +232,8 @@ def main():
     from playwright.sync_api import Error, sync_playwright
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--core", type=int, default=len(CORE), choices=range(6, len(CORE) + 1))
-    parser.add_argument("--top", type=int, default=2, choices=range(len(RANK_CANDIDATES) + 1))
+    parser.add_argument("--sample-size", type=int, default=30, choices=range(6, 61),
+                        help="Number of non-single, non-child DocTypes ranked by live row count")
     parser.add_argument("--related-per-doctype", type=int, default=2, choices=range(11))
     parser.add_argument("--actions-per-route", type=int, default=10, choices=range(1, 61))
     parser.add_argument("--headed", action="store_true")
@@ -258,11 +258,11 @@ def main():
             page.goto("/app", wait_until="domcontentloaded", timeout=25000)
             page.wait_for_function("Boolean(window.frappe?.set_route && window.frappe?.get_route?.())", timeout=25000)
             corpus = Corpus.read(ROOT) if args.retry_unavailable else Corpus()
-            previous_sample = [name for name in (*CORE, *RANK_CANDIDATES)
-                               if "/app/" + slug(name) in corpus.visits["list"]]
             sample, targets = plan(
-                oracle, args.core, args.top, args.related_per_doctype, sample=previous_sample or None,
+                oracle, args.sample_size, args.related_per_doctype,
+                sample=corpus.sample if args.retry_unavailable and corpus.sample else None,
             )
+            corpus.sample = list(sample)
             print("Sample: " + ", ".join(sample), flush=True)
             stable_pages = {target.route for target in targets if target.stable_route}
             if args.retry_unavailable:
