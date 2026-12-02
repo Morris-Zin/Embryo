@@ -385,6 +385,42 @@ test.describe("cashier counter performance regressions", () => {
     }
   });
 
+  test("deleting an early line preserves the amounts and controls of the remaining rows", async ({ page }) => {
+    await openAuthenticatedCounter(page);
+    const rates = { "TEST-A": 12.34, "TEST-B": 0.105, "TEST-C": 1.005 };
+    await page.route("**/api/method/khitmee_ops.api.search.search_items*", async (route) => {
+      const code = new URL(route.request().url()).searchParams.get("q");
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ message: { items: [{ item_code: code, stock_uom: "Nos", rate: rates[code] }] } }),
+      });
+    });
+    for (const [index, code] of Object.keys(rates).entries()) await measureBarcodeScan(page, code, index);
+
+    const rows = page.locator("#lines-body tr");
+    await rows.nth(2).locator("input").fill("2.125");
+    await rows.nth(2).locator("input").blur();
+    await rows.nth(1).locator("input").evaluate((input) => { input.value = "99"; });
+    await rows.nth(2).evaluate((row) => { window.__remainingRow = row; });
+    await rows.first().locator('[data-action="remove"]').click();
+
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0)).toHaveAttribute("data-index", "0");
+    await expect(rows.nth(0).locator("input")).toHaveValue("1");
+    await expect(rows.nth(1)).toHaveAttribute("data-index", "1");
+    expect(await rows.nth(1).evaluate((row) => row === window.__remainingRow)).toBe(true);
+    await expect(rows.nth(1).locator("strong")).toHaveText("TEST-C");
+    await expect(rows.nth(1).locator("input")).toHaveValue("2.125");
+    const preservedAmount = await page.evaluate((value) => window.KhitmeeCounterCore.formatMoney(value), 2.125 * 1.005);
+    await expect(rows.nth(1).locator(".line-amount")).toHaveText(preservedAmount);
+
+    await rows.nth(1).locator('[data-action="inc"]').click();
+    await expect(rows.nth(1).locator("input")).toHaveValue("3.125");
+    const expectedSubtotal = await page.evaluate((value) => window.KhitmeeCounterCore.formatMoney(value), 0.105 + 3.125 * 1.005);
+    await expect(page.locator("#subtotal")).toHaveText(expectedSubtotal);
+  });
+
   test("scanning ten distinct lines has a linear DOM-mutation budget", async ({ page }) => {
     await openAuthenticatedCounter(page);
     await resetProbe(page);

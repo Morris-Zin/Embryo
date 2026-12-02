@@ -429,7 +429,13 @@
 			const row = els.linesBody.children[index];
 			if (row) row.remove();
 			for (let position = index; position < state.lines.length; position += 1) {
-				updateLineRow(els.linesBody.children[position], state.lines[position], position);
+				const remainingRow = els.linesBody.children[position];
+				if (!remainingRow) continue;
+				// The surviving line keeps its rate and amount. Restore any uncommitted quantity text.
+				remainingRow.dataset.index = position;
+				const qtyInput = remainingRow.querySelector("input");
+				const qtyText = String(state.lines[position].qty);
+				if (qtyInput.value !== qtyText) qtyInput.value = qtyText;
 			}
 			renderTotals();
 			els.search.focus();
