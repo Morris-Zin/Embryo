@@ -224,6 +224,68 @@ class SeasonalVerifierTests(unittest.TestCase):
         self.assertTrue(outcome["passed"], outcome)
         self.assertEqual(outcome["by_type"]["sale"]["confirmed"], 1)
 
+    def test_verifier_reconciles_large_sales_in_the_declared_posting_mode(self):
+        client_id = "K6S-test-baseline-sale_large-m0-s0"
+        name = "SI-0001"
+
+        class Querier:
+            def query(self, sql):
+                if "`tabKhitmee Idempotency Log`" in sql:
+                    return [[f"cashier@example.invalid:sale:{client_id}", "Sales Invoice", name]]
+                if "`tabPurchase Receipt`" in sql or "`tabPurchase Invoice`" in sql:
+                    return []
+                if "`tabSales Invoice Item`" in sql:
+                    return [[name, "200"]]
+                if "`tabStock Ledger Entry`" in sql:
+                    return [[name, "200", "-200"]]
+                if "`tabGL Entry`" in sql:
+                    return [[name, "4", "0"]]
+                raise AssertionError(sql)
+
+        queued_events = [
+            {"event": "sale_accepted", "client_voucher_id": client_id},
+            {"event": "sale_status_poll", "client_voucher_id": client_id},
+            {"event": "sale_terminal", "client_voucher_id": client_id, "terminal_status": "posted"},
+        ]
+        synchronous = {"steady_target_rate": 100, "background_sale_min_lines": 0}
+        queued = {"steady_target_rate": 0, "background_sale_min_lines": 100}
+        cases = [
+            ("steady", synchronous, [], set(), 0),
+            ("synchronous comparison", {**synchronous, "steady_target_rate": 0}, [], set(), 0),
+            ("queued", queued, queued_events, set(), 1),
+            ("historical queued evidence", {}, queued_events, set(), 1),
+            ("queued without queue events", queued, [], {"acceptance_event_count", "terminal_event_count"}, 1),
+        ]
+        cases.extend(
+            (event["event"], synchronous, [event], {"unexpected_background_sale_event"}, 0)
+            for event in queued_events
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "k6.log"
+            for label, mode, lifecycle, defects, background_rows in cases:
+                with self.subTest(label=label):
+                    config = {"run_id": "test", "run_prefix": "K6S-test-", **mode}
+                    events = [
+                        {"event": "config", "config": config},
+                        start_event(client_id, line_count=200),
+                        *lifecycle,
+                        complete_event(client_id, name, line_count=200),
+                    ]
+                    path.write_text("".join(verify_run.EVENT_PREFIX + json.dumps(event) + "\n" for event in events))
+                    outcome = verify_run.verify(verify_run.parse_events(path), Querier())
+                    self.assertEqual({item["kind"] for item in outcome["defects"]}, defects)
+                    self.assertEqual(outcome["passed"], not defects)
+                    self.assertEqual(outcome["by_type"]["sale"]["confirmed"], 1)
+                    self.assertEqual(len(outcome["background_posting"]["rows"]), background_rows)
+
+    def test_verifier_requires_explicit_synchronous_mode_for_steady_run(self):
+        for cutoff_setting in ({}, {"background_sale_min_lines": 100}):
+            with self.subTest(cutoff_setting=cutoff_setting):
+                config = {"steady_target_rate": 125, **cutoff_setting}
+                events = events_bundle([start_event("cid-sale", line_count=200)], config=config)
+                with self.assertRaisesRegex(ValueError, "steady run must declare synchronous sale posting"):
+                    verify_run.Reconciler(events, passing_sale_rows()).reconcile()
+
     def test_reconciler_detects_duplicate_purchase_receipt_identity(self):
         events = events_bundle([
             start_event("cid-pr", "purchase_receipt", 50),
