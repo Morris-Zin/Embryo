@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from artifacts import Corpus, entry_name
-from behavior import delta, identity, route_example, safe_action
+from behavior import action_name, delta, identity, route_example, safe_action
 from crawl import action_candidates, probe, reached, runner_route
 from discovery import Target, plan
 from disposable import EDIT, PREFIX, SAVE_RPC, permits_save
@@ -136,6 +136,16 @@ class SafetyTests(unittest.TestCase):
 
 
 class PageTests(unittest.TestCase):
+    def test_grid_expansion_is_a_read_only_button_probe(self):
+        row = element(kind="grid-action", label="Expand row", type="Table",
+                      field="items", expandable=True, role="button")
+        page = FakePage()
+        self.assertEqual(safe_action(row), "click")
+        self.assertEqual(action_name(identity(row), "click"), "expand_row")
+        probe(page, row, "click")
+        self.assertEqual(page.actions, ['[data-crawler-id="7"]', "click"])
+        self.assertIsNone(safe_action({**row, "label": "Delete"}))
+
     def test_probes_use_current_inventory_and_only_allowed_shortcuts(self):
         page = FakePage()
         state = {"elements": [element(), element(kind="menu", label="Menu"), element(label="Save")],
