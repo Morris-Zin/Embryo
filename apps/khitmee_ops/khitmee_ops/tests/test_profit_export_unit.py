@@ -10,6 +10,7 @@ import tempfile
 import threading
 import types
 import unittest
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -1463,6 +1464,91 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 		self.assertNotIn("`artifact_published`", update_sql)
 		self.assertNotIn("`exported_invoice_sha256`", update_sql)
 		self.assertEqual(params[0], "Expired")
+
+
+class TestBoundedInvoiceKeyWindows(unittest.TestCase):
+	def test_window_rejects_excess_keys_bytes_or_types_after_draining(self):
+		keys = ["A\n", "a\x00", "ပြည်"]
+		heap = sys.getsizeof([None] * len(keys)) + sum(sys.getsizeof(key) for key in keys)
+		for source, byte_limit, admitted in (
+			([], 0, (None, 0)),
+			(keys, heap, (keys, len(keys))),
+			([*keys, "late"], heap * 2, None),
+			(keys, heap - 1, None),
+			(["first", b"wrong type", "last"], heap * 2, None),
+			(["first", "x" * 141, "last"], heap * 8, None),
+		):
+			with self.subTest(source=source, byte_limit=byte_limit):
+				events = []
+
+				@contextmanager
+				def cursor():
+					events.append("open")
+					try:
+						yield
+					finally:
+						events.append("restored")
+
+				def names():
+					for key in source:
+						events.append("row")
+						yield key
+
+				snapshot = types.SimpleNamespace(
+					db=types.SimpleNamespace(unbuffered_cursor=cursor),
+					heartbeat=types.SimpleNamespace(raise_if_failed=lambda: events.append("heartbeat")),
+				)
+				query = Mock()
+				query.limit.return_value.run.return_value = names()
+				with patch.object(invoice_batches, "EXPORT_KEY_WINDOW_LIMIT", len(keys)), patch.object(
+					invoice_batches, "EXPORT_KEY_WINDOW_HEAP_BYTES", byte_limit
+				):
+					self.assertEqual(invoice_batches._read_key_window(query, snapshot), admitted)
+				query.limit.assert_called_once_with(len(keys) + 1)
+				query.limit.return_value.run.assert_called_once_with(pluck=True, as_iterator=True)
+				self.assertEqual(events, ["open", *(["row"] * len(source)), "restored", "heartbeat"])
+
+	def test_only_explicit_unrestricted_queue_in_an_active_native_snapshot_selects_windows(self):
+		flag = "khitmee_export_bounded_invoice_key_windows"
+		filters = {"group_by": "Invoice", "company": "Shop Company", "from_date": "2026-01-01", "to_date": "2026-04-01"}
+		db = types.SimpleNamespace(sql=Mock(return_value=[(1,)]), db_type="mariadb", transaction_writes=0)
+		frappe_stub = types.SimpleNamespace(conf={flag: True}, db=db)
+		snapshot = types.SimpleNamespace(db=db, company=filters["company"], heartbeat=Mock())
+		queue = {"batch_size": invoice_batches.EXPORT_INVOICE_BATCH_SIZE, "ledger_snapshot": snapshot}
+		with patch.object(fast_gross_profit, "frappe", frappe_stub), patch.object(
+			fast_gross_profit, "validate_date_range"
+		), patch.object(invoice_batches, "_invoice_keys", return_value=[]) as keys, patch.object(
+			invoice_batches, "_read_invoice_page", return_value=[]
+		):
+			list(invoice_batches.iter_invoice_detail_batches(filters, **queue))
+			self.assertIs(keys.call_args.kwargs["window_snapshot"], snapshot)
+			db.sql.assert_called_once_with("SELECT @@in_transaction")
+			for changes, options in (
+				({}, {"page": 1}),
+				({}, {"invoice_ids": ()}),
+				({}, {"export_scope": object()}),
+				({}, {"ledger_snapshot": None}),
+				({}, {"batch_size": None}),
+				({"warehouse": "Other"}, {}),
+				({"company": "Other"}, {}),
+			):
+				with self.subTest(changes=changes, options=options):
+					db.sql.reset_mock()
+					list(invoice_batches.iter_invoice_detail_batches({**filters, **changes}, **{**queue, **options}))
+					self.assertNotIn("window_snapshot", keys.call_args.kwargs)
+					db.sql.assert_not_called()
+			for field, value in (("transaction_writes", 1), ("db_type", "postgres")):
+				with patch.object(db, field, value):
+					list(invoice_batches.iter_invoice_detail_batches(filters, **queue))
+					self.assertNotIn("window_snapshot", keys.call_args.kwargs)
+			for enabled in (None, False, 1):
+				frappe_stub.conf[flag] = enabled
+				list(invoice_batches.iter_invoice_detail_batches(filters, **queue))
+				self.assertNotIn("window_snapshot", keys.call_args.kwargs)
+			frappe_stub.conf[flag] = True
+			db.sql.return_value = [(0,)]
+			list(invoice_batches.iter_invoice_detail_batches(filters, **queue))
+			self.assertNotIn("window_snapshot", keys.call_args.kwargs)
 
 
 class TestDownloadPrecedence(ExportServiceTestCase):
