@@ -18,7 +18,7 @@ The independent review also found two errors at the worker handoff. A valid work
 
 ## When a counterexample changes during replay
 
-A mapping drawn with `warehouse` before `company` exposed a bad adapter that read the first value. The old codec sorted keys before saving. On replay, the same adapter received `company` first and passed. Both orders also had the same case ID. The revised codec preserves noncanonical insertion order, gives the two inputs different case IDs, and fails against the same bad adapter on both generation and replay. A control adapter that reads the named field still passes.
+A mapping drawn with `warehouse` before `company` exposed an adapter that returned the keys in arrival order where the law required sorted keys. The old codec sorted keys before saving. On replay, the same adapter received `company` first and passed. Both orders also had the same case ID. The revised codec preserves noncanonical insertion order, gives the two inputs different case IDs, and fails against the same bad adapter on both generation and replay. The control adapter explicitly sorts the keys and still passes.
 
 ```sh
 python -B -m unittest \
@@ -26,4 +26,4 @@ python -B -m unittest \
   tools.verify.tests.test_codec.CodecTests.test_mapping_order_survives_json_and_nested_dataclass
 ```
 
-All eight pre-existing fixtures retain their case IDs. A legacy fixture can replay the order it stored, and an older reader will reject the new ordered-map format. The codec represents a value tree. Subtype behavior, shared object identity, and custom fixed-offset timezone names can still be lost. Future replay contracts should state the observable projection and either preserve it exactly or refuse to issue a fixture. Python value equality can hold after information is lost. [Fixture codec](../../tools/verify/kernel/codec.py) · [Fixture regression](../../tools/verify/tests/test_fixtures.py)
+All eight pre-existing fixtures retain their case IDs. Legacy plain maps replay in canonical key order, and older readers reject the new ordered-map format. The codec represents a value tree. Subtype behavior, shared object identity, and custom fixed-offset timezone names can still be lost. Future replay contracts should state the observable projection and either preserve it exactly or refuse to issue a fixture. Python value equality can hold after information is lost. [Fixture codec](../../tools/verify/kernel/codec.py) · [Fixture regression](../../tools/verify/tests/test_fixtures.py)
