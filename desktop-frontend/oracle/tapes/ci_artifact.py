@@ -181,7 +181,7 @@ def desktop(repo, out, head, base, pull_request, wait):
     while True:
         runs = workflow_runs(repo, "desktop-build.yml", head_sha=head, event=event, per_page=12)
         for run in runs:
-            if pull_request and not any(
+            if pull_request and run["pull_requests"] and not any(
                 str(pr["number"]) == pull_request and pr["base"]["sha"] == base
                 for pr in run["pull_requests"]
             ):

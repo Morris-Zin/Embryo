@@ -622,6 +622,25 @@ class CorpusArtifactTests(unittest.TestCase):
                 self.assertFalse(ci_artifact.corpus_digest_current("example/repo", out))
             self.assertIn("re-record tapes", errors.getvalue())
 
+    def test_pull_request_desktop_artifact_accepts_exact_head_when_api_omits_prs(self):
+        run = {
+            "id": 7, "head_sha": "head-sha", "event": "pull_request",
+            "conclusion": "success", "status": "completed", "pull_requests": [],
+        }
+
+        def write_desktop(repo, run_id, artifact, out):
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "khitmee-desktop.exe").write_bytes(b"exe")
+            return True
+
+        with TemporaryDirectory() as scratch:
+            out = Path(scratch) / "desktop"
+            with (patch.object(ci_artifact, "workflow_runs", return_value=[run]),
+                  patch.object(ci_artifact, "download", side_effect=write_desktop)):
+                self.assertTrue(ci_artifact.desktop(
+                    "example/repo", out, "head-sha", "base-sha", "139", 0,
+                ))
+
 
 class RatchetTests(unittest.TestCase):
     def test_only_regressions_and_new_write_occurrences_fail(self):
