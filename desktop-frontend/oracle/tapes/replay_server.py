@@ -10,7 +10,7 @@ from threading import Lock, Thread
 import time
 from urllib.parse import urlsplit
 
-from tape import Store, canonical_json, request_key
+from tape import Store, canonical_json, match_key, read_request, request_key
 
 LOGIN = "/api/method/login"
 REPLAY_PASSWORD = "oracle-tape-replay"
@@ -26,7 +26,7 @@ def business_request(key):
 
 
 class Replay:
-    def __init__(self, store, tape):
+    def __init__(self, store, tape, record_miss=None):
         self.store = store
         self.tape = tape
         self.lock = Lock()
@@ -36,7 +36,13 @@ class Replay:
         self.bootstrap_enabled = False
         self.active = {}
         self.reads = {}
-        self.bootstrap = {canonical_json(row["request"]): row["response"]
+        self.record_miss = record_miss
+        self.extra = {
+            canonical_json(match_key(row["request"])): row
+            for row in tape.get("native_extra", [])
+            if read_request(row["request"])
+        }
+        self.bootstrap = {canonical_json(match_key(row["request"])): row["response"]
                           for row in tape["bootstrap"]}
 
     def begin(self, index, bootstrap=False):
@@ -47,7 +53,7 @@ class Replay:
             self.active = defaultdict(deque)
             for row in self.tape["steps"][index]["traffic"]:
                 if "response" in row and not row.get("external"):
-                    key = canonical_json(row["request"])
+                    key = canonical_json(match_key(row["request"]))
                     self.active[key].append(row["response"])
 
     def idle(self, seconds=0.18, timeout=2):
@@ -63,22 +69,32 @@ class Replay:
         with self.lock:
             return [dict(row) for row in self.log if index is None or row["step"] == index]
 
-    def dispatch(self, key):
+    def dispatch(self, key, wire=None):
+        key = match_key(key)
         identity = canonical_json(key)
         with self.lock:
             self.last_request = time.monotonic()
             response = None
-            if self.bootstrap_enabled and identity in self.bootstrap:
+            is_read = read_request(key)
+            if (self.bootstrap_enabled or is_read) and identity in self.bootstrap:
                 response, match = self.bootstrap[identity], "bootstrap"
             elif self.active.get(identity):
                 response, match = self.active[identity].popleft(), "step"
-                if key["method"] in {"GET", "HEAD", "READ"}:
+                if is_read:
                     self.reads[identity] = response
-            elif key["method"] in {"GET", "HEAD", "READ"} and identity in self.reads:
+            elif is_read and identity in self.reads:
                 response, match = self.reads[identity], "repeated_read"
+            elif is_read and identity in self.extra:
+                response, match = self.extra[identity]["response"], "native_extra"
             else:
                 match = "unmatched"
+                if is_read and self.record_miss is not None and wire is not None:
+                    response = self.record_miss(key, *wire)
+                    if response is not None:
+                        self.extra[identity] = {"request": key, "response": response}
+                        match = "native_extra"
             self.log.append({"step": self.step, "request": key, "match": match})
+            self.last_request = time.monotonic()
         if response is None:
             return 404, {"Content-Type": "application/json"}, canonical_json({
                 "exc_type": "OracleTapeMiss", "message": "No recorded response for this request",
@@ -115,9 +131,12 @@ class ReplayHandler(BaseHTTPRequestHandler):
         if not 0 <= length <= 32 * 1024 * 1024 or self.headers.get("Transfer-Encoding"):
             self.send_error(413)
             return
-        key = request_key(self.command, self.path, self.rfile.read(length),
-                          self.headers.get("Content-Type", ""), (REPLAY_PASSWORD, SID))
-        status, headers, body = self.server.replay.dispatch(key)
+        body = self.rfile.read(length)
+        content_type = self.headers.get("Content-Type", "")
+        key = request_key(self.command, self.path, body, content_type, (REPLAY_PASSWORD, SID))
+        status, headers, body = self.server.replay.dispatch(
+            key, (self.command, self.path, body, content_type),
+        )
         self.send_response(status)
         for name, value in headers.items():
             if name.lower() in {"location", "content-type", "content-language", "set-cookie"}:

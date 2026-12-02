@@ -16,7 +16,7 @@ from impact import APP, select_scenarios
 from record import LONG_ORACLE_REQUEST_MS, Traffic, optimized_png, retry_busy_request
 from replay import SCENARIO_DIRS, load_scenarios, request_diff, scenario_archetype
 from replay_server import Replay, serve
-from tape import Store, canonical_json, request_key, response_body
+from tape import Store, canonical_json, live_read, match_key, request_key, response_body
 
 
 JSON = "application/json"
@@ -88,6 +88,18 @@ class NormalizationTests(unittest.TestCase):
         self.assertEqual(set(result["message"].values()), {"[redacted]"})
         self.assertEqual(response_body(b'frappe.csrf_token = "private";', "text/html"),
                          b'frappe.csrf_token = "[redacted]";')
+
+    def test_metadata_defaults_preserve_explicit_parent_lookup(self):
+        path = "/api/method/frappe.desk.form.load.getdoctype?doctype=Item"
+        self.assertEqual(match_key(request_key("GET", path)), match_key(request_key("GET", path + "&with_parent=0")))
+        self.assertNotEqual(match_key(request_key("GET", path)), match_key(request_key("GET", path + "&with_parent=1")))
+
+    def test_live_fill_requires_an_explicit_read_even_for_get(self):
+        for path in ("/api/method/frappe.client.delete", "/api/method/custom.get_and_delete"):
+            for method in ("GET", "POST"):
+                self.assertFalse(live_read(method, request_key(method, path)))
+        path = "/api/method/frappe.desk.form.load.getdoctype"
+        self.assertTrue(live_read("POST", request_key("POST", path)))
 
 
 class RecordingSupportTests(unittest.TestCase):
@@ -199,12 +211,31 @@ class ReplayTests(unittest.TestCase):
         self.assertFalse(request_diff([write_key, read_key], replay.requests(1))["passed"])
         self.assertEqual(replay.requests(1)[-1]["match"], "unmatched")
 
-    def test_order_is_reported_even_if_every_request_matched(self):
+    def test_independent_reads_can_be_reordered(self):
         first, second = request_key("GET", "/api/a"), request_key("GET", "/api/b")
         actual = [{"request": key, "match": "step"} for key in (second, first)]
         diff = request_diff([first, second], actual)
-        self.assertFalse(diff["passed"])
+        self.assertTrue(diff["passed"])
         self.assertEqual((diff["missing"], diff["extra"], diff["unmatched"]), ([], [], []))
+
+    def test_hybrid_read_is_cached_and_cannot_satisfy_a_write(self):
+        read = request_key("POST", "/api/method/frappe.client.get_list")
+        write = request_key("POST", "/api/method/frappe.client.delete")
+        recorder = unittest.mock.Mock(return_value=self.response("extra"))
+        tape = {"bootstrap": [], "steps": [{"traffic": [{"request": write, "response": self.response("saved")}]}]}
+        replay = Replay(self.store, tape, recorder)
+        replay.begin(0)
+        wire = ("POST", read["path"], b"", JSON)
+        self.assertEqual(replay.dispatch(read, wire)[0], 200)
+        self.assertEqual(replay.dispatch(read, wire)[0], 200)
+        recorder.assert_called_once_with(read, *wire)
+        diff = request_diff([write], replay.requests())
+        self.assertFalse(diff["passed"])
+        self.assertEqual(diff["missing"], [write])
+        self.assertEqual(diff["native_extra_reads"], 2)
+        self.assertEqual(replay.dispatch(write)[0], 200)
+        self.assertEqual(replay.dispatch(write, ("POST", write["path"], b"", JSON))[0], 404)
+        recorder.assert_called_once()
 
     def test_content_addressed_objects_reject_corruption(self):
         identifier = self.store.put("png", b"test fixture")

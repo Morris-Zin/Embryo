@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import ExitStack
 from dataclasses import dataclass
 import json
 import os
@@ -15,14 +16,15 @@ from urllib.parse import quote
 
 from impact import changed_paths, select_scenarios
 from replay_server import LOGIN, REPLAY_PASSWORD, Replay, business_request, request_rows, serve
-from tape import Store, atomic_write, canonical_json, digest
+from tape import CLIENT_BOOKKEEPING, Store, atomic_write, canonical_json, digest, match_key, read_request
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "e2e"))
 
 from drivers import SetupError, until
-from drivers.native import Mcp, NativeDriver, wait_for_tcp_port
-from run import PACKAGE, SCENARIO_DIRS, scenario_archetype
+from drivers.native import Mcp, NativeDriver, launch_environment, wait_for_tcp_port
+from run import Credentials, PACKAGE, SCENARIO_DIRS, check_step, dom_delta, scenario_archetype, scenario_needs_fixture
+from native_extra import NativeExtraRecorder
 from scenario import interpolate, load_scenarios
 from visual import capture_header, compare
 
@@ -35,11 +37,12 @@ class ReplayCredentials:
 
 
 class HeadlessDriver(NativeDriver):
-    def __init__(self, credentials, executable, context, viewport, diagnostics, renderer):
+    def __init__(self, credentials, executable, context, viewport, diagnostics, renderer, crawler=False):
         super().__init__(credentials, executable, context, viewport)
         self.renderer = renderer
         self.diagnostics = diagnostics
         self.observed_tree = None
+        self.crawler = crawler
 
     def open_route(self, route):
         self.close()
@@ -59,6 +62,13 @@ class HeadlessDriver(NativeDriver):
             route = "/app/" + route.removeprefix("/desk/")
         if not route.startswith(("/app/", "/app?")) and route != "/app":
             raise SetupError("Only local Desk routes may be replayed")
+        launch = launch_environment(route)
+        self.builder_heading = f"Report: {launch['doctype']}" if launch["screen"] == "frappe-report" else ""
+        if not self.crawler:
+            env.update({
+                "KHITMEE_INITIAL_SCREEN": launch["screen"], "KHITMEE_FRAPPE_DOCTYPE": launch["doctype"],
+                "KHITMEE_FRAPPE_DOCUMENT": launch["document"], "KHITMEE_REPORT_NAME": launch["report"],
+            })
         with self.diagnostics.open("ab") as diagnostics:
             self.process = subprocess.Popen(
                 [str(self.executable), quote(route, safe="/%?=&")],
@@ -90,17 +100,24 @@ class HeadlessDriver(NativeDriver):
 
 
 def request_diff(expected, observed):
-    expected = [key for key in expected if business_request(key)]
+    def action(key):
+        return business_request(key) and not read_request(key) and key["path"] not in CLIENT_BOOKKEEPING
+
+    expected = [match_key(key) for key in expected if action(key)]
     actual = [row["request"] for row in observed
-              if row["match"] != "bootstrap" and business_request(row["request"])]
+              if row["match"] != "bootstrap" and action(row["request"])]
     expected_counts = Counter(map(canonical_json, expected))
     actual_counts = Counter(map(canonical_json, actual))
     return {
-        "passed": expected == actual and not any(row["match"] == "unmatched" for row in observed),
+        "passed": expected == actual,
         "expected": expected, "actual": actual,
         "missing": [json.loads(key) for key in (expected_counts - actual_counts).elements()],
         "extra": [json.loads(key) for key in (actual_counts - expected_counts).elements()],
         "unmatched": [row["request"] for row in observed if row["match"] == "unmatched"],
+        "unmatched_writes": [row["request"] for row in observed
+                             if row["match"] == "unmatched" and action(row["request"])],
+        "native_extra_reads": sum(row["match"] == "native_extra" for row in observed),
+        "unmatched_reads": sum(row["match"] == "unmatched" and read_request(row["request"]) for row in observed),
     }
 
 
@@ -120,16 +137,19 @@ def compare_outcome(expected, actual):
     return diff
 
 
-def replay_scenario(store, tape, executable, directory, renderer):
+def replay_scenario(store, tape, executable, directory, renderer, record_miss=None):
     start = time.monotonic()
     directory.mkdir(parents=True, exist_ok=True)
-    replay = Replay(store, tape)
+    replay = Replay(store, tape, record_miss)
     login = next(row["request"] for row in tape["bootstrap"] if row["request"]["path"] == LOGIN)
     steps = []
     with serve(replay) as url:
         driver = HeadlessDriver(ReplayCredentials(url, login["args"]["usr"]), executable,
-                                tape["context"], tuple(tape["viewport"]), directory / "native.log", renderer)
+                                tape["context"], tuple(tape["viewport"]), directory / "native.log", renderer,
+                                crawler=tape["name"].startswith("oracle_"))
         blocked = False
+        state = {}
+        needs_dom = any(row["step"].get("assert") == "dom_delta" for row in tape["steps"])
         try:
             for index, row in enumerate(tape["steps"]):
                 step = row["step"]
@@ -145,17 +165,14 @@ def replay_scenario(store, tape, executable, directory, renderer):
                 steps.append(result)
                 try:
                     if "action" in step:
+                        before = driver.dom_snapshot() if needs_dom and not opener else None
                         getattr(driver, step["action"])(**{key: value for key, value in step.items() if key != "action"})
                     if not replay.idle():
                         raise RuntimeError("Native API traffic did not settle")
+                    if needs_dom and "action" in step and not opener:
+                        state["dom_delta"] = dom_delta(before, driver.dom_snapshot())
                     expected = row["outcome"]
                     actual = driver.observe(expected["feedback"])
-                    if step.get("assert") == "feedback_shown":
-                        label = step["value"]
-                        if actual["feedback"][label] != expected["feedback"][label]:
-                            actual = until(lambda: driver.observe(expected["feedback"]),
-                                           lambda observed: observed["feedback"][label] == expected["feedback"][label],
-                                           timeout=0.8)
                     result["outcome_diff"] = compare_outcome(expected, actual)
                     image = row["image"]
                     if opener:
@@ -173,6 +190,9 @@ def replay_scenario(store, tape, executable, directory, renderer):
                                           "threshold": image["threshold"], "passed": metrics["passed"]}
                     elif step.get("assert") == "server_state":
                         result["server_state"] = "recorded web readback; replay verifies preceding write traffic"
+                    elif "assert" in step:
+                        passed, want, got = check_step(driver, None, tape["context"], step, 7, state)
+                        result["assertion"] = {"passed": passed, "expected": want, "actual": got}
                 except Exception as error:
                     result["error"] = f"{type(error).__name__}: {error}"
                     blocked = "action" in step
@@ -182,14 +202,30 @@ def replay_scenario(store, tape, executable, directory, renderer):
             if result["status"] == "SKIP":
                 continue
             result["requests"] = request_diff(request_rows(tape["steps"][index]["traffic"]), replay.requests(index))
-            if (result.get("error") or result.get("outcome_diff") or not result["requests"]["passed"]
+            if (result.get("error") or not result["requests"]["passed"]
+                    or not result.get("assertion", {}).get("passed", True)
                     or not result.get("ssim", {}).get("passed", True)):
                 result["status"] = "FAIL"
+    if record_miss is not None:
+        tape["native_extra"] = sorted(replay.extra.values(), key=lambda row: canonical_json(row["request"]))
     return {"status": "FAIL" if any(row["status"] != "PASS" for row in steps) else "PASS",
             "seconds": round(time.monotonic() - start, 3), "steps": steps, "traffic": replay.requests()}
 
 
-def run_matrix(store, names, scenarios, executable, out, workers, renderer):
+def replay_job(store, tape, scenario, executable, out, renderer, recorder):
+    with ExitStack() as cleanup:
+        if recorder is not None and scenario_needs_fixture(scenario):
+            context = tape["context"]
+            if tape["name"] == "form_tag":
+                cleanup.enter_context(recorder.bench.test_tag())
+            cleanup.enter_context(recorder.bench.fixture(context["document"], context["original"], context["comment"]))
+        result = replay_scenario(store, tape, executable, out, renderer, recorder)
+        if recorder is not None:
+            result["updated_tape"] = store.put("tape", canonical_json(tape))
+        return result
+
+
+def run_matrix(store, names, scenarios, executable, out, workers, renderer, recorder=None):
     start = time.monotonic()
     manifest = store.manifest()
     results = {}
@@ -211,11 +247,14 @@ def run_matrix(store, names, scenarios, executable, out, workers, renderer):
             except (KeyError, OSError, ValueError) as error:
                 results[name] = {"status": "BLOCKED", "error": str(error)}
                 continue
-            jobs[pool.submit(replay_scenario, store, tape, executable, out / name, renderer)] = name
+            jobs[pool.submit(replay_job, store, tape, scenarios[name], executable, out / name, renderer, recorder)] = name
         for job in as_completed(jobs):
             name = jobs[job]
             try:
                 results[name] = job.result()
+                if recorder is not None:
+                    manifest["scenarios"][name] = results[name].pop("updated_tape")
+                    store.write_manifest(manifest["oracle"], manifest["scenarios"], manifest["failures"])
             except Exception as error:
                 results[name] = {"status": "BLOCKED", "error": f"{type(error).__name__}: {error}"}
             print(f"{name}: {results[name]['status']} ({results[name].get('seconds', 0):.2f}s)", flush=True)
@@ -237,9 +276,14 @@ def main():
     parser.add_argument("--workers", type=int, choices=range(1, 9), default=4)
     parser.add_argument("--scenario", action="append", choices=scenarios)
     parser.add_argument("--base", help="Select the impact of the Git merge-base diff")
+    parser.add_argument("--record-on-miss", metavar="CREDENTIALS", type=Path,
+                        help="Absolute env file for recording read misses into a disposable corpus")
+    parser.add_argument("--oracle-url", default="http://127.0.0.1:18087")
     args = parser.parse_args()
     if args.base and args.scenario:
         parser.error("--base and --scenario are mutually exclusive")
+    if args.record_on_miss and not args.record_on_miss.is_absolute():
+        parser.error("--record-on-miss requires an absolute credentials path")
     if not args.native_exe.is_file():
         parser.error(f"Native executable missing: {args.native_exe}")
     if args.out.exists() and any(args.out.iterdir()):
@@ -250,8 +294,16 @@ def main():
         atomic_write(args.out / "report.json", canonical_json({"counts": {}, "scenarios": {}, "seconds": 0}))
         print("No impacted Desk scenarios")
         return 0
-    return run_matrix(Store(args.corpus), names, scenarios,
-                      args.native_exe.resolve(), args.out.resolve(), args.workers, args.renderer)
+    store = Store(args.corpus)
+    recorder = None
+    if args.record_on_miss:
+        try:
+            recorder = NativeExtraRecorder(store, Credentials.load(args.record_on_miss, args.oracle_url))
+        except Exception as error:
+            print(f"Native extra recorder setup failed ({type(error).__name__})", file=sys.stderr)
+            return 2
+    return run_matrix(store, names, scenarios, args.native_exe.resolve(), args.out.resolve(),
+                      1 if recorder else args.workers, args.renderer, recorder)
 
 
 if __name__ == "__main__":
