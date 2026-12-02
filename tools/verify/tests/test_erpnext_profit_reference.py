@@ -48,9 +48,9 @@ class ProfitReferenceTests(unittest.TestCase):
 			constant_cost_profit_reference(ctx)
 		filters = ProfitFilters(world.company, "2026-01-31", "2026-02-01", group_by="Warehouse")
 		self.assertEqual(world.profit_query(filters), world.oracle_profit(filters))
-		# Revenue and cost of 47 and 20 yield 27, even with a break-even warehouse.
+		# Net Pair sale 9 + Nos sale 30 gives 39 revenue; 12 cost gives 27 profit.
 		wrong = world.profit_query(filters)[-1]
-		self.assertEqual(wrong["gross_profit"], 74)
+		self.assertEqual(wrong["gross_profit"], 66)
 
 	def test_reference_detects_missing_break_even_group_with_an_unchanged_total(self):
 		clean = GapModelWorld()
@@ -58,7 +58,7 @@ class ProfitReferenceTests(unittest.TestCase):
 		mutant = OmitsBreakEvenWarehouseWorld()
 		with self.assertRaisesRegex(LawViolation, "constant-cost reference differs"):
 			constant_cost_profit_reference(LawContext(mutant, lambda _strategy: TERMS))
-		filters = ProfitFilters(clean.company, "2026-01-31", "2026-02-01", group_by="Warehouse")
+		filters = ProfitFilters(clean.company, "2026-01-31", "2026-02-02", group_by="Warehouse")
 		clean_rows = clean.profit_query(filters)
 		mutant_rows = mutant.profit_query(filters)
 		self.assertEqual(mutant_rows, mutant.oracle_profit(filters))
@@ -69,7 +69,7 @@ class ProfitReferenceTests(unittest.TestCase):
 		self.assertNotIn("SHOP-C", {row["warehouse"] for row in mutant_rows})
 
 	def test_pinned_common_mode_canaries_are_killed(self):
-		case_ids = {"cnr-common-mode-doubled-selling", "cnr-break-even-warehouse-omitted"}
+		case_ids = {"cnr-common-mode-doubled-selling", "cnr-break-even-warehouse-omitted", "cnr-warehouse-buying-swapped"}
 		canaries = (case for case in corpus_from_pack(PACK).canaries() if case.case_id in case_ids)
 		matrix = run_canaries(CanaryCorpus(canaries), self.registry, tier=Tier.EDIT, seed=0)
 		self.assertEqual(matrix, {(case_id, LAW_ID): "killed" for case_id in case_ids})

@@ -235,6 +235,19 @@ class OmitsBreakEvenWarehouseWorld(GapModelWorld):
 		return tuple(row for row in rows if row["warehouse"] == "Total" or row["gross_profit"] != 0)
 
 
+class SwappedWarehouseBuyingWorld(GapModelWorld):
+	"""Shared formatting interchanges warehouse costs while retaining their total."""
+
+	def _format_groups(self, groups, filters):
+		if filters.group_by == "Warehouse" and len(groups) == 2:
+			left, right = groups
+			groups = {
+				left: {**groups[left], "buying_amount": groups[right]["buying_amount"]},
+				right: {**groups[right], "buying_amount": groups[left]["buying_amount"]},
+			}
+		return super()._format_groups(groups, filters)
+
+
 class IgnoresValuationDirtyWorld(GapModelWorld):
 	"""Defective world: valuation-affecting mutations record no dirty range."""
 

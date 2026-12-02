@@ -29,7 +29,8 @@ _REQUIRED_CLASSES = frozenset({"warehouse_groups", "month_groups", "filtered_ret
 _RECEIPT_DAY = "2026-01-30"
 _SALE_DAY = "2026-01-31"
 _RETURN_DAY = "2026-02-01"
-_OUTSIDE_DAY = "2026-02-02"
+_BREAK_EVEN_DAY = "2026-02-02"
+_OUTSIDE_DAY = "2026-02-03"
 _ITEM = "ITEM-A"
 
 
@@ -92,9 +93,9 @@ def _apply_scenario(ctx: LawContext, terms: dict[str, int]) -> None:
 		Sale("SA", "SHOP-A", datetime.fromisoformat(_SALE_DAY + "T23:59:59"), (paired,)),
 		Return("RETURN", "SA", datetime.fromisoformat(_RETURN_DAY + "T00:00:00"), (returned,)),
 		Sale("SB", "SHOP-B", midday, (single,)),
-		Sale("SC", "SHOP-C", midday, (break_even,)),
 		Sale("CANCELLED", "SHOP-B", midday, (single,)),
 		Cancel("CANCELLED"),
+		Sale("SC", "SHOP-C", datetime.fromisoformat(_BREAK_EVEN_DAY + "T00:00:00"), (break_even,)),
 		Sale("OUTSIDE", "SHOP-B", datetime.fromisoformat(_OUTSIDE_DAY + "T00:00:00"), (single,)),
 	):
 		ctx.world.apply(op)
@@ -122,16 +123,14 @@ def constant_cost_profit_reference(ctx: LawContext) -> None:
 	refund = _Totals(2 * returned, net_price_a * returned, 2 * terms["cost_a"] * returned)
 	b = _Totals(singles, terms["price_b"] * singles, terms["cost_b"] * singles)
 	c = _Totals(singles, terms["cost_b"] * singles, terms["cost_b"] * singles)
-	total = a + refund + b + c
+	after_return = a + refund
+	total = after_return + b
 	filters = ProfitFilters(ctx.world.company, _SALE_DAY, _RETURN_DAY, group_by="Warehouse")
-	_check_rows(
-		ctx, filters, "warehouse", ((a + refund).row("SHOP-A"), b.row("SHOP-B"), c.row("SHOP-C"), total.row("Total")),
-	)
+	_check_rows(ctx, filters, "warehouse", (after_return.row("SHOP-A"), b.row("SHOP-B"), total.row("Total")))
 	ctx.cover("warehouse_groups")
-	ctx.cover("break_even_group")
 	_check_rows(
 		ctx, replace(filters, group_by="Monthly"), "monthly",
-		(a.row("Jan 2026"), (b + c + refund).row("Feb 2026"), total.row("Total")),
+		(a.row("Jan 2026"), (b + refund).row("Feb 2026"), total.row("Total")),
 	)
 	ctx.cover("month_groups")
 	_check_rows(
@@ -141,6 +140,11 @@ def constant_cost_profit_reference(ctx: LawContext) -> None:
 	ctx.cover("filtered_return")
 	_check_rows(ctx, replace(filters, from_date=_RECEIPT_DAY, to_date=_RECEIPT_DAY), "warehouse", ())
 	ctx.cover("empty_report")
+	_check_rows(
+		ctx, replace(filters, to_date=_BREAK_EVEN_DAY), "warehouse",
+		(after_return.row("SHOP-A"), b.row("SHOP-B"), c.row("SHOP-C"), (total + c).row("Total")),
+	)
+	ctx.cover("break_even_group")
 
 
 def register(registry: Registry) -> None:

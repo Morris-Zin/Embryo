@@ -12,6 +12,7 @@ from verify.packs.erpnext.world_gap import (
 	InvoicePaginationWorld,
 	OffsetSkipsTiesPaginationWorld,
 	OmitsBreakEvenWarehouseWorld,
+	SwappedWarehouseBuyingWorld,
 )
 from verify.packs.erpnext.world_model import (
 	FloatValuationWorld,
@@ -26,6 +27,7 @@ def register(registry: Registry) -> None:
 	registry.register_world("erpnext.model", GapModelWorld)
 	registry.register_world("erpnext.model.doubles_selling", DoubledSellingWorld)
 	registry.register_world("erpnext.model.omits_break_even_warehouse", OmitsBreakEvenWarehouseWorld)
+	registry.register_world("erpnext.model.swapped_warehouse_buying", SwappedWarehouseBuyingWorld)
 	registry.register_world("erpnext.model.ignores_valuation_dirty", IgnoresValuationDirtyWorld)
 	registry.register_world("erpnext.model.invoice_pagination", InvoicePaginationWorld)
 	registry.register_world("erpnext.model.offset_pagination_skips_ties", OffsetSkipsTiesPaginationWorld)
