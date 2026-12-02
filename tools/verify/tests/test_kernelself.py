@@ -71,6 +71,30 @@ class KernelselfTests(unittest.TestCase):
 			spec.func(context)
 		self.assertEqual(run_law(spec, BindingLoss, tier=Tier.EDIT).outcome, Outcome.FAIL)
 
+	def test_finite_verdict_reference_retains_disclosed_faults(self):
+		class CandidateAlias(KernelWorld):
+			def aggregate(self, required_ids, results, *, candidate_results=(), **kwargs):
+				missing = set(required_ids) - {row.law_id for row in results}
+				credited = tuple(
+					replace(row, law_id=law_id)
+					for row in candidate_results
+					if (law_id := row.law_id.partition("/")[2]) in missing and row.outcome is Outcome.PASS
+				)
+				return super().aggregate(required_ids, results + credited, candidate_results=candidate_results, **kwargs)
+
+		class WitnessLoss(KernelWorld):
+			def aggregate(self, *args, **kwargs):
+				verdict = super().aggregate(*args, **kwargs)
+				rows = tuple(replace(row, counterexample=None, replay=None) for row in verdict.results)
+				return replace(verdict, results=rows)
+
+		spec = self.registry().get("kernel.aggregate_fail_closed")
+		for world, detail in ((CandidateAlias, "absent, candidate pass.*exit and verdict"), (WitnessLoss, "result metadata")):
+			with self.subTest(world=world.__name__):
+				context = LawContext(world(), lambda _strategy: False)
+				with self.assertRaisesRegex(LawViolation, detail):
+					spec.func(context)
+
 	def test_finite_aggregate_laws_replay_previous_single_draw_fixtures(self):
 		registry = self.registry()
 		for suffix, value in (

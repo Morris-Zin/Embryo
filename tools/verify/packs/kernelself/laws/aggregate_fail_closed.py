@@ -11,7 +11,7 @@ from verify.kernel.model import Binding, LawKind, LawResult, Level, Outcome, Tie
 from verify.packs.kernelself.helpers import _pass_result
 
 _REQUIRED = ("kernelself.alpha", "kernelself.beta")
-_CANDIDATE = "candidate:reference/new"
+_CANDIDATE = f"candidate:reference/{_REQUIRED[1]}"
 _DIAGNOSTIC = LawResult("kernelself.diagnostic", Outcome.FAIL)
 _EMPTY_BINDING = Binding()
 _BINDING = Binding(
@@ -30,7 +30,10 @@ _BINDING = Binding(
 _TERMINAL_OUTCOMES = ("pass", "fail", "inconclusive", "error", "skipped", "missing", "duplicate", "vacuous", "worker_death")
 _PRECEDENCE = ((0, "pass"), (2, "inconclusive"), (1, "fail"), (3, "fail"))
 _RANK = dict.fromkeys(_TERMINAL_OUTCOMES, 2) | {None: 0, "pass": 0, "inconclusive": 1}
-_COVERAGE = {"duplicate", "failing", "missing", "vacuous", "terminal_outcomes", "precedence", "binding"}
+_COVERAGE = {
+	"duplicate", "failing", "missing", "vacuous", "terminal_outcomes", "precedence", "binding",
+	"candidate_isolation", "failure_witness",
+}
 
 
 @dataclass(frozen=True)
@@ -40,9 +43,13 @@ class _Cell:
 	terminal: str | None
 
 
-def _cases(law_id: str, *, required: bool) -> tuple[_Cell, ...]:
+def _cases(law_id: str, *, required: bool, legacy: bool = False) -> tuple[_Cell, ...]:
 	passing = _pass_result(law_id)
 	failing = LawResult(law_id, Outcome.FAIL)
+	if not legacy:
+		failing = LawResult(
+			law_id, Outcome.FAIL, counterexample='[{"debit":2,"credit":1}]', replay=f"replay {law_id}",
+		)
 	cases = (
 		_Cell("pass", (passing,), "pass"),
 		_Cell("inconclusive", (LawResult(law_id, Outcome.INCONCLUSIVE),), "inconclusive"),
@@ -95,8 +102,8 @@ def _probe(ctx, left: _Cell, right: _Cell, extra: _Cell, *, kernel_error=False, 
 	ctx.check_equal(actual.tier, Tier.EDIT, f"{label}: tier")
 	ctx.check_equal(actual.kernel_errors, errors, f"{label}: kernel errors")
 	for rows, cell in zip((actual.results[:1], actual.results[1:2], actual.candidate_results), (left, right, extra), strict=True):
-		if cell.label == "reused":
-			ctx.check_equal(rows, cell.rows, f"{label}: reused result metadata")
+		if len(cell.rows) == 1 and cell.rows[0].outcome.value == cell.terminal:
+			ctx.check_equal(rows, cell.rows, f"{label}: result metadata")
 
 
 def aggregate_fail_closed(ctx) -> None:
@@ -105,10 +112,12 @@ def aggregate_fail_closed(ctx) -> None:
 	ctx.check_equal({outcome.value for outcome in Outcome}, set(_TERMINAL_OUTCOMES), "update the finite verdict reference")
 	left = _cases(_REQUIRED[0], required=True)
 	right = _cases(_REQUIRED[1], required=True)
+	legacy_right = _cases(_REQUIRED[1], required=True, legacy=True)
 	extra = _cases(_CANDIDATE, required=False)
+	absent = next(cell for cell in right if cell.label == "absent")
 	for reverse in (False, True):
 		# Preserve the original four required-result scenarios in both orders.
-		for cell in right:
+		for cell in legacy_right:
 			if cell.label in {"absent", "repeated_pass", "fail", "vacuous"}:
 				_probe(ctx, left[0], cell, extra[-1], reverse=reverse, legacy=True)
 		for cell in left:
@@ -117,6 +126,8 @@ def aggregate_fail_closed(ctx) -> None:
 			_probe(ctx, left[0], cell, extra[-1], reverse=reverse)
 		for cell in extra:
 			_probe(ctx, left[0], right[0], cell, reverse=reverse)
+		# A candidate with the same suffix must never satisfy a missing required law.
+		_probe(ctx, left[0], absent, extra[0], reverse=reverse)
 
 	# Cross the three decision classes. The full wire Cartesian product is
 	# checked separately in test_verdict.py.
