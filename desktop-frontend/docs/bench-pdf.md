@@ -1,9 +1,10 @@
 # PDF generation on the perf bench
 
-The Windows oracle at `http://127.0.0.1:18086` serves Frappe 16.60.0 from
-`khitmee-perf` in the `KhitmeeERPNext` WSL distribution. The Standard Sales
-Invoice PDF request returned HTTP 502 while Gunicorn logged a worker SIGKILL
-and the backend's cgroup recorded OOM kills. The backend had a 224 MiB
+The Windows oracle at `http://127.0.0.1:18086` runs the
+`frappe/erpnext:v16.60.0` image in `khitmee-perf` in the `KhitmeeERPNext` WSL
+distribution. The Standard Sales Invoice PDF request returned HTTP 502 while
+Gunicorn logged a worker SIGKILL and the backend's cgroup recorded OOM kills.
+The backend had a 224 MiB
 limit. Later requests returned Frappe's HTTP 503 after its 10-second wait
 for the PDF semaphore. The killed worker had taken the only token, and
 the semaphore's capacity marker lasts one hour.
@@ -41,3 +42,6 @@ Invoice. Verify HTTP 200, `Content-Type: application/pdf` and a `%PDF-`
 signature. Check that `oom_kill` stays stable. The guest profile admits one
 general request at a time, so concurrent Desk activity can still return a
 transient HTTP 429.
+
+The recovery probe returned a 36,261-byte Standard PDF in 0.49 seconds.
+The backend's `oom_kill` counter stayed at 64 across the request.

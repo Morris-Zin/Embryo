@@ -185,7 +185,7 @@ impl PrintPreviewState {
             .format_info()
             .and_then(|format| format.default_print_language.as_deref())
             .unwrap_or_default();
-        self.language = [
+        let language = [
             self.document_language.as_str(),
             format_language,
             self.user_language.as_str(),
@@ -194,6 +194,7 @@ impl PrintPreviewState {
         .find(|language| !language.is_empty())
         .unwrap_or("en")
         .to_owned();
+        self.language = language;
         if !self
             .languages
             .iter()
