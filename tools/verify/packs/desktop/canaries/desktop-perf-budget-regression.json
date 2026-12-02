@@ -1,0 +1,8 @@
+{
+  "case_id": "desktop-perf-budget-regression",
+  "description": "The native process is slow and memory-heavy, so the performance budget law must reject it.",
+  "law_ids": [
+    "desktop.perf_budget"
+  ],
+  "world": "desktop.fake.perf_regression"
+}

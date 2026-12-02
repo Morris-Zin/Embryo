@@ -16,6 +16,8 @@ from verify.kernel.registry import Registry
 from verify.kernel.runner import run_law
 from verify.packs.desktop import register
 from verify.packs.desktop.laws.data_parity import data_parity
+from verify.packs.desktop.laws.idle_quiet import idle_quiet
+from verify.packs.desktop.laws.perf_budget import perf_budget
 from verify.packs.desktop.laws.visual_ssim import visual_ssim
 from verify.packs.desktop.protocol import (
 	CaptureRequest,
@@ -28,6 +30,8 @@ from verify.packs.desktop.visual import VisualCalibration
 from verify.packs.desktop.worlds import (
 	FakeDesktopPairWorld,
 	FakeDataRegressionWorld,
+	FakeIdleRegressionWorld,
+	FakePerfRegressionWorld,
 	FakeVisualRegressionWorld,
 	LiveDesktopPairWorld,
 )
@@ -149,6 +153,37 @@ class DesktopRouteAndDataLawTests(unittest.TestCase):
 			phases=(Phase.generate,),
 		)
 		self.assertEqual(result.outcome, Outcome.FAIL)
+
+
+
+class DesktopPerfLawTests(unittest.TestCase):
+	def test_perf_laws_accept_deterministic_fake_pair(self):
+		world = FakeDesktopPairWorld()
+		request = CaptureRequest(DeskRoute("list", doctype="Sales Invoice"), 1366, 768, "light")
+		ctx = LawContext(world, lambda strategy: request)
+		perf_budget(ctx)
+		self.assertTrue(ctx.commit())
+		ctx = LawContext(world, lambda strategy: 60)
+		idle_quiet(ctx)
+		self.assertTrue(ctx.commit())
+
+	def test_perf_and_idle_canary_regressions_fail(self):
+		registry = Registry()
+		register(registry)
+		for law_id, world_factory in (
+			("desktop.perf_budget", FakePerfRegressionWorld),
+			("desktop.idle_quiet", FakeIdleRegressionWorld),
+		):
+			with self.subTest(law=law_id):
+				result = run_law(
+					registry.get(law_id),
+					world_factory,
+					tier=Tier.PR,
+					max_examples=1,
+					seed=0,
+					phases=(Phase.generate,),
+				)
+				self.assertEqual(result.outcome, Outcome.FAIL)
 
 
 if __name__ == "__main__":

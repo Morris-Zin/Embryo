@@ -100,6 +100,7 @@ class FakeDesktopPairWorld:
 			("first_paint_ms", 80.0 if is_web else 18.0),
 			("data_visible_ms", 420.0 if is_web else 130.0),
 			("route_change_ms", 110.0 if is_web else 22.0),
+			("input_latency_p95_ms", 18.0 if is_web else 4.0),
 		)
 		if side == "native" and self.defect == "perf":
 			timings = tuple((name, value * 8.0) for name, value in timings)
@@ -134,6 +135,16 @@ class FakeDesktopPairWorld:
 		# high threshold is test-only calibration supplied by the fixture world; live
 		# captures never use it and must use the committed web-vs-web noise floor.
 		return 0.995
+
+	def idle_probe(self, seconds: int = 60) -> dict[str, object]:
+		# Offline fixture shaped like the live probe's redacted JSON. The fake native
+		# process is quiet unless the idle defect is injected.
+		native_cpu = 2.5 if self.defect == "idle" else 0.04
+		return {
+			"seconds": seconds,
+			"native": {"cpu_percent": native_cpu, "repaints": 0, "memory_bytes": 62 * 1024 * 1024, "network_requests": ("notification-poll",)},
+			"web": {"cpu_percent": 1.4, "memory_bytes": 310 * 1024 * 1024},
+		}
 
 	def observe_navigation(self) -> NavObservation:
 		if self.defect == "nav_unsupported":
@@ -290,6 +301,32 @@ class LiveDesktopPairWorld:
 		except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
 			raise RuntimeError(f"desktop oracle capture output is malformed: {exc}") from exc
 		return CapturePair(web=web, native=native)
+
+	def idle_probe(self, seconds: int = 60) -> dict[str, object]:
+		script = ORACLE_DIR / "idle_probe.py"
+		if not script.exists():
+			raise RuntimeError(f"desktop idle-probe glue is missing: {script}")
+		output = self.out_dir / "idle-probe.json"
+		completed = subprocess.run(
+			[sys.executable, str(script), "--seconds", str(seconds), "--out", str(output)],
+			cwd=REPO_ROOT,
+			env=_oracle_env(),
+			stdin=subprocess.DEVNULL,
+			capture_output=True,
+			text=True,
+			timeout=seconds + 60,
+			check=False,
+		)
+		if completed.returncode != 0:
+			detail = (completed.stderr or completed.stdout).strip().splitlines()
+			raise RuntimeError(f"desktop idle probe failed: {detail[-1] if detail else 'no output'}")
+		try:
+			payload = json.loads(output.read_text(encoding="utf-8"))
+		except (OSError, json.JSONDecodeError) as exc:
+			raise RuntimeError(f"desktop idle probe output is malformed: {exc}") from exc
+		if not isinstance(payload, dict):
+			raise RuntimeError("desktop idle probe output must be a JSON object")
+		return payload
 
 
 def _capture_from_json(payload: dict[str, Any]) -> CapturedScreen:
