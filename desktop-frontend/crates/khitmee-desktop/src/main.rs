@@ -1779,7 +1779,10 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     }
     let result = slint::run_event_loop();
-    // Drop controller and window references while the UI thread is still running.
+    // The workspace callback context retains the controllers in thread-local storage.
+    // Release blocking HTTP clients before Windows shuts down their worker threads.
+    state.borrow_mut().erp_client = None;
+    desk.borrow_mut().workspace.expire_local_session("");
     SETTINGS_DIALOG.with(|slot| drop(slot.take()));
     LIFECYCLE_CONTEXT.with(|slot| drop(slot.take()));
     PILOT_STATE.with(|slot| drop(slot.take()));
