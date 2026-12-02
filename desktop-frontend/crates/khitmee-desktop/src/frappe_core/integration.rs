@@ -884,19 +884,29 @@ fn finish_authenticated_navigation(
     state: &Rc<RefCell<PilotState>>,
     desk: &Rc<RefCell<FullDeskControllers>>,
 ) {
-    let _ = start_sidebar_async(app, desk);
-    {
+    let route = {
         let mut state_ref = state.borrow_mut();
         let mut desk_ref = desk.borrow_mut();
         state_ref.erp_client = desk_ref.workspace.client().cloned();
         let pending_path = desk_ref.pending_desk_path.take();
         let legacy_route = desk_ref.pending_initial_route.take();
-        let route = pending_path
+        pending_path
             .and_then(|path| resolve_desk_path(&path, &state_ref, &desk_ref))
             .or(legacy_route)
-            .unwrap_or_else(|| Route::Home { workspace: String::new() });
+            .unwrap_or_else(|| Route::Home { workspace: String::new() })
+    };
+    let counter = matches!(route, Route::Counter(_));
+    if counter {
+        let _ = start_sidebar_async(app, desk);
+    }
+    {
+        let mut state_ref = state.borrow_mut();
+        let mut desk_ref = desk.borrow_mut();
         load_desk_route(app, &mut state_ref, &mut desk_ref, route, false);
         sync_workspace_to_ui(app, &desk_ref);
+    }
+    if !counter {
+        let _ = start_sidebar_async(app, desk);
     }
 }
 

@@ -395,8 +395,10 @@ fn refresh_invoice_rows(app: &AppWindow, state: &mut PilotState) {
         app.as_weak(),
         move || {
             let defaults = client.system_defaults();
-            let result = client.sales_invoice_list(&filter, 0, limit, ascending).map(|rows| {
-                (rows, client.sales_invoice_count(&filter).ok())
+            let result = khitmee_erp::views::retry_when_busy(|| {
+                client.sales_invoice_list(&filter, 0, limit, ascending)
+            }).map(|rows| {
+                (rows, khitmee_erp::views::retry_when_busy(|| client.sales_invoice_count(&filter)).ok())
             });
             (defaults, result)
         },
@@ -427,7 +429,7 @@ fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, invoice_name:
             let defaults = client.system_defaults();
             let result = (|| {
                 let name = if invoice_name.is_empty() {
-                    let rows = client.sales_invoice_list("", 0, 1, false)?;
+                    let rows = khitmee_erp::views::retry_when_busy(|| client.sales_invoice_list("", 0, 1, false))?;
                     parse_invoice_rows(&rows)
                         .into_iter()
                         .next()
@@ -436,7 +438,7 @@ fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, invoice_name:
                 } else {
                     invoice_name
                 };
-                let doc = client.sales_invoice_detail(&name)?;
+                let doc = khitmee_erp::views::retry_when_busy(|| client.sales_invoice_detail(&name))?;
                 Ok((name, doc))
             })();
             (defaults, result)
