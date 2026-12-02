@@ -31,7 +31,7 @@ component InvoiceListRow inherits Rectangle {
     }
     Text {
         x: Theme.spacing-3;
-        width: parent.width * 0.24;
+        width: (parent.width - 100px) * 0.28 - Theme.spacing-4;
         height: parent.height;
         text: root.invoice.name;
         color: Theme.primary;
@@ -42,8 +42,8 @@ component InvoiceListRow inherits Rectangle {
         overflow: elide;
     }
     Text {
-        x: parent.width * 0.25;
-        width: parent.width * 0.25;
+        x: (parent.width - 100px) * 0.28;
+        width: (parent.width - 100px) * 0.28 - Theme.spacing-2;
         height: parent.height;
         text: root.invoice.customer;
         color: Theme.text;
@@ -53,8 +53,8 @@ component InvoiceListRow inherits Rectangle {
         overflow: elide;
     }
     Text {
-        x: parent.width * 0.51;
-        width: parent.width * 0.12;
+        x: (parent.width - 100px) * 0.56;
+        width: (parent.width - 100px) * 0.14;
         height: parent.height;
         text: root.invoice.posting-date;
         color: Theme.text-muted;
@@ -64,8 +64,8 @@ component InvoiceListRow inherits Rectangle {
         overflow: elide;
     }
     Text {
-        x: parent.width * 0.64;
-        width: parent.width * 0.12;
+        x: (parent.width - 100px) * 0.70;
+        width: (parent.width - 100px) * 0.14;
         height: parent.height;
         text: root.invoice.due-date;
         color: Theme.text-muted;
@@ -75,8 +75,8 @@ component InvoiceListRow inherits Rectangle {
         overflow: elide;
     }
     Text {
-        x: parent.width * 0.77;
-        width: parent.width * 0.12;
+        x: (parent.width - 100px) * 0.84;
+        width: (parent.width - 100px) * 0.16;
         height: parent.height;
         text: root.invoice.total-text;
         color: Theme.text;
@@ -117,75 +117,57 @@ export component InvoiceScreen inherits Rectangle {
     callback invoice-load-more();
     callback invoice-sort-toggle();
     callback invoice-open(string);
-    callback invoice-detail-field-edited(string, string);
-    callback invoice-detail-save();
-    callback invoice-detail-submit();
-    callback invoice-detail-item-open(int);
-    callback invoice-detail-item-qty-edited(int, string);
-    callback invoice-detail-item-rate-edited(int, string);
-    callback invoice-detail-item-code-edited(int, string);
-    callback invoice-detail-item-add();
-    callback invoice-detail-item-select(int);
-    callback invoice-detail-item-delete();
-    callback invoice-detail-validation-close();
-    callback invoice-detail-cancel();
-    callback invoice-detail-cancel-yes();
-    callback invoice-detail-cancel-no();
 
     background: Theme.bg;
 
-    Rectangle {
-        x: 0px;
-        y: 0px;
-        width: parent.width;
-        height: 64px;
-        background: Theme.surface;
-        Rectangle { x: 0px; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
-        VerticalLayout {
-            x: Theme.spacing-4;
-            y: 9px;
-            spacing: 1px;
-            Text { text: "Sales Invoices"; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-20; font-weight: Theme.font-weight-semibold; }
-            Text { text: root.invoice-count-text; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-12; }
-        }
-        SearchInput {
-            x: parent.width - 556px;
-            y: 15px;
-            width: 280px;
-            text <=> root.invoice-filter-text;
-            placeholder-text: "Filter invoice, customer or status…";
-            accessible-name: "Filter sales invoices";
-            edited(text) => { root.invoice-filter-edited(text); }
-        }
-        Button {
-            x: parent.width - 264px;
-            y: 15px;
-            width: 160px;
-            text: root.invoice-sort-label;
-            variant: "secondary";
-            accessible-name: "Toggle invoice sort order";
-            clicked => { root.invoice-sort-toggle(); }
-        }
+    // Page head on the page background, like a Desk list page; the shell owns
+    // the navbar, breadcrumb and sidebar.
+    VerticalLayout {
+        x: Theme.spacing-4;
+        y: 9px;
+        width: parent.width - 408px - Theme.spacing-6;
+        height: 46px;
+        spacing: 1px;
+        Text { text: "Sales Invoice"; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-20; font-weight: Theme.font-weight-semibold; overflow: elide; }
+        Text { text: root.invoice-count-text; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-12; overflow: elide; }
+    }
+    SearchInput {
+        x: parent.width - 408px - Theme.spacing-4;
+        y: 16px;
+        width: 280px;
+        text <=> root.invoice-filter-text;
+        placeholder-text: "Filter invoice, customer or status…";
+        accessible-name: "Filter sales invoices";
+        edited(text) => { root.invoice-filter-edited(text); }
+    }
+    Button {
+        x: parent.width - 120px - Theme.spacing-4;
+        y: 16px;
+        width: 120px;
+        text: root.invoice-sort-label;
+        variant: "secondary";
+        accessible-name: "Toggle invoice sort order";
+        clicked => { root.invoice-sort-toggle(); }
     }
 
-    Card {
+    list-card := Card {
         x: Theme.spacing-4;
-        y: 80px;
+        y: 64px;
         width: parent.width - Theme.spacing-6;
-        height: parent.height - 96px;
-        title: "Recent invoices";
+        height: parent.height - 80px;
         content-padding: Theme.spacing-3;
+        accessible-label: "Sales invoices";
 
         if root.invoice-error-text != "": EmptyState {
-            width: parent.width;
-            height: parent.height;
+            width: list-card.width - Theme.spacing-5;
+            height: list-card.height - Theme.spacing-5;
             icon: @image-url("icons/circle-alert.svg");
             title: "Unable to load invoices";
             description: root.invoice-error-text;
         }
         if root.invoice-error-text == "": Rectangle {
-            width: parent.width;
-            height: parent.height;
+            width: list-card.width - Theme.spacing-5;
+            height: list-card.height - Theme.spacing-5;
             Rectangle {
                 x: 0px;
                 y: 0px;
@@ -193,11 +175,11 @@ export component InvoiceScreen inherits Rectangle {
                 height: 38px;
                 border-radius: Theme.radius-sm;
                 background: Theme.surface-muted;
-                ColumnHeading { x: Theme.spacing-3; width: parent.width * 0.24; height: parent.height; label: "Invoice"; }
-                ColumnHeading { x: parent.width * 0.25; width: parent.width * 0.25; height: parent.height; label: "Customer"; }
-                ColumnHeading { x: parent.width * 0.51; width: parent.width * 0.12; height: parent.height; label: "Posting date"; }
-                ColumnHeading { x: parent.width * 0.64; width: parent.width * 0.12; height: parent.height; label: "Due date"; }
-                ColumnHeading { x: parent.width * 0.77; width: parent.width * 0.12; height: parent.height; label: "Total"; horizontal-alignment: right; }
+                ColumnHeading { x: Theme.spacing-3; width: (parent.width - 100px) * 0.28 - Theme.spacing-4; height: parent.height; label: "ID"; }
+                ColumnHeading { x: (parent.width - 100px) * 0.28; width: (parent.width - 100px) * 0.28 - Theme.spacing-2; height: parent.height; label: "Customer"; }
+                ColumnHeading { x: (parent.width - 100px) * 0.56; width: (parent.width - 100px) * 0.14; height: parent.height; label: "Posting date"; }
+                ColumnHeading { x: (parent.width - 100px) * 0.70; width: (parent.width - 100px) * 0.14; height: parent.height; label: "Due date"; }
+                ColumnHeading { x: (parent.width - 100px) * 0.84; width: (parent.width - 100px) * 0.16; height: parent.height; label: "Grand total"; horizontal-alignment: right; }
                 ColumnHeading { x: parent.width - 92px; width: 82px; height: parent.height; label: "Status"; horizontal-alignment: center; }
             }
             if root.invoice-rows.length == 0: EmptyState {
@@ -421,13 +403,12 @@ export component InvoiceDetailScreen inherits Rectangle {
 
     background: Theme.bg;
 
+    // Form page head (back, title, status, actions) inside the shell content.
     Rectangle {
         x: 0px;
         y: 0px;
         width: parent.width;
         height: 64px;
-        background: Theme.surface;
-        Rectangle { x: 0px; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
         IconButton {
             x: Theme.spacing-3;
             y: 15px;
@@ -438,20 +419,23 @@ export component InvoiceDetailScreen inherits Rectangle {
         VerticalLayout {
             x: 54px;
             y: 9px;
-            width: parent.width - 590px;
+            width: parent.width - 54px - 224px;
+            height: 46px;
+            alignment: center;
             spacing: 1px;
-            Text { text: root.detail-title + (root.detail-name == "" ? "" : " · " + root.detail-name); color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-20; font-weight: Theme.font-weight-semibold; }
+            Text { text: root.detail-title + (root.detail-name == "" ? "" : " · " + root.detail-name); color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-20; font-weight: Theme.font-weight-semibold; overflow: elide; }
             Text { text: root.detail-customer-title; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-12; overflow: elide; }
         }
         StatusBadge {
-            x: parent.width - 452px;
+            x: parent.width - 208px;
             y: 22px;
             width: 84px;
             height: 20px;
             status: root.display-status;
+            visible: root.detail-error-text == "";
         }
         Button {
-            x: parent.width - 356px;
+            x: parent.width - self.width - Theme.spacing-3;
             y: 15px;
             width: 82px;
             text: "Cancel";
@@ -460,7 +444,7 @@ export component InvoiceDetailScreen inherits Rectangle {
             clicked => { root.detail-cancel(); }
         }
         Button {
-            x: parent.width - 262px;
+            x: parent.width - self.width - Theme.spacing-3;
             y: 15px;
             width: 74px;
             text: "Save";
@@ -469,7 +453,7 @@ export component InvoiceDetailScreen inherits Rectangle {
             clicked => { root.detail-save(); }
         }
         Button {
-            x: parent.width - 180px;
+            x: parent.width - self.width - Theme.spacing-3;
             y: 15px;
             width: 76px;
             text: "Submit";
