@@ -345,6 +345,15 @@ export component AppWindow inherits Window {
     callback awesomebar-close-requested();
     callback awesomebar-global-search-requested(string);
 
+    property <bool> notifications-open: Theme.desk-notifications-open;
+    changed current-screen => {
+        if shell-chrome.visible { root-keys.focus(); }
+    }
+    changed notifications-open => {
+        if !self.notifications-open && !root.awesomebar-open && shell-chrome.visible {
+            root-keys.focus();
+        }
+    }
     changed awesomebar-open => {
         if self.awesomebar-open { awesomebar.focus-search(); }
         else { root-keys.focus(); }
@@ -1033,7 +1042,7 @@ export component AppWindow inherits Window {
         cancelled => { root.confirm-dialog-cancelled(); }
     }
 
-    if shell-chrome.visible && Theme.desk-notifications-open: Rectangle {
+    if shell-chrome.visible && root.notifications-open: Rectangle {
         y: shell-chrome.content-y;
         width: parent.width;
         height: parent.height - self.y;

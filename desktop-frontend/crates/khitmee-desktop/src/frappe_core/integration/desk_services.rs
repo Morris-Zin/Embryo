@@ -1,6 +1,5 @@
 use super::*;
 use crate::frappe_core::boot::frappe_boot_tz_offset;
-use crate::frappe_core::router::RouteTables;
 use crate::frappe_workspace::AwesomebarActivation;
 use crate::runtime::services::{alerts::show_alert, notifications};
 use khitmee_erp::workspace::AwesomebarCatalog;
@@ -118,35 +117,14 @@ fn open_desk_link(
         return false;
     }
     if url.origin() == base.origin() {
-        let mut tables = RouteTables::default();
-        for doctype in &state.frappe_doctypes {
-            tables.insert_doctype(doctype.clone());
-        }
-        for workspace in &desk.workspace.workspace.sidebar_items {
-            tables.insert_workspace(workspace.name.clone());
-        }
-        if let Some(boot) = &state.frappe_boot {
-            for doctype in boot["user"]["can_read"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-            {
-                tables.insert_doctype(doctype);
-            }
-            if let Some(pages) = boot["page_info"].as_object() {
-                for page in pages.keys() {
-                    tables.insert_page(page);
-                }
-            }
-        }
         let path = url.query().map_or_else(
             || url.path().to_owned(),
             |query| format!("{}?{query}", url.path()),
         );
-        if let Ok(route) = Route::parse_with_tables(&path, &tables) {
-            navigate_route(app, state, desk, route.clone());
-            restore_route_context(app, state, desk, &route);
+        if let Some(route) = resolve_desk_path(&path, state, desk)
+            .filter(|route| !matches!(route, Route::Login | Route::Counter(_)))
+        {
+            load_desk_route(app, state, desk, route, true);
             return true;
         }
     }
