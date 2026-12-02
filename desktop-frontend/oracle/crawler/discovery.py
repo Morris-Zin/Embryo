@@ -75,6 +75,6 @@ def plan(oracle, core_limit, top, related_limit):
                 per_doctype[doctype] = count + 1
     for workspace in ("Selling", "Stock", "Buying", "Accounting"):
         targets.append(Target("", "workspace", "/app/" + slug(workspace), ("Workspaces", workspace)))
-    for page in ("modules", "user-profile"):
+    for page in ("desktop", "modules", "user-profile"):
         targets.append(Target("", "page", "/app/" + page, (page,)))
     return sample, targets

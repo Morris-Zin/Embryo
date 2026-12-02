@@ -27,6 +27,7 @@
             else if (element.closest("#desk-dock, .desk-sidebar, .layout-side-section")) kind = "sidebar";
             else if (element.matches(".list-row-container a[data-name], .list-row-container a[data-doctype]")) kind = "list-row";
             else if (element.closest(".grid-row") && !editable) kind = "grid-action";
+            else if (element.matches(".tree-link, .node-parent")) kind = "tree-node";
             else if (element.closest(".sort-selector, .list-row-head")) kind = "sort";
             else if (element.closest(".list-paging-area, .btn-more, .list-paging")) kind = "paging";
             else if (element.closest(".filter-button, .filter-selector, .filter-popover, .standard-filter-section")) kind = editable && field ? "field" : "filter";
@@ -55,11 +56,10 @@
         const active = window.cur_frm;
         const route = window.frappe?.get_route?.() || [];
         const keyboard = window.frappe?.ui?.keys;
-        const shortcuts = Object.entries(keyboard?.handlers || keyboard?.shortcuts || {}).map(([keys, entries]) => ({
-            keys,
-            descriptions: (Array.isArray(entries) ? entries : [entries]).map((entry) =>
-                entry?.description || entry?.label || ""),
-        }));
+        const shortcuts = new Set(Object.keys(keyboard?.handlers || keyboard?.shortcuts || {}));
+        for (const group of keyboard?.get_shortcut_groups?.() || []) {
+            for (const entry of group.shortcuts) shortcuts.add(entry.shortcut);
+        }
         const counts = Object.fromEntries(Object.entries({
             rows: ".list-row-container, .dt-row, .grid-row",
             controls,
@@ -97,7 +97,7 @@
             })),
             alerts: select(document, ".desk-alert, .alert-message, .toast, [role=alert]").map(label),
             indicators: select(document, ".page-head .indicator-pill, .page-head .indicator").map(label),
-            shortcuts,
+            shortcuts: [...shortcuts].map((keys) => ({keys})),
         };
     };
 })();

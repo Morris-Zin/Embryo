@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import re
 import time
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urljoin, urlsplit
 
 
 ENV_PATH = Path("E:/Khitmee-ERPNext/desktop-frontend/dist/Khitmee-Desktop-win64/khitmee.env")
@@ -15,7 +15,10 @@ LOGIN = "/api/method/login"
 READ_METHODS = frozenset("""
     frappe.auth.get_logged_user
     frappe.client.get_count
+    frappe.client.get
+    frappe.client.get_doc_permissions
     frappe.client.get_list
+    frappe.client.get_value
     frappe.desk.desktop.get_workspace_sidebar_items
     frappe.desk.desktop.get_desktop_page
     frappe.desk.desktop.get_desktop_settings
@@ -40,6 +43,7 @@ READ_METHODS = frozenset("""
     frappe.desk.query_report.get_reference_report
     frappe.desk.query_report.run
     frappe.desk.reportview.get
+    frappe.desk.reportview.get_list
     frappe.desk.reportview.get_count
     frappe.desk.reportview.get_filters
     frappe.desk.reportview.get_sidebar_stats
@@ -181,6 +185,7 @@ class Desk:
         self.scheme = urlsplit(credentials.url).scheme
         self.pacer = Pacer()
         self.calls = None
+        self.cooldown = False
         self.blocked = set()
         self.browser = playwright.chromium.launch(channel="msedge", headless=not headed)
         auth = playwright.request.new_context(base_url=credentials.url)
@@ -197,6 +202,9 @@ class Desk:
                 service_workers="block", accept_downloads=False,
                 viewport={"width": 1366, "height": 900}, reduced_motion="reduce",
             )
+        except BaseException:
+            self.browser.close()
+            raise
         finally:
             auth.dispose()
         self.context.route("**/*", self.intercept)
@@ -232,10 +240,21 @@ class Desk:
             return
         try:
             response = self.pacer.run(lambda: route.fetch(max_redirects=0, timeout=15000))
-            if self.calls is not None:
-                self.calls.append(self.describe(request.method, path, query, body, response.status))
-            route.fulfill(response=response)
-            response.dispose()
+            try:
+                if 300 <= response.status < 400 and response.status != 304:
+                    destination = urlsplit(urljoin(request.url, response.headers.get("location", "")))
+                    redirected_query, _ = request_arguments(destination.geturl(), None, "")
+                    if ((destination.scheme, destination.netloc) != (self.scheme, self.origin)
+                            or not request_allowed("GET", unquote(destination.path),
+                                                   redirected_query, {}, "document")
+                            or request.resource_type != "document"):
+                        route.abort()
+                        return
+                if self.calls is not None:
+                    self.calls.append(self.describe(request.method, path, query, body, response.status))
+                route.fulfill(response=response)
+            finally:
+                response.dispose()
         except CrawlError:
             self.cooldown = True
             route.abort()
@@ -263,6 +282,4 @@ class Desk:
             response.dispose()
 
     def rows(self, doctype, **params):
-        from urllib.parse import quote
-
         return self.get_json("/api/resource/" + quote(doctype, safe=""), params).get("data", [])

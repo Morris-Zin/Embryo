@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import sys
 import time
+import traceback
 
 from artifacts import Corpus
 from behavior import SHORTCUTS, delta, identity, route_example, safe_action
@@ -14,7 +15,6 @@ from transport import Credentials, CrawlError, Desk
 
 
 ROOT = Path(__file__).resolve().parent
-LOCAL_INIT = "(parts) => window.frappe.new_doc(parts[1])"
 NAVIGATE = "(parts) => { window.frappe.set_route(...parts); }"
 
 
@@ -26,7 +26,7 @@ def reached(target, state):
     route = tuple(str(part).casefold() for part in state["route"])
     expected = tuple(part.casefold() for part in target.desk)
     if expected[-1] == "@new":
-        matched = state["formType"].casefold() == expected[1] and state["formNew"]
+        matched = route[:2] == expected[:2] and state["formType"].casefold() == expected[1] and state["formNew"]
     elif target.archetype == "list":
         matched = route in {expected, expected[:2]}
     elif target.archetype == "tree":
@@ -40,12 +40,13 @@ def reached(target, state):
 
 
 def navigate(page, target):
+    page.keyboard.press("Escape")
     if target.desk[-1] == "@new":
         # The JS wrapper deliberately discards the promise. Rendering is checked below.
         page.evaluate("(parts) => { window.frappe.new_doc(parts[1]); }", target.desk)
     else:
         page.evaluate(NAVIGATE, target.desk)
-    deadline = time.monotonic() + 3.5
+    deadline = time.monotonic() + 4.5
     while True:
         state = snapshot(page)
         if reached(target, state):
@@ -93,7 +94,7 @@ def observe(oracle, target, state, corpus, stable_pages, limit, playwright_error
             label = identity(element) if action != "press" else {"kind": "shortcut", "keys": element["keys"]}
             category = label.get("control_type", "shortcut")
             key = category, action, label.get("label"), label.get("keys")
-            if key not in tried:
+            if key not in tried and (not state["dialogFields"] or element.get("modal") or action == "press"):
                 choice = element, action, label, category, key
                 break
         if choice is None:
@@ -150,7 +151,7 @@ def main():
             page = oracle.page
             page.add_init_script(path=ROOT / "inspect.js")
             page.goto("/app", wait_until="domcontentloaded", timeout=25000)
-            page.wait_for_function("Boolean(window.frappe?.set_route && window.frappe?.get_route)", timeout=20000)
+            page.wait_for_function("Boolean(window.frappe?.set_route && window.frappe?.get_route?.())", timeout=25000)
             sample, targets = plan(oracle, args.core, args.top, args.related_per_doctype)
             print("Sample: " + ", ".join(sample), flush=True)
             stable_pages = {target.route for target in targets if target.stable_route}
@@ -179,7 +180,10 @@ def main():
         print(error, file=sys.stderr)
         return 1
     except Exception as error:
-        print(f"Crawl stopped ({type(error).__name__}); sensitive browser details omitted.", file=sys.stderr)
+        trace = traceback.extract_tb(error.__traceback__)
+        frame = next((frame for frame in reversed(trace) if Path(frame.filename).parent == ROOT), trace[0])
+        print(f"Crawl stopped ({type(error).__name__}) in {Path(frame.filename).name}:{frame.lineno}.",
+              file=sys.stderr)
         return 1
     return 0
 

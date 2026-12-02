@@ -18,8 +18,7 @@ LABELS = {
     "previous page", "refresh", "report view", "reset filters", "select fields",
     "show filters", "sort", "sort by", "toggle dropdown", "view",
 }
-EDGES = {"breadcrumb", "sidebar", "list-row", "section", "sort", "paging", "filter", "menu", "grid-action"}
-SHORTCUTS = {"escape": "Escape"}
+SHORTCUTS = {"escape": "Escape", "ctrl+k": "Control+k", "ctrl+g": "Control+g"}
 STATUS_LABELS = {"draft", "submitted", "cancelled", "not saved", "enabled", "disabled",
                  "active", "inactive", "open", "closed", "paid", "unpaid", "overdue"}
 FIELD_IDENTIFIER = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -48,7 +47,7 @@ def safe_action(element):
         ) else None
     if kind == "section":
         return "click"
-    if kind == "grid-action":
+    if kind in {"grid-action", "tree-node"}:
         return "click" if element["expandable"] else None
     if kind == "menu" and not element["modal"]:
         return "click"
