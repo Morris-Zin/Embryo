@@ -340,6 +340,7 @@ export component FrappeFormView inherits Rectangle {
     in property <string> module-title;
     in property <string> doctype-title;
     in property <string> document-title;
+    in property <string> page-title: root.document-title;
     in property <string> document-name;
     in property <string> status-text;
     in property <bool> dirty: false;
@@ -482,7 +483,7 @@ export component FrappeFormView inherits Rectangle {
                     horizontal-stretch: 0;
                     text: root.document-title;
                     accessible-role: text;
-                    accessible-label: self.text;
+                    accessible-label: root.page-title;
                     accessible-value: root.document-name;
                     color: FrappeTokens.text-strong;
                     font-family: Theme.font-family;

@@ -2391,16 +2391,15 @@ pub(crate) fn refresh_frappe_form_with_document(
         .and_then(|value| value.as_str())
         .unwrap_or_default();
     let title = if !title_field.is_empty() {
-        frappe_scalar_text(document.get(title_field), false)
+        frappe_scalar_text(document.get(title_field), false).trim().to_owned()
     } else {
         String::new()
     };
-    let title = if title.is_empty() && document_name.is_empty() {
+    let title = if frappe_truthy(document.get("__islocal")) || document_name.is_empty() {
         format!("New {doctype}")
-    } else if title.is_empty() {
-        document_name.to_owned()
     } else {
-        title
+        let title = if title.is_empty() { document_name } else { &title };
+        crate::frappe_report::format::strip_html_tags(title)
     };
     let status = frappe_document_indicator(&meta, &document);
     let metadata_module = meta
@@ -2412,6 +2411,7 @@ pub(crate) fn refresh_frappe_form_with_document(
     app.set_frappe_doctype_title(doctype.clone().into());
     app.set_frappe_document_doctype(doctype.as_str().into());
     app.set_frappe_document_title(title.clone().into());
+    app.set_frappe_document_has_title_field(!title_field.is_empty());
     app.set_frappe_document_name(document_name.into());
     app.set_frappe_status_text(status.into());
     let child_end_y = child_tables

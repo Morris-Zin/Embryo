@@ -368,7 +368,7 @@ export component AppShell inherits FocusScope {
                 navigable: true;
                 activated => { root.doctype-clicked(); }
             }
-            if root.doctype-crumb != "": Text {
+            if root.doctype-crumb != "" && root.breadcrumb != "": Text {
                 text: "/";
                 accessible-role: none;
                 color: Theme.text-muted;

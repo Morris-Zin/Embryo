@@ -11,6 +11,7 @@ import subprocess
 import time
 from http.client import HTTPException
 from urllib.error import URLError
+from urllib.parse import unquote
 from urllib.request import Request, urlopen
 
 from drivers import ActionError, SetupError, canonical_route, desk_slug, numeric_value, route_parts, until
@@ -623,6 +624,9 @@ class NativeDriver:
 
     def route(self):
         tree = self.tree()
+        heading = self.report_header(tree)
+        if heading and heading.get("accessibleValue"):
+            return unquote(heading["accessibleValue"])
         labels = {label(element) for element in tree}
         types = type_names(tree)
         crumbs = self.shell_breadcrumb(tree)
@@ -686,7 +690,7 @@ class NativeDriver:
         tree = self.tree()
         if any(label(element) == "Back to list" for element in tree):
             return self.form_title(tree)
-        heading = self.tree_header(tree)
+        heading = self.tree_header(tree) or self.report_header(tree)
         if heading:
             return label(heading)
         return " / ".join(self.shell_breadcrumb(tree))
@@ -695,6 +699,11 @@ class NativeDriver:
     def tree_header(tree):
         return next((element for element in tree
                      if "FrappeTreeView::tree-heading" in element_types(element)), None)
+
+    @staticmethod
+    def report_header(tree):
+        return next((element for element in tree
+                     if "FrappeReportPanel::report-heading" in element_types(element)), None)
 
     @staticmethod
     def form_header(tree):
