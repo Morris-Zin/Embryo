@@ -22,7 +22,7 @@ export async function nativeObservation(slint) {
   const contentX = crumbX - 80;
   const form = elements.some(labelIs('Back to list'));
   const workspace = elements.some(labelIs('Refresh workspace'));
-  const selected = form ? (breadcrumb[2] || '') : '';
+  let selected = '';
   const slug = (text) => text.toLowerCase().replaceAll(' ', '-');
   let title = breadcrumb.at(-1);
   let route = `/app/${slug(title)}`;
@@ -31,6 +31,11 @@ export async function nativeObservation(slint) {
       const heading = requireElement(elements, 'form heading', (element) =>
         element.accessibleRole === 'Text' && element.absolutePosition?.x === contentX + 52 &&
         element.absolutePosition?.y === crumbY + 56);
+      const prefix = 'Sales Invoice / ';
+      const identifier = requireElement(elements, 'form invoice identifier', (element) =>
+        element.accessibleRole === 'Text' && element.absolutePosition?.x === contentX + 52 &&
+        element.absolutePosition?.y === crumbY + 80 && element.accessibleLabel?.startsWith(prefix));
+      selected = clean(identifier.accessibleLabel.slice(prefix.length));
       if (!selected) throw new Error('native form has no selected invoice');
       title = clean(heading.accessibleLabel);
     }

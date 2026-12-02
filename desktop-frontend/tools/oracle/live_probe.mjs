@@ -207,9 +207,12 @@ async function main() {
   if (config.mode !== 'idle') {
     // Start the Edge reference once the owned native window has booted so the
     // native login and Edge's first request do not compete for the Desk pool.
-    await eventually(async () => (await slint.elements()).some((element) =>
-      element.accessibleRole === 'Button' && element.accessibleLabel === 'Search or jump to'),
-    'native Desk shell', 12000);
+    await eventually(async () => {
+      const elements = await slint.elements();
+      return elements.some((element) => element.accessibleRole === 'Button' &&
+        element.accessibleLabel === 'Search or jump to') &&
+        elements.some((element) => element.accessibleRole === 'ListItem' && element.accessibleLabel?.trim());
+    }, 'native Desk shell and Sales Invoice rows', 15000);
   }
   const edge = await chromium.launch({ channel: 'msedge', headless: true });
   try {
