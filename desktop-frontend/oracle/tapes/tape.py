@@ -175,6 +175,9 @@ def read_request(key):
         rpc = path.removeprefix("/api/method/")
         return (key["method"] in {"GET", "POST", "READ"}
                 and rpc in READ_RPC | {
+                    "frappe.client.get_single_value",
+                    "frappe.desk.doctype.dashboard_chart_source.dashboard_chart_source.get_config",
+                    "frappe.desk.page.setup_wizard.setup_wizard.load_languages",
                     "frappe.desk.query_report.run",
                     "frappe.desk.doctype.tag.tag.get_tags_list_for_awesomebar",
                     "frappe.desk.desk_page.getpage",
@@ -182,6 +185,7 @@ def read_request(key):
                     "erpnext.stock.doctype.item.item.get_item_prices",
                     "erpnext.stock.doctype.inventory_dimension.inventory_dimension.get_inventory_dimensions",
                     "erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions",
+                    "erpnext.accounts.utils.get_children",
                 })
     return key["method"] in {"GET", "HEAD"}
 

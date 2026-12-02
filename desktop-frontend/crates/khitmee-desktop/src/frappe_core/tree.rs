@@ -45,25 +45,43 @@ pub(crate) fn frappe_js_string_setting(js: &str, key: &str) -> Option<String> {
     Some(rest[..end].to_owned())
 }
 
+fn frappe_tree_settings_title(js: &str, doctype: &str) -> Option<String> {
+    use std::sync::LazyLock;
+
+    static COMMENTS_OR_STRINGS: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r#"(?s)"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|//[^\r\n]*|/\*.*?\*/"#).unwrap()
+    });
+    static SETTINGS: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r#"frappe\.treeview_settings\s*\[\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')\s*\]\s*=\s*\{"#,
+        ).unwrap()
+    });
+    let js = COMMENTS_OR_STRINGS.replace_all(js, |capture: &regex::Captures<'_>| {
+        let text = &capture[0];
+        if text.starts_with('/') { " ".to_owned() } else { text.to_owned() }
+    });
+    let settings = SETTINGS.captures_iter(&js).find(|capture| {
+        matches!(frappe_js_lex(&capture[1]).as_slice(),
+            [FrappeJsToken::String(name), FrappeJsToken::End] if name == doctype)
+    })?;
+    let start = settings.get(0)?.end() - 1;
+    let (properties, _) = frappe_js_balanced_block(&js, start, '{', '}')?;
+    let title = frappe_js_split_top_level_commas(&properties)
+        .into_iter()
+        .find_map(|property| {
+            let (name, value) = property.split_once(':')?;
+            (name.trim().trim_matches(['\'', '"']) == "title").then(|| value.trim().to_owned())
+        })?;
+    match frappe_js_lex(&title).as_slice() {
+        [FrappeJsToken::String(text), FrappeJsToken::End] => Some(text.clone()),
+        [FrappeJsToken::Identifier(function), FrappeJsToken::Operator("("), FrappeJsToken::String(text), ..]
+            if function == "__" => Some(text.clone()),
+        _ => None,
+    }
+}
+
 fn frappe_tree_title(js: &str, doctype: &str) -> String {
-    let configured_title = (|| {
-        let settings = js.split_once("frappe.treeview_settings[")?.1;
-        let object = settings.split_once('=')?.1.trim_start();
-        let (properties, _) = frappe_js_balanced_block(object, 0, '{', '}')?;
-        let title = frappe_js_split_top_level_commas(&properties)
-            .into_iter()
-            .find_map(|property| {
-                let (name, value) = property.split_once(':')?;
-                (name.trim().trim_matches(['\'', '"']) == "title").then(|| value.trim().to_owned())
-            })?;
-        match frappe_js_lex(&title).as_slice() {
-            [FrappeJsToken::String(text), FrappeJsToken::End] => Some(text.clone()),
-            [FrappeJsToken::Identifier(function), FrappeJsToken::Operator("("), FrappeJsToken::String(text), ..]
-                if function == "__" => Some(text.clone()),
-            _ => None,
-        }
-    })();
-    configured_title
+    frappe_tree_settings_title(js, doctype)
         .filter(|title| !title.is_empty())
         .unwrap_or_else(|| format!("{doctype} Tree"))
 }
@@ -222,9 +240,13 @@ mod tests {
     #[test]
     fn tree_title_uses_the_settings_title() {
         assert_eq!(
-            frappe_tree_title(r#"frappe.treeview_settings["Account"] = {
+            frappe_tree_title(r#"
+              frappe.treeview_settings["Cost Center"] = { title: "Cost Center" };
+              frappe.treeview_settings["Account"] = {
+                // Use the site's chart title.
                 title: __("Chart of Accounts"),
                 onload(tree) { tree.show({ title: __("Nested title") }); },
+                // The user's settings may contain apostrophes.
             };"#, "Account"),
             "Chart of Accounts",
         );
