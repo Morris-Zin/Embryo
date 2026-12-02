@@ -52,13 +52,9 @@ def redact(value, secrets=()):
 
 
 def normalize_argument(value):
-    if isinstance(value, dict):
-        return {key: normalize_argument(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [normalize_argument(item) for item in value]
     if isinstance(value, str) and value[:1] in ("{", "["):
         try:
-            return normalize_argument(json.loads(value))
+            return json.loads(value)
         except ValueError:
             pass
     # Form fields, query parameters, and JSON scalar arguments share wire values.
@@ -100,13 +96,16 @@ def request_key(method, url, body=b"", content_type="", secrets=()):
             args = argument_pairs(parse_qsl(body.decode("utf-8", "replace"), keep_blank_values=True))
         else:
             args = {"$raw": digest(body)}
+    query = {key: normalize_argument(value) for key, value in query.items()}
+    args = {key: normalize_argument(value) for key, value in args.items()}
     # Preserve conflicting inputs instead of choosing which value Frappe would use.
-    conflict = {key: [query[key], args[key]] for key in query.keys() & args.keys() if query[key] != args[key]}
+    conflict = {key: {"$query": query[key], "$body": args[key]}
+                for key in query.keys() & args.keys() if query[key] != args[key]}
     normalized = {**query, **args, **conflict}
     if parsed.path.startswith("/api/method/") and normalized.get("cmd") == unquote(parsed.path[12:]):
         del normalized["cmd"]
     return redact({
-        "method": method.upper(), "path": path or "/", "args": normalize_argument(normalized),
+        "method": method.upper(), "path": path or "/", "args": normalized,
     }, secrets)
 
 

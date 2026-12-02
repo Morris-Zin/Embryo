@@ -156,11 +156,16 @@ def capture(driver, step, store, directory, stem):
 
 
 def bootstrap_rows(bench, store, secrets):
-    return [{
-        "request": key,
-        "response": {"status": 200, "headers": {"content-type": "application/json"},
-                     "body": store.put("http", canonical_json(redact(result, secrets)))},
-    } for key, result in bench.bootstrap]
+    rows = []
+    for key, result in bench.bootstrap:
+        media = "text/html" if key["path"] == "/app" else "application/json"
+        body = result.encode() if media == "text/html" else canonical_json(result)
+        rows.append({
+            "request": key,
+            "response": {"status": 200, "headers": {"content-type": media},
+                         "body": store.put("http", response_body(body, media, secrets))},
+        })
+    return rows
 
 
 def record_scenario(web, bench, credentials, scenario, oracle, store, bootstrap, secrets):

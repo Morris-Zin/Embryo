@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT / "e2e"))
 from drivers import SetupError, until
 from drivers.native import Mcp, NativeDriver, wait_for_tcp_port
 from run import PACKAGE, SCENARIO_DIRS, scenario_archetype
-from scenario import load_scenarios
+from scenario import interpolate, load_scenarios
 from visual import capture_header, compare
 
 
@@ -55,6 +55,8 @@ class HeadlessDriver(NativeDriver):
             "KHITMEE_ERP_URL": self.credentials.url, "KHITMEE_ERP_USER": self.credentials.user,
             "KHITMEE_ERP_PASS": self.credentials.password, "NO_PROXY": "127.0.0.1,localhost",
         })
+        if route.startswith("/desk/"):
+            route = "/app/" + route.removeprefix("/desk/")
         if not route.startswith(("/app/", "/app?")) and route != "/app":
             raise SetupError("Only local Desk routes may be replayed")
         with self.diagnostics.open("ab") as diagnostics:
@@ -71,9 +73,7 @@ class HeadlessDriver(NativeDriver):
             raise SetupError("Headless Slint MCP did not expose an authenticated Desk window")
         if not until(self.desk_ready, timeout=3):
             raise SetupError("Headless Desk did not become ready")
-        size = self.window_properties()["size"]
-        if (size["width"], size["height"]) != self.viewport:
-            raise SetupError(f"Headless viewport is {size}, expected {self.viewport}")
+        self.actual_viewport = self.window_properties()["size"]
 
     def tree(self):
         return self.observed_tree if self.observed_tree is not None else super().tree()
@@ -196,6 +196,9 @@ def run_matrix(store, names, scenarios, executable, out, workers, renderer):
                 if (tape["name"] != name or tape["oracle_key"] != manifest["oracle_key"]
                         or tape["scenario_hash"] != digest(canonical_json(scenarios[name]))):
                     raise ValueError("Tape does not match the oracle and current scenario definition")
+                steps = [interpolate(step, tape["context"]) for step in scenarios[name]["steps"]]
+                if [row["step"] for row in tape["steps"]] != steps:
+                    raise ValueError("Recorded actions differ from the current scenario")
             except (KeyError, OSError, ValueError) as error:
                 results[name] = {"status": "BLOCKED", "error": str(error)}
                 continue

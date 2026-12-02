@@ -1,0 +1,120 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+from impact import APP, select_scenarios
+from replay import SCENARIO_DIRS, load_scenarios, request_diff, scenario_archetype
+from replay_server import Replay, serve
+from tape import Store, canonical_json, request_key, response_body
+
+
+JSON = "application/json"
+FORM = "application/x-www-form-urlencoded"
+
+
+class NormalizationTests(unittest.TestCase):
+    def test_form_json_and_query_are_equivalent(self):
+        path = "/api/method/frappe.desk.reportview.get"
+        values = {"limit": 20, "filters": [["Item", "disabled", "=", 0]]}
+        query = urlencode({"limit": 20, "filters": json.dumps(values["filters"]), "_": "17000000000"})
+        body = canonical_json(values)
+        expected = request_key("POST", path, body, JSON)
+        self.assertEqual(expected, request_key("post", path + "?" + query))
+        self.assertEqual(expected, request_key("POST", path, query.rsplit("&", 1)[0].encode(), FORM))
+        self.assertNotEqual(expected, request_key("GET", path + "?" + query))
+        self.assertNotEqual(expected, request_key("POST", path, canonical_json({
+            **values, "filters": [["Item", "disabled", "=", "0"]],
+        }), JSON))
+
+    def test_path_arguments_and_duplicates_remain_distinct(self):
+        self.assertEqual(request_key("GET", "/api/resource/Sales Invoice"),
+                         request_key("GET", "http://example.local/api/resource/Sales%20Invoice"))
+        self.assertNotEqual(request_key("GET", "/api/resource/x%2Fy"), request_key("GET", "/api/resource/x/y"))
+        self.assertEqual(request_key("GET", "/a?tag=a&tag=b")["args"], {"tag": ["a", "b"]})
+        self.assertNotEqual(request_key("GET", "/a?tag=a&tag=b"), request_key("GET", "/a?tag=b&tag=a"))
+
+    def test_secrets_removed_from_request_and_response(self):
+        key = request_key("POST", "/api/method/login?sid=secret", b'{"pwd":"secret","usr":"a"}', JSON)
+        self.assertEqual(key["args"], {"pwd": "[redacted]", "sid": "[redacted]", "usr": "a"})
+        confidential = b'{"message":{"csrf_token":"secret","value":"literal-token","API Secret":"x"}}'
+        result = json.loads(response_body(confidential, JSON, ("literal-token",)))
+        self.assertEqual(set(result["message"].values()), {"[redacted]"})
+        self.assertEqual(response_body(b'frappe.csrf_token = "private";', "text/html"),
+                         b'frappe.csrf_token = "[redacted]";')
+
+
+class ReplayTests(unittest.TestCase):
+    def setUp(self):
+        scratch = self.enterContext(TemporaryDirectory())
+        self.store = Store(Path(scratch))
+
+    def response(self, message):
+        return {"status": 200, "headers": {"content-type": JSON},
+                "body": self.store.put("http", canonical_json({"message": message}))}
+
+    def test_native_client_reads_and_writes_sequence(self):
+        read, write = "/api/resource/Item/X", "/api/method/frappe.desk.form.save.savedocs"
+        data = canonical_json({"doc": {"name": "X", "description": "new"}})
+        read_key, write_key = request_key("GET", read), request_key("POST", write, data, JSON)
+        replay = Replay(self.store, {"bootstrap": [], "steps": [
+            {"traffic": [{"request": read_key, "response": self.response("old")}]},
+            {"traffic": [{"request": write_key, "response": self.response("saved")},
+                         {"request": read_key, "response": self.response("new")}]},
+        ]})
+        url = self.enterContext(serve(replay))
+
+        def call(path, data=None):
+            with urlopen(Request(url + path, data, {"Content-Type": JSON}), timeout=2) as result:
+                return json.load(result)["message"]
+
+        replay.begin(0)
+        self.assertEqual(call(read), "old")
+        replay.begin(1)
+        self.assertEqual(call(write, data), "saved")
+        self.assertEqual(call(read), "new")
+        self.assertTrue(request_diff([write_key, read_key], replay.requests(1))["passed"])
+        with self.assertRaises(HTTPError) as error:
+            call(write, data)
+        self.assertEqual(error.exception.code, 404)
+        error.exception.close()
+        self.assertFalse(request_diff([write_key, read_key], replay.requests(1))["passed"])
+        self.assertEqual(replay.requests(1)[-1]["match"], "unmatched")
+
+    def test_order_is_reported_even_if_every_request_matched(self):
+        first, second = request_key("GET", "/api/a"), request_key("GET", "/api/b")
+        actual = [{"request": key, "match": "step"} for key in (second, first)]
+        diff = request_diff([first, second], actual)
+        self.assertFalse(diff["passed"])
+        self.assertEqual((diff["missing"], diff["extra"], diff["unmatched"]), ([], [], []))
+
+    def test_content_addressed_objects_reject_corruption(self):
+        identifier = self.store.put("png", b"test fixture")
+        self.assertEqual(self.store.put("png", b"test fixture"), identifier)
+        self.store.path("png", identifier).write_bytes(b"corrupt")
+        with self.assertRaises(ValueError):
+            self.store.read("png", identifier)
+
+
+class ImpactTests(unittest.TestCase):
+    def test_impact_selection(self):
+        scenarios = load_scenarios(SCENARIO_DIRS)
+
+        def selected(*paths):
+            return select_scenarios(scenarios, paths, scenario_archetype)
+
+        self.assertEqual(selected("docs/architecture.md"), [])
+        self.assertEqual(selected("desktop-frontend/e2e/scenarios/form_save.json"), ["form_save"])
+        form = selected(APP + "ui/frappe_form.slint")
+        self.assertIn("form_save", form)
+        self.assertIn("list_open_back", form)
+        self.assertNotIn("oracle_app_item_view_dashboard", form)
+        self.assertEqual(selected(APP + "ui/shell.slint"), list(scenarios))
+        self.assertEqual(selected("desktop-frontend/e2e/scenarios/removed.json"), list(scenarios))
+
+
+if __name__ == "__main__":
+    unittest.main()
