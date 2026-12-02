@@ -1578,23 +1578,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let state = state.clone();
         let desk = desk.clone();
         move |name| {
-            let app = app.unwrap();
-            let mut state = state.borrow_mut();
-            state.frappe_active_tab = 0;
-            state.frappe_current_document = name.to_string();
-            state.frappe_current_document_payload = None;
-            state.frappe_form_dirty = false;
-            let doctype = active_frappe_doctype(&state).to_owned();
-            refresh_frappe_form(&app, &mut state, name.as_str());
-            let mut desk_ref = desk.borrow_mut();
-            navigate_route(
-                &app,
-                &mut state,
-                &mut desk_ref,
-                Route::Form {
-                    doctype,
-                    name: name.to_string(),
-                },
+            frappe_core::integration::open_frappe_list_document(
+                &app.unwrap(), &state.borrow(), &desk.borrow(), name,
             );
         }
     });

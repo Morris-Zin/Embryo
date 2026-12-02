@@ -997,6 +997,57 @@ fn saved_form_session(
     Some((client, doctype.to_owned(), document.clone()))
 }
 
+pub(crate) fn open_frappe_list_document(
+    app: &AppWindow,
+    state: &PilotState,
+    desk: &FullDeskControllers,
+    name: SharedString,
+) {
+    let doctype = active_frappe_doctype(state).to_owned();
+    let name = name.to_string();
+    if name.is_empty() {
+        return;
+    }
+    let Some(client) = state.erp_client.clone() else {
+        app.set_frappe_list_error_message("Could not open document: ERP login failed.".into());
+        return;
+    };
+    let request_doctype = doctype.clone();
+    let request_name = name.clone();
+    spawn_form_operation(
+        app,
+        desk,
+        move || khitmee_erp::views::retry_when_busy(|| client.load_doc_with_info(&request_doctype, &request_name))
+            .map_err(|error| friendly_message(error.as_ref())),
+        move |app, state, desk, result| {
+            if active_frappe_doctype(state) != doctype {
+                return;
+            }
+            let bundle = match result {
+                Ok(bundle) if bundle.doc.get("name").and_then(serde_json::Value::as_str) == Some(name.as_str())
+                    && bundle.doc.get("doctype").and_then(serde_json::Value::as_str) == Some(doctype.as_str()) => bundle,
+                Ok(_) => {
+                    app.set_frappe_list_error_message("Could not open document: Desk returned a different document.".into());
+                    return;
+                }
+                Err(error) => {
+                    app.set_frappe_list_error_message(format!("Could not open {name}: {error}").into());
+                    return;
+                }
+            };
+            app.set_frappe_list_error_message("".into());
+            navigate_route(app, state, desk, Route::Form {
+                doctype,
+                name: name.clone(),
+            });
+            state.frappe_active_tab = 0;
+            state.frappe_form_dirty = false;
+            state.frappe_current_document_payload = None;
+            refresh_frappe_form_with_document(app, state, &name, Some(bundle.doc));
+        },
+    );
+}
+
 fn submit_frappe_form_comment(
     app: &AppWindow,
     state: &PilotState,
