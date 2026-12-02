@@ -81,11 +81,14 @@ export function deskRoute(page) {
 }
 
 export async function setDeskTheme(page, theme) {
-  // Frappe's theme controller applies data-theme independently of browser colorScheme.
+  // Set the document's mode as well as its effective theme. Frappe's own
+  // media-change listener recomputes the effective theme from the mode.
   await page.evaluate(async (value) => {
-    document.documentElement.setAttribute('data-theme', value);
+    document.documentElement.setAttribute('data-theme-mode', value);
+    window.frappe.ui.set_theme(value);
     await document.fonts.ready;
   }, theme);
+  await page.locator(`html[data-theme-mode="${theme}"][data-theme="${theme}"]`).waitFor();
 }
 
 export async function openCaptureRoute(page, baseUrl, route) {
