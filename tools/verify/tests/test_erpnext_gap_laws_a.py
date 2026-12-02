@@ -26,6 +26,7 @@ from verify.packs.erpnext.gap_defects import (
 	SortedRowFloatQtyFingerprintWorld,
 	TailSortedSaleFingerprintWorld,
 	TruncatedSaleFingerprintWorld,
+	TwoLineSortedSaleFingerprintWorld,
 	pinned_flt,
 )
 from verify.packs.erpnext.laws import idempotency_payload_completeness, rounding_exactness
@@ -83,6 +84,8 @@ class IdempotencyPayloadCompletenessTests(unittest.TestCase):
 				idempotency_payload_completeness.SEMANTIC_FIELD,
 				idempotency_payload_completeness.LINE_ORDER,
 				idempotency_payload_completeness.NONSEMANTIC_EQUIVALENCE,
+				"single_line",
+				"two_lines",
 			},
 		)
 
@@ -105,6 +108,7 @@ class IdempotencyPayloadCompletenessTests(unittest.TestCase):
 		self.assertIs(result.outcome, Outcome.PASS)
 		self.assertIn(idempotency_payload_completeness.TAIL_LINES, result.covered_classes)
 		self.assertIn(idempotency_payload_completeness.TAIL_ORDER, result.covered_classes)
+		self.assertLessEqual({"single_line", "two_lines", "three_lines"}, result.covered_classes)
 
 	def assert_canary_killed(self, case_id):
 		registry = Registry()
@@ -131,6 +135,15 @@ class IdempotencyPayloadCompletenessTests(unittest.TestCase):
 		with self.assertRaisesRegex(AssertionError, "line order changes at positions 3 and 4"):
 			idempotency_payload_completeness.idempotency_payload_completeness(ctx)
 		self.assert_canary_killed("cnr-unordered-sale-fingerprint-tail")
+
+	def test_order_bug_confined_to_two_line_baskets_is_killed(self):
+		third = dict(PAYLOAD["items"][0], item_code="ITEM-3")
+		fourth = dict(PAYLOAD["items"][1], item_code="ITEM-4")
+		payload = dict(PAYLOAD, items=[*PAYLOAD["items"], third, fourth])
+		ctx = FixedContext(TwoLineSortedSaleFingerprintWorld(), payload)
+		with self.assertRaisesRegex(AssertionError, "line order changes at positions 1 and 2 in a 2-line basket"):
+			idempotency_payload_completeness.idempotency_payload_completeness(ctx)
+		self.assert_canary_killed("cnr-unordered-two-line-sale-fingerprint")
 
 	def test_registration(self):
 		registry = Registry()
