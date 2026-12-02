@@ -280,6 +280,78 @@ class AddedTest(unittest.TestCase):
         self.assertEqual(json.loads(output)["verdict"], "enrolled-pass")
         self.assertIn("shadow_error: CI integrated result output", error)
 
+    def test_ci_rejects_head_only_checks_when_merge_changes_behavior(self):
+        check = "from src.a import a; from src.b import b; assert a() + b() <= 5"
+        repo, _ = self.fixture("ci-merge-result", checks=(f'python -B -c "{check}"',), disabled=True)
+        head = _git(repo, "rev-parse", "HEAD")
+        _git(repo, "switch", "main")
+        _write_lf(repo / "src/b.py", "def b():\n    return 4\n")
+        _git(repo, "add", "src/b.py")
+        _git(repo, "commit", "-m", "base updates b")
+        base = _git(repo, "rev-parse", "HEAD")
+        _git(repo, "update-ref", "refs/remotes/origin/main", base)
+        _git(repo, "switch", "candidate")
+
+        self.assertEqual(_run([sys.executable, "-B", "-c", check], repo).returncode, 0)
+        merged = repo.parent / "merged"
+        _git(repo, "worktree", "add", "--detach", str(merged), head)
+        _git(merged, "merge", "--no-commit", "--no-ff", base)
+        merged_check = _run([sys.executable, "-B", "-c", check], merged)
+        self.assertEqual(merged_check.returncode, 1)
+        self.assertIn("AssertionError", merged_check.stderr)
+
+        refreshed = self.command(repo, "refresh-base", "--run-id", RUN, "--new-base-sha", base, oracle=True)
+        self.assertEqual(refreshed.returncode, 0, refreshed.stderr)
+        start_shard(repo, RUN, "a")
+        checked = self.command(repo, *self.check_args("--all-shards"), oracle=True)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        submitted = self.command(repo, "submit-for-review", "--run-id", RUN, oracle=True)
+        self.assertEqual(submitted.returncode, 0, submitted.stderr)
+        _git(repo, "add", str(self.checkpoint(repo).relative_to(repo)))
+        _git(repo, "commit", "-m", "record checks run on the candidate head")
+        code_hash = compute_code_tree_sha256(repo, "HEAD", run_id=RUN)
+        attestation = base64.b64encode(canonical_json_bytes({"a": code_hash})).decode()
+
+        for mode in ("preflight", "finalize"):
+            with self.subTest(mode=mode):
+                code, output, error = self.in_process(repo, *self.ci_args(
+                    repo, base, mode=mode, candidate_checks_result="success", trusted_shard_results_b64=attestation,
+                ))
+                self.assertEqual(code, EXIT_POLICY_OR_INTEGRITY, output)
+                self.assertIn("merge result differs from the tested PR head", error)
+
+        checked = self.command(repo, *self.check_args("--all-shards"))
+        self.assertEqual(checked.returncode, EXIT_POLICY_OR_INTEGRITY, checked.stdout)
+        self.assertIn("merge result differs from the tested PR head", checked.stderr)
+
+    def test_ci_accepts_equivalent_merge_tree_with_different_history(self):
+        repo, _ = self.fixture("ci-equivalent-tree", disabled=True)
+        _git(repo, "switch", "main")
+        _git(repo, "commit", "--allow-empty", "-m", "advance base without changing its tree")
+        base = _git(repo, "rev-parse", "HEAD")
+        _git(repo, "update-ref", "refs/remotes/origin/main", base)
+        _git(repo, "switch", "candidate")
+        refreshed = self.command(repo, "refresh-base", "--run-id", RUN, "--new-base-sha", base)
+        self.assertEqual(refreshed.returncode, 0, refreshed.stderr)
+        _git(repo, "add", str(self.checkpoint(repo).relative_to(repo)))
+        _git(repo, "commit", "-m", "record the refreshed base")
+        self.assertNotEqual(_git(repo, "merge-base", base, "HEAD"), base)
+
+        code, output, error = self.in_process(repo, *self.ci_args(repo, base))
+        self.assertEqual(code, 0, error)
+        result = json.loads(output)
+        self.assertEqual(result["verdict"], "enrolled-preflight")
+        self.assertEqual(result["merge_tree_oid"], _git(repo, "rev-parse", "HEAD^{tree}"))
+
+    def test_local_check_rejects_inputs_changed_by_a_passing_command(self):
+        check = "from pathlib import Path; Path('src/a.py').write_text('def a():\\n    return 0\\n')"
+        repo, _ = self.fixture("dirty-after-check", checks=(f'python -B -c "{check}"',))
+        checked = self.command(repo, *self.check_args("--shard", "a"))
+        self.assertEqual(checked.returncode, EXIT_POLICY_OR_INTEGRITY, checked.stdout)
+        self.assertIn("uncommitted or untracked changes", checked.stderr)
+        self.assertEqual(load_run(repo, RUN)["shards"]["a"]["status"], "in_progress")
+        self.assertEqual(_git(repo, "status", "--porcelain", "--", "src/a.py"), "M src/a.py")
+
     def signed_fixture(self, repo, base):
         run = load_run(repo, RUN)
         head = _git(repo, "rev-parse", "HEAD")

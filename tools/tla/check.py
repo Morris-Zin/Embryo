@@ -5,13 +5,14 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import urllib.request
+from collections.abc import Iterator
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC_DIR = Path(__file__).resolve().parent / "specs"
@@ -25,6 +26,8 @@ TLA2TOOLS_URL = (
 )
 JAVA_MIN_MAJOR = 17
 TLC_TIMEOUT_SECONDS = 120
+TLC_COMPLETED = "Model checking completed. No error has been found."
+TLC_VIOLATION_EXITS = {"deadlock": 11, "invariant": 12, "property": 13}
 
 VIOLATION_RE = re.compile(
     r"(Invariant\s+\S+\s+(?:is|was)\s+violated|Temporal propert(?:y|ies)\s+.*?(?:was|were)\s+violated|"
@@ -32,6 +35,21 @@ VIOLATION_RE = re.compile(
     re.IGNORECASE,
 )
 JAVA_VERSION_RE = re.compile(r'version "([^"]+)"')
+BUG_EXPECTATION_RE = re.compile(
+    r"\\\*[ \t]+EXPECT_VIOLATION[ \t]+(invariant|property|deadlock)(?:[ \t]+([A-Za-z_][A-Za-z0-9_]*))?[ \t]*"
+)
+CONFIG_TOKEN_RE = re.compile(r'\\\*[^\r\n]*|"(?:\\.|[^"\\])*"|\(\*|[A-Za-z0-9_]+|\S')
+BLOCK_COMMENT_RE = re.compile(r"\(\*|\*\)")
+# TLC 1.7.4 ModelConfig.ALL_KEYWORDS. The next keyword terminates a property list.
+CONFIG_KEYWORDS = frozenset({
+    "CONSTANT", "CONSTANTS", "CONSTRAINT", "CONSTRAINTS", "ACTION_CONSTRAINT", "ACTION_CONSTRAINTS",
+    "INVARIANT", "INVARIANTS", "INIT", "NEXT", "VIEW", "SYMMETRY", "SPECIFICATION", "PROPERTY",
+    "PROPERTIES", "TYPE", "TYPE_CONSTRAINT", "CHECK_DEADLOCK",
+})
+CHECK_SECTIONS = {
+    "INVARIANT": "invariant", "INVARIANTS": "invariant", "PROPERTY": "property", "PROPERTIES": "property",
+    "CHECK_DEADLOCK": "deadlock",
+}
 
 
 class CheckError(RuntimeError):
@@ -86,7 +104,7 @@ def java_major_version() -> tuple[str, int]:
     if java is None:
         raise CheckError("Java 17+ is required to run TLC, but no java executable was found on PATH")
     result = subprocess.run(
-        [java, "-version"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15
+        [java, "-version"], capture_output=True, text=True, timeout=15, check=False
     )
     output = result.stdout + result.stderr
     match = JAVA_VERSION_RE.search(output)
@@ -120,13 +138,73 @@ def configs_for(spec: Path) -> list[tuple[Path, str]]:
     return configs
 
 
-def run_tlc(java: str, jar: Path, spec: Path, config: Path) -> subprocess.CompletedProcess[str]:
+def _config_tokens(text: str) -> Iterator[str]:
+    """Keep top-level line comments and tokens, ignoring nested block comments."""
+    offset = depth = 0
+    while match := (BLOCK_COMMENT_RE if depth else CONFIG_TOKEN_RE).search(text, offset):
+        token = match.group()
+        offset = match.end()
+        if token == "(*":
+            depth += 1
+        elif depth:
+            depth -= 1
+        else:
+            yield token
+
+
+def _config_checks(tokens: tuple[str, ...]) -> dict[str, list[str]]:
+    checks = {kind: [] for kind in TLC_VIOLATION_EXITS}
+    section = None
+    for token in tokens:
+        if token in CONFIG_KEYWORDS:
+            section = CHECK_SECTIONS.get(token)
+        elif section and not token.startswith(r"\*"):
+            checks[section].append(token)
+    return checks
+
+
+def _expected_violation(config: bytes, control_checks: dict[str, list[str]]) -> tuple[str, str]:
+    tokens = tuple(_config_tokens(config.decode("utf-8")))
+    expectations = [match.groups() for token in tokens if (match := BUG_EXPECTATION_RE.fullmatch(token))]
+    if len(expectations) != 1:
+        raise CheckError("declare one expected violation with a \\* EXPECT_VIOLATION comment")
+    kind, name = expectations[0]
+    if kind == "deadlock":
+        if name or "FALSE" in control_checks[kind]:
+            raise CheckError("a deadlock expectation has no name and needs deadlock checking in the passing config")
+        return kind, ""
+    if not name or name not in control_checks[kind]:
+        raise CheckError(f"expected {kind} {name or '(unnamed)'} must be checked by the passing config")
+    if kind == "property" and _config_checks(tokens)[kind] != [name]:
+        # TLC's general liveness violation message omits the name of the property.
+        raise CheckError(f"the bug config must check only property {name}")
+    return kind, name
+
+
+def _reported_violation(lines: list[str], kind: str, name: str) -> bool:
+    if kind == "invariant":
+        return any(line in lines for line in (
+            f"Error: Invariant {name} is violated.",
+            f"Error: Invariant {name} is violated by the initial state:",
+        ))
+    if kind == "property":
+        return any(line in lines for line in (
+            "Error: Temporal properties were violated.",
+            f"Error: Property {name} is violated by the initial state:",
+            f"Error: Action property {name} is violated.",
+        ))
+    return "Error: Deadlock reached." in lines
+
+
+def run_tlc(
+    java: str, jar: Path, spec: Path, config: Path, *, config_bytes: bytes | None = None,
+) -> subprocess.CompletedProcess[str]:
     with tempfile.TemporaryDirectory(prefix="tlc-run-", dir=cache_dir()) as directory:
         work = Path(directory)
         local_spec = work / spec.name
         local_config = work / config.name
         shutil.copyfile(spec, local_spec)
-        shutil.copyfile(config, local_config)
+        local_config.write_bytes(config.read_bytes() if config_bytes is None else config_bytes)
         command = [
             java,
             "-XX:+UseParallelGC",
@@ -147,6 +225,7 @@ def run_tlc(java: str, jar: Path, spec: Path, config: Path) -> subprocess.Comple
                 stderr=subprocess.STDOUT,
                 text=True,
                 timeout=TLC_TIMEOUT_SECONDS,
+                check=False,
             )
         except subprocess.TimeoutExpired as error:
             output = error.stdout or ""
@@ -196,22 +275,41 @@ def check_specs(spec_filter: str | None) -> int:
             print(f"FAIL {spec.stem}: missing at least one vacuity-guard bug config")
             failed = True
             continue
+        try:
+            config_bytes = {config: config.read_bytes() for config, _ in configs}
+            control = config_bytes[spec.with_suffix(".cfg")].decode("utf-8")
+            control_checks = _config_checks(tuple(_config_tokens(control)))
+        except (OSError, UnicodeError) as error:
+            print(f"FAIL {spec.stem}: cannot read TLC configuration: {error}", file=sys.stderr)
+            failed = True
+            continue
         for config, expectation in configs:
-            result = run_tlc(java, jar, spec, config)
+            if expectation == "violation":
+                try:
+                    kind, name = _expected_violation(config_bytes[config], control_checks)
+                except (CheckError, UnicodeError) as error:
+                    print(f"FAIL {config.name}: {error}", file=sys.stderr)
+                    failed = True
+                    continue
+            result = run_tlc(java, jar, spec, config, config_bytes=config_bytes[config])
             output = result.stdout or ""
-            violation = VIOLATION_RE.search(output) is not None
+            lines = output.splitlines()
             if expectation == "pass":
-                ok = result.returncode == 0 and not violation
-                status = "PASS" if ok else "FAIL"
-                detail = "TLC passed as expected" if ok else "expected TLC to pass"
-            else:
-                ok = violation
-                status = "PASS" if ok else "FAIL"
+                ok = result.returncode == 0 and TLC_COMPLETED in lines and not VIOLATION_RE.search(output)
                 detail = (
-                    "TLC found the expected violation"
+                    "TLC passed as expected"
                     if ok
-                    else "expected an invariant/property violation (vacuity guard)"
+                    else f"expected TLC to complete successfully (exit {result.returncode})"
                 )
+            else:
+                ok = result.returncode == TLC_VIOLATION_EXITS[kind] and _reported_violation(lines, kind, name)
+                target = f"{kind} {name}" if name else kind
+                detail = (
+                    f"TLC found the expected {target} violation"
+                    if ok
+                    else f"expected {target} violation (vacuity guard), TLC exit {result.returncode}"
+                )
+            status = "PASS" if ok else "FAIL"
             print(f"{status} {config.name}: {detail}")
             if not ok:
                 failed = True

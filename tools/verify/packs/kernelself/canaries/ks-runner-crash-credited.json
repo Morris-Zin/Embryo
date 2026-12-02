@@ -1,0 +1,8 @@
+{
+  "case_id": "ks-runner-crash-credited",
+  "law_ids": [
+    "kernel.runner_evidence_classification"
+  ],
+  "world": "kernelself.runner-crash-credited",
+  "description": "The runner treats a world operation crash as a law violation."
+}

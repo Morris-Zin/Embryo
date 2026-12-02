@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -239,6 +241,47 @@ class GuardTests(unittest.TestCase):
         stored = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(stored["schema"], 2)
         self.assertEqual(stored["summary"], V1["summary"])  # v1 fields preserved
+
+    def test_skipped_or_expected_to_fail_tests_do_not_prove_guards(self):
+        tests = self.repo.root / "apps" / "test_thing.py"
+        tests.write_text(
+            "import unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    @unittest.skip('fixture unavailable')\n"
+            "    def test_skipped(self): self.fail('unreachable')\n"
+            "    @unittest.expectedFailure\n"
+            "    def test_expected_failure(self): self.fail('known defect')\n",
+            encoding="utf-8",
+        )
+        for name in ("test_skipped", "test_expected_failure"):
+            with self.subTest(name=name):
+                guard = {"type": "unit_test", "ref": f"apps/test_thing.py::T.{name}"}
+                self.assertEqual(verify_guard(self.repo.root, guard)["status"], "active")
+
+    @unittest.skipUnless(importlib.util.find_spec("hypothesis"), "requires verification kernel dependencies")
+    def test_canary_guard_requires_the_law_to_pass_on_the_clean_world(self):
+        verify = self.repo.root / "tools" / "verify"
+        for path in ("kernel", "packs/toyledger"):
+            shutil.copytree(TOOLS / "verify" / path, verify / path, ignore=shutil.ignore_patterns("__pycache__"))
+        self.repo.lesson_file("a.json", V1)
+        ref = "tools/verify/packs/toyledger/canaries/toyledger-unbalanced-post.json"
+        attached = attach_guard(self.repo.root, "a.json", guard_type="property_law", ref=ref, run=True)
+        self.assertEqual(attached["status"], "guarded")
+
+        (verify / "packs" / "toyledger" / "laws" / "double_entry.py").write_text(
+            "from verify.kernel.model import LawKind\n"
+            "def double_entry(ctx):\n"
+            "    ctx.check(False, 'overbroad assertion')\n"
+            "def register(registry):\n"
+            "    registry.law('toy.double_entry', LawKind.INVARIANT, world='toyledger')(double_entry)\n",
+            encoding="utf-8",
+        )
+        result = verify_lessons(self.repo.root, run=True)
+        self.assertEqual(result["results"][0]["status"], "active")
+        self.assertIn("'control': 'fail'", result["results"][0]["detail"])
+        self.assertIn("'defective': 'killed'", result["results"][0]["detail"])
+        self.assertEqual(len(result["regressions"]), 1)
+        self.assertEqual(matching_lessons(self.repo.root, [], unguarded_only=True)[0]["status"], "active")
 
     def test_guard_that_stops_working_is_a_regression(self):
         tests = self.repo.root / "apps" / "test_thing.py"
