@@ -351,7 +351,7 @@ class NativeDriver:
     @staticmethod
     def form_title(tree):
         header = next((element for element in tree
-                       if "document-title" in element_types(element)), None)
+                       if "FrappeFormView::document-title" in element_types(element)), None)
         return label(header) if header else ""
 
     @staticmethod
