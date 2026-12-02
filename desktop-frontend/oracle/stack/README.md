@@ -51,3 +51,26 @@ as private local state.
 Use `oracle.sh compose up -d` for subsequent starts and
 `oracle.sh compose down` to stop the oracle while keeping its data.
 Bootstrap refuses to overwrite a completed restore.
+
+## Live verification
+
+Run the Windows smoke check from the repository root. It reads the packaged
+desktop credentials from the local env file and uses the fixed oracle port.
+
+```powershell
+python desktop-frontend/oracle/stack/verify.py
+```
+
+On 2026-12-02 the check passed login, `/app/home` and its Desk assets,
+the Sales Invoice list and form, and General Ledger with matching invoice
+entries. Frappe canonicalized the `/app` routes to `/desk`. Standard
+PDF download returned a 36,452-byte PDF with PlutoPrint selected in Print
+Settings. All 20 concurrent authenticated Desk requests returned HTTP 200
+on their first attempt. The oracle reported ERPNext 16.60.0, Frappe 16.60.2
+and `khitmee_ops` 0.1.0, one queue worker online, and zero backend OOM kills.
+
+One post-verification `docker stats --no-stream` sample measured 1,033 MiB
+and 59.24% aggregate CPU across the eight running services. In that sample,
+the backend used 473 MiB and 23.12% CPU, and MariaDB used 379 MiB and
+23.33% CPU. Docker reports 100% CPU per logical core. WSL had 3,735 MiB
+RAM available.
