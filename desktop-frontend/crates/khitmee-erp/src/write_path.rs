@@ -43,8 +43,6 @@ pub struct DocInfoBundle {
     pub comments: Vec<CommentInfo>,
     pub attachments: Vec<AttachmentInfo>,
     pub assignments: Vec<AssignmentInfo>,
-    #[serde(default)]
-    pub versions: Vec<Value>,
 }
 
 const SERVER_MANAGED_FIELDS: &[&str] = &[
@@ -453,8 +451,6 @@ pub fn parse_docinfo_bundle(payload: &Value) -> DocInfoBundle {
         comments,
         attachments,
         assignments,
-        versions: docinfo.and_then(|info| info.get("versions"))
-            .and_then(Value::as_array).cloned().unwrap_or_default(),
     }
 }
 
