@@ -24,6 +24,13 @@ from pathlib import Path
 from typing import Any
 
 from verify.packs.desktop.image import write_rgb_png
+from verify.packs.desktop.parity_matrix import (
+	MatrixEvidence,
+	fake_crawler_coverage_payload,
+	fake_matrix_evidence,
+	run_matrix_subprocess,
+	tree_input_digest,
+)
 from verify.packs.desktop.visual import VisualCalibration
 from verify.packs.desktop.protocol import (
 	CapturePair,
@@ -136,6 +143,12 @@ class FakeDesktopPairWorld:
 
 	def capture_pair(self, request: CaptureRequest) -> CapturePair:
 		return CapturePair(web=self._capture_side(request, "web"), native=self._capture_side(request, "native"))
+
+	def e2e_matrix_evidence(self) -> MatrixEvidence:
+		return fake_matrix_evidence(self.defect)
+
+	def crawler_coverage_payload(self) -> dict[str, Any]:
+		return fake_crawler_coverage_payload(self.defect)
 
 	def visual_threshold(self, route: str, width: int, height: int, theme: str) -> float:
 		# Deterministic fake captures are identical unless a defect is injected. The
@@ -250,6 +263,16 @@ class FakeNavUnsupportedWorld(FakeDesktopPairWorld):
 		super().__init__("nav_unsupported")
 
 
+class FakeE2EMatrixRedCellWorld(FakeDesktopPairWorld):
+	def __init__(self) -> None:
+		super().__init__("e2e_red_cell")
+
+
+class FakeCrawlerCoverageGapWorld(FakeDesktopPairWorld):
+	def __init__(self) -> None:
+		super().__init__("crawler_gap")
+
+
 def _env_file_candidates() -> tuple[Path, ...]:
 	override = os.environ.get("KHITMEE_VERIFY_ENV_FILE")
 	if override:
@@ -265,6 +288,7 @@ _SESSION_CACHE: dict[tuple[str, str], str | RuntimeError] = {}
 _LOGIN_SCHEDULE: tempfile.TemporaryDirectory[str] | None = None
 _FIXED_PROBE_CACHE: dict[tuple[str, str, int], dict[str, Any]] = {}
 _PAIR_CAPTURES: dict[tuple[str, Path, CaptureRequest, bool], CapturePair | str] = {}
+_E2E_MATRIX_CACHE: dict[tuple[Any, ...], MatrixEvidence] = {}
 
 
 def _desk_url(env: dict[str, str]) -> str:
@@ -427,6 +451,31 @@ def _live_evidence_directory() -> Path:
 		root.mkdir(parents=True, exist_ok=True)
 		return Path(tempfile.mkdtemp(prefix="desktop-live-oracle-", dir=root))
 	return Path(tempfile.mkdtemp(prefix="desktop-live-oracle-"))
+
+
+def _first_existing_env_file() -> Path | None:
+	return next((path for path in _env_file_candidates() if path.is_file()), None)
+
+
+def _path_state(path: Path) -> tuple[Any, ...]:
+	try:
+		stat = path.stat()
+	except OSError:
+		return (str(path), "missing")
+	return (str(path), stat.st_mtime_ns, stat.st_size)
+
+
+def _e2e_matrix_cache_key(base_url: str, executable: Path) -> tuple[Any, ...]:
+	credentials = _first_existing_env_file()
+	if credentials is None:
+		raise RuntimeError("no khitmee.env credential file is available for the E2E matrix")
+	frontend = REPO_ROOT / "desktop-frontend"
+	input_digest = tree_input_digest(
+		frontend / "e2e",
+		frontend / "tools",
+		frontend / "oracle" / "crawler" / "scenarios",
+	)
+	return (base_url, input_digest, _path_state(credentials), _path_state(executable))
 
 
 class LiveDesktopPairWorld:
