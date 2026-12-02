@@ -47,7 +47,7 @@ export component DeskSurface inherits Rectangle {
     }
     caption := Text {
         visible: root.text != "";
-        accessible-role: root.kind == "breadcrumb" ? none : text;
+        accessible-label: root.kind == "breadcrumb" ? "" : self.text;
         x: max(0px, root.leading-text-x + adjustment.left);
         y: max(0px, appearance.top + adjustment.top);
         width: max(0px, parent.width - self.x - max(0px, appearance.right + adjustment.right) - root.trailing-icon-reserve);
