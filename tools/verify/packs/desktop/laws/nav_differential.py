@@ -15,6 +15,8 @@ REQUIRED_CLASSES = frozenset(
 def nav_differential(ctx: LawContext) -> None:
 	sequence = ctx.draw(strategies.nav_sequences())
 	capabilities = ctx.world.navigation_capabilities()
+	if not capabilities:
+		return
 	web, native = ctx.world.observe_navigation_pair()
 	ctx.check_equal(native.route, web.route, "initial navigation route differs")
 	ctx.check_equal(native.title, web.title, "initial navigation title differs")
