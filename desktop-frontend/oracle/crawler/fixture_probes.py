@@ -26,7 +26,8 @@ def capture_probe(oracle, target, corpus, control, action, element, perform, *, 
             page.wait_for_timeout(160)
         after = snapshot(page)
         calls = list(oracle.calls)
-    except Exception:
+    except Exception as error:
+        print(f"  probe interrupted ({type(error).__name__}): {str(error).splitlines()[0][:180]}", flush=True)
         if oracle.calls:
             print("  probe RPCs: " + ", ".join(
                 f"{call['path']} [{call['status']}]" for call in oracle.calls
@@ -89,8 +90,11 @@ def observe_kanban_fixture(oracle, corpus, playwright_error, navigate, observe):
                 {"kind": "button", "control_type": "button", "role": "button", "label": "Delete"},
                 lambda: page.locator(".kn-sel-delete:visible").first.click(),
             )
-            page.keyboard.press("Escape")
-            page.wait_for_timeout(180)
+            try:
+                page.get_by_role("button", name="No", exact=True).click(timeout=1500)
+            except playwright_error:
+                page.keyboard.press("Escape")
+            page.wait_for_timeout(320)
         except playwright_error:
             pass
 
@@ -100,7 +104,7 @@ def observe_kanban_fixture(oracle, corpus, playwright_error, navigate, observe):
         def open_first_card():
             try:
                 page.wait_for_selector(".kn-card-title", timeout=2500)
-                page.locator(".kn-card-title:visible, .kanban-card a:visible").first.click(timeout=1500)
+                page.locator(".kn-card-title:visible, .kanban-card a:visible").first.click(timeout=5000)
             except playwright_error:
                 print("  kanban card diagnostics: " + str(page.evaluate(
                     "({cards: document.querySelectorAll('.kn-card').length, "
