@@ -100,6 +100,14 @@ class DesktopPackSkeletonTests(unittest.TestCase):
 			self.assertEqual(_desk_json(opener, url), {"message": "Logged In"})
 		sleep.assert_called_once_with(4)
 
+	def test_identity_read_retries_a_transport_timeout(self):
+		url = "http://localhost:18099/api/method/frappe.auth.get_logged_user"
+		opener = mock.Mock()
+		opener.open.side_effect = [TimeoutError(), mock.mock_open(read_data='{"message":"oracle-user"}')()]
+		with mock.patch("verify.packs.desktop.worlds.time.sleep") as sleep:
+			self.assertEqual(_desk_json(opener, url, retry_transport=True), {"message": "oracle-user"})
+		sleep.assert_called_once_with(1)
+
 	def test_register_worlds_and_visual_law(self):
 		registry = Registry()
 		register(registry)

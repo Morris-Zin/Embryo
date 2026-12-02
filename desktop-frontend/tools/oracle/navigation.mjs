@@ -100,9 +100,11 @@ export async function nativeAction(slint, action) {
   const control = { back: 'Back', forward: 'Forward', breadcrumb: 'Back to list' }[action.op];
   if (control) return slint.click(requireElement(elements, control, labelIs(control)));
   if (action.op === 'sidebar' || action.op === 'link') {
-    return slint.click(requireElement(elements, action.title,
-      (element) => element.accessibleRole === 'Button' && element.accessibleLabel === action.title &&
-        (action.op !== 'sidebar' || (element.absolutePosition?.y ?? 0) >= 48)));
+    const target = await eventually(async () => (await slint.elements()).find((element) =>
+      element.accessibleRole === 'Button' && element.accessibleLabel === action.title &&
+      (element.absolutePosition?.y ?? 0) >= 48),
+    `native ${action.op} control ${action.title}`, 8000);
+    return slint.click(target);
   }
   if (action.op === 'row') {
     return slint.click(requireElement(elements, 'matching Sales Invoice row',

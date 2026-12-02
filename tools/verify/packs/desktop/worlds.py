@@ -271,7 +271,11 @@ def _desk_url(env: dict[str, str]) -> str:
 	return (env.get("KHITMEE_VERIFY_DESK_URL") or env.get("KHITMEE_ERP_URL") or _DEFAULT_DESK_URL).rstrip("/")
 
 
-def _desk_json(opener, request):
+class _DeskTransportError(RuntimeError):
+	pass
+
+
+def _desk_json(opener, request, *, retry_transport: bool = False):
 	for backoff in (1, 3, 8, 15, 0):
 		try:
 			with opener.open(request, timeout=20) as response:
@@ -285,7 +289,10 @@ def _desk_json(opener, request):
 			time.sleep(wait)
 			continue
 		except (OSError, http.client.HTTPException):
-			raise RuntimeError("web oracle authentication transport timed out or disconnected") from None
+			if retry_transport and backoff:
+				time.sleep(backoff)
+				continue
+			raise _DeskTransportError("web oracle authentication transport timed out or disconnected") from None
 		except ValueError:
 			raise RuntimeError("web oracle authentication did not return valid JSON") from None
 
@@ -312,10 +319,21 @@ def _login_storage(base_url: str, username: str, password: str) -> str:
 		f"{base_url}/api/method/login", data=body,
 		headers={"content-type": "application/x-www-form-urlencoded"},
 	)
-	_desk_json(opener, request)
+	for backoff in (3, 8, 0):
+		try:
+			_desk_json(opener, request)
+			break
+		except _DeskTransportError:
+			# If the response headers already established the session, verify it ahead
+			# of a second login. Otherwise nothing is available for Edge to reuse.
+			if any(cookie.name == "sid" and cookie.value not in {"", "Guest"} for cookie in jar):
+				break
+			if not backoff:
+				raise
+			time.sleep(backoff)
 	if not any(cookie.name == "sid" and cookie.value not in {"", "Guest"} for cookie in jar):
 		raise RuntimeError("web oracle login did not establish a sid cookie")
-	identity = _desk_json(opener, f"{base_url}/api/method/frappe.auth.get_logged_user")
+	identity = _desk_json(opener, f"{base_url}/api/method/frappe.auth.get_logged_user", retry_transport=True)
 	if not isinstance(identity, dict) or str(identity.get("message", "")).casefold() != username.casefold():
 		raise RuntimeError("web oracle did not authenticate the configured user")
 	cookies = [
@@ -330,7 +348,7 @@ def _login_storage(base_url: str, username: str, password: str) -> str:
 	return json.dumps({"cookies": cookies, "origins": []})
 
 
-def _oracle_env(*, include_session: bool = False) -> dict[str, str]:
+def _oracle_env(*, include_session: bool = False, auth_error_path: Path | None = None) -> dict[str, str]:
 	"""Read automation credentials without ever writing them to reports or stdout."""
 
 	env = os.environ.copy()
@@ -356,7 +374,12 @@ def _oracle_env(*, include_session: bool = False) -> dict[str, str]:
 		password = env.get("KHITMEE_ERP_PASS") or env.get("KHITMEE_ERP_PASSWORD") or env.get("ERPNEXT_PASSWORD") or env.get("ADMIN_PASSWORD") or ""
 		base_url = _desk_url(env)
 		if username and password:
-			env["KHITMEE_VERIFY_EDGE_STORAGE"] = _desk_storage(base_url, username, password)
+			try:
+				env["KHITMEE_VERIFY_EDGE_STORAGE"] = _desk_storage(base_url, username, password)
+			except RuntimeError as exc:
+				if auth_error_path:
+					auth_error_path.write_text(str(exc) + "\n", encoding="utf-8")
+				raise
 	return env
 
 
@@ -472,10 +495,11 @@ class LiveDesktopPairWorld:
 		]
 		if data_parity:
 			command.append("--data-parity")
+		env = _oracle_env(include_session=True, auth_error_path=output.with_suffix(".error.txt"))
 		completed = subprocess.run(
 			command,
 			cwd=REPO_ROOT,
-			env=_oracle_env(include_session=True),
+			env=env,
 			stdin=subprocess.DEVNULL,
 			capture_output=True,
 			text=True,
@@ -505,8 +529,9 @@ class LiveDesktopPairWorld:
 			action_file = output.with_suffix(".actions.json")
 			action_file.write_text(json.dumps(actions), encoding="utf-8")
 			command.extend(("--action-file", str(action_file)))
+		env = _oracle_env(include_session=True, auth_error_path=output.with_suffix(".error.txt"))
 		completed = subprocess.run(
-			command, cwd=REPO_ROOT, env=_oracle_env(include_session=True), stdin=subprocess.DEVNULL,
+			command, cwd=REPO_ROOT, env=env, stdin=subprocess.DEVNULL,
 			capture_output=True, text=True, timeout=seconds + 190 + (80 if mode == "perf" else 0), check=False,
 		)
 		if completed.returncode != 0:
