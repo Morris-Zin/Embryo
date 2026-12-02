@@ -61,7 +61,7 @@
 		return data.message !== undefined ? data.message : data;
 	}
 
-	function apiGet(method, args) {
+	function apiGet(method, args, signal) {
 		const params = new URLSearchParams();
 		Object.keys(args || {}).forEach(function (key) {
 			if (args[key] !== undefined && args[key] !== null) {
@@ -70,6 +70,7 @@
 		});
 		return requestJson("/api/method/" + method + "?" + params.toString(), {
 			method: "GET",
+			signal: signal,
 			credentials: "same-origin",
 			headers: { Accept: "application/json" },
 		});
@@ -127,7 +128,7 @@
 			searchAt: 0,
 			searchRequestId: 0,
 			searchCache: new Map(),
-			inflightSearches: new Map(),
+			inflightSearch: null,
 			clientVoucherId: null,
 			submitting: false,
 			pending: null,
@@ -338,30 +339,36 @@
 					return;
 				}
 			}
-			let requestId;
-			let requestPromise;
-			let flight = state.inflightSearches.get(searchKey);
-			if (flight && flight.requestId !== state.searchRequestId) flight = null;
-			if (flight) {
+			let flight = state.inflightSearch;
+			if (flight && flight.key === searchKey) {
 				if (!shouldRender) flight.render = false;
-				requestId = flight.requestId;
-				requestPromise = flight.promise;
 			} else {
-				requestId = ++state.searchRequestId;
-				requestPromise = apiGet("khitmee_ops.api.search.search_items", {
+				// A different lookup supersedes the previous one. Cancel the
+				// obsolete fetch to free browser request capacity.
+				const requestId = ++state.searchRequestId;
+				if (flight) flight.controller.abort();
+				const controller = new AbortController();
+				const promise = apiGet("khitmee_ops.api.search.search_items", {
 					q: term,
 					warehouse: searchWarehouse(),
 					price_list: priceList,
 					customer: customer || null,
 					limit: 10,
 					include_rates: config.showRates ? 1 : 0,
-				});
-				flight = { requestId: requestId, promise: requestPromise, render: shouldRender };
-				state.inflightSearches.set(searchKey, flight);
+				}, controller.signal);
+				flight = {
+					key: searchKey,
+					term: term,
+					requestId: requestId,
+					promise: promise,
+					render: shouldRender,
+					controller: controller,
+				};
+				state.inflightSearch = flight;
 			}
 			try {
-				const result = await requestPromise;
-				if (requestId !== state.searchRequestId || els.search.value.trim() !== term) return;
+				const result = await flight.promise;
+				if (flight.requestId !== state.searchRequestId || els.search.value.trim() !== term) return;
 				const now = Date.now();
 				state.searchKey = searchKey;
 				state.searchAt = now;
@@ -389,10 +396,9 @@
 				}
 				if (shouldRender && flight.render) renderResults();
 			} catch (error) {
-				setStatus(error.message, "error");
+				if (!flight.controller.signal.aborted) setStatus(error.message, "error");
 			} finally {
-				const current = state.inflightSearches.get(searchKey);
-				if (current && current.promise === requestPromise) state.inflightSearches.delete(searchKey);
+				if (state.inflightSearch === flight) state.inflightSearch = null;
 			}
 		}
 
@@ -722,6 +728,14 @@
 			if (item) addItem(item);
 		});
 		els.search.addEventListener("input", function () {
+			const flight = state.inflightSearch;
+			if (flight && flight.term !== els.search.value.trim()) {
+				// Cancel as soon as the text changes so connection-limited proxies
+				// can release the old request during the existing debounce.
+				state.searchRequestId += 1;
+				state.inflightSearch = null;
+				flight.controller.abort();
+			}
 			// Any typed change invalidates the currently displayed results immediately;
 			// a fresh debounced search repopulates them.
 			state.searchKey = "";
@@ -744,7 +758,11 @@
 				// Hardware scanners type and hit Enter faster than the debounce; cancel
 				// any pending search and resolve the current input, reusing only a bounded fresh scan cache entry.
 				searchDebouncer.cancel();
-				searchItems({ cache: true, render: false }).then(function () {
+				const term = els.search.value.trim();
+				const lookup = searchItems({ cache: true, render: false });
+				const requestId = state.searchRequestId;
+				lookup.then(function () {
+					if (requestId !== state.searchRequestId || els.search.value.trim() !== term) return;
 					const item = state.activeIndex >= 0 ? state.searchItems[state.activeIndex] : null;
 					if (item) addItem(item);
 				});

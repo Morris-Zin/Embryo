@@ -664,7 +664,11 @@ function createCounter({ stored = null, background = true, lookup, submit, print
 		KhitmeePrintBridge: { printReceipt: print || (async () => ({ transport: "companion" })) },
 	};
 	class Clock extends Date { static now() { return fixedMs; } }
-	vm.runInNewContext(source, { window, document, sessionStorage, fetch, URLSearchParams, Date: Clock }, { filename: sourcePath });
+	vm.runInNewContext(
+		source,
+		{ window, document, sessionStorage, fetch, URLSearchParams, AbortController, Date: Clock },
+		{ filename: sourcePath },
+	);
 	window.KhitmeeCounterCore.createCounter({
 		mode: "sales", showRates: true, submitEndpoint: endpoint,
 		searchWarehouse: () => "WH", validate: () => ({ warehouse: "WH", customer: "CUST", price_list: "PL" }),
