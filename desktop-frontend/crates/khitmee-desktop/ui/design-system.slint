@@ -140,15 +140,8 @@ export component PrintRadio inherits Rectangle {
         height: 14px;
         border-radius: 7px;
         border-width: 1px;
-        border-color: checked ? root.test-selected-color : Design.muted-light;
+        border-color: checked ? root.test-selected-color : Theme.control-border;
         background: root.test-background;
-        Rectangle {
-            x: 1px; y: -13px; width: 13px; height: 40px;
-            accessible-role: radio-button;
-            accessible-label: root.text;
-            accessible-value: root.value;
-            accessible-enabled: true;
-        }
         Rectangle {
             x: 3px;
             y: 3px;
@@ -169,7 +162,15 @@ export component PrintRadio inherits Rectangle {
         font-family: root.test-font-family;
         vertical-alignment: center;
     }
-    TouchArea { clicked => { root.clicked(); } }
+    ActionHitTarget {
+        width: parent.width; height: parent.height;
+        accessible-role: radio-button;
+        accessible-checkable: true;
+        accessible-checked: root.checked;
+        accessible-value: root.value;
+        label: root.text;
+        activated => { root.clicked(); }
+    }
 }
 
 export component PanelBox inherits Rectangle {
