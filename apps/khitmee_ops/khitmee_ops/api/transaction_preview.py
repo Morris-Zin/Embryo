@@ -24,11 +24,11 @@ MAPPED_ITEM_FIELDS = {
 
 
 @frappe.whitelist(methods=["POST"])
-def recalculate(document, item_idx: int, field: str):
+def recalculate(document, item_idx: int | None = None, field: str = ""):
 	data = frappe.parse_json(document)
 	if not isinstance(data, dict) or data.get("doctype") not in MAPPED_ITEM_FIELDS:
 		frappe.throw(_("Unsupported transaction type"))
-	if field not in ("qty", "rate"):
+	if field not in ("qty", "rate") and not (field == "items" and data["doctype"] == "Sales Invoice"):
 		frappe.throw(_("Unsupported item edit"))
 
 	doc = frappe.get_doc(data)
@@ -43,22 +43,41 @@ def recalculate(document, item_idx: int, field: str):
 		doc.check_if_latest()
 	if doc.docstatus != 0:
 		frappe.throw(_("Only draft transactions can be recalculated"))
-	item = doc.get_selected_item_row("items", item_idx)
-	if item is None:
-		frappe.throw(_("Item row not found"))
-
-	if field == "qty":
-		update_quantity(doc, item)
-		doc.calculate_taxes_and_totals()
+	if field == "items":
+		if doc.items:
+			doc.calculate_taxes_and_totals()
+		else:
+			clear_empty_invoice_totals(doc)
 	else:
-		update_manual_rate(item)
-		doc.calculate_stock_uom_rate(item)
-		calculate_manual_rate_totals(doc, item)
+		item = doc.get_selected_item_row("items", item_idx) if item_idx is not None else None
+		if item is None:
+			frappe.throw(_("Item row not found"))
+		if field == "qty":
+			update_quantity(doc, item)
+			doc.calculate_taxes_and_totals()
+		else:
+			update_manual_rate(item)
+			doc.calculate_stock_uom_rate(item)
+			calculate_manual_rate_totals(doc, item)
 	if hasattr(doc, "set_gross_profit"):
 		doc.set_gross_profit()
 
 	doc.apply_fieldlevel_read_permissions()
 	return doc.as_dict()
+
+
+def clear_empty_invoice_totals(doc):
+	# ERPNext's calculator returns early for an empty items table. Clear the
+	# previous preview's amounts while retaining the inputs for the next item.
+	for field in (
+		"total_qty", "total_net_weight", "total", "base_total", "net_total", "base_net_total",
+		"total_taxes_and_charges", "base_total_taxes_and_charges", "grand_total", "base_grand_total",
+		"rounded_total", "base_rounded_total", "rounding_adjustment", "base_rounding_adjustment",
+		"outstanding_amount",
+	):
+		doc.set(field, 0)
+	for field in ("in_words", "base_in_words", "other_charges_calculation"):
+		doc.set(field, "")
 
 
 def calculate_manual_rate_totals(doc, item):
