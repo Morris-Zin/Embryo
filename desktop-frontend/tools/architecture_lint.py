@@ -253,11 +253,27 @@ def lint_registry() -> list[str]:
     return errors
 
 
+def lint_counter_invoice_totals() -> list[str]:
+    counter = ROOT / "crates/khitmee-desktop/src/frappe_core/counter.rs"
+    assignment = re.compile(r'\[\s*"(grand_total|rounded_total|outstanding_amount)"\s*\]\s*=(?!=)')
+    # Counter edits apply the complete ERPNext preview. Keep the fixture and
+    # regression-test documents free to declare the values they simulate.
+    text = counter.read_text(encoding="utf-8")
+    production = re.sub(r"#\[cfg\(test\)\]\nmod \w+ \{.*?^\}", "", text, flags=re.S | re.M)
+    return [
+        f"{counter}: apply {field} from the ERPNext invoice preview document"
+        for field in assignment.findall(production)
+    ]
+
+
 def main() -> int:
     warnings = lint_design_system_literal_warnings()
     for warning in warnings:
         print(f"architecture-lint warning: {warning}", file=sys.stderr)
-    errors = lint_dependencies() + lint_design_token_centralization() + lint_frappe_generic_architecture() + lint_registry()
+    errors = (
+        lint_dependencies() + lint_design_token_centralization()
+        + lint_frappe_generic_architecture() + lint_registry() + lint_counter_invoice_totals()
+    )
     if errors:
         for error in errors:
             print(f"architecture-lint: {error}", file=sys.stderr)

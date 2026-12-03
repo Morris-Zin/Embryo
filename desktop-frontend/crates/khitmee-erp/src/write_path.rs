@@ -676,6 +676,13 @@ impl ErpClient {
         )
     }
 
+    pub fn preview_transaction_items(&self, doc: &Value) -> WriteResult<Value> {
+        self.post_method(
+            "khitmee_ops.api.transaction_preview.recalculate",
+            &json!({"document": doc, "field": "items"}),
+        )
+    }
+
     pub fn delete_document(&self, doctype: &str, name: &str) -> WriteResult<Value> {
         self.post_method(
             "frappe.client.delete",
