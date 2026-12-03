@@ -1,0 +1,6 @@
+{
+  "case_id": "desktop-user-settings-columns-not-written",
+  "law_ids": ["desktop.user_settings_shared"],
+  "world": "desktop.fake.settings_columns_not_written",
+  "description": "The native column edit is visible in both clients, but shared storage retains the pre-edit columns."
+}
