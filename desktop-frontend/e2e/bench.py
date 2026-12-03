@@ -132,6 +132,18 @@ class Bench:
     def get(self, doctype, name):
         return self.request("GET", self.resource(doctype, name))["data"]
 
+    def view_settings(self, doctype):
+        result = self.request("GET", "/api/method/frappe.model.utils.user_settings.get",
+                              query={"doctype": doctype}).get("message", {})
+        return json.loads(result) if isinstance(result, str) else result
+
+    def restore_view_settings(self, doctype, snapshot, keys):
+        current = self.view_settings(doctype)
+        changed = {key: snapshot.get(key) for key in keys if current.get(key) != snapshot.get(key)}
+        if changed:
+            self.request("POST", "/api/method/frappe.model.utils.user_settings.save",
+                         data={"doctype": doctype, "user_settings": json.dumps(changed)})
+
     def rows(self, doctype, filters, fields=("name",), limit=100):
         return self.request("GET", self.resource(doctype), query={
             "filters": json.dumps(filters),

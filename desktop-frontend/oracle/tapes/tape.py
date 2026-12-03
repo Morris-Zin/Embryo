@@ -202,6 +202,7 @@ def read_request(key):
                     "frappe.client.get_single_value",
                     "frappe.desk.doctype.dashboard_chart_source.dashboard_chart_source.get_config",
                     "frappe.desk.page.setup_wizard.setup_wizard.load_languages",
+                    "frappe.desk.page.setup_wizard.setup_wizard.load_user_details",
                     "frappe.desk.query_report.run",
                     "frappe.desk.doctype.tag.tag.get_tags_list_for_awesomebar",
                     "frappe.desk.desk_page.getpage",
@@ -210,6 +211,8 @@ def read_request(key):
                     "erpnext.stock.doctype.inventory_dimension.inventory_dimension.get_inventory_dimensions",
                     "erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions",
                     "erpnext.accounts.utils.get_children",
+                    "erpnext.accounts.utils.get_company_default",
+                    "erpnext.manufacturing.doctype.manufacturing_settings.manufacturing_settings.is_material_consumption_enabled",
                 })
     return key["method"] in {"GET", "HEAD"}
 

@@ -1853,6 +1853,18 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    app.on_frappe_clear_filters({
+        let app = app.as_weak();
+        let state = state.clone();
+        move || frappe_core::list::clear_list_filters(&app.unwrap(), &mut state.borrow_mut())
+    });
+
+    app.on_frappe_change_sort({
+        let app = app.as_weak();
+        let state = state.clone();
+        move |field| frappe_core::list::change_list_sort(&app.unwrap(), &mut state.borrow_mut(), field.as_str())
+    });
+
     app.on_frappe_sort_column({
         let app = app.as_weak();
         let state = state.clone();
@@ -2006,6 +2018,23 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut state = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             navigate_frappe_browser(&app, &mut state, &mut desk_ref);
+        }
+    });
+
+    app.on_frappe_tree_search_edited({
+        let app = app.as_weak();
+        let state = state.clone();
+        move || frappe_core::tree::edit_frappe_tree_search(&app.unwrap(), &mut state.borrow_mut())
+    });
+
+    app.on_frappe_tree_include_disabled_changed({
+        let app = app.as_weak();
+        let state = state.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            frappe_core::tree::reset_frappe_tree_search(&app, &mut state);
+            refresh_frappe_list(&app, &mut state);
         }
     });
 
@@ -2276,6 +2305,29 @@ mod frappe_architecture_tests {
     fn read_only_depends_on_marks_saved_document_fields_read_only() {
         let field = json!({"read_only_depends_on":"eval:!doc.__islocal"});
         assert!(frappe_depends_visible(field.get("read_only_depends_on").unwrap(), &json!({})));
+    }
+
+    #[test]
+    fn form_dependencies_distinguish_drafts_from_saved_documents() {
+        let depends = json!({"depends_on": "eval:!doc.__islocal && !doc.is_fixed_asset"});
+        assert!(frappe_depends_visible(&depends, &json!({"docstatus": 0})));
+        assert!(!frappe_depends_visible(&depends, &json!({"__islocal": 1, "docstatus": 0})));
+        assert!(!frappe_depends_visible(&depends, &json!({"is_fixed_asset": 1, "docstatus": 0})));
+    }
+
+    #[test]
+    fn form_visibility_respects_an_early_return_in_the_draft_branch() {
+        let metadata = json!({"__js": r#"frappe.ui.form.on("Example", {
+            refresh(frm) {
+                if (frm.is_new()) {
+                    frm.toggle_display("flag", false);
+                    return;
+                }
+                frm.toggle_display("flag", true);
+            }
+        });"#});
+        assert!(!frappe_form_js_hidden_fields(&metadata, None, &json!({}), None).contains("flag"));
+        assert!(frappe_form_js_hidden_fields(&metadata, None, &json!({"__islocal": 1}), None).contains("flag"));
     }
 
     #[test]

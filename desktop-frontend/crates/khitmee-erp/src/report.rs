@@ -327,7 +327,9 @@ impl ErpClient {
             "filters": request.filters,
             "start": request.start,
             "page_length": request.page_length.max(1),
-            "view": "Report"
+            "view": "Report",
+            "with_comment_count": 1,
+            "with_link_titles": 1,
         });
         // Frappe v16 `reportview.get` rejects `add_totals_row` (only export honours it), so the
         // server never appends a totals row; don't treat the last data row as one.

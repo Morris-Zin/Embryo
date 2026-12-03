@@ -49,6 +49,8 @@ pub(crate) struct DeskLoads {
     pub(super) form_loaded: Option<(String, String, std::time::Instant)>,
     pub(super) report_columns: std::collections::VecDeque<(Route, Vec<crate::frappe_report::GridColumnDto>)>,
     pub(super) form: RouteGeneration,
+    pub(super) tree_search: RouteGeneration,
+    pub(super) tree_search_requested: bool,
     pub(super) write_revision: u64,
     pub(super) form_feedback: Option<String>,
     pub(super) form_rendered_tab: Option<usize>,
@@ -56,6 +58,7 @@ pub(crate) struct DeskLoads {
     pub(super) hide_empty_read_only_fields: Option<bool>,
     pub(super) form_extras: Option<super::form::FormExtras>,
     report: RouteGeneration,
+    report_filter_search: RouteGeneration,
     view: RouteGeneration,
 }
 
@@ -73,6 +76,7 @@ impl DeskLoads {
         self.list.bump();
         self.form.bump();
         self.report.bump();
+        self.report_filter_search.bump();
         self.view.bump();
     }
 }
@@ -629,6 +633,7 @@ fn restore_route_context(
             }
         }
         Route::List { .. } | Route::Tree { .. } => {
+            super::tree::reset_frappe_tree_search(app, state);
             refresh_frappe_list(app, state);
         }
         Route::ListReport { doctype } => {
@@ -721,7 +726,9 @@ fn open_report_async(
             report.configure_report_builder(request);
             if let Ok((metadata, _)) = super::route_cache::load_metadata(&client, &name, metadata) {
                 if let Some(meta) = frappe_root_meta(&metadata, &name) {
-                    report.set_builder_columns(report_builder_fields(&meta), meta);
+                    let settings = client.get_user_settings(&name).ok().map(serde_json::Value::Object)
+                        .or_else(|| super::tree::frappe_user_settings(&metadata));
+                    report.set_builder_columns(report_builder_fields(&meta), meta, settings.as_ref().and_then(|settings| settings.get("Report")));
                 }
             }
             let _ = report.run_active_report(&client, false);
@@ -754,8 +761,18 @@ fn open_report_async(
 }
 
 fn run_report_async(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, ignore_prepared: bool) {
+    let report = desk.report.for_run();
+    run_report_page_async(app, state, desk, report, ignore_prepared);
+}
+
+fn run_report_page_async(
+    app: &AppWindow,
+    state: &PilotState,
+    desk: &mut FullDeskControllers,
+    mut report: crate::frappe_report::ReportController,
+    ignore_prepared: bool,
+) {
     let Some(client) = state.erp_client.clone() else { return };
-    let mut report = desk.report.for_run();
     desk.report.state_mut().is_loading = true;
     app.set_report_is_loading(true);
     spawn_desk_load(app, &state.desk_loads.report, move || {
@@ -2109,6 +2126,9 @@ fn apply_report_filters(app: &AppWindow, filters: Vec<crate::frappe_report::Filt
                 checked: f.checked,
                 mandatory: f.mandatory,
                 options_text: f.options_text.into(),
+                options: slint_model(f.options.into_iter().map(slint::SharedString::from).collect()),
+                selected_index: f.selected_index,
+                link_picker: f.link_picker,
             })
             .collect(),
     ));
@@ -2156,6 +2176,10 @@ pub fn sync_report_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_report_skip_total_row(view.skip_total_row);
     app.set_report_sort_column_index(view.sort_column_index);
     app.set_report_sort_ascending(view.sort_ascending);
+    let page = desk.report.builder_page();
+    app.set_report_builder_page_size(page.map_or(20, |(size, ..)| size as i32));
+    app.set_report_builder_ascending(page.is_some_and(|(_, ascending, _)| ascending));
+    app.set_report_builder_has_more(page.is_some_and(|(_, _, more)| more));
     apply_report_filters(app, view.filters);
     app.set_report_summary_cards(slint_model(
         view.summary_cards
@@ -3337,6 +3361,7 @@ pub fn bind_full_desk_callbacks(
     });
     app.on_report_clear_filters_clicked({
         let app = app.as_weak();
+        let state = state.clone();
         let desk = desk.clone();
         move || {
             let app = app.unwrap();
@@ -3345,16 +3370,42 @@ pub fn bind_full_desk_callbacks(
             apply_report_filters(&app, desk_ref.report.project_filters());
             app.set_report_error_message("".into());
             app.set_report_status_message(desk_ref.report.state().status_message.as_deref().unwrap_or_default().into());
+            if desk_ref.report.builder_page().is_some() {
+                run_report_async(&app, &state.borrow(), &mut desk_ref, false);
+            }
+        }
+    });
+    app.on_report_builder_page_changed({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |size| {
+            let app = app.unwrap();
+            let mut desk = desk.borrow_mut();
+            if desk.report.prepare_builder_page(size.max(0) as usize) {
+                if let Some((_, ascending, _)) = desk.report.builder_page() {
+                    app.set_report_builder_ascending(ascending);
+                }
+                run_report_async(&app, &state.borrow(), &mut desk, false);
+            }
+        }
+    });
+    app.on_report_builder_load_more({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let mut desk = desk.borrow_mut();
+            if let Some(next) = desk.report.for_builder_next_page() {
+                run_report_page_async(&app.unwrap(), &state.borrow(), &mut desk, next, false);
+            }
         }
     });
     app.on_report_filter_edited({
-        let app = app.as_weak();
         let desk = desk.clone();
         move |key, val| {
-            let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
             desk_ref.report.set_filter_value(key.as_str(), val.to_string());
-            apply_report_filters(&app, desk_ref.report.project_filters());
         }
     });
     app.on_report_filter_accepted({
@@ -3371,22 +3422,54 @@ pub fn bind_full_desk_callbacks(
     });
     app.on_report_filter_toggled({
         let app = app.as_weak();
+        let state = state.clone();
         let desk = desk.clone();
         move |key, checked| {
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
             desk_ref.report.toggle_filter_check(key.as_str(), checked);
             apply_report_filters(&app, desk_ref.report.project_filters());
+            if desk_ref.report.builder_page().is_some() {
+                run_report_async(&app, &state.borrow(), &mut desk_ref, false);
+            }
         }
     });
     app.on_report_filter_select_clicked({
         let app = app.as_weak();
+        let state = state.clone();
         let desk = desk.clone();
         move |key| {
             let app = app.unwrap();
-            let mut desk_ref = desk.borrow_mut();
-            let _ = desk_ref.report.cycle_select_filter(key.as_str());
-            apply_report_filters(&app, desk_ref.report.project_filters());
+            let state = state.borrow();
+            let desk = desk.borrow();
+            app.set_report_filter_choice_key(key.clone());
+            app.set_report_filter_choices(slint_model(Vec::new()));
+            let Some((target, query)) = desk.report.filter_link_search(key.as_str()) else { return };
+            let Some(client) = state.erp_client.clone() else { return };
+            let reference = desk.report.state().ref_doctype.clone();
+            spawn_desk_background(
+                &app, &state.desk_loads.report_filter_search,
+                move || client.search_link(&target, &query, Some(&reference), None, 20).unwrap_or_default(),
+                move |app, _, _, options| {
+                    if app.get_report_filter_choice_key() == key {
+                        app.set_report_filter_choices(slint_model(options.into_iter().map(|option| option.value.into()).collect()));
+                    }
+                },
+            );
+        }
+    });
+    app.on_report_filter_link_chosen({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |key, value| {
+            let app = app.unwrap();
+            let mut desk = desk.borrow_mut();
+            desk.report.choose_filter_link(key.as_str(), value.as_str());
+            apply_report_filters(&app, desk.report.project_filters());
+            if desk.report.builder_page().is_some() {
+                run_report_async(&app, &state.borrow(), &mut desk, false);
+            }
         }
     });
     app.on_report_sort_column({
