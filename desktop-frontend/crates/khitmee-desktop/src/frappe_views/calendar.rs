@@ -7,12 +7,25 @@
 //! marks a range that contains today.
 
 use crate::frappe_views::tidy_error;
-use chrono::{Datelike, Duration, NaiveDate, Weekday};
+use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone, Weekday};
 use khitmee_erp::views::{parse_calendar_script, retry_when_busy, CalendarConfig, CalendarEvent};
 use khitmee_erp::ErpClient;
 use serde_json::Value;
 
 const CURRENT_MARK: &str = "current";
+
+pub fn tape_clock() -> Option<(NaiveDate, Duration)> {
+    if !std::env::var("SLINT_BACKEND").ok()?.starts_with("headless-")
+        || std::env::var_os("SLINT_MCP_PORT").is_none()
+    {
+        return None;
+    }
+    let value = std::env::var("KHITMEE_TAPE_CALENDAR_CLOCK").ok()?;
+    let (date, seconds) = value.split_once(',')?;
+    let date = NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
+    let offset = Duration::try_seconds(seconds.parse().ok()?)?;
+    Some((date, offset))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CalendarMode {
@@ -68,6 +81,10 @@ pub struct CalendarViewState {
     /// Calendar mapping of `config_doctype`.
     pub config: CalendarConfig,
     config_doctype: String,
+    pub system_zone: Option<chrono_tz::Tz>,
+    pub sort_field: String,
+    pub sort_descending: bool,
+    pub filters: Vec<Value>,
     pub events: Vec<CalendarEvent>,
     pub cells: Vec<CalendarCellViewModel>,
     pub period_label: String,
@@ -78,27 +95,24 @@ pub struct CalendarViewState {
 /// The DocType's calendar script, else the web's default `start`/`end` mapping
 /// (which the server rejects for DocTypes without such fields, as on the web).
 pub fn calendar_config(metadata: &Value, doctype: &str) -> CalendarConfig {
-    let document = metadata
+    let document = calendar_metadata(metadata, doctype);
+    parse_calendar_script(document["__calendar_js"].as_str().unwrap_or_default(), doctype)
+        .unwrap_or_else(|| {
+            let mut config = CalendarConfig::default();
+            config.field_map.title = document["title_field"].as_str().unwrap_or_default().to_owned();
+            config
+        })
+}
+
+fn calendar_metadata<'a>(metadata: &'a Value, doctype: &str) -> &'a Value {
+    metadata
         .get("docs")
         .and_then(Value::as_array)
         .and_then(|docs| {
             docs.iter()
                 .find(|doc| doc.get("name").and_then(Value::as_str) == Some(doctype))
-        });
-    let text = |key: &str| {
-        document
-            .and_then(|doc| doc.get(key))
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-    };
-    parse_calendar_script(text("__calendar_js"), doctype).unwrap_or_else(|| {
-        let mut config = CalendarConfig::default();
-        let title = text("title_field");
-        if !title.is_empty() {
-            config.field_map.title = title.to_owned();
-        }
-        config
-    })
+        })
+        .unwrap_or(&Value::Null)
 }
 
 impl CalendarViewState {
@@ -110,6 +124,10 @@ impl CalendarViewState {
             mode: CalendarMode::Month,
             config: CalendarConfig::default(),
             config_doctype: String::new(),
+            system_zone: None,
+            sort_field: String::new(),
+            sort_descending: true,
+            filters: Vec::new(),
             events: Vec::new(),
             cells: Vec::new(),
             period_label: String::new(),
@@ -181,16 +199,35 @@ impl CalendarViewState {
         // The web shows the server's sentence alone.
         let failed = |err: String| tidy_error(&err);
         if self.config_doctype != self.doctype {
-            let metadata = retry_when_busy(|| client.doctype_metadata(&self.doctype))
+            let metadata = retry_when_busy(|| client.doctype_metadata_with_parent(&self.doctype))
                 .map_err(|err| failed(err.to_string()))?;
             self.config = calendar_config(&metadata, &self.doctype);
+            let document = calendar_metadata(&metadata, &self.doctype);
+            self.sort_field = document["sort_field"].as_str()
+                .filter(|field| !field.is_empty()).unwrap_or("creation").to_owned();
+            self.sort_descending = !document["sort_order"].as_str()
+                .is_some_and(|order| order.eq_ignore_ascii_case("asc"));
             self.config_doctype = self.doctype.clone();
         }
         let (start, end) = self.visible_range();
-        let stamp = |date: NaiveDate| format!("{} 00:00:00", date.format("%Y-%m-%d"));
+        let tape_offset = tape_clock().map(|(_, offset)| offset);
+        let stamp = |date: NaiveDate| {
+            let midnight = date.and_time(chrono::NaiveTime::MIN);
+            if let Some(offset) = tape_offset {
+                return (midnight + offset).format("%Y-%m-%d %H:%M:%S").to_string();
+            }
+            let local = Local.from_local_datetime(&midnight).earliest();
+            let server_time = self.system_zone.zip(local)
+                .map_or(midnight, |(zone, time)| time.with_timezone(&zone).naive_local());
+            server_time.format("%Y-%m-%d %H:%M:%S").to_string()
+        };
         let (from, to) = (stamp(start), stamp(end + Duration::days(1)));
-        retry_when_busy(|| client.get_calendar_events(&self.doctype, &from, &to, &self.config))
-            .map_err(|err| failed(err.to_string()))
+        let order = if self.sort_descending { "desc" } else { "asc" };
+        let order_by = format!("`tab{}`.`{}` {order}", self.doctype, self.sort_field);
+        let filters = Value::Array(self.filters.clone());
+        retry_when_busy(|| {
+            client.get_calendar_events(&self.doctype, &from, &to, &self.config, &filters, &order_by)
+        }).map_err(|err| failed(err.to_string()))
     }
 
     fn label(&self) -> String {

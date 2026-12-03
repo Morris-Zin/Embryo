@@ -887,6 +887,7 @@ fn main() -> Result<(), slint::PlatformError> {
         frappe_filter_signature: String::new(),
         frappe_list_preferences_doctype: String::new(),
         frappe_list_saved_filters: None,
+        frappe_list_layout_columns: None,
         frappe_list_route_filters: None,
         frappe_sort_field: String::new(),
         frappe_sort_ascending: false,
@@ -1847,7 +1848,7 @@ fn main() -> Result<(), slint::PlatformError> {
             state.frappe_filters.insert(key.to_string(), text.to_string());
             state.frappe_limit = state.frappe_page_size;
             app.set_frappe_list_scroll_y(0.0);
-            frappe_core::list::save_list_preferences(&app, &mut state, true);
+            frappe_core::list::save_list_preferences(&app, &mut state, frappe_core::list::ListPreferenceChange::Filters);
             refresh_frappe_list(&app, &mut state);
         }
     });
@@ -1855,34 +1856,13 @@ fn main() -> Result<(), slint::PlatformError> {
     app.on_frappe_clear_filters({
         let app = app.as_weak();
         let state = state.clone();
-        move || {
-            let app = app.unwrap();
-            let mut state = state.borrow_mut();
-            state.frappe_filter.clear();
-            state.frappe_filters.clear();
-            if let Some(filters) = &mut state.frappe_list_route_filters {
-                filters.clear();
-            } else {
-                state.frappe_list_saved_filters = Some(Vec::new());
-            }
-            state.frappe_limit = state.frappe_page_size;
-            app.set_frappe_list_scroll_y(0.0);
-            frappe_core::list::save_list_preferences(&app, &mut state, true);
-            refresh_frappe_list(&app, &mut state);
-        }
+        move || frappe_core::list::clear_list_filters(&app.unwrap(), &mut state.borrow_mut())
     });
 
-    app.on_frappe_reverse_sort({
+    app.on_frappe_change_sort({
         let app = app.as_weak();
         let state = state.clone();
-        move || {
-            let app = app.unwrap();
-            let mut state = state.borrow_mut();
-            state.frappe_sort_ascending = !state.frappe_sort_ascending;
-            frappe_core::list::save_list_preferences(&app, &mut state, false);
-            app.set_frappe_list_scroll_y(0.0);
-            refresh_frappe_list(&app, &mut state);
-        }
+        move |field| frappe_core::list::change_list_sort(&app.unwrap(), &mut state.borrow_mut(), field.as_str())
     });
 
     app.on_frappe_sort_column({
@@ -1903,7 +1883,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 state.frappe_sort_field = fieldname;
                 state.frappe_sort_ascending = true;
             }
-            frappe_core::list::save_list_preferences(&app, &mut state, false);
+            frappe_core::list::save_list_preferences(&app, &mut state, frappe_core::list::ListPreferenceChange::Sort);
             app.set_frappe_list_scroll_y(0.0);
             refresh_frappe_list(&app, &mut state);
         }
@@ -2024,7 +2004,6 @@ fn main() -> Result<(), slint::PlatformError> {
             let size = size.max(20) as usize;
             state.frappe_page_size = size;
             state.frappe_limit = size;
-            frappe_core::list::save_list_preferences(&app, &mut state, false);
             app.set_frappe_list_scroll_y(0.0);
             refresh_frappe_list(&app, &mut state);
         }
@@ -2039,6 +2018,23 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut state = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             navigate_frappe_browser(&app, &mut state, &mut desk_ref);
+        }
+    });
+
+    app.on_frappe_tree_search_edited({
+        let app = app.as_weak();
+        let state = state.clone();
+        move || frappe_core::tree::edit_frappe_tree_search(&app.unwrap(), &mut state.borrow_mut())
+    });
+
+    app.on_frappe_tree_include_disabled_changed({
+        let app = app.as_weak();
+        let state = state.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            frappe_core::tree::reset_frappe_tree_search(&app, &mut state);
+            refresh_frappe_list(&app, &mut state);
         }
     });
 
@@ -2312,6 +2308,29 @@ mod frappe_architecture_tests {
     }
 
     #[test]
+    fn form_dependencies_distinguish_drafts_from_saved_documents() {
+        let depends = json!({"depends_on": "eval:!doc.__islocal && !doc.is_fixed_asset"});
+        assert!(frappe_depends_visible(&depends, &json!({"docstatus": 0})));
+        assert!(!frappe_depends_visible(&depends, &json!({"__islocal": 1, "docstatus": 0})));
+        assert!(!frappe_depends_visible(&depends, &json!({"is_fixed_asset": 1, "docstatus": 0})));
+    }
+
+    #[test]
+    fn form_visibility_respects_an_early_return_in_the_draft_branch() {
+        let metadata = json!({"__js": r#"frappe.ui.form.on("Example", {
+            refresh(frm) {
+                if (frm.is_new()) {
+                    frm.toggle_display("flag", false);
+                    return;
+                }
+                frm.toggle_display("flag", true);
+            }
+        });"#});
+        assert!(!frappe_form_js_hidden_fields(&metadata, None, &json!({}), None).contains("flag"));
+        assert!(frappe_form_js_hidden_fields(&metadata, None, &json!({"__islocal": 1}), None).contains("flag"));
+    }
+
+    #[test]
     fn bounded_form_js_interprets_toggle_enable_arrays() {
         let meta = json!({"__js":"frappe.ui.form.on('Example',{refresh(frm){frm.toggle_enable([\"is_group\",\"company\"], doc.__islocal);}});"});
         let read_only = frappe_form_js_read_only_fields(&meta, None, &json!({}));
@@ -2378,6 +2397,14 @@ mod frappe_condition_tests {
         assert!(frappe_eval_condition_expression("doc.report_type !== 'Report Builder'", &doc));
         assert!(frappe_eval_condition_expression("doc.frequency === 'Monthly' && !doc.repeat_on_last_day", &doc));
         assert!(!frappe_eval_condition_expression("doc.frequency === 'Weekly'", &doc));
+    }
+
+    #[test]
+    fn child_table_predicate_requires_every_row_to_match() {
+        let expression = "doc.items.every((item) => !item.dn_detail)";
+        assert!(frappe_eval_condition_expression(expression, &serde_json::json!({"items": []})));
+        assert!(frappe_eval_condition_expression(expression, &serde_json::json!({"items": [{}, {"dn_detail": ""}]})));
+        assert!(!frappe_eval_condition_expression(expression, &serde_json::json!({"items": [{}, {"dn_detail": "DN-ROW"}]})));
     }
 }
 

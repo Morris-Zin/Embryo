@@ -127,18 +127,20 @@ component FormFieldControl inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
-    if field.fieldtype == "Check": Checkbox {
+    if field.fieldtype == "Check": field-check := Checkbox {
         x: 0px; y: 2px; width: parent.width;
         text: field.label + (field.required ? " *" : "");
         accessible-name: field.label;
+        accessible-description: field.key;
         checked: field.checked;
         enabled: !field.read-only && !root.busy;
         toggled(value) => { root.field-edited(field.key, value ? "1" : "0"); }
     }
-    if field.fieldtype != "Check" && root.multiline: FormTextArea {
+    if field.fieldtype != "Check" && root.multiline: field-multiline := FormTextArea {
         x: 0px; y: 24px; width: parent.width; height: field.height;
         text: field.value;
         accessible-name: field.label;
+        accessible-description: field.key;
         read-only: field.read-only || root.busy;
         monospace: field.fieldtype == "Code" || field.fieldtype == "JSON";
         left-padding: field.code-gutter != "" ? 40px : Theme.spacing-3;
@@ -156,19 +158,21 @@ component FormFieldControl inherits Rectangle {
             horizontal-alignment: right; vertical-alignment: top; wrap: no-wrap;
         }
     }
-    if field.fieldtype == "Select" && !field.read-only: ComboBox {
+    if field.fieldtype == "Select" && !field.read-only: field-select := ComboBox {
         x: 0px; y: 24px; width: root.control-width; height: Theme.control-height-sm;
         model: field.select-options;
         current-index: field.select-index;
         current-value: field.value;
         accessible-label: field.label;
+        accessible-description: field.key;
         enabled: !root.busy;
         selected(value) => { root.field-edited(field.key, value); }
     }
-    if field.fieldtype != "Select" && field.fieldtype != "Check" && !root.multiline && field.fieldtype != "HTML" && field.fieldtype != "Heading" && field.fieldtype != "Button" && !field.read-only: FormLineInput {
+    if field.fieldtype != "Select" && field.fieldtype != "Check" && !root.multiline && field.fieldtype != "HTML" && field.fieldtype != "Heading" && field.fieldtype != "Button" && !field.read-only: field-input := FormLineInput {
         x: 0px; y: 24px; width: root.control-width - (root.has-link ? 28px : 0px); height: Theme.control-height-sm;
         text: field.value;
         accessible-name: field.label;
+        accessible-description: field.key;
         numeric: root.numeric;
         dropdown: root.choice;
         read-only: root.busy;
@@ -186,10 +190,10 @@ component FormFieldControl inherits Rectangle {
             if field.link-doctype != "" { root.link-search(field.key, field.label, field.link-doctype, value); }
         }
     }
-    if field.fieldtype != "Check" && field.fieldtype != "HTML" && field.fieldtype != "Heading" && field.read-only: DeskReadOnlyPaint {
+    if field.fieldtype != "Check" && field.fieldtype != "HTML" && field.fieldtype != "Heading" && !root.multiline && field.read-only: DeskReadOnlyPaint {
         x: 0px; y: 24px; width: root.control-width; height: field.height;
         dark: Theme.dark;
-        Text {
+        field-readonly := Text {
             x: Theme.spacing-2; y: Theme.spacing-1; width: parent.width - Theme.spacing-4; height: parent.height - Theme.spacing-2;
             text: field.value;
             accessible-role: text;
@@ -294,7 +298,7 @@ component FormHeaderAction inherits FocusScope {
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
     key-pressed(event) => {
-        if event.text == Key.Return || event.text == " " {
+        if root.enabled && (event.text == Key.Return || event.text == " ") {
             root.clicked();
             accept
         } else {
@@ -395,6 +399,7 @@ export component FrappeFormView inherits Rectangle {
     in property <string> primary-action-text: "Save";
     in property <bool> show-primary-action: true;
     in property <bool> show-sidebar: true;
+    in property <bool> compact-head: false;
     in property <length> shell-sidebar-width: 0px;
     property <bool> actions-open: false;
     property <bool> tag-editor-open: false;
@@ -471,10 +476,11 @@ export component FrappeFormView inherits Rectangle {
             HorizontalLayout {
                 spacing: Theme.spacing-1;
                 horizontal-stretch: 1;
-                FormHeaderAction {
+                doctype-breadcrumb := FormHeaderAction {
                     label: root.doctype-title;
                     breadcrumb: true;
                     accessible-name: "Back to list";
+                    accessible-value: root.doctype-title;
                     clicked => { root.back-to-list(); }
                 }
                 Text {
@@ -585,7 +591,8 @@ export component FrappeFormView inherits Rectangle {
         height: root.height - root.header-height - root.banner-height - root.tabs-height;
         content-width: root.main-width; content-height: root.form-content-height + 48px;
         Rectangle {
-            x: root.layout-x; y: Theme.spacing-4; width: root.layout-width; height: root.form-content-height; background: transparent;
+            x: root.layout-x; y: root.compact-head ? Theme.spacing-1 : Theme.spacing-4;
+            width: root.layout-width; height: root.form-content-height; background: transparent;
             if root.fields.length == 0 && root.child-tables.length == 0: EmptyState {
                 x: parent.width / 2 - 160px; y: 120px; width: 320px;
                 title: root.document-title == "" ? "Pick a document" : root.document-title;
@@ -685,6 +692,9 @@ export component FrappeFormView inherits Rectangle {
             }
             for table in root.child-tables: Rectangle {
                 x: table.x; y: table.y - root.content-top; width: table.width; height: table.height;
+                accessible-role: AccessibleRole.table;
+                accessible-label: table.label;
+                accessible-description: table.key;
                 if table.title != "": Text {
                     x: 0px; y: -26px - table.desc-height; width: parent.width; height: 20px; text: table.title;
                     color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-13; font-weight: Theme.font-weight-semibold;

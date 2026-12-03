@@ -40,7 +40,7 @@ def idle_request_kind(method, path, body):
 
 
 @contextmanager
-def observe_erp_requests(base_url, *, report_filters=None, time_documents=False, fixed_invoice_page=False, invoice_name=None):
+def observe_erp_requests(base_url, *, report_filters=None, time_documents=False, fixed_invoice_page=False, invoice_name=None, list_trace=None):
 	upstream = urlsplit(base_url)
 	if upstream.scheme != "http" or upstream.hostname not in {"127.0.0.1", "localhost"} or upstream.path:
 		raise ValueError("native idle observer requires a local HTTP Desk endpoint")
@@ -97,6 +97,12 @@ def observe_erp_requests(base_url, *, report_filters=None, time_documents=False,
 				result = connection.getresponse()
 				upstream_ms = (time.perf_counter() - upstream_started) * 1000
 				data = result.read()
+				if list_trace and path == INVOICE_LIST and self.command == "POST" and result.status == 200:
+					request = json.loads(body or b"{}")
+					if request.get("doctype") == "Sales Invoice":
+						settings = {key: request[key] for key in ("order_by", "filters", "page_length") if key in request}
+						with lock, list_trace.open("a", encoding="utf-8") as trace:
+							trace.write(json.dumps(settings) + "\n")
 				if fixed_list_request and result.status == 200:
 					payload = json.loads(data)
 					if not payload.get("exc") and payload.get("message", {}).get("values"):

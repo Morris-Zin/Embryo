@@ -707,11 +707,25 @@ impl ErpClient {
     }
 
     pub fn workspace_desktop_page(&self, page_name: &str) -> ErpResult<WorkspacePage> {
-        let page_arg = json!({
-            "name": page_name,
-            "title": page_name,
+        self.workspace_desktop_page_with_visibility(page_name, None).or_else(|error| {
+            if error.to_string().starts_with("HTTP 404 ") {
+                self.workspace_desktop_page_with_visibility(page_name, Some(true))
+            } else {
+                Err(error)
+            }
         })
-        .to_string();
+    }
+
+    pub fn workspace_desktop_page_with_visibility(
+        &self,
+        page_name: &str,
+        public: Option<bool>,
+    ) -> ErpResult<WorkspacePage> {
+        let mut page = json!({ "name": page_name, "title": page_name });
+        if let Some(public) = public {
+            page["public"] = json!(u8::from(public));
+        }
+        let page_arg = page.to_string();
         let payload = self.post_method(
             "frappe.desk.desktop.get_desktop_page",
             &json!({ "page": page_arg }),
@@ -785,17 +799,20 @@ impl ErpClient {
     }
 
     pub fn awesomebar_catalog(&self) -> ErpResult<AwesomebarCatalog> {
+        Ok(AwesomebarCatalog::from_boot(&self.desk_boot()?))
+    }
+
+    pub(crate) fn desk_boot(&self) -> ErpResult<Value> {
         let html = self.app_html()?;
         let assignment = html
             .split_once("frappe.boot =")
             .map(|(_, value)| value)
             .ok_or_else(|| ErpError("Desk boot data unavailable".to_owned()))?;
-        let boot = serde_json::Deserializer::from_str(assignment.trim_start())
+        serde_json::Deserializer::from_str(assignment.trim_start())
             .into_iter::<Value>()
             .next()
             .transpose()?
-            .ok_or_else(|| ErpError("Desk boot data was empty".to_owned()))?;
-        Ok(AwesomebarCatalog::from_boot(&boot))
+            .ok_or_else(|| ErpError("Desk boot data was empty".to_owned()).into())
     }
 
     pub fn awesomebar_hook_results(&self, query: &str) -> ErpResult<Vec<AwesomebarResult>> {

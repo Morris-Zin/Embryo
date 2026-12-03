@@ -145,6 +145,23 @@ impl DynamicContext {
 }
 
 /// `filters_json` plus the evaluated `dynamic_filters_json` of a card or chart.
+pub fn startup_filter_error(client: &ErpClient, context: &DynamicContext) -> Option<String> {
+    if !context.default_company.is_empty() {
+        return None;
+    }
+    let home = client.workspace_desktop_page_with_visibility("Home", Some(true)).ok()?;
+    home.charts.iter().find_map(|chart| {
+        let document = client.load_doc_with_info("Dashboard Chart", &chart.chart_name).ok()?;
+        let filters: serde_json::Map<String, Value> =
+            serde_json::from_str(document.doc["dynamic_filters_json"].as_str()?).ok()?;
+        filters.iter().find_map(|(field, expression)| {
+            let expression = expression.as_str()?;
+            expression.trim_start().starts_with("locals[\":Company\"]")
+                .then(|| format!("Invalid expression set in filter {field}"))
+        })
+    })
+}
+
 pub fn merged_filters(doc: &Value, context: &DynamicContext) -> Value {
     let parse = |key: &str| {
         doc.get(key)

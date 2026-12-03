@@ -70,6 +70,7 @@ pub struct KanbanViewState {
     pub active_board_name: String,
     pub columns: Vec<KanbanColumnViewModel>,
     pub status_message: String,
+    pub move_error: String,
     pub loading: bool,
     pub standard_filters: std::collections::BTreeMap<String, String>,
     pub(super) source: Option<KanbanSource>,
@@ -194,7 +195,6 @@ impl CardContext {
                 fields.push(name.to_owned());
             }
         };
-        add(&self.title_field_for(board));
         add(&board.field_name);
         for name in ["_assign", "_liked_by", "_user_tags"] {
             add(name);
@@ -207,6 +207,8 @@ impl CardContext {
         for field in self.card_fields(board) {
             add(&field.fieldname);
         }
+        add(&self.title_field);
+        add(&self.title_field_for(board));
         fields
     }
 
@@ -477,7 +479,7 @@ impl KanbanViewState {
             .filter(|wanted| state.boards.iter().any(|board| board.name == *wanted))
             .unwrap_or(&first.name)
             .to_owned();
-        let metadata = retry_when_busy(|| client.doctype_metadata(doctype))
+        let metadata = retry_when_busy(|| client.doctype_metadata_with_parent(doctype))
             .map_err(|err| format!("Failed to load {doctype}: {err}"))?;
         let mut context = CardContext::from_meta(&metadata, doctype, client.system_defaults());
         context.site_now = site_now(client);
@@ -657,8 +659,8 @@ impl KanbanViewState {
             }
             Err(err) => {
                 self.columns = before;
-                self.status_message = tidy_error(&format!("Could not move {card_name}: {err}"));
-                Err(self.status_message.clone())
+                self.move_error = khitmee_erp::friendly_message(err.as_ref());
+                Err(self.move_error.clone())
             }
         }
     }

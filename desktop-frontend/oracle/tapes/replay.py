@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack
 from copy import deepcopy
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from functools import partial
 import json
 import os
@@ -40,13 +41,51 @@ class ReplayCredentials:
     password: str = REPLAY_PASSWORD
 
 
+def calendar_clock(tape):
+    """Replay the recorded month independently of the runner's clock and zone."""
+    if tape["archetype"] != "calendar":
+        return None
+
+    def nearest_sunday(stamp):
+        # FullCalendar uses Sunday midnight for both ends of its month grid.
+        days_since_sunday = (stamp.weekday() + 1) % 7
+        if days_since_sunday > 3:
+            days_since_sunday -= 7
+        return (stamp - timedelta(days=days_since_sunday)).replace(
+            hour=0, minute=0, second=0, microsecond=0,
+        )
+
+    for step in tape["steps"]:
+        for row in step["traffic"]:
+            request = row["request"]
+            if request["path"] != "/api/method/frappe.desk.calendar.get_events":
+                continue
+            try:
+                start = datetime.fromisoformat(request["args"]["start"])
+                end = datetime.fromisoformat(request["args"]["end"])
+            except (KeyError, ValueError):
+                continue
+            sunday = nearest_sunday(start)
+            end_sunday = nearest_sunday(end)
+            offset = start - sunday
+            if (end_sunday - sunday != timedelta(weeks=6)
+                    or abs(offset) >= timedelta(days=1) or end - end_sunday != offset):
+                continue
+            # The month starts somewhere in the first week. Its last day is
+            # enough to select the same month even when the week spans months.
+            anchor = (sunday + timedelta(days=6)).date()
+            return f"{anchor.isoformat()},{int(offset.total_seconds())}"
+    return None
+
+
 class HeadlessDriver(NativeDriver):
-    def __init__(self, credentials, executable, context, viewport, diagnostics, renderer, crawler=False):
+    def __init__(self, credentials, executable, context, viewport, diagnostics, renderer, crawler=False, calendar_fixture_clock=None):
         super().__init__(credentials, executable, context, viewport)
         self.renderer = renderer
         self.diagnostics = diagnostics
         self.observed_tree = None
         self.crawler = crawler
+        self.calendar_fixture_clock = calendar_fixture_clock
 
     def open_route(self, route):
         self.close()
@@ -63,6 +102,8 @@ class HeadlessDriver(NativeDriver):
             "KHITMEE_ERP_PASS": self.credentials.password, "NO_PROXY": "127.0.0.1,localhost",
             "KHITMEE_STATE_DIR": str(self.diagnostics.parent),
         })
+        if self.calendar_fixture_clock:
+            env["KHITMEE_TAPE_CALENDAR_CLOCK"] = self.calendar_fixture_clock
         width, height = self.viewport
         atomic_write(self.diagnostics.parent / "desktop-state.json", canonical_json({
             "schema_version": 1, "last_route": "/app", "sidebar_collapsed": False, "theme": "light",
@@ -75,11 +116,13 @@ class HeadlessDriver(NativeDriver):
         launch = launch_environment(route)
         self.builder_heading = f"Report: {launch['doctype']}" if launch["screen"] == "frappe-report" else ""
         standalone = canonical_route(route) in {"/app/desktop", "/app/modules", "/app/user-profile"}
-        if launch["screen"] in {"frappe-tree", "frappe-report"}:
+        if launch.get("new_route"):
+            env.pop("KHITMEE_INITIAL_SCREEN", None)
+        elif launch["screen"] in {"frappe-tree", "frappe-report"}:
             # The native router opens the canonical path directly, even on tapes
             # without a captured Desk boot response to resolve the sidebar shell.
             route = canonical_route(route)
-        elif not self.crawler or (launch["screen"] != "workspace" and not standalone):
+        elif not launch.get("route") and (not self.crawler or (launch["screen"] != "workspace" and not standalone)):
             env.update({
                 "KHITMEE_INITIAL_SCREEN": launch["screen"], "KHITMEE_FRAPPE_DOCTYPE": launch["doctype"],
                 "KHITMEE_FRAPPE_DOCUMENT": launch["document"], "KHITMEE_REPORT_NAME": launch["report"],
@@ -161,7 +204,8 @@ def replay_scenario(store, tape, executable, directory, renderer, record_miss=No
     with serve(replay) as url:
         driver = HeadlessDriver(ReplayCredentials(url, login["args"]["usr"]), executable,
                                 tape["context"], tuple(tape["viewport"]), directory / "native.log", renderer,
-                                crawler=tape["name"].startswith("oracle_"))
+                                crawler=tape["name"].startswith("oracle_"),
+                                calendar_fixture_clock=calendar_clock(tape))
         blocked = False
         state = {}
         needs_dom = any(row["step"].get("assert") == "dom_delta" for row in tape["steps"])
@@ -181,6 +225,10 @@ def replay_scenario(store, tape, executable, directory, renderer, record_miss=No
                 try:
                     if "action" in step:
                         before = driver.dom_snapshot() if needs_dom and not opener else None
+                        if index and step["action"] == "click_control" and step.get("label") == "Close Error":
+                            previous = tape["steps"][index - 1]["outcome"].get("dom", {})
+                            if any(dialog.get("title") == "Error" for dialog in previous.get("dialogFields", [])):
+                                driver.find("Close Error", "Button")
                         getattr(driver, step["action"])(**{key: value for key, value in step.items() if key != "action"})
                     if not replay.idle():
                         raise RuntimeError("Native API traffic did not settle")

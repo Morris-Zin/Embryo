@@ -18,6 +18,7 @@ if (!/^[a-z0-9][a-z0-9-]*$/.test(stateName)) throw new Error('state must be a lo
 const defaultOut = stateName === 'initial' ? path.join('desktop-frontend/evidence/native', screenId) : path.join('desktop-frontend/evidence/native', screenId, stateName);
 const outDir = path.resolve(arg('out', defaultOut));
 const actions = JSON.parse(arg('actions', '[]'));
+const elementIds = JSON.parse(arg('element-ids', '[]'));
 const endpoint = `http://127.0.0.1:${port}/mcp`;
 let nextId = 1;
 
@@ -192,6 +193,22 @@ async function main() {
   }
   const eventRecording = actions.length ? structured(await callTool('stop_event_recording', { windowHandle })) : null;
   const tree = await getTree(rootHandle);
+  if (tree.truncated && elementIds.length) {
+    // The MCP tree is capped at 1000 elements. Retrieve the requested controls
+    // directly so additional accessibility nodes cannot hide rendered cells.
+    const seen = new Set(tree.elements.map((element) => JSON.stringify(element.handle)));
+    for (const elementsId of elementIds) {
+      const { elementHandles } = structured(await callTool('find_elements_by_id', { windowHandle, elementsId }));
+      const missing = elementHandles.filter((handle) => !seen.has(JSON.stringify(handle)));
+      for (let index = 0; index < missing.length; index += 16) {
+        const controls = await Promise.all(missing.slice(index, index + 16).map(async (elementHandle) => ({
+          ...structured(await callTool('get_element_properties', { elementHandle })), handle: elementHandle,
+        })));
+        for (const control of controls) seen.add(JSON.stringify(control.handle));
+        tree.elements.push(...controls);
+      }
+    }
+  }
   const expectedTitles = { 'sales-voucher': 'Sales Counter', 'item-search': 'Sales Counter', 'invoice-list': 'Sales Invoice', 'stock-transfer': 'Stock Transfer' };
   const expectedTitle = expectedTitles[screenId];
   const content = (tree.elements || []).find((element) =>

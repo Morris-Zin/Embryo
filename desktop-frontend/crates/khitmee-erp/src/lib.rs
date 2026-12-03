@@ -135,6 +135,10 @@ impl ErpClient {
             .client
             .post(format!("{}/api/method/{endpoint}", self.base_url))
             .json(payload);
+        if endpoint == "frappe.desk.query_report.run" {
+            // Desk allows synchronous script reports to run past the client's default timeout.
+            request = request.timeout(std::time::Duration::from_secs(55));
+        }
         if let Some(token) = self.csrf_token() {
             request = request.header("X-Frappe-CSRF-Token", token);
         }
@@ -242,6 +246,13 @@ impl ErpClient {
         self.post_method(
             "frappe.desk.form.load.getdoctype",
             &json!({ "doctype": doctype }),
+        )
+    }
+
+    pub fn doctype_metadata_with_parent(&self, doctype: &str) -> ErpResult<Value> {
+        self.post_method(
+            "frappe.desk.form.load.getdoctype",
+            &json!({ "doctype": doctype, "with_parent": 1 }),
         )
     }
 
