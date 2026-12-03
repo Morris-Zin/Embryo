@@ -21,6 +21,32 @@ availability matched at the same interaction state.
 | `/app/query-report/Accounts%20Payable` | 60 | 49 | 49 | 38 |
 | `/app/home` | 40 | 48 | 23 | 31 |
 
+## Verification after the native changes
+
+The verify-profile build of `eebbfd59` exposed these identity differences.
+The form, report and Home are diagnostic captures. The live law samples
+the Sales Invoice list.
+
+| Route | Web only before | Web only after | Native only before | Native only after |
+| --- | ---: | ---: | ---: | ---: |
+| Sales Invoice list | 84 | 60 | 50 | 29 |
+| Sales Invoice form | 53 | 51 | 36 | 34 |
+| Accounts Payable | 49 | 47 | 38 | 36 |
+| Home | 23 | 20 | 31 | 29 |
+
+The Home web tree had one fewer `Close` button in the after capture. The
+shared Search and User Menu names account for the two other matches.
+
+The focused live law failed on identity parity. The remaining list gaps
+include different sidebar actions and control roles, rows outside the
+initial native viewport, and nine empty Chromium control names. The
+full desktop pack reached its worker deadline. Both defective-world
+canaries still fail on their intended assertions.
+
+Software-renderer replay passed 83 of 95 tapes with four workers. The
+set of failed scenarios matched the PR #164 baseline. Architecture lint,
+11 codegen tests, 46 E2E harness tests, and locked Cargo tests passed.
+
 ## `/app/sales-invoice`
 
 | Side | Role | Accessible name | Occurrence | Classification |

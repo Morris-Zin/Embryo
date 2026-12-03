@@ -700,6 +700,13 @@ class NativeDriver:
         self.click(self.find("Load More|Load more", "Button"))
 
     def set_page_size(self, size):
+        page_size = next((
+            element for element in self.tree()
+            if element.get("accessibleRole") == "RadioButton" and label(element) == str(size)
+        ), None)
+        if page_size is not None:
+            self.click(page_size)
+            return
         self.input("Page Size|Page size", str(size))
         self.press("Enter")
 
