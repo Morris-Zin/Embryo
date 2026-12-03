@@ -122,15 +122,43 @@ export async function webAccessibility(page) {
   const session = await page.context().newCDPSession(page);
   try {
     const { nodes } = await session.send('Accessibility.getFullAXTree');
+    const controls = [];
+    for (const node of nodes) {
+      const role = canonicalRole(node.role?.value);
+      if (node.ignored || !interactiveRoles.has(role)) continue;
+      if (role === 'listitem' && !node.properties?.some(({ name, value }) => name === 'focusable' && value.value === true)) continue;
+      let accessibilityName = node.name?.value || '';
+      if (!accessibilityName && role === 'checkbox' && node.backendDOMNodeId) {
+        const { node: dom } = await session.send('DOM.describeNode', { backendNodeId: node.backendDOMNodeId });
+        const attributes = new Map();
+        for (let i = 0; i < (dom.attributes?.length ?? 0); i += 2) {
+          attributes.set(dom.attributes[i], dom.attributes[i + 1]);
+        }
+        // Desk leaves the checkbox unnamed, but gives it a stable document
+        // association. Keep each occurrence and use that identity in parity.
+        if (attributes.get('class')?.split(/\s+/).includes('list-row-checkbox') && attributes.get('data-name')) {
+          accessibilityName = 'Select ' + attributes.get('data-name');
+        }
+      }
+      controls.push({
+        role: node.role.value,
+        accessibilityName,
+        disabled: node.properties?.some(({ name, value }) => name === 'disabled' && value.value === true) || false,
+      });
+    }
+    // Desk delegates these cell actions to a click handler. Chromium exposes
+    // href-less anchors as generic text, even though they apply actual filters.
+    const pointerControls = await page.locator('a.filterable[data-filter]:not([href])').evaluateAll((elements) =>
+      elements.filter((element) =>
+        !element.closest('[aria-hidden="true"], [inert]') &&
+        element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+        getComputedStyle(element).pointerEvents !== 'none' &&
+        element.getBoundingClientRect().width > 0 && element.getBoundingClientRect().height > 0
+      ).map((element) => ({ role: 'button', accessibilityName: element.innerText.trim(), disabled: false }))
+    );
     return {
       source: 'chromium-ax-tree',
-      controls: nodes.filter((node) => !node.ignored && interactiveRoles.has(canonicalRole(node.role?.value)) &&
-        (node.role.value !== 'listitem' || node.properties?.some(({ name, value }) => name === 'focusable' && value.value === true)))
-        .map((node) => ({
-          role: node.role.value,
-          accessibilityName: node.name?.value || '',
-          disabled: node.properties?.some(({ name, value }) => name === 'disabled' && value.value === true) || false,
-        })),
+      controls: [...controls, ...pointerControls],
     };
   } finally {
     await session.detach();

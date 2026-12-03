@@ -69,6 +69,8 @@ export struct FrappeListCell {
     row-index: int,
     column-index: int,
     text: string,
+    filter-field: string,
+    filter-value: string,
     numeric: bool,
     strong: bool,
     pill: bool,
@@ -655,6 +657,7 @@ export component FrappeListView inherits Rectangle {
     callback open-row(string);
     callback select-row(string);
     callback select-all-rows();
+    callback filter-by-cell(string, string);
     in property <bool> all-rows-selected;
     callback load-more();
     callback add-clicked();
@@ -954,10 +957,11 @@ export component FrappeListView inherits Rectangle {
             height: 41px;
             dark: Theme.dark;
             structural-paint: true;
-            visual-state: row-touch.has-hover ? "hover" : "default";
-            background: row-touch.has-hover ? FrappeTokens.muted-bg : transparent;
+            visual-state: row-pointer.has-hover || row-touch.has-hover ? "hover" : "default";
+            background: row-pointer.has-hover || row-touch.has-hover ? FrappeTokens.muted-bg : transparent;
+            row-pointer := TouchArea { clicked => { root.open-row(row.name); } }
             row-touch := ActionHitTarget {
-                width: parent.width; height: parent.height;
+                x: 25px; width: max(0px, root.width-at(0) - self.x); height: parent.height;
                 accessible-role: list-item;
                 label: row.name;
                 activated => { root.open-row(row.name); }
@@ -1014,6 +1018,11 @@ export component FrappeListView inherits Rectangle {
                 horizontal-alignment: cell.numeric ? right : left;
                 vertical-alignment: center;
                 overflow: elide;
+            }
+            if cell.filter-field != "" && cell.text != "": ActionHitTarget {
+                width: parent.width; height: parent.height;
+                label: cell.text;
+                activated => { root.filter-by-cell(cell.filter-field, cell.filter-value); }
             }
         }
         for row in root.rows: Rectangle {

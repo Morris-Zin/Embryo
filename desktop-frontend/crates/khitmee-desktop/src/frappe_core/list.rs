@@ -1883,9 +1883,20 @@ fn project_list_window(grid: &ListGrid, defaults: &crate::SysDefaults, first: us
                 key_index(fieldname).and_then(|index| row_values.get(index))
             };
             let (cell_fieldtype, precision) = &types[column_index];
+            let filter_value = match value {
+                Some(serde_json::Value::String(value)) => value.clone(),
+                Some(serde_json::Value::Number(value)) => value.to_string(),
+                _ => String::new(),
+            };
+            let filterable = column_index != 0
+                && fieldname != "_status"
+                && !filter_value.is_empty()
+                && !list_js.formatters.contains_key(fieldname);
             let mut cell = FrappeListCell {
                 row_index: row_index as i32,
                 column_index: column_index as i32,
+                filter_field: if filterable { fieldname.as_str().into() } else { "".into() },
+                filter_value: filter_value.into(),
                 text: if fieldname == "_status" {
                     let explicit_status = key_index("status")
                         .and_then(|index| row_values.get(index))

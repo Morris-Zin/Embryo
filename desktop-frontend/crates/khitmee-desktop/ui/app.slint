@@ -364,6 +364,7 @@ export component AppWindow inherits Window {
     callback frappe-open-row(string);
     callback frappe-select-row(string);
     callback frappe-select-all-rows();
+    callback frappe-filter-by-cell(string, string);
     in property <bool> frappe-all-rows-selected;
     callback frappe-list-visible-rows(int, int);
     in property <int> frappe-list-row-count: 0;
@@ -723,6 +724,7 @@ export component AppWindow inherits Window {
         open-row(name) => { root.frappe-open-row(name); }
         select-row(name) => { root.frappe-select-row(name); }
         select-all-rows => { root.frappe-select-all-rows(); }
+        filter-by-cell(field, value) => { root.frappe-filter-by-cell(field, value); }
         all-rows-selected: root.frappe-all-rows-selected;
         load-more => { root.frappe-load-more(); }
         add-clicked => { root.frappe-add-clicked(); }
