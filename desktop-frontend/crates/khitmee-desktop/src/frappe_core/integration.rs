@@ -1,6 +1,7 @@
 // Khitmee Desktop native Frappe rendering engine.
 #![allow(dead_code)]
 
+mod attachments;
 mod desk_print;
 mod desk_services;
 pub(crate) mod desk_writes;
@@ -1062,6 +1063,7 @@ pub struct FullDeskControllers {
     login_generation: RouteGeneration,
     view_generation: RouteGeneration,
     form_draft: FormDraft,
+    pending_attachments: attachments::PendingAttachments,
     workspace_generation: RouteGeneration,
     workspace_request: Option<String>,
     pub router: Router,
@@ -1094,6 +1096,7 @@ impl FullDeskControllers {
             login_generation: RouteGeneration::default(),
             view_generation: RouteGeneration::default(),
             form_draft: FormDraft::default(),
+            pending_attachments: attachments::PendingAttachments::default(),
             workspace_generation: RouteGeneration::default(),
             workspace_request: None,
             router: Router::default(),
@@ -1429,6 +1432,7 @@ fn force_session_expired(
 ) {
     crate::runtime::services::notifications::stop(app);
     app.set_frappe_form_busy(false);
+    attachments::reset_panel(app);
     {
         let mut desk_ref = desk.borrow_mut();
         desk_ref.login_generation.bump();
@@ -1720,6 +1724,7 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     desk.write.state.link_popup.dismiss();
     desk.write.state.child_row_modal.close();
     app.set_frappe_form_busy(false);
+    attachments::reset_panel(app);
     app.set_confirm_dialog_open(false);
     app.set_quick_entry_open(false);
     app.set_link_popup_open(false);
@@ -3139,6 +3144,7 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             crate::runtime::services::notifications::stop(&app);
             app.set_frappe_form_busy(false);
+            attachments::reset_panel(&app);
             let mut desk_ref = desk.borrow_mut();
             desk_ref.login_generation.bump();
         desk_ref.view_generation.bump();
@@ -3986,21 +3992,12 @@ pub fn bind_full_desk_callbacks(
         let state = state.clone();
         let desk = desk.clone();
         move |path, is_private| {
-            let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let docname = state_ref.frappe_current_document.clone();
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                let _ = desk_ref.write.attach_local_file(
-                    &client,
-                    &doctype,
-                    &docname,
-                    std::path::Path::new(path.as_str()),
-                    is_private,
-                );
-                sync_write_dialogs_to_ui(&app, &desk_ref);
-            }
+            attachments::start(
+                &app.unwrap(),
+                &state.borrow(),
+                &mut desk.borrow_mut(),
+                attachments::Action::Upload { path: path.as_str().into(), is_private },
+            );
         }
     });
     app.on_comment_panel_refresh_attachments({
@@ -4008,15 +4005,12 @@ pub fn bind_full_desk_callbacks(
         let state = state.clone();
         let desk = desk.clone();
         move || {
-            let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            let docname = state_ref.frappe_current_document.clone();
-            if let Some(client) = active_client(&mut state_ref, &desk_ref) {
-                let _ = desk_ref.write.refresh_attachments(&client, &doctype, &docname);
-                sync_write_dialogs_to_ui(&app, &desk_ref);
-            }
+            attachments::start(
+                &app.unwrap(),
+                &state.borrow(),
+                &mut desk.borrow_mut(),
+                attachments::Action::Refresh,
+            );
         }
     });
 
@@ -4434,7 +4428,7 @@ pub fn bind_full_desk_callbacks(
 mod tests {
     use super::*;
 
-    fn test_desk(route: Route) -> FullDeskControllers {
+    pub(super) fn test_desk(route: Route) -> FullDeskControllers {
         let store = crate::app_state::session_store(std::path::Path::new("test-state.json"), true);
         let mut desk = FullDeskControllers::new("http://127.0.0.1", store);
         desk.router = Router::new(route);

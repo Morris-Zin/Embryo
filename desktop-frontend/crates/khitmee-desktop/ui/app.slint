@@ -296,6 +296,7 @@ export component AppWindow inherits Window {
     in-out property <string> comment-panel-assign-user: "";
     in-out property <string> comment-panel-assign-desc: "";
     in-out property <string> comment-panel-attach-path: "";
+    in property <string> comment-panel-attachment-progress: "";
     in-out property <bool> comment-panel-attach-private: true;
     in property <string> comment-panel-status: "";
     in property <bool> comment-panel-busy: false;
@@ -1211,7 +1212,8 @@ export component AppWindow inherits Window {
             assign-desc-draft <=> root.comment-panel-assign-desc;
             attach-path-draft <=> root.comment-panel-attach-path;
             attach-is-private <=> root.comment-panel-attach-private;
-            status-message: root.comment-panel-status;
+            status-message: root.comment-panel-attachment-progress != ""
+                ? root.comment-panel-attachment-progress : root.comment-panel-status;
             busy: root.comment-panel-busy || root.frappe-form-busy;
             add-comment(t) => { root.comment-panel-add-comment(t); }
             add-assignment(u, d) => { root.comment-panel-add-assignment(u, d); }
