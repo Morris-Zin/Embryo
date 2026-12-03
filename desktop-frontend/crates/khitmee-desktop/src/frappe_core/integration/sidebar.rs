@@ -139,7 +139,19 @@ impl SidebarBoot {
                 .sprites
                 .iter()
                 .find_map(|sprite| super::super::boot::frappe_standalone_icon_svg(sprite, &icon))
-                .and_then(|svg| slint::Image::load_from_svg_data(svg.as_bytes()).ok())
+                .and_then(|svg| {
+                    // Soft dock symbols use the same full-contrast stroke on their
+                    // body and their unfilled paths, with a tinted fill underneath.
+                    let svg = if icon.ends_with("-soft") {
+                        svg.replace(
+                            r#"fill-opacity="0.1" stroke="none""#,
+                            r#"fill-opacity="0.1""#,
+                        )
+                    } else {
+                        svg
+                    };
+                    slint::Image::load_from_svg_data(svg.as_bytes()).ok()
+                })
             {
                 self.images.insert(icon, image);
             }
