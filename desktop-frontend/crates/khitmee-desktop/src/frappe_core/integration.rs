@@ -25,7 +25,7 @@ use crate::frappe_write::{
 use crate::*;
 use chrono::Local;
 use khitmee_erp::report::ReportBuilderRequest;
-use khitmee_erp::workspace::{parse_workspace_sidebar_items, SessionInfo, WorkspacePage, WorkspaceSidebarItem};
+use khitmee_erp::workspace::{parse_workspace_sidebar_items, SessionInfo, WorkspacePage, WorkspaceShortcut, WorkspaceSidebarItem};
 use khitmee_erp::{friendly_message, is_session_expired_error, ErpClient};
 use slint::{ComponentHandle, SharedString};
 use std::cell::{Cell, RefCell};
@@ -593,10 +593,19 @@ pub(crate) fn navigate_frappe_browser(
         .unwrap_or(false);
     let route = if is_tree { Route::Tree { doctype } } else { Route::List { doctype } };
     if desk.router.current() != &route {
+        let list_to_restore = match (&route, desk.router.current(), desk.router.previous_view()) {
+            (Route::List { doctype }, Route::Form { .. } | Route::NewForm { .. }, Some(RouteViewState::List(view)))
+                if desk.router.previous() == Some(&route) => Some((doctype.clone(), view.clone())),
+            _ => None,
+        };
         navigate_route(app, state, desk, route);
-        state.frappe_filter.clear();
-        state.frappe_filters.clear();
-        state.frappe_limit = state.frappe_page_size;
+        if let Some((doctype, view)) = list_to_restore {
+            restore_list_view(state, desk, &doctype, view);
+        } else {
+            state.frappe_filter.clear();
+            state.frappe_filters.clear();
+            state.frappe_limit = state.frappe_page_size;
+        }
     }
     refresh_frappe_list(app, state);
     sync_route_sidebar(app, desk);
@@ -916,6 +925,7 @@ fn snapshot_active_view(app: &AppWindow, state: &PilotState, desk: &mut FullDesk
                 .list_route_filters
                 .clone(),
             saved_filters: state.frappe_list_saved_filters.clone(),
+            layout_columns: state.frappe_list_layout_columns.clone(),
             sort_field: state.frappe_sort_field.clone(),
             sort_ascending: state.frappe_sort_ascending,
             page_size: state.frappe_page_size,
@@ -945,6 +955,22 @@ fn update_list_window(app: &AppWindow, state: &mut PilotState, window: (usize, u
     }
 }
 
+fn restore_list_view(state: &mut PilotState, desk: &mut FullDeskControllers, doctype: &str, view: ListViewState) {
+    state.frappe_filter = view.search;
+    state.frappe_filters = view.filters;
+    state.frappe_list_preferences_doctype = doctype.to_owned();
+    state.frappe_list_saved_filters = view.saved_filters;
+    state.frappe_list_layout_columns = view.layout_columns;
+    state.frappe_sort_field = view.sort_field;
+    state.frappe_sort_ascending = view.sort_ascending;
+    state.frappe_page_size = view.page_size;
+    state.frappe_limit = view.limit;
+    state.desk_loads.list_scroll_to_restore = Some(view.scroll_y);
+    if let Some(filters) = view.route_filters {
+        apply_list_route_filters(state, desk, filters);
+    }
+}
+
 pub(crate) fn navigate_router_history(
     app: &AppWindow,
     state: &mut PilotState,
@@ -970,18 +996,7 @@ pub(crate) fn navigate_router_history(
     state.frappe_list_preferences_doctype.clear();
     match (&route, desk.router.current_view().clone()) {
         (Route::List { doctype }, RouteViewState::List(view)) => {
-            state.frappe_filter = view.search;
-            state.frappe_filters = view.filters;
-            state.frappe_list_preferences_doctype = doctype.clone();
-            state.frappe_list_saved_filters = view.saved_filters;
-            state.frappe_sort_field = view.sort_field;
-            state.frappe_sort_ascending = view.sort_ascending;
-            state.frappe_page_size = view.page_size;
-            state.frappe_limit = view.limit;
-            state.desk_loads.list_scroll_to_restore = Some(view.scroll_y);
-            if let Some(filters) = view.route_filters {
-                apply_list_route_filters(state, desk, filters);
-            }
+            restore_list_view(state, desk, doctype, view);
         }
         (Route::Form { .. } | Route::NewForm { .. }, snapshot) => {
             state.frappe_form_dirty = false;
@@ -1382,6 +1397,7 @@ fn clear_route_cache(state: &mut PilotState) {
     state.frappe_boot = None;
     state.frappe_list_preferences_doctype.clear();
     state.frappe_list_saved_filters = None;
+    state.frappe_list_layout_columns = None;
     state.frappe_metadata.clear();
     state.frappe_currency_symbols.clear();
     state.frappe_icon_sprites.clear();
@@ -1548,7 +1564,29 @@ fn handle_workspace_async_message(
                 }
                 desk_ref.workspace_request = None;
                 let result = match result {
-                    Ok(page) => Ok(page),
+                    Ok(mut page) => {
+                        let state = state.borrow();
+                        let links = frappe_sidebar_nav_items(
+                            state.frappe_boot.as_ref(), &page.name, "", |_| slint::Image::default(),
+                        );
+                        for (link, doctype) in links {
+                            let Some(doctype) = doctype else { continue };
+                            if page.shortcuts.iter().any(|shortcut| shortcut.link_to == doctype && shortcut.label == link.label.as_str()) {
+                                continue;
+                            }
+                            page.shortcuts.push(WorkspaceShortcut {
+                                label: link.label.to_string(),
+                                link_to: doctype,
+                                shortcut_type: "DocType".into(),
+                                color: String::new(),
+                                stats_filter: String::new(),
+                                format: String::new(),
+                                count_text: String::new(),
+                                doc_view: "List".into(),
+                            });
+                        }
+                        Ok(page)
+                    },
                     Err(err) => {
                         expired = err.session_expired;
                         Err(err.message)
@@ -1657,6 +1695,7 @@ impl FormView {
 
 fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
     desk.form_draft.open();
+    state.frappe_section_overrides.clear();
     state.desk_loads.form.bump();
     state.desk_loads.form_feedback = None;
     desk.write.state.confirm_dialog.close();

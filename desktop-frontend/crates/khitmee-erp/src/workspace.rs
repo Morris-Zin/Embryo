@@ -799,17 +799,20 @@ impl ErpClient {
     }
 
     pub fn awesomebar_catalog(&self) -> ErpResult<AwesomebarCatalog> {
+        Ok(AwesomebarCatalog::from_boot(&self.desk_boot()?))
+    }
+
+    pub(crate) fn desk_boot(&self) -> ErpResult<Value> {
         let html = self.app_html()?;
         let assignment = html
             .split_once("frappe.boot =")
             .map(|(_, value)| value)
             .ok_or_else(|| ErpError("Desk boot data unavailable".to_owned()))?;
-        let boot = serde_json::Deserializer::from_str(assignment.trim_start())
+        serde_json::Deserializer::from_str(assignment.trim_start())
             .into_iter::<Value>()
             .next()
             .transpose()?
-            .ok_or_else(|| ErpError("Desk boot data was empty".to_owned()))?;
-        Ok(AwesomebarCatalog::from_boot(&boot))
+            .ok_or_else(|| ErpError("Desk boot data was empty".to_owned()).into())
     }
 
     pub fn awesomebar_hook_results(&self, query: &str) -> ErpResult<Vec<AwesomebarResult>> {

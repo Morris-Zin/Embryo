@@ -1,5 +1,6 @@
 import { eventually, requireElement } from './slint_session.mjs';
 import { deskRoute } from './desk_session.mjs';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const listRoute = '/app/sales-invoice';
 const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
@@ -8,8 +9,39 @@ const isRow = (element) => element.accessibleRole === 'ListItem';
 const hasId = (element, component, id) => element.typeNamesAndIds?.some((entry) =>
   entry.id === `${component}::${id}` || (entry.typeName === component && entry.id === id));
 
+function visibleInvoiceRows(elements) {
+  const viewport = elements.find((element) => hasId(element, 'FrappeListView', 'list-scroll'));
+  const top = viewport?.absolutePosition?.y;
+  const bottom = top + viewport?.size?.height;
+  return elements.filter((element) => {
+    const center = element.absolutePosition?.y + element.size?.height / 2;
+    return isRow(element) && center >= top && center < bottom;
+  });
+}
+
 export async function nativeObservation(slint) {
   const elements = await slint.elements();
+  const formCrumb = elements.find((element) => hasId(element, 'FrappeFormView', 'doctype-breadcrumb') &&
+    element.accessibleLabel === 'Back to list' && clean(element.accessibleValue));
+  if (formCrumb) {
+    const heading = requireElement(elements, 'loaded document heading', (element) =>
+      hasId(element, 'FrappeFormView', 'document-title') && clean(element.accessibleLabel));
+    const doctype = clean(formCrumb.accessibleValue);
+    const selected = clean(heading.accessibleValue);
+    const accessibleTitle = clean(heading.accessibleLabel);
+    const documentSuffix = ` - ${selected}`;
+    const title = selected && accessibleTitle.endsWith(documentSuffix)
+      ? accessibleTitle.slice(0, -documentSuffix.length)
+      : accessibleTitle;
+    if (!selected && title !== `New ${doctype}`) throw new Error('native form has not loaded the document');
+    const slug = encodeURIComponent(doctype.toLowerCase().replaceAll(' ', '-'));
+    return {
+      route: `/app/${slug}/${encodeURIComponent(selected || 'new')}`,
+      title,
+      breadcrumb: [doctype, title],
+      selected,
+    };
+  }
   const shellSearch = requireElement(elements, 'shell search', labelIs('Search or jump to'));
   const { x: searchX = 0, y: searchY = 0 } = shellSearch.absolutePosition || {};
   const back = requireElement(elements, 'shell back button', labelIs('Back'));
@@ -22,18 +54,6 @@ export async function nativeObservation(slint) {
   };
   const workspaceButton = elements.find((element) => element.accessibleRole === 'Button' && inCrumb(element));
   const crumbText = elements.find((element) => element.accessibleRole === 'Text' && inCrumb(element));
-  const invoiceHeading = () => requireElement(elements, 'loaded invoice heading', (element) =>
-    hasId(element, 'FrappeFormView', 'document-title') && clean(element.accessibleValue));
-  if (workspaceButton?.accessibleLabel === 'Sales Invoice' && crumbText) {
-    const heading = invoiceHeading();
-    const selected = heading.accessibleValue;
-    return {
-      route: `${listRoute}/${encodeURIComponent(selected)}`,
-      title: clean(heading.accessibleLabel),
-      breadcrumb: ['Sales Invoice', clean(crumbText.accessibleLabel)],
-      selected,
-    };
-  }
   const routeSegments = crumbText ? clean(crumbText.accessibleLabel).split(' / ') : [];
   const activeWorkspace = workspaceButton && clean(workspaceButton.accessibleLabel).replace(/ *\/$/, '');
   const breadcrumb = [...(activeWorkspace ? [activeWorkspace] : []), ...routeSegments];
@@ -49,18 +69,10 @@ export async function nativeObservation(slint) {
   if (routeSegments[0] === 'Stock Entry' && routeSegments.length === 1) {
     return { route: '/app/stock-entry', title: routeSegments[0], breadcrumb, selected: '' };
   }
-  if (routeSegments[0] !== 'Sales Invoice') {
+  if (routeSegments.length !== 1 || routeSegments[0] !== 'Sales Invoice') {
     throw new Error('native navigation probe could not identify the rendered screen');
   }
-  const selected = routeSegments[1] || '';
-  let title = routeSegments[0];
-  if (selected) {
-    const heading = invoiceHeading();
-    if (heading.accessibleValue !== selected) throw new Error('native invoice heading does not match the routed document');
-    title = clean(heading.accessibleLabel);
-  }
-  const route = `${listRoute}${selected ? '/' + encodeURIComponent(selected) : ''}`;
-  return { route, title, breadcrumb, selected };
+  return { route: listRoute, title: routeSegments[0], breadcrumb, selected: '' };
 }
 
 export async function openNativeHome(slint) {
@@ -96,9 +108,15 @@ export async function webObservation(page) {
       [...document.querySelectorAll('.page-head .title-text')].find(visible)?.textContent.trim();
     if (!title) throw new Error('web route has no visible title');
     const parts = route.split('/');
-    const selected = parts[2] === 'sales-invoice' && parts[3] ? decodeURIComponent(parts[3]) : '';
+    const isForm = window.frappe?.get_route?.()?.[0] === 'Form';
+    const selected = isForm && parts[3] ? decodeURIComponent(parts[3]) : '';
     if (selected && (window.cur_frm?.doc?.name !== selected || crumbNodes.length < 2)) {
       throw new Error('Edge has not rendered the selected invoice');
+    }
+    // Desk generates a random, local-only document name for an unsaved draft.
+    // Native routes the same draft to /new until the server assigns a name.
+    if (selected && window.cur_frm.doc.__islocal) {
+      return { route: `/app/${parts[2]}/new`, title, breadcrumb, selected: '' };
     }
     return { route, title, breadcrumb, selected };
   }, route);
@@ -113,18 +131,36 @@ export async function nativeAction(slint, action) {
     return;
   }
   const elements = await slint.elements();
-  const control = { back: 'Back', forward: 'Forward', breadcrumb: 'Back to list' }[action.op];
+  if (action.op === 'breadcrumb') {
+    return slint.activate(requireElement(elements, 'Back to list', labelIs('Back to list')));
+  }
+  const control = { back: 'Back', forward: 'Forward' }[action.op];
   if (control) return slint.click(requireElement(elements, control, labelIs(control)));
   if (action.op === 'sidebar' || action.op === 'link') {
-    const target = await eventually(async () => (await slint.elements()).find((element) =>
+    const find = async () => (await slint.elements()).find((element) =>
       element.accessibleRole === 'Button' && element.accessibleLabel === action.title &&
-      (element.absolutePosition?.y ?? 0) >= 48),
-    `native ${action.op} control ${action.title}`, 8000);
+      (element.absolutePosition?.y ?? 0) >= 48);
+    let target;
+    if (action.op === 'link') {
+      await eventually(async () => (await slint.elements()).some((element) =>
+        ['Your Shortcuts', 'Key Metrics', 'Charts', 'Reports & Masters'].includes(element.accessibleLabel)),
+      'native workspace content', 8000);
+      const { width, height } = slint.properties.size;
+      const position = { x: Math.floor(width / 2), y: Math.floor(height / 2) };
+      // Playwright scrolls a clicked workspace link into view. Slint exposes
+      // only the visible controls, so walk the workspace viewport to find it.
+      for (let index = 0; index < 8 && !(target = await find()); index += 1) {
+        await slint.scroll(position, -Math.floor(height / 2));
+        await delay(120);
+      }
+    }
+    target ??= await eventually(find, `native ${action.op} control ${action.title}`, 8000);
     return slint.click(target);
   }
   if (action.op === 'row') {
-    return slint.click(requireElement(elements, 'matching Sales Invoice row',
-      (element) => isRow(element) && element.accessibleLabel === action.document));
+    const row = await eventually(async () => visibleInvoiceRows(await slint.elements()).find((element) =>
+      element.accessibleLabel === action.document), 'matching Sales Invoice row', 8000);
+    return slint.click(row);
   }
   throw new Error(`unsupported native navigation class ${action.op}`);
 }
@@ -146,8 +182,12 @@ export async function webAction(page, action) {
     return invoiceListLink(page).click({ timeout: 8000 });
   }
   if (action.op === 'link') {
-    const label = { name: action.title, exact: true };
-    return page.getByRole('link', label).or(page.getByRole('button', label)).first().click({ timeout: 8000 });
+    await page.mouse.move(Math.floor(page.viewportSize().width / 2), 80);
+    const slug = new URL(action.target, page.url()).pathname.split('/').at(-1);
+    const link = page.locator(`a[data-link-type="DocType"][href$="/${slug}"]:visible`)
+      .and(page.getByRole('link', { name: action.title, exact: true }));
+    // The workspace breadcrumb paints before its cards and links have loaded.
+    return link.first().click({ timeout: 20000 });
   }
   if (action.op === 'row') {
     return invoiceRowLink(page, action.document).click({ timeout: 8000 });
@@ -169,7 +209,7 @@ export async function matchingInvoices(page, slint) {
   await links.first().waitFor({ timeout: 10000 });
   const webNames = await links.evaluateAll((elements) =>
     elements.map((element) => decodeURIComponent(new URL(element.href).pathname.split('/').at(-1))));
-  const nativeNames = new Set((await slint.elements()).filter(isRow).map((element) => element.accessibleLabel));
+  const nativeNames = new Set(visibleInvoiceRows(await slint.elements()).map((element) => element.accessibleLabel));
   const shared = [...new Set(webNames)].filter((name) => nativeNames.has(name));
   if (!shared.length) throw new Error('Edge and native lists have no common rendered Sales Invoice');
   return shared;

@@ -215,7 +215,11 @@ impl ErpClient {
         if meta.filters.is_empty() && meta.report_type == "Script Report" {
             if let Ok(script_payload) = self.get_report_script(report_name) {
                 if let Some(script) = script_payload.get("script").and_then(Value::as_str) {
-                    meta.filters = parse_script_report_filters(script);
+                    let mut boot = None;
+                    meta.filters = parse_script_report_filters(script, |key| {
+                        let boot = boot.get_or_insert_with(|| self.desk_boot().ok());
+                        boot.as_ref().map(|boot| js_truthy(&boot["sysdefaults"][key]))
+                    });
                 }
             }
         }
@@ -569,7 +573,10 @@ pub fn parse_report_metadata_doc(doc: &Value) -> ReportMetadata {
 }
 
 /// Extracts declarative `filters: [ { ... }, ... ]` definitions from a Frappe Script Report JS file.
-pub fn parse_script_report_filters(script: &str) -> Vec<ReportFilterDef> {
+fn parse_script_report_filters(
+    script: &str,
+    mut system_default: impl FnMut(&str) -> Option<bool>,
+) -> Vec<ReportFilterDef> {
     let Some(filters_pos) = script.find("filters") else {
         return Vec::new();
     };
@@ -588,7 +595,7 @@ pub fn parse_script_report_filters(script: &str) -> Vec<ReportFilterDef> {
     while i < bytes.len() {
         if bytes[i] == b'{' {
             if let Some(obj_block) = extract_balanced_block(&array_block[i..], '{', '}') {
-                if let Some(def) = parse_js_filter_object(obj_block) {
+                if let Some(def) = parse_js_filter_object(obj_block, &mut system_default) {
                     defs.push(def);
                 }
                 i += obj_block.len();
@@ -633,7 +640,10 @@ fn extract_balanced_block(text: &str, open: char, close: char) -> Option<&str> {
     None
 }
 
-fn parse_js_filter_object(obj: &str) -> Option<ReportFilterDef> {
+fn parse_js_filter_object(
+    obj: &str,
+    system_default: &mut impl FnMut(&str) -> Option<bool>,
+) -> Option<ReportFilterDef> {
     let fieldname = extract_js_prop(obj, "fieldname")?;
     if fieldname.is_empty() {
         return None;
@@ -643,6 +653,25 @@ fn parse_js_filter_object(obj: &str) -> Option<ReportFilterDef> {
     let options = extract_js_prop(obj, "options").unwrap_or_default();
     let default_value = extract_js_prop(obj, "default")
         .or_else(|| extract_js_scalar_prop(obj, "default"))
+        .or_else(|| {
+            if fieldtype != "Check" {
+                return None;
+            }
+            let expression = extract_js_prop_value(obj, "default")?
+                .strip_prefix("frappe.boot.sysdefaults.")?;
+            let (key, branches) = expression.split_once('?')?;
+            let key = key.trim();
+            if key.is_empty() || !key.bytes().all(|ch| ch.is_ascii_alphanumeric() || ch == b'_') {
+                return None;
+            }
+            let (enabled, disabled) = branches.split_once(':')?;
+            let disabled = disabled.split([',', '}']).next()?.trim();
+            let enabled = enabled.trim();
+            if !matches!(enabled, "0" | "1") || !matches!(disabled, "0" | "1") {
+                return None;
+            }
+            Some(if system_default(key)? { enabled } else { disabled }.to_owned())
+        })
         .unwrap_or_default();
     let mandatory = extract_js_bool_prop(obj, "reqd") || extract_js_bool_prop(obj, "mandatory");
     let wildcard_filter = extract_js_bool_prop(obj, "wildcard_filter");
@@ -709,7 +738,7 @@ fn extract_js_prop(obj: &str, key: &str) -> Option<String> {
     None
 }
 
-fn extract_js_scalar_prop(obj: &str, key: &str) -> Option<String> {
+fn extract_js_prop_value<'a>(obj: &'a str, key: &str) -> Option<&'a str> {
     for pattern in [
         format!("\"{key}\""),
         format!("'{key}'"),
@@ -728,16 +757,27 @@ fn extract_js_scalar_prop(obj: &str, key: &str) -> Option<String> {
             };
             &after_key[colon + 1..]
         };
-        let token: String = after_colon
-            .trim_start()
-            .chars()
-            .take_while(|ch| !matches!(ch, ',' | '}' | ']' | ')') && !ch.is_whitespace())
-            .collect();
-        if matches!(token.as_str(), "true" | "false") || token.parse::<f64>().is_ok() {
-            return Some(token);
-        }
+        return Some(after_colon.trim_start());
     }
     None
+}
+
+fn extract_js_scalar_prop(obj: &str, key: &str) -> Option<String> {
+    let token = extract_js_prop_value(obj, key)?
+        .split(|ch: char| matches!(ch, ',' | '}' | ']' | ')') || ch.is_whitespace())
+        .next()?;
+    (matches!(token, "true" | "false") || token.parse::<f64>().is_ok())
+        .then(|| token.to_owned())
+}
+
+fn js_truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        Value::Number(value) => value.as_f64().is_some_and(|value| value != 0.0),
+        Value::String(value) => !value.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
 }
 
 fn extract_js_bool_prop(obj: &str, key: &str) -> bool {
@@ -852,18 +892,19 @@ pub fn parse_report_column(raw: &Value, index: usize) -> ReportColumn {
 
 /// Parses a `frappe.desk.query_report.run` response payload into a normalized `ReportResult`.
 pub fn parse_query_report_response(report_name: &str, payload: &Value) -> ReportResult {
-    let columns: Vec<ReportColumn> = payload
+    let visible_columns: Vec<(usize, ReportColumn)> = payload
         .get("columns")
         .and_then(Value::as_array)
         .map(|arr| {
             arr.iter()
                 .enumerate()
-                .map(|(i, col)| parse_report_column(col, i))
-                .filter(|col| !col.hidden)
+                .map(|(i, col)| (i, parse_report_column(col, i)))
+                .filter(|(_, col)| !col.hidden)
                 .collect()
         })
         .unwrap_or_default();
 
+    let columns: Vec<_> = visible_columns.iter().map(|(_, column)| column.clone()).collect();
     let skip_total_row = payload
         .get("skip_total_row")
         .map(value_as_bool)
@@ -914,8 +955,8 @@ pub fn parse_query_report_response(report_name: &str, payload: &Value) -> Report
             });
         } else if let Some(arr) = raw_row.as_array() {
             let mut values = Vec::with_capacity(columns.len());
-            for idx in 0..columns.len() {
-                values.push(arr.get(idx).cloned().unwrap_or(Value::Null));
+            for (index, _) in &visible_columns {
+                values.push(arr.get(*index).cloned().unwrap_or(Value::Null));
             }
             let is_total_row =
                 is_last && !skip_total_row && (add_total_row || is_likely_total_label(values.first()));
@@ -1455,7 +1496,7 @@ frappe.query_reports["Stock Balance"] = {
     ]
 };
 "#;
-        let filters = parse_script_report_filters(js);
+        let filters = parse_script_report_filters(js, |_| None);
         assert_eq!(filters.len(), 3);
         assert_eq!(filters[0].fieldname, "company");
         assert_eq!(filters[0].options, "Company");
@@ -1465,7 +1506,7 @@ frappe.query_reports["Stock Balance"] = {
     }
 
     #[test]
-    fn parses_scalar_script_defaults_but_ignores_dynamic_expressions() {
+    fn parses_scalar_and_site_dependent_check_defaults() {
         let js = r#"
 frappe.query_reports["General Ledger"] = {
     filters: [
@@ -1494,12 +1535,20 @@ frappe.query_reports["General Ledger"] = {
             label: __("Show Details"),
             fieldtype: "Check",
             default: true,
+        },
+        {
+            fieldname: "include_dimensions",
+            fieldtype: "Check",
+            default: frappe.boot.sysdefaults.disable_include_dimensions ? 0 : 1,
         }
     ]
 };
 "#;
-        let filters = parse_script_report_filters(js);
-        assert_eq!(filters.len(), 4);
+        let filters = parse_script_report_filters(js, |key| {
+            assert_eq!(key, "disable_include_dimensions");
+            Some(false)
+        });
+        assert_eq!(filters.len(), 5);
         assert_eq!(filters[0].default_value, "");
         assert_eq!(
             filters[1].default_value,
@@ -1507,6 +1556,8 @@ frappe.query_reports["General Ledger"] = {
         );
         assert_eq!(filters[2].default_value, "1");
         assert_eq!(filters[3].default_value, "true");
+        assert_eq!(filters[4].default_value, "1");
+        assert_eq!(parse_script_report_filters(js, |_| Some(true))[4].default_value, "0");
     }
 
     #[test]

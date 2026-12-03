@@ -898,12 +898,12 @@ export component FrappeListView inherits Rectangle {
             colorize: white;
         }
     }
-    for column[index] in root.columns: Rectangle {
+    for column[index] in root.columns: column-header := Rectangle {
         x: 16px + root.column-x(index);
         y: root.table-top;
         width: root.width-at(index);
         height: 30px;
-        ActionHitTarget {
+        column-sort := ActionHitTarget {
             x: index == 0 ? 30px : 0px;
             width: parent.width - self.x;
             height: parent.height;

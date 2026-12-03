@@ -532,7 +532,7 @@ class NativeDriver:
             for text in reversed(pressed):
                 self.key(text, "Release")
 
-    def form_control(self, name, role, *, needs_value=False, require_enabled=False):
+    def form_control(self, name, role, *, needs_value=False, require_enabled=False, name_pattern=None):
         def body():
             handles = self.mcp.data(
                 "find_elements_by_id", windowHandle=self.window, elementsId="FrappeFormView::body-scroll",
@@ -554,7 +554,10 @@ class NativeDriver:
         attempt = 0
         while time.monotonic() < deadline:
             delta = 10000 if attempt % 14 == 0 else -max(80, size["height"] * 0.75)
-            for element in self.named_controls(name):
+            controls = self.named_controls(name) if name_pattern is None else (
+                element for element in self.tree() if name_pattern.fullmatch(element.get("accessibleLabel") or "")
+            )
+            for element in controls:
                 if (element.get("accessibleRole") or "").casefold() != expected_role or element.get("accessibleEnabled") is False:
                     continue
                 if require_enabled and element.get("accessibleEnabled") is not True:
@@ -594,7 +597,13 @@ class NativeDriver:
         raise ActionError(f"Native input {pattern!r} holds {actual!r}, expected {value!r}")
 
     def set_field(self, field, value):
-        self.input({"description": "Description"}[field], value, body=True)
+        label = {"description": "Description"}[field]
+        try:
+            self.form_control(label, "TextInput")
+        except ActionError:
+            # Desk's web driver opens a collapsed section before editing its field.
+            self.click_form_control(label, "Button")
+        self.input(label, value, body=True)
 
     def control_shown(self, label):
         expected = {label}
@@ -668,7 +677,9 @@ class NativeDriver:
 
     def form_number(self, field, label, table=None, row=1):
         name = f"{label} row {row}" if table else label
-        return numeric_value(self.form_control(name, "Text", needs_value=True)["accessibleValue"])
+        pattern = None if table else re.compile(re.escape(name) + r"(?: \([A-Z]{3}\))?")
+        control = self.form_control(name, "Text", needs_value=True, name_pattern=pattern)
+        return numeric_value(control["accessibleValue"])
 
     def focus_field(self, field):
         print_fields = {"print_format": "Print Format", "pdf_page_size": "Paper Size", "print_font": "Font"}

@@ -83,28 +83,26 @@ def _fake_settings_direction(direction: str, seed: int, defect: str) -> dict[str
 		"fields": ["`tabSales Invoice`.`name`", "`tabSales Invoice`.`customer`", "`tabSales Invoice`.`grand_total`"],
 		"page_length": 20 if seed % 2 == 0 else 100,
 	}
-	native_saved = copy.deepcopy(expected)
-	web_saved = copy.deepcopy(expected)
-	native_observed = copy.deepcopy(expected)
-	web_observed = copy.deepcopy(expected)
-	if defect == "settings_lost" and direction == "native_to_web":
-		web_observed.pop("fields")
-	if direction == "native_to_web":
-		evidence = {"native_saved": native_saved, "web_observed": web_observed}
-	else:
-		evidence = {"web_saved": web_saved, "native_observed": native_observed}
+	saved = {key: copy.deepcopy(expected[key]) for key in ("sort_by", "sort_order", "filters")}
+	writer = copy.deepcopy(expected)
+	reader = copy.deepcopy(expected)
+	if defect == "settings_lost" and direction == "web_to_native":
+		reader["sort_order"] = "asc" if saved["sort_order"] == "desc" else "desc"
 	return {
-		**evidence,
-		"expected": expected,
-		"ui_operations": {"sort": True, "filters": True, "columns": True, "page_length": True},
+		"expected_write": {key: copy.deepcopy(expected[key]) for key in saved},
+		"saved": saved,
+		"writer_observed": writer,
+		"reader_observed": reader,
 	}
 
 
 def _fake_user_settings_probe(seed: int, defect: str) -> dict[str, Any]:
+	initial = _fake_settings_direction("native_to_web", seed, "")
 	return {
-		"schema": 1,
+		"schema": 2,
 		"doctype": "Sales Invoice",
 		"route": "/app/sales-invoice",
+		"initial": {"native_observed": initial["writer_observed"], "web_observed": initial["reader_observed"]},
 		"directions": {
 			direction: _fake_settings_direction(direction, seed, defect)
 			for direction in ("native_to_web", "web_to_native")

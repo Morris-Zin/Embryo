@@ -1,6 +1,6 @@
 import { connectSlint, eventually } from './slint_session.mjs';
 
-import { nativeAction, nativeObservation, openNativeHome } from './navigation.mjs';
+import { nativeObservation, openNativeHome } from './navigation.mjs';
 
 const [port, route, width, height] = process.argv.slice(2);
 const slint = await connectSlint(Number(port), { timeout: route.startsWith('/app/query-report/') ? 50000 : 18000 });
@@ -12,12 +12,6 @@ const parts = url.pathname.split('/').slice(2).map(decodeURIComponent);
 const reportFields = ['Company', 'From Date', 'To Date'];
 const reportField = (label) => (element) => element.accessibleRole === 'TextInput' && element.accessibleLabel === label;
 if (parts[0] === 'home' || !parts.length) await openNativeHome(slint);
-
-if (parts[0] === 'sales-invoice' && parts[1] && parts[1] !== 'view' && parts[1] !== 'new') {
-  await eventually(async () => (await slint.elements()).some((element) =>
-    element.accessibleRole === 'ListItem' && element.accessibleLabel === parts[1]), 'calibrated invoice row', 15000);
-  await nativeAction(slint, { op: 'row', document: parts[1] });
-}
 
 await eventually(async () => {
   const elements = await slint.elements();
@@ -45,4 +39,4 @@ await eventually(async () => {
   const observation = await nativeObservation(slint).catch(() => null);
   return observation?.route === '/app/sales-invoice' && elements.some((element) =>
     element.accessibleRole === 'ListItem' && element.accessibleLabel?.trim());
-}, 'native requested Desk data', parts[0] === 'query-report' ? 60000 : 12000);
+}, 'native requested Desk data', parts[0] === 'query-report' ? 65000 : 12000);

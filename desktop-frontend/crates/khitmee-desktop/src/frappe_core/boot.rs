@@ -586,6 +586,16 @@ pub(crate) fn frappe_grouped_number(number: f64, precision: usize) -> String {
 
 
 
+pub(super) fn frappe_company_currency<'a>(
+    boot: Option<&'a serde_json::Value>,
+    document: &serde_json::Value,
+) -> Option<&'a str> {
+    let company = document["company"].as_str()?;
+    boot?["docs"].as_array()?.iter()
+        .find(|doc| doc["doctype"] == ":Company" && doc["name"] == company)?
+        ["default_currency"].as_str()
+}
+
 pub(super) fn frappe_currency_code(
     boot: Option<&serde_json::Value>,
     document: &serde_json::Value,
@@ -604,7 +614,9 @@ pub(super) fn frappe_currency_code(
         .and_then(|field| field.get("options"))
         .and_then(|value| value.as_str())
         .unwrap_or_default();
-    if !field_options.contains(':') && document.get(field_options).and_then(|value| value.as_str()).is_some() {
+    if field_options == "Company:company:default_currency" {
+        frappe_company_currency(boot, document).map(str::to_owned).unwrap_or(default_code)
+    } else if !field_options.contains(':') && document.get(field_options).and_then(|value| value.as_str()).is_some() {
         document.get(field_options).and_then(|value| value.as_str()).unwrap_or(&default_code).to_owned()
     } else if field_options.len() == 3 && field_options.chars().all(|character| character.is_ascii_uppercase()) {
         field_options.to_owned()
@@ -628,7 +640,15 @@ pub(crate) fn frappe_currency_symbol_for_field(
     fieldname: &str,
 ) -> String {
     let code = frappe_currency_code(boot, document, meta, fieldname);
-    state.frappe_currency_symbols.get(&code).cloned().unwrap_or(code)
+    let boot_symbol = boot.and_then(|boot| boot["docs"].as_array()).and_then(|docs| {
+        docs.iter()
+            .find(|doc| doc["doctype"] == ":Currency" && doc["name"] == code)
+            .and_then(|doc| doc["symbol"].as_str())
+            .filter(|symbol| !symbol.is_empty())
+    });
+    boot_symbol.map(str::to_owned)
+        .or_else(|| state.frappe_currency_symbols.get(&code).cloned())
+        .unwrap_or(code)
 }
 
 pub(crate) fn frappe_user_datetime_text(value: Option<&serde_json::Value>, user_time_zone: &str) -> Option<String> {

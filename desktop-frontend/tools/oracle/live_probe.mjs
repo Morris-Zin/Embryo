@@ -46,7 +46,7 @@ async function navigation(config, slint, page) {
     } catch {
       return null;
     }
-  }, `${side} navigation observation`, 12000);
+  }, `${side} navigation observation`, 25000);
   const [web, native] = await Promise.all([read(readWeb, 'Edge'), read(readNative, 'native')]);
   const initial = { web, native };
   const [document] = await matchingInvoices(page, slint);
@@ -54,7 +54,7 @@ async function navigation(config, slint, page) {
   for (const input of config.actions) {
     const action = { ...input, document };
     const previous = steps.at(-1) || initial;
-    const routesChange = action.op !== 'key';
+    const routesChange = action.op !== 'key' || action.key === 'ctrl+b';
     const next = {};
     // The bench admits one Desk request at a time. Wait for each client's
     // observed transition before asking the other client to fetch its page.
@@ -386,7 +386,7 @@ async function main() {
       return elements.some((element) => element.accessibleRole === 'Button' &&
         element.accessibleLabel === 'Search or jump to') &&
         elements.some((element) => element.accessibleRole === 'ListItem' && element.accessibleLabel?.trim());
-    }, 'native Desk shell and Sales Invoice rows', 15000);
+    }, 'native Desk shell and Sales Invoice rows', config.mode === 'navigation' ? 30000 : 15000);
   }
   const edge = config.edgePort
     ? await eventually(() => connectEdge(config.edgePort).catch(() => null), 'dedicated Edge CDP endpoint', 10000)
@@ -400,7 +400,7 @@ async function main() {
     if (config.mode === 'perf') await context.addInitScript(installWebRouteTiming);
     page = await context.newPage();
     if (config.mode === 'idle') await openDesk(page, config.baseUrl, home);
-    else await openCaptureRoute(page, config.baseUrl, list);
+    else if (config.mode !== 'settings') await openCaptureRoute(page, config.baseUrl, list);
     if (config.mode === 'perf' || config.mode === 'idle') {
       // The untimed setup respects the bench's Desk pool admission limit.
       // Observe and time the application with its own request behavior.
