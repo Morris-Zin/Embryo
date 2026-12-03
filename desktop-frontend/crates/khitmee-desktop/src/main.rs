@@ -875,7 +875,7 @@ fn main() -> Result<(), slint::PlatformError> {
             .unwrap_or_default(),
         frappe_active_doctype: 0,
         desk_loads: Default::default(),
-        frappe_metadata: HashMap::new(),
+        frappe_metadata: Default::default(),
         frappe_boot: None,
         frappe_active_workspace: String::new(),
         frappe_icon_sprites: HashMap::new(),

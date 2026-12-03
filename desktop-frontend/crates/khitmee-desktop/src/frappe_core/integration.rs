@@ -543,6 +543,7 @@ pub(crate) fn navigate_route(
         state.desk_loads.invalidate();
         desk.view_generation.bump();
         snapshot_active_view(app, state, desk);
+        release_inactive_route_models(app, state, desk.router.current(), &route);
         clear_list_route_filters(state, desk);
         app.set_frappe_list_scroll_y(0.0);
         if matches!(route, Route::List { .. }) {
@@ -565,6 +566,36 @@ pub(crate) fn navigate_route(
     }
     app.set_frappe_active_workspace(state.frappe_active_workspace.clone().into());
     sync_route_sidebar(app, desk);
+}
+
+fn release_inactive_route_models(app: &AppWindow, state: &mut PilotState, previous: &Route, next: &Route) {
+    // Reuse the virtualized list while inspecting documents from the same list.
+    // Recreating its Slint repeaters on every Back to list churns the renderer's
+    // layout and text caches even when the row models have not changed.
+    let same_doctype = route_doctype(previous).is_some() && route_doctype(previous) == route_doctype(next);
+    let keep_list = same_doctype
+        && matches!(next, Route::Form { .. } | Route::NewForm { .. })
+        && (matches!(previous, Route::List { .. }) || app.get_keep_frappe_list());
+    app.set_keep_frappe_list(keep_list);
+    if !keep_list && !(same_doctype && matches!(next, Route::List { .. })) {
+        state.desk_loads.list_grid = None;
+        state.desk_loads.list_window = None;
+        state.desk_loads.rendered_list = None;
+        super::list::sync_list_window(app, state);
+        app.set_frappe_list_columns(Default::default());
+    }
+    if !same_doctype || !matches!(next, Route::List { .. } | Route::Form { .. } | Route::NewForm { .. }) {
+        state.desk_loads.form_loaded = None;
+        state.desk_loads.form_extras = None;
+        state.desk_loads.form_enriched = false;
+        state.desk_loads.form_rendered_tab = None;
+        if matches!(previous, Route::Form { .. } | Route::NewForm { .. }) || !state.frappe_current_document.is_empty() {
+            state.frappe_current_document.clear();
+            state.frappe_current_document_payload = None;
+            state.frappe_form_dirty = false;
+            super::form::clear_form_models(app);
+        }
+    }
 }
 
 fn enter_counter_route(
@@ -927,6 +958,7 @@ pub(crate) fn navigate_router_history(
     forward: bool,
 ) -> bool {
     snapshot_active_view(app, state, desk);
+    let previous = desk.router.current().clone();
     let route = if forward {
         desk.router.forward().cloned()
     } else {
@@ -935,6 +967,9 @@ pub(crate) fn navigate_router_history(
     let Some(route) = route else {
         return false;
     };
+    if previous != route {
+        release_inactive_route_models(app, state, &previous, &route);
+    }
     crate::runtime::perf_trace::start(&route.desk_path().unwrap_or_default());
     app.set_shell_busy(false);
     state.desk_loads.invalidate();

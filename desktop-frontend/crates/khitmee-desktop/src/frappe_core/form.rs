@@ -2816,6 +2816,12 @@ pub(crate) fn show_form_pick_document_empty_state(
     app.set_frappe_content_height(640.0);
     app.set_frappe_activity_y(140.0);
     app.set_status_text(format!("Choose a {doctype} document").into());
+    clear_form_models(app);
+}
+
+pub(super) fn clear_form_models(app: &AppWindow) {
+    app.set_frappe_form_tags(Default::default());
+    app.set_frappe_form_actions(Default::default());
     app.set_frappe_form_tabs(slint_model(Vec::<FrappeFormTab>::new()));
     app.set_frappe_dashboard_groups(slint_model(Vec::<FrappeDashboardGroup>::new()));
     app.set_frappe_dashboard_links(slint_model(Vec::<FrappeDashboardLink>::new()));

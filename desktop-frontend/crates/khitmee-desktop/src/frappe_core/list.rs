@@ -1099,6 +1099,35 @@ pub(super) struct CachedListPage {
     request: ListRequest,
     page: std::sync::Arc<LoadedList>,
     loaded: std::time::Instant,
+    bytes: usize,
+}
+
+impl CachedListPage {
+    fn remember(pages: &mut std::collections::VecDeque<Self>, request: ListRequest, page: std::sync::Arc<LoadedList>) {
+        const BUDGET: usize = 4 * 1024 * 1024;
+        use super::route_cache::json_heap_bytes;
+        let json_bytes = |items: &Vec<serde_json::Value>| {
+            items.capacity() * std::mem::size_of::<serde_json::Value>()
+                + items.iter().map(json_heap_bytes).sum::<usize>()
+        };
+        let bytes = json_bytes(&page.keys) + json_bytes(&page.values)
+            + page.preferences.saved_filters.as_ref().map_or(0, json_bytes)
+            + request.route_filters.as_ref().map_or(0, json_bytes)
+            + request.preferences.as_ref().and_then(|prefs| prefs.saved_filters.as_ref()).map_or(0, json_bytes)
+            + request.filters.iter().map(|(key, value)| key.capacity() + value.capacity()).sum::<usize>()
+            + page.link_titles.iter().map(|((doctype, name), title)| {
+                doctype.capacity() + name.capacity() + title.capacity()
+            }).sum::<usize>();
+        pages.retain(|item| item.request != request);
+        if bytes > BUDGET || page.values.len() > 100 {
+            return;
+        }
+        let mut retained = pages.iter().map(|item| item.bytes).sum::<usize>();
+        while pages.len() >= 4 || retained + bytes > BUDGET {
+            retained -= pages.pop_front().expect("cache must contain an entry to evict").bytes;
+        }
+        pages.push_back(Self { request, page, loaded: std::time::Instant::now(), bytes });
+    }
 }
 
 pub(super) struct ListGrid {
@@ -1284,7 +1313,8 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
             limit: state.frappe_limit,
         }),
     };
-    let cached = (screen == 5).then(|| state.desk_loads.list_pages.iter().rev().find(|entry| {
+    let pages = &mut state.desk_loads.list_pages;
+    let cached = (screen == 5).then(|| pages.iter().rposition(|entry| {
         entry.request.doctype == request.doctype
             && entry.request.route_filters == request.route_filters
             && entry.request.filters == request.filters
@@ -1292,8 +1322,11 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                 Some(preferences) => preferences == &entry.page.preferences,
                 None => entry.request.preferences.is_none(),
             }
-    })).flatten()
-        .map(|page| (page.page.clone(), page.loaded));
+    })).flatten().and_then(|index| pages.remove(index)).map(|entry| {
+        let snapshot = (entry.page.clone(), entry.loaded);
+        pages.push_back(entry);
+        snapshot
+    });
     let mut shown = None;
     if let Some((page, loaded)) = cached {
         if let Some(meta) = metadata.as_ref().and_then(|payload| frappe_root_meta(payload, &doctype)) {
@@ -1374,11 +1407,8 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                         };
                         restore_list_scroll(app, state);
                         state.desk_loads.rendered_list = Some(request.clone());
-                        let pages = &mut state.desk_loads.list_pages;
-                        pages.retain(|item| item.request != request);
-                        if pages.len() >= 4 { pages.pop_front(); }
-                        if state.desk_loads.write_revision == write_revision && page.values.len() <= 100 {
-                            pages.push_back(CachedListPage { request, page, loaded: std::time::Instant::now() });
+                        if state.desk_loads.write_revision == write_revision {
+                            CachedListPage::remember(&mut state.desk_loads.list_pages, request, page);
                         }
                     },
                 }

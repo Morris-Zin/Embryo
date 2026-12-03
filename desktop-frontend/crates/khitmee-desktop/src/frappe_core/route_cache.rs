@@ -7,9 +7,76 @@ use serde::Serialize;
 use serde_json::Value;
 use slint::ComponentHandle;
 use std::collections::hash_map::DefaultHasher;
+use std::{cell::Cell, collections::HashMap, mem::size_of};
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
+
+const METADATA_BUDGET: usize = 8 * 1024 * 1024;
+
+pub(crate) fn json_heap_bytes(value: &Value) -> usize {
+    match value {
+        Value::String(text) => text.capacity(),
+        Value::Array(items) => items.capacity() * size_of::<Value>()
+            + items.iter().map(json_heap_bytes).sum::<usize>(),
+        Value::Object(items) => items.iter().map(|(name, value)| {
+            // Include the map node overhead along with the decoded payload.
+            2 * size_of::<(String, Value)>() + name.capacity() + json_heap_bytes(value)
+        }).sum(),
+        _ => 0,
+    }
+}
+
+struct MetadataEntry {
+    value: Value,
+    bytes: usize,
+    used: Cell<u64>,
+}
+
+#[derive(Default)]
+pub(crate) struct MetadataCache {
+    entries: HashMap<String, MetadataEntry>,
+    clock: Cell<u64>,
+    bytes: usize,
+}
+
+impl MetadataCache {
+    fn tick(&self) -> u64 {
+        let next = self.clock.get() + 1;
+        self.clock.set(next);
+        next
+    }
+
+    pub(crate) fn get(&self, doctype: &str) -> Option<&Value> {
+        let entry = self.entries.get(doctype)?;
+        entry.used.set(self.tick());
+        Some(&entry.value)
+    }
+
+    pub(crate) fn insert(&mut self, doctype: String, value: Value) {
+        self.remove(&doctype);
+        let bytes = size_of::<MetadataEntry>() + doctype.capacity() + json_heap_bytes(&value);
+        // A single oversized schema is still needed by the current route.
+        // In that case it is the only retained schema.
+        while self.bytes + bytes > METADATA_BUDGET {
+            let Some(oldest) = self.entries.iter().min_by_key(|(_, entry)| entry.used.get())
+                .map(|(name, _)| name.clone()) else { break };
+            self.remove(&oldest);
+        }
+        self.bytes += bytes;
+        self.entries.insert(doctype, MetadataEntry { value, bytes, used: Cell::new(self.tick()) });
+    }
+
+    pub(crate) fn remove(&mut self, doctype: &str) {
+        if let Some(entry) = self.entries.remove(doctype) {
+            self.bytes -= entry.bytes;
+        }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
 
 fn cache_path(client: &ErpClient, category: &str, name: &str) -> Option<PathBuf> {
     if client.username().is_empty() { return None; }

@@ -526,11 +526,12 @@ pub(crate) fn frappe_metadata_for(
     client: &ErpClient,
     doctype: &str,
 ) -> Option<serde_json::Value> {
-    if !state.frappe_metadata.contains_key(doctype) {
-        let payload = crate::frappe_fetch_doctype_metadata(client, doctype).ok()?;
-        state.frappe_metadata.insert(doctype.to_owned(), payload);
+    if let Some(payload) = state.frappe_metadata.get(doctype) {
+        return Some(payload.clone());
     }
-    state.frappe_metadata.get(doctype).cloned()
+    let payload = crate::frappe_fetch_doctype_metadata(client, doctype).ok()?;
+    state.frappe_metadata.insert(doctype.to_owned(), payload.clone());
+    Some(payload)
 }
 
 pub(crate) fn frappe_root_meta(payload: &serde_json::Value, doctype: &str) -> Option<serde_json::Value> {
