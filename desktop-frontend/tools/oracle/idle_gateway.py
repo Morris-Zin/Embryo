@@ -13,8 +13,30 @@ HOP_HEADERS = frozenset({
 	"transfer-encoding", "upgrade", "host", "content-length",
 })
 NOTIFICATIONS = "/api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs"
+REPORT_COUNT = "/api/method/frappe.desk.reportview.get_count"
 RUN_REPORT = "/api/method/frappe.desk.query_report.run"
 INVOICE_LIST = "/api/method/frappe.desk.reportview.get"
+
+
+def idle_request_kind(method, path, body):
+	if method == "GET" and path == NOTIFICATIONS:
+		return "notification-poll"
+	if method != "POST" or path != REPORT_COUNT:
+		return path
+	try:
+		payload = json.loads(body or b"{}")
+		if payload["doctype"] != "Notification Log":
+			return path
+		filters = payload["filters"]
+		if (
+			set(filters) == {"read", "for_user"}
+			and type(filters["read"]) is int and filters["read"] == 0
+			and isinstance(filters["for_user"], str) and filters["for_user"].strip()
+		):
+			return "notification-poll"
+	except (KeyError, TypeError, ValueError):
+		pass
+	return path
 
 
 @contextmanager
@@ -49,13 +71,14 @@ def observe_erp_requests(base_url, *, report_filters=None, time_documents=False,
 			if not path.startswith("/") or self.path.startswith("//"):
 				self.send_error(400)
 				return
-			with lock:
-				requests.append((time.perf_counter(), path))
+			started = time.perf_counter()
 			timeout = 55 if report_filters and path == RUN_REPORT else 15
 			connection = self.upstream or http.client.HTTPConnection(upstream.hostname, upstream.port, timeout=timeout)
 			try:
 				length = int(self.headers.get("Content-Length", 0))
 				body = self.rfile.read(length) if length else None
+				with lock:
+					requests.append((started, path, idle_request_kind(self.command, path, body)))
 				headers = {key: value for key, value in self.headers.items() if key.lower() not in HOP_HEADERS}
 				fixed_list_request = False
 				if (fixed_invoice_page or invoice_name) and path == INVOICE_LIST and self.command == "POST":
@@ -114,12 +137,9 @@ def observe_erp_requests(base_url, *, report_filters=None, time_documents=False,
 
 	def observed(start, end):
 		with lock:
-			if not any(t < start and path.startswith("/api/") for t, path in requests):
+			if not any(t < start and path.startswith("/api/") for t, path, _ in requests):
 				return None
-			return sorted({
-				"notification-poll" if path == NOTIFICATIONS else path
-				for t, path in requests if start <= t <= end
-			})
+			return sorted({kind for t, _, kind in requests if start <= t <= end})
 
 	def timings():
 		with lock:

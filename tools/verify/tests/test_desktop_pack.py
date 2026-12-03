@@ -201,6 +201,14 @@ class DesktopNativeTelemetryTests(unittest.TestCase):
 		self.assertIsNone(probe.frame_evidence(8, 7)["repaints"])
 		self.assertIsNone(probe.frame_evidence(0, 0)["repaints"])
 
+	def test_idle_poll_exempts_only_the_notification_count(self):
+		gateway = sys.modules["idle_gateway"]
+		path = gateway.REPORT_COUNT
+		request = b'{"doctype":"Notification Log","filters":{"read":0,"for_user":"test@example.invalid"}}'
+		self.assertEqual(gateway.idle_request_kind("POST", path, request), "notification-poll")
+		self.assertEqual(gateway.idle_request_kind("POST", path, request.replace(b"Notification Log", b"Sales Invoice")), path)
+		self.assertEqual(gateway.idle_request_kind("POST", path, b'{"doctype":"Notification Log","filters":[]}'), path)
+
 	def test_virtualized_invoice_viewports_require_stable_overlap(self):
 		extend = sys.modules["capture_pair"]._extend_invoice_page
 		self.assertEqual(extend(["one", "two", "three"], ["two", "three", "four"]), ["one", "two", "three", "four"])

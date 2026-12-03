@@ -97,3 +97,6 @@ The idle probe launches directly into native Home and waits for its data frame
 before sampling. It counts renderer completions in the app trace over the
 60-second interval. This avoids using the arrival times of Slint's one-second
 console summaries to infer whether the renderer ran.
+The network observer recognizes both requests in the permitted notification
+poll, including the unread count with a Notification Log filter for one user.
+Other report count requests still fail the idle law.
