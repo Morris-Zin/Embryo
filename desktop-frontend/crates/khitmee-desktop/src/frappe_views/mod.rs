@@ -166,7 +166,9 @@ impl FrappeViewsController {
                 }
                 FrappeViewMode::Calendar => {
                     if self.calendar.doctype != doctype {
-                        self.calendar = CalendarViewState::new(doctype, self.calendar.today);
+                        let mut calendar = CalendarViewState::new(doctype, self.calendar.today);
+                        calendar.system_zone = self.calendar.system_zone;
+                        self.calendar = calendar;
                     }
                     self.calendar.load_from_erp(client)?;
                 }

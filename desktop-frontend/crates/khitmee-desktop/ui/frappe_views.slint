@@ -1117,7 +1117,8 @@ component EventPill inherits Rectangle {
     border-width: touch.has-hover ? 1px : 0px;
     border-color: root.tone;
     accessible-role: button;
-    accessible-label: root.event.time-label + " " + root.event.title;
+    accessible-label: root.event.title;
+    accessible-description: root.event.time-label;
     accessible-action-default => { root.open(root.event.id); }
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -1142,7 +1143,7 @@ component Segment inherits Rectangle {
     border-width: root.active || focus.has-focus ? 1px : 0px;
     border-color: focus.has-focus ? Theme.focus-ring : Theme.border;
     accessible-role: button;
-    accessible-label: root.text + " view";
+    accessible-label: root.text;
     accessible-action-default => { root.clicked(); }
     focus := FocusScope {
         key-pressed(event) => {
@@ -1444,7 +1445,14 @@ export component FrappeCalendarView inherits Rectangle {
     callback add-clicked();
     callback refresh-clicked();
 
+    in property <string> sort-label: "Created On";
+    callback sort-changed(int);
+    callback filter-changed(string);
+    callback calendar-selected(string);
+
     property <bool> hide-weekends;
+    property <bool> filter-open;
+    property <string> filter-text;
 
     background: Theme.surface;
 
@@ -1452,6 +1460,18 @@ export component FrappeCalendarView inherits Rectangle {
         padding-left: ViewTokens.chrome-inset;
         PageHead {
             title: root.doctype-title == "" ? "Calendar" : root.doctype-title + " Calendar";
+            Button {
+                text: "Filter";
+                variant: "secondary";
+                clicked => { root.filter-open = !root.filter-open; }
+            }
+            MenuButton {
+                text: root.sort-label;
+                accessible-name: root.sort-label;
+                items: ["Last Updated On", "Created On", "ID"];
+                selected: root.sort-label;
+                picked(index) => { root.sort-changed(index); }
+            }
             ViewSwitcher {
                 view: "calendar";
                 view-selected(v) => { root.view-selected(v); }
@@ -1463,6 +1483,13 @@ export component FrappeCalendarView inherits Rectangle {
                 loading: root.loading;
                 clicked => { root.refresh-clicked(); }
             }
+            MenuButton {
+                text: "…";
+                accessible-name: "Menu";
+                accessible-role: button;
+                items: ["Event", "Holiday List", "Sales Order", "Task", "ToDo", "Work Order"];
+                picked(index, doctype) => { root.calendar-selected(doctype); }
+            }
             Button {
                 text: "+ Add " + root.doctype-title;
                 enabled: !root.loading;
@@ -1473,6 +1500,27 @@ export component FrappeCalendarView inherits Rectangle {
             message: root.status-message;
             retry => { root.refresh-clicked(); }
         }
+        if root.filter-open: HorizontalLayout {
+            padding: Theme.spacing-2;
+            spacing: Theme.spacing-2;
+            alignment: end;
+            TextInput {
+                width: 220px;
+                accessible-name: "Filter by ID";
+                placeholder-text: "ID contains";
+                text <=> root.filter-text;
+                accepted(value) => { root.filter-changed(value); root.filter-open = false; }
+            }
+            Button {
+                text: "Apply Filters";
+                clicked => { root.filter-changed(root.filter-text); root.filter-open = false; }
+            }
+            Button {
+                text: "Clear Filters";
+                variant: "secondary";
+                clicked => { root.filter-text = ""; root.filter-changed(""); root.filter-open = false; }
+            }
+        }
         HorizontalLayout {
             height: 48px;
             padding-left: Theme.spacing-4;
@@ -1482,7 +1530,7 @@ export component FrappeCalendarView inherits Rectangle {
             spacing: Theme.spacing-2;
             IconButton {
                 icon: @image-url("icons/chevron-left.svg");
-                accessible-name: "Previous period";
+                accessible-name: "Previous";
                 clicked => { root.prev-period(); }
             }
             ViewLabel {
@@ -1493,7 +1541,7 @@ export component FrappeCalendarView inherits Rectangle {
             }
             IconButton {
                 icon: @image-url("icons/chevron-right.svg");
-                accessible-name: "Next period";
+                accessible-name: "Next";
                 clicked => { root.next-period(); }
             }
             Rectangle {

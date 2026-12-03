@@ -845,7 +845,13 @@ fn load_view_route(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
             desk.views.kanban.active_board_name = board.clone();
             (doctype, FrappeViewMode::Kanban)
         }
-        Route::Calendar { doctype } => (doctype, FrappeViewMode::Calendar),
+        Route::Calendar { doctype } => {
+            desk.views.calendar.system_zone = state.frappe_boot.as_ref()
+                .and_then(|boot| boot.pointer("/time_zone/system"))
+                .and_then(serde_json::Value::as_str)
+                .and_then(|zone| zone.parse().ok());
+            (doctype, FrappeViewMode::Calendar)
+        }
         Route::Print { doctype, name, format } => {
             desk_print::prepare(state, desk, doctype, name, format);
             (doctype, FrappeViewMode::PrintPreview)
@@ -2346,6 +2352,11 @@ pub fn sync_views_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
             .collect(),
     ));
 
+    app.set_calendar_sort_label(match v.calendar.sort_field.as_str() {
+        "modified" => "Last Updated On",
+        "name" => "ID",
+        _ => "Created On",
+    }.into());
     app.set_calendar_period_label(v.calendar.period_label.clone().into());
     app.set_calendar_view_mode(v.calendar.mode.as_str().into());
     app.set_calendar_status_message(v.calendar.status_message.clone().into());
@@ -4052,6 +4063,46 @@ pub fn bind_full_desk_callbacks(
             let mut desk_ref = desk.borrow_mut();
             let route = desk_ref.router.current().clone();
             load_view_route(&app, &mut state_ref, &mut desk_ref, &route);
+        }
+    });
+    app.on_calendar_selected({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |doctype| {
+            let route = Route::Calendar { doctype: doctype.to_string() };
+            navigate_view_route(&app.unwrap(), &mut state.borrow_mut(), &mut desk.borrow_mut(), route);
+        }
+    });
+    app.on_calendar_sort_changed({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |index| {
+            let Some(field) = ["modified", "creation", "name"].get(index as usize) else { return };
+            let mut desk = desk.borrow_mut();
+            let calendar = &mut desk.views.calendar;
+            calendar.sort_descending = calendar.sort_field != *field || !calendar.sort_descending;
+            calendar.sort_field = (*field).to_owned();
+            queue_view_work(&app.unwrap(), &mut state.borrow_mut(), &mut desk, |views, client| {
+                let _ = views.calendar.load_from_erp(client);
+            });
+        }
+    });
+    app.on_calendar_filter_changed({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |value| {
+            let mut desk = desk.borrow_mut();
+            let calendar = &mut desk.views.calendar;
+            calendar.filters.clear();
+            if !value.trim().is_empty() {
+                calendar.filters.push(serde_json::json!([calendar.doctype, "name", "like", format!("%{}%", value.trim())]));
+            }
+            queue_view_work(&app.unwrap(), &mut state.borrow_mut(), &mut desk, |views, client| {
+                let _ = views.calendar.load_from_erp(client);
+            });
         }
     });
     app.on_calendar_prev_period({

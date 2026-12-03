@@ -81,9 +81,12 @@ pub struct CalendarFieldMap {
     pub start: String,
     pub end: String,
     pub id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub title: String,
     #[serde(rename = "allDay", skip_serializing_if = "Option::is_none")]
     pub all_day: Option<String>,
+    #[serde(rename = "convertToUserTz", skip_serializing_if = "Option::is_none")]
+    pub convert_to_user_tz: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -98,6 +101,7 @@ impl Default for CalendarFieldMap {
             id: "name".to_owned(),
             title: "name".to_owned(),
             all_day: None,
+            convert_to_user_tz: None,
             status: Some("status".to_owned()),
             color: None,
         }
@@ -119,8 +123,9 @@ impl Default for CalendarConfig {
                 start: "start".to_owned(),
                 end: "end".to_owned(),
                 id: "name".to_owned(),
-                title: "name".to_owned(),
-                all_day: Some("allDay".to_owned()),
+                title: String::new(),
+                all_day: Some("all_day".to_owned()),
+                convert_to_user_tz: Some("convert_to_user_tz".to_owned()),
                 status: None,
                 color: None,
             },
@@ -440,16 +445,20 @@ impl ErpClient {
         start: &str,
         end: &str,
         config: &CalendarConfig,
+        filters: &Value,
+        order_by: &str,
     ) -> ErpResult<Vec<CalendarEvent>> {
         let field_map = serde_json::to_string(&config.field_map)
             .map_err(|err| Box::new(ErpError(format!("invalid calendar field_map: {err}"))))?;
+        let filters = filters.to_string();
         let payload = self.get_method(
             &config.events_method,
             &[
                 ("doctype", doctype),
                 ("start", start),
                 ("end", end),
-                ("filters", "[]"),
+                ("filters", filters.as_str()),
+                ("order_by", order_by),
                 ("field_map", field_map.as_str()),
             ],
         )?;
@@ -969,6 +978,7 @@ pub fn parse_calendar_script(script: &str, doctype: &str) -> Option<CalendarConf
         }
     }
     map.all_day = entries.remove("allDay");
+    map.convert_to_user_tz = entries.remove("convertToUserTz");
     map.status = entries.remove("status");
     map.color = entries.remove("color");
     if let Some(method) = events_method {
@@ -1292,6 +1302,7 @@ mod tests {
             id: "name".to_owned(),
             title: "customer_name".to_owned(),
             all_day: Some("all_day".to_owned()),
+            convert_to_user_tz: None,
             status: Some("status".to_owned()),
             color: Some("color".to_owned()),
         };

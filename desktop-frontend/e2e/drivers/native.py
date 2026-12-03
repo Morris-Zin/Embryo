@@ -108,7 +108,7 @@ def element_types(element):
 ACRONYMS = {
     "api": "API", "bom": "BOM", "crm": "CRM", "gl": "GL", "gst": "GST",
     "hr": "HR", "irs": "IRS", "otp": "OTP", "pos": "POS", "uom": "UOM",
-    "vat": "VAT",
+    "todo": "ToDo", "vat": "VAT",
 }
 
 WORKSPACE_SLUGS = {

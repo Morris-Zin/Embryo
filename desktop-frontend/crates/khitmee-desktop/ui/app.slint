@@ -299,6 +299,10 @@ export component AppWindow inherits Window {
     in property <[FrappeKanbanColumn]> kanban-columns: [];
     in property <string> kanban-status-message: "";
     in property <bool> kanban-loading: false;
+    in property <string> calendar-sort-label: "Created On";
+    callback calendar-sort-changed(int);
+    callback calendar-filter-changed(string);
+    callback calendar-selected(string);
     in property <string> calendar-period-label: "";
     in property <string> calendar-view-mode: "month";
     in property <[FrappeCalendarCell]> calendar-cells: [];
@@ -1032,6 +1036,10 @@ export component AppWindow inherits Window {
         nav-items: root.frappe-nav-items;
         dock-items: root.frappe-dock-items;
         period-label: root.calendar-period-label;
+        sort-label: root.calendar-sort-label;
+        sort-changed(index) => { root.calendar-sort-changed(index); }
+        filter-changed(value) => { root.calendar-filter-changed(value); }
+        calendar-selected(doctype) => { root.calendar-selected(doctype); }
         view-mode: root.calendar-view-mode;
         cells: root.calendar-cells;
         status-message: root.calendar-status-message;

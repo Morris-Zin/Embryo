@@ -245,6 +245,13 @@ impl ErpClient {
         )
     }
 
+    pub fn doctype_metadata_with_parent(&self, doctype: &str) -> ErpResult<Value> {
+        self.post_method(
+            "frappe.desk.form.load.getdoctype",
+            &json!({ "doctype": doctype, "with_parent": 1 }),
+        )
+    }
+
     pub fn document_count(&self, doctype: &str, filters: &[(String, String)]) -> ErpResult<i64> {
         let filters = json!(filters
             .iter()
