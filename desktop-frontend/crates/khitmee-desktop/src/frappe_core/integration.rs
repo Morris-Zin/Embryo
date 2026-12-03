@@ -160,6 +160,10 @@ enum WorkspaceAsyncMessage {
         generation: u64,
         page: WorkspacePage,
     },
+    HomeContent {
+        generation: u64,
+        page: WorkspacePage,
+    },
 }
 
 pub(crate) struct AuthenticatedSession {
@@ -1341,6 +1345,15 @@ fn start_workspace_page(app: &AppWindow, desk: &mut FullDeskControllers, workspa
             }
             khitmee_erp::views::retry_when_busy(|| client.workspace_desktop_page(&workspace_name))
                 .map(|mut page| {
+                    if workspace_name.eq_ignore_ascii_case("Home")
+                        && !(page.shortcuts.is_empty() && page.link_cards.is_empty()
+                            && page.number_cards.is_empty() && page.charts.is_empty())
+                    {
+                        let content = page.clone();
+                        let _ = weak.upgrade_in_event_loop(move |app| dispatch_workspace_async_message(
+                            &app, WorkspaceAsyncMessage::HomeContent { generation, page: content },
+                        ));
+                    }
                     WorkspaceController::hydrate_workspace_page(&client, &mut page);
                     super::route_cache::save_home(&client, &page);
                     page
@@ -1517,6 +1530,16 @@ fn handle_workspace_async_message(
             {
                 let _ = desk.workspace.finish_select_workspace(Ok(page));
                 sync_workspace_to_ui(app, &desk);
+            }
+        }
+        WorkspaceAsyncMessage::HomeContent { generation, page } => {
+            let mut desk = desk.borrow_mut();
+            if desk.workspace_generation.is_current(generation)
+                && matches!(desk.router.current(), Route::Home { .. })
+                && !desk.workspace.workspace.current_page.as_ref().is_some_and(|current| current.name == page.name)
+            {
+                let _ = desk.workspace.finish_select_workspace(Ok(page));
+                sync_workspace_to_ui(app, &desk);
                 crate::runtime::perf_trace::data_applied(app.window());
             }
         }
@@ -1543,8 +1566,11 @@ fn handle_workspace_async_message(
                     }
                     sync_workspace_to_ui(app, &desk_ref);
                     sync_awesomebar_to_ui(app, &desk_ref);
-                    if loaded && !desk_ref.sidebar_pending && matches!(desk_ref.router.current(), Route::Home { .. }) {
-                        crate::runtime::perf_trace::data_applied(app.window());
+                    if loaded && matches!(desk_ref.router.current(), Route::Home { .. }) {
+                        crate::runtime::perf_trace::home_widgets_applied();
+                        if !desk_ref.sidebar_pending {
+                            crate::runtime::perf_trace::data_applied(app.window());
+                        }
                     }
                 }
             }

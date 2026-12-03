@@ -87,11 +87,11 @@ accessibility polling, and transport are outside the measured intervals. The
 unchanged.
 
 Home starts loading once the authenticated boot data identifies the workspace.
-Sidebar initialization and workspace loading run concurrently. The workspace
-response identifies the number cards to fetch, and hydration uses bounded
-parallel requests. The native app can reuse a disk snapshot after authentication,
-keyed by site and user, while the server refreshes it. The cold law always
-creates a new profile, so its startup comparison includes the fresh Home load.
+Sidebar initialization and workspace loading run concurrently. Cold Home
+timing ends at the first frame with fresh workspace blocks on both clients.
+The number card values, shortcut counts and chart series can load after that
+frame. The native app can reuse a disk snapshot after authentication, keyed by
+site and user, while the server refreshes it. The cold law uses a fresh profile.
 
 
 ## Data and Home coverage
@@ -108,14 +108,14 @@ exercises rendering and row order. Saved settings need their own probe.
 
 The bench currently displays **Invalid expression set in filter account** on
 ERPNext Home. All four Home visual cells remain uncalibrated and fail closed.
-Cold Home data timing requires a healthy render. Direct Home captures acknowledge
+Cold Home data timing requires an unobstructed first workspace render. Direct Home captures acknowledge
 that exact dialog to observe the remaining Home shell. The idle probe lets Home
 requests settle, dismisses that same dialog through the stock Desk close control,
 and records how many times it did so. It checks the surface at both ends of the
 60-second sample. Other dialogs still fail the probe.
 
 The idle probe launches directly into native Home and waits for its data frame
-before sampling. It counts renderer completions in the app trace over the
+and widget data before sampling. It counts renderer completions in the app trace over the
 60-second interval. This avoids using the arrival times of Slint's one-second
 console summaries to infer whether the renderer ran.
 The network observer recognizes both requests in the permitted notification

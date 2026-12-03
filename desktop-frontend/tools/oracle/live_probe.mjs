@@ -276,8 +276,15 @@ async function coldWeb(edge, baseUrl, result) {
     const page = await context.newPage();
     const started = performance.now();
     try {
-      await openCaptureRoute(page, baseUrl, home);
+      await openDesk(page, baseUrl, home);
+      await page.locator('.standard-sidebar-item:visible').first().waitFor({ timeout: 10000 });
+      // Desk paints its workspace blocks before it fetches their live values.
+      await page.locator([
+        '.shortcut-widget-box:visible', '.links-widget-box:visible',
+        '.link-widget-box:visible', '.number-widget-box:visible', '.chart-widget-box:visible',
+      ].join(', ')).first().waitFor({ timeout: 15000 });
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await assertDeskRendered(page);
       return { data_visible_ms: performance.now() - started };
     } finally {
       result.first_paint_ms = await page.evaluate(() =>
@@ -374,8 +381,11 @@ async function main() {
   const slint = await connectSlint(config.port, { minimumWidth: 1024 });
   await exec(config.python, [counterScript, '--resize', String(config.pid), '1366', '768'], { timeout: 8000 });
   if (config.mode === 'idle') {
-    await eventually(async () => (await readNativeTrace(config.nativeTrace))
-      .some((entry) => entry.route === home && entry.event === 'data_frame'), 'native Home data frame', 30000);
+    await eventually(async () => {
+      const frames = (await readNativeTrace(config.nativeTrace)).filter((entry) => entry.route === home);
+      return frames.some((entry) => entry.event === 'data_frame') &&
+        frames.some((entry) => entry.event === 'home_widgets_applied');
+    }, 'native Home data frame and hydrated widgets', 30000);
     await openNativeHome(slint);
   }
   else {

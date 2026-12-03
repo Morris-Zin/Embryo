@@ -172,6 +172,14 @@ pub(crate) fn data_applied(window: &slint::Window) {
     });
 }
 
+pub(crate) fn home_widgets_applied() {
+    TRACE.with_borrow_mut(|trace| {
+        if let Some(trace) = trace.as_mut().filter(|trace| trace.route == "/app/home") {
+            trace.write("home_widgets_applied", Instant::now());
+        }
+    });
+}
+
 fn pending_frame() -> Option<Frame> {
     TRACE.with_borrow(|trace| {
         let trace = trace.as_ref()?;
