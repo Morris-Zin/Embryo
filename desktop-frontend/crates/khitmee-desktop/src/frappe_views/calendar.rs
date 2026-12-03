@@ -14,6 +14,19 @@ use serde_json::Value;
 
 const CURRENT_MARK: &str = "current";
 
+pub fn tape_clock() -> Option<(NaiveDate, Duration)> {
+    if !std::env::var("SLINT_BACKEND").ok()?.starts_with("headless-")
+        || std::env::var_os("SLINT_MCP_PORT").is_none()
+    {
+        return None;
+    }
+    let value = std::env::var("KHITMEE_TAPE_CALENDAR_CLOCK").ok()?;
+    let (date, seconds) = value.split_once(',')?;
+    let date = NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
+    let offset = Duration::try_seconds(seconds.parse().ok()?)?;
+    Some((date, offset))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CalendarMode {
     Month,
@@ -197,8 +210,12 @@ impl CalendarViewState {
             self.config_doctype = self.doctype.clone();
         }
         let (start, end) = self.visible_range();
+        let tape_offset = tape_clock().map(|(_, offset)| offset);
         let stamp = |date: NaiveDate| {
             let midnight = date.and_time(chrono::NaiveTime::MIN);
+            if let Some(offset) = tape_offset {
+                return (midnight + offset).format("%Y-%m-%d %H:%M:%S").to_string();
+            }
             let local = Local.from_local_datetime(&midnight).earliest();
             let server_time = self.system_zone.zip(local)
                 .map_or(midnight, |(zone, time)| time.with_timezone(&zone).naive_local());

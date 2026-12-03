@@ -1048,7 +1048,8 @@ impl FullDeskControllers {
         default_server_url: &str,
         session_store: std::sync::Arc<dyn crate::app_state::SessionCredentialStore>,
     ) -> Self {
-        let today = Local::now().date_naive();
+        let today = crate::frappe_views::calendar::tape_clock()
+            .map_or_else(|| Local::now().date_naive(), |(date, _)| date);
         Self {
             workspace: WorkspaceController::new(default_server_url),
             session_store,
