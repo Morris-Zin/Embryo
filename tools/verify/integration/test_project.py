@@ -69,6 +69,8 @@ class PortableProjectTests(unittest.TestCase):
 		self.descriptor = self.project / ".embryo" / "verify.toml"
 		self.verdict = self.outside / "verdict.json"
 		self.git("init", "--quiet")
+		# Hermetic against host Git config such as Git for Windows core.autocrlf=true.
+		self.git("config", "core.autocrlf", "false")
 		self.write(".embryo/verify.toml", _DESCRIPTOR)
 		self.write("checks.py", _PACK)
 		self.write("application.py", "def price(quantity):\n\treturn quantity * 2 + (quantity == 2) * 0\n")
