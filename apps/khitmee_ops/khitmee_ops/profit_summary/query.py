@@ -527,8 +527,9 @@ def format_summary_groups(groups, filters, *, currency_precision=3, float_precis
 		key=lambda group: (group.get("first_seen_key") or "9|9999-12-31|999999999999", str(group.get("group_id") or "")),
 	)
 	data = []
-	total_base = 0.0
-	total_buying = 0.0
+	# Stock Gross Profit emits integer amount totals until a group contributes.
+	total_base = 0
+	total_buying = 0
 	currency = filters.get("currency")
 
 	for group in ordered:
