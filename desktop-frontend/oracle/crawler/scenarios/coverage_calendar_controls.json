@@ -10,7 +10,7 @@
     "click_control Next",
     "click_control Menu",
     "press Escape",
-    "add_filter posting_date e2e",
+    "click_control Filter",
     "click_control descending",
     "press Control+g",
     "press Escape"
