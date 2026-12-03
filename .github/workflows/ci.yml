@@ -73,6 +73,26 @@ jobs:
       - name: Run Autoloop integration tests
         run: python -B -m unittest_parallel -s tools/autoloop/integration_tests -t tools -p "test_*.py" --level test -q
 
+  autoloop-windows-smoke:
+    name: Autoloop Windows shard smoke test
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.14"
+
+      - name: Run the shard worker with a Windows batch command
+        env:
+          AUTOLOOP_WINDOWS_SMOKE: "1"
+        run: python -B -m unittest tools.autoloop.test_autoloop.TestWorkflowMetadata.test_windows_shard_workflow_runs_cmd_and_writes_attestation
+
   verify-kernel:
     name: verify-kernel
     runs-on: ubuntu-latest

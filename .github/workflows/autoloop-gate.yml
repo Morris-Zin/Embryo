@@ -40,7 +40,7 @@ jobs:
       scope_anchor_sha: ${{ steps.gate.outputs.scope_anchor_sha }}
       shard_checks_b64: ${{ steps.gate.outputs.shard_checks_b64 }}
       shard_checks_sha256: ${{ steps.gate.outputs.shard_checks_sha256 }}
-      shard_matrix_json: ${{ steps.gate.outputs.shard_matrix_json }}
+      shard_matrix_json: ${{ steps.shard_runners.outputs.shard_matrix_json }}
     steps:
       - name: Checkout trusted default branch
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -121,6 +121,26 @@ jobs:
             --repo-slug "${{ github.repository }}" \
             --main-ref "origin/${DEFAULT_BRANCH}" \
             --github-output "${GITHUB_OUTPUT}"
+
+      - name: Validate hosted shard runners before dispatch
+        id: shard_runners
+        shell: bash
+        env:
+          SHARD_MATRIX_JSON: ${{ steps.gate.outputs.shard_matrix_json }}
+        run: |
+          python -I - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          shards = json.loads(os.environ["SHARD_MATRIX_JSON"])
+          for shard in shards:
+              # The default branch verifier may predate the runner field during rollout.
+              runner = shard.setdefault("runs_on", "ubuntu-latest")
+              if runner not in ("ubuntu-latest", "windows-latest"):
+                  raise SystemExit(f"ERROR: unsupported hosted shard runner {runner!r}")
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8", newline="\n") as output:
+              output.write(f"shard_matrix_json={json.dumps(shards, separators=(',', ':'))}\n")
+          PY
 
       # ADR 0010 v1: doctor is evidence-only here and must not alter the legacy gate.
       - name: Run advisory stack doctor (pre-review)
@@ -265,8 +285,11 @@ jobs:
     name: autoloop-shard-checks (${{ matrix.shard.shard_id }})
     needs: autoloop-preflight
     if: needs.autoloop-preflight.outputs.enrolled == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.shard.runs_on }}
     permissions: {}
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
       matrix:
@@ -305,8 +328,37 @@ jobs:
       - name: Install pinned Python dev tools
         run: |
           python -m pip install uv==0.13.10
-          PYTHON_BIN="$(command -v python)"
+          PYTHON_BIN="$(python -c 'import sys; print(sys.executable)')"
           UV_CACHE_DIR="$HOME/.cache/pip/uv" python -m uv pip install --system --python "$PYTHON_BIN" --group candidate-repo/apps/khitmee_ops/pyproject.toml:dev
+
+      - name: Set up Windows Rust and OpenSSL
+        if: matrix.shard.runs_on == 'windows-latest'
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.100.1-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Could not install the Rust toolchain.' }
+          rustup default 1.100.1-x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Could not select the Rust toolchain.' }
+          $openssl = Join-Path $env:ProgramFiles 'OpenSSL'
+          $lib = Join-Path $openssl 'lib\VC\x64\MD'
+          if (!(Test-Path -LiteralPath (Join-Path $lib 'libcrypto.lib'))) {
+            $lib = Join-Path $openssl 'lib'
+          }
+          if (!(Test-Path -LiteralPath (Join-Path $lib 'libcrypto.lib'))) {
+            throw 'The Windows runner is missing the OpenSSL import libraries.'
+          }
+          "OPENSSL_DIR=$openssl" >> $env:GITHUB_ENV
+          "OPENSSL_LIB_DIR=$lib" >> $env:GITHUB_ENV
+          "OPENSSL_INCLUDE_DIR=$openssl\include" >> $env:GITHUB_ENV
+          "$openssl\bin" >> $env:GITHUB_PATH
+
+      - name: Cache Windows Cargo dependencies
+        if: matrix.shard.runs_on == 'windows-latest'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: candidate-repo/desktop-frontend
+          cache-bin: 'false'
+          key: ${{ matrix.shard.shard_key }}
 
       - name: Warm pinned Knip cache
         working-directory: candidate-repo/apps/khitmee_ops
@@ -315,6 +367,7 @@ jobs:
       - name: Verify committed tree hash and execute frozen shard checks
         env:
           AUTOLOOP_PINNED_KNIP: "6.46.1"
+          KHITMEE_NO_SCCACHE: "1"
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           RUN_ID: ${{ needs.autoloop-preflight.outputs.run_id }}
           SHARD_ID: ${{ matrix.shard.shard_id }}
@@ -329,7 +382,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          python - <<'PY'
+          python -I -B - <<'PY'
           import base64, hashlib, json, os, re, subprocess, sys
           from pathlib import Path
 
@@ -442,6 +495,7 @@ jobs:
           }
           for cmd in shard_item.get("checks") or []:
               print(f"Running frozen shard check [{target_sid}]: {cmd}")
+              # Match local autoloop check: Python uses cmd.exe on Windows and /bin/sh on Linux.
               subprocess.run(cmd, shell=True, cwd=candidate, env=child_env, check=True)
 
           verify_checkout()

@@ -42,7 +42,7 @@ jobs:
       scope_anchor_sha: ${{ steps.gate.outputs.scope_anchor_sha }}
       shard_checks_b64: ${{ steps.gate.outputs.shard_checks_b64 }}
       shard_checks_sha256: ${{ steps.gate.outputs.shard_checks_sha256 }}
-      shard_matrix_json: ${{ steps.gate.outputs.shard_matrix_json }}
+      shard_matrix_json: ${{ steps.shard_runners.outputs.shard_matrix_json }}
     steps:
       - &checkout_base
         name: Checkout exact trusted PR base
@@ -94,14 +94,25 @@ jobs:
 
       - &install_tooling
         name: Install hash-pinned tooling from trusted PR base
+        shell: bash
         run: |
           set -euo pipefail
-          TOOL_VENV="$RUNNER_TEMP/autoloop-venv"
-          python -I -m venv "$TOOL_VENV"
-          "$TOOL_VENV/bin/python" -I -m pip --isolated install --require-hashes --only-binary=:all: \
-            -r trusted-repo/.autoloop/ci-requirements.txt
-          "$TOOL_VENV/bin/python" -I -B -m autoloop.cli --help >/dev/null
-          printf '%s\n' "$TOOL_VENV/bin" >> "$GITHUB_PATH"
+          python -I - <<'PY'
+          import os, subprocess, venv
+          from pathlib import Path
+
+          directory = Path(os.environ["RUNNER_TEMP"]) / "autoloop-venv"
+          venv.create(directory, with_pip=True)
+          bin_dir = directory / ("Scripts" if os.name == "nt" else "bin")
+          python = bin_dir / ("python.exe" if os.name == "nt" else "python")
+          subprocess.run(
+              [python, "-I", "-m", "pip", "--isolated", "install", "--require-hashes", "--only-binary=:all:",
+               "-r", "trusted-repo/.autoloop/ci-requirements.txt"], check=True,
+          )
+          subprocess.run([python, "-I", "-B", "-m", "autoloop.cli", "--help"], check=True, stdout=subprocess.DEVNULL)
+          with Path(os.environ["GITHUB_PATH"]).open("a", encoding="utf-8", newline="\n") as path_file:
+              path_file.write(f"{bin_dir}\n")
+          PY
 
       - name: Run trusted preflight verifier
         id: gate
@@ -119,6 +130,25 @@ jobs:
             --main-ref "origin/${DEFAULT_BRANCH}" \
             --github-output "${GITHUB_OUTPUT}"
 
+      - name: Validate hosted shard runners before dispatch
+        id: shard_runners
+        shell: bash
+        env:
+          SHARD_MATRIX_JSON: ${{ steps.gate.outputs.shard_matrix_json }}
+        run: |
+          python -I - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          shards = json.loads(os.environ["SHARD_MATRIX_JSON"])
+          for shard in shards:
+              runner = shard.setdefault("runs_on", "ubuntu-latest")
+              if runner not in ("ubuntu-latest", "windows-latest"):
+                  raise SystemExit(f"ERROR: unsupported hosted shard runner {runner!r}")
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8", newline="\n") as output:
+              output.write(f"shard_matrix_json={json.dumps(shards, separators=(',', ':'))}\n")
+          PY
+
   autoloop-candidate-checks:
     name: autoloop-candidate-checks
     needs: autoloop-preflight
@@ -128,6 +158,7 @@ jobs:
     steps:
       - &checkout_worker
         name: Checkout exact trusted base and fresh candidate PR head without credentials
+        shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -182,7 +213,7 @@ jobs:
     name: autoloop-shard-checks (${{ matrix.shard.shard_id }})
     needs: autoloop-preflight
     if: needs.autoloop-preflight.outputs.enrolled == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.shard.runs_on }}
     permissions: {}
     strategy:
       fail-fast: false
@@ -196,6 +227,7 @@ jobs:
       - *install_tooling
 
       - name: Verify committed tree hash and execute frozen shard checks
+        shell: bash
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           RUN_ID: ${{ needs.autoloop-preflight.outputs.run_id }}
