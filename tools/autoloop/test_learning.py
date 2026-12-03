@@ -499,17 +499,18 @@ class GuardTests(unittest.TestCase):
     def test_guard_reads_changed_source_when_repo_bytecode_has_same_size_and_timestamp(self):
         verify, ref = self._toy_canary()
         path = verify / "packs" / "toyledger" / "laws" / "double_entry.py"
-        source = path.read_text(encoding="utf-8")
+        source = path.read_bytes()
         before = path.stat()
         py_compile.compile(str(path), doraise=True, invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
         attached = attach_guard(self.repo.root, "a.json", guard_type="property_law", ref=ref, run=True)
         self.assertEqual(attached["status"], "guarded")
 
-        changed = source.replace("balances.values(), 0), 0,", "balances.values(), 0), 1,")
+        changed = source.replace(b"balances.values(), 0), 0,", b"balances.values(), 0), 1,")
         self.assertNotEqual(changed, source)
-        path.write_text(changed, encoding="utf-8")
+        path.write_bytes(changed)
         os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
         self.assertEqual(path.stat().st_size, before.st_size)
+        self.assertEqual(int(path.stat().st_mtime), int(before.st_mtime))
 
         checked = verify_lessons(self.repo.root, wanted="a.json", run=True)
         self.assertEqual(len(checked["regressions"]), 1, checked)
@@ -545,6 +546,7 @@ class GuardTests(unittest.TestCase):
             'schema_version = 1\ninventory = ["checks/**"]\nfixtures = ".embryo/fixtures"\n'
             '[packs."checks"]\nall_tiers = ["checks.total"]\ncanaries = ".embryo/canaries"\n',
             encoding="utf-8",
+            newline="\n",
         )
         ref = ".embryo/canaries/wrong-total.json"
         (root / ref).write_text(json.dumps({
