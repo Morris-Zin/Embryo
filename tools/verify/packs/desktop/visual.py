@@ -200,7 +200,7 @@ def _tile_starts(length: int, tile: int) -> tuple[int, ...]:
 	return (*range(0, length - tile, CROSS_RENDERER_TILE // 2), length - tile)
 
 
-def _embedded_cross_renderer(width: int, height: int, left: bytes, right: bytes, sigma: float) -> float:
+def _embedded_cross_renderer(width: int, height: int, left: bytes, right: bytes, sigma: float) -> tuple[float, float]:
 	structure = _ssim_values(width, height, left, right, blur_sigma=sigma)
 	channels = [
 		_blur([left[index] - right[index] for index in range(channel, len(left), 3)], width, height, sigma)
@@ -215,7 +215,7 @@ def _embedded_cross_renderer(width: int, height: int, left: bytes, right: bytes,
 			ssim, *colour = [sum(sum(values[start:end]) for start, end in rows) / area
 				for values in (structure, *channels)]
 			score = min(score, ssim, 1 - max(map(abs, colour)) / CROSS_RENDERER_COLOR_SCALE)
-	return max(0.0, score)
+	return max(0.0, score), sum(structure) / (width * height)
 
 
 def _crop_to_content(path: str, region: tuple[int, int, int, int] | None, output: Path) -> Path:
@@ -343,8 +343,9 @@ def compare_images(
 			_width, _height, left_pixels = read_png_rgb(reference)
 			_native_width, _native_height, right_pixels = read_png_rgb(native)
 			if cross_renderer:
-				score = _embedded_cross_renderer(width, height, left_pixels, right_pixels, blur_sigma)
-			ssim_value = mean_ssim(width, height, left_pixels, right_pixels, blur_sigma=blur_sigma)
+				score, ssim_value = _embedded_cross_renderer(width, height, left_pixels, right_pixels, blur_sigma)
+			else:
+				ssim_value = mean_ssim(width, height, left_pixels, right_pixels, blur_sigma=blur_sigma)
 		failed_ratio = float(report.get("failedPixelRatio", 0.0)) if report else 0.0
 		delta = report.get("meanAbsoluteChannelDelta") if isinstance(report.get("meanAbsoluteChannelDelta"), (int, float)) else None
 		regions = _region_boxes(report, width, height) if report else ()

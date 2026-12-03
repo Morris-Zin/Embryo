@@ -3,20 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from functools import partial
 from pathlib import Path
 
 from verify.packs.desktop.protocol import CapturePair, CaptureRequest, CapturedScreen, DeskRoute, format_route
-from verify.packs.desktop.visual import REFERENCE_MUTATIONS
+
 
 CAPTURES = Path(__file__).resolve().parent / "calibration" / "reference_crops"
 
 
 class ReferenceCaptureWorld:
+	mutation = "equivalent"
 	visual_reference_request = CaptureRequest(DeskRoute("list", doctype="Sales Invoice"), 1366, 768, "light")
-
-	def __init__(self, mutation: str = "equivalent"):
-		self.mutation = mutation
 
 	def reset(self) -> None:
 		pass
@@ -32,6 +29,32 @@ class ReferenceCaptureWorld:
 		return CapturePair(web=web, native=replace(web, screenshot_path=str(CAPTURES / "slint.png")))
 
 
+class ShiftedReferenceWorld(ReferenceCaptureWorld):
+	mutation = "shift-4px"
+
+
+class WrongColourReferenceWorld(ReferenceCaptureWorld):
+	mutation = "wrong-colour"
+
+
+class MissingElementReferenceWorld(ReferenceCaptureWorld):
+	mutation = "missing-element"
+
+
+class TruncatedTextReferenceWorld(ReferenceCaptureWorld):
+	mutation = "truncated-text"
+
+
+class SwappedColumnsReferenceWorld(ReferenceCaptureWorld):
+	mutation = "swapped-columns"
+
+
+REFERENCE_WORLDS = (
+	ShiftedReferenceWorld, WrongColourReferenceWorld, MissingElementReferenceWorld,
+	TruncatedTextReferenceWorld, SwappedColumnsReferenceWorld,
+)
+
+
 def register_reference_worlds(registry) -> None:
-	for mutation in REFERENCE_MUTATIONS:
-		registry.register_world(f"desktop.reference.{mutation}", partial(ReferenceCaptureWorld, mutation))
+	for world in REFERENCE_WORLDS:
+		registry.register_world(f"desktop.reference.{world.mutation}", world)

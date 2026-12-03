@@ -32,8 +32,8 @@ from verify.packs.desktop.protocol import (
 	format_route,
 	parse_route,
 )
-from verify.packs.desktop.visual import REFERENCE_MUTATIONS, VisualCalibration
-from verify.packs.desktop.visual_reference_world import ReferenceCaptureWorld
+from verify.packs.desktop.visual import VisualCalibration
+from verify.packs.desktop.visual_reference_world import REFERENCE_WORLDS, ReferenceCaptureWorld
 from verify.packs.desktop.worlds import (
 	FakeDesktopPairWorld,
 	FakeDataRegressionWorld,
@@ -249,9 +249,9 @@ class DesktopVisualLawTests(unittest.TestCase):
 		self.assertTrue(ctx.commit())
 
 	def test_reference_mutations_fail_cross_renderer_law(self):
-		for mutation in REFERENCE_MUTATIONS:
-			with self.subTest(mutation=mutation):
-				world = ReferenceCaptureWorld(mutation)
+		for world_type in REFERENCE_WORLDS:
+			with self.subTest(mutation=world_type.mutation):
+				world = world_type()
 				ctx = LawContext(world, lambda strategy: world.visual_reference_request)
 				with self.assertRaisesRegex(AssertionError, "cross-renderer score .* < threshold"):
 					visual_ssim(ctx)
