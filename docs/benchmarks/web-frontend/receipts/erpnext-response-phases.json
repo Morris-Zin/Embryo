@@ -1,0 +1,598 @@
+{
+  "phase-fixture-baseline.json": [
+    {
+      "mode": "sales",
+      "profile": "cpu",
+      "workflow": "search",
+      "samples": 16,
+      "request_already_started": 0,
+      "timing": {
+        "product_ms": {
+          "median": 281.65,
+          "p95": 1028.4
+        },
+        "inputToFetch": {
+          "median": 109.45,
+          "p95": 374.6
+        },
+        "fetchQueue": {
+          "median": 4.25,
+          "p95": 36.7
+        },
+        "responseToDom": {
+          "median": 29.65,
+          "p95": 415.1
+        },
+        "responseToFrame": {
+          "median": 70.65,
+          "p95": 473.4
+        },
+        "responseToNextFrame": {
+          "median": 94.45,
+          "p95": 500.2
+        },
+        "request_to_response_end_ms": {
+          "median": 6.45,
+          "p95": 88.7
+        }
+      }
+    },
+    {
+      "mode": "sales",
+      "profile": "cpu",
+      "workflow": "scan",
+      "samples": 16,
+      "request_already_started": 9,
+      "timing": {
+        "product_ms": {
+          "median": 158.2,
+          "p95": 645.1
+        },
+        "inputToFetch": {
+          "median": -25.25,
+          "p95": 14.9
+        },
+        "fetchQueue": {
+          "median": 3.6,
+          "p95": 153.9
+        },
+        "responseToDom": {
+          "median": 104.55,
+          "p95": 447
+        },
+        "responseToFrame": {
+          "median": 168.15,
+          "p95": 626
+        },
+        "responseToNextFrame": {
+          "median": 202.2,
+          "p95": 726.3
+        },
+        "request_to_response_end_ms": {
+          "median": 6.25,
+          "p95": 266.6
+        }
+      }
+    },
+    {
+      "mode": "sales",
+      "profile": "throttled",
+      "workflow": "search",
+      "samples": 16,
+      "request_already_started": 0,
+      "timing": {
+        "product_ms": {
+          "median": 650.15,
+          "p95": 993.7
+        },
+        "inputToFetch": {
+          "median": 109.65,
+          "p95": 127.5
+        },
+        "fetchQueue": {
+          "median": 1.95,
+          "p95": 10.8
+        },
+        "responseToDom": {
+          "median": 36.9,
+          "p95": 94.7
+        },
+        "responseToFrame": {
+          "median": 60.55,
+          "p95": 191.1
+        },
+        "responseToNextFrame": {
+          "median": 75.15,
+          "p95": 254.8
+        },
+        "request_to_response_end_ms": {
+          "median": 418.5,
+          "p95": 434.0
+        }
+      }
+    },
+    {
+      "mode": "sales",
+      "profile": "throttled",
+      "workflow": "scan",
+      "samples": 16,
+      "request_already_started": 5,
+      "timing": {
+        "product_ms": {
+          "median": 532.8,
+          "p95": 627.9
+        },
+        "inputToFetch": {
+          "median": 6.65,
+          "p95": 40.9
+        },
+        "fetchQueue": {
+          "median": 3.3,
+          "p95": 25.4
+        },
+        "responseToDom": {
+          "median": 42.2,
+          "p95": 83.7
+        },
+        "responseToFrame": {
+          "median": 65.55,
+          "p95": 186
+        },
+        "responseToNextFrame": {
+          "median": 91.4,
+          "p95": 245.5
+        },
+        "request_to_response_end_ms": {
+          "median": 419.95,
+          "p95": 441.7
+        }
+      }
+    },
+    {
+      "mode": "transfer",
+      "profile": "cpu",
+      "workflow": "search",
+      "samples": 16,
+      "request_already_started": 0,
+      "timing": {
+        "product_ms": {
+          "median": 218.5,
+          "p95": 943
+        },
+        "inputToFetch": {
+          "median": 109.65,
+          "p95": 149.4
+        },
+        "fetchQueue": {
+          "median": 2.45,
+          "p95": 8.2
+        },
+        "responseToDom": {
+          "median": 34.15,
+          "p95": 232.5
+        },
+        "responseToFrame": {
+          "median": 62.75,
+          "p95": 551.1
+        },
+        "responseToNextFrame": {
+          "median": 82.2,
+          "p95": 808.3
+        },
+        "request_to_response_end_ms": {
+          "median": 5.7,
+          "p95": 19.5
+        }
+      }
+    },
+    {
+      "mode": "transfer",
+      "profile": "cpu",
+      "workflow": "scan",
+      "samples": 16,
+      "request_already_started": 0,
+      "timing": {
+        "product_ms": {
+          "median": 108.0,
+          "p95": 756
+        },
+        "inputToFetch": {
+          "median": 7.8,
+          "p95": 15.7
+        },
+        "fetchQueue": {
+          "median": 4.2,
+          "p95": 10.7
+        },
+        "responseToDom": {
+          "median": 37.7,
+          "p95": 227.1
+        },
+        "responseToFrame": {
+          "median": 62.55,
+          "p95": 644
+        },
+        "responseToNextFrame": {
+          "median": 82.6,
+          "p95": 705.9
+        },
+        "request_to_response_end_ms": {
+          "median": 4.0,
+          "p95": 7.2
+        }
+      }
+    },
+    {
+      "mode": "transfer",
+      "profile": "throttled",
+      "workflow": "search",
+      "samples": 16,
+      "request_already_started": 0,
+      "timing": {
+        "product_ms": {
+          "median": 723.65,
+          "p95": 1074.3
+        },
+        "inputToFetch": {
+          "median": 108.4,
+          "p95": 181
+        },
+        "fetchQueue": {
+          "median": 3.35,
+          "p95": 26.8
+        },
+        "responseToDom": {
+          "median": 39.45,
+          "p95": 226.8
+        },
+        "responseToFrame": {
+          "median": 124.45,
+          "p95": 286.7
+        },
+        "responseToNextFrame": {
+          "median": 154.9,
+          "p95": 465.2
+        },
+        "request_to_response_end_ms": {
+          "median": 417.45,
+          "p95": 507.2
+        }
+      }
+    },
+    {
+      "mode": "transfer",
+      "profile": "throttled",
+      "workflow": "scan",
+      "samples": 16,
+      "request_already_started": 4,
+      "timing": {
+        "product_ms": {
+          "median": 537.95,
+          "p95": 826.1
+        },
+        "inputToFetch": {
+          "median": 7.35,
+          "p95": 31.8
+        },
+        "fetchQueue": {
+          "median": 3.1,
+          "p95": 11.8
+        },
+        "responseToDom": {
+          "median": 44.2,
+          "p95": 106.2
+        },
+        "responseToFrame": {
+          "median": 67.85,
+          "p95": 199.9
+        },
+        "responseToNextFrame": {
+          "median": 94.4,
+          "p95": 342.2
+        },
+        "request_to_response_end_ms": {
+          "median": 425.7,
+          "p95": 533.9
+        }
+      }
+    }
+  ],
+  "phase-live-baseline.json": [
+    {
+      "mode": "sales",
+      "profile": "cpu",
+      "workflow": "search",
+      "samples": 16,
+      "request_already_started": 0,
+      "timing": {
+        "product_ms": {
+          "median": 271.7,
+          "p95": 1579.7
+        },
+        "inputToFetch": {
+          "median": 106.8,
+          "p95": 668.7
+        },
+        "fetchQueue": {
+          "median": 3.05,
+          "p95": 30.5
+        },
+        "responseToDom": {
+          "median": 20.95,
+          "p95": 289.6
+        },
+        "responseToFrame": {
+          "median": 48.9,
+          "p95": 387.8
+        },
+        "responseToNextFrame": {
+          "median": 57.85,
+          "p95": 555.2
+        },
+        "request_to_response_end_ms": {
+          "median": 44.85,
+          "p95": 391.3
+        }
+      }
+    },
+    {
+      "mode": "sales",
+      "profile": "cpu",
+      "workflow": "scan",
+      "samples": 16,
+      "request_already_started": 3,
+      "timing": {
+        "product_ms": {
+          "median": 170.55,
+          "p95": 1015.3
+        },
+        "inputToFetch": {
+          "median": 5.1,
+          "p95": 27.3
+        },
+        "fetchQueue": {
+          "median": 3.5,
+          "p95": 113.9
+        },
+        "responseToDom": {
+          "median": 44.2,
+          "p95": 642.9
+        },
+        "responseToFrame": {
+          "median": 62.65,
+          "p95": 846.9
+        },
+        "responseToNextFrame": {
+          "median": 75.1,
+          "p95": 958.1
+        },
+        "request_to_response_end_ms": {
+          "median": 30.9,
+          "p95": 134.9
+        }
+      }
+    },
+    {
+      "mode": "sales",
+      "profile": "throttled",
+      "workflow": "search",
+      "samples": 16,
+      "request_already_started": 0,
+      "timing": {
+        "product_ms": {
+          "median": 631.65,
+          "p95": 979
+        },
+        "inputToFetch": {
+          "median": 107.85,
+          "p95": 255.5
+        },
+        "fetchQueue": {
+          "median": 2.55,
+          "p95": 120.2
+        },
+        "responseToDom": {
+          "median": 26.5,
+          "p95": 212.2
+        },
+        "responseToFrame": {
+          "median": 53.4,
+          "p95": 270.6
+        },
+        "responseToNextFrame": {
+          "median": 73.95,
+          "p95": 299
+        },
+        "request_to_response_end_ms": {
+          "median": 421.25,
+          "p95": 490.3
+        }
+      }
+    },
+    {
+      "mode": "sales",
+      "profile": "throttled",
+      "workflow": "scan",
+      "samples": 16,
+      "request_already_started": 1,
+      "timing": {
+        "product_ms": {
+          "median": 513.65,
+          "p95": 883.9
+        },
+        "inputToFetch": {
+          "median": 6.0,
+          "p95": 19
+        },
+        "fetchQueue": {
+          "median": 2.65,
+          "p95": 8.2
+        },
+        "responseToDom": {
+          "median": 31.6,
+          "p95": 126.8
+        },
+        "responseToFrame": {
+          "median": 47.35,
+          "p95": 372.8
+        },
+        "responseToNextFrame": {
+          "median": 59.15,
+          "p95": 417.4
+        },
+        "request_to_response_end_ms": {
+          "median": 422.25,
+          "p95": 437.6
+        }
+      }
+    },
+    {
+      "mode": "transfer",
+      "profile": "cpu",
+      "workflow": "search",
+      "samples": 16,
+      "request_already_started": 0,
+      "timing": {
+        "product_ms": {
+          "median": 204.3,
+          "p95": 450.3
+        },
+        "inputToFetch": {
+          "median": 105.7,
+          "p95": 136.9
+        },
+        "fetchQueue": {
+          "median": 3.7,
+          "p95": 24.2
+        },
+        "responseToDom": {
+          "median": 23.7,
+          "p95": 97.1
+        },
+        "responseToFrame": {
+          "median": 41.65,
+          "p95": 148.9
+        },
+        "responseToNextFrame": {
+          "median": 50.65,
+          "p95": 238.2
+        },
+        "request_to_response_end_ms": {
+          "median": 24.55,
+          "p95": 42.4
+        }
+      }
+    },
+    {
+      "mode": "transfer",
+      "profile": "cpu",
+      "workflow": "scan",
+      "samples": 16,
+      "request_already_started": 0,
+      "timing": {
+        "product_ms": {
+          "median": 119.35,
+          "p95": 317
+        },
+        "inputToFetch": {
+          "median": 6.8,
+          "p95": 29.2
+        },
+        "fetchQueue": {
+          "median": 2.2,
+          "p95": 15.5
+        },
+        "responseToDom": {
+          "median": 27.25,
+          "p95": 171.6
+        },
+        "responseToFrame": {
+          "median": 45.75,
+          "p95": 207.2
+        },
+        "responseToNextFrame": {
+          "median": 65.25,
+          "p95": 263.5
+        },
+        "request_to_response_end_ms": {
+          "median": 21.7,
+          "p95": 89.5
+        }
+      }
+    },
+    {
+      "mode": "transfer",
+      "profile": "throttled",
+      "workflow": "search",
+      "samples": 16,
+      "request_already_started": 0,
+      "timing": {
+        "product_ms": {
+          "median": 615.55,
+          "p95": 1020.5
+        },
+        "inputToFetch": {
+          "median": 105.35,
+          "p95": 134.6
+        },
+        "fetchQueue": {
+          "median": 2.15,
+          "p95": 24.5
+        },
+        "responseToDom": {
+          "median": 28.65,
+          "p95": 100.9
+        },
+        "responseToFrame": {
+          "median": 56.35,
+          "p95": 216
+        },
+        "responseToNextFrame": {
+          "median": 65.3,
+          "p95": 382.8
+        },
+        "request_to_response_end_ms": {
+          "median": 422.6,
+          "p95": 450.7
+        }
+      }
+    },
+    {
+      "mode": "transfer",
+      "profile": "throttled",
+      "workflow": "scan",
+      "samples": 16,
+      "request_already_started": 2,
+      "timing": {
+        "product_ms": {
+          "median": 511.55,
+          "p95": 1419.4
+        },
+        "inputToFetch": {
+          "median": 6.25,
+          "p95": 45.9
+        },
+        "fetchQueue": {
+          "median": 3.35,
+          "p95": 34.1
+        },
+        "responseToDom": {
+          "median": 30.3,
+          "p95": 217.6
+        },
+        "responseToFrame": {
+          "median": 58.25,
+          "p95": 590.9
+        },
+        "responseToNextFrame": {
+          "median": 75.85,
+          "p95": 900
+        },
+        "request_to_response_end_ms": {
+          "median": 425.0,
+          "p95": 514.1
+        }
+      }
+    }
+  ]
+}
