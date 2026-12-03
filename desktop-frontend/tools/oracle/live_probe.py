@@ -19,7 +19,7 @@ from capture_pair import ROOT, executable, free_port, native_environment, pace_n
 from idle_gateway import observe_erp_requests
 
 
-DRIVER_BUDGETS = {"navigation": 110, "perf": 170, "settings": 95, "a11y": 70}
+DRIVER_BUDGETS = {"navigation": 110, "perf": 170, "repeat-trace": 240, "settings": 95, "a11y": 70}
 
 
 @contextmanager
@@ -40,7 +40,7 @@ def timing_lease():
 
 def main() -> int:
 	parser = argparse.ArgumentParser()
-	parser.add_argument("mode", choices=("navigation", "perf", "idle", "settings", "a11y"))
+	parser.add_argument("mode", choices=(*DRIVER_BUDGETS, "idle"))
 	parser.add_argument("--out", required=True, type=Path)
 	parser.add_argument("--base-url", required=True)
 	parser.add_argument("--seconds", type=int, default=60)
@@ -48,7 +48,7 @@ def main() -> int:
 	args = parser.parse_args()
 	args.out = args.out.resolve()
 	args.out.parent.mkdir(parents=True, exist_ok=True)
-	with timing_lease() if args.mode in {"idle", "perf"} else nullcontext():
+	with timing_lease() if args.mode in {"idle", "perf", "repeat-trace"} else nullcontext():
 		return run_probe(args)
 
 
@@ -267,7 +267,7 @@ def run(args, native_url, *, settings_seeded=None):
 	}
 	idle = args.mode == "idle"
 	command = [str(executable())]
-	if args.mode in {"perf", "idle"}:
+	if args.mode in {"perf", "idle", "repeat-trace"}:
 		trace.unlink(missing_ok=True)
 		env["KHITMEE_PERF_TRACE"] = str(trace)
 	if idle:
@@ -292,7 +292,7 @@ def run(args, native_url, *, settings_seeded=None):
 			shared_port = os.environ.get("KHITMEE_VERIFY_EDGE_PORT")
 			if shared_port:
 				config.update(edgePort=int(shared_port), edgeJob=os.environ["KHITMEE_VERIFY_EDGE_JOB"])
-			if args.mode in {"perf", "idle"}:
+			if args.mode in {"perf", "idle", "repeat-trace"}:
 				config["nativeTrace"] = str(trace)
 			if args.mode == "perf" and not shared_port:
 				sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "perf"))

@@ -108,12 +108,14 @@ async function idle(config, slint, page, nativeSample, edgeSample) {
   };
 }
 
-async function journey(probe, routeA, routeB, document) {
+async function journey(probe, routeA, routeB, document, observe) {
   const timings = [];
   for (let index = 0; index < 20; index += 1) {
     const opening = index % 2 === 0;
     const element = await probe.target(opening, document);
-    timings.push(await timedRoute(probe, element, opening ? routeB : routeA));
+    const route = opening ? routeB : routeA;
+    timings.push(await timedRoute(probe, element, route));
+    if (observe) await observe(route);
   }
   return timings;
 }
@@ -302,9 +304,8 @@ async function uncachedJourneys(probe, documents) {
   return { network_data_visible_ms: p95(timings), uncached_samples: timings };
 }
 
-async function perf(config, slint, page, edge, nativeSample, edgeSample) {
-  const [document, ...otherInvoices] = await matchingInvoices(page, slint);
-  const native = {
+function nativePerfProbe(config, slint, nativeSample) {
+  return {
     name: 'native', sample: nativeSample,
     timing: nativeRouteTiming(config.nativeTrace),
     click: (element) => slint.click(element), openUncached: (element) => slint.click(element), input: () => nativeInput(config, slint),
@@ -314,11 +315,35 @@ async function perf(config, slint, page, edge, nativeSample, edgeSample) {
         await timedRoute(native, back, list);
       }
     },
-    target(opening, name = document) {
+    target(opening, name) {
       return eventually(() => opening ? slint.find(name, 'ListItem') : slint.find('Back to list', 'Button'),
       opening ? 'native matching invoice row' : 'native Back to list', 8000);
     },
   };
+}
+
+async function repeatTrace(config, slint) {
+  const row = requireElement(await slint.elements(), 'Sales Invoice row', (element) =>
+    element.accessibleRole === 'ListItem' && element.accessibleLabel?.startsWith('ACC-SINV-'));
+  const document = row.accessibleLabel;
+  const form = `${list}/${encodeURIComponent(document)}`;
+  const probe = nativePerfProbe(config, slint, () => counters(config.python, ['--tree', config.pid]));
+  await timedRoute(probe, row, form);
+  await timedRoute(probe, await probe.target(false), list);
+  const journeys = [];
+  for (let index = 0; index < 4; index += 1) {
+    const samples = [];
+    await journey(probe, list, form, document, async (route) => {
+      samples.push({ route, private_bytes: total(await probe.sample(), 'private_bytes') });
+    });
+    journeys.push(samples);
+  }
+  return { journeys, input_samples: await probe.input() };
+}
+
+async function perf(config, slint, page, edge, nativeSample, edgeSample) {
+  const [document, ...otherInvoices] = await matchingInvoices(page, slint);
+  const native = nativePerfProbe(config, slint, nativeSample);
   const web = {
     name: 'Edge', sample: edgeSample,
     timing: webRouteTiming(page),
@@ -387,6 +412,10 @@ async function main() {
         element.accessibleLabel === 'Search or jump to') &&
         elements.some((element) => element.accessibleRole === 'ListItem' && element.accessibleLabel?.trim());
     }, 'native Desk shell and Sales Invoice rows', 15000);
+  }
+  if (config.mode === 'repeat-trace') {
+    await fs.writeFile(config.output, JSON.stringify(await repeatTrace(config, slint), null, 2) + '\n');
+    return;
   }
   const edge = config.edgePort
     ? await eventually(() => connectEdge(config.edgePort).catch(() => null), 'dedicated Edge CDP endpoint', 10000)
