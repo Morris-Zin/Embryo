@@ -103,12 +103,15 @@ export component AppWindow inherits Window {
     in-out property <bool> shell-sidebar-collapsed: false;
     in property <bool> desk-sidebar-loaded;
     in property <bool> desk-sidebar-hidden;
+    in property <bool> desk-sidebar-desktop;
     in property <string> desk-sidebar-title;
     in property <image> desk-sidebar-icon;
+    in property <image> desk-sidebar-logo;
     in property <string> desk-sidebar-icon-name;
     in property <[DeskSidebarRow]> desk-sidebar-rows;
     in property <[DeskSidebarModule]> desk-sidebar-dock;
-    in property <[DeskSidebarModule]> desk-sidebar-modules;
+    in property <[DeskSidebarModule]> desk-sidebar-apps;
+    callback desk-sidebar-app-selected(string);
     callback desk-sidebar-module-selected(string);
     callback desk-sidebar-row-selected(int, bool);
     in property <bool> shell-busy: false;
@@ -1180,12 +1183,15 @@ export component AppWindow inherits Window {
         sidebar-items: root.workspace-sidebar-items;
         desk-sidebar-loaded: root.desk-sidebar-loaded;
         desk-sidebar-hidden: root.desk-sidebar-hidden;
+        desk-sidebar-desktop: root.desk-sidebar-desktop;
         desk-sidebar-title: root.desk-sidebar-title;
         desk-sidebar-icon: root.desk-sidebar-icon;
+        desk-sidebar-logo: root.desk-sidebar-logo;
         desk-sidebar-icon-name: root.desk-sidebar-icon-name;
         desk-sidebar-rows: root.desk-sidebar-rows;
         desk-sidebar-dock: root.desk-sidebar-dock;
-        desk-sidebar-modules: root.desk-sidebar-modules;
+        desk-sidebar-apps: root.desk-sidebar-apps;
+        desk-sidebar-app-selected(path) => { root.desk-sidebar-app-selected(path); }
         desk-sidebar-module-selected(name) => { root.desk-sidebar-module-selected(name); }
         desk-sidebar-row-selected(index, expanded) => { root.desk-sidebar-row-selected(index, expanded); }
         user-name: root.workspace-user-display;

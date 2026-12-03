@@ -15,8 +15,15 @@ pub(super) struct SidebarBoot {
     pages: Value,
     home: String,
     dock: Value,
+    apps: Value,
     primary_app: String,
     images: HashMap<String, slint::Image>,
+}
+
+#[derive(Default)]
+pub(super) struct SidebarAssets {
+    sprites: Vec<String>,
+    logos: HashMap<String, String>,
 }
 
 fn value<'a>(row: &'a Value, field: &str) -> &'a str {
@@ -39,9 +46,22 @@ fn header_icon(module: &Value) -> String {
         .map_or_else(|| icon.to_owned(), |stem| format!("{stem}-soft"))
 }
 
-pub(super) fn load_sprites(client: &ErpClient, boot: &Value) -> Vec<String> {
+fn app_logo_path(app: &Value) -> Option<&str> {
+    let path = value(app, "app_logo_url").strip_prefix("/assets/")?;
+    let safe = path.split('/').all(|part| {
+        !part.is_empty()
+            && part != "."
+            && part != ".."
+            && part
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
+    });
+    (safe && path.ends_with(".svg")).then_some(path)
+}
+
+pub(super) fn load_assets(client: &ErpClient, boot: &Value) -> SidebarAssets {
     let Some(modules) = boot["module_sidebars"].as_object() else {
-        return Vec::new();
+        return SidebarAssets::default();
     };
     let apps: BTreeSet<_> = modules
         .values()
@@ -49,7 +69,7 @@ pub(super) fn load_sprites(client: &ErpClient, boot: &Value) -> Vec<String> {
         .filter(|app| !app.is_empty() && *app != "frappe")
         .filter(|app| app.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'))
         .collect();
-    client
+    let sprites = client
         .asset_text("assets/frappe/icons/lucide/icons.svg")
         .or_else(|_| client.asset_text("assets/frappe/icons/lucide.svg"))
         .ok()
@@ -62,7 +82,18 @@ pub(super) fn load_sprites(client: &ErpClient, boot: &Value) -> Vec<String> {
                 ))
                 .filter_map(|path| client.asset_text(&path).ok()),
         )
-        .collect()
+        .collect();
+    let logos = boot["app_data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|app| {
+            let path = app_logo_path(app)?;
+            let svg = client.asset_text(&format!("assets/{path}")).ok()?;
+            Some((value(app, "app_logo_url").to_owned(), svg))
+        })
+        .collect();
+    SidebarAssets { sprites, logos }
 }
 
 impl SidebarBoot {
@@ -78,12 +109,13 @@ impl SidebarBoot {
             pages: boot["page_info"].clone(),
             home: value(boot, "home_shell").to_owned(),
             dock: boot["dock"].clone(),
+            apps: boot["app_data"].clone(),
             primary_app: value(&boot["apps_data"]["apps"][0], "name").to_owned(),
             images: HashMap::new(),
         })
     }
 
-    fn install_images(&mut self, sprites: &[String]) {
+    fn install_images(&mut self, assets: &SidebarAssets) {
         let icons: BTreeSet<_> = self
             .modules
             .values()
@@ -103,12 +135,18 @@ impl SidebarBoot {
             .filter(|icon| !icon.is_empty())
             .collect();
         for icon in icons {
-            if let Some(image) = sprites
+            if let Some(image) = assets
+                .sprites
                 .iter()
                 .find_map(|sprite| super::super::boot::frappe_standalone_icon_svg(sprite, &icon))
                 .and_then(|svg| slint::Image::load_from_svg_data(svg.as_bytes()).ok())
             {
                 self.images.insert(icon, image);
+            }
+        }
+        for (path, svg) in &assets.logos {
+            if let Ok(image) = slint::Image::load_from_svg_data(svg.as_bytes()) {
+                self.images.insert(path.clone(), image);
             }
         }
     }
@@ -162,6 +200,19 @@ impl SidebarBoot {
             return None;
         }
         let canonical = self.canonical_shell(kind, target);
+        let linked_shell = self
+            .modules
+            .keys()
+            .find(|shell| self.lists(shell, kind, target))
+            .map(String::as_str);
+        // A bare module slug without a workspace or DocType mounts no Desk page.
+        if kind == "DocType"
+            && self.modules.contains_key(target)
+            && canonical.is_none()
+            && linked_shell.is_none()
+        {
+            return None;
+        }
         hint.filter(|shell| {
             self.modules.contains_key(*shell)
                 && (self.lists(shell, kind, target)
@@ -172,12 +223,7 @@ impl SidebarBoot {
                     }))
         })
         .or(canonical)
-        .or_else(|| {
-            self.modules
-                .iter()
-                .find(|(shell, _)| self.lists(shell, kind, target))
-                .map(|(shell, _)| shell.as_str())
-        })
+        .or(linked_shell)
         .or_else(|| hint.filter(|shell| self.modules.contains_key(*shell)))
         .or_else(|| {
             self.modules
@@ -190,12 +236,16 @@ impl SidebarBoot {
         self.images.get(icon).cloned().unwrap_or_default()
     }
 
-    fn dock_rows(&self, shell: Option<&str>, grid: bool) -> Vec<DeskSidebarModule> {
-        let app = shell
+    fn dock_app<'a>(&'a self, shell: Option<&str>) -> &'a str {
+        shell
             .and_then(|name| self.modules.get(name))
             .map(|module| value(module, "app"))
             .filter(|app| self.dock.get(app).is_some())
-            .unwrap_or(&self.primary_app);
+            .unwrap_or(&self.primary_app)
+    }
+
+    fn dock_rows(&self, shell: Option<&str>) -> Vec<DeskSidebarModule> {
+        let app = self.dock_app(shell);
         let mut seen = BTreeSet::new();
         let mut rows = Vec::new();
         let mut add = |name: &str, label: &str, icon: &str| {
@@ -224,12 +274,36 @@ impl SidebarBoot {
                 );
             }
         }
-        if grid {
-            for (name, module) in &self.modules {
-                add(name, "", &header_icon(module));
-            }
-        }
         rows
+    }
+
+    fn app_logo(&self, name: &str) -> slint::Image {
+        self.apps
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|app| value(app, "app_name") == name)
+            .map(|app| self.image(value(app, "app_logo_url")))
+            .unwrap_or_default()
+    }
+
+    fn apps(&self) -> Vec<DeskSidebarModule> {
+        let mut apps: Vec<_> = self
+            .apps
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|app| checked(app, "on_apps_screen") && !value(app, "app_route").is_empty())
+            .collect();
+        apps.sort_by_key(|app| app["sequence_id"].as_i64().unwrap_or_default());
+        apps.into_iter()
+            .map(|app| DeskSidebarModule {
+                name: value(app, "app_route").into(),
+                label: value(app, "app_title").into(),
+                icon: self.image(value(app, "app_logo_url")),
+                active: false,
+            })
+            .collect()
     }
 
     fn landing(&self, shell: &str) -> Option<&Value> {
@@ -267,10 +341,10 @@ fn active_row(rows: &[&Value], entity: Option<(&str, &str)>) -> Option<usize> {
 }
 
 impl DeskSidebar {
-    pub(super) fn install(&mut self, boot: Option<&Value>, sprites: &[String]) {
+    pub(super) fn install(&mut self, boot: Option<&Value>, assets: &SidebarAssets) {
         self.data = boot.and_then(SidebarBoot::from_boot);
         if let Some(data) = &mut self.data {
-            data.install_images(sprites);
+            data.install_images(assets);
         }
     }
 
@@ -293,13 +367,15 @@ impl DeskSidebar {
         let shell = self.current_shell(desk);
         let module = shell.and_then(|shell| data.modules.get(shell));
         let route = desk.router.current();
+        app.set_desk_sidebar_desktop(matches!(route, Route::Page { page } if page == "desktop"));
         app.set_desk_sidebar_hidden(module.is_none());
         app.set_desk_sidebar_title(module.map(|m| value(m, "label")).unwrap_or_default().into());
         let header = module.map(header_icon).unwrap_or_default();
         app.set_desk_sidebar_icon_name(header.as_str().into());
         app.set_desk_sidebar_icon(data.image(&header));
-        app.set_desk_sidebar_dock(slint_model(data.dock_rows(shell, false)));
-        app.set_desk_sidebar_modules(slint_model(data.dock_rows(shell, true)));
+        app.set_desk_sidebar_logo(data.app_logo(data.dock_app(shell)));
+        app.set_desk_sidebar_dock(slint_model(data.dock_rows(shell)));
+        app.set_desk_sidebar_apps(slint_model(data.apps()));
         let entity = match route {
             Route::Home { workspace } if workspace.is_empty() => Some((
                 "Workspace",
@@ -386,6 +462,17 @@ pub(super) fn bind(
     state: &Rc<RefCell<PilotState>>,
     desk: &Rc<RefCell<FullDeskControllers>>,
 ) {
+    app.on_desk_sidebar_app_selected({
+        let (app, state, desk) = (app.as_weak(), state.clone(), desk.clone());
+        move |path| {
+            desk_services::open_desk_link(
+                &app.unwrap(),
+                &mut state.borrow_mut(),
+                &mut desk.borrow_mut(),
+                path.as_str(),
+            );
+        }
+    });
     app.on_desk_sidebar_module_selected({
         let (app, state, desk) = (app.as_weak(), state.clone(), desk.clone());
         move |shell| {

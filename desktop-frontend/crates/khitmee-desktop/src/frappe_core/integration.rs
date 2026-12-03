@@ -156,7 +156,7 @@ enum WorkspaceAsyncMessage {
     },
     Sidebar {
         generation: u64,
-        result: Result<(Vec<WorkspaceSidebarItem>, Option<serde_json::Value>, crate::SysDefaults, Vec<String>), WorkspaceAsyncError>,
+        result: Result<(Vec<WorkspaceSidebarItem>, Option<serde_json::Value>, crate::SysDefaults, sidebar::SidebarAssets), WorkspaceAsyncError>,
     },
     WorkspacePage {
         generation: u64,
@@ -1397,9 +1397,9 @@ fn start_sidebar_async(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>)
                 items = khitmee_erp::views::retry_when_busy(|| client.workspace_sidebar_items())
                     .map_err(|err| workspace_async_error(err.as_ref()))?;
             }
-            let sprites = boot.as_ref().or(cached_boot.as_ref())
-                .map(|boot| sidebar::load_sprites(&client, boot)).unwrap_or_default();
-            Ok((items, boot, client.system_defaults(), sprites))
+            let assets = boot.as_ref().or(cached_boot.as_ref())
+                .map(|boot| sidebar::load_assets(&client, boot)).unwrap_or_default();
+            Ok((items, boot, client.system_defaults(), assets))
         },
         move |app, result| {
             dispatch_workspace_async_message(
@@ -1491,7 +1491,7 @@ fn force_session_expired(
             .expire_local_session("Session expired, please sign in again");
         desk_ref.sidebar_pending = false;
         desk_ref.sidebar_generation.bump();
-        desk_ref.sidebar.install(None, &[]);
+        desk_ref.sidebar.install(None, &Default::default());
         sync_login_to_ui(app, &desk_ref);
         sync_workspace_to_ui(app, &desk_ref);
         sync_awesomebar_to_ui(app, &desk_ref);
@@ -1552,14 +1552,14 @@ fn handle_workspace_async_message(
                 }
                 desk_ref.sidebar_pending = false;
                 let result = match result {
-                    Ok((items, boot, defaults, sprites)) => {
+                    Ok((items, boot, defaults, assets)) => {
                         let mut state = state.borrow_mut();
                         if let Some(boot) = boot {
                             state.frappe_boot = Some(boot);
                         }
                         state.sysdefaults = defaults;
                         crate::format::set_site_sysdefaults(state.sysdefaults.clone());
-                        desk_ref.sidebar.install(state.frappe_boot.as_ref(), &sprites);
+                        desk_ref.sidebar.install(state.frappe_boot.as_ref(), &assets);
                         desk_ref.reveal_active_sidebar_section();
                         desk_services::install_boot(app, &mut desk_ref, state.frappe_boot.as_ref());
                         Ok(items)
@@ -3192,7 +3192,7 @@ pub fn bind_full_desk_callbacks(
             let _ = desk_ref.workspace.logout();
             desk_ref.sidebar_pending = false;
             desk_ref.sidebar_generation.bump();
-            desk_ref.sidebar.install(None, &[]);
+            desk_ref.sidebar.install(None, &Default::default());
             sync_login_to_ui(&app, &desk_ref);
             sync_awesomebar_to_ui(&app, &desk_ref);
             sync_write_dialogs_to_ui(&app, &desk_ref);

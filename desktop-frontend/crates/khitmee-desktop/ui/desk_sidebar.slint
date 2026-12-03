@@ -28,6 +28,7 @@ component SidebarButton inherits Rectangle {
     in property <bool> active;
     in property <bool> enabled: true;
     in property <bool> centered;
+    in property <length> icon-size: root.centered ? 20px : 16px;
     in property <bool> tone-icon: true;
     in property <length> inset: 8px;
     in property <string> indicator;
@@ -41,7 +42,7 @@ component SidebarButton inherits Rectangle {
     Image {
         x: root.centered ? (parent.width - self.width) / 2 : root.inset;
         y: (parent.height - self.height) / 2;
-        width: root.centered ? 20px : 16px;
+        width: root.icon-size;
         height: self.width;
         source: root.icon;
         colorize: root.tone-icon ? Theme.text : transparent;
@@ -84,6 +85,7 @@ export component DeskNavigation inherits Rectangle {
     in property <[DeskSidebarRow]> rows;
     in property <string> title;
     in property <image> title-icon;
+    in property <image> app-logo;
     in property <string> title-icon-name;
     in property <string> user-initial;
     in property <bool> show-panel;
@@ -107,15 +109,18 @@ export component DeskNavigation inherits Rectangle {
 
     background: Theme.surface-muted;
     Rectangle {
-        width: 56px;
+        width: 57px;
         height: parent.height;
-        Rectangle { x: 55px; width: 1px; height: parent.height; background: Theme.border; }
+        Rectangle { x: 56px; width: 1px; height: parent.height; background: Theme.border; }
         SidebarButton {
             x: 12px; y: 8px; width: 32px; height: 32px;
             label: "All apps";
-            visible-label: "E";
+            visible-label: root.app-logo.width == 0 ? "E" : "";
             centered: true;
-            background: Theme.primary-soft;
+            icon: root.app-logo;
+            icon-size: 32px;
+            tone-icon: false;
+            background: root.app-logo.width == 0 ? Theme.primary-soft : transparent;
             activated => { root.grid-open = !root.grid-open; }
         }
         Rectangle { x: 11px; y: 48px; width: 34px; height: 1px; background: Theme.border; }
@@ -153,7 +158,7 @@ export component DeskNavigation inherits Rectangle {
     }
 
     if root.show-panel: module-panel := Rectangle {
-        x: 56px;
+        x: 57px;
         width: 224px;
         height: parent.height;
         @testable in-out property <string> test-title: root.title;
@@ -230,17 +235,18 @@ export component DeskNavigation inherits Rectangle {
     }
 }
 
-export component DeskModuleGrid inherits Rectangle {
-    in property <[DeskSidebarModule]> modules;
+export component DeskAppGrid inherits Rectangle {
+    in property <[DeskSidebarModule]> apps;
+    in property <bool> standalone;
     callback selected(string);
     callback dismissed();
 
     background: Theme.surface;
-    border-width: 1px;
+    border-width: root.standalone ? 0px : 1px;
     border-color: Theme.border;
     border-radius: 12px;
     TouchArea { width: parent.width; height: parent.height; }
-    Text {
+    if !root.standalone: Text {
         x: 20px; y: 12px; height: 32px;
         text: "All apps";
         color: Theme.text;
@@ -248,7 +254,7 @@ export component DeskModuleGrid inherits Rectangle {
         font-size: Theme.font-size-16;
         vertical-alignment: center;
     }
-    SidebarButton {
+    if !root.standalone: SidebarButton {
         x: parent.width - 42px; y: 12px; width: 32px; height: 32px;
         label: "Close";
         visible-label: "×";
@@ -256,19 +262,37 @@ export component DeskModuleGrid inherits Rectangle {
         activated => { root.dismissed(); }
     }
     Flickable {
-        x: 16px; y: 49px;
+        x: 16px; y: root.standalone ? 12px : 49px;
         width: parent.width - 32px;
-        height: parent.height - 61px;
-        content-height: max(self.height, 44px * ceil(root.modules.length / 3));
-        for module[index] in root.modules: SidebarButton {
-            x: mod(index, 3) * parent.width / 3;
-            y: floor(index / 3) * 44px;
-            width: parent.width / 3 - 6px;
-            height: 40px;
-            label: module.label;
-            icon: module.icon;
-            active: module.active;
-            activated => { root.selected(module.name); }
+        height: parent.height - self.y - 12px;
+        property <int> columns: max(1, floor(self.width / 142px));
+        content-height: max(self.height, 100px * ceil(root.apps.length / self.columns));
+        for app[index] in root.apps: Rectangle {
+            x: mod(index, parent.columns) * 142px;
+            y: floor(index / parent.columns) * 100px;
+            width: 132px;
+            height: 98px;
+            border-radius: 8px;
+            background: app-touch.has-hover ? Theme.surface-hover : transparent;
+            Image {
+                x: (parent.width - self.width) / 2; y: 13px; width: 54px; height: 54px;
+                source: app.icon;
+            }
+            Text {
+                y: 70px; width: parent.width; height: 24px;
+                text: app.label;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                color: Theme.text;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-13;
+                overflow: elide;
+            }
+            app-touch := ActionHitTarget {
+                width: parent.width; height: parent.height;
+                label: app.label;
+                activated => { root.selected(app.name); }
+            }
         }
     }
 }

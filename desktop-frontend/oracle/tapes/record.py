@@ -297,6 +297,8 @@ def sidebar_asset_rows(bench, store):
         "/assets/frappe/icons/lucide/icons.svg",
         "/assets/frappe/icons/module-icons.svg",
         "/assets/erpnext/icons/module-icons.svg",
+        "/assets/frappe/images/frappe-framework-logo.svg",
+        "/assets/erpnext/images/erpnext-logo.svg",
     )
     return [
         {"request": request_key("GET", path, b"", ""),

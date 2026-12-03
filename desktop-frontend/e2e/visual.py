@@ -22,7 +22,7 @@ def capture_region(driver, directory, stem, region="form_header"):
         left, top, right, bottom = box
         if not (0 <= left < right <= image.width and 0 <= top < bottom <= image.height):
             raise ValueError(f"Header bounds {box} outside screenshot {image.size}")
-        size = (280, 768) if region == "sidebar" else HEADER_SIZE
+        size = (281, 768) if region == "sidebar" else HEADER_SIZE
         image.crop(box).resize(size, Image.Resampling.LANCZOS).save(crop)
     return {"crop": str(crop), "screenshot": str(full), "bounds": box}
 
