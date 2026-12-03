@@ -301,6 +301,7 @@ export component AppWindow inherits Window {
     in property <bool> kanban-loading: false;
     in property <string> view-error-message;
     callback view-error-closed();
+    callback dashboard-menu-picked(int);
     in property <string> calendar-sort-label: "Created On";
     callback calendar-sort-changed(int);
     callback calendar-filter-changed(string);
@@ -1001,6 +1002,7 @@ export component AppWindow inherits Window {
         loading: root.dashboard-loading;
         nav-selected(idx) => { root.frappe-nav-selected(idx); }
         view-selected(v) => { root.frappe-view-selected(v); }
+        dashboard-menu-picked(index) => { root.dashboard-menu-picked(index); }
         refresh-clicked => { root.dashboard-refresh-clicked(); }
         card-clicked(name) => { root.dashboard-card-clicked(name); }
         chart-option-selected(name, timespan, value) => { root.dashboard-chart-option-selected(name, timespan, value); }

@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Button, DateInput, EmptyState, IconButton, TextInput, Skeleton } from "design-system.slint";
-import { DeskModal } from "generated/desk_chrome.slint";
+import { DeskDropdownMenu, DeskModal } from "generated/desk_chrome.slint";
 import { FrappeDockItem, FrappeNavItem } from "frappe.slint";
 
 // Centralized visual tokens for Dashboard, Kanban, Calendar, and Print Preview views.
@@ -228,11 +228,8 @@ component MenuButton inherits Rectangle {
         width: max(root.width, root.menu-width);
         height: max(1, min(root.items.length, 10)) * 30px + Theme.spacing-2;
         close-policy: close-on-click;
-        Rectangle {
-            background: Theme.surface;
-            border-width: 1px;
-            border-color: Theme.border-strong;
-            border-radius: Theme.radius-lg;
+        DeskDropdownMenu {
+            dark: Theme.dark;
             clip: true;
             Flickable {
                 content-height: root.items.length * 30px + Theme.spacing-2;
@@ -694,6 +691,7 @@ export component FrappeDashboardView inherits Rectangle {
     callback view-selected(string);
     callback refresh-clicked();
     callback card-clicked(string);
+    callback dashboard-menu-picked(int);
     callback chart-option-selected(string, bool, string);
     callback chart-range-selected(string, string, string);
 
@@ -714,6 +712,14 @@ export component FrappeDashboardView inherits Rectangle {
                 variant: "secondary";
                 loading: root.loading;
                 clicked => { root.refresh-clicked(); }
+            }
+            MenuButton {
+                text: "…";
+                accessible-name: "Menu";
+                accessible-role: button;
+                items: ["Customize Dashboard", "Reset Dashboard Customizations", "List View",
+                    "Settings - " + root.doctype-title, "User Permissions", "Role Permissions Manager"];
+                picked(index) => { root.dashboard-menu-picked(index); }
             }
         }
         if root.status-message != "": ErrorBanner {

@@ -3891,6 +3891,35 @@ pub fn bind_full_desk_callbacks(
                 Route::Print { doctype, name: docname, format: String::new() });
         }
     });
+    app.on_dashboard_menu_picked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |index| {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            let mut desk = desk.borrow_mut();
+            let doctype = desk.views.active_doctype.clone();
+            match index {
+                0 => open_filtered_list(&app, &mut state, &mut desk, "Dashboard Chart",
+                    vec![serde_json::json!(["Dashboard Chart", "document_type", "=", doctype])]),
+                1 => {
+                    desk.views.dashboard.chart_choices.clear();
+                    load_view_route(&app, &mut state, &mut desk, &Route::Dashboard { doctype });
+                }
+                2 => load_desk_route(&app, &mut state, &mut desk, Route::List { doctype }, true),
+                3 => load_desk_route(&app, &mut state, &mut desk, Route::Form {
+                    doctype: "DocType".into(),
+                    name: doctype,
+                }, true),
+                4 => load_desk_route(&app, &mut state, &mut desk,
+                    Route::List { doctype: "User Permission".into() }, true),
+                5 => load_desk_route(&app, &mut state, &mut desk,
+                    Route::List { doctype: "Custom DocPerm".into() }, true),
+                _ => {}
+            }
+        }
+    });
     app.on_dashboard_refresh_clicked({
         let app = app.as_weak();
         let state = state.clone();
