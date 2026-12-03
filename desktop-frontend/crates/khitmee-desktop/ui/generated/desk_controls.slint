@@ -19,12 +19,22 @@ export component DeskPaint inherits Rectangle {
     drop-shadow-spread: appearance.shadow-spread;
 }
 
-export component DeskField inherits Rectangle {
+// Keep semantics on the caller's input surface, outside its decorative paint.
+export component DeskInputAccessibility inherits Rectangle {
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <string> accessible-text;
+    in property <bool> accessible-editable: true;
+    accessible-role: text-input;
+    accessible-label: accessible-name != "" ? accessible-name : label;
+    accessible-value: accessible-text;
+    accessible-enabled: accessible-editable;
+}
+
+export component DeskField inherits DeskInputAccessibility {
     in property <string> kind: "data";
     in property <bool> dark: false;
     in property <string> visual-state;
-    in property <string> label;
-    in property <string> accessible-name;
     in property <bool> enabled: true;
     in property <bool> read-only: false;
     in property <bool> required: false;
@@ -57,10 +67,8 @@ export component DeskField inherits Rectangle {
     preferred-height: stacked ? appearance.outer-height : max(appearance.inner-height, 24px);
     preferred-width: appearance.outer-width;
     forward-focus: edit;
-    accessible-role: AccessibleRole.text-input;
-    accessible-label: accessible-name != "" ? accessible-name : label;
-    accessible-value: text;
-    accessible-enabled: enabled;
+    accessible-text: text;
+    accessible-editable: enabled && !readonly-view;
 
     if stacked: Text {
         x: max(0px, appearance.label-x + adjustment.label-x);

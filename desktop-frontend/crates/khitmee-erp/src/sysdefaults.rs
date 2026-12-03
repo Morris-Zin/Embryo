@@ -268,7 +268,7 @@ impl ErpClient {
         Some((name, currency))
     }
 
-    fn company_currency(&self, company: &str) -> Option<String> {
+    pub fn company_currency(&self, company: &str) -> Option<String> {
         self.post_method(
             "frappe.client.get_value",
             &json!({

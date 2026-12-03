@@ -33,6 +33,7 @@ from verify.packs.desktop.protocol import (
 	parse_route,
 )
 from verify.packs.desktop.visual import VisualCalibration
+from verify.packs.desktop.visual_reference_world import REFERENCE_WORLDS, ReferenceCaptureWorld
 from verify.packs.desktop.worlds import (
 	FakeDesktopPairWorld,
 	FakeDataRegressionWorld,
@@ -194,14 +195,20 @@ class DesktopNativeTelemetryTests(unittest.TestCase):
 		with mock.patch.object(sys, "path", [str(ORACLE_DIR), *sys.path]):
 			loader.loader.exec_module(self.probe)
 
-	def test_repaint_evidence_rejects_gaps_and_keeps_positive_counts(self):
+	def test_repaint_evidence_requires_a_live_monotonic_frame_count(self):
 		probe = self.probe
-		complete = [(float(second), 0) for second in range(1, 62)]
-		self.assertEqual(probe.frame_evidence(complete, 0.5, 60.5)["repaints"], 0)
-		missing = complete[:29] + complete[30:]
-		self.assertIsNone(probe.frame_evidence(missing, 0.5, 60.5)["repaints"])
-		self.assertEqual(probe.frame_evidence([*missing, (31.1, 2)], 0.5, 60.5)["repaints"], 2)
-		self.assertIsNone(probe.frame_evidence([], 0.5, 60.5)["repaints"])
+		self.assertEqual(probe.frame_evidence(8, 8)["repaints"], 0)
+		self.assertEqual(probe.frame_evidence(8, 10)["repaints"], 2)
+		self.assertIsNone(probe.frame_evidence(8, 7)["repaints"])
+		self.assertIsNone(probe.frame_evidence(0, 0)["repaints"])
+
+	def test_idle_poll_exempts_only_the_notification_count(self):
+		gateway = sys.modules["idle_gateway"]
+		path = gateway.REPORT_COUNT
+		request = b'{"doctype":"Notification Log","filters":{"read":0,"for_user":"test@example.invalid"}}'
+		self.assertEqual(gateway.idle_request_kind("POST", path, request), "notification-poll")
+		self.assertEqual(gateway.idle_request_kind("POST", path, request.replace(b"Notification Log", b"Sales Invoice")), path)
+		self.assertEqual(gateway.idle_request_kind("POST", path, b'{"doctype":"Notification Log","filters":[]}'), path)
 
 	def test_virtualized_invoice_viewports_require_stable_overlap(self):
 		extend = sys.modules["capture_pair"]._extend_invoice_page
@@ -241,6 +248,20 @@ class DesktopNativeTelemetryTests(unittest.TestCase):
 
 
 class DesktopVisualLawTests(unittest.TestCase):
+	def test_font_antialiasing_alone_passes_cross_renderer_law(self):
+		world = ReferenceCaptureWorld()
+		ctx = LawContext(world, lambda strategy: world.visual_reference_request)
+		visual_ssim(ctx)
+		self.assertTrue(ctx.commit())
+
+	def test_reference_mutations_fail_cross_renderer_law(self):
+		for world_type in REFERENCE_WORLDS:
+			with self.subTest(mutation=world_type.mutation):
+				world = world_type()
+				ctx = LawContext(world, lambda strategy: world.visual_reference_request)
+				with self.assertRaisesRegex(AssertionError, "cross-renderer score .* < threshold"):
+					visual_ssim(ctx)
+
 	def test_visual_law_accepts_deterministic_fake_pair(self):
 		world = FakeDesktopPairWorld()
 		request = CaptureRequest(DeskRoute("list", doctype="Sales Invoice"), 1366, 768, "light")
@@ -265,7 +286,7 @@ class DesktopVisualLawTests(unittest.TestCase):
 
 	def test_committed_calibration_is_strict_and_fails_closed_when_unmeasured(self):
 		calibration = VisualCalibration.load()
-		with self.assertRaisesRegex(RuntimeError, "no measured web-vs-web SSIM calibration"):
+		with self.assertRaisesRegex(RuntimeError, "no measured cross-renderer SSIM calibration"):
 			calibration.threshold("/app", 1366, 768, "light")
 
 	def test_live_visual_matrix_reports_later_cells_after_capture_failure(self):

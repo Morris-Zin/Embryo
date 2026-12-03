@@ -2,6 +2,7 @@
 
 import { DeskStyle, DeskAdjustment, DeskTokens } from "desk_tokens.slint";
 import { DeskPaint } from "desk_controls.slint";
+import { DeskListHeaderPaint, DeskListRowPaint, DeskPageHeadPaint } from "desk_live.slint";
 
 // For compound chrome, the screen supplies its native children and actions.
 export component DeskSurface inherits Rectangle {
@@ -10,6 +11,8 @@ export component DeskSurface inherits Rectangle {
     in property <string> visual-state: "default";
     in property <string> text;
     in property <bool> fit-content: false;
+    in property <bool> structural-paint: false;
+    in property <bool> show-bottom-rule: true;
     in property <DeskAdjustment> adjustment: DeskTokens.adjust(kind, visual-state, dark);
     property <DeskStyle> appearance: DeskTokens.style(kind, visual-state, dark);
     in property <color> fill: appearance.fill;
@@ -24,7 +27,7 @@ export component DeskSurface inherits Rectangle {
     preferred-width: fit-content ?
         (root.visible ? caption.preferred-width + appearance.left + appearance.right : 0px) : appearance.outer-width;
     preferred-height: appearance.outer-height;
-    DeskPaint {
+    if !root.structural-paint: DeskPaint {
         width: parent.width;
         height: parent.height;
         appearance: root.appearance;
@@ -37,13 +40,35 @@ export component DeskSurface inherits Rectangle {
         drop-shadow-blur: root.shadow-blur;
         opacity: appearance.opacity;
     }
-    if appearance.bottom-rule-width > 0px: Rectangle {
+    if !root.structural-paint && root.show-bottom-rule && appearance.bottom-rule-width > 0px: Rectangle {
         height: max(0px, appearance.bottom-rule-width + adjustment.stroke-width);
         y: parent.height - self.height;
         width: parent.width;
         background: root.outline;
         border-bottom-left-radius: min(self.height, appearance.radius-bl);
         border-bottom-right-radius: min(self.height, appearance.radius-br);
+    }
+    if root.structural-paint && root.kind == "list-header": DeskListHeaderPaint {
+        width: parent.width;
+        height: parent.height;
+        dark: root.dark;
+        state: root.visual-state;
+        adjustment: root.adjustment;
+    }
+    if root.structural-paint && root.kind == "list-row": DeskListRowPaint {
+        width: parent.width;
+        height: parent.height;
+        dark: root.dark;
+        state: root.visual-state;
+        adjustment: root.adjustment;
+    }
+    if root.structural-paint && root.kind == "page-head": DeskPageHeadPaint {
+        width: parent.width;
+        height: parent.height;
+        dark: root.dark;
+        state: root.visual-state;
+        adjustment: root.adjustment;
+        show-bottom-rule: root.show-bottom-rule;
     }
     caption := Text {
         visible: root.text != "";
@@ -238,6 +263,10 @@ export component DeskListRow inherits DeskSurface {
 
 export component DeskListHeader inherits DeskSurface {
     kind: "list-header";
+}
+
+export component DeskTreeRow inherits DeskSurface {
+    kind: "tree-row";
 }
 
 export component DeskFilterBar inherits DeskSurface {

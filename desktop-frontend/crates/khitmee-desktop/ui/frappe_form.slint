@@ -4,11 +4,14 @@ import { Theme, FrappeTokens } from "theme.slint";
 import { ActionHitTarget, Button, IconButton, Checkbox, Badge, EmptyState } from "design-system.slint";
 import { FrappeConfirmDialog, FrappeEmailDialog } from "frappe_dialogs.slint";
 import { ComboBox } from "std-widgets.slint";
+import { DeskPageHead } from "generated/desk_chrome.slint";
+import { DeskInputAccessibility } from "generated/desk_controls.slint";
+import { DeskLineInputPaint, DeskReadOnlyPaint, DeskSectionRule, DeskTextAreaPaint } from "generated/desk_live.slint";
+import { DeskTokens } from "generated/desk_tokens.slint";
 import { FrappeChildCell, FrappeChildColumn, FrappeChildRow, FrappeChildTable, FrappeCustomAction, FrappeDashboardGroup, FrappeDashboardLink, FrappeDescriptionBlock, FrappeField, FrappeFormTab, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeSectionBreak, FrappeTimelineEntry } from "frappe.slint";
 
-component FormLineInput inherits Rectangle {
+component FormLineInput inherits DeskInputAccessibility {
     in-out property <string> text <=> input.text;
-    in property <string> accessible-name;
     in property <bool> numeric: false;
     in property <bool> dropdown: false;
     in property <bool> read-only: false;
@@ -18,14 +21,15 @@ component FormLineInput inherits Rectangle {
     callback choice-opened(string);
     out property <bool> has-focus: input.has-focus;
     height: Theme.control-height-sm;
-    border-radius: Theme.radius-md;
-    border-width: 1px;
-    border-color: input.has-focus ? Theme.focus-ring : Theme.border;
-    background: Theme.surface;
     forward-focus: input;
-    accessible-role: text-input;
-    accessible-label: root.accessible-name;
-    accessible-value: root.text;
+    accessible-text: root.text;
+    accessible-editable: !root.read-only;
+    DeskLineInputPaint {
+        width: parent.width;
+        height: parent.height;
+        dark: Theme.dark;
+        state: root.read-only ? "disabled" : input.has-focus ? "focus" : "default";
+    }
     input := TextInput {
         x: Theme.spacing-3;
         width: parent.width - Theme.spacing-4 - (root.dropdown ? 18px : 0px);
@@ -67,21 +71,21 @@ component FormLineInput inherits Rectangle {
     }
 }
 
-component FormTextArea inherits Rectangle {
+component FormTextArea inherits DeskInputAccessibility {
     in-out property <string> text <=> input.text;
-    in property <string> accessible-name;
     in property <bool> read-only: false;
     in property <bool> monospace: false;
     in property <length> left-padding: Theme.spacing-3;
     callback edited(string);
-    border-radius: Theme.radius-md;
-    border-width: 1px;
-    border-color: input.has-focus ? Theme.focus-ring : Theme.border;
-    background: root.read-only ? Theme.surface-muted : Theme.surface;
     forward-focus: input;
-    accessible-role: text-input;
-    accessible-label: root.accessible-name;
-    accessible-value: root.text;
+    accessible-text: root.text;
+    accessible-editable: !root.read-only;
+    DeskTextAreaPaint {
+        width: parent.width;
+        height: parent.height;
+        dark: Theme.dark;
+        state: root.read-only ? "disabled" : input.has-focus ? "focus" : "default";
+    }
     input := TextInput {
         x: root.left-padding;
         y: Theme.spacing-2;
@@ -180,10 +184,9 @@ component FormFieldControl inherits Rectangle {
             if field.link-doctype != "" { root.link-search(field.key, field.label, field.link-doctype, value); }
         }
     }
-    if field.fieldtype != "Check" && field.fieldtype != "HTML" && field.fieldtype != "Heading" && field.read-only: Rectangle {
+    if field.fieldtype != "Check" && field.fieldtype != "HTML" && field.fieldtype != "Heading" && field.read-only: DeskReadOnlyPaint {
         x: 0px; y: 24px; width: root.control-width; height: field.height;
-        border-radius: Theme.radius-md;
-        background: Theme.surface-muted;
+        dark: Theme.dark;
         Text {
             x: Theme.spacing-2; y: Theme.spacing-1; width: parent.width - Theme.spacing-4; height: parent.height - Theme.spacing-2;
             text: field.value;
@@ -439,13 +442,15 @@ export component FrappeFormView inherits Rectangle {
         root.pending-comment-deletion = "";
     }
 
-    background: Theme.bg;
+    background: DeskTokens.background(Theme.dark);
     clip: true;
 
-    Rectangle {
+    DeskPageHead {
         x: 0px; y: 0px;
         width: root.width; height: root.header-height;
-        background: FrappeTokens.surface;
+        dark: Theme.dark;
+        structural-paint: true;
+        show-bottom-rule: false;
     }
     header-chrome := Rectangle {
         y: 0px;
@@ -628,8 +633,12 @@ export component FrappeFormView inherits Rectangle {
                 x: 0px; y: root.heatmap-message-y - root.content-top; width: root.layout-width; height: 18px; text: root.heatmap-message;
                 color: Theme.text-subtle; font-family: Theme.font-family; font-size: Theme.font-size-11; overflow: elide;
             }
-            for section-break in root.section-breaks: Rectangle {
-                x: max(0px, section-break.x); y: section-break.y - root.content-top; width: min(root.layout-width, section-break.width); height: 1px; background: Theme.border;
+            for section-break in root.section-breaks: DeskSectionRule {
+                x: max(0px, section-break.x);
+                y: section-break.y - root.content-top;
+                width: min(root.layout-width, section-break.width);
+                height: 1px;
+                dark: Theme.dark;
             }
             for section in root.sections: Rectangle {
                 x: section.x; y: section.y - root.content-top; width: root.layout-width;

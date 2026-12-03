@@ -16,7 +16,6 @@ use super::{
 
 slint::slint! {
     #[edition = "1.19"]
-    export { StartupSplash } from "../../ui/splash.slint";
     export { SettingsDialog } from "../../ui/settings.slint";
     export { Theme } from "../../ui/theme.slint";
 }
@@ -28,41 +27,33 @@ pub(crate) fn focus(window: &slint::Window) {
     window.with_winit_window(|window| window.focus_window());
 }
 
-pub(crate) fn create_splash(
+pub(crate) fn bind_saved_session_startup(
     app: &AppWindow,
-    env_auth: EnvAuthConfig,
-    redirect_to: String,
-    store: Arc<dyn SessionCredentialStore>,
-) -> Result<StartupSplash, slint::PlatformError> {
-    let splash = StartupSplash::new()?;
-    splash.set_server(app.get_login_server_url());
-    splash.global::<Theme>().set_dark(app.global::<crate::Theme>().get_dark());
-    let weak_app = app.as_weak();
-    let weak_splash = splash.as_weak();
-    splash.on_retry(move || {
-        if let (Some(app), Some(splash)) = (weak_app.upgrade(), weak_splash.upgrade()) {
-            check_saved_session(&app, &splash, env_auth.clone(), redirect_to.clone(), store.clone());
-        }
-    });
-    let weak_app = app.as_weak();
-    let weak_splash = splash.as_weak();
-    splash.on_sign_in(move || {
-        if let (Some(app), Some(splash)) = (weak_app.upgrade(), weak_splash.upgrade()) {
-            show_sign_in(&app, &splash, "");
-        }
-    });
-    Ok(splash)
-}
-
-fn check_saved_session(
-    app: &AppWindow,
-    splash: &StartupSplash,
     env_auth: EnvAuthConfig,
     redirect_to: String,
     store: Arc<dyn SessionCredentialStore>,
 ) {
-    splash.set_connection_error("".into());
-    let splash = splash.as_weak();
+    let weak_app = app.as_weak();
+    app.on_startup_retry(move || {
+        if let Some(app) = weak_app.upgrade() {
+            check_saved_session(&app, env_auth.clone(), redirect_to.clone(), store.clone());
+        }
+    });
+    let weak_app = app.as_weak();
+    app.on_startup_sign_in(move || {
+        if let Some(app) = weak_app.upgrade() {
+            show_sign_in(&app, "");
+        }
+    });
+}
+
+fn check_saved_session(
+    app: &AppWindow,
+    env_auth: EnvAuthConfig,
+    redirect_to: String,
+    store: Arc<dyn SessionCredentialStore>,
+) {
+    app.set_startup_connection_error("".into());
     crate::runtime::spawn_erp(
         app.as_weak(),
         move || {
@@ -96,7 +87,10 @@ fn check_saved_session(
                                 full_name: session.full_name,
                                 authenticated: true,
                             };
-                            SavedSessionOutcome::Authenticated(AuthenticatedSession::load(client.with_verified_username(&info.user), info))
+                            let defer_defaults = matches!(redirect_to.as_str(), "/app" | "/app/home");
+                            SavedSessionOutcome::Authenticated(AuthenticatedSession::load(
+                                client.with_verified_username(&info.user), info, defer_defaults,
+                            ))
                         }
                         Err(error) => SavedSessionOutcome::Offline(
                             session.server_url, session.username, error.to_string(),
@@ -106,27 +100,24 @@ fn check_saved_session(
             }
         },
         move |app, outcome| {
-            let Some(splash) = splash.upgrade().filter(|splash| splash.window().is_visible()) else {
+            if !app.get_startup_connecting() {
                 return;
-            };
+            }
             match outcome {
                 SavedSessionOutcome::Offline(server, user, message) => {
-                    splash.set_server(server.clone().into());
                     app.set_login_server_url(server.into());
                     app.set_login_username(user.into());
-                    splash.set_connection_error(message.into());
+                    app.set_startup_connection_error(message.into());
                 }
                 SavedSessionOutcome::Expired(server, user) => {
                     app.set_login_server_url(server.into());
                     app.set_login_username(user.into());
-                    show_sign_in(&app, &splash, "Session expired. Sign in again.");
+                    show_sign_in(&app, "Session expired. Sign in again.");
                 }
-                SavedSessionOutcome::SignIn => show_sign_in(&app, &splash, ""),
+                SavedSessionOutcome::SignIn => show_sign_in(&app, ""),
                 SavedSessionOutcome::Authenticated(authenticated) => {
                     crate::frappe_core::integration::attach_restored_session(&app, authenticated);
-                    if app.show().is_ok() {
-                        let _ = splash.hide();
-                    }
+                    app.set_startup_connecting(false);
                 }
             }
         },
@@ -140,11 +131,10 @@ enum SavedSessionOutcome {
     Authenticated(AuthenticatedSession),
 }
 
-fn show_sign_in(app: &AppWindow, splash: &StartupSplash, message: &str) {
+fn show_sign_in(app: &AppWindow, message: &str) {
     app.set_login_error_message(message.into());
-    if app.show().is_ok() {
-        let _ = splash.hide();
-    }
+    app.set_current_screen(8);
+    app.set_startup_connecting(false);
 }
 
 pub(crate) fn set_theme(

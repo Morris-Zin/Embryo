@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 
 from spec import FRONTEND, HERE, INVENTORY, STATES, THEMES, color, pixels, read_json
+from structure_codegen import live_surfaces, structure_components, write_icon_assets
 
 UI = FRONTEND / "crates" / "khitmee-desktop" / "ui"
 GENERATED = UI / "generated"
@@ -323,7 +324,12 @@ def source_for(name: str, template: str) -> str:
 
 
 def sources(specs: dict, tuning: dict | None = None) -> dict[str, str]:
-    result = {"desk_tokens.slint": HEADER + token_source(specs, tuning or {})}
+    structure, _assets, _kinds = structure_components(specs, FIELDS, CHROME)
+    result = {
+        "desk_tokens.slint": HEADER + token_source(specs, tuning or {}),
+        "desk_structures.slint": HEADER + structure,
+        "desk_live.slint": HEADER + live_surfaces(specs),
+    }
     for name in ("controls", "chrome"):
         selected = tuple(item for item in FIELDS if item not in (*BUTTONS, *PANELS)) if name == "controls" else (
             *CHROME, "field-button", *PANELS)
@@ -339,8 +345,11 @@ def generate(spec_dir: Path, output_dir: Path, tuning_file: Path | None = None) 
         if spec["schema"] != 1 or spec["theme"] != theme:
             raise ValueError(f"unexpected schema or theme in {theme} spec")
     output_dir.mkdir(parents=True, exist_ok=True)
-    for filename, source in sources(specs, read_json(tuning_file) if tuning_file else None).items():
+    tuning = read_json(tuning_file) if tuning_file else None
+    for filename, source in sources(specs, tuning).items():
         (output_dir / filename).write_text(source, encoding="utf-8", newline="\n")
+    _structure, assets, _kinds = structure_components(specs, FIELDS, CHROME)
+    write_icon_assets(output_dir, assets)
 
 
 if __name__ == "__main__":

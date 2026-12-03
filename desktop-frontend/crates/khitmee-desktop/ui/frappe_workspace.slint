@@ -335,7 +335,163 @@ export component FrappeLoginView inherits Rectangle {
     }
 }
 
+component WorkspaceChartBlock inherits VerticalLayout {
+    in property <[WorkspaceChartCard]> charts;
+    in property <bool> home-layout;
+    callback chart-clicked(string);
+
+    spacing: 10px;
+    if !root.home-layout: Text {
+        text: "Charts";
+        color: Theme.text;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-16;
+        font-weight: 600;
+    }
+    Rectangle {
+        property <int> cols: root.width >= (root.home-layout ? 520px : 980px) ? 2 : 1;
+        property <length> gap: 14px;
+        property <length> card-width: max(220px, (parent.width - (cols - 1) * gap) / cols);
+        property <length> card-height: root.home-layout ? 299px : 218px;
+        height: floor((root.charts.length + cols - 1) / cols) * (card-height + gap) - (root.home-layout ? gap : 0px);
+
+        for chart[idx] in root.charts: Rectangle {
+            x: mod(idx, parent.cols) * (parent.card-width + parent.gap);
+            y: floor(idx / parent.cols) * (parent.card-height + parent.gap);
+            width: parent.card-width;
+            height: parent.card-height;
+            border-radius: 10px;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+            accessible-role: button;
+            accessible-label: chart.label;
+            accessible-enabled: true;
+
+            TouchArea { clicked => { root.chart-clicked(chart.chart-name); } }
+
+            Text {
+                x: 16px;
+                y: 12px;
+                width: parent.width - 96px;
+                height: 20px;
+                text: chart.label;
+                color: Theme.text;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-13;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            Rectangle {
+                x: parent.width - 72px;
+                y: 12px;
+                width: 56px;
+                height: 20px;
+                border-radius: 6px;
+                background: Theme.surface-muted;
+                Text {
+                    text: chart.chart-type;
+                    color: Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-11;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Real series visualization with axis ticks, selective x labels, legend, and tooltips.
+            Text {
+                x: 14px; y: 39px; width: 34px; height: 14px;
+                text: chart.max-text;
+                color: Theme.text-subtle;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-11;
+                horizontal-alignment: right;
+                overflow: elide;
+            }
+            Text {
+                x: 14px; y: 38px + chart-plot.height / 2; width: 34px; height: 14px;
+                text: chart.mid-text;
+                color: Theme.text-subtle;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-11;
+                horizontal-alignment: right;
+                overflow: elide;
+            }
+            Rectangle { x: 54px; y: 46px; width: parent.width - 70px; height: 1px; background: Theme.border; }
+            Rectangle { x: 54px; y: 46px + chart-plot.height / 2; width: parent.width - 70px; height: 1px; background: Theme.border; }
+            Rectangle { x: 54px; y: 46px + chart-plot.height; width: parent.width - 70px; height: 1px; background: Theme.border; }
+
+            chart-plot := Rectangle {
+                x: 54px;
+                y: 46px;
+                width: parent.width - 70px;
+                height: parent.height - 118px;
+                accessible-role: none;
+                property <length> bar-slot: self.width / max(1, chart.points.length);
+
+                if chart.points.length == 0: Text {
+                    x: 0px; y: (parent.height - self.height) / 2; width: parent.width; height: 22px;
+                    text: "No chart data";
+                    color: Theme.text-subtle;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-12;
+                    horizontal-alignment: center;
+                }
+
+                for point[pidx] in chart.points: Rectangle {
+                    x: pidx * parent.bar-slot + 4px;
+                    y: parent.height - max(2px, point.ratio * parent.height);
+                    width: max(7px, parent.bar-slot - 8px);
+                    height: max(2px, point.ratio * parent.height);
+                    border-radius: 4px;
+                    background: chart.chart-type == "Line" ? Theme.info : Theme.primary;
+                    Tooltip { text: @markdown("\{point.label}: \{point.value-text}"); }
+                }
+                for point[pidx] in chart.points: Text {
+                    visible: point.show-label;
+                    x: pidx * parent.bar-slot;
+                    y: parent.height + 4px;
+                    width: parent.bar-slot;
+                    height: 16px;
+                    text: point.label;
+                    color: Theme.text-subtle;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-11;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            Rectangle { x: 16px; y: parent.height - 40px; width: 8px; height: 8px; border-radius: 4px; background: Theme.primary; }
+            Text {
+                x: 30px; y: parent.height - 46px; width: parent.width - 46px; height: 18px;
+                text: chart.legend-text;
+                color: Theme.text-muted;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-11;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            Text {
+                x: 16px;
+                y: parent.height - 22px;
+                width: parent.width - 32px;
+                height: 16px;
+                text: chart.summary-text;
+                color: Theme.text-muted;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-11;
+                overflow: elide;
+            }
+        }
+    }
+}
+
 export component FrappeWorkspaceView inherits Rectangle {
+    property <bool> home-layout: root.workspace-title == "Home";
     in property <string> workspace-title: "Home";
     in property <string> user-display: "Administrator";
     in property <string> server-display: "";
@@ -651,10 +807,10 @@ export component FrappeWorkspaceView inherits Rectangle {
         content-height: max(self.height, workspace-body.preferred-height + 48px);
 
         workspace-body := VerticalLayout {
-            x: 24px;
-            y: 20px;
-            width: root.canvas-width;
-            spacing: 24px;
+            x: root.home-layout ? (root.width - root.sidebar-width - self.width) / 2 : 24px;
+            y: root.home-layout ? 25px : 20px;
+            width: root.home-layout ? min(864px, root.canvas-width) : root.canvas-width;
+            spacing: root.home-layout ? 14px : 24px;
 
             if root.error-message != "": Rectangle {
                 height: 40px;
@@ -697,7 +853,7 @@ export component FrappeWorkspaceView inherits Rectangle {
             // Section 1: Your Shortcuts
             if !root.loading && root.shortcuts.length > 0: VerticalLayout {
                 spacing: 10px;
-                Text {
+                if !root.home-layout: Text {
                     text: "Your Shortcuts";
                     color: Theme.text;
                     font-family: Theme.font-family;
@@ -708,8 +864,8 @@ export component FrappeWorkspaceView inherits Rectangle {
                     property <int> cols: root.width >= 1080px ? 3 : root.width >= 680px ? 2 : 1;
                     property <length> gap: 12px;
                     property <length> tile-width: max(140px, (parent.width - (cols - 1) * gap) / cols);
-                    property <length> tile-height: 46px;
-                    height: floor((root.shortcuts.length + cols - 1) / cols) * (tile-height + gap);
+                    property <length> tile-height: root.home-layout ? 32px : 46px;
+                    height: floor((root.shortcuts.length + cols - 1) / cols) * (tile-height + gap) - (root.home-layout ? gap : 0px);
 
                     for tile[idx] in root.shortcuts: DeskShortcutCard {
                         x: mod(idx, parent.cols) * (parent.tile-width + parent.gap);
@@ -727,7 +883,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                             clicked => { root.shortcut-clicked(idx, tile.shortcut-type, tile.link-to, tile.doc-view); }
                         }
 
-                        WorkspaceIcon {
+                        if !root.home-layout: WorkspaceIcon {
                             x: 14px;
                             y: 15px;
                             width: 16px;
@@ -737,7 +893,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                         }
 
                         Text {
-                            x: 38px;
+                            x: root.home-layout ? 10px : 38px;
                             width: parent.width - (tile.count-text != "" ? 108px : 58px);
                             height: parent.height;
                             text: tile.label;
@@ -788,10 +944,16 @@ export component FrappeWorkspaceView inherits Rectangle {
                 }
             }
 
+            if !root.loading && root.home-layout && root.charts.length > 0: WorkspaceChartBlock {
+                charts: root.charts;
+                home-layout: root.home-layout;
+                chart-clicked(name) => { root.chart-clicked(name); }
+            }
+
             // Section 2: Number Cards
             if !root.loading && root.number-cards.length > 0: VerticalLayout {
                 spacing: 10px;
-                Text {
+                if !root.home-layout: Text {
                     text: "Key Metrics";
                     color: Theme.text;
                     font-family: Theme.font-family;
@@ -799,10 +961,10 @@ export component FrappeWorkspaceView inherits Rectangle {
                     font-weight: 600;
                 }
                 Rectangle {
-                    property <int> cols: root.width >= 1080px ? 3 : root.width >= 680px ? 2 : 1;
+                    property <int> cols: root.home-layout && self.width >= 740px ? 4 : root.width >= 1080px ? 3 : root.width >= 680px ? 2 : 1;
                     property <length> gap: 12px;
                     property <length> card-width: max(160px, (parent.width - (cols - 1) * gap) / cols);
-                    property <length> card-height: 92px;
+                    property <length> card-height: root.home-layout ? 108px : 92px;
                     height: floor((root.number-cards.length + cols - 1) / cols) * (card-height + gap);
 
                     for card[idx] in root.number-cards: DeskNumberCard {
@@ -891,156 +1053,10 @@ export component FrappeWorkspaceView inherits Rectangle {
                 }
             }
 
-            // Section 3: Chart Summary Cards
-            if !root.loading && root.charts.length > 0: VerticalLayout {
-                spacing: 10px;
-                Text {
-                    text: "Charts";
-                    color: Theme.text;
-                    font-family: Theme.font-family;
-                    font-size: Theme.font-size-16;
-                    font-weight: 600;
-                }
-                Rectangle {
-                    property <int> cols: root.width >= 980px ? 2 : 1;
-                    property <length> gap: 14px;
-                    property <length> card-width: max(220px, (parent.width - (cols - 1) * gap) / cols);
-                    property <length> card-height: 218px;
-                    height: floor((root.charts.length + cols - 1) / cols) * (card-height + gap);
-
-                    for chart[idx] in root.charts: Rectangle {
-                        x: mod(idx, parent.cols) * (parent.card-width + parent.gap);
-                        y: floor(idx / parent.cols) * (parent.card-height + parent.gap);
-                        width: parent.card-width;
-                        height: parent.card-height;
-                        border-radius: 10px;
-                        background: Theme.surface;
-                        border-width: 1px;
-                        border-color: Theme.border;
-                        accessible-role: button;
-                        accessible-label: chart.label;
-                        accessible-enabled: true;
-
-                        TouchArea { clicked => { root.chart-clicked(chart.chart-name); } }
-
-                        Text {
-                            x: 16px;
-                            y: 12px;
-                            width: parent.width - 96px;
-                            height: 20px;
-                            text: chart.label;
-                            color: Theme.text;
-                            font-family: Theme.font-family;
-                            font-size: Theme.font-size-13;
-                            font-weight: 600;
-                            overflow: elide;
-                        }
-
-                        Rectangle {
-                            x: parent.width - 72px;
-                            y: 12px;
-                            width: 56px;
-                            height: 20px;
-                            border-radius: 6px;
-                            background: Theme.surface-muted;
-                            Text {
-                                text: chart.chart-type;
-                                color: Theme.text-muted;
-                                font-family: Theme.font-family;
-                                font-size: Theme.font-size-11;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                        }
-
-                        // Real series visualization with axis ticks, selective x labels, legend, and tooltips.
-                        Text {
-                            x: 14px; y: 39px; width: 34px; height: 14px;
-                            text: chart.max-text;
-                            color: Theme.text-subtle;
-                            font-family: Theme.font-family;
-                            font-size: Theme.font-size-11;
-                            horizontal-alignment: right;
-                            overflow: elide;
-                        }
-                        Text {
-                            x: 14px; y: 88px; width: 34px; height: 14px;
-                            text: chart.mid-text;
-                            color: Theme.text-subtle;
-                            font-family: Theme.font-family;
-                            font-size: Theme.font-size-11;
-                            horizontal-alignment: right;
-                            overflow: elide;
-                        }
-                        Rectangle { x: 54px; y: 46px; width: parent.width - 70px; height: 1px; background: Theme.border; }
-                        Rectangle { x: 54px; y: 96px; width: parent.width - 70px; height: 1px; background: Theme.border; }
-                        Rectangle { x: 54px; y: 146px; width: parent.width - 70px; height: 1px; background: Theme.border; }
-
-                        chart-plot := Rectangle {
-                            x: 54px;
-                            y: 46px;
-                            width: parent.width - 70px;
-                            height: 100px;
-                            accessible-role: none;
-                            property <length> bar-slot: self.width / max(1, chart.points.length);
-
-                            if chart.points.length == 0: Text {
-                                x: 0px; y: 38px; width: parent.width; height: 22px;
-                                text: "No chart data";
-                                color: Theme.text-subtle;
-                                font-family: Theme.font-family;
-                                font-size: Theme.font-size-12;
-                                horizontal-alignment: center;
-                            }
-
-                            for point[pidx] in chart.points: Rectangle {
-                                x: pidx * parent.bar-slot + 4px;
-                                y: parent.height - max(2px, point.ratio * parent.height);
-                                width: max(7px, parent.bar-slot - 8px);
-                                height: max(2px, point.ratio * parent.height);
-                                border-radius: 4px;
-                                background: chart.chart-type == "Line" ? Theme.info : Theme.primary;
-                                Tooltip { text: @markdown("\{point.label}: \{point.value-text}"); }
-                            }
-                            for point[pidx] in chart.points: Text {
-                                visible: point.show-label;
-                                x: pidx * parent.bar-slot;
-                                y: parent.height + 4px;
-                                width: parent.bar-slot;
-                                height: 16px;
-                                text: point.label;
-                                color: Theme.text-subtle;
-                                font-family: Theme.font-family;
-                                font-size: Theme.font-size-11;
-                                horizontal-alignment: center;
-                                overflow: elide;
-                            }
-                        }
-
-                        Rectangle { x: 16px; y: 178px; width: 8px; height: 8px; border-radius: 4px; background: Theme.primary; }
-                        Text {
-                            x: 30px; y: 172px; width: parent.width - 46px; height: 18px;
-                            text: chart.legend-text;
-                            color: Theme.text-muted;
-                            font-family: Theme.font-family;
-                            font-size: Theme.font-size-11;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-
-                        Text {
-                            x: 16px;
-                            y: 196px;
-                            width: parent.width - 32px;
-                            height: 16px;
-                            text: chart.summary-text;
-                            color: Theme.text-muted;
-                            font-family: Theme.font-family;
-                            font-size: Theme.font-size-11;
-                            overflow: elide;
-                        }
-                    }
-                }
+            if !root.loading && !root.home-layout && root.charts.length > 0: WorkspaceChartBlock {
+                charts: root.charts;
+                home-layout: root.home-layout;
+                chart-clicked(name) => { root.chart-clicked(name); }
             }
 
             // Section 4: Reports & Masters (Link Cards grouped by section)

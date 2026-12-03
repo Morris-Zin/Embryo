@@ -2,22 +2,23 @@ import fs from 'node:fs/promises';
 import { eventually } from '../oracle/slint_session.mjs';
 
 // The renderer supplies timestamps. Polling the file only transports them.
+export async function readNativeTrace(tracePath) {
+  const contents = await fs.readFile(tracePath, 'utf8').catch((error) => {
+    if (error.code === 'ENOENT') return '';
+    throw error;
+  });
+  return contents.split('\n').slice(0, -1).map((line) => JSON.parse(line));
+}
+
 export function nativeRouteTiming(tracePath) {
   let previous = 0;
-  async function read() {
-    const contents = await fs.readFile(tracePath, 'utf8').catch((error) => {
-      if (error.code === 'ENOENT') return '';
-      throw error;
-    });
-    return contents.split('\n').slice(0, -1).map((line) => JSON.parse(line));
-  }
   return {
     async arm() {
-      previous = (await read()).at(-1)?.id ?? 0;
+      previous = (await readNativeTrace(tracePath)).at(-1)?.id ?? 0;
     },
     async ready(route) {
       return eventually(async () => {
-        const events = (await read()).filter((entry) => entry.id > previous && entry.route === route);
+        const events = (await readNativeTrace(tracePath)).filter((entry) => entry.id > previous && entry.route === route);
         const start = events.find((entry) => entry.event === 'start');
         if (!start) return null;
         const frame = events.find((entry) => entry.id === start.id && entry.event === 'first_frame');

@@ -11,6 +11,8 @@ struct Render {
     kind: String,
     state: String,
     dark: bool,
+    #[serde(default)]
+    structural: bool,
     width: u32,
     height: u32,
     surface: [u8; 3],
@@ -27,6 +29,7 @@ fn frame(window: &Preview, input: Render) -> Result<(), Box<dyn std::error::Erro
     window.set_kind(input.kind.into());
     window.set_visual_state(input.state.into());
     window.set_dark(input.dark);
+    window.set_structural(input.structural);
     window.set_text(input.text.into());
     window.set_label(input.label.into());
     window.set_placeholder(input.placeholder.into());
