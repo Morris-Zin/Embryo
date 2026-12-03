@@ -548,9 +548,9 @@ export component AppWindow inherits Window {
     out property <bool> shell-visible: root.current-screen != 8 && !(root.counter-screen && root.counter-focus-mode);
     out property <length> content-left: root.shell-visible ? shell-chrome.content-x : 0px;
     out property <length> content-top: root.shell-visible ? 48px : 0px;
-    property <bool> compact-desk-head: !root.shell-sidebar-collapsed &&
-        (root.current-screen == 6 || (root.width >= 1180px && (root.current-screen == 7 ||
-            (root.current-screen == 5 && root.frappe-doctype-title == "Sales Invoice"))));
+    property <bool> compact-desk-head: !root.shell-sidebar-collapsed && root.width >= 1180px &&
+        ((root.current-screen == 6 && root.width >= 1600px) || root.current-screen == 7 ||
+            (root.current-screen == 5 && root.frappe-doctype-title == "Sales Invoice"));
     // Shell router callbacks
     public function focus-desk-shortcuts() { root-keys.focus(); }
     callback shell-doctype-clicked();
