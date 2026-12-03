@@ -48,6 +48,7 @@ jobs:
     outputs:
       verdict-inputs-id: ${{ steps.verdict-inputs.outputs.artifact-id }}
       candidate-report-id: ${{ steps.candidate-report.outputs.artifact-id }}
+      candidate-report-sha256: ${{ steps.replay-selected.outputs.report-sha256 }}
     env:
       CARGO_BUILD_JOBS: '2'
       PYTHONUTF8: '1'
@@ -141,12 +142,17 @@ jobs:
         run: python -I -m pip install Pillow scikit-image
 
       - name: Replay the integration base when its baseline is unavailable
+        id: replay-base
         if: github.event_name == 'pull_request' && env.TAPE_BASELINE == ''
         run: |
           $selection = @('--selection', 'tape-selection.json')
-          python -E -s -B -X utf8 "$env:TAPE_TOOLS/replay.py" --corpus corpus --out tape-base-results --native-exe $env:TAPE_BASE_EXE --renderer software --baseline-replay @selection
-          if ($LASTEXITCODE -notin @(0, 1, 2) -or !(Test-Path 'tape-base-results/report.json')) { exit 2 }
-          python -E -s -B -X utf8 "$env:TAPE_TOOLS/ratchet.py" --report tape-base-results/report.json --revision $env:PR_BASE --publish tape-baseline/baseline.json @selection
+          $out = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "oracle-tape-base-$([guid]::NewGuid())")).FullName
+          $report = Join-Path $out 'report.json'
+          "report-path=$report" >> $env:GITHUB_OUTPUT
+          python -E -s -B -X utf8 "$env:TAPE_TOOLS/replay.py" --corpus corpus --out $out --native-exe $env:TAPE_BASE_EXE --renderer software --baseline-replay @selection
+          if ($LASTEXITCODE -notin @(0, 1, 2)) { exit $LASTEXITCODE }
+          if (!(Test-Path -LiteralPath $report -PathType Leaf)) { throw 'The base replay did not produce report.json.' }
+          python -E -s -B -X utf8 "$env:TAPE_TOOLS/ratchet.py" --report $report --revision $env:PR_BASE --publish tape-baseline/baseline.json @selection
           exit $LASTEXITCODE
 
       - name: Freeze the verdict inputs before running candidate code
@@ -187,22 +193,34 @@ jobs:
           "TAPE_EXE=$((Resolve-Path 'target/debug/khitmee-desktop.exe').Path)" >> $env:GITHUB_ENV
 
       - name: Replay selected Desk scenarios
+        id: replay-selected
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         run: |
           $selection = @()
           if ($env:PR_BASE) { $selection = @('--selection', 'tape-selection.json') }
-          python -E -s -B -X utf8 "$env:TAPE_TOOLS/replay.py" --corpus corpus --out tape-results --native-exe $env:TAPE_EXE --renderer software @selection
-          if ($LASTEXITCODE -notin @(0, 1, 2) -or !(Test-Path 'tape-results/report.json')) { exit 2 }
+          $out = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "oracle-tape-replay-$([guid]::NewGuid())")).FullName
+          "evidence-path=$out" >> $env:GITHUB_OUTPUT
+          $report = Join-Path $out 'report.json'
+          python -E -s -B -X utf8 "$env:TAPE_TOOLS/replay.py" --corpus corpus --out $out --native-exe $env:TAPE_EXE --renderer software @selection
+          if ($LASTEXITCODE -notin @(0, 1, 2)) { exit $LASTEXITCODE }
+          if (!(Test-Path -LiteralPath $report -PathType Leaf)) { throw 'The selected replay did not produce report.json.' }
           if ($env:PR_BASE) {
+            # Bind the downloaded bytes to this invocation without changing the base replay CLI.
+            $hash = (Get-FileHash -LiteralPath $report -Algorithm SHA256).Hash
+            "report-path=$report" >> $env:GITHUB_OUTPUT
+            "report-sha256=$hash" >> $env:GITHUB_OUTPUT
             exit 0
           }
-          python -E -s -B -X utf8 "$env:TAPE_TOOLS/ratchet.py" --report tape-results/report.json --revision $env:GITHUB_SHA --publish tape-baseline/baseline.json
+          python -E -s -B -X utf8 "$env:TAPE_TOOLS/ratchet.py" --report $report --revision $env:GITHUB_SHA --publish tape-baseline/baseline.json
           exit $LASTEXITCODE
 
       - name: Check the full tape corpus for flakes
+        id: replay-repeated
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
-          python -E -s -B -X utf8 "$env:TAPE_TOOLS/replay.py" --corpus corpus --out tape-results --native-exe $env:TAPE_EXE --renderer software --repeat 5
+          $out = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "oracle-tape-flakes-$([guid]::NewGuid())")).FullName
+          "evidence-path=$out" >> $env:GITHUB_OUTPUT
+          python -E -s -B -X utf8 "$env:TAPE_TOOLS/replay.py" --corpus corpus --out $out --native-exe $env:TAPE_EXE --renderer software --repeat 5
           exit $LASTEXITCODE
 
       - name: Upload the candidate report for adjudication
@@ -211,7 +229,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: oracle-tape-candidate-report-${{ github.run_attempt }}
-          path: tape-results/report.json
+          path: ${{ steps.replay-selected.outputs.report-path }}
           if-no-files-found: error
           retention-days: 14
 
@@ -231,8 +249,9 @@ jobs:
           name: oracle-tape-replay
           path: |
             tape-selection.json
-            tape-base-results/report.json
-            tape-results/
+            ${{ steps.replay-base.outputs.report-path }}
+            ${{ steps.replay-selected.outputs.evidence-path }}
+            ${{ steps.replay-repeated.outputs.evidence-path }}
           retention-days: 14
 
   replay-verdict:
@@ -248,6 +267,7 @@ jobs:
       PYTHONUTF8: '1'
       VERDICT_INPUTS_ID: ${{ needs.replay.outputs.verdict-inputs-id }}
       CANDIDATE_REPORT_ID: ${{ needs.replay.outputs.candidate-report-id }}
+      CANDIDATE_REPORT_SHA256: ${{ needs.replay.outputs.candidate-report-sha256 }}
     steps:
       - name: Check out the exact PR base for the verdict
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -281,5 +301,12 @@ jobs:
 
       - name: Compare the candidate report with the frozen base selection
         run: |
+          if ($env:CANDIDATE_REPORT_SHA256 -notmatch '^[0-9a-fA-F]{64}$') {
+            throw 'The replay did not publish a valid report SHA-256.'
+          }
+          $hash = (Get-FileHash -LiteralPath 'candidate-report/report.json' -Algorithm SHA256).Hash
+          if ($hash -ne $env:CANDIDATE_REPORT_SHA256) {
+            throw 'The candidate report SHA-256 differs from the replay output.'
+          }
           python -E -s -B -X utf8 desktop-frontend/oracle/tapes/ratchet.py --report candidate-report/report.json --revision $env:PR_HEAD --baseline verdict-inputs/tape-baseline/baseline.json --base-revision $env:PR_BASE --selection verdict-inputs/tape-selection.json
           exit $LASTEXITCODE
