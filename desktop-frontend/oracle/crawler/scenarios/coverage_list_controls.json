@@ -3,6 +3,7 @@
   "name": "coverage_list_controls",
   "steps": [
     "open_route /app/gl-entry",
+    "click_control Clear all filters",
     "set_page_size 20",
     "load_more",
     "open_route /app/item",
@@ -19,7 +20,8 @@
     "open_route /app/payment-entry",
     "focus_field posting_date",
     "focus_field party",
-    "focus_field payment_type"
+    "focus_field payment_type",
+    "click_control Clear all filters"
   ],
   "coverage": [
     {

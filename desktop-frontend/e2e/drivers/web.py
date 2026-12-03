@@ -525,6 +525,10 @@ class WebDriver:
             close = self.page.locator(".modal:visible .btn-close, .modal:visible .btn-modal-close").first
             if close.count():
                 close.click()
+        elif label == "Clear all filters":
+            clear = self.page.get_by_role("button", name=re.compile(r"^(Clear all filters|Clear filters)$", re.I)).filter(visible=True).first
+            if clear.count():
+                self.click_with_dialog_retry(clear)
         elif label == "Filter":
             self.click_with_dialog_retry(self.page.get_by_role("button", name=re.compile(r"^Filter(?: \d+)?$", exact=True) if False else re.compile(r"^Filter(?: \d+)?$", re.I)).filter(visible=True).first)
         elif label == "Close Quick Entry":
@@ -629,7 +633,14 @@ class WebDriver:
         ).first
         if not target.count():
             target = self.page.locator(".kn-column:visible, .kanban-column:visible").filter(has_text=column).first
-        source.drag_to(target)
+        try:
+            source.drag_to(target)
+        except Exception:
+            close = self.page.locator(".modal:visible .btn-close, .modal:visible .btn-modal-close").first
+            if not close.count():
+                raise
+            close.click()
+            source.drag_to(target)
         self.page.wait_for_timeout(500)
 
     def press(self, keys):
