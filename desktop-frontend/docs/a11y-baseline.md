@@ -47,6 +47,28 @@ Software-renderer replay passed 83 of 95 tapes with four workers. The
 set of failed scenarios matched the PR #164 baseline. Architecture lint,
 11 codegen tests, 46 E2E harness tests, and locked Cargo tests passed.
 
+## After merging desktop polish
+
+The verify build of `5186a411` was compared with Desk at 1366 × 768 on
+port 18087. The focused `desktop.a11y_tree` law failed on the
+Sales Invoice list. The merged build and the follow-up both had 66
+web-only and 30 native-only identities. The sets still differ in
+sidebar and toolbar actions, filter roles, and rows below the initial
+native viewport. Chromium exposes eight unnamed buttons and one unnamed
+combobox in the comparison. All native controls had names, as the
+law requires.
+
+Grouping cells under their row increased the observed keyboard reach
+from 50 to 102 of 136 enabled native controls. The focus trace visits a
+row's checkbox and cell actions before moving to the next row. The date
+picker exposes one editable date field to assistive technology. The
+focused law stops at identity comparison before evaluating its Tab
+assertion.
+
+Locked Cargo tests and architecture lint passed. The software-renderer
+replay passed all 94 tapes that passed on `4a71b0ad`. The sole failure
+was the pre-existing `coverage_calendar_controls` case.
+
 ## `/app/sales-invoice`
 
 | Side | Role | Accessible name | Occurrence | Classification |
