@@ -6,6 +6,7 @@ import { FrappeConfirmDialog, FrappeEmailDialog } from "frappe_dialogs.slint";
 import { ComboBox } from "std-widgets.slint";
 import { DeskPageHead } from "generated/desk_chrome.slint";
 import { DeskLineInputPaint, DeskReadOnlyPaint, DeskSectionRule, DeskTextAreaPaint } from "generated/desk_live.slint";
+import { DeskTokens } from "generated/desk_tokens.slint";
 import { FrappeChildCell, FrappeChildColumn, FrappeChildRow, FrappeChildTable, FrappeCustomAction, FrappeDashboardGroup, FrappeDashboardLink, FrappeDescriptionBlock, FrappeField, FrappeFormTab, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeSectionBreak, FrappeTimelineEntry } from "frappe.slint";
 
 component FormLineInput inherits Rectangle {
@@ -445,7 +446,7 @@ export component FrappeFormView inherits Rectangle {
         root.pending-comment-deletion = "";
     }
 
-    background: FrappeTokens.surface;
+    background: DeskTokens.background(Theme.dark);
     clip: true;
 
     DeskPageHead {
