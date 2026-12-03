@@ -74,8 +74,6 @@ def type_key(pid, key):
     # system focus. Winit translates WM_KEYDOWN into the text event.
     if not user32.PostMessageW(hwnd, 0x0100, virtual_key, key_info):
         raise RuntimeError("could not post probe key press")
-    if not user32.PostMessageW(hwnd, 0x0101, virtual_key, key_info | 0xC0000000):
-        raise RuntimeError("could not post probe key release")
 
 
 def main():

@@ -3,9 +3,10 @@ use crate::frappe_workspace::state::{
     LoginFormState, RememberedServerConfig, WorkspaceNavigationTarget, WorkspaceState,
 };
 use khitmee_erp::workspace::{
-    normalize_awesomebar_query, AwesomebarCatalog, AwesomebarResult, SessionInfo, WorkspacePage,
+    normalize_awesomebar_query, AwesomebarCatalog, AwesomebarResult, SessionInfo, WorkspaceNumberCard, WorkspacePage,
     WorkspaceSidebarItem,
 };
+use khitmee_erp::views::retry_when_busy;
 use khitmee_erp::ErpClient;
 use std::path::PathBuf;
 
@@ -328,9 +329,44 @@ impl WorkspaceController {
     }
 
     pub fn hydrate_workspace_page(client: &ErpClient, page: &mut WorkspacePage) {
-        // Hydrate live number card values and shortcut counts when available.
-        for card in &mut page.number_cards {
-            if let Ok(doc) = client.get_document("Number Card", &card.name) {
+        // Keep fan-out bounded even on workspaces with many widgets.
+        let middle = page.number_cards.len().div_ceil(2);
+        let (first, second) = page.number_cards.split_at_mut(middle);
+        std::thread::scope(|scope| {
+            if !second.is_empty() {
+                scope.spawn(|| Self::hydrate_number_cards(client, second));
+            }
+            Self::hydrate_number_cards(client, first);
+            for shortcut in &mut page.shortcuts {
+                if shortcut.count_text.is_empty()
+                    && shortcut.shortcut_type.eq_ignore_ascii_case("DocType")
+                    && !shortcut.stats_filter.is_empty()
+                {
+                    if let Ok(count) = retry_when_busy(|| {
+                        client.workspace_shortcut_count(&shortcut.link_to, &shortcut.stats_filter)
+                    }) {
+                        shortcut.count_text = count.to_string();
+                    }
+                }
+            }
+            for chart in &mut page.charts {
+                if let Ok(data) = retry_when_busy(|| {
+                    client.dashboard_chart_get(&chart.chart_name, &chart.chart_type, None, false)
+                }) {
+                    if let Some(series) = data.datasets.first() {
+                        chart.series_values = series.values.clone();
+                        chart.series_labels = data.labels.clone();
+                        chart.series_name = series.name.clone();
+                        chart.chart_type = data.chart_type.clone();
+                    }
+                }
+            }
+        });
+    }
+
+    fn hydrate_number_cards(client: &ErpClient, cards: &mut [WorkspaceNumberCard]) {
+        for card in cards {
+            if let Ok(doc) = retry_when_busy(|| client.get_document("Number Card", &card.name)) {
                 if card.function.is_empty() {
                     card.function = doc
                         .get("function")
@@ -359,41 +395,12 @@ impl WorkspaceController {
                         .unwrap_or_default()
                         .to_owned();
                 }
-            }
-            if card.value_text == "â€”" || card.value_text.is_empty() || card.value_text == "—" {
-                if let Ok(live) = client.workspace_number_card_value(
-                    &card.name,
-                    Some(&card.document_type),
-                    Some(&card.filters_json),
-                ) {
-                    card.value_text = live;
-                }
-            }
-        }
-        for shortcut in &mut page.shortcuts {
-            if shortcut.count_text.is_empty()
-                && shortcut.shortcut_type.eq_ignore_ascii_case("DocType")
-                && !shortcut.stats_filter.is_empty()
-            {
-                if let Ok(count) =
-                    client.workspace_shortcut_count(&shortcut.link_to, &shortcut.stats_filter)
-                {
-                    shortcut.count_text = count.to_string();
-                }
-            }
-        }
-        for chart in &mut page.charts {
-            if let Ok(data) = client.dashboard_chart_get(
-                &chart.chart_name,
-                &chart.chart_type,
-                None,
-                false,
-            ) {
-                if let Some(series) = data.datasets.first() {
-                    chart.series_values = series.values.clone();
-                    chart.series_labels = data.labels.clone();
-                    chart.series_name = series.name.clone();
-                    chart.chart_type = data.chart_type.clone();
+                if card.value_text == "â€”" || card.value_text.is_empty() || card.value_text == "—" {
+                    if let Ok(live) = retry_when_busy(|| client.workspace_number_card_value(
+                        &doc, Some(&card.document_type), Some(&card.filters_json),
+                    )) {
+                        card.value_text = live;
+                    }
                 }
             }
         }

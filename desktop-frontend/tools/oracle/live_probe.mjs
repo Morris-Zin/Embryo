@@ -216,7 +216,7 @@ async function collectMetrics(result, label, measure) {
 }
 
 async function coldNative(config, result) {
-  const profile = path.join(path.dirname(config.output), 'cold-profile');
+  const profile = await fs.mkdtemp(path.join(path.dirname(config.output), 'cold-profile-'));
   const trace = config.output.replace(/\.json$/, '.trace.jsonl');
   await fs.rm(trace, { force: true });
   const env = {

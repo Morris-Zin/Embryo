@@ -65,6 +65,13 @@ accessibility polling, and transport are outside the measured intervals. The
 16 ms input budget, startup and route budgets, and required coverage are
 unchanged.
 
+Home starts loading once the authenticated boot data identifies the workspace.
+Sidebar initialization and workspace loading run concurrently. The workspace
+response identifies the number cards to fetch, and hydration uses bounded
+parallel requests. The native app can reuse a disk snapshot after authentication,
+keyed by site and user, while the server refreshes it. The cold law always
+creates a new profile, so its startup comparison includes the fresh Home load.
+
 
 ## Data and Home coverage
 

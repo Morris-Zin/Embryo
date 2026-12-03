@@ -721,11 +721,10 @@ impl ErpClient {
 
     pub fn workspace_number_card_value(
         &self,
-        card_name: &str,
+        doc: &Value,
         document_type: Option<&str>,
         filters_json: Option<&str>,
     ) -> ErpResult<String> {
-        let doc = self.get_document("Number Card", card_name)?;
         let filters = filters_json
             .filter(|raw| !raw.trim().is_empty())
             .map(ToOwned::to_owned)
@@ -745,6 +744,7 @@ impl ErpClient {
         );
         match payload {
             Ok(value) => Ok(parse_number_card_value(&value)),
+            Err(error) if error.to_string().contains("429 Too Many Requests") => Err(error),
             Err(_) => {
                 if let Some(doctype) = document_type.filter(|dt| !dt.trim().is_empty()) {
                     let parsed_filters =
