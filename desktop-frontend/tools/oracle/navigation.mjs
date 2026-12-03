@@ -168,8 +168,11 @@ export async function webAction(page, action) {
     return invoiceListLink(page).click({ timeout: 8000 });
   }
   if (action.op === 'link') {
-    const label = { name: action.title, exact: true };
-    return page.getByRole('link', label).or(page.getByRole('button', label)).first().click({ timeout: 8000 });
+    await page.mouse.move(Math.floor(page.viewportSize().width / 2), 80);
+    const slug = new URL(action.target, page.url()).pathname.split('/').at(-1);
+    const link = page.locator(`a[data-link-type="DocType"][href$="/${slug}"]:visible`)
+      .and(page.getByRole('link', { name: action.title, exact: true }));
+    return link.first().click({ timeout: 8000 });
   }
   if (action.op === 'row') {
     return invoiceRowLink(page, action.document).click({ timeout: 8000 });
