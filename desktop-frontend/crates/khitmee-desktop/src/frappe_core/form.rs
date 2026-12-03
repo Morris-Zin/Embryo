@@ -835,12 +835,38 @@ pub(crate) fn frappe_js_split_top_level_commas(text: &str) -> Vec<String> {
     parts
 }
 
+fn uses_transaction_controller(meta: &serde_json::Value) -> bool {
+    meta["__js"].as_str().is_some_and(|script| {
+        ["erpnext.TransactionController", "erpnext.selling.SellingController", "erpnext.buying.BuyingController"]
+            .iter().any(|controller| script.contains(controller))
+    })
+}
+
 pub(crate) fn frappe_form_js_hidden_fields(meta: &serde_json::Value, boot: Option<&serde_json::Value>, document: &serde_json::Value) -> std::collections::HashSet<String> {
     let mut hidden = std::collections::HashSet::new();
     let locals = std::collections::HashMap::new();
     let one_company = boot.and_then(|boot| boot["docs"].as_array()).is_some_and(|docs| {
         docs.iter().filter(|doc| doc["doctype"] == ":Company").take(2).count() == 1
     });
+    if uses_transaction_controller(meta) && document["currency"].as_str().is_some() {
+        let same_currency = super::boot::frappe_company_currency(boot, document) == document["currency"].as_str();
+        let discounted = document["discount_amount"].as_f64().is_some_and(|amount| amount.trunc() != 0.0);
+        let tax_included = document["taxes"].as_array().is_some_and(|taxes| {
+            taxes.iter().any(|tax| frappe_truthy(tax.get("included_in_print_rate")))
+        });
+        if !discounted && !tax_included {
+            hidden.extend(["net_total".to_owned(), "base_net_total".to_owned()]);
+        }
+        if same_currency {
+            hidden.extend([
+                "conversion_rate", "base_total", "base_net_total", "base_tax_withholding_net_total",
+                "base_total_taxes_and_charges", "base_taxes_and_charges_added", "base_taxes_and_charges_deducted",
+                "base_grand_total", "base_rounded_total", "base_in_words", "base_discount_amount",
+                "base_paid_amount", "base_write_off_amount", "base_operating_cost", "base_raw_material_cost",
+                "base_total_cost", "base_secondary_items_cost", "base_rounding_adjustment",
+            ].into_iter().map(str::to_owned));
+        }
+    }
     for key in ["__js", "__custom_js"] {
         let Some(js) = meta.get(key).and_then(|value| value.as_str()) else { continue };
         if one_company && ["erpnext.hide_company(", "erpnext.TransactionController",
@@ -2372,6 +2398,7 @@ fn apply_frappe_form(
     let mut rendered_section_count = 0usize;
     let selling_return = frappe_truthy(document.get("is_return"))
         && meta["__js"].as_str().is_some_and(|script| script.contains("erpnext.selling.SellingController"));
+    let transaction = uses_transaction_controller(&meta);
     for (section_meta, columns, tables) in layout_sections {
         let hidden = section_meta
             .as_ref()
@@ -2416,11 +2443,8 @@ fn apply_frappe_form(
                 !missing_required_value && !expands_when.is_some_and(|condition| {
                     let expression = condition.trim().trim_start_matches("eval:").trim();
                     if expression.contains("erpnext.get_currency(doc.company)") {
-                        let company = boot.as_ref().and_then(|boot| boot["docs"].as_array()).and_then(|docs| {
-                            docs.iter().find(|doc| doc["doctype"] == ":Company" && doc["name"] == document["company"])
-                        });
-                        let currency = company.map_or(&serde_json::Value::Null, |doc| &doc["default_currency"]);
-                        let expression = expression.replace("erpnext.get_currency(doc.company)", &currency.to_string());
+                        let currency = super::boot::frappe_company_currency(boot.as_ref(), &document);
+                        let expression = expression.replace("erpnext.get_currency(doc.company)", &serde_json::json!(currency).to_string());
                         return frappe_eval_condition_expression(&expression, &document);
                     }
                     frappe_eval_condition_expression(expression, &document)
@@ -2476,6 +2500,18 @@ fn apply_frappe_form(
                     (true, "set_target_warehouse", Some("Warehouse")) => "Source Warehouse",
                     _ => label,
                 };
+                let currency_label = if transaction && fieldtype == "Currency" {
+                    match field["options"].as_str() {
+                        Some("currency") => document["currency"].as_str(),
+                        Some("party_account_currency") => document["party_account_currency"].as_str(),
+                        Some("Company:company:default_currency") => super::boot::frappe_company_currency(boot.as_ref(), &document),
+                        _ => None,
+                    }.filter(|currency| !currency.is_empty())
+                        .map(|currency| format!("{} ({currency})", label.trim()))
+                } else {
+                    None
+                };
+                let label = currency_label.as_deref().unwrap_or(label);
                 let metadata_description = field
                     .get("description")
                     .and_then(|value| value.as_str())
