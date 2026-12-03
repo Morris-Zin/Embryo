@@ -398,8 +398,17 @@ def run_batch(args, scenarios, names, targets, run, directory):
             reports[name] = {}
             reference = {}
             for target in targets:
-                outcome = run_target(factories[target], bench, scenarios[name], context, target,
-                                     directory / name / target, reference)
+                view, doctypes = {
+                    "coverage_list_controls": ("List", ("GL Entry", "Item", "Payment Entry")),
+                    "coverage_report_controls": ("Report", ("GL Entry", "Journal Entry", "Payment Entry")),
+                }.get(name, ("", ()))
+                saved_views = {doctype: bench.view_settings(doctype) for doctype in doctypes}
+                try:
+                    outcome = run_target(factories[target], bench, scenarios[name], context, target,
+                                         directory / name / target, reference)
+                finally:
+                    for doctype, settings in saved_views.items():
+                        bench.restore_view_settings(doctype, settings, (view, "last_view"))
                 reports[name][target] = outcome
                 print(f"{name:22} {target:6} {outcome['status']}", flush=True)
             write_report(directory, reports, metadata)
