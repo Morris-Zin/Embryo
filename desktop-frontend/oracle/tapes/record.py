@@ -31,6 +31,8 @@ SAFE_HEADERS = {"content-type", "location", "content-language"}
 DESK_PAGES = {"/app/desktop", "/app/modules", "/app/user-profile"}
 ACCOUNT_BALANCES = "/api/method/erpnext.accounts.utils.get_account_balances_coa"
 SESSION_WIZARD_READS = {
+    "/api/method/frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values",
+    "/api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs",
     "/api/method/frappe.desk.page.setup_wizard.setup_wizard.load_user_details",
     "/api/method/frappe.desk.page.setup_wizard.setup_wizard.load_languages",
 }
@@ -393,7 +395,7 @@ def record_scenario(web, bench, credentials, scenario, oracle, store, bootstrap,
             "schema": SCHEMA, "oracle_key": digest(canonical_json(oracle)), "name": scenario["name"],
             "scenario_hash": digest(canonical_json(scenario)),
             "archetype": scenario_archetype(scenario["name"], scenario), "viewport": VIEWPORT,
-            "context": context, "bootstrap": bootstrap, "steps": rows,
+            "context": context, "bootstrap": bootstrap, "native_extra": [], "steps": rows,
         }))
 
 
