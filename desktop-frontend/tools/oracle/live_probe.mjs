@@ -54,7 +54,7 @@ async function navigation(config, slint, page) {
   for (const input of config.actions) {
     const action = { ...input, document };
     const previous = steps.at(-1) || initial;
-    const routesChange = action.op !== 'key';
+    const routesChange = action.op !== 'key' || action.key === 'ctrl+b';
     const next = {};
     // The bench admits one Desk request at a time. Wait for each client's
     // observed transition before asking the other client to fetch its page.

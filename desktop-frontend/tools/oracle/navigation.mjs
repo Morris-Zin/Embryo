@@ -10,6 +10,23 @@ const hasId = (element, component, id) => element.typeNamesAndIds?.some((entry) 
 
 export async function nativeObservation(slint) {
   const elements = await slint.elements();
+  const formCrumb = elements.find((element) => hasId(element, 'FrappeFormView', 'doctype-breadcrumb') &&
+    element.accessibleLabel === 'Back to list' && clean(element.accessibleValue));
+  if (formCrumb) {
+    const heading = requireElement(elements, 'loaded document heading', (element) =>
+      hasId(element, 'FrappeFormView', 'document-title') && clean(element.accessibleLabel));
+    const doctype = clean(formCrumb.accessibleValue);
+    const title = clean(heading.accessibleLabel);
+    const selected = clean(heading.accessibleValue);
+    if (!selected && title !== `New ${doctype}`) throw new Error('native form has not loaded the document');
+    const slug = encodeURIComponent(doctype.toLowerCase().replaceAll(' ', '-'));
+    return {
+      route: `/app/${slug}/${encodeURIComponent(selected || 'new')}`,
+      title,
+      breadcrumb: [doctype, title],
+      selected,
+    };
+  }
   const shellSearch = requireElement(elements, 'shell search', labelIs('Search or jump to'));
   const { x: searchX = 0, y: searchY = 0 } = shellSearch.absolutePosition || {};
   const back = requireElement(elements, 'shell back button', labelIs('Back'));
@@ -21,18 +38,6 @@ export async function nativeObservation(slint) {
   };
   const workspaceButton = elements.find((element) => element.accessibleRole === 'Button' && inCrumb(element));
   const crumbText = elements.find((element) => element.accessibleRole === 'Text' && inCrumb(element));
-  const invoiceHeading = () => requireElement(elements, 'loaded invoice heading', (element) =>
-    hasId(element, 'FrappeFormView', 'document-title') && clean(element.accessibleValue));
-  if (workspaceButton?.accessibleLabel === 'Sales Invoice' && crumbText) {
-    const heading = invoiceHeading();
-    const selected = heading.accessibleValue;
-    return {
-      route: `${listRoute}/${encodeURIComponent(selected)}`,
-      title: clean(heading.accessibleLabel),
-      breadcrumb: ['Sales Invoice', clean(crumbText.accessibleLabel)],
-      selected,
-    };
-  }
   const routeSegments = crumbText ? clean(crumbText.accessibleLabel).split(' / ') : [];
   const activeWorkspace = workspaceButton && clean(workspaceButton.accessibleLabel).replace(/ *\/$/, '');
   const breadcrumb = [...(activeWorkspace ? [activeWorkspace] : []), ...routeSegments];
@@ -48,18 +53,10 @@ export async function nativeObservation(slint) {
   if (routeSegments[0] === 'Stock Entry' && routeSegments.length === 1) {
     return { route: '/app/stock-entry', title: routeSegments[0], breadcrumb, selected: '' };
   }
-  if (routeSegments[0] !== 'Sales Invoice') {
+  if (routeSegments.length !== 1 || routeSegments[0] !== 'Sales Invoice') {
     throw new Error('native navigation probe could not identify the rendered screen');
   }
-  const selected = routeSegments[1] || '';
-  let title = routeSegments[0];
-  if (selected) {
-    const heading = invoiceHeading();
-    if (heading.accessibleValue !== selected) throw new Error('native invoice heading does not match the routed document');
-    title = clean(heading.accessibleLabel);
-  }
-  const route = `${listRoute}${selected ? '/' + encodeURIComponent(selected) : ''}`;
-  return { route, title, breadcrumb, selected };
+  return { route: listRoute, title: routeSegments[0], breadcrumb, selected: '' };
 }
 
 export async function openNativeHome(slint) {
@@ -92,9 +89,15 @@ export async function webObservation(page) {
       [...document.querySelectorAll('.page-head .title-text')].find(visible)?.textContent.trim();
     if (!title) throw new Error('web route has no visible title');
     const parts = route.split('/');
-    const selected = parts[2] === 'sales-invoice' && parts[3] ? decodeURIComponent(parts[3]) : '';
+    const isForm = window.frappe?.get_route?.()?.[0] === 'Form';
+    const selected = isForm && parts[3] ? decodeURIComponent(parts[3]) : '';
     if (selected && (window.cur_frm?.doc?.name !== selected || crumbNodes.length < 2)) {
       throw new Error('Edge has not rendered the selected invoice');
+    }
+    // Desk generates a random, local-only document name for an unsaved draft.
+    // Native routes the same draft to /new until the server assigns a name.
+    if (selected && window.cur_frm.doc.__islocal) {
+      return { route: `/app/${parts[2]}/new`, title, breadcrumb, selected: '' };
     }
     return { route, title, breadcrumb, selected };
   }, route);
