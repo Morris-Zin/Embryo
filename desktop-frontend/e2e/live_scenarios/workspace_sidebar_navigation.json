@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "name": "workspace_navigation",
+  "name": "workspace_sidebar_navigation",
   "steps": [
     "open_route /app",
     "click_sidebar Selling",
