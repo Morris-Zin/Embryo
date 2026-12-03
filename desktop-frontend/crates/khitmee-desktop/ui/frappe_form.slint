@@ -4,6 +4,8 @@ import { Theme, FrappeTokens } from "theme.slint";
 import { Button, IconButton, Checkbox, Badge, EmptyState } from "design-system.slint";
 import { FrappeConfirmDialog, FrappeEmailDialog } from "frappe_dialogs.slint";
 import { ComboBox } from "std-widgets.slint";
+import { DeskPageHead } from "generated/desk_chrome.slint";
+import { DeskLineInputPaint, DeskSectionRule, DeskTextAreaPaint } from "generated/desk_live.slint";
 import { FrappeChildCell, FrappeChildColumn, FrappeChildRow, FrappeChildTable, FrappeCustomAction, FrappeDashboardGroup, FrappeDashboardLink, FrappeDescriptionBlock, FrappeField, FrappeFormTab, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeSectionBreak, FrappeTimelineEntry } from "frappe.slint";
 
 component FormLineInput inherits Rectangle {
@@ -18,14 +20,16 @@ component FormLineInput inherits Rectangle {
     callback choice-opened(string);
     out property <bool> has-focus: input.has-focus;
     height: Theme.control-height-sm;
-    border-radius: Theme.radius-md;
-    border-width: 1px;
-    border-color: input.has-focus ? Theme.focus-ring : Theme.border;
-    background: Theme.surface;
     forward-focus: input;
     accessible-role: text-input;
     accessible-label: root.accessible-name;
     accessible-value: root.text;
+    DeskLineInputPaint {
+        width: parent.width;
+        height: parent.height;
+        dark: Theme.dark;
+        state: root.read-only ? "disabled" : input.has-focus ? "focus" : "default";
+    }
     input := TextInput {
         x: Theme.spacing-3;
         width: parent.width - Theme.spacing-4 - (root.dropdown ? 18px : 0px);
@@ -74,14 +78,16 @@ component FormTextArea inherits Rectangle {
     in property <bool> monospace: false;
     in property <length> left-padding: Theme.spacing-3;
     callback edited(string);
-    border-radius: Theme.radius-md;
-    border-width: 1px;
-    border-color: input.has-focus ? Theme.focus-ring : Theme.border;
-    background: root.read-only ? Theme.surface-muted : Theme.surface;
     forward-focus: input;
     accessible-role: text-input;
     accessible-label: root.accessible-name;
     accessible-value: root.text;
+    DeskTextAreaPaint {
+        width: parent.width;
+        height: parent.height;
+        dark: Theme.dark;
+        state: root.read-only ? "disabled" : input.has-focus ? "focus" : "default";
+    }
     input := TextInput {
         x: root.left-padding;
         y: Theme.spacing-2;
@@ -443,10 +449,11 @@ export component FrappeFormView inherits Rectangle {
     background: Theme.bg;
     clip: true;
 
-    Rectangle {
+    DeskPageHead {
         x: 0px; y: 0px;
         width: root.width; height: root.header-height;
-        background: FrappeTokens.surface;
+        dark: Theme.dark;
+        structural-paint: true;
     }
     header-chrome := Rectangle {
         y: 0px;
@@ -629,8 +636,12 @@ export component FrappeFormView inherits Rectangle {
                 x: 0px; y: root.heatmap-message-y - root.content-top; width: root.layout-width; height: 18px; text: root.heatmap-message;
                 color: Theme.text-subtle; font-family: Theme.font-family; font-size: Theme.font-size-11; overflow: elide;
             }
-            for section-break in root.section-breaks: Rectangle {
-                x: max(0px, section-break.x); y: section-break.y - root.content-top; width: min(root.layout-width, section-break.width); height: 1px; background: Theme.border;
+            for section-break in root.section-breaks: DeskSectionRule {
+                x: max(0px, section-break.x);
+                y: section-break.y - root.content-top;
+                width: min(root.layout-width, section-break.width);
+                height: 1px;
+                dark: Theme.dark;
             }
             for section in root.sections: Rectangle {
                 x: section.x; y: section.y - root.content-top; width: root.layout-width;

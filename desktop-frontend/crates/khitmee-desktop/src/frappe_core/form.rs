@@ -2053,7 +2053,8 @@ fn apply_frappe_form(
     // are therefore content-local rather than legacy absolute screen pixels.
     let base_x = 0.0;
     let content_width = 720.0;
-    let column_gap = 24.0;
+    // Desk form columns have a 15px gutter on each side.
+    let column_gap = 30.0;
 
     let tab_labels = tabs.iter().map(|tab| tab.label.to_string()).collect::<Vec<_>>();
     let mut tab_layouts = frappe_build_tab_layouts(

@@ -1,6 +1,7 @@
 import "fonts/Inter-VariableFont.ttf";
 import { Design, FrappeTokens, Theme } from "theme.slint";
 import { DeskButton, DeskFilterBar, DeskIndicatorPill, DeskListHeader, DeskListRow, DeskPageHead, DeskSidebarItem } from "generated/desk_chrome.slint";
+import { DeskTreeRowPaint } from "generated/desk_live.slint";
 export { FrappeTokens }
 
 // Generic original-Frappe desk/list/form primitives. Doctype identity, labels,
@@ -368,7 +369,11 @@ export component FrappeShell inherits Rectangle {
         Text { x: item.level == 1 ? 39px : 32px; width: item.level == 1 ? 165px : 176px; height: 28px; text: item.label; color: item.active ? FrappeTokens.text-strong : FrappeTokens.text; font-family: "Inter"; font-size: Theme.font-size-14; font-weight: item.active || item.section ? 500 : 420; vertical-alignment: center; overflow: elide; }
         if item.section: Text { x: 190px; width: 14px; height: 28px; text: "›"; color: FrappeTokens.text; font-size: Theme.font-size-13; horizontal-alignment: center; vertical-alignment: center; }
     }
-    DeskPageHead { x: 281px; y: 0px; width: root.width - 281px; height: 49px; dark: Theme.dark; }
+    DeskPageHead {
+        x: 281px; y: 0px; width: root.width - 281px; height: 49px;
+        dark: Theme.dark;
+        structural-paint: true;
+    }
     // oracle breadcrumb: doctype prefix renders muted, document title strong;
     // horizontal layout so the title starts exactly where the prefix ends
     HorizontalLayout {
@@ -858,6 +863,7 @@ export component FrappeListView inherits Rectangle {
         width: root.content-width;
         height: 30px;
         dark: Theme.dark;
+        structural-paint: true;
     }
     Rectangle {
         x: 31px;
@@ -930,7 +936,9 @@ export component FrappeListView inherits Rectangle {
             width: root.natural-row-width;
             height: 41px;
             dark: Theme.dark;
+            structural-paint: true;
             visual-state: row-touch.has-hover ? "hover" : "default";
+            background: row-touch.has-hover ? FrappeTokens.muted-bg : transparent;
             row-touch := TouchArea { clicked => { root.open-row(row.name); } }
             Rectangle { x: 8px; y: 13px; width: 14px; height: 14px; border-radius: 4px; border-width: 1px; border-color: FrappeTokens.checkbox-border; background: FrappeTokens.surface; }
             accessible-role: list-item;
@@ -1092,6 +1100,9 @@ export component FrappeTreeView inherits Rectangle {
     in property <bool> loading: false;
     in property <string> error-message: "";
     property <length> add-action-width: max(90px, 62px + root.add-label.character-count * 7px);
+    property <length> tree-width: min(870px, max(0px, root.width - 32px));
+    property <length> tree-left: (root.width - root.tree-width) / 2;
+    property <length> tree-filter-width: min(210px, root.tree-width * 0.24);
     callback nav-selected(int);
     callback toggle-node(string);
     callback open-node(string);
@@ -1156,25 +1167,25 @@ export component FrappeTreeView inherits Rectangle {
     }
 
     DeskFilterBar {
-        x: 16px;
-        y: 52px;
-        width: root.width - 32px;
+        x: root.tree-left;
+        y: 60px;
+        width: root.tree-width;
         height: 36px;
         dark: Theme.dark;
 
         FrappeInput {
             x: 0px;
             y: 2px;
-            width: 180px;
+            width: root.tree-filter-width;
             height: 28px;
             filled: true;
             placeholder-text: "ID";
             accessible-name: "Tree ID filter";
         }
         if root.company != "": FrappeInput {
-            x: 192px;
+            x: root.tree-filter-width + 10px;
             y: 2px;
-            width: 220px;
+            width: root.tree-filter-width;
             height: 28px;
             filled: true;
             text: root.company;
@@ -1183,7 +1194,7 @@ export component FrappeTreeView inherits Rectangle {
             accessible-name: "Company";
         }
         Rectangle {
-            x: root.company == "" ? 192px : 424px;
+            x: (root.tree-filter-width + 10px) * (root.company == "" ? 1 : 2);
             y: 2px;
             width: 210px;
             height: 28px;
@@ -1214,24 +1225,22 @@ export component FrappeTreeView inherits Rectangle {
         Text { x: 10px; width: parent.width - 20px; height: parent.height; text: root.error-message; color: FrappeTokens.status-red-text; font-family: "Inter"; font-size: Theme.font-size-12; vertical-alignment: center; overflow: elide; }
     }
 
-    Rectangle { x: 16px; y: 96px; width: root.width - 32px; height: 1px; background: FrappeTokens.subtle-line; }
-
     tree-scroll := Flickable {
-        x: 16px;
-        y: 98px;
-        width: root.width - 32px;
-        height: max(120px, root.height - 98px);
+        x: root.tree-left;
+        y: 112px;
+        width: root.tree-width;
+        height: max(120px, root.height - 112px);
         content-width: self.width;
         content-height: max(self.height, root.nodes.length * 32px + 20px);
         interactive: true;
 
-        for node[index] in root.nodes: Rectangle {
+        for node[index] in root.nodes: DeskTreeRowPaint {
             x: 0px;
             y: 1px + index * 32px;
             width: parent.width;
             height: 32px;
-            background: node-touch.has-hover ? FrappeTokens.muted-bg : transparent;
-            border-radius: 5px;
+            dark: Theme.dark;
+            state: node-touch.has-hover ? "hover" : "default";
             accessible-role: list-item;
             accessible-label: node.title;
             accessible-enabled: true;
@@ -1239,7 +1248,7 @@ export component FrappeTreeView inherits Rectangle {
             if node.depth > 0: Rectangle { x: 10px + (node.depth - 1) * 24px; y: -9px; width: 1px; height: 41px; background: FrappeTokens.border; }
             if node.depth > 0: Rectangle { x: 10px + (node.depth - 1) * 24px; y: 16px; width: 14px; height: 1px; background: FrappeTokens.border; }
             Rectangle {
-                x: 7px + node.depth * 24px;
+                x: 2px + node.depth * 24px;
                 y: 0px;
                 width: 22px;
                 height: 32px;
@@ -1248,26 +1257,25 @@ export component FrappeTreeView inherits Rectangle {
                 accessible-label: (node.expanded ? "Collapse " : "Expand ") + node.value;
                 accessible-enabled: true;
                 TouchArea { clicked => { root.toggle-node(node.value); } }
-                Text {
-                    width: parent.width;
-                    height: parent.height;
-                    text: node.expanded ? "⌄" : "›";
-                    color: FrappeTokens.text;
-                    font-size: 15px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                Image {
+                    x: 2px;
+                    y: 8px;
+                    width: 16px;
+                    height: 16px;
+                    source: node.expanded ? @image-url("icons/chevron-down.svg") : @image-url("icons/chevron-right.svg");
+                    colorize: FrappeTokens.text;
                 }
             }
             Text {
-                x: 30px + node.depth * 24px;
+                x: 26px + node.depth * 24px;
                 y: 0px;
                 width: max(120px, parent.width - 260px - node.depth * 24px);
                 height: 32px;
                 text: node.title;
                 color: FrappeTokens.text-strong;
                 font-family: "Inter";
-                font-size: Theme.font-size-13;
-                font-weight: node.is-root ? 600 : 420;
+                font-size: Theme.font-size-14;
+                font-weight: 420;
                 vertical-alignment: center;
                 overflow: elide;
             }
