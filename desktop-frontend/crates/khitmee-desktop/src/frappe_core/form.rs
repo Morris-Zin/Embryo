@@ -1629,7 +1629,7 @@ struct LoadedForm {
     name: String,
     metadata: serde_json::Value,
     document: serde_json::Value,
-    boot: Option<serde_json::Value>,
+    boot: Option<super::boot::DeskBoot>,
     stale_metadata: bool,
     extras: FormExtras,
 }
@@ -1726,7 +1726,7 @@ pub(crate) fn refresh_frappe_form_with_document(
             let extras = FormExtras {
                 hide_empty_read_only_fields: hide_empty.unwrap_or(true),
                 company_currency,
-                timeline: load_timeline(None, &target, &document, frappe_boot_tz_offset(boot.as_ref()), boot.as_ref()),
+                timeline: load_timeline(None, &target, &document, frappe_boot_tz_offset(boot.as_deref()), boot.as_deref()),
                 ..FormExtras::default()
             };
             Ok(Some(LoadedForm { name, metadata, document, boot, stale_metadata, extras }))
@@ -1815,9 +1815,9 @@ fn load_deferred_form_data(
             settings.get("hide_empty_read_only_fields").map(|value| frappe_boolish(Some(value)))
         }).unwrap_or(true);
         extras.hide_empty_read_only_fields = hide_empty;
-        extras.timeline = load_timeline(Some(&client), &doctype, &document, frappe_boot_tz_offset(boot.as_ref()), boot.as_ref());
-        let sprites = super::boot::load_route_sprites(&client, boot.as_ref(), &meta, &doctype, &known_sprites);
-        let (extras, currencies) = load_form_extras(&client, &doctype, &meta, &document, boot.as_ref(), &known_currencies, extras);
+        extras.timeline = load_timeline(Some(&client), &doctype, &document, frappe_boot_tz_offset(boot.as_deref()), boot.as_deref());
+        let sprites = super::boot::load_route_sprites(&client, boot.as_deref(), &meta, &doctype, &known_sprites);
+        let (extras, currencies) = load_form_extras(&client, &doctype, &meta, &document, boot.as_deref(), &known_currencies, extras);
         (extras, sprites, currencies)
     }, |app, state, _, (extras, sprites, currencies)| {
         state.desk_loads.form_enriched = true;
@@ -1962,17 +1962,17 @@ fn apply_frappe_form(
     metadata_payload: &serde_json::Value,
     meta: &serde_json::Value,
     document: &serde_json::Value,
-    boot: Option<serde_json::Value>,
+    boot: Option<super::boot::DeskBoot>,
     extras: &FormExtras,
     preserve_editors: bool,
 ) {
     let is_unsaved_new = document_name.is_empty();
     app.set_frappe_form_tags(slint_model(frappe_form_tags(Some(document))));
-    let form_js_hidden_fields = frappe_form_js_hidden_fields(&meta, boot.as_ref(), &document);
-    let form_js_read_only_fields = frappe_form_js_read_only_fields(&meta, boot.as_ref(), &document);
-    let form_js_disabled = frappe_form_js_disables_form(&meta, boot.as_ref(), &document);
-    let can = |permission| frappe_boot_user_can(boot.as_ref(), permission, &doctype);
-    let has_form_permission = |permission: &str| boot.as_ref().is_some_and(|boot| {
+    let form_js_hidden_fields = frappe_form_js_hidden_fields(&meta, boot.as_deref(), &document);
+    let form_js_read_only_fields = frappe_form_js_read_only_fields(&meta, boot.as_deref(), &document);
+    let form_js_disabled = frappe_form_js_disables_form(&meta, boot.as_deref(), &document);
+    let can = |permission| frappe_boot_user_can(boot.as_deref(), permission, &doctype);
+    let has_form_permission = |permission: &str| boot.as_deref().is_some_and(|boot| {
         let user = &boot["user"];
         user["name"].as_str() == Some("Administrator")
             || meta["permissions"].as_array().is_some_and(|permissions| {
@@ -2164,7 +2164,7 @@ fn apply_frappe_form(
     let document_is_local = frappe_truthy(document.get("__islocal"));
     if std::env::var("KHITMEE_DEBUG_DASHBOARD").is_ok() {
         eprintln!("dashboard gate: tab_has={} enabled={} local={} has_meta={}", active_tab_has_dashboard, dashboard_enabled, document_is_local, meta.get("__dashboard").is_some());
-        let cr = boot.as_ref().and_then(|b| b.get("user")).and_then(|u| u.get("can_read")).and_then(|v| v.as_array());
+        let cr = boot.as_deref().and_then(|b| b.get("user")).and_then(|u| u.get("can_read")).and_then(|v| v.as_array());
         eprintln!("boot present={} can_read_len={:?} account={}", boot.is_some(), cr.map(|a| a.len()), cr.map(|a| a.iter().any(|v| v.as_str()==Some("Account"))).unwrap_or(false));
     }
     if active_tab_has_dashboard && dashboard_enabled && !document_is_local {
@@ -2257,7 +2257,7 @@ fn apply_frappe_form(
                     for item in group.get("items").and_then(|value| value.as_array()).cloned().unwrap_or_default() {
                         let Some(target) = item.as_str() else { continue };
                         if !["can_read", "can_write", "can_create"].into_iter()
-                            .any(|permission| frappe_boot_user_can(boot.as_ref(), permission, target))
+                            .any(|permission| frappe_boot_user_can(boot.as_deref(), permission, target))
                         {
                             if std::env::var("KHITMEE_DEBUG_DASHBOARD").is_ok() {
                                 eprintln!("dashboard skip {}: no can_read (boot present: {})", target, boot.is_some());
@@ -2329,7 +2329,7 @@ fn apply_frappe_form(
                                 y: link_y,
                                 width: card_width,
                                 height,
-                                show_add: transactional && frappe_boot_user_can(boot.as_ref(), "can_create", &target),
+                                show_add: transactional && frappe_boot_user_can(boot.as_deref(), "can_create", &target),
                             });
                             link_y += height + 10.0;
                         }
@@ -2368,7 +2368,7 @@ fn apply_frappe_form(
                             y: link_y,
                             width: card_width,
                             height,
-                            show_add: transactional && frappe_boot_user_can(boot.as_ref(), "can_create", &target),
+                            show_add: transactional && frappe_boot_user_can(boot.as_deref(), "can_create", &target),
                         });
                         link_y += height + 10.0;
                     }
@@ -2550,7 +2550,7 @@ fn apply_frappe_form(
                         .and_then(|value| value.as_str().and_then(|text| text.parse::<usize>().ok()).or_else(|| value.as_u64().map(|number| number as usize)))
                         .unwrap_or(2);
                     let currency_symbol = if fieldtype == "Currency" {
-                        frappe_currency_symbol_for_field(state, boot.as_ref(), &document, &meta, fieldname)
+                        frappe_currency_symbol_for_field(state, boot.as_deref(), &document, &meta, fieldname)
                     } else {
                         String::new()
                     };
@@ -2673,7 +2673,7 @@ fn apply_frappe_form(
                 &mut child_columns,
                 &mut child_cells,
                 &mut child_rows,
-                &frappe_currency_symbol_for_field(state, boot.as_ref(), &document, &meta, "currency"),
+                &frappe_currency_symbol_for_field(state, boot.as_deref(), &document, &meta, "currency"),
                 form_read_only,
             );
             cursor_y = table_end_y + 12.0;
@@ -2699,8 +2699,8 @@ fn apply_frappe_form(
         .get("module")
         .and_then(|value| value.as_str())
         .unwrap_or("Desk");
-    let module = frappe_shell_for_doctype(boot.as_ref(), &doctype, metadata_module);
-    app.set_frappe_module_title(frappe_sidebar_title(boot.as_ref(), &module).into());
+    let module = frappe_shell_for_doctype(boot.as_deref(), &doctype, metadata_module);
+    app.set_frappe_module_title(frappe_sidebar_title(boot.as_deref(), &module).into());
     app.set_frappe_doctype_title(doctype.clone().into());
     app.set_frappe_document_doctype(doctype.into());
     app.set_frappe_document_title(title.clone().into());
@@ -2733,8 +2733,8 @@ fn apply_frappe_form(
     app.set_frappe_edit_icon(frappe_icon_image(state, "frappe", Some("pencil")));
     app.set_frappe_print_icon(frappe_icon_image(state, "frappe", Some("printer")));
     app.set_frappe_like_icon(frappe_icon_image(state, "frappe", Some("heart")));
-    app.set_frappe_modified_text(frappe_relative_time(document.get("modified"), frappe_boot_tz_offset(boot.as_ref())).into());
-    app.set_frappe_created_text(frappe_relative_time(document.get("creation"), frappe_boot_tz_offset(boot.as_ref())).into());
+    app.set_frappe_modified_text(frappe_relative_time(document.get("modified"), frappe_boot_tz_offset(boot.as_deref())).into());
+    app.set_frappe_created_text(frappe_relative_time(document.get("creation"), frappe_boot_tz_offset(boot.as_deref())).into());
     let image_field = meta
         .get("image_field")
         .and_then(|value| value.as_str())
@@ -2763,13 +2763,13 @@ fn apply_frappe_form(
         .unwrap_or_default();
     app.set_frappe_user_initial(user_initial.into());
     let sidebar_items = {
-        let app_name = frappe_app_for_shell(boot.as_ref(), &module);
-        frappe_sidebar_nav_items(boot.as_ref(), &module, &doctype, |icon_name| {
+        let app_name = frappe_app_for_shell(boot.as_deref(), &module);
+        frappe_sidebar_nav_items(boot.as_deref(), &module, &doctype, |icon_name| {
             frappe_icon_image(state, &app_name, icon_name)
         })
     };
     app.set_frappe_dock_items(slint_model(frappe_dock_items(
-        boot.as_ref(),
+        boot.as_deref(),
         &module,
         state,
     )));

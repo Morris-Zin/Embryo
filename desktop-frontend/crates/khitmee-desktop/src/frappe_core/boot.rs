@@ -65,12 +65,15 @@ pub(crate) fn frappe_extract_boot(html: &str) -> Option<serde_json::Value> {
     None
 }
 
-pub(crate) fn frappe_boot_for(state: &mut PilotState, client: &ErpClient) -> Option<serde_json::Value> {
+pub(crate) type DeskBoot = std::sync::Arc<serde_json::Value>;
+
+pub(crate) fn frappe_boot_for(state: &mut PilotState, client: &ErpClient) -> Option<DeskBoot> {
     if state.frappe_boot.is_none() {
         state.frappe_boot = client
             .app_html()
             .ok()
-            .and_then(|html| frappe_extract_boot(&html));
+            .and_then(|html| frappe_extract_boot(&html))
+            .map(DeskBoot::new);
     }
     state.frappe_boot.clone()
 }
@@ -235,8 +238,8 @@ pub(super) fn load_route_sprites(
     loaded
 }
 
-pub(super) fn route_boot(client: &ErpClient, boot: Option<serde_json::Value>) -> Option<serde_json::Value> {
-    boot.or_else(|| client.app_html().ok().and_then(|html| frappe_extract_boot(&html)))
+pub(super) fn route_boot(client: &ErpClient, boot: Option<DeskBoot>) -> Option<DeskBoot> {
+    boot.or_else(|| client.app_html().ok().and_then(|html| frappe_extract_boot(&html)).map(DeskBoot::new))
 }
 
 pub(crate) fn frappe_icon_image(

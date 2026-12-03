@@ -1329,8 +1329,8 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     if let Some((page, loaded)) = cached {
         if let Some(meta) = metadata.as_ref().and_then(|payload| frappe_root_meta(payload, &doctype)) {
             if !state.desk_loads.rendered_list.as_ref().is_some_and(|rendered| rendered == &request) {
-                apply_browser_chrome(app, state, &doctype, &meta, boot.as_ref());
-                apply_frappe_list(app, state, &doctype, &meta, boot.as_ref(), page.clone());
+                apply_browser_chrome(app, state, &doctype, &meta, boot.as_deref());
+                apply_frappe_list(app, state, &doctype, &meta, boot.as_deref(), page.clone());
             }
             state.desk_loads.rendered_list = Some(request.clone());
             restore_list_scroll(app, state);
@@ -1365,9 +1365,9 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
             let data = if screen == 7 || (load_request.route_filters.is_none() && frappe_meta_is_tree_view(&metadata, &meta)) {
                 BrowserData::Tree(super::tree::load_frappe_tree(&client, &meta, &target, &expanded))
             } else {
-                BrowserData::List(load_frappe_list(&client, &target, &metadata, &meta, boot.as_ref(), &load_request)?)
+                BrowserData::List(load_frappe_list(&client, &target, &metadata, &meta, boot.as_deref(), &load_request)?)
             };
-            let sprites = super::boot::load_route_sprites(&client, boot.as_ref(), &meta, &target, &known_paths);
+            let sprites = super::boot::load_route_sprites(&client, boot.as_deref(), &meta, &target, &known_paths);
             Ok((metadata, meta, boot, sprites, data, stale_metadata))
         },
         move |app, state, desk, result: Result<_, String>| match result {
@@ -1386,7 +1386,7 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                 let boot = state.frappe_boot.clone();
                 match data {
                     BrowserData::Tree(tree) => {
-                        apply_browser_chrome(app, state, &doctype, &meta, boot.as_ref());
+                        apply_browser_chrome(app, state, &doctype, &meta, boot.as_deref());
                         if desk.router.current() == &(Route::List { doctype: doctype.clone() }) {
                             desk.router.replace_current(Route::Tree { doctype });
                             apply_router_route(app, desk.router.current(), desk.router.can_go_back(), desk.router.can_go_forward());
@@ -1397,9 +1397,9 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                         let page = match shown {
                             Some(previous) if *previous == list => previous,
                             _ => {
-                                apply_browser_chrome(app, state, &doctype, &meta, boot.as_ref());
+                                apply_browser_chrome(app, state, &doctype, &meta, boot.as_deref());
                                 let page = std::sync::Arc::new(list);
-                                apply_frappe_list(app, state, &doctype, &meta, boot.as_ref(), page.clone());
+                                apply_frappe_list(app, state, &doctype, &meta, boot.as_deref(), page.clone());
                                 page
                             }
                         };
