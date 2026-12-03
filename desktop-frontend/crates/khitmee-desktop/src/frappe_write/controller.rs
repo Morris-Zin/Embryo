@@ -7,11 +7,10 @@ use crate::frappe_write::state::{
 };
 use khitmee_erp::write_path::{
     build_amended_doc, build_duplicated_doc, build_new_doc, collect_no_copy_fields,
-    is_single_doctype, AttachmentInfo, CommentInfo, LinkSearchOption,
+    is_single_doctype, CommentInfo, LinkSearchOption,
 };
 use khitmee_erp::ErpClient;
 use serde_json::Value;
-use std::path::Path;
 
 fn desk_editor_html(text: &str) -> String {
     let escaped = text.trim().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
@@ -546,41 +545,6 @@ impl FrappeWriteController {
             .retain(|item| item.owner != user);
         self.state.collaboration.status_message = format!("Removed assignment for {user}");
         Ok(())
-    }
-
-    pub fn attach_local_file(
-        &mut self,
-        client: &ErpClient,
-        doctype: &str,
-        docname: &str,
-        path: &Path,
-        is_private: bool,
-    ) -> Result<AttachmentInfo, String> {
-        self.state.collaboration.busy = true;
-        let result = client
-            .upload_file_path(doctype, docname, path, is_private, None)
-            .map_err(|err| err.to_string());
-        self.state.collaboration.busy = false;
-        let info = result?;
-        self.state
-            .collaboration
-            .attachments
-            .insert(0, info.clone());
-        self.state.collaboration.status_message = format!("Attached {}", info.file_name);
-        Ok(info)
-    }
-
-    pub fn refresh_attachments(
-        &mut self,
-        client: &ErpClient,
-        doctype: &str,
-        docname: &str,
-    ) -> Result<Vec<AttachmentInfo>, String> {
-        let items = client
-            .list_attachments(doctype, docname)
-            .map_err(|err| err.to_string())?;
-        self.state.collaboration.attachments = items.clone();
-        Ok(items)
     }
 
     pub fn refresh_docinfo(

@@ -1149,7 +1149,7 @@ export component FrappeCommentAssignPanel inherits Rectangle {
                     read-only: root.busy;
                 }
                 DialogActionButton {
-                    text: root.busy ? "Uploading..." : "Attach";
+                    text: "Attach";
                     width: 92px;
                     primary: true;
                     enabled: !root.busy && root.attach-path-draft != "";
@@ -1168,7 +1168,10 @@ export component FrappeCommentAssignPanel inherits Rectangle {
                     background: root.attach-is-private ? FrappeTokens.text-strong : FrappeTokens.surface;
                     accessible-role: checkbox;
                     accessible-label: "Private Attachment";
-                    TouchArea { clicked => { root.attach-is-private = !root.attach-is-private; } }
+                    TouchArea {
+                        enabled: !root.busy;
+                        clicked => { root.attach-is-private = !root.attach-is-private; }
+                    }
                     if root.attach-is-private: Text {
                         width: parent.width;
                         height: parent.height;
