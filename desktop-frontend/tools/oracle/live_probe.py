@@ -256,6 +256,15 @@ def run_driver(config, timeout, env=None):
 
 
 def measure_native_startup(args):
+	first_execution = {}
+	if sys.platform == "win32":
+		sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "perf"))
+		from first_launch import measure_first_launch
+
+		try:
+			first_execution = measure_first_launch(executable(), trials=1)
+		except (OSError, ValueError, RuntimeError) as error:
+			first_execution = {"error": str(error)}
 	pace_native_login()
 	output = args.out.with_suffix(".startup.json")
 	config = {
@@ -263,9 +272,10 @@ def measure_native_startup(args):
 		"nativeExe": str(executable()), "baseUrl": args.base_url,
 	}
 	status = run_driver(config, timeout=80, env=native_environment())
+	evidence = {"first_execution": first_execution} if first_execution else {}
 	if status:
-		return {"startup_error": "native cold startup driver failed"}
-	return json.loads(output.read_text(encoding="utf-8"))
+		return evidence | {"startup_error": "native cold startup driver failed"}
+	return evidence | json.loads(output.read_text(encoding="utf-8"))
 
 
 def run(args, native_url, *, list_trace=None):
