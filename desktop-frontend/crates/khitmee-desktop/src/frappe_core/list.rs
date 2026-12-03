@@ -1272,6 +1272,7 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     let boot = state.frappe_boot.clone();
     let known_paths = state.frappe_icon_sprites.keys().cloned().collect::<Vec<_>>();
     let expanded = state.frappe_tree_expanded.clone();
+    let include_disabled = app.get_frappe_tree_include_disabled();
     let request = ListRequest {
         doctype: doctype.clone(),
         route_filters: state.frappe_list_route_filters.clone(),
@@ -1332,7 +1333,7 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                 .ok_or_else(|| format!("DocType metadata for {target} is incomplete."))?;
             let boot = super::boot::route_boot(&client, boot);
             let data = if screen == 7 || (load_request.route_filters.is_none() && frappe_meta_is_tree_view(&metadata, &meta)) {
-                BrowserData::Tree(super::tree::load_frappe_tree(&client, &meta, &target, &expanded))
+                BrowserData::Tree(super::tree::load_frappe_tree(&client, &meta, &target, &expanded, include_disabled))
             } else {
                 BrowserData::List(load_frappe_list(&client, &target, &metadata, &meta, boot.as_ref(), &load_request)?)
             };

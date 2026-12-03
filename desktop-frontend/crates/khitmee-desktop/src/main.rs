@@ -2009,6 +2009,17 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    app.on_frappe_tree_search_edited({
+        let app = app.as_weak();
+        move || frappe_core::tree::filter_frappe_tree(&app.unwrap())
+    });
+
+    app.on_frappe_tree_include_disabled_changed({
+        let app = app.as_weak();
+        let state = state.clone();
+        move || refresh_frappe_list(&app.unwrap(), &mut state.borrow_mut())
+    });
+
     app.on_frappe_tree_toggle({
         let app = app.as_weak();
         let state = state.clone();

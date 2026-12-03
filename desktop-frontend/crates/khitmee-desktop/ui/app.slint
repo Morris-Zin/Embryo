@@ -147,6 +147,9 @@ export component AppWindow inherits Window {
     in property <[FrappeListRow]> frappe-list-rows: [];
     in property <[FrappeListCell]> frappe-list-cells: [];
     in property <[FrappeTreeNode]> frappe-tree-nodes: [];
+    in property <[FrappeTreeNode]> frappe-tree-visible-nodes: [];
+    in-out property <string> frappe-tree-search;
+    in-out property <bool> frappe-tree-include-disabled;
     in property <string> frappe-tree-company: "";
     in property <[FrappeFilterField]> frappe-filter-fields: [];
     in property <[FrappeFormTab]> frappe-form-tabs: [];
@@ -367,6 +370,8 @@ export component AppWindow inherits Window {
     callback frappe-tree-toggle(string);
     callback frappe-tree-open(string);
     callback frappe-tree-expand-collapse();
+    callback frappe-tree-search-edited();
+    callback frappe-tree-include-disabled-changed();
     callback frappe-load-more();
     callback frappe-page-size-selected(int);
     callback frappe-back-to-list();
@@ -740,7 +745,12 @@ export component AppWindow inherits Window {
         company: root.frappe-tree-company;
         nav-items: root.frappe-nav-items;
         dock-items: root.frappe-dock-items;
-        nodes: root.frappe-tree-nodes;
+        nodes: root.frappe-tree-visible-nodes;
+        search <=> root.frappe-tree-search;
+        include-disabled <=> root.frappe-tree-include-disabled;
+        search-edited => { root.frappe-tree-search-edited(); }
+        include-disabled-changed => { root.frappe-tree-include-disabled-changed(); }
+        view-selected(view) => { root.frappe-view-selected(view); }
         loading: root.frappe-tree-loading;
         error-message: root.frappe-tree-error-message;
         nav-selected(index) => { root.frappe-nav-selected(index); }

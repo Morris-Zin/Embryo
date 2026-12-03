@@ -2,6 +2,7 @@ import "fonts/Inter-VariableFont.ttf";
 import { Design, FrappeTokens, Theme } from "theme.slint";
 import { DeskButton, DeskFilterBar, DeskIndicatorPill, DeskListHeader, DeskListRow, DeskPageHead, DeskSidebarItem } from "generated/desk_chrome.slint";
 import { DeskTreeRowPaint } from "generated/desk_live.slint";
+import { DeskCheck } from "generated/desk_controls.slint";
 export { FrappeTokens }
 
 // Generic original-Frappe desk/list/form primitives. Doctype identity, labels,
@@ -1098,6 +1099,8 @@ export component FrappeTreeView inherits Rectangle {
     in property <string> desk-path;
     in property <string> add-label;
     in property <string> company;
+    in-out property <string> search;
+    in-out property <bool> include-disabled;
     in property <[FrappeNavItem]> nav-items;
     in property <[FrappeDockItem]> dock-items;
     in property <[FrappeTreeNode]> nodes;
@@ -1113,6 +1116,9 @@ export component FrappeTreeView inherits Rectangle {
     callback add-clicked();
     callback refresh-clicked();
     callback expand-collapse-clicked();
+    callback search-edited();
+    callback include-disabled-changed();
+    callback view-selected(string);
 
     background: FrappeTokens.surface;
     clip: true;
@@ -1148,6 +1154,20 @@ export component FrappeTreeView inherits Rectangle {
         }
         Rectangle { horizontal-stretch: 1; }
         FrappeButton {
+            width: 66px;
+            text: "View";
+            clicked => { tree-views.show(); }
+            tree-views := PopupWindow {
+                y: parent.height;
+                width: 130px;
+                height: 62px;
+                VerticalLayout {
+                    FrappeButton { text: "List View"; clicked => { root.view-selected("list"); } }
+                    FrappeButton { text: "Report View"; clicked => { root.view-selected("report"); } }
+                }
+            }
+        }
+        FrappeButton {
             width: 28px;
             height: 28px;
             leading-icon: @image-url("icons/refresh-cw.svg");
@@ -1159,7 +1179,16 @@ export component FrappeTreeView inherits Rectangle {
             width: 28px;
             height: 28px;
             variant: "ghost";
-            accessible-name: "More tree actions";
+            text: "⋯";
+            accessible-name: "Menu";
+            clicked => { tree-menu.show(); }
+            tree-menu := PopupWindow {
+                x: parent.width - self.width;
+                y: parent.height;
+                width: 150px;
+                height: 32px;
+                FrappeButton { text: "Refresh"; clicked => { root.refresh-clicked(); } }
+            }
         }
         FrappeButton {
             width: root.add-action-width;
@@ -1185,7 +1214,9 @@ export component FrappeTreeView inherits Rectangle {
             height: 28px;
             filled: true;
             placeholder-text: "ID";
-            accessible-name: "Tree ID filter";
+            accessible-name: "Tree Search";
+            text <=> root.search;
+            edited => { root.search-edited(); }
         }
         if root.company != "": FrappeInput {
             x: root.tree-filter-width + 10px;
@@ -1198,16 +1229,18 @@ export component FrappeTreeView inherits Rectangle {
             show-dropdown: true;
             accessible-name: "Company";
         }
-        Rectangle {
+        DeskCheck {
             x: (root.tree-filter-width + 10px) * (root.company == "" ? 1 : 2);
             y: 2px;
             width: 210px;
             height: 28px;
-            accessible-role: checkbox;
-            accessible-label: "Show all including disabled";
-            accessible-enabled: true;
-            Rectangle { x: 2px; y: 7px; width: 14px; height: 14px; border-radius: 3px; border-width: 1px; border-color: FrappeTokens.checkbox-border; background: FrappeTokens.surface; }
-            Text { x: 24px; width: 184px; height: 28px; text: "Show all (including disabled)"; color: FrappeTokens.text; font-family: "Inter"; font-size: Theme.font-size-12; vertical-alignment: center; overflow: elide; }
+            dark: Theme.dark;
+            text: "Show all (including disabled)";
+            checked: root.include-disabled;
+            toggled(value) => {
+                root.include-disabled = value;
+                root.include-disabled-changed();
+            }
         }
         FrappeButton {
             x: parent.width - 156px;
@@ -1246,10 +1279,15 @@ export component FrappeTreeView inherits Rectangle {
             height: 32px;
             dark: Theme.dark;
             state: node-touch.has-hover ? "hover" : "default";
-            accessible-role: list-item;
+            accessible-role: node.is-root ? AccessibleRole.group : AccessibleRole.list-item;
             accessible-label: node.title;
             accessible-enabled: true;
-            node-touch := TouchArea { clicked => { root.open-node(node.value); } }
+            node-touch := TouchArea {
+                clicked => {
+                    if node.expandable && !node.is-root { root.toggle-node(node.value); }
+                    else if !node.is-root { root.open-node(node.value); }
+                }
+            }
             if node.depth > 0: Rectangle { x: 10px + (node.depth - 1) * 24px; y: -9px; width: 1px; height: 41px; background: FrappeTokens.border; }
             if node.depth > 0: Rectangle { x: 10px + (node.depth - 1) * 24px; y: 16px; width: 14px; height: 1px; background: FrappeTokens.border; }
             Rectangle {

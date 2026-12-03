@@ -105,13 +105,18 @@ pub(crate) fn frappe_tree_children(
     company: &str,
     parent: &str,
     is_root: bool,
+    include_disabled: bool,
 ) -> Vec<serde_json::Value> {
     let mut args = serde_json::json!({
         "doctype": doctype,
         "parent": parent,
-        "is_root": is_root,
-        "include_disabled": false,
     });
+    if is_root {
+        args["is_root"] = serde_json::json!(true);
+    }
+    if include_disabled {
+        args["include_disabled"] = serde_json::json!(1);
+    }
     if !company.is_empty() {
         args["company"] = serde_json::Value::String(company.to_owned());
     }
@@ -143,6 +148,7 @@ pub(crate) fn append_frappe_tree_nodes(
     company: &str,
     parent: &str,
     is_root: bool,
+    include_disabled: bool,
     depth: i32,
     expanded_nodes: &[String],
     output: &mut Vec<TreeNode>,
@@ -150,7 +156,7 @@ pub(crate) fn append_frappe_tree_nodes(
     if depth > 8 || output.len() > 300 {
         return;
     }
-    for node in frappe_tree_children(client, method, doctype, company, parent, is_root) {
+    for node in frappe_tree_children(client, method, doctype, company, parent, is_root, include_disabled) {
         let value = node.get("value").and_then(|item| item.as_str()).unwrap_or_default().to_owned();
         if value.is_empty() {
             continue;
@@ -173,6 +179,7 @@ pub(crate) fn append_frappe_tree_nodes(
                 company,
                 &value,
                 false,
+                include_disabled,
                 depth + 1,
                 expanded_nodes,
                 output,
@@ -186,6 +193,7 @@ pub(super) fn load_frappe_tree(
     meta: &serde_json::Value,
     doctype: &str,
     expanded: &[String],
+    include_disabled: bool,
 ) -> LoadedTree {
     let js = meta.get("__tree_js").and_then(|value| value.as_str()).unwrap_or_default();
     let title = frappe_tree_title(js, doctype);
@@ -222,6 +230,7 @@ pub(super) fn load_frappe_tree(
         &company,
         &api_parent,
         true,
+        include_disabled,
         1,
         expanded,
         &mut nodes,
@@ -244,8 +253,38 @@ pub(super) fn apply_frappe_tree(app: &AppWindow, tree: LoadedTree) {
     app.set_shell_page_title(title.as_str().into());
     app.set_frappe_tree_company(company.into());
     app.set_frappe_tree_nodes(slint_model(nodes));
+    filter_frappe_tree(app);
     app.set_frappe_tree_loading(false);
     app.set_frappe_tree_error_message("".into());
+}
+
+pub(crate) fn filter_frappe_tree(app: &AppWindow) {
+    use slint::Model;
+
+    let nodes = app.get_frappe_tree_nodes();
+    let query = app.get_frappe_tree_search().trim().to_lowercase();
+    if query.is_empty() {
+        app.set_frappe_tree_visible_nodes(nodes);
+        return;
+    }
+    let mut visible = Vec::new();
+    let mut ancestors = Vec::new();
+    let mut last_visible = None;
+    for (index, node) in nodes.iter().enumerate() {
+        ancestors.truncate(node.depth as usize);
+        if node.title.to_lowercase().contains(&query) || node.value.to_lowercase().contains(&query) {
+            for (ancestor_index, ancestor) in &ancestors {
+                if last_visible.is_none_or(|last| *ancestor_index > last) {
+                    visible.push(FrappeTreeNode::clone(ancestor));
+                    last_visible = Some(*ancestor_index);
+                }
+            }
+            visible.push(node.clone());
+            last_visible = Some(index);
+        }
+        ancestors.push((index, node));
+    }
+    app.set_frappe_tree_visible_nodes(slint_model(visible));
 }
 
 #[cfg(test)]
