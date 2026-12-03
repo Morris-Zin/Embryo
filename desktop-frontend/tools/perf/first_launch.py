@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure the Windows desktop shell on first execution of a fresh EXE copy."""
+"""Measure Windows first-launch shell paint, including the portable setup flow."""
 
 from __future__ import annotations
 
@@ -19,6 +19,8 @@ from measure import FILETIME, PROCESS_QUERY_INFORMATION, kernel32
 
 SHELL_BUDGET_MS = 400
 UNIX_EPOCH_FILETIME = 116_444_736_000_000_000
+PORTABLE_EXE = "khitmee-desktop.exe"
+SHORTCUT_INSTALLER = "Install Start Menu Shortcut.ps1"
 
 
 def process_creation_ns(pid: int) -> int:
@@ -51,9 +53,8 @@ def startup_events(trace: Path) -> dict[str, float]:
     return events
 
 
-def launch(exe: Path, source_dir: Path, profile: Path, backend: str) -> dict[str, float]:
+def isolated_environment(profile: Path, source_dir: Path, backend: str) -> dict[str, str]:
     profile.mkdir()
-    trace = profile / "startup.jsonl"
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith(("KHITMEE_", "SLINT_"))}
     env.update(
         APPDATA=str(profile / "roaming"),
@@ -61,16 +62,24 @@ def launch(exe: Path, source_dir: Path, profile: Path, backend: str) -> dict[str
         KHITMEE_NATIVE_DATA_DIR=str(profile / "data"),
         KHITMEE_STATE_DIR=str(profile / "state"),
         KHITMEE_ALLOW_MULTIPLE_INSTANCES="1",
-        KHITMEE_PERF_TRACE=str(trace),
+        KHITMEE_PERF_TRACE=str(profile / "startup.jsonl"),
         SLINT_BACKEND=backend,
         PATH=os.pathsep.join((str(source_dir), env.get("PATH", ""))),
     )
+    return env
+
+
+def launch(
+    exe: Path, source_dir: Path, profile: Path, backend: str, *, launch_args: tuple[str, ...] = ("/app/home",),
+) -> dict[str, float]:
+    trace = profile / "startup.jsonl"
+    env = isolated_environment(profile, source_dir, backend)
     started = time.perf_counter_ns()
     # Use the same clock domain as the Windows creation FILETIME. The renderer
     # uses a monotonic clock after main, measured from this same creation time.
     launch_wall = time.time_ns()
     with subprocess.Popen(
-        [str(exe), "/app/home"], cwd=source_dir, env=env,
+        [str(exe), *launch_args], cwd=source_dir, env=env,
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     ) as process:
         spawn_ms = (time.perf_counter_ns() - started) / 1e6
@@ -114,17 +123,74 @@ def measure_first_launch(exe: Path, trials: int, backend: str = "software") -> d
     }
 
 
+def install_shortcut(portable_dir: Path, profile: Path, backend: str) -> float:
+    env = isolated_environment(profile, portable_dir, backend)
+    programs = profile.parent / "Programs"
+    started = time.perf_counter_ns()
+    result = subprocess.run(
+        [
+            "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+            "-File", str(portable_dir / SHORTCUT_INSTALLER), "-ProgramsDirectory", str(programs),
+        ],
+        cwd=portable_dir, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+        creationflags=subprocess.CREATE_NO_WINDOW, timeout=45,
+    )
+    setup_ms = (time.perf_counter_ns() - started) / 1e6
+    if result.returncode or not (programs / "Khitmee Desktop.lnk").is_file():
+        raise RuntimeError(f"portable shortcut setup failed (exit {result.returncode}): {result.stderr.strip()}")
+    if any(profile.iterdir()):
+        raise RuntimeError("portable setup wrote to the warm-up profile")
+    return setup_ms
+
+
+def measure_portable_setup(portable_dir: Path, trials: int, backend: str) -> dict:
+    portable_dir = portable_dir.resolve(strict=True)
+    package_files = [portable_dir / PORTABLE_EXE, portable_dir / SHORTCUT_INSTALLER, *portable_dir.glob("*.dll")]
+    samples = []
+    for trial in range(trials):
+        with tempfile.TemporaryDirectory(prefix="khitmee-first-launch-") as directory:
+            root = Path(directory)
+            sample = {}
+            # Alternate to reduce any bias from running one flow first every time.
+            flows = ("without_setup", "after_setup")
+            for flow in (flows if trial % 2 == 0 else reversed(flows)):
+                staged = root / flow
+                staged.mkdir()
+                for path in package_files:
+                    shutil.copy2(path, staged / path.name)
+                if flow == "after_setup":
+                    sample["setup_ms"] = install_shortcut(staged, root / "setup-profile", backend)
+                # Launch the same executable and working directory as the shortcut
+                # with fresh state and no route or sign-in credentials.
+                sample[flow] = launch(staged / PORTABLE_EXE, staged, root / f"{flow}-profile", backend, launch_args=())
+            samples.append(sample)
+    worst_ms = max(sample["after_setup"]["shell_ms"] for sample in samples)
+    return {
+        "exe_bytes": package_files[0].stat().st_size,
+        "backend": backend,
+        "samples": samples,
+        "post_setup_first_launch_shell_ms": worst_ms,
+        "shell_budget_ms": SHELL_BUDGET_MS,
+        "within_budget": worst_ms <= SHELL_BUDGET_MS,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--exe", type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--exe", type=Path, help="measure a fresh EXE copy before and after its first execution")
+    source.add_argument("--portable-dir", type=Path, help="compare fresh portable copies with and without shortcut setup")
     parser.add_argument("--trials", type=int, default=5)
     parser.add_argument("--backend", default="software")
     args = parser.parse_args()
     if args.trials < 1:
         parser.error("--trials must be positive")
     try:
-        evidence = measure_first_launch(args.exe, args.trials, args.backend)
-    except (OSError, ValueError, RuntimeError) as error:
+        if args.portable_dir is not None:
+            evidence = measure_portable_setup(args.portable_dir, args.trials, args.backend)
+        else:
+            evidence = measure_first_launch(args.exe, args.trials, args.backend)
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
         print(json.dumps({"error": str(error)}, indent=2))
         return 2
     print(json.dumps(evidence, indent=2))
