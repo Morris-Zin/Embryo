@@ -164,6 +164,7 @@ pub struct FilterRowDto {
     pub options_text: String,
     pub options: Vec<String>,
     pub selected_index: i32,
+    pub link_picker: bool,
 }
 
 /// Plain Rust DTO mirroring `ReportSummaryCard` in `ui/frappe_report.slint`.
@@ -847,6 +848,8 @@ impl ReportController {
                 mandatory: f.def.mandatory,
                 options: f.select_options.clone(),
                 selected_index: f.select_options.iter().position(|value| value == &f.value).map_or(-1, |i| i as i32),
+                link_picker: matches!(f.def.fieldtype.as_str(), "Link" | "Dynamic Link" | "MultiSelectList")
+                    && !f.def.options.is_empty(),
                 options_text: if f.def.fieldtype == "Link" && !f.def.options.is_empty() {
                     format!("Select {}", f.def.options)
                 } else if !f.select_options.is_empty() {
@@ -856,6 +859,40 @@ impl ReportController {
                 },
             })
             .collect()
+    }
+
+    pub(crate) fn filter_link_search(&self, fieldname: &str) -> Option<(String, String)> {
+        let filter = self.state.filters.iter().find(|filter| filter.def.fieldname == fieldname)?;
+        let options = filter.def.options.as_str();
+        let controller = self.state.filters.iter().find(|dependency| dependency.def.fieldname == options);
+        let target = match filter.def.fieldtype.as_str() {
+            "Dynamic Link" => controller?.value.trim(),
+            "Link" | "MultiSelectList" => controller.map_or(options, |dependency| dependency.value.trim()),
+            _ => return None,
+        };
+        if target.is_empty() {
+            return None;
+        }
+        let query = if filter.def.fieldtype == "MultiSelectList" {
+            filter.value.rsplit(',').next().unwrap_or_default()
+        } else {
+            &filter.value
+        };
+        Some((target.to_owned(), query.trim().to_owned()))
+    }
+
+    pub(crate) fn choose_filter_link(&mut self, fieldname: &str, selected: &str) {
+        let Some(filter) = self.state.filters.iter().find(|filter| filter.def.fieldname == fieldname) else { return };
+        let value = if filter.def.fieldtype == "MultiSelectList" {
+            let mut values = filter.value.split(',').map(str::trim).collect::<Vec<_>>();
+            values.pop();
+            values.retain(|value| !value.is_empty() && *value != selected);
+            values.push(selected);
+            values.join(", ")
+        } else {
+            selected.to_owned()
+        };
+        self.set_filter_value(fieldname, value);
     }
 
     #[cfg(test)]

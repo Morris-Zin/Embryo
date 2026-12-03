@@ -2302,6 +2302,14 @@ mod frappe_architecture_tests {
     }
 
     #[test]
+    fn form_dependencies_distinguish_drafts_from_saved_documents() {
+        let depends = json!({"depends_on": "eval:!doc.__islocal && !doc.is_fixed_asset"});
+        assert!(frappe_depends_visible(&depends, &json!({"docstatus": 0})));
+        assert!(!frappe_depends_visible(&depends, &json!({"__islocal": 1, "docstatus": 0})));
+        assert!(!frappe_depends_visible(&depends, &json!({"is_fixed_asset": 1, "docstatus": 0})));
+    }
+
+    #[test]
     fn bounded_form_js_interprets_toggle_enable_arrays() {
         let meta = json!({"__js":"frappe.ui.form.on('Example',{refresh(frm){frm.toggle_enable([\"is_group\",\"company\"], doc.__islocal);}});"});
         let read_only = frappe_form_js_read_only_fields(&meta, None, &json!({}));

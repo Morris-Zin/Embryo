@@ -56,6 +56,7 @@ pub(crate) struct DeskLoads {
     pub(super) hide_empty_read_only_fields: Option<bool>,
     pub(super) form_extras: Option<super::form::FormExtras>,
     report: RouteGeneration,
+    report_filter_search: RouteGeneration,
     view: RouteGeneration,
 }
 
@@ -73,6 +74,7 @@ impl DeskLoads {
         self.list.bump();
         self.form.bump();
         self.report.bump();
+        self.report_filter_search.bump();
         self.view.bump();
     }
 }
@@ -2065,6 +2067,7 @@ fn apply_report_filters(app: &AppWindow, filters: Vec<crate::frappe_report::Filt
                 options_text: f.options_text.into(),
                 options: slint_model(f.options.into_iter().map(slint::SharedString::from).collect()),
                 selected_index: f.selected_index,
+                link_picker: f.link_picker,
             })
             .collect(),
     ));
@@ -3275,13 +3278,10 @@ pub fn bind_full_desk_callbacks(
         }
     });
     app.on_report_filter_edited({
-        let app = app.as_weak();
         let desk = desk.clone();
         move |key, val| {
-            let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
             desk_ref.report.set_filter_value(key.as_str(), val.to_string());
-            apply_report_filters(&app, desk_ref.report.project_filters());
         }
     });
     app.on_report_filter_accepted({
@@ -3312,12 +3312,40 @@ pub fn bind_full_desk_callbacks(
     });
     app.on_report_filter_select_clicked({
         let app = app.as_weak();
+        let state = state.clone();
         let desk = desk.clone();
         move |key| {
             let app = app.unwrap();
-            let mut desk_ref = desk.borrow_mut();
-            let _ = desk_ref.report.cycle_select_filter(key.as_str());
-            apply_report_filters(&app, desk_ref.report.project_filters());
+            let state = state.borrow();
+            let desk = desk.borrow();
+            app.set_report_filter_choice_key(key.clone());
+            app.set_report_filter_choices(slint_model(Vec::new()));
+            let Some((target, query)) = desk.report.filter_link_search(key.as_str()) else { return };
+            let Some(client) = state.erp_client.clone() else { return };
+            let reference = desk.report.state().ref_doctype.clone();
+            spawn_desk_background(
+                &app, &state.desk_loads.report_filter_search,
+                move || client.search_link(&target, &query, Some(&reference), None, 20).unwrap_or_default(),
+                move |app, _, _, options| {
+                    if app.get_report_filter_choice_key() == key {
+                        app.set_report_filter_choices(slint_model(options.into_iter().map(|option| option.value.into()).collect()));
+                    }
+                },
+            );
+        }
+    });
+    app.on_report_filter_link_chosen({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |key, value| {
+            let app = app.unwrap();
+            let mut desk = desk.borrow_mut();
+            desk.report.choose_filter_link(key.as_str(), value.as_str());
+            apply_report_filters(&app, desk.report.project_filters());
+            if desk.report.builder_page().is_some() {
+                run_report_async(&app, &state.borrow(), &mut desk, false);
+            }
         }
     });
     app.on_report_sort_column({

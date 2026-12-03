@@ -247,6 +247,8 @@ export component AppWindow inherits Window {
     in property <bool> report-sort-ascending: true;
     in property <bool> report-builder-ascending;
     in property <bool> report-builder-has-more;
+    in property <string> report-filter-choice-key;
+    in property <[string]> report-filter-choices;
     in property <int> report-builder-page-size: 20;
     in property <[ReportFilterItem]> report-filters: [];
     in property <[ReportSummaryCard]> report-summary-cards: [];
@@ -452,6 +454,7 @@ export component AppWindow inherits Window {
     callback report-sort-column(int);
     callback report-builder-page-changed(int);
     callback report-builder-load-more();
+    callback report-filter-link-chosen(string, string);
     callback report-cell-link-clicked(string, string);
     callback report-visible-rows(int, int);
     in property <int> report-row-count: 0;
@@ -980,6 +983,8 @@ export component AppWindow inherits Window {
         nav-items: root.frappe-nav-items;
         dock-items: root.frappe-dock-items;
         filters: root.report-filters;
+        filter-choice-key: root.report-filter-choice-key;
+        filter-choices: root.report-filter-choices;
         summary-cards: root.report-summary-cards;
         columns: root.report-columns;
         rows: root.report-rows;
@@ -999,6 +1004,7 @@ export component AppWindow inherits Window {
         filter-accepted(k, v) => { root.report-filter-accepted(k, v); }
         filter-toggled(k, c) => { root.report-filter-toggled(k, c); }
         filter-select-clicked(k) => { root.report-filter-select-clicked(k); }
+        filter-link-chosen(k, v) => { root.report-filter-link-chosen(k, v); }
         sort-column(idx) => { root.report-sort-column(idx); }
         cell-link-clicked(dt, name) => { root.report-cell-link-clicked(dt, name); }
     }

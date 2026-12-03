@@ -1,12 +1,12 @@
-import { Select } from "design-system.slint";
-import { DeskCheck } from "generated/desk_controls.slint";
+import { DateInput, Select } from "design-system.slint";
+import { DeskCheck, DeskField } from "generated/desk_controls.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Design, Theme } from "theme.slint";
 import { FrappeTokens, FrappeShell, FrappeNavItem, FrappeDockItem } from "frappe.slint";
 
 // Native Slint 1.19.1 Query Report, Script Report, and Report Builder primitives.
 // Uses shared flex column geometry (width-at / column-x) across headers, virtualized
-// data cells, and the sticky total row â€” never detached absolute x coordinates.
+// data cells, and the sticky total row — never detached absolute x coordinates.
 
 export struct ReportFilterItem {
     fieldname: string,
@@ -18,6 +18,7 @@ export struct ReportFilterItem {
     options-text: string,
     options: [string],
     selected-index: int,
+    link-picker: bool,
 }
 
 export struct ReportSummaryCard {
@@ -95,85 +96,6 @@ component ReportActionButton inherits Rectangle {
     }
 }
 
-component ReportFilterTextInput inherits Rectangle {
-    in-out property <string> text <=> input.text;
-    in property <string> placeholder-text;
-    in property <string> accessible-name;
-    in property <bool> show-chevron: false;
-    in property <bool> show-date-hint: false;
-    callback edited(string);
-    callback accepted(string);
-    callback chevron-clicked();
-
-    height: 30px;
-    border-radius: 6px;
-    border-width: 1px;
-    border-color: input.has-focus ? FrappeTokens.focus : FrappeTokens.border;
-    background: FrappeTokens.control-bg;
-    forward-focus: input;
-    accessible-role: text-input;
-    accessible-value: root.text;
-    accessible-label: root.accessible-name != "" ? root.accessible-name : root.placeholder-text;
-
-    input := TextInput {
-        x: 8px;
-        width: parent.width - (root.show-chevron || root.show-date-hint ? 28px : 16px);
-        height: parent.height;
-        color: FrappeTokens.text-strong;
-        font-family: Design.font-family;
-        font-size: 13px;
-        font-weight: 500;
-        vertical-alignment: center;
-        accessible-role: none;
-        edited => { root.edited(self.text); }
-        accepted => { root.accepted(self.text); }
-    }
-
-    if root.text == "": Text {
-        x: 8px;
-        width: parent.width - (root.show-chevron || root.show-date-hint ? 28px : 16px);
-        height: parent.height;
-        text: root.placeholder-text;
-        color: FrappeTokens.placeholder;
-        font-family: Design.font-family;
-        font-size: 13px;
-        font-weight: 400;
-        vertical-alignment: center;
-        overflow: elide;
-        accessible-role: none;
-    }
-
-    if root.show-chevron: Rectangle {
-        x: parent.width - 24px;
-        y: 0px;
-        width: 24px;
-        height: parent.height;
-        TouchArea { clicked => { root.chevron-clicked(); } }
-        Text {
-            width: parent.width;
-            height: parent.height;
-            text: "âŒ„";
-            color: FrappeTokens.text;
-            font-family: Design.font-family;
-            font-size: 14px;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-    }
-
-    if !root.show-chevron && root.show-date-hint: Text {
-        x: parent.width - 22px;
-        y: 0px;
-        width: 18px;
-        height: parent.height;
-        text: "ðŸ“…";
-        color: FrappeTokens.text;
-        font-size: 11px;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-}
-
 export component FrappeReportPanel inherits Rectangle {
     in property <string> desk-path;
     in property <string> report-name: "Report";
@@ -192,6 +114,8 @@ export component FrappeReportPanel inherits Rectangle {
     in property <string> empty-message: "No records match the current report filters.";
 
     in property <[ReportFilterItem]> filters: [];
+    in property <string> filter-choice-key;
+    in property <[string]> filter-choices;
     in property <[ReportSummaryCard]> summary-cards: [];
     in property <[ReportGridColumn]> columns: [];
     in property <[ReportGridRow]> rows: [];
@@ -211,6 +135,7 @@ export component FrappeReportPanel inherits Rectangle {
     callback filter-accepted(string, string);
     callback filter-toggled(string, bool);
     callback filter-select-clicked(string);
+    callback filter-link-chosen(string, string);
     callback sort-column(int);
     callback builder-page-changed(int);
     callback builder-load-more();
@@ -420,7 +345,7 @@ export component FrappeReportPanel inherits Rectangle {
                         }
                     }
                     ReportActionButton {
-                        text: "â†» Refresh";
+                        text: "↻ Refresh";
                         enabled: !root.is-loading;
                         clicked => { root.refresh-clicked(); }
                     }
@@ -490,15 +415,66 @@ export component FrappeReportPanel inherits Rectangle {
                         accessible-description: filter.fieldname;
                         selected(value) => { root.filter-accepted(filter.fieldname, value); }
                     }
-                    if filter.fieldtype != "Select" || filter.options.length == 0: ReportFilterTextInput {
+                    if filter.fieldtype == "Date": DateInput {
+                        height: 30px;
                         text: filter.value;
-                        placeholder-text: filter.fieldtype == "Date" ? "YYYY-MM-DD"
-                            : filter.options-text != "" ? filter.options-text : filter.label;
                         accessible-name: filter.label;
                         accessible-description: filter.fieldname;
-                        show-date-hint: filter.fieldtype == "Date";
                         edited(value) => { root.filter-edited(filter.fieldname, value); }
                         accepted(value) => { root.filter-accepted(filter.fieldname, value); }
+                        date-selected(value) => { root.filter-accepted(filter.fieldname, self.text); }
+                    }
+                    if filter.fieldtype != "Date" && (filter.fieldtype != "Select" || filter.options.length == 0): HorizontalLayout {
+                        spacing: 3px;
+                        height: 30px;
+                        DeskField {
+                            horizontal-stretch: 1;
+                            dark: Theme.dark;
+                            kind: filter.link-picker ? "link" : "data";
+                            text: filter.value;
+                            placeholder-text: filter.options-text != "" ? filter.options-text : filter.label;
+                            accessible-name: filter.label;
+                            accessible-description: filter.fieldname;
+                            edited(value) => { root.filter-edited(filter.fieldname, value); }
+                            accepted(value) => { root.filter-accepted(filter.fieldname, value); }
+                        }
+                        if filter.link-picker: ReportActionButton {
+                            width: 25px;
+                            text: "⌄";
+                            accessible-name: "Choose " + filter.label;
+                            clicked => {
+                                root.filter-select-clicked(filter.fieldname);
+                                choices.show();
+                            }
+                            choices := PopupWindow {
+                                x: parent.width - self.width;
+                                y: parent.height;
+                                width: 236px;
+                                height: max(1, min(root.filter-choices.length, 7)) * 28px;
+                                close-policy: close-on-click-outside;
+                                Rectangle {
+                                    background: FrappeTokens.surface;
+                                    if root.filter-choice-key == filter.fieldname: Flickable {
+                                        content-height: max(1, root.filter-choices.length) * 28px;
+                                        if root.filter-choices.length == 0: Text {
+                                            text: "No matching options";
+                                            color: FrappeTokens.text;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                        for value[index] in root.filter-choices: ReportActionButton {
+                                            y: index * 28px;
+                                            width: parent.width;
+                                            text: value;
+                                            clicked => {
+                                                choices.close();
+                                                root.filter-link-chosen(filter.fieldname, value);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -704,7 +680,7 @@ export component FrappeReportPanel inherits Rectangle {
                             width: parent.width;
                             height: parent.height;
                             text: root.sort-column-index == index
-                                ? (col.label + (root.sort-ascending ? " â†‘" : " â†“"))
+                                ? (col.label + (root.sort-ascending ? " ↑" : " ↓"))
                                 : col.label;
                             color: root.sort-column-index == index ? FrappeTokens.text-strong : FrappeTokens.text;
                             font-family: Design.font-family;
@@ -735,7 +711,7 @@ export component FrappeReportPanel inherits Rectangle {
                             width: root.width-at(0);
                             height: parent.height;
                             text: root.sort-column-index == 0
-                                ? (root.columns[0].label + (root.sort-ascending ? " â†‘" : " â†“"))
+                                ? (root.columns[0].label + (root.sort-ascending ? " ↑" : " ↓"))
                                 : root.columns[0].label;
                             color: root.sort-column-index == 0 ? FrappeTokens.text-strong : FrappeTokens.text;
                             font-family: Design.font-family;
@@ -1120,6 +1096,8 @@ export component FrappeReportView inherits Rectangle {
     in property <[FrappeNavItem]> nav-items: [];
     in property <[FrappeDockItem]> dock-items: [];
     in property <[ReportFilterItem]> filters: [];
+    in property <string> filter-choice-key;
+    in property <[string]> filter-choices;
     in property <[ReportSummaryCard]> summary-cards: [];
     in property <[ReportGridColumn]> columns: [];
     in property <[ReportGridRow]> rows: [];
@@ -1140,6 +1118,7 @@ export component FrappeReportView inherits Rectangle {
     callback filter-accepted(string, string);
     callback filter-toggled(string, bool);
     callback filter-select-clicked(string);
+    callback filter-link-chosen(string, string);
     callback sort-column(int);
     callback builder-page-changed(int);
     callback builder-load-more();
@@ -1178,6 +1157,8 @@ export component FrappeReportView inherits Rectangle {
             builder-load-more => { root.builder-load-more(); }
             empty-message: root.empty-message;
             filters: root.filters;
+            filter-choice-key: root.filter-choice-key;
+            filter-choices: root.filter-choices;
             summary-cards: root.summary-cards;
             columns: root.columns;
             rows: root.rows;
@@ -1197,6 +1178,7 @@ export component FrappeReportView inherits Rectangle {
             filter-accepted(f, v) => { root.filter-accepted(f, v); }
             filter-toggled(f, c) => { root.filter-toggled(f, c); }
             filter-select-clicked(f) => { root.filter-select-clicked(f); }
+            filter-link-chosen(f, value) => { root.filter-link-chosen(f, value); }
             sort-column(idx) => { root.sort-column(idx); }
             cell-link-clicked(dt, name) => { root.cell-link-clicked(dt, name); }
         }
