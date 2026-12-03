@@ -1601,9 +1601,24 @@ pub(crate) fn delete_frappe_form_comment(
     );
 }
 
+const CURRENCY_SECTION_DEPENDENCY: &str = "eval:doc.currency && doc.currency != erpnext.get_currency(doc.company)";
+
+fn currency_section_collapses_by_default(
+    section: &serde_json::Value,
+    document: &serde_json::Value,
+    company_currency: Option<&(String, String)>,
+) -> bool {
+    section["collapsible_depends_on"].as_str().map(str::trim) == Some(CURRENCY_SECTION_DEPENDENCY)
+        && company_currency.is_some_and(|(company, currency)| {
+            document["company"].as_str() == Some(company.as_str()) &&
+                document["currency"].as_str() == Some(currency.as_str())
+        })
+}
+
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct FormExtras {
     hide_empty_read_only_fields: bool,
+    company_currency: Option<(String, String)>,
     connection_counts: HashMap<(String, String), i64>,
     connection_activity: Option<serde_json::Value>,
     link_titles: HashMap<String, (String, String)>,
@@ -1697,8 +1712,20 @@ pub(crate) fn refresh_frappe_form_with_document(
                 document
             };
             let boot = super::boot::route_boot(&client, boot);
+            let needs_company_currency = target == "Sales Invoice" && frappe_fields(&meta).iter().any(|field| {
+                field["collapsible_depends_on"].as_str().map(str::trim)
+                    == Some(CURRENCY_SECTION_DEPENDENCY)
+            });
+            let company_currency = if needs_company_currency {
+                document["company"].as_str().filter(|company| !company.is_empty()).and_then(|company| {
+                    client.company_currency(company).map(|currency| (company.to_owned(), currency))
+                })
+            } else {
+                None
+            };
             let extras = FormExtras {
                 hide_empty_read_only_fields: hide_empty.unwrap_or(true),
+                company_currency,
                 timeline: load_timeline(None, &target, &document, frappe_boot_tz_offset(boot.as_ref()), boot.as_ref()),
                 ..FormExtras::default()
             };
@@ -2053,7 +2080,8 @@ fn apply_frappe_form(
     // are therefore content-local rather than legacy absolute screen pixels.
     let base_x = 0.0;
     let content_width = 720.0;
-    let column_gap = 24.0;
+    // Desk form columns have a 15px gutter on each side.
+    let column_gap = 30.0;
 
     let tab_labels = tabs.iter().map(|tab| tab.label.to_string()).collect::<Vec<_>>();
     let mut tab_layouts = frappe_build_tab_layouts(
@@ -2363,11 +2391,13 @@ fn apply_frappe_form(
             .and_then(|value| value.as_str())
             .filter(|label| !label.trim().is_empty());
         if rendered_section_count > 0 {
-            section_breaks.push(FrappeSectionBreak {
-                x: base_x - 29.0,
-                y: cursor_y,
-                width: content_width + 60.0,
-            });
+            if !section_meta.as_ref().is_some_and(|section| frappe_boolish(section.get("hide_border"))) {
+                section_breaks.push(FrappeSectionBreak {
+                    x: base_x - 29.0,
+                    y: cursor_y,
+                    width: content_width + 60.0,
+                });
+            }
             cursor_y += 12.0;
         }
         rendered_section_count += 1;
@@ -2381,9 +2411,18 @@ fn apply_frappe_form(
         let section_collapsible = section_meta
             .as_ref()
             .is_some_and(|section| frappe_boolish(section.get("collapsible")));
-        let section_collapsed = section_collapsible
-            && !section_key.is_empty()
-            && state.frappe_collapsed_sections.iter().any(|key| key == &section_key);
+        let section_collapsed = section_collapsible && !section_key.is_empty()
+            && section_label.is_some()
+            && state.frappe_section_overrides.get(&(doctype.to_owned(), section_key.clone())).copied()
+                .unwrap_or_else(|| {
+                    let collapses_by_default = doctype == "Sales Invoice" && section_meta.as_ref().is_some_and(|section| {
+                        currency_section_collapses_by_default(section, &document, extras.company_currency.as_ref())
+                    });
+                    collapses_by_default && !columns.iter().flatten().any(|field| {
+                        frappe_boolish(field.get("reqd")) &&
+                            field["fieldname"].as_str().is_some_and(|name| document[name].is_null())
+                    })
+                });
         if let Some(label) = section_label {
             let section_description = section_meta
                 .as_ref()

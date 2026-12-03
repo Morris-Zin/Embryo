@@ -29,6 +29,7 @@
     "page-head": ["list", ".page-head"],
     "list-row": ["list", ".list-row-container .list-row:not(.list-row-head)"],
     "list-header": ["list", ".list-row-head"],
+    "tree-row": ["tree", ".tree-node .tree-link"],
     "filter-bar": ["list", ".page-form"],
     "sidebar-item": ["home", ".standard-sidebar-item"],
     "breadcrumb": ["list", ".page-head a.es-breadcrumbs__item, #navbar-breadcrumbs a, .navbar-breadcrumbs a"],

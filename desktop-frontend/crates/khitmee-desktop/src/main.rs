@@ -891,7 +891,7 @@ fn main() -> Result<(), slint::PlatformError> {
         frappe_sort_field: String::new(),
         frappe_sort_ascending: false,
         frappe_active_tab: 0,
-        frappe_collapsed_sections: Vec::new(),
+        frappe_section_overrides: HashMap::new(),
         frappe_current_document: String::new(),
         frappe_current_document_payload: None,
         frappe_form_dirty: false,
