@@ -68,8 +68,11 @@ export async function openNativeHome(slint) {
     const observation = await nativeObservation(slint).catch(() => null);
     if (observation?.route !== '/app/home' || observation.title !== 'Home') return false;
     const elements = await slint.elements();
-    return elements.some((element) => ['Your Shortcuts', 'Key Metrics', 'Charts', 'Reports & Masters']
-      .includes(element.accessibleLabel)) && !elements.some(labelIs('Guest'));
+    const hasWorkspaceContent = elements.some((element) =>
+      ['Your Shortcuts', 'Key Metrics', 'Charts', 'Reports & Masters'].includes(element.accessibleLabel) ||
+      (element.accessibleRole === 'Button' && element.typeNamesAndIds?.some(({ typeName }) =>
+        typeName === 'DeskShortcutCard' || typeName === 'DeskNumberCard')));
+    return hasWorkspaceContent && !elements.some(labelIs('Guest'));
   };
   const active = await eventually(async () => nativeObservation(slint).catch(() => null), 'authenticated native workspace', 18000);
   if (active.route !== '/app/home') {
